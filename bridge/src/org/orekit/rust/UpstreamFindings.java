@@ -653,10 +653,15 @@ public final class UpstreamFindings {
         show("C4    CDM, miss distance", miss, cdm);
         show("C4    CDM without MISS_DISTANCE", miss, cdm.replaceAll("MISS_DISTANCE.*\n", ""));
         Reading owners = s -> parsers().buildCdmParser().parseMessage(text(s)).getSegments().stream().map(o -> o.getData().getUserDefinedBlock().map(u -> u.getParameters().toString()).orElse("none")).toList();
-        String xmlCdm = ccsds("cdm/CDMExample1.xml"), owner = "<userDefinedParameters><USER_DEFINED parameter=\"OWNER\">SECOND</USER_DEFINED></userDefinedParameters>";
-        int end = xmlCdm.lastIndexOf("</data>");
-        show("C5    CDM in XML with the parameter OWNER = SECOND in the second object only, parameters of both", owners, xmlCdm.substring(0, end) + owner + xmlCdm.substring(end));
-        show("C5    CDM in text with USER_DEFINED_OWNER = SECOND at the end", owners, cdm.stripTrailing() + "\nUSER_DEFINED_OWNER = SECOND\n");
+        String xmlCdm = ccsds("cdm/CDMExample_issue_940.xml"), block = "<userDefinedParameters><USER_DEFINED_OWNER>%s</USER_DEFINED_OWNER></userDefinedParameters>";
+        String second = xmlCdm.replaceAll("(?s)<userDefinedParameters>.*?</userDefinedParameters>", block.formatted("SECOND"));
+        int end = second.indexOf("</data>", second.indexOf("<segment>"));
+        show("C5    CDM with OWNER = FIRST in the first object and OWNER = SECOND in the second one, parameters of both", owners, second.substring(0, end) + block.formatted("FIRST") + second.substring(end));
+        show("C5    CDM with this parameter in the second object only, in the form of the other XML messages, USER_DEFINED with an attribute", owners,
+            second.replace("<USER_DEFINED_OWNER>SECOND</USER_DEFINED_OWNER>", "<USER_DEFINED parameter=\"OWNER\">SECOND</USER_DEFINED>"));
+        String textCdm = ccsds("cdm/CDMExample_issue_940.txt");
+        show("C5    CDM of version 2 in text with a parameter, second object with an alternate covariance", owners, textCdm);
+        show("C5    the same without the alternate covariance", owners, textCdm.replaceAll("(?s)(OBJECT2.*?)ALT_COV_TYPE[^\n]*\n(.*?)CSIG3EIGVEC3[^\n]*\n", "$1$2"));
 
         String opm = "CCSDS_OPM_VERS = 3.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nCENTER_NAME = EARTH\nREF_FRAME = GCRF\nTIME_SYSTEM = UTC\n"
             + "EPOCH = 2020-01-01T00:00:00\nX = 7000\nY = 0\nZ = 0\nX_DOT = 0\nY_DOT = 7.5\nZ_DOT = 0\n";
@@ -698,7 +703,9 @@ public final class UpstreamFindings {
 
         show("C9    TDM without RANGE_MODULUS, getRangeModulus", s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getRangeModulus(null), tdm.replace("META_STOP", "RANGE_UNITS = km\nMETA_STOP"));
         show("C9    TDM without CORRECTION_RANGE, getCorrectionRange", s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getCorrectionRange(null), tdm.replace("META_STOP", "RANGE_UNITS = km\nMETA_STOP"));
-        show("C9    CDM with SOLAR_RAD_PRESSURE = UNKNOWN", miss, cdm.replaceAll("SOLAR_RAD_PRESSURE.*", "SOLAR_RAD_PRESSURE = UNKNOWN").replaceFirst("(REF_FRAME .*\n)", "$1SOLAR_RAD_PRESSURE = UNKNOWN\n"));
+        for (String word : List.of("YES", "UNKNOWN", "UNKOWN"))
+            show("C9    CDM with SOLAR_RAD_PRESSURE = " + word, s -> parsers().buildCdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getSolarRadiationPressure(),
+                ccsds("cdm/CDMExample_issue_940.txt").replaceFirst("SOLAR_RAD_PRESSURE.*", "SOLAR_RAD_PRESSURE = " + word));
         System.out.println("C9    values of YesNoUnknown: " + Arrays.toString(org.orekit.files.ccsds.definitions.YesNoUnknown.values()));
         show("C9    XML element whose only child has the same name", s -> parsers().buildOmmParser().parseMessage(text(s)), "<?xml version=\"1.0\"?>\n<omm id=\"CCSDS_OMM_VERS\" version=\"3.0\"><header><COMMENT><COMMENT>a</COMMENT></COMMENT></header></omm>");
     }

@@ -150,7 +150,7 @@ impl Attitudes {
         out.required(m, &["STOP_TIME"])?;
         // the first of two texts for the same kind is that of version 1
         let mut texts = KINDS.iter().filter(|k| k.1 == kind).map(|k| k.0);
-        out.entry("ATTITUDE_TYPE", if old { texts.next() } else { texts.last() }.ok_or("ATTITUDE_TYPE is missing")?);
+        out.entry("ATTITUDE_TYPE", if old { texts.next() } else { texts.next_back() }.ok_or("ATTITUDE_TYPE is missing")?);
         if old && matches!(kind, "QUATERNION" | "QUATERNION_DERIVATIVE" | "QUATERNION_ANGVEL") { out.entry("QUATERNION_TYPE", if self.layout.scalar_first { "FIRST" } else { "LAST" }); }
         if kind.starts_with("EULER") || kind == "QUATERNION_EULER_RATES" {
             let order = m.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing")?;

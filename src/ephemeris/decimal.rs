@@ -59,7 +59,7 @@ const fn above(big: &[u64; LIMBS], shift: usize) -> u128 {
 const fn bits(e: i32) -> i32 { ((e * 1217359) >> 19) + 1 }
 
 /// m p / 2^shift, for a shift of more than 64.
-fn scaled(m: u64, p: u128, shift: i32) -> u64 { (((m as u128 * (p as u64) as u128 >> 64) + m as u128 * (p >> 64)) >> (shift - 64)) as u64 }
+fn scaled(m: u64, p: u128, shift: i32) -> u64 { ((((m as u128 * (p as u64) as u128) >> 64) + m as u128 * (p >> 64)) >> (shift - 64)) as u64 }
 
 fn divisible_by_power_of_5(mut v: u64, q: i32) -> bool { (0..q).all(|_| { let fits = v.is_multiple_of(5); v /= 5; fits }) }
 

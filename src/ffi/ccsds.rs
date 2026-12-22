@@ -6,6 +6,7 @@ use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
+#[allow(clippy::large_enum_variant)] // only used behind a pointer
 pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm), Aem(Aem), Apm(Apm), Ocm(Ocm) }
 
 impl File {
