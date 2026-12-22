@@ -2,7 +2,7 @@
 //!
 //! A model holds everything that depends only on the orbit, so a state costs no more than its own terms.
 mod brouwer_lyddane;
-mod dual;
+pub(crate) mod dual;
 mod eckstein_hechler;
 pub use brouwer_lyddane::BrouwerLyddane;
 pub use eckstein_hechler::{Circular, EcksteinHechler};
@@ -76,7 +76,7 @@ pub fn propagate<M: Model>(models: &[Result<M, Rejected>], dates: &[Epoch], out:
     failed.into_inner()
 }
 
-fn one_orbit<M: Model>(model: &M, dates: &[Epoch], out: &mut [[f64; 6]]) {
+pub(crate) fn one_orbit<M: Model>(model: &M, dates: &[Epoch], out: &mut [[f64; 6]]) {
     #[inline(always)]
     fn lanes<M: Model, const W: usize>(model: &M, dates: &[Epoch], out: &mut [[f64; 6]]) {
         for (dates, out) in dates.chunks_exact(W).zip(out.chunks_exact_mut(W)) {

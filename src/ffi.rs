@@ -18,6 +18,7 @@ use std::slice;
 
 mod analytical;
 mod elements;
+mod gnss;
 mod tides;
 use tides::TideModels;
 

@@ -1,0 +1,394 @@
+package org.orekit.rust;
+
+import java.io.*;
+import java.lang.foreign.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.stream.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.attitudes.FrameAlignedProvider;
+import org.orekit.data.*;
+import org.orekit.files.rinex.navigation.*;
+import org.orekit.frames.*;
+import org.orekit.gnss.SatelliteSystem;
+import org.orekit.orbits.*;
+import org.orekit.propagation.*;
+import org.orekit.propagation.analytical.*;
+import org.orekit.propagation.analytical.gnss.*;
+import org.orekit.propagation.analytical.gnss.data.*;
+import org.orekit.time.*;
+import org.orekit.utils.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** Compares broadcast orbits, clocks and RINEX navigation files with Orekit, bit for bit; then the speed. */
+public final class GnssParity {
+    static final Frame GCRF = FramesFactory.getGCRF();
+    static final SplittableRandom R = new SplittableRandom(11);
+    static Frame itrf;
+    static RustContext ctx;
+    static Arena arena;
+    static long compared, differ, failures;
+
+    static void check(double want, double got) { compared++; if (Double.doubleToLongBits(want) != Double.doubleToLongBits(got)) differ++; }
+
+    static void report(String what) {
+        if (differ != 0 || compared == 0) failures++;
+        System.out.printf("%s %s: %,d values, %,d differ%n", differ == 0 && compared > 0 ? "PASS" : "FAIL", what, compared, differ);
+        compared = differ = 0;
+    }
+
+    /** The messages of a file as Orekit gives them, by satellite. */
+    record Messages(List<GNSSOrbitalElements<?>> broadcasts, List<GLONASSFdmaNavigationMessage> glonass, List<SBASNavigationMessage> sbas) {
+        int size() { return broadcasts.size() + glonass.size() + sbas.size(); }
+    }
+
+    static Messages java(String text) throws IOException {
+        RinexNavigation n = new RinexNavigationParser(DataContext.getDefault().getTimeScales(), GCRF, itrf)
+            .parse(new DataSource("x", () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))));
+        List<GNSSOrbitalElements<?>> all = new ArrayList<>();
+        for (var map : List.of(n.getGPSLegacyNavigationMessages(), n.getGPSCivilianNavigationMessages(), n.getGalileoNavigationMessages(), n.getBeidouLegacyNavigationMessages(),
+            n.getBeidouCivilianNavigationMessages(), n.getQZSSLegacyNavigationMessages(), n.getQZSSCivilianNavigationMessages(), n.getNavICLegacyNavigationMessages(), n.getNavICL1NVNavigationMessages()))
+            for (var list : map.values()) all.addAll(list);
+        return new Messages(all, n.getGlonassNavigationMessages().values().stream().flatMap(List::stream).toList(), n.getSBASNavigationMessages().values().stream().flatMap(List::stream).toList());
+    }
+
+    static long[] words(MemorySegment all, long size, int i) { return all.asSlice(size * i, size).toArray(JAVA_LONG); }
+
+    /** Which list of Orekit a message is in; within these lists the order is that of the file. */
+    static long list(long[] m) {
+        int type = (int) (m[0] >> 32);
+        return (m[0] & 0xF) << 40 | (type >= 2 && type <= 5 || type == 10 ? 1L << 32 : 0) | m[1] & 0xFFFFFFFFL;
+    }
+
+    static long[] state(AbstractEphemerisMessage m, int channel, double time, double clock, double rate) {
+        double[] v = {time, m.getX(), m.getY(), m.getZ(), m.getXDot(), m.getYDot(), m.getZDot(), m.getXDotDot(), m.getYDotDot(), m.getZDotDot(), clock, rate, m.getHealth()};
+        return LongStream.concat(LongStream.of(m.getPRN() | (long) channel << 32, m.getDate().getSeconds(), m.getDate().getAttoSeconds()),
+            DoubleStream.of(v).mapToLong(Double::doubleToLongBits)).toArray();
+    }
+
+    static void compare(List<long[]> want, List<long[]> got, int doubles) {
+        want = new ArrayList<>(want); got = new ArrayList<>(got);
+        Comparator<long[]> order = Comparator.comparingLong(doubles > 3 ? GnssParity::list : m -> m[0] & 0xFFFFFFFFL);
+        want.sort(order); got.sort(order);
+        compared++;
+        if (want.size() != got.size()) { differ++; return; }
+        for (int i = 0; i < want.size(); i++) for (int k = 0; k < want.get(i).length; k++) {
+            long a = want.get(i)[k], b = got.get(i)[k];
+            // NaN has many forms
+            boolean number = k >= doubles || doubles > 3 && (k == 3 || k == 7 || k == 11);
+            compared++;
+            if (a != b && !(number && Double.isNaN(Double.longBitsToDouble(a)) && Double.isNaN(Double.longBitsToDouble(b)))) {
+                if (differ++ == 0) System.out.printf("     first difference: message %d, word %d: %x (%s) and %x (%s)%n", i, k, a, Double.longBitsToDouble(a), b, Double.longBitsToDouble(b));
+            }
+        }
+    }
+
+    static void compare(Messages java, RustGnss rust) {
+        compare(java.broadcasts.stream().map(RustGnss::fields).toList(), IntStream.range(0, (int) (rust.broadcasts.byteSize() / RustGnss.BROADCAST)).mapToObj(i -> words(rust.broadcasts, RustGnss.BROADCAST, i)).toList(), 14);
+        compare(java.glonass.stream().map(m -> state(m, m.getFrequencyNumber(), m.getTime(), -m.getTN(), m.getGammaN())).toList(),
+            IntStream.range(0, (int) (rust.glonass.byteSize() / RustGnss.STATE)).mapToObj(i -> words(rust.glonass, RustGnss.STATE, i)).toList(), 3);
+        compare(java.sbas.stream().map(m -> state(m, 0, m.getTime(), m.getAGf0(), m.getAGf1())).toList(),
+            IntStream.range(0, (int) (rust.sbas.byteSize() / RustGnss.STATE)).mapToObj(i -> words(rust.sbas, RustGnss.STATE, i)).toList(), 3);
+    }
+
+    static GNSSPropagator<?> propagator(GNSSOrbitalElements<?> m, Frame earth) { return typed(m, earth); }
+
+    @SuppressWarnings("unchecked")
+    private static <O extends GNSSOrbitalElements<O>> GNSSPropagator<O> typed(GNSSOrbitalElements<?> m, Frame earth) {
+        return new GNSSPropagator<>((O) m, GCRF, earth, FrameAlignedProvider.of(GCRF), 1000);
+    }
+
+    /** Orbits and clocks of messages, with the messages as Rust has them, at the given dates; returns how many satellites Orekit could not propagate. */
+    static int orbits(List<GNSSOrbitalElements<?>> java, List<AbsoluteDate> dates) {
+        int n = java.size(), m = dates.size(), failed = 0;
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment messages = RustGnss.messages(a, java), epochs = RustTles.epochs(a, dates), spins = a.allocate(56L * m, 8);
+            RustFrames.transforms(ctx, RustFrames.Change.ITRF_TO_GCRF, m, epochs, spins, 1);
+            MemorySegment fixed = a.allocate(48L * n * m, 8), inertial = a.allocate(48L * n * m, 8), clocks = a.allocate(24L * n * m, 8);
+            RustGnss.states(false, messages, m, epochs, null, fixed, 1);
+            RustGnss.states(false, messages, m, epochs, spins, inertial, 3);
+            RustGnss.clocks(messages, m, epochs, inertial, clocks, 2);
+            for (int i = 0; i < n; i++) {
+                GNSSPropagator<?> p;
+                try { p = propagator(java.get(i), itrf); } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException e) { failed++; continue; }
+                var clock = new ClockCorrectionsProvider(java.get(i), java.get(i).getCycleDuration());
+                for (int j = 0; j < m; j++) {
+                    long at = (long) i * m + j;
+                    PVCoordinates pv = p.propagateInEcef(dates.get(j)), pvi = itrf.getTransformTo(GCRF, dates.get(j)).transformPVCoordinates(pv);
+                    SpacecraftState s = null;
+                    // the orbit object refuses states that are not those of an orbit
+                    try { s = new SpacecraftState(p.propagateOrbit(dates.get(j))); pvi = s.getPVCoordinates(); } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException e) { failed++; }
+                    double[] c = s == null ? null : clock.getAdditionalData(s);
+                    for (int k = 0; k < 3; k++) {
+                        check(pv.getPosition().toArray()[k], fixed.getAtIndex(JAVA_DOUBLE, 6 * at + k));
+                        check(pv.getVelocity().toArray()[k], fixed.getAtIndex(JAVA_DOUBLE, 6 * at + 3 + k));
+                        check(pvi.getPosition().toArray()[k], inertial.getAtIndex(JAVA_DOUBLE, 6 * at + k));
+                        check(pvi.getVelocity().toArray()[k], inertial.getAtIndex(JAVA_DOUBLE, 6 * at + 3 + k));
+                        if (c != null) check(c[k], clocks.getAtIndex(JAVA_DOUBLE, 3 * at + k));
+                    }
+                }
+            }
+        }
+        return failed;
+    }
+
+    static void sbas(List<SBASNavigationMessage> java, MemorySegment messages, List<AbsoluteDate> dates) {
+        // the order is that of the file on one side and by satellite on the other, so go through the messages one by one
+        int m = dates.size();
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment epochs = RustTles.epochs(a, dates), spins = a.allocate(56L * m, 8), fixed = a.allocate(48L * m, 8), inertial = a.allocate(48L * m, 8);
+            RustFrames.transforms(ctx, RustFrames.Change.ITRF_TO_GCRF, m, epochs, spins, 1);
+            for (SBASNavigationMessage message : java) {
+                long[] w = state(message, 0, message.getTime(), message.getAGf0(), message.getAGf1());
+                MemorySegment one = a.allocate(RustGnss.STATE, 8).copyFrom(MemorySegment.ofArray(w));
+                RustGnss.states(true, one, m, epochs, null, fixed, 1);
+                RustGnss.states(true, one, m, epochs, spins, inertial, 1);
+                SBASPropagator p = message.getPropagator(FramesFactory.getFrames(), FrameAlignedProvider.of(GCRF), GCRF, itrf, 1000, Constants.EIGEN5C_EARTH_MU);
+                for (int j = 0; j < m; j++) {
+                    PVCoordinates pv = p.propagateInEcef(dates.get(j)), pvi = p.propagateOrbit(dates.get(j)).getPVCoordinates();
+                    for (int k = 0; k < 3; k++) {
+                        check(pv.getPosition().toArray()[k], fixed.getAtIndex(JAVA_DOUBLE, 6L * j + k));
+                        check(pv.getVelocity().toArray()[k], fixed.getAtIndex(JAVA_DOUBLE, 6L * j + 3 + k));
+                        check(pvi.getPosition().toArray()[k], inertial.getAtIndex(JAVA_DOUBLE, 6L * j + k));
+                        check(pvi.getVelocity().toArray()[k], inertial.getAtIndex(JAVA_DOUBLE, 6L * j + 3 + k));
+                    }
+                }
+            }
+        }
+    }
+
+    /** Dates near a reference one, and up to the given number of weeks away. */
+    static List<AbsoluteDate> dates(AbsoluteDate near, int n, double weeks) {
+        List<AbsoluteDate> out = new ArrayList<>(List.of(near));
+        while (out.size() < n) out.add(near.shiftedBy((R.nextDouble() * 2 - 1) * (out.size() % 2 == 0 ? 7200 : 604800 * weeks)));
+        return out;
+    }
+
+    static void files(List<Path> files) throws IOException {
+        int accepted = 0, refused = 0, unpropagated = 0;
+        for (Path file : files) {
+            String text = Files.readString(file), name = file.getFileName().toString(), why = null;
+            Messages java = null;
+            try { java = java(text); } catch (RuntimeException e) { why = e.getMessage(); }
+            try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
+                compare(java == null ? new Messages(List.of(), List.of(), List.of()) : java, rust);
+                if (java == null) { System.out.println("     only Orekit refuses it: " + why); differ++; }
+            } catch (IOException e) {
+                compared++;
+                if (java != null) { System.out.println("     " + e.getMessage()); differ++; }
+            }
+            if (java == null) { refused++; report(name + " refused by both"); continue; }
+            accepted++;
+            for (var m : java.broadcasts) unpropagated += orbits(List.of(m), dates(m.getDate(), 40, 2));
+            for (var m : java.sbas) sbas(List.of(m), null, dates(m.getDate(), 40, 0.1));
+            report(name + ", " + java.size() + " messages");
+        }
+        if (unpropagated > 0) System.out.println("note: Orekit has no orbit for " + unpropagated + " of the states");
+        System.out.println(accepted + " files read, " + refused + " refused by both");
+        if (accepted == 0) failures++;
+    }
+
+    static double near(double x) { return x * (R.nextDouble() * 2 - 1); }
+
+    /** A message with random contents, within and beyond what satellites send. */
+    static GNSSOrbitalElements<?> random(int system, boolean wild) {
+        SatelliteSystem s = RustGnss.SYSTEMS.get(system);
+        TimeScales t = DataContext.getDefault().getTimeScales();
+        GNSSDate toe = new GNSSDate(R.nextInt(s == SatelliteSystem.BEIDOU ? 1200 : 2500), R.nextInt(5) == 0 ? R.nextInt(2) * 604800.0 : R.nextDouble() * 604800, s, t);
+        GNSSDate toc = R.nextInt(4) == 0 ? new GNSSDate(toe.getWeekNumber() + R.nextInt(3) - 1, R.nextInt(604800), s, t) : toe;
+        double mu = s == SatelliteSystem.GALILEO || s == SatelliteSystem.BEIDOU ? 3.986004418e14 : 3.986005e14;
+        double e = wild ? switch (R.nextInt(5)) { case 0 -> 0; case 1 -> 1 - Math.pow(10, -1 - 5 * R.nextDouble()); case 2 -> 1e-9 * R.nextDouble(); default -> R.nextDouble() * 0.95; } : 0.02 * R.nextDouble();
+        double mean = wild ? switch (R.nextInt(5)) { case 0 -> near(0.2); case 1 -> near(1e-3); case 2 -> near(100); case 3 -> R.nextInt(5) * Math.PI / 2; default -> near(Math.PI); } : near(Math.PI);
+        double a = wild ? 6.4e6 + 5e7 * R.nextDouble() : 2.6e7 + near(4e6);
+        KeplerianOrbit o = new KeplerianOrbit(a, e, wild ? R.nextDouble() * Math.PI : 0.96 + near(0.05), near(Math.PI), near(Math.PI), mean, PositionAngleType.MEAN, GCRF, toe.getDate(), mu);
+        double k = wild ? 10 : 1;
+        double[] v = {R.nextBoolean() ? near(0.01) : 0, near(5e-9 * k), R.nextBoolean() ? near(1e-13) : 0, near(1e-9), near(9e-9), near(1e-5 * k), near(1e-5 * k), near(400 * k), near(200 * k), near(4e-7 * k), near(4e-7 * k),
+            near(1e-3), near(1e-10), near(1e-17), near(1e-8)};
+        int prn = 1 + R.nextInt(60);
+        return switch (system) {
+            case 0 -> R.nextBoolean()
+                ? new GPSLegacyNavigationMessage(t, "LNAV", prn, toe, o, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], toc, toe, 1, 1, 2, 0, 4, 0, 0)
+                : new GPSCivilianNavigationMessage(true, t, "CNV2", prn, toe, o, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], toc, toe, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            case 1 -> new GalileoNavigationMessage(t, "INAV", prn, toe, o, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], toc, toe, 1, 0, 1e-9, 2e-9, 3, 0);
+            case 2 -> new BeidouLegacyNavigationMessage(false, t, "D1", prn, toe, o, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], toc, toe, 1, 1, 0, 1e-9, 2e-9, 2);
+            case 3 -> new QZSSLegacyNavigationMessage(t, "LNAV", prn, toe, o, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], toc, toe, 1, 1, 2, 0, 4, 0, 0);
+            default -> new NavICLegacyNavigationMessage(t, "LNAV", prn, toe, o, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], toc, toe, 1, 1, 2, 0, 4, 0, 0);
+        };
+    }
+
+    /** The lines whose contents are read: not those of records without an orbit, nor the date of the program run. */
+    static List<Integer> linesRead(List<String> lines) {
+        List<Integer> out = new ArrayList<>();
+        boolean orbit = true;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (line.startsWith(">")) orbit = line.startsWith("> EPH") && !line.contains("OC");
+            if (orbit && !line.contains("PGM / RUN BY")) out.add(i);
+        }
+        return out;
+    }
+
+    /** Whether a message has no date, or a week number or time in the week beyond all reason, which only Orekit accepts. */
+    static boolean absurd(Messages messages) {
+        return messages.glonass.stream().anyMatch(m -> m.getDate().getAttoSeconds() == 1_000_000_000_000_000_000L - 255 || m.getDate().getAttoSeconds() < 0) || messages.broadcasts.stream().map(RustGnss::fields).anyMatch(w -> IntStream.of(2, 6, 10).anyMatch(k -> Math.abs(w[k]) > 900_000 || Math.abs(Double.longBitsToDouble(w[k + 1])) > 1e12));
+    }
+
+    /** Damages files at random places: both sides must refuse the same ones, and read the same from the others. */
+    static void damaged(List<Path> files, int rounds) throws IOException {
+        int accepted = 0, refused = 0;
+        Map<String, Integer> only = new TreeMap<>();
+        String[] symbols = {" ", "0", "9", "-", ".", "D", "E", "x", "\t", "\u00e9", "G", "R", "+", "N", "d"};
+        for (Path file : files) {
+            List<String> original = Files.readAllLines(file);
+            // enough of the longest file
+            if (original.size() > 200) original = original.subList(0, 200);
+            List<Integer> places = linesRead(original);
+            if (places.isEmpty()) continue;
+            for (int round = 0; round < rounds; round++) {
+                List<String> lines = new ArrayList<>(original);
+                int at = places.get(R.nextInt(places.size()));
+                if (at >= lines.size()) continue;
+                String line = lines.get(at);
+                int column = line.isEmpty() ? 0 : R.nextInt(line.length());
+                int kind = R.nextInt(8);
+                switch (kind) {
+                    case 0 -> lines.remove(at);
+                    case 1 -> lines.add(at, line);
+                    case 2 -> lines.set(at, line.substring(0, column));
+                    case 3 -> lines.set(at, line.substring(0, column) + " " + line.substring(column));
+                    case 4 -> lines.set(at, "");
+                    default -> { if (!line.isEmpty()) lines.set(at, line.substring(0, column) + symbols[R.nextInt(symbols.length)] + line.substring(column + 1)); }
+                }
+                String text = String.join(R.nextInt(3) == 0 ? "\r\n" : "\n", lines) + "\n";
+                Messages java = null;
+                String why = "";
+                try { java = java(text); } catch (RuntimeException e) { why = e.toString(); }
+                try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
+                    if (java == null) { only.merge("Rust only: " + file.getFileName() + " kind " + kind + " line " + at + " [" + lines.get(at) + "] " + why, 1, Integer::sum); compared++; differ++; }
+                    else { accepted++; long before = differ; compare(java, rust); if (differ != before) only.merge("differs: " + file.getFileName() + " kind " + kind + " [" + line + "] -> [" + lines.get(at) + "]", 1, Integer::sum); }
+                } catch (IOException e) {
+                    compared++;
+                    if (java == null) refused++;
+                    // deliberate differences
+                    else if (!e.getMessage().endsWith("within a message") && !absurd(java)) { only.merge("Orekit only: " + file.getFileName() + " " + e.getMessage(), 1, Integer::sum); differ++; }
+                }
+            }
+        }
+        only.keySet().stream().limit(25).forEach(s -> System.out.println("     " + s));
+        report("damaged files, " + accepted + " read and " + refused + " refused by both");
+        if (accepted == 0 || refused == 0) failures++;
+    }
+
+    /** Files that stop early: only whole messages may be taken. */
+    static void truncated(List<Path> files) throws IOException {
+        int refused = 0, zeros = 0;
+        for (Path file : files) {
+            List<String> lines = Files.readAllLines(file);
+            for (int n = 0; n < Math.min(lines.size(), 120); n++) {
+                String text = String.join("\n", lines.subList(0, n)) + "\n";
+                Messages java = null;
+                try { java = java(text); } catch (RuntimeException e) { }
+                try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
+                    compare(java == null ? new Messages(List.of(), List.of(), List.of()) : java, rust);
+                    if (java == null) differ++;
+                } catch (IOException e) { refused++; if (java != null) zeros++; }
+            }
+        }
+        report("files cut after any line, " + refused + " refused, of which Orekit takes " + zeros);
+    }
+
+    /** Same files with another idea of which weeks the numbers mean. */
+    static void rollover(List<Path> files) throws IOException {
+        DateComponents before = GNSSDate.getRolloverReference();
+        for (DateComponents reference : List.of(new DateComponents(1990, 1, 1), new DateComponents(2045, 6, 1))) {
+            GNSSDate.setRolloverReference(reference);
+            for (Path file : files) {
+                byte[] text = Files.readAllBytes(file);
+                try (RustGnss rust = new RustGnss(ctx, text, reference)) { compare(java(new String(text, StandardCharsets.UTF_8)), rust); }
+            }
+        }
+        GNSSDate.setRolloverReference(before);
+        report("files with other references for the week number");
+    }
+
+    static void speed(Path file) throws IOException {
+        byte[] text = Files.readAllBytes(file);
+        List<GNSSOrbitalElements<?>> satellites = new ArrayList<>();
+        for (int i = 0; i < 32; i++) satellites.add(random(i % 5, false));
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        int m = 1000, n = satellites.size();
+        List<AbsoluteDate> dates = IntStream.range(0, m).mapToObj(i -> start.shiftedBy(30.0 * i)).toList();
+        Frame usual = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        List<GNSSPropagator<?>> propagators = new ArrayList<>();
+        for (var e : satellites) propagators.add(propagator(e, usual));
+        double[] best = new double[8];
+        Arrays.fill(best, 1e18);
+        double sum = 0;
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment messages = RustGnss.messages(a, satellites), epochs = RustTles.epochs(a, dates), spins = a.allocate(56L * m, 8), out = a.allocate(48L * n * m, 8), clocks = a.allocate(24L * n * m, 8);
+            for (int round = 0; round < 12; round++) {
+                long[] t = new long[9];
+                t[0] = System.nanoTime();
+                sum += java(new String(text, StandardCharsets.UTF_8)).size();
+                t[1] = System.nanoTime();
+                new RustGnss(ctx, text).close();
+                t[2] = System.nanoTime();
+                for (var p : propagators) for (AbsoluteDate d : dates) sum += p.propagateInEcef(d).getPosition().getX();
+                t[3] = System.nanoTime();
+                RustGnss.states(false, messages, m, epochs, null, out, 1);
+                t[4] = System.nanoTime();
+                for (int i = 0; i < n; i++) {
+                    var clock = new ClockCorrectionsProvider(satellites.get(i), satellites.get(i).getCycleDuration());
+                    for (AbsoluteDate d : dates) sum += clock.getAdditionalData(new SpacecraftState(propagators.get(i).propagateOrbit(d)))[0];
+                }
+                t[5] = System.nanoTime();
+                for (int threads : new int[] {1, 4}) {
+                    RustFrames.transforms(ctx, RustFrames.Change.ITRF_TO_GCRF, m, epochs, spins, threads);
+                    RustGnss.states(false, messages, m, epochs, spins, out, threads);
+                    RustGnss.clocks(messages, m, epochs, out, clocks, threads);
+                    t[threads == 1 ? 6 : 7] = System.nanoTime();
+                }
+                for (int k = 0; k < 7; k++) best[k] = Math.min(best[k], t[k + 1] - t[k]);
+            }
+        }
+        System.out.printf("reading %.0f kB: Orekit %.1f ms, Rust %.2f ms (%.0fx)%n", text.length / 1e3, best[0] / 1e6, best[1] / 1e6, best[0] / best[1]);
+        System.out.printf("%d satellites at %d dates, ns per point: Earth-fixed Orekit %.0f, Rust %.0f (%.0fx); GCRF and clocks Orekit %.0f, Rust %.0f (%.0fx), with 4 threads %.0f (%.0fx)%s%n", n, m,
+            best[2] / n / m, best[3] / n / m, best[2] / best[3], best[4] / n / m, best[5] / n / m, best[4] / best[5], best[6] / n / m, best[4] / best[6], sum == 0 ? "!" : "");
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation");
+        int size = args.length > 0 ? Integer.parseInt(args[0]) : 1;
+        ctx = new RustContext(data);
+        arena = Arena.ofConfined();
+        itrf = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
+        List<Path> files;
+        try (var list = Files.list(folder)) { files = list.sorted().toList(); }
+
+        for (boolean wild : new boolean[] {false, true}) for (int system = 0; system < 5; system++) {
+            int failed = 0;
+            for (int i = 0; i < 40 * size; i++) {
+                List<GNSSOrbitalElements<?>> group = new ArrayList<>();
+                for (int k = 0; k < 5; k++) group.add(random(system, wild));
+                AbsoluteDate near = group.getFirst().getDate();
+                List<AbsoluteDate> dates = dates(near, 41, 1);
+                // whole and half cycles of week numbers away, where the time since the reference jumps
+                double cycle = group.getFirst().getCycleDuration();
+                for (double x : new double[] {0.5, -0.5, 1, -1, 1.5}) { dates.add(near.shiftedBy(x * cycle)); dates.add(near.shiftedBy(x * cycle + near(1))); }
+                failed += orbits(group, dates);
+            }
+            report("random " + RustGnss.SYSTEMS.get(system) + (wild ? " elements of any shape" : " elements like those broadcast") + (failed > 0 ? " (" + failed + " without orbit in Orekit)" : ""));
+        }
+        files(files);
+        List<Path> good = files.stream().filter(f -> { try { java(Files.readString(f)); return true; } catch (Exception e) { return false; } }).toList();
+        rollover(good);
+        truncated(good);
+        damaged(good, 60 * size);
+        speed(folder.resolve("brdc0130.22g"));
+
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}
