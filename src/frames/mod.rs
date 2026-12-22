@@ -4,7 +4,7 @@
 //! dates were asked before. This module always computes the exact transform, which is what Orekit's
 //! `FramesFactory.getNonInterpolatingTransform` returns. Passing a [`NutationGrid`] trades the last bits
 //! (at most 3.3e-16 rad, see `examples/frames.rs`) for speed.
-mod dual;
+pub(crate) mod dual;
 mod eop;
 mod equinox;
 mod grid;

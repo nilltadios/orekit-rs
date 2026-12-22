@@ -7,11 +7,13 @@ use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
-use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
+use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
 use crate::propagation::{propagate, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
+
+mod elements;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
 pub const ABI_VERSION: i32 = 10;
@@ -370,7 +372,7 @@ pub unsafe extern "C" fn orekit_rs_kepler_convert(to_states: i32, kind: i32, mu:
             let (p, v) = Keplerian::new(*x, kind).position_velocity(mu);
             [p.x, p.y, p.z, v.x, v.y, v.z]
         } else {
-            Keplerian::from_state(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5]), mu, kind).elements()
+            Keplerian::from_state(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5]), mu, kind).map_or([f64::NAN; 6], |k| k.elements())
         };
     }
     0

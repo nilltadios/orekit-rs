@@ -1,4 +1,11 @@
-//! Keplerian elements and two-body motion.
+//! Orbital elements and two-body motion.
+mod argument;
+mod circular;
+mod equinoctial;
+mod keplerian_partials;
+pub use circular::Circular;
+pub use equinoctial::Equinoctial;
+
 use crate::math::fast::{self, asinh, atan, atan2, cbrt, normalize_angle, sin, sin_cos, sinh, tanh};
 use crate::math::lanes::{sum_of_products, Lanes};
 use crate::math::Vector3;
@@ -24,10 +31,7 @@ pub fn convert_anomaly(from: Anomaly, value: f64, e: f64, to: Anomaly) -> f64 {
         Mean => eccentric_from_mean(e, value),
         True => {
             let (s, c) = sin_cos(value);
-            if open { asinh((e * e - 1.0).sqrt() * s / (1.0 + e * c)) } else {
-                let beta = e / (1.0 + (1.0 - e * e).sqrt());
-                value - 2.0 * atan(beta * s / (1.0 + beta * c))
-            }
+            if open { asinh((e * e - 1.0).sqrt() * s / (1.0 + e * c)) } else { eccentric_from_true(e, value, (s, c)) }
         }
     };
     match to {
@@ -41,6 +45,11 @@ pub fn convert_anomaly(from: Anomaly, value: f64, e: f64, to: Anomaly) -> f64 {
             eccentric + 2.0 * atan(beta * s / (1.0 - beta * c))
         }
     }
+}
+
+fn eccentric_from_true(e: f64, value: f64, (s, c): (f64, f64)) -> f64 {
+    let beta = e / (1.0 + (1.0 - e * e).sqrt());
+    value - 2.0 * atan(beta * s / (1.0 + beta * c))
 }
 
 // constants of the starting value for Kepler's equation
@@ -137,18 +146,82 @@ fn hyperbolic_from_mean(e: f64, mean: f64) -> f64 {
     asinh(s)
 }
 
+/// Orbital elements: five constants of two-body motion and an angle of some kind along the orbit.
+pub trait Elements: Copy {
+    fn new(elements: [f64; 6], kind: Anomaly) -> Self;
+    fn elements(&self) -> [f64; 6];
+    /// True where Orekit refuses to build the orbit.
+    fn refused(&self) -> bool;
+    /// The angle converted to another kind.
+    fn angle(&self, kind: Anomaly) -> f64;
+    /// Elements of the orbit through a position and velocity, for central attraction `mu`; `None` if these elements
+    /// cannot describe it.
+    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self>;
+    /// The same, rounded as when Orekit converts a `CartesianOrbit` instead of coordinates.
+    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> { Self::from_state(p, v, mu, kind) }
+    fn position_velocity(&self, mu: f64) -> (Vector3, Vector3);
+    /// The same orbit `dt` seconds later, with the kind of angle Orekit then uses.
+    fn shifted(&self, mu: f64, dt: f64) -> Self;
+    fn response(&self, mu: f64) -> Response;
+}
+
+/// What integrating elements needs to know at one point of an orbit.
+#[derive(Clone, Copy, Debug)]
+pub struct Response {
+    pub position: Vector3,
+    pub velocity: Vector3,
+    /// Partial derivatives of each element with respect to velocity.
+    pub partials: [Vector3; 6],
+    /// Rate of the angle in two-body motion (rad/s).
+    pub rate: f64,
+}
+
+/// Mean motion (rad/s).
+fn mean_motion(a: f64, mu: f64) -> f64 { let a = a.abs(); (mu / a).sqrt() / a }
+
 /// Keplerian elements: semi-major axis (m, negative for a hyperbola), eccentricity, inclination, argument of
 /// perigee, right ascension of the ascending node and anomaly (rad).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keplerian { pub a: f64, pub e: f64, pub i: f64, pub perigee: f64, pub node: f64, pub anomaly: f64, pub kind: Anomaly }
 
 impl Keplerian {
-    pub fn new([a, e, i, perigee, node, anomaly]: [f64; 6], kind: Anomaly) -> Self { Self { a, e, i, perigee, node, anomaly, kind } }
-    pub fn elements(&self) -> [f64; 6] { [self.a, self.e, self.i, self.perigee, self.node, self.anomaly] }
-    pub fn anomaly(&self, kind: Anomaly) -> f64 { convert_anomaly(self.kind, self.anomaly, self.e, kind) }
+    /// Position and velocity where the sines and cosines of the node, perigee and inclination are given, and of the
+    /// eccentric anomaly for an ellipse or the true anomaly for a hyperbola.
+    fn place(&self, mu: f64, directions: [(f64, f64); 3], (s, c): (f64, f64)) -> (Vector3, Vector3) {
+        let axes = axes(directions);
+        let (a, e) = (self.a, self.e);
+        let (p, v) = if a > 0.0 {
+            let width = ((1.0 - e) * (1.0 + e)).sqrt();
+            let factor = (mu / a).sqrt() / (1.0 - e * c);
+            ([a * (c - e), a * s * width], [-s * factor, c * width * factor])
+        } else {
+            let f = a * (1.0 - e * e);
+            let (r, speed) = (f / (1.0 + e * c), (mu / f).sqrt());
+            ([r * c, r * s], [-speed * s, speed * (e + c)])
+        };
+        (Vector3::combine(p, axes), Vector3::combine(v, axes))
+    }
 
-    /// Elements of the orbit through a position and velocity, for central attraction `mu`.
-    pub fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Self {
+    fn directions(&self) -> [(f64, f64); 3] { [sin_cos(self.node), sin_cos(self.perigee), sin_cos(self.i)] }
+}
+
+/// Unit vectors towards perigee and 90 degrees ahead of it.
+fn axes([(sr, cr), (sp, cp), (si, ci)]: [(f64, f64); 3]) -> [Vector3; 2] {
+    let (crcp, crsp, srcp, srsp) = (cr * cp, cr * sp, sr * cp, sr * sp);
+    [Vector3::new(crcp - ci * srsp, srcp + ci * crsp, si * sp), Vector3::new(-crsp - ci * srcp, -srsp + ci * crcp, si * cp)]
+}
+
+impl Elements for Keplerian {
+    fn new([a, e, i, perigee, node, anomaly]: [f64; 6], kind: Anomaly) -> Self { Self { a, e, i, perigee, node, anomaly, kind } }
+    fn elements(&self) -> [f64; 6] { [self.a, self.e, self.i, self.perigee, self.node, self.anomaly] }
+    fn angle(&self, kind: Anomaly) -> f64 { convert_anomaly(self.kind, self.anomaly, self.e, kind) }
+
+    fn refused(&self) -> bool {
+        let (a, e) = (self.a, self.e);
+        a * (1.0 - e) < 0.0 || e < 0.0 || a <= 0.0 && 1.0 + e * fast::cos(self.angle(Anomaly::True)) <= 0.0
+    }
+
+    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
         let up = Vector3::new(0.0, 0.0, 1.0);
         let momentum = p.cross(v);
         let m2 = momentum.norm_sq();
@@ -171,39 +244,38 @@ impl Keplerian {
         let y = p.dot(momentum.cross(towards_node)) / m2.sqrt();
         let truth = convert_anomaly(Anomaly::Eccentric, eccentric, e, Anomaly::True);
         let anomaly = if kind == Anomaly::True { truth } else { convert_anomaly(Anomaly::Eccentric, eccentric, e, kind) };
-        Self { a, e, i, perigee: atan2(y, x) - truth, node, anomaly, kind }
+        Some(Self { a, e, i, perigee: atan2(y, x) - truth, node, anomaly, kind })
     }
 
-    /// Unit vectors towards perigee and 90 degrees ahead of it.
-    fn axes(&self) -> [Vector3; 2] {
-        let ((sr, cr), (sp, cp), (si, ci)) = (sin_cos(self.node), sin_cos(self.perigee), sin_cos(self.i));
-        let (crcp, crsp, srcp, srsp) = (cr * cp, cr * sp, sr * cp, sr * sp);
-        [Vector3::new(crcp - ci * srsp, srcp + ci * crsp, si * sp), Vector3::new(-crsp - ci * srcp, -srsp + ci * crcp, si * cp)]
+    fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) {
+        let kind = if self.a > 0.0 { Anomaly::Eccentric } else { Anomaly::True };
+        self.place(mu, self.directions(), sin_cos(self.angle(kind)))
     }
 
-    pub fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) {
-        let axes = self.axes();
-        let (a, e) = (self.a, self.e);
-        let (p, v) = if a > 0.0 {
-            let width = ((1.0 - e) * (1.0 + e)).sqrt();
-            let (s, c) = sin_cos(self.anomaly(Anomaly::Eccentric));
-            let factor = (mu / a).sqrt() / (1.0 - e * c);
-            ([a * (c - e), a * s * width], [-s * factor, c * width * factor])
-        } else {
-            let (s, c) = sin_cos(self.anomaly(Anomaly::True));
-            let f = a * (1.0 - e * e);
-            let (r, speed) = (f / (1.0 + e * c), (mu / f).sqrt());
-            ([r * c, r * s], [-speed * s, speed * (e + c)])
-        };
-        (Vector3::combine(p, axes), Vector3::combine(v, axes))
+    fn shifted(&self, mu: f64, dt: f64) -> Self {
+        if dt == 0.0 { return *self; }
+        Self { anomaly: self.angle(Anomaly::Mean) + mean_motion(self.a, mu) * dt, kind: Anomaly::Mean, ..*self }
     }
 
-    /// Mean motion (rad/s).
-    pub fn mean_motion(&self, mu: f64) -> f64 { let a = self.a.abs(); (mu / a).sqrt() / a }
-
-    /// The same orbit `dt` seconds later.
-    pub fn shifted(&self, mu: f64, dt: f64) -> Self {
-        Self { anomaly: self.anomaly(Anomaly::Mean) + self.mean_motion(mu) * dt, kind: Anomaly::Mean, ..*self }
+    fn response(&self, mu: f64) -> Response {
+        let (e, kind, ellipse) = (self.e, self.kind, self.a > 0.0);
+        let directions = self.directions();
+        let truth = if ellipse && kind == Anomaly::Mean { (f64::NAN, f64::NAN) } else { sin_cos(self.angle(Anomaly::True)) };
+        let eccentric = if ellipse && kind == Anomaly::True { eccentric_from_true(e, self.anomaly, truth) } else { self.angle(Anomaly::Eccentric) };
+        let at = if ellipse { sin_cos(eccentric) } else { truth };
+        let (position, velocity) = self.place(mu, directions, at);
+        let [_, perigee, inclination] = directions;
+        let mut partials = if ellipse { keplerian_partials::ellipse(self, mu, position, velocity, inclination, perigee) }
+            else { keplerian_partials::hyperbola(self, mu, position, velocity, inclination) };
+        let n = mean_motion(self.a, mu);
+        if kind == Anomaly::Mean { return Response { position, velocity, partials, rate: n }; }
+        let anomalies = if ellipse { keplerian_partials::ellipse_anomalies(e, at, partials[5], partials[1]) }
+            else { keplerian_partials::hyperbola_anomalies(e, eccentric, partials[5], partials[1]) };
+        let open = (1.0 - e * e).abs();
+        let k = 1.0 + e * truth.1;
+        let rate;
+        (partials[5], rate) = if kind == Anomaly::Eccentric { (anomalies[0], n * k / open) } else { (anomalies[1], n * k * k / (open * open.sqrt())) };
+        Response { position, velocity, partials, rate }
     }
 }
 
@@ -221,7 +293,7 @@ pub fn propagate_kepler(orbits: &[(Epoch, Keplerian)], mu: f64, dates: &[Epoch],
 }
 
 fn one_orbit(start: Epoch, k: &Keplerian, mu: f64, dates: &[Epoch], out: &mut [[f64; 6]]) {
-    let mean = Keplerian { anomaly: k.anomaly(Anomaly::Mean), kind: Anomaly::Mean, ..*k };
+    let mean = Keplerian { anomaly: k.angle(Anomaly::Mean), kind: Anomaly::Mean, ..*k };
     let mut done = 0;
     if k.a > 0.0 {
         #[cfg(target_arch = "x86_64")]
@@ -242,8 +314,8 @@ fn one_orbit(start: Epoch, k: &Keplerian, mu: f64, dates: &[Epoch], out: &mut [[
 /// `position_velocity` for `W` dates at a time; returns how many dates were done.
 #[inline(always)]
 fn ellipse<const W: usize>(start: Epoch, k: &Keplerian, mu: f64, dates: &[Epoch], out: &mut [[f64; 6]]) -> usize {
-    let [u, v] = k.axes();
-    let (a, e, n) = (k.a, k.e, k.mean_motion(mu));
+    let [u, v] = axes(k.directions());
+    let (a, e, n) = (k.a, k.e, mean_motion(k.a, mu));
     let width = ((1.0 - e) * (1.0 + e)).sqrt();
     let speed = (mu / a).sqrt();
     for (dates, out) in dates.chunks_exact(W).zip(out.chunks_exact_mut(W)) {
@@ -296,7 +368,7 @@ mod tests {
         for (a, e) in [(7e6, 0.001), (2.6e7, 0.7), (-3e7, 1.4)] {
             let k = Keplerian::new([a, e, 0.9, 0.4, 1.1, 0.3], Anomaly::True);
             let (p, v) = k.position_velocity(mu);
-            let back = Keplerian::from_state(p, v, mu, Anomaly::True);
+            let back = Keplerian::from_state(p, v, mu, Anomaly::True).unwrap();
             for (x, y) in k.elements().into_iter().zip(back.elements()) { assert!((x - y).abs() < 1e-10 * x.abs().max(1.0), "{x} {y}"); }
         }
     }

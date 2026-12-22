@@ -15,6 +15,11 @@ impl Dual {
         let (s, c) = sin_cos(self.v);
         (Self { v: s, d: c * self.d }, Self { v: c, d: -s * self.d })
     }
+    /// self / b
+    pub fn over(self, b: Self) -> Self {
+        let inverse = 1.0 / b.v;
+        Self { v: self.v * inverse, d: linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse) }
+    }
     pub fn polynomial(c: &[f64], t: Self) -> Self { c.iter().rev().fold(Self::constant(0.0), |p, &a| p * t + Self::constant(a)) }
 }
 
