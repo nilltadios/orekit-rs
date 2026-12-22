@@ -78,13 +78,13 @@ td.ok span{color:var(--ok);font-family:SansB}
 #cover .key .b::before{background:var(--bad)}
 #cover .how{font-size:20px;color:var(--soft);margin-top:70px}
 #cover svg{position:absolute;right:-150px;top:-60px;width:960px;height:960px}
-#index h2{margin:0 0 20px}
-.lists{columns:4;column-gap:38px;column-fill:auto;height:730px}
-.list h3{font-size:20px;margin:0 0 8px;padding-bottom:5px;border-bottom:2px solid var(--ink)}
+.index h2{margin:0 0 20px}
+.lists{columns:3;column-gap:48px;column-fill:auto;height:730px}
+.list h3{font-size:22px;margin:0 0 8px;padding-bottom:5px;border-bottom:2px solid var(--ink)}
 .list h3{break-after:avoid;white-space:nowrap}.list h3 i{font-style:normal;color:var(--soft);font-family:Sans;margin-left:6px}
 .list ol{list-style:none;padding:0;margin-bottom:22px}
-.list a{display:flex;gap:9px;font-size:16.5px;line-height:1.2;color:var(--ink);text-decoration:none;padding:4.6px 0;break-inside:avoid}
-.list a b{font:400 17px/1.15 Display;width:34px;flex:none;color:var(--soft)}
+.list a{display:flex;gap:9px;font-size:19px;line-height:1.2;color:var(--ink);text-decoration:none;padding:4.6px 0;break-inside:avoid}
+.list a b{font:400 19.5px/1.15 Display;width:40px;flex:none;color:var(--soft)}
 .list a:hover,.list a:focus-visible{color:var(--bad);outline:0;text-decoration:underline}
 /* narrow screens: one long page */
 .flow #stage{position:static;width:auto;height:auto;transform:none!important}
@@ -110,7 +110,8 @@ td.ok span{color:var(--ok);font-family:SansB}
 <p class="how">Arrow keys or the bar below: change slide. O: Java output. I: overview. F: full screen.</p></div>
 <svg viewBox="-500 -500 1000 1000" aria-hidden="true" id="rose"></svg>
 </section>
-<section class="slide" id="index" aria-label="Overview"><h2>Overview</h2><div class="lists">{{LISTS}}</div></section>
+<section class="slide index" id="index" aria-label="Overview: wrong results"><h2>Overview</h2><div class="lists">{{LISTS}}</div></section>
+<section class="slide index" id="index2" aria-label="Overview: other findings"><h2>Overview, continued</h2><div class="lists">{{OTHERS}}</div></section>
 {{SLIDES}}
 <nav id="edge" aria-label="Slides"></nav>
 </main>

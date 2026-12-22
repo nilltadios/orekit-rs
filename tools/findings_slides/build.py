@@ -47,6 +47,7 @@ def bars(f):
         if low < 0: left, right = 330, W - 80
         at = lambda v: left + (v - low) / ((high - low) or 1) * (right - left)
         zero, ticks = at(0), []
+        high = high or 1
     n, heads = len(data), len(rows) - len(data)
     bar = min(46, (430 - heads * 36) / n - 12)
     body = []
@@ -175,7 +176,7 @@ def main(repo, output, page):
     java = {}
     for l in Path(output).read_text().splitlines():
         for i in re.match(r"(?:F\d+ +)*", l)[0].split(): java.setdefault(i, []).append(re.sub(r"^(F\d+ +)+", "", l).rstrip())
-    known = re.findall(r"^\*\*(F\d+)\.", (ROOT / "docs/UPSTREAM-FINDINGS.md").read_text(), re.M)
+    known = [i for h in re.findall(r"^\*\*(F\d+(?: and F\d+)*)\.", (ROOT / "docs/UPSTREAM-FINDINGS.md").read_text(), re.M) for i in h.split(" and ")]
     problems = [f"{i} has no slide" for i in known if i not in {s["id"] for s in SLIDES}] + [f"{s['id']} is not in the findings" for s in SLIDES if s["id"] not in known]
     for s in SLIDES:
         for p in s["proof"]:
@@ -200,9 +201,9 @@ def main(repo, output, page):
 {"" if "code out" in code else f'<details class="java"><summary>Java output</summary><pre>{esc(rows)}</pre></details>'}
 </section>''')
     store.write_text(json.dumps(kept, indent=1, ensure_ascii=False) + "\n")
-    lists = "".join(f'<div class="list {g}"><h3>{esc(n)} <i>{sum(s["group"] == g for s in SLIDES)}</i></h3><ol>' + "".join(f'<li><a href="#{s["id"]}"><b>{s["id"]}</b>{esc(s["short"])}</a></li>' for s in SLIDES if s["group"] == g) + "</ol></div>" for g, n in GROUPS)
+    listed = lambda groups: "".join(f'<div class="list {g}"><h3>{esc(n)} <i>{sum(s["group"] == g for s in SLIDES)}</i></h3><ol>' + "".join(f'<li><a href="#{s["id"]}"><b>{s["id"]}</b>{esc(s["short"])}</a></li>' for s in SLIDES if s["group"] == g) + "</ol></div>" for g, n in groups)
     text = (HERE / "template.html").read_text()
-    for k, v in dict(COUNT=str(len(SLIDES)), COMMIT=COMMIT, SLIDES="\n".join(sections), LISTS=lists).items(): text = text.replace("{{" + k + "}}", v)
+    for k, v in dict(COUNT=str(len(SLIDES)), COMMIT=COMMIT, SLIDES="\n".join(sections), LISTS=listed(GROUPS[:1]), OTHERS=listed(GROUPS[1:])).items(): text = text.replace("{{" + k + "}}", v)
     text = text.replace("{{FONTS}}", fonts("".join(sorted(set(re.sub(r"<[^>]+>", "", html.unescape(text)))))))
     Path(page).write_text(text)
     print(f"{page}: {len(SLIDES)} findings, {len(text) / 1024:.0f} kB, {sum(len(s['proof']) for s in SLIDES)} statements found in the Java output")

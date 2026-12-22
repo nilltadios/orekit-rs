@@ -19,6 +19,7 @@ Nothing here has been run on a GPU; these are judgements from the CPU work, for 
 | Manoeuvres | Fair | Each satellite breaks its integration at other dates, so batches run out of step. Impulses with common dates, as in Monte Carlo studies of one plan, fit well. |
 | GNSS broadcast orbits | Fair | Independent points and little data, but a constellation has only some 130 satellites, so the CPU is rarely the limit. GLONASS integrates in fixed steps with a simple force, which also fits. |
 | Files of any kind | Poor | Parsing is branches and memory traffic. |
+| Combinations of GNSS observations, antenna corrections | Poor | A few operations per observation or about 0.1 us per direction; reading the file takes longer. |
 | Conjunction screening (all pairs) | Good | Not ported; follows from batch SGP4. |
 | Precession-nutation series | Poor | 1,312 terms, but one table every three hours serves every satellite, so the CPU cost is already gone in `fast` mode. |
 | One satellite, one orbit | Poor | Steps depend on each other; the CPU wins. |

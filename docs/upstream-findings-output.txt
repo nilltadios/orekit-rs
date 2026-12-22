@@ -159,3 +159,47 @@ F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors t
 F1    FastMath.rint(-0.5) = 0.0, Math.rint(-0.5) = -0.0
 F2    new TimeOffset(-1e-20) = -1 s + 1000000000000000000 as; isZero = false, toDouble = 0.0, equals ZERO = false, compareTo ZERO = -1
 F3    (-1 as) / 2 = -1 s + 999999999999999999 as; (-1 s) / 3 = -1 s + 666666666666666667 as
+F58    observation types on band 1 whose GPS signal is G02: D1M D1P D1R L1M S1M S1P S1R; C1M has G01
+F59    observation file with 4 observations, whole: 4 read
+F59    observation file with 4 observations, cut before the last line with END OF HEADER: 0 read
+F59    observation file with 4 observations, cut before the last line with MARKER TYPE: 0 read
+F59    observation file with 4 observations, cut before the last line with G02: 3 read
+F60    version 2 file with 2 epochs and one without satellites in between: org.orekit.errors.OrekitException: unable to parse line 17 of file AAAA00AAA_R_20190320000_15M_30S_MO.rnx:  19  2  1  0  2  0.0000000  0  1G01
+F60    version 2 file with 2 epochs and an event without lines in between: org.orekit.errors.OrekitException: unable to parse line 18 of file AAAA00AAA_R_20190320000_15M_30S_MO.rnx:   20000000.000
+F60    version 3 file with 2 epochs and an event with 0 header lines in between: org.orekit.errors.OrekitIllegalArgumentException: unknown satellite system >
+F60    version 3 file with 2 epochs and an event with 1 header lines in between: org.orekit.errors.OrekitException: unable to parse line 17 of file AAAA00AAA_R_20190320000_15M_30S_MO.rnx: OTHER                                                       MARKER NAME
+F61    14 observations of 100, all with a scale factor of 100: G01: C1C 100.0 L1C 100.0 D1C 100.0 S1C 100.0 C1W 100.0 L1W 100.0 D1W 100.0 S1W 100.0 C2W 100.0 L2W 100.0 D2W 100.0 S2W 100.0 C5Q 100.0 L5Q 100.0
+F62    version 2 observation of 100 with the scale factor line "    10     1    C1": G01: C1 10.0
+F62    version 2 observation of 100 with the scale factor line "    10     0": G01: C1 100.0
+F63    compressed file, 2019-01-31T23:59:42.000Z, G01: loss of lock 1, signal strength 7
+F63    compressed file, 2019-02-01T00:00:42.000Z, G02: loss of lock 0, signal strength 0
+F63    compressed file, 2019-02-01T00:01:42.000Z, G01: loss of lock 1, signal strength 7
+F65    version 2 file of several systems with PRN / # OF OBS: java.lang.NullPointerException: Cannot invoke "java.util.List.size()" because "types" is null
+F66    igs20-small.atx, antenna of C19 on 2016-01-01: C201, valid from 2017-11-04T23:59:42.000Z until 2018-06-12T23:59:41.999999899999998831Z
+F66    igs20-small.atx, antenna of C19 on 2018-01-01: C201, valid from 2017-11-04T23:59:42.000Z until 2018-06-12T23:59:41.999999899999998831Z
+F66    igs20-small.atx, antenna of C19 on 2018-08-01: C102, valid from 2018-06-14T08:46:42.000Z until 2018-11-10T23:59:41.999999899999998831Z
+F66    igs20-small.atx, antenna of C19 on 2030-01-01: C102, valid from 2018-06-14T08:46:42.000Z until 2018-11-10T23:59:41.999999899999998831Z
+F67   SINEX date 15:100:00000: 2015-04-10T00:00:00.000 UTC
+F67   SINEX date 15:200:00000: 2015-07-18T23:59:59.000 UTC
+F68   post-seismic corrections of TSKB -1 s after the earthquake of 2011-03-11T05:46:23.000: 1, together 15.74 mm
+F68   post-seismic corrections of TSKB  1 s after the earthquake of 2011-03-11T05:46:23.000: 4, together 0.00 mm
+F69   eccentricities given for 1988 to 1991 (0 m) and for 1995 (1 m up), on 1990-01-01: {0; 0; 0}
+F69   eccentricities given for 1988 to 1991 (0 m) and for 1995 (1 m up), on 1993-01-01: {1; 0; 0}
+F69   eccentricities given for 1988 to 1991 (0 m) and for 1995 (1 m up), on 1995-06-01: {1; 0; 0}
+F69   SLRF2008_150928_2015.09.28.snx, position lines of station 7839:
+F70    G061 02 2004-045A P 24:184:86382 24:185:86382 BLOCK IIR-B         
+F70    G061 1 0.6819 0.0013 -.0011 2 0.6819 0.0013 -.0011 IGS20_2317 A F
+F71   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of L1X, L2X, C1X, C2X: 0.00 m
+F71   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of L1X, L2X, C1X, C5X: -0.56 m
+F71   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of L1X, L5X, C1X, C5X: 0.00 m
+F71   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of L2X, L5X, C1X, C2X: 4.35 m
+F71   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of L2X, L5X, C1X, C5X: 3.79 m
+F71   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of L2X, L5X, C2X, C5X: -0.00 m
+F71   wide lane combination of C1X, C5X, 398.97 MHz
+F71   wide lane combination of C1X, C7X, 368.28 MHz
+F71   wide lane combination of C1X, C8X, 383.625 MHz
+F71   wide lane combination of C5X, C7X, -30.69 MHz
+F71   wide lane combination of C5X, C8X, -15.345 MHz
+F71   wide lane combination of C7X, C5X, 30.69 MHz
+F71   wide lane combination of C7X, C8X, 15.345 MHz
+F64    compressed file with a blank third line: still reading after 5 s, at java.base/java.lang.StringBuilder.append(StringBuilder.java:91)

@@ -266,6 +266,77 @@ slide("F36", "wrong", "Satellite navigation", "GLONASS time of day: Moscow or UT
       [r"messages without accelerations, propagated.*6\.4 m", r"time of day in Moscow as time.*1\.6 m"],
       (P + "propagation/numerical/GLONASSNumericalPropagator.java", 265, 265, [265]))
 
+slide("F71", "wrong", "Satellite navigation", "Melbourne-Wübbena mixes signal pairs",
+      "Combinations of two frequencies include pairs that do not belong together",
+      ["With phases and ranges on L1, L2 and L5, the Melbourne-Wübbena combination is given for six sets of signals. Three of them mix different pairs.",
+       "Without ambiguities it should be 0, also with ionospheric delay. With ranges on four signals, wide lanes are given for C5X, C7X and again for C7X, C5X."],
+      "Observations with three or more frequencies.",
+      bars("Melbourne-Wübbena combination without ambiguities, 10 m of ionospheric delay on G01 (m)",
+           ("L1, L2 with C1, C2", 0.00, OK, "0.00"), ("L1, L5 with C1, C5", 0.00, OK, "0.00"), ("L2, L5 with C2, C5", 0.00, OK, "0.00"),
+           ("L1, L2 with C1, C5", -0.56, BAD, "−0.56"), ("L2, L5 with C1, C2", 4.35, BAD, "4.35"), ("L2, L5 with C1, C5", 3.79, BAD, "3.79")),
+      [r"L1X, L2X, C1X, C2X: 0\.00 m", r"L1X, L2X, C1X, C5X: -0\.56 m", r"L1X, L5X, C1X, C5X: 0\.00 m", r"L2X, L5X, C1X, C2X: 4\.35 m", r"L2X, L5X, C1X, C5X: 3\.79 m", r"L2X, L5X, C2X, C5X: -0\.00 m", r"C5X, C7X, -30\.69", r"C7X, C5X, 30\.69"],
+      (P + "estimation/measurements/gnss/MelbourneWubbenaCombination.java", 153, 155, [155]))
+
+slide("F66", "wrong", "Satellite navigation", "Antenna given for dates when not in use",
+      "A satellite antenna is also given for dates when it was not in use",
+      ["An ANTEX file lists the antennas of a satellite number with the dates between which they are valid. `AntexLoader` puts them in a `TimeSpanMap` by their start only.",
+       "`igs20-small.atx` has two antennas for C19, one until June 2018 and one until November 2018. Both are also given for other years."],
+      "Dates before the first antenna of a satellite, after the last one or between two.",
+      table("Antenna of C19 in igs20-small.atx", ["Date", "Returned", "Valid"],
+            [("2016-01-01", INK), ("C201", BAD), ("from November 2017", INK)], [("2018-01-01", INK), ("C201", OK), ("yes", INK)], [("2018-08-01", INK), ("C102", OK), ("yes", INK)], [("2030-01-01", INK), ("C102", BAD), ("until November 2018", INK)]),
+      [r"on 2016-01-01: C201, valid from 2017-11-04T23:59:42", r"on 2018-01-01: C201", r"on 2018-08-01: C102", r"on 2030-01-01: C102, valid from 2018-06-14T08:46:42\.000Z until 2018-11-10"],
+      (P + "gnss/antenna/AntexLoader.java", 134, 139, [136, 139]))
+
+slide("F68", "wrong", "Satellite navigation", "Second earthquake drops the first deformation",
+      "After a second earthquake, the deformation from the first one is dropped",
+      ["`ITRF2020-psd-gnss.snx` has post-seismic corrections of TSKB for earthquakes in 2008 and 2011. After the second one, `getPsdTimeSpanMap()` only has those of the second.",
+       "TSK2, SOLO, SIN1 and P101 in the same file also have two earthquakes."],
+      "Stations with corrections for more than one earthquake.",
+      bars("Post-seismic displacement of TSKB around the earthquake of 2011-03-11 (mm)", ("1 s before", 15.74, INK, "15.74"), ("1 s after", 0.00, BAD, "0.00")),
+      [r"TSKB -1 s after the earthquake of 2011-03-11.*: 1, together 15\.74 mm", r"TSKB  1 s after the earthquake of 2011-03-11.*: 4, together 0\.00 mm"],
+      (P + "files/sinex/Station.java", 244, 251, [249, 250]))
+
+slide("F69", "wrong", "Satellite navigation", "SINEX station entries at wrong dates, or lost",
+      "Entries of a SINEX station are given at dates they are not for, or lost",
+      ["With eccentricities for 1988 to 1991 and for 1995, those of 1995 are also given in 1993.",
+       "Of several solutions for a station, only the last is kept. Station 7839 has three positions in `SLRF2008_150928_2015.09.28.snx`, for 1983 to 1995, 1995 to 1999 and since 1999. `getPosition()` returns the third at all dates."],
+      "Stations with gaps between entries or with more than one solution.",
+      table("Eccentricity returned", ["Date", "Up (m)", "In the file"], [("1990-01-01", INK), ("0", OK), ("0", INK)], [("1993-01-01", INK), ("1", BAD), ("none", INK)], [("1995-06-01", INK), ("1", OK), ("1", INK)]),
+      [r"on 1990-01-01: \{0; 0; 0\}", r"on 1993-01-01: \{1; 0; 0\}", r"on 1995-06-01: \{1; 0; 0\}"],
+      (P + "files/sinex/Station.java", 219, 221, [220]))
+
+slide("F67", "wrong", "Files", "SINEX dates one second early after a leap second",
+      "SINEX dates are one second early after a leap second in the middle of a year",
+      ["The date is computed as 1 January plus a number of days of 86,400 s. After a leap second in the same year, one second is missing."],
+      "SINEX files with dates in the second half of a year with a leap second at the end of June, such as 2015.",
+      pair("Date 15:200:00000, UTC", ("day 200 of 2015", "2015-07-19 00:00:00", OK, ""), ("as read", "2015-07-18 23:59:59", BAD, "")),
+      [r"15:100:00000: 2015-04-10T00:00:00\.000 UTC", r"15:200:00000: 2015-07-18T23:59:59\.000 UTC"],
+      (P + "files/sinex/ParseInfo.java", 344, 349, [348]))
+
+slide("F61", "wrong", "Files", "RINEX 3 scale factor lost on a second line",
+      "A scale factor in RINEX 3 is ignored when its list of types needs a second line",
+      ["`SYS / SCALE FACTOR` says that the observations in the file are 100 times too large, for all 14 types. The 14 types take two lines, and the values are then returned as they are in the file.",
+       "The factor is in a local variable, which is 1 again when the second line is read."],
+      "Observation files with a scale factor for more than 12 types.",
+      pair("Observation of 100 with a scale factor of 100", ("scaled", "1", OK, ""), ("returned, for all 14 types", "100", BAD, "")),
+      [r"14 observations of 100, all with a scale factor of 100: G01: C1C 100\.0 .*L5Q 100\.0"],
+      (P + "files/rinex/observation/RinexObservationParser.java", 653, 660, [653, 658]))
+
+slide("F62", "wrong", "Files", "RINEX 2 scale factor for all types ignored",
+      "A scale factor in RINEX 2 for all types is ignored",
+      ["In `OBS SCALE FACTOR`, 0 types stands for all of them. Orekit then makes an empty list, and no observation is scaled. With the type named, it works."],
+      "Version 2 observation files with one scale factor for all types.",
+      pair("Observation of 100 with a scale factor of 10", ("for 1 type, C1", "10", OK, ""), ("for 0 types, all of them", "100", BAD, "")),
+      [r"0     1    C1\": G01: C1 10\.0", r"10     0\": G01: C1 100\.0"],
+      (P + "files/rinex/observation/RinexObservationParser.java", 481, 486, [484]))
+
+slide("F63", "wrong", "Files", "Hatanaka: old flags for a returning satellite",
+      "In Hatanaka files, a satellite that comes back gets the flags it had before",
+      ["G01 has loss of lock 1 and signal strength 7, is missing at the next epoch, and then starts again with no flags in the file. It is returned with 1 and 7 again."],
+      "Compressed observation files where satellites disappear and come back.",
+      table("G01 in a compressed file", ["Epoch", "Loss of lock", "Signal strength"], [("first", INK), ("1", OK), ("7", OK)], [("second", INK), ("missing", INK), ("missing", INK)], [("third, no flags in the file", INK), ("1", BAD), ("7", BAD)]),
+      [r"23:59:42\.000Z, G01: loss of lock 1, signal strength 7", r"00:01:42\.000Z, G01: loss of lock 1, signal strength 7"])
+
 slide("F26", "wrong", "Files", "OEM INTERPOLATION method has no effect",
       "The INTERPOLATION method of an OEM has no effect on its propagator",
       ["`HERMITE`, `LAGRANGE` and `LINEAR` give the same position between two states: that of a Hermite interpolation, which also uses the velocities."],
@@ -294,6 +365,13 @@ slide("F32", "input", "Satellite navigation", "Truncated navigation file: invent
             [("whole", INK), ("26,560.5", OK), ("0.010476", OK), ("0.98330", OK)], [("line 11", INK), ("26,560.5", OK), ("0.010476", OK), ("0.97738", BAD)], [("line 9", INK), ("26,000.0", BAD), ("0.00000001", BAD), ("0.97738", BAD)]),
       [r"one whole message: a = 2\.65605\d+E7, e = 0\.010475\d+, i = 0\.98330", r"after line 11.*a = 2\.65605\d+E7.*i = 0\.97738", r"after line 9.*a = 2\.6E7, e = 1\.0E-8, i = 0\.97738"],
       (P + "propagation/analytical/gnss/data/GNSSOrbitalElementsFactory.java", 513, 521, [515, 519]))
+
+slide("F59", "input", "Files", "Cut observation file read without a message",
+      "Observation files that are cut are read without a message",
+      ["A RINEX observation file with two epochs of two satellites, cut at different lines. If it ends within its header, there are no observations. If it ends within an epoch, that epoch has one satellite."],
+      "Files cut off by an interrupted download or a full disk.",
+      bars("Observations read from a file with 4", ("whole", 4, OK, "4"), ("cut within an epoch", 3, BAD, "3"), ("cut within the header", 0, BAD, "0")),
+      [r"4 observations, whole: 4 read", r"END OF HEADER: 0 read", r"MARKER TYPE: 0 read", r"with G02: 3 read"])
 
 slide("F56", "input", "Gravity and tides", "BLQ line with a missing column: 7 m tide",
       "Ocean loading files with a missing column are read with invented values",
@@ -388,6 +466,31 @@ slide("F10", "fail", "Gravity and tides", "ICGEM 2.0: NullPointerException outsi
       [r"C20 five years after the last interval: java\.lang\.NullPointerException.*val\$piece"],
       (P + "forces/gravity/potential/PiecewiseSphericalHarmonics.java", 124, 130, [130]))
 
+slide("F64", "fail", "Files", "Hatanaka file with a blank line never finishes",
+      "A Hatanaka file with a blank third line is never finished",
+      ["`HatanakaCompressFilter` was still reading such a file after 5 s, adding characters to a `StringBuilder`."],
+      "Damaged compressed observation files.",
+      pair("Reading a file of a few lines", ("after 5 s", "still reading", BAD, "at java.lang.StringBuilder.append")),
+      [r"still reading after 5 s, at java\.base/java\.lang\.StringBuilder\.append"])
+
+slide("F60", "fail", "Files", "Observation files with empty epochs or events refused",
+      "Observation files with an epoch without satellites or some event records cannot be read",
+      ["The record between two epochs is valid in each case. The parser takes the line that follows it for something else, and gives up on the file."],
+      "RINEX files with these records.",
+      table("Record between two epochs", ["Version", "Record", "Exception"],
+            [("2", INK), ("epoch without satellites", INK), ("unable to parse line", BAD)], [("2", INK), ("event without lines", INK), ("unable to parse line", BAD)],
+            [("3", INK), ("event without lines", INK), ("unknown satellite system >", BAD)], [("3", INK), ("event with MARKER NAME", INK), ("unable to parse line", BAD)]),
+      [r"version 2 file with 2 epochs and one without satellites in between: .*unable to parse line 17", r"version 2 file with 2 epochs and an event without lines in between: .*unable to parse line 18",
+       r"version 3 .* event with 0 header lines in between: .*unknown satellite system >", r"version 3 .* event with 1 header lines in between: .*unable to parse line 17.*MARKER NAME"])
+
+slide("F65", "fail", "Files", "RINEX 2 PRN / # OF OBS: NullPointerException",
+      "A version 2 file of several systems with PRN / # OF OBS lines ends in a NullPointerException",
+      ["The types of observations are looked up by the system of the satellite. The exception does not name the file or the line."],
+      "Version 2 files of several systems that count the observations of each satellite.",
+      pair("Reading the file", ("returned", "NullPointerException", BAD, "“types” is null")),
+      [r"java\.lang\.NullPointerException.*\"types\" is null"],
+      (P + "files/rinex/observation/RinexObservationParser.java", 801, 807, [801, 807]))
+
 # ---------------------------------------------------------------- small or internal
 
 slide("F55", "small", "Atmosphere", "JB2008: infinite density just above 105 km",
@@ -426,6 +529,22 @@ slide("F37", "small", "Satellite navigation", "Group delay always 0 for Galileo 
       pair("Group delay of a Galileo message (s)", ("E5a/E1 in the message", "2.33·10⁻¹⁰", OK, ""), ("from the provider", "0", BAD, "")),
       [r"E5a/E1 of 2\.328\d+E-10 s: group delay from ClockCorrectionsProvider 0\.0"],
       (P + "propagation/analytical/gnss/ClockCorrectionsProvider.java", 113, 113, [113]))
+
+slide("F58", "small", "Satellite navigation", "Seven GPS types on band 1 placed on G02",
+      "Seven observation types on band 1 are taken as signals on G02 for GPS",
+      ["In `PredefinedObservationType`, the range C1M is on G01, but the Doppler, phase and signal strength of the same signal are on G02. So are D1P, S1P, D1R and S1R."],
+      "Observations of types D1M, L1M, S1M, D1P, S1P, D1R and S1R.",
+      table("Signal for GPS", ["Type", "Returned", "Band 1"], [("C1M", INK), ("G01", OK), ("G01", INK)], [("D1M, L1M, S1M", INK), ("G02", BAD), ("G01", INK)], [("D1P, S1P", INK), ("G02", BAD), ("G01", INK)], [("D1R, S1R", INK), ("G02", BAD), ("G01", INK)]),
+      [r"whose GPS signal is G02: D1M D1P D1R L1M S1M S1P S1R; C1M has G01"],
+      (P + "gnss/PredefinedObservationType.java", 373, 373, [373]))
+
+slide("F70", "small", "Files", "SINEX phase centers filed under vehicle number",
+      "Phase centers from SINEX are filed under the number of the space vehicle",
+      ["`ESA0OPSFIN_20241850000_01D_01D_SOL.SNX` says that vehicle G061 is PRN 02, and gives a phase center for G061. `getSatellitesPhaseCenters()` has it under G61 and has nothing for G02."],
+      "Phase centers looked up by PRN.",
+      pair("Phase center of G061, which is PRN 02", ("by PRN", "G02", OK, ""), ("in the map", "G61", BAD, "")),
+      [r"G061 02 2004-045A", r"G061 1 0\.6819 0\.0013"],
+      (P + "files/sinex/SingleLineBlockPredicate.java", 190, 190, [190]))
 
 slide("F38", "small", "Files", "Short RINEX header line: raw exception",
       "A RINEX header line shorter than 60 characters ends in a StringIndexOutOfBoundsException",

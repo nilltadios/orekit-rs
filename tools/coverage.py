@@ -56,7 +56,19 @@ propagation/numerical: GLONASSNumericalPropagator=.7
 files/rinex/navigation: RinexNavigationParser=.6 RinexNavigation=.3 RinexNavigationHeader=.2 SbasId=.5
 files/rinex/navigation/parsers/ephemeris: AbstractEphemerisParser AbstractNavigationParser BeidouCnv123Parser BeidouD1D2Parser CivilianLevel1NavigationParser
   CivilianLevel2NavigationParser GalileoParser GlonassFdmaParser GPSCnavParser GPSLnavParser LegacyNavigationParser NavICL1NvParser NavICLnavParser QzssCnavParser QzssLnavParser SbasParser
-gnss: YUMAParser=.9 SEMParser=.9
+gnss: YUMAParser=.9 SEMParser=.9 PredefinedObservationType
+gnss/antenna: AntexLoader Antenna FrequencyPattern OneDVariation TwoDVariation PhaseCenterVariationFunction ReceiverAntenna SatelliteAntenna SatelliteType
+files/rinex: HatanakaCompressFilter AppliedDCBS AppliedPCVS
+files/rinex/observation: RinexObservationParser RinexObservation=.4 RinexObservationHeader=.4 ObservationData ObservationDataSet ObservationLabel PhaseShiftCorrection ScaleFactorCorrection
+  GlonassSatelliteChannel
+files/rinex/clock: RinexClockParser=.9 RinexClock=.5 RinexClockHeader=.4 ClockDataLine ClockDataType ClockLabel Receiver ReferenceClock
+files/rinex/utils: ParsingUtils=.8
+files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 SinexBiasParser SinexBiasParseInfo SinexBias BiasDescription BiasDescriptionPredicate BiasSolutionPredicate
+  EopPredicate PsdPredicate SingleLineBlockPredicate StationPredicate Station=.7 ParseInfo=.7 LineParser BlockParser VersionParser FooterParser IgnoredBlockParser IgnoredBlockContentPredicate
+  AntennaKey DifferentialSignalBias ObservableSpecificSignalBias SatelliteDifferentialSignalBias SatelliteObservableSpecificSignalBias StationDifferentialSignalBias
+  StationObservableSpecificSignalBias SinexEopEntry=.7
+estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
+  CombinedObservationData CombinedObservationDataSet=.5 CombinationType
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
 """
