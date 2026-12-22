@@ -238,3 +238,22 @@ impl<const W: usize> Lanes<W> {
     #[inline(never)]
     fn atan2_scalar(self, x: Self) -> Self { Self(from_fn(|i| fast::atan2(self.0[i], x.0[i]))) }
 }
+
+/// Accurate a*x + b*y, the lane version of `vector::linear_combination`.
+#[inline(always)]
+pub fn sum_of_products<const W: usize>(a: Lanes<W>, x: f64, b: Lanes<W>, y: f64) -> Lanes<W> {
+    let (x, y) = (Lanes::splat(x), Lanes::splat(y));
+    let top = |v: Lanes<W>| Lanes(from_fn(|i| f64::from_bits(v.0[i].to_bits() & (!0u64 << 27))));
+    let product = |a: Lanes<W>, b: Lanes<W>| {
+        let (ah, bh) = (top(a), top(b));
+        let (al, bl) = (a - ah, b - bh);
+        let p = a * b;
+        (p, al * bl - (((p - ah * bh) - al * bh) - ah * bl))
+    };
+    let ((p, pl), (q, ql)) = (product(a, x), product(b, y));
+    let s = p + q;
+    let t = s - q;
+    let r = s + ((pl + ql) + ((q - (s - t)) + (p - t)));
+    let plain = Mask::<W>::from_bool(|i| r.0[i] == 0.0 || r.0[i].is_nan());
+    plain.pick(p + q, r)
+}

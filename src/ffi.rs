@@ -4,13 +4,14 @@
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::{fast, Convention, Rotation, Vector3};
+use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
 use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps, Sunlight};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 7;
+pub const ABI_VERSION: i32 = 8;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -25,6 +26,7 @@ pub unsafe extern "C" fn orekit_rs_math1(op: i32, n: usize, x: *const f64, out: 
         6 => fast::exp, 7 => fast::log, 8 => fast::log10, 9 => fast::cbrt, 10 => fast::to_radians,
         11 => fast::to_degrees, 12 => |x| fast::sin_cos(x).0, 13 => |x| fast::sin_cos(x).1,
         14 => fast::rint, 15 => f64::floor, 16 => f64::ceil,
+        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh,
         _ => return 1,
     };
     let (x, out) = unsafe { (slice::from_raw_parts(x, n), slice::from_raw_parts_mut(out, n)) };
@@ -323,4 +325,47 @@ pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: u
     });
     if !calls.is_null() { unsafe { *calls = total }; }
     failed
+}
+
+/// Converts an anomaly from kind `from` to kind `to` (0 mean, 1 eccentric, 2 true) for `n` eccentricities.
+/// # Safety
+/// `e`, `anomaly` and `out` must each point to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_anomaly(from: i32, to: i32, n: usize, e: *const f64, anomaly: *const f64, out: *mut f64) -> i32 {
+    let (Some(from), Some(to)) = (Anomaly::from_id(from), Anomaly::from_id(to)) else { return 1 };
+    let (e, anomaly, out) = unsafe { (slice::from_raw_parts(e, n), slice::from_raw_parts(anomaly, n), slice::from_raw_parts_mut(out, n)) };
+    for i in 0..n { out[i] = convert_anomaly(from, anomaly[i], e[i], to); }
+    0
+}
+
+/// Converts `n` states (x, y, z, vx, vy, vz) to Keplerian elements (a, e, i, argument of perigee, node, anomaly of
+/// the given kind), or back if `to_states` is not zero.
+/// # Safety
+/// `input` and `out` must each point to `6n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_kepler_convert(to_states: i32, kind: i32, mu: f64, n: usize, input: *const [f64; 6], out: *mut [f64; 6]) -> i32 {
+    let Some(kind) = Anomaly::from_id(kind) else { return 1 };
+    let (input, out) = unsafe { (slice::from_raw_parts(input, n), slice::from_raw_parts_mut(out, n)) };
+    for (x, o) in input.iter().zip(out) {
+        *o = if to_states != 0 {
+            let (p, v) = Keplerian::new(*x, kind).position_velocity(mu);
+            [p.x, p.y, p.z, v.x, v.y, v.z]
+        } else {
+            Keplerian::from_state(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5]), mu, kind).elements()
+        };
+    }
+    0
+}
+
+/// Two-body motion of `n` orbits, given as Keplerian elements with mean anomaly at `starts`, at `m` dates.
+/// Writes x, y, z, vx, vy, vz per orbit and date.
+/// # Safety
+/// `elements` must point to `n` sets of elements, `starts` to `n` dates, `dates` to `m` dates and `out` to
+/// `6 * n * m` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements: *const [f64; 6], starts: *const Epoch, m: usize,
+    dates: *const Epoch, out: *mut [f64; 6], threads: i32) {
+    let (elements, starts, dates) = unsafe { (slice::from_raw_parts(elements, n), slice::from_raw_parts(starts, n), slice::from_raw_parts(dates, m)) };
+    let orbits: Vec<(Epoch, Keplerian)> = starts.iter().zip(elements).map(|(&d, &e)| (d, Keplerian::new(e, Anomaly::Mean))).collect();
+    propagate_kepler(&orbits, mu, dates, unsafe { slice::from_raw_parts_mut(out, n * m) }, threads.max(1) as usize);
 }

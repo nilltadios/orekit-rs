@@ -742,3 +742,136 @@ pub fn hypot(x: f64, y: f64) -> f64 {
     let (sx, sy) = (scalb(x, -mid), scalb(y, -mid));
     scalb((sx * sx + sy * sy).sqrt(), mid)
 }
+
+// ---------------------------------------------------------------- hyperbolic functions
+
+/// exp(x) as an unevaluated pair, for 0 <= x <= 40.
+fn exp_pair(x: f64) -> (f64, f64) {
+    let int = x as i32;
+    let [ia, ib] = EXP_INT[(750 + int) as usize].map(f64::from_bits);
+    let frac = ((x - int as f64) * 1024.0) as i32;
+    let [fa, fb] = EXP_FRAC[frac as usize].map(f64::from_bits);
+    let eps = x - (int as f64 + frac as f64 / 1024.0);
+    let z = 0.04168701738764507;
+    let z = z * eps + 0.1666666505023083;
+    let z = z * eps + 0.5000000000042687;
+    let z = z * eps + 1.0;
+    let z = z * eps + -3.940510424527919E-20;
+    let ta = ia * fa;
+    let tb = ia * fb + ib * fa + ib * fb;
+    two_sum(ta, (tb + ta) * z + tb)
+}
+
+/// exp(x) - 1 as an unevaluated pair, for 0 < x < 1.
+fn expm1_pair(x: f64) -> (f64, f64) {
+    let frac = (x * 1024.0) as i32;
+    let [a, b] = EXP_FRAC[frac as usize].map(f64::from_bits);
+    let (a, b) = two_sum(a - 1.0, b);
+    let base_a = split_hi(a);
+    let base_b = b + (a - base_a);
+    let eps = x - frac as f64 / 1024.0;
+    let z = 0.008336750013465571;
+    let z = z * eps + 0.041666663879186654;
+    let z = z * eps + 0.16666666666745392;
+    let z = z * eps + 0.49999999999999994;
+    let (a, b) = two_sum(eps, z * eps * eps);
+    let za = split_hi(a);
+    let zb = b + (a - za);
+    let (mut ya, mut yb) = (za * base_a, 0.0);
+    for t in [za * base_b, zb * base_a, zb * base_b] {
+        let (s, d) = two_sum(ya, t);
+        ya = s;
+        yb += d;
+    }
+    let s = ya + base_a;
+    yb += -(s - base_a - ya);
+    ya = s;
+    for t in [za, base_b, zb] {
+        let (s, d) = two_sum(ya, t);
+        ya = s;
+        yb += d;
+    }
+    two_sum(ya, yb)
+}
+
+pub fn sinh(x: f64) -> f64 {
+    if x.is_nan() || x == 0.0 { return x; }
+    let v = x.abs();
+    let r = if v > 20.0 {
+        if v >= 709.782712893384 { let t = exp(0.5 * v); 0.5 * t * t } else { 0.5 * exp(v) }
+    } else if v > 0.25 {
+        let (y, yb) = exp_pair(v);
+        let ya = split_hi(y);
+        let yab = y - ya;
+        let recip = 1.0 / y;
+        let ra = split_hi(recip);
+        let mut rb = recip - ra;
+        rb += (1.0 - ya * ra - ya * rb - yab * ra - yab * rb) * recip;
+        rb += -yb * recip * recip;
+        let (s, d) = two_sum(y, -ra);
+        let (s, e) = two_sum(s, -rb);
+        (s + (yb + d + e)) * 0.5
+    } else {
+        let (y, yb) = expm1_pair(v);
+        let den = 1.0 + y;
+        let recip = 1.0 / den;
+        let den_b = -(den - 1.0 - y) + yb;
+        let ratio = y * recip;
+        let ra = split_hi(ratio);
+        let mut rb = ratio - ra;
+        let za = split_hi(den);
+        let zb = den - za;
+        rb += (y - za * ra - za * rb - zb * ra - zb * rb) * recip;
+        rb += yb * recip;
+        rb += -y * den_b * recip * recip;
+        let (s, d) = two_sum(y, ra);
+        let (s, e) = two_sum(s, rb);
+        (s + (yb + d + e)) * 0.5
+    };
+    if x < 0.0 { -r } else { r }
+}
+
+pub fn tanh(x: f64) -> f64 {
+    if x.is_nan() || x == 0.0 { return x; }
+    let v = x.abs();
+    let r = if v > 20.0 { 1.0 } else {
+        let ((na, nb), (da, db)) = if v >= 0.5 {
+            let (y, yb) = exp_pair(v * 2.0);
+            let n = -1.0 + y;
+            let (na, d) = two_sum(n, yb);
+            let m = 1.0 + y;
+            let (da, e) = two_sum(m, yb);
+            ((na, -(n + 1.0 - y) + d), (da, -(m - 1.0 - y) + e))
+        } else {
+            let (y, yb) = expm1_pair(v * 2.0);
+            let m = 2.0 + y;
+            let (da, e) = two_sum(m, yb);
+            ((y, yb), (da, -(m - 2.0 - y) + e))
+        };
+        let daa = split_hi(da);
+        let dab = da - daa;
+        let ratio = na / da;
+        let ra = split_hi(ratio);
+        let mut rb = ratio - ra;
+        rb += (na - daa * ra - daa * rb - dab * ra - dab * rb) / da;
+        rb += nb / da;
+        rb += -db * na / da / da;
+        ra + rb
+    };
+    if x < 0.0 { -r } else { r }
+}
+
+pub fn asinh(x: f64) -> f64 {
+    let a = if x < 0.0 { -x } else { x };
+    let r = if a > 0.167 { log((a * a + 1.0).sqrt() + a) } else {
+        let a2 = a * a;
+        // number of series terms
+        let n = if a > 0.097 { 8 } else if a > 0.036 { 6 } else if a > 0.0036 { 4 } else { 2 };
+        let t = (1..n).rev().fold(1.0 / (2 * n + 1) as f64, |t, k| {
+            let odd = (2 * k + 1) as f64;
+            1.0 / odd - a2 * t * (odd / (odd + 1.0))
+        });
+        a * (1.0 - a2 * t * 0.5)
+    };
+    if x < 0.0 { -r } else { r }
+}

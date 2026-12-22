@@ -124,6 +124,9 @@ public final class MathParity {
         one("rint", 14, n, 1e5, FastMath::rint);
         one("floor", 15, n, 1e5, FastMath::floor);
         one("ceil", 16, n, 1e5, FastMath::ceil);
+        one("sinh", 17, n, 30, FastMath::sinh);
+        one("tanh", 18, n, 30, FastMath::tanh);
+        one("asinh", 19, n, 1e5, FastMath::asinh);
         two("atan2", 0, n, 1e7, 1e7, FastMath::atan2);
         two("pow", 1, n, 100, 30, FastMath::pow);
         two("hypot", 2, n, 1e7, 1e7, FastMath::hypot);

@@ -6,6 +6,7 @@ pub mod math;
 pub mod bodies;
 pub mod ffi;
 pub mod frames;
+pub mod orbits;
 pub mod propagation;
 pub mod time;
 pub mod tle;
