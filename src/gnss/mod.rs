@@ -11,6 +11,8 @@ pub mod clock;
 pub mod combination;
 mod date;
 pub mod glonass;
+#[cfg(test)]
+mod file_tests;
 mod hatanaka;
 mod header;
 pub mod observation;

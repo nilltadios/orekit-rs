@@ -1,6 +1,6 @@
 package org.orekit.rust;
 
-import java.nio.file.Files;
+import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
 import org.hipparchus.geometry.euclidean.threed.*;
@@ -11,15 +11,21 @@ import org.hipparchus.util.*;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
 import org.orekit.data.*;
+import org.orekit.estimation.measurements.gnss.MeasurementCombinationFactory;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.odm.oem.*;
 import org.orekit.files.ccsds.utils.generation.KvnGenerator;
 import org.orekit.files.ilrs.*;
+import org.orekit.files.rinex.HatanakaCompressFilter;
 import org.orekit.files.rinex.navigation.*;
+import org.orekit.files.rinex.observation.*;
+import org.orekit.files.sinex.*;
 import org.orekit.files.stk.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
+import org.orekit.gnss.*;
+import org.orekit.gnss.antenna.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
@@ -473,6 +479,137 @@ public final class UpstreamFindings {
         catch (RuntimeException e) { System.out.println("F38   RINEX file with a header line of 6 characters: " + e); }
     }
 
+    /** A header line of a RINEX file. */
+    static String field(String contents, String label) { return String.format("%-60s%s%n", contents, label); }
+
+    /** A RINEX observation file with GPS observations, or mixed ones in version 2. */
+    static String observations(boolean old, String types, String more, String records) {
+        return field(old ? "     2.11           OBSERVATION DATA    M" : "     3.04           OBSERVATION DATA    G", "RINEX VERSION / TYPE") + field("program             agency              20190201 000000 UTC", "PGM / RUN BY / DATE")
+            + field("MARK", "MARKER NAME") + field("GEODETIC", "MARKER TYPE") + field("someone             agency", "OBSERVER / AGENCY") + field("1                   RECEIVER            1", "REC # / TYPE / VERS")
+            + field("1                   ANTENNA", "ANT # / TYPE") + field("  4000000.0000  1000000.0000  4800000.0000", "APPROX POSITION XYZ") + field("        0.0000        0.0000        0.0000", "ANTENNA: DELTA H/E/N")
+            + (old ? field("     1     1", "WAVELENGTH FACT L1/2") : "") + types + field("  2019     2     1     0     0    0.0000000     GPS", "TIME OF FIRST OBS") + more + field("", "END OF HEADER") + records;
+    }
+
+    static RinexObservation observations(String text) {
+        boolean compact = text.startsWith("3.0") || text.startsWith("1.0");
+        DataSource source = new DataSource("AAAA00AAA_R_20190320000_15M_30S_MO." + (compact ? "crx" : "rnx"), () -> new java.io.ByteArrayInputStream(text.getBytes()));
+        return new RinexObservationParser().parse(compact ? new HatanakaCompressFilter().filter(source) : source);
+    }
+
+    static String show(ObservationDataSet set) {
+        StringBuilder s = new StringBuilder(set.getSatellite() + ":");
+        for (ObservationData d : set.getObservationData()) s.append(" ").append(d.getObservationType().getName()).append(" ").append(d.getValue());
+        return s.toString();
+    }
+
+    static Sinex sinex(String text) { return new SinexParser(DataContext.getDefault().getTimeScales()).parse(text(text)); }
+
+    static void gnssFiles() throws Exception {
+        Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        StringBuilder odd = new StringBuilder();
+        for (PredefinedObservationType t : PredefinedObservationType.values())
+            if (t.getName().length() == 3 && t.getName().charAt(1) == '1' && t.getSignal(SatelliteSystem.GPS) == PredefinedGnssSignal.G02) odd.append(" ").append(t.getName());
+        System.out.println("Q1    observation types on band 1 whose GPS signal is G02:" + odd + "; C1M has " + PredefinedObservationType.C1M.getSignal(SatelliteSystem.GPS));
+
+        String one = field("G    1 C1C", "SYS / # / OBS TYPES");
+        String day = "> 2019 02 01 00 %02d  0.0000000  0%3d%n", ranges = "G01  20000000.000  %nG02  21000000.000  %n".formatted();
+        String whole = observations(false, one, "", day.formatted(0, 2) + ranges + day.formatted(1, 2) + ranges);
+        for (String end : new String[] {"", "END OF HEADER", "MARKER TYPE", "G02"}) {
+            String cut = end.isEmpty() ? whole : whole.substring(0, whole.lastIndexOf('\n', whole.lastIndexOf(end)) + 1);
+            System.out.println("Q2    observation file with 4 observations, " + (end.isEmpty() ? "whole" : "cut before the last line with " + end) + ": " + observations(cut).getObservationDataSets().size() + " read");
+        }
+
+        String two = field("     1    C1", "# / TYPES OF OBSERV"), row = "  20000000.000%n".formatted();
+        for (int event : new int[] {0, 4}) {
+            String old = observations(true, two, "", " 19  2  1  0  0  0.0000000  0  1G01%n%s 19  2  1  0  1  0.0000000  %d  0%n 19  2  1  0  2  0.0000000  0  1G01%n%s".formatted(row, event, row));
+            try { System.out.println("Q3    version 2 file with 2 epochs and " + (event == 0 ? "one without satellites" : "an event without lines") + " in between: " + observations(old).getObservationDataSets().size() + " read"); }
+            catch (RuntimeException e) { System.out.println("Q3    version 2 file with 2 epochs and " + (event == 0 ? "one without satellites" : "an event without lines") + " in between: " + e.toString().replace("\n", " ")); }
+        }
+        for (int lines : new int[] {0, 1}) {
+            String event = day.formatted(0, 2) + ranges + "> 2019 02 01 00 01  0.0000000  4  %d%n".formatted(lines) + (lines == 0 ? "" : field("OTHER", "MARKER NAME")) + day.formatted(2, 2) + ranges;
+            try { System.out.println("Q3    version 3 file with 2 epochs and an event with " + lines + " header lines in between: " + observations(observations(false, one, "", event)).getObservationDataSets().size() + " read"); }
+            catch (RuntimeException e) { System.out.println("Q3    version 3 file with 2 epochs and an event with " + lines + " header lines in between: " + e.toString().replace("\n", " ")); }
+        }
+
+        String[] names = "C1C L1C D1C S1C C1W L1W D1W S1W C2W L2W D2W S2W C5Q L5Q".split(" ");
+        String many = field("G   14 " + String.join(" ", List.of(names).subList(0, 13)), "SYS / # / OBS TYPES") + field("       " + names[13], "SYS / # / OBS TYPES");
+        String scale = field("G  100  14 " + String.join(" ", List.of(names).subList(0, 12)), "SYS / SCALE FACTOR") + field("           " + names[12] + " " + names[13], "SYS / SCALE FACTOR");
+        String record = day.formatted(0, 1) + "G01" + "       100.000  ".repeat(14) + "\n";
+        System.out.println("Q4    14 observations of 100, all with a scale factor of 100: " + show(observations(observations(false, many, scale, record)).getObservationDataSets().getFirst()));
+
+        String epoch = " 19  2  1  0  0  0.0000000  0  1G01%n       100.000%n".formatted();
+        for (String factor : new String[] {"    10     1    C1", "    10     0"})
+            System.out.println("Q5    version 2 observation of 100 with the scale factor line \"" + factor + "\": " + show(observations(observations(true, two, field(factor, "OBS SCALE FACTOR"), epoch)).getObservationDataSets().getFirst()));
+
+        String crinex = field("3.0                 COMPACT RINEX FORMAT", "CRINEX VERS   / TYPE") + field("program", "CRINEX PROG / DATE");
+        String header = observations(false, one, "", "");
+        String gap = "> 2019 02 01 00 00  0.0000000  0  1      G01%n%n3&20000000000 17%n%17s1%25s2%n%n3&21000000000%n%17s2%25s1%n%n3&20000000000%n".formatted("", "", "", "");
+        for (ObservationDataSet set : observations(crinex + header + gap).getObservationDataSets()) {
+            ObservationData d = set.getObservationData().getFirst();
+            System.out.println("Q6    compressed file, " + set.getDate() + ", " + set.getSatellite() + ": loss of lock " + d.getLossOfLockIndicator() + ", signal strength " + d.getSignalStrength());
+        }
+
+        String counts = field("     1", "# OF SATELLITES") + field("   G01     1", "PRN / # OF OBS");
+        try { System.out.println("Q8    version 2 file of several systems with PRN / # OF OBS: " + observations(observations(true, two, counts, epoch)).getHeader().getNbObsPerSat()); }
+        catch (RuntimeException e) { System.out.println("Q8    version 2 file of several systems with PRN / # OF OBS: " + e.toString().replace("\n", " ")); }
+
+        TimeScale utc = TimeScalesFactory.getUTC();
+        AntexLoader antex = new AntexLoader(new DataSource(resources.resolve("antex/igs20-small.atx").toFile()), TimeScalesFactory.getGPS());
+        for (var map : antex.getSatellitesAntennas()) if (map.get(AbsoluteDate.J2000_EPOCH).getSatInSystem().toString().equals("C19")) for (String date : new String[] {"2016-01-01", "2018-01-01", "2018-08-01", "2030-01-01"}) {
+            SatelliteAntenna a = map.get(new AbsoluteDate(date, utc));
+            System.out.println("Q9    igs20-small.atx, antenna of C19 on " + date + ": C" + a.getSatelliteCode() + ", valid from " + a.getValidFrom() + " until " + a.getValidUntil());
+        }
+
+        String eccentricities = Files.readString(resources.resolve("sinex/ecc_une-small.snx"));
+        for (String date : new String[] {"15:100:00000", "15:200:00000"})
+            System.out.println("Q10   SINEX date " + date + ": " + sinex(eccentricities.replace("88:001:00000 91:365:86399", date + " 16:001:00000").replace("%=SNX 2.02 JCT 20:111:61200 JCT 68:041:00000", "%=SNX 2.02 JCT 20:111:61200 JCT " + date))
+                .getStations().get("1148").getEccentricitiesTimeSpanMap().getFirstTransition().getDate().toString(utc) + " UTC");
+
+        Sinex itrf = new SinexParser(DataContext.getDefault().getTimeScales()).parse(new DataSource(resources.resolve("sinex/ITRF2020-psd-gnss.snx").toFile()));
+        var tskb = itrf.getStations().get("TSKB").getPsdTimeSpanMap();
+        GeodeticPoint place = new GeodeticPoint(Math.toRadians(36.1), Math.toRadians(140.1), 0);
+        AbsoluteDate quake = tskb.getLastTransition().getDate();
+        for (double t : new double[] {-1, 1}) {
+            Vector3D sum = Vector3D.ZERO;
+            for (var c : tskb.get(quake.shiftedBy(t))) sum = sum.add(c.displacement(quake.shiftedBy(t), place));
+            System.out.printf("Q11   post-seismic corrections of TSKB %2.0f s after the earthquake of %s: %d, together %.2f mm%n", t, quake.toString(utc), tskb.get(quake.shiftedBy(t)).size(), 1000 * sum.getNorm());
+        }
+
+        String entry = eccentricities.lines().filter(l -> l.contains("88:001:00000")).findFirst().orElseThrow();
+        String later = entry.replace("88:001:00000 91:365:86399", "95:001:00000 96:001:00000").replace("0.0000   0.0000   0.0000", "1.0000   0.0000   0.0000");
+        Station station = sinex(eccentricities.replace(entry, entry + "\n" + later)).getStations().get("1148");
+        for (String date : new String[] {"1990-01-01", "1993-01-01", "1995-06-01"})
+            System.out.println("Q12   eccentricities given for 1988 to 1991 (0 m) and for 1995 (1 m up), on " + date + ": " + station.getEccentricities(new AbsoluteDate(date, utc)));
+        Path slr = resources.resolve("sinex/SLRF2008_150928_2015.09.28.snx");
+        System.out.println("Q12   " + slr.getFileName() + ", position lines of station 7839:");
+        try (var lines = Files.lines(slr, java.nio.charset.StandardCharsets.ISO_8859_1)) { lines.filter(l -> l.matches(".*STAX +7839 .*")).forEach(l -> System.out.println("         " + l)); }
+        System.out.println("      read: " + new SinexParser(DataContext.getDefault().getTimeScales()).parse(new DataSource(slr.toFile())).getStations().get("7839").getPosition());
+
+        Path esa = resources.resolve("sinex/ESA0OPSFIN_20241850000_01D_01D_SOL.SNX");
+        try (var lines = Files.lines(esa, java.nio.charset.StandardCharsets.ISO_8859_1)) { lines.filter(l -> l.startsWith(" G061 ")).forEach(l -> System.out.println("Q13   " + l)); }
+        System.out.println("      phase centers read for: " + new TreeSet<>(new SinexParser(DataContext.getDefault().getTimeScales()).parse(new DataSource(esa.toFile())).getSatellitesPhaseCenters().keySet().stream().map(Object::toString).toList()));
+
+        String codes = field("G    6 C1X C2X C5X L1X L2X L5X", "SYS / # / OBS TYPES");
+        StringBuilder values = new StringBuilder(day.formatted(0, 1) + "G01");
+        for (int sign : new int[] {1, -1}) for (GnssSignal signal : new GnssSignal[] {PredefinedGnssSignal.G01, PredefinedGnssSignal.G02, PredefinedGnssSignal.G05}) {
+            double ratio = PredefinedGnssSignal.G01.getFrequency() / signal.getFrequency();
+            values.append(String.format("%14.3f  ", (2e7 + sign * 10 * ratio * ratio) / (sign > 0 ? 1 : signal.getWavelength())));
+        }
+        ObservationDataSet set = observations(observations(false, codes, "", values + "\n")).getObservationDataSets().getFirst();
+        for (var c : MeasurementCombinationFactory.getMelbourneWubbenaCombination(SatelliteSystem.GPS).combine(set).getObservationData())
+            System.out.println(String.format("Q14   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of %s: %.2f m", String.join(", ", c.getUsedObservationData().stream().map(d -> d.getObservationType().getName()).toList()), c.getValue()));
+        String e = field("     3.04           OBSERVATION DATA    E", "RINEX VERSION / TYPE") + observations(false, field("E    4 C1X C5X C7X C8X", "SYS / # / OBS TYPES"), "", day.formatted(0, 1)
+            + "E01  20000000.000    20000001.000    20000002.000    20000003.000  \n").split("\n", 2)[1];
+        for (var c : MeasurementCombinationFactory.getWideLaneCombination(SatelliteSystem.GALILEO).combine(observations(e).getObservationDataSets().getFirst()).getObservationData())
+            System.out.println("Q14   wide lane combination of " + String.join(", ", c.getUsedObservationData().stream().map(d -> d.getObservationType().getName()).toList()) + ", " + c.getCombinedFrequency() / 1e6 + " MHz");
+
+        Thread endless = new Thread(() -> { try { observations(crinex + "\n" + header + gap); } catch (RuntimeException x) { System.out.println("Q7    " + x); } });
+        endless.setDaemon(true);
+        endless.start();
+        endless.join(5000);
+        System.out.println("Q7    compressed file with a blank third line: " + (endless.isAlive() ? "still reading after 5 s, at " + endless.getStackTrace()[0] : "read"));
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         ephemerisFiles();
@@ -502,5 +639,6 @@ public final class UpstreamFindings {
         worst("exp", 100, FastMath::exp, StrictMath::exp);
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
+        gnssFiles(); // the last one, because it leaves a thread running
     }
 }
