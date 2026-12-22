@@ -5,7 +5,10 @@ mod forces;
 pub(super) use forces::Along;
 use forces::Partials;
 
-use super::{integrate, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, State, Steps, Variables, Work};
+use super::{integrate, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, State, Steps, Sunlight, Variables, Work};
+use crate::bodies::{Body, Moment};
+use crate::math::gradient::{Gradient, Triple};
+use crate::math::Vector3;
 use crate::time::Epoch;
 
 pub const IDENTITY: [[f64; 6]; 6] = {
@@ -64,14 +67,70 @@ impl<const N: usize> Problem<N> for Variation<'_> {
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&self, event: usize, t: f64) -> Option<f64> { self.motion.max_check(event, t) }
-    /// The derivatives go on as they were, as in Orekit: an impulse changes them only through later forces.
+    /// The derivatives change at the edges of the Earth's shadow only. They go on as they were through an impulse, as in
+    /// Orekit, though its direction may depend on the state.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
-        let (t, state) = self.motion.restart(event, orbit(y));
+        let (mut t, state) = self.motion.restart(event, orbit(y));
         let mut y = *y;
         y[..7].copy_from_slice(&state);
+        if let Some(edge) = self.shadow_edge(event.event) {
+            let date = self.motion.start.shifted(t);
+            // Orekit goes on from the date
+            t = date.since(self.motion.start);
+            if let Some((jump, gradient)) = self.motion.jump(edge, date, &state) {
+                let old = y;
+                for (from, width) in std::iter::once((7, 6)).chain((43..N).step_by(6).map(|c| (c, 1))) {
+                    for (i, jump) in jump.iter().enumerate() {
+                        for j in 0..width {
+                            y[from + (3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + jump * gradient[k] * old[from + k * width + j]);
+                        }
+                    }
+                }
+            }
+        }
         (t, y)
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
+}
+
+impl Variation<'_> {
+    /// Which edge of the shadow an event is, if any: 0 for the umbra or 1 for the penumbra.
+    fn shadow_edge(&self, event: usize) -> Option<usize> {
+        self.motion.forces.sunlight.as_ref()?;
+        event.checked_sub(self.motion.forces.maneuvers.map_or(0, |m| m.impulses.len())).filter(|&i| i < Sunlight::EVENTS.len())
+    }
+}
+
+impl Motion<'_> {
+    /// What happens to the derivatives where an edge of the shadow is crossed, since a change of the start also changes when
+    /// that is: the change of the acceleration, and how much sooner the edge comes for a change of the state (s/m).
+    ///
+    /// Orekit takes the first over twice the accuracy of the date on both sides, so it is not zero though the force has no
+    /// jump there.
+    fn jump(&mut self, edge: usize, date: Epoch, y: &State) -> Option<([f64; 3], [f64; 6])> {
+        let forces = self.forces;
+        let y = self.variables.to_cartesian(y, forces.mu)?;
+        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
+        let twice = Sunlight::EVENTS[edge].threshold * 2.0;
+        let dt = if self.forward { -twice } else { twice };
+        let [before, after] = [dt, -dt].map(|dt| {
+            let p = p + v.scale(dt);
+            forces.derivative(date.shifted(dt), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work)
+        });
+        let (light, ephemeris, earth) = forces.sunlight.as_ref()?;
+        let spin = forces.to_earth_fixed(earth, date, &mut self.work);
+        // derivatives with respect to the position and to time
+        let fixed = |(p, dp): (Vector3, Vector3), axes: [Vector3; 3]| {
+            let part = |of: fn(Vector3) -> f64| Gradient::<4> { v: of(p), d: [of(axes[0]), of(axes[1]), of(axes[2]), of(dp)] };
+            Triple([part(|v| v.x), part(|v| v.y), part(|v| v.z)])
+        };
+        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| spin.position(e));
+        let (sun, moving) = ephemeris.position_velocity(Body::Sun, Moment::new(date));
+        let angles = light.angles_of(fixed(spin.position_velocity(p, v), axes), fixed(spin.position_velocity(sun, moving), [Vector3::ZERO; 3]));
+        let g = angles.separation - angles.earth;
+        let [x, y, z, t] = if edge == 0 { g + angles.sun } else { g - angles.sun }.d;
+        Some((std::array::from_fn(|i| after[3 + i] - before[3 + i]), [x, y, z, 0.0, 0.0, 0.0].map(|d| d * (1.0 / t))))
+    }
 }
 
 /// Rate of change of `W` columns of derivatives, given those of the acceleration.
