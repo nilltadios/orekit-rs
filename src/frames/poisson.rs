@@ -71,11 +71,14 @@ fn phase(m: &[[i8; W]; 15], a: &[f64; 15], planets: bool) -> Lanes<W> {
 }
 
 impl<const K: usize> Series<K> {
-    pub fn value(&self, a: &Arguments) -> [f64; K] {
+    pub fn value(&self, a: &Arguments) -> [f64; K] { self.values(a).0 }
+
+    /// The values, and what they are if the sums are not compensated, which is Orekit's way for differentiated numbers.
+    pub fn values(&self, a: &Arguments) -> ([f64; K], [f64; K]) {
         if self.multipliers.len() * W <= SHORT { self.sized_value::<SHORT>(a) } else { self.sized_value::<MAX>(a) }
     }
 
-    fn sized_value<const N: usize>(&self, a: &Arguments) -> [f64; K] {
+    fn sized_value<const N: usize>(&self, a: &Arguments) -> ([f64; K], [f64; K]) {
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
@@ -86,7 +89,7 @@ impl<const K: usize> Series<K> {
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn value_avx2<const N: usize>(&self, a: &Arguments) -> [f64; K] { self.value_impl::<N>(a) }
+    fn value_avx2<const N: usize>(&self, a: &Arguments) -> ([f64; K], [f64; K]) { self.value_impl::<N>(a) }
 
     #[inline(always)]
     fn sin_cos<const N: usize>(&self, a: &Arguments, sin: &mut [f64; N], cos: &mut [f64; N]) {
@@ -98,7 +101,7 @@ impl<const K: usize> Series<K> {
     }
 
     #[inline(always)]
-    fn value_impl<const N: usize>(&self, a: &Arguments) -> [f64; K] {
+    fn value_impl<const N: usize>(&self, a: &Arguments) -> ([f64; K], [f64; K]) {
         let (mut sin, mut cos) = ([0.0; N], [0.0; N]);
         self.sin_cos(a, &mut sin, &mut cos);
         // one row per position in the sums; shorter sums end in zeros, which change nothing
@@ -124,7 +127,8 @@ impl<const K: usize> Series<K> {
                 high[k] = s;
             }
         }
-        std::array::from_fn(|k| high[k] + (low[k] + polynomial(self.sums[k].polynomial, a.tc)))
+        let rest: [f64; K] = std::array::from_fn(|k| polynomial(self.sums[k].polynomial, a.tc));
+        (std::array::from_fn(|k| high[k] + (low[k] + rest[k])), std::array::from_fn(|k| high[k] + rest[k]))
     }
 
     /// Values with their time derivatives, for date `tc` and arguments `a`. The sums are not compensated,
@@ -143,12 +147,11 @@ impl<const K: usize> Series<K> {
             let mut total = Dual::constant(0.0);
             for (i, &(j, s, c)) in sum.terms.iter().enumerate() {
                 let j = j as usize;
-                let (s, c) = match high.next_if(|h| h.0 as usize == i) {
-                    Some(&(_, s, c)) => (Dual::polynomial(s, tc), Dual::polynomial(c, tc)),
-                    None => (Dual::constant(s), Dual::constant(c)),
-                };
                 let (sin, cos) = (Dual { v: sin[j], d: cos[j] * rate[j] }, Dual { v: cos[j], d: -sin[j] * rate[j] });
-                total = total + (s * sin + c * cos);
+                total = total + match high.next_if(|h| h.0 as usize == i) {
+                    Some(&(_, s, c)) => Dual::polynomial(s, tc) * sin + Dual::polynomial(c, tc) * cos,
+                    None => sin * s + cos * c,
+                };
             }
             total + Dual::polynomial(sum.polynomial, tc)
         })

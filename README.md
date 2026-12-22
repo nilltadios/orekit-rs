@@ -41,7 +41,8 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/build.sh` | builds the library and the bridge |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
-| `tools/java.sh TleBench` (or `FrameBench`, `PropagationBench`) | timings |
+| `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
+| `tools/java.sh TleBench` (or `FrameBench`, `PropagationBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
@@ -54,9 +55,12 @@ Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_
 
 Orekit's ready-made ITRF interpolates between cached points, and its last digits depend on earlier calls. The Rust
 transform is always the exact one, equal to `FramesFactory.getNonInterpolatingTransform`. Tides are exact too, like `SolidTides` and `OceanTides` built with fewer
-than two interpolation points. For propagation there is also
-an opt-in `fast` mode that interpolates precession-nutation on a fixed grid. It is not bit-identical: rotations differ
+than two interpolation points. For propagation, passes and eclipses
+there is also an opt-in `fast` mode that interpolates precession-nutation on a fixed grid. It is not bit-identical: rotations differ
 by at most 3.3e-16 rad (2 nm on the ground) over the 69 days tested by `examples/frames.rs`.
+
+Integrating Keplerian elements can fail for nearly circular orbits, here as in Orekit: a trial step reaches a negative
+eccentricity.
 
 ## Speed
 
@@ -71,9 +75,15 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary 
 | One satellite-day, gravity 36x36, exact frames, 16 threads | 20.3 ms | 4.0 ms | 5.0 |
 | Same, Orekit's usual frame against Rust `fast` | 2.07 ms | 0.51 ms | 4.0 |
 | One satellite-day, gravity 120x120, usual against `fast` | 12.9 ms | 3.6 ms | 3.5 |
+| Same with 36x36, Moon, Sun, relativity, drag, usual against `fast`, 8 threads | 8.2 ms | 1.4 ms | 5.8 |
+| Same with solid and ocean tides 20x20 | 37 ms | 3.9 ms | 9.5 |
+| Passes of one satellite over 4 stations, 3 days, usual against `fast`, 8 threads | 2.2 ms | 0.49 ms | 4.4 |
+| Eclipses of one satellite, 3 days, usual against `fast`, 8 threads | 1.1 ms | 0.21 ms | 5.2 |
+| Brouwer-Lyddane, 1 thread | 3030 ns/point | 405 ns/point | 7.5 |
+| Eckstein-Hechler, 1 thread | 2070 ns/point | 288 ns/point | 7.2 |
 
-**Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36), because it evaluates 1,312
-nutation terms at every step. Use `fast` unless matching bits matter.
+**Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 8.4 against 2.2 ms for passes),
+because it evaluates 1,312 nutation terms at every date. Use `fast` unless matching bits matter.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 

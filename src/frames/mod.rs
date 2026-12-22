@@ -12,7 +12,7 @@ pub(crate) mod poisson;
 mod series;
 pub use eop::{Eop, EopEntry, EopValues};
 pub use equinox::{teme_to_gcrf, teme_to_gcrf_static};
-pub use grid::NutationGrid;
+pub use grid::{NutationGrid, TemeGrid};
 
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::{Convention, Rotation, Vector3};

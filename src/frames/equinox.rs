@@ -37,22 +37,23 @@ fn arguments(tc: Dual) -> [Dual; 14] {
     ARGUMENTS_1996.map(|c| c.iter().rev().fold(Dual::constant(0.0), |p, &a| tc * p + Dual::constant(a)))
 }
 
-/// Mean of date to true of date.
-fn nutation(tc: Dual) -> DualRotation {
-    let [psi, epsilon] = NUTATION_1996.dual(tc, &arguments(tc));
+/// Mean of date to true of date, from the nutation in longitude and obliquity.
+fn nutation(tc: Dual, [psi, epsilon]: [Dual; 2]) -> DualRotation {
     let mean = Dual::polynomial(&OBLIQUITY, tc);
     DualRotation::about(1, mean).then(DualRotation::about(3, -psi).then(DualRotation::about(1, -(mean + epsilon))))
 }
 
-/// Equation of the equinoxes: the angle from true equator and equinox to TEME.
-fn equation_of_equinoxes(date: Epoch) -> f64 {
+/// Equation of the equinoxes, the angle from true equator and equinox to TEME; and the nutation in longitude and
+/// obliquity as Orekit computes it for differentiated numbers.
+fn equation_of_equinoxes(date: Epoch) -> (f64, [f64; 2]) {
     let tc = date.since(Epoch::J2000) / JULIAN_CENTURY;
     let mut a = super::poisson::Arguments { tc, angle: [0.0; 15], rate: [0.0; 15] };
     for (o, c) in a.angle[1..].iter_mut().zip(&ARGUMENTS_1996) { *o = polynomial(c, tc); }
     let node = a.angle[5];
+    let (nutation, plain) = NUTATION_1996.values(&a);
     // IAU 1994 resolution C7, in use since 1997-02-27
     let extra = if date >= START_C7 { 0.00264 * ARCSEC * sin(node) + 0.000063 * ARCSEC * sin(node + node) } else { 0.0 };
-    NUTATION_1996.value(&a)[0] * cos(polynomial(&OBLIQUITY, tc)) + extra
+    (nutation[0] * cos(polynomial(&OBLIQUITY, tc)) + extra, plain)
 }
 
 /// 1997-02-27T00:00:30 TAI.
@@ -62,19 +63,21 @@ const START_C7: Epoch = Epoch(crate::time::TimeOffset { seconds: -89_726_370, at
 pub fn teme_to_gcrf(date: Epoch) -> Spin {
     // Orekit multiplies by the inverse here, which can differ from a division in the last bit
     let inverse = 1.0 / JULIAN_CENTURY;
-    from_teme(date, Dual { v: date.since(Epoch::J2000) * inverse, d: inverse })
+    let tc = Dual { v: date.since(Epoch::J2000) * inverse, d: inverse };
+    from_teme(equation_of_equinoxes(date).0, tc, NUTATION_1996.dual(tc, &arguments(tc)))
 }
 
 /// TEME to GCRF for positions only (Orekit's static transform). Orekit divides here, so that the last bits can differ
 /// from the rotation in [`teme_to_gcrf`].
 pub fn teme_to_gcrf_static(date: Epoch) -> Rotation {
-    from_teme(date, Dual::constant(date.since(Epoch::J2000) / JULIAN_CENTURY)).rotation
+    let (equinoxes, angles) = equation_of_equinoxes(date);
+    from_teme(equinoxes, Dual::constant(date.since(Epoch::J2000) / JULIAN_CENTURY), angles.map(Dual::constant)).rotation
 }
 
-fn from_teme(date: Epoch, tc: Dual) -> Spin {
+fn from_teme(equinoxes: f64, tc: Dual, angles: [Dual; 2]) -> Spin {
     let c = Convention::FrameTransform;
-    let teme = Rotation::from_axis_angle(Vector3::PLUS_K, equation_of_equinoxes(date), c);
-    let (tod, mean) = (nutation(tc).spin(), precession(tc).spin());
+    let teme = Rotation::from_axis_angle(Vector3::PLUS_K, equinoxes, c);
+    let (tod, mean) = (nutation(tc, angles).spin(), precession(tc).spin());
     let from_mod = Spin { rotation: tod.rotation.compose(teme, c), rate: teme.apply(tod.rate) };
     mean.then(&from_mod).after(gcrf_to_eme2000()).inverse()
 }

@@ -8,6 +8,10 @@ Nothing here has been run on a GPU; these are judgements from the CPU work, for 
 | Gravity field for many satellites at once | Good at high degree | One set of coefficients shared by all; cost grows with degree squared. The sums must run in a fixed order to match bits, which is natural when each GPU lane is one satellite. |
 | Numerical propagation of large sets | Good with the above | Satellites choose different step sizes, so lanes go idle. Grouping similar orbits helps. |
 | Air density (NRLMSISE-00) for many satellites | Good | Several microseconds of plain arithmetic per point from about 2,000 constants and four inputs, always the same path above 450 km. Time, Earth orientation and space weather stay on the CPU, per date. |
+| Station passes and eclipses | Fair | The regular checks are SGP4 plus a few rotations, the same for all satellites. Closing in on each event branches differently, so leave that to the CPU, which needs 0.2 to 0.5 ms per satellite for three days on 8 threads. |
+| Brouwer-Lyddane, Eckstein-Hechler | Good | Independent points, plain arithmetic, no tables. |
+| Lambert's problem in bulk (porkchop plots) | Good | Independent problems; the number of iterations varies a little, so lanes wait for the slowest. |
+| Tides | Fair | The field depends on the date only: compute it once on the CPU, then treat it as part of the gravity field. |
 | Conjunction screening (all pairs) | Good | Not ported; follows from batch SGP4. |
 | Precession-nutation series | Poor | 1,312 terms, but one table every three hours serves every satellite, so the CPU cost is already gone in `fast` mode. |
 | One satellite, one orbit | Poor | Steps depend on each other; the CPU wins. |

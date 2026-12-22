@@ -2,7 +2,7 @@
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::NutationGrid;
+use crate::frames::{NutationGrid, TemeGrid};
 use crate::ground::{look, Look, Source, Station};
 use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::passes::{Fleet, Plane, Search, Target, Watch};
@@ -40,7 +40,7 @@ pub struct EventRow { satellite: i64, watch: i64, date: Epoch, change: i64 }
 
 /// Finds events for many satellites, given either as `tles` or, if that is null, as `n` Keplerian orbits in GCRF (with
 /// mean anomaly at `starts`). `together` watches everything during one propagation per satellite;
-/// `fast` interpolates precession-nutation. Writes the number
+/// `fast` interpolates the slow motions of the frames. Writes the number
 /// of rows to `count` and returns them, to be freed with `orekit_rs_events_free`; null for an unknown kind, or for
 /// shadows without an ephemeris.
 /// # Safety
@@ -68,8 +68,8 @@ pub unsafe extern "C" fn orekit_rs_events_find(ctx: &Context, radius: f64, flatt
         starts.iter().zip(elements).map(|(&d, &e)| (d, Keplerian::new(e, Anomaly::Mean))).collect()
     };
     let fleet = tles.map_or(Fleet::Kepler { orbits: &orbits, mu }, |t| Fleet::Tle(t));
-    let grid = (fast != 0).then(|| NutationGrid::new(span[0], span[1]));
-    let search = Search { fleet, watches: &watches, earth: &ctx.earth, grid: grid.as_ref(), ellipsoid, ephemeris, from: span[0], to: span[1], together: together != 0 };
+    let grids = (fast != 0).then(|| (NutationGrid::new(span[0], span[1]), TemeGrid::new(span[0], span[1])));
+    let search = Search { fleet, watches: &watches, earth: &ctx.earth, grids: grids.as_ref(), ellipsoid, ephemeris, from: span[0], to: span[1], together: together != 0 };
     let (found, failed) = search.run(threads.max(1) as usize);
     let rows: Box<[EventRow]> = found.iter().map(|f| EventRow { satellite: f.satellite as i64, watch: f.watch as i64, date: f.date, change: f.increasing as i64 })
         .chain(failed.iter().map(|f| EventRow { satellite: f.satellite as i64, watch: f.watch as i64, date: f.date, change: -1 })).collect();

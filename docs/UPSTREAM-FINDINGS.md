@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F22
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F22,
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F23
+without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 
 ## Affects results
@@ -76,6 +76,13 @@ eccentric argument. Tolerances only guide the step size, so this changes the ste
 **F21. A `CircularOrbit` given by its elements has a NaN position when it is retrograde and equatorial.**
 With i = pi, `getPosition()` returns NaN without an exception, although the elements define the position and
 `KeplerianOrbit` returns it. `getHx` and `getHy` are NaN within 1e-10 rad of pi, and the position is computed from them.
+
+**F23. With the default tolerances, integrating orbital elements is far less accurate than integrating coordinates.**
+A tolerance of 1 m applies to each step, and errors in the semi-major axis then grow along the orbit. After one day with
+gravity 36x36 (e = 0.002, perigee radius 7000 km), the result is 0.6 km off in Cartesian coordinates and 10 km off in
+equinoctial elements, the default. With 1 cm it is 0.6 m and 0.5 km. The step sequence also becomes sensitive to
+rounding: replacing the Earth frame by one that differs by about 1e-16 rad moved one result by 53 m in equinoctial
+elements, against 0.02 mm in Cartesian coordinates.
 
 ## Small or internal
 

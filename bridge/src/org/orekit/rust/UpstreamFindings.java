@@ -101,6 +101,28 @@ public final class UpstreamFindings {
         }
     }
 
+    static PVCoordinates dayLater(Orbit o, OrbitParamsType set, double dP, Frame itrf, NormalizedSphericalHarmonicsProvider field) {
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(dP).getTolerances(o, set, PositionAngleType.ECCENTRIC);
+        NumericalPropagator p = PropagationParity.java(new CartesianOrbit(o), tol, itrf, field);
+        p.setOrbitParamsType(set);
+        p.setPositionAngleType(PositionAngleType.ECCENTRIC);
+        return p.propagate(o.getDate().shiftedBy(86400)).getPVCoordinates();
+    }
+
+    static void tolerances() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var field = GravityFieldFactory.getConstantNormalizedProvider(36, 36, date);
+        Frame usual = FramesFactory.getITRF(IERSConventions.IERS_2010, true), exact = new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF");
+        Orbit o = new KeplerianOrbit(7e6 / (1 - 0.002), 0.002, 0.6, 1, 2, 3, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, field.getMu());
+        Orbit low = new CartesianOrbit(new KeplerianOrbit(6.9e6, 0.002, 0.6, 1, 2, 3, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, field.getMu()));
+        var truth = dayLater(o, OrbitParamsType.CARTESIAN, 1e-4, usual, field).getPosition();
+        for (OrbitParamsType set : List.of(OrbitParamsType.CARTESIAN, OrbitParamsType.EQUINOCTIAL)) {
+            for (double dP : new double[] {1, 0.01}) System.out.printf("F23   %s, tolerance %s m: %.1f m off after a day%n", set, dP, dayLater(o, set, dP, usual, field).getPosition().subtract(truth).getNorm());
+            System.out.printf("F23   %s, tolerance 1 m: usual and exact Earth frame lead to positions %.1e m apart%n", set,
+                dayLater(low, set, 1, usual, field).getPosition().subtract(dayLater(low, set, 1, exact, field).getPosition()).getNorm());
+        }
+    }
+
     static void elements() {
         Frame gcrf = FramesFactory.getGCRF();
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
@@ -272,6 +294,7 @@ public final class UpstreamFindings {
         events();
         earth();
         elements();
+        tolerances();
         gravityFile();
         tides();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
