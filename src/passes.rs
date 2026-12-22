@@ -5,7 +5,7 @@
 //! Orekit's analytical propagators go from start to end in a single step, which the detectors check at intervals.
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{teme_to_gcrf_static, Earth};
+use crate::frames::{teme_to_gcrf_static, Earth, NutationGrid};
 use crate::ground::Station;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::{Elements, Keplerian};
@@ -55,6 +55,8 @@ pub struct Search<'a> {
     pub fleet: Fleet<'a>,
     pub watches: &'a [Watch],
     pub earth: &'a Earth,
+    /// Speeds up the Earth rotation; `None` for results bit-identical to Orekit's exact frames.
+    pub grid: Option<&'a NutationGrid>,
     pub ellipsoid: Ellipsoid,
     /// Needed for shadows.
     pub ephemeris: Option<&'a Ephemeris>,
@@ -195,7 +197,7 @@ impl Track for Satellite<'_> {
 
 impl Search<'_> {
     fn sky(&self, date: Epoch) -> Sky {
-        let itrf = self.earth.gcrf_to_itrf(date, None).rotation;
+        let itrf = self.earth.gcrf_to_itrf(date, self.grid).rotation;
         let shadows = self.watches.iter().any(|w| matches!(w.target, Target::Umbra(_) | Target::Penumbra(_)));
         Sky { teme: matches!(self.fleet, Fleet::Tle(_)).then(|| teme_to_gcrf_static(date)), itrf,
             sun: self.ephemeris.filter(|_| shadows).map(|e| itrf.apply(e.position(Body::Sun, Moment::new(date)))) }

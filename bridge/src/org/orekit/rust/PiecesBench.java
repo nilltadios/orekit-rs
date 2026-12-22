@@ -69,9 +69,11 @@ public final class PiecesBench {
             });
             double java = seconds(job) * 1e3 / tles.size();
             try (RustTles rust = new RustTles(ctx, tles)) {
-                int n = RustGround.events(ctx, earth, planets, rust, watches, from, to, true, THREADS).size();
-                double t = TleBench.seconds(() -> RustGround.events(ctx, earth, planets, rust, watches, from, to, true, THREADS)) * 1e3 / tles.size();
-                show(passes ? "passes over 4 stations, 3 days" : "umbra entries and exits, 3 days", "ms/satellite", java, t, String.format(" (%d and %d events)", Arrays.stream(found).sum(), n));
+                for (boolean fast : new boolean[] {false, true}) {
+                    int n = RustGround.events(ctx, earth, planets, rust, watches, from, to, true, fast, THREADS).size();
+                    double t = TleBench.seconds(() -> RustGround.events(ctx, earth, planets, rust, watches, from, to, true, fast, THREADS)) * 1e3 / tles.size();
+                    show((passes ? "passes over 4 stations, 3 days" : "umbra entries and exits, 3 days") + (fast ? ", fast" : ", exact"), "ms/satellite", java, t, String.format(" (%d and %d events)", Arrays.stream(found).sum(), n));
+                }
             }
         }
     }
@@ -123,7 +125,7 @@ public final class PiecesBench {
             boolean tidal = name.contains("tides");
             OrbitParamsType set = name.contains("equinoctial") ? OrbitParamsType.EQUINOCTIAL : OrbitParamsType.CARTESIAN;
             List<RustPropagation.Job> jobs = new ArrayList<>();
-            for (var o : orbits) jobs.add(new RustPropagation.Job(date, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, set, PositionAngleType.ECCENTRIC), date.shiftedBy(86400), 0, 0, 5, 2.2));
+            for (var o : orbits) jobs.add(new RustPropagation.Job(date, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(0.01).getTolerances(o, set, PositionAngleType.ECCENTRIC), date.shiftedBy(86400), 0, 0, 5, 2.2));
             PVCoordinates[] pv = new PVCoordinates[n];
             double java = seconds(parallel(n, i -> {
                 NumericalPropagator p = PropagationParity.java(new CartesianOrbit(orbits.get(i)), jobs.get(i).tolerances(), itrf, field, PropagationParity.extra(mu));

@@ -34,7 +34,7 @@ public final class RustGround {
     private static final MethodHandle LOOKS = Native.bind("orekit_rs_looks", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE,
         JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE,
-        ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS));
+        ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_events_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
 
     private RustGround() { }
@@ -61,21 +61,22 @@ public final class RustGround {
      * @param together one propagation per satellite, as if all detectors were added to one propagator, with events in
      * the order they are met; else one per satellite and watch. As in Orekit, times then differ within the threshold, and
      * an event of one watch can reveal a short pass of another that its own checks step over.
+     * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
      */
     public static List<Event> events(RustContext c, OneAxisEllipsoid earth, RustEphemeris planets, RustTles tles, List<Watch> watches,
-        AbsoluteDate from, AbsoluteDate to, boolean together, int threads) {
-        return find(c, earth, planets, tles.handle, 0, 0, MemorySegment.NULL, MemorySegment.NULL, watches, from, to, together, threads);
+        AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
+        return find(c, earth, planets, tles.handle, 0, 0, MemorySegment.NULL, MemorySegment.NULL, watches, from, to, together, fast, threads);
     }
 
     /** The same for n Keplerian orbits in GCRF: elements with mean anomaly at their own start, as in {@link RustKepler#propagate}. */
     public static List<Event> events(RustContext c, OneAxisEllipsoid earth, RustEphemeris planets, double mu, long n, MemorySegment elements,
-        MemorySegment starts, List<Watch> watches, AbsoluteDate from, AbsoluteDate to, boolean together, int threads) {
+        MemorySegment starts, List<Watch> watches, AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
         if (elements.byteSize() < 48 * n || starts.byteSize() < 16 * n) throw new IllegalArgumentException("buffer too small");
-        return find(c, earth, planets, MemorySegment.NULL, mu, n, elements, starts, watches, from, to, together, threads);
+        return find(c, earth, planets, MemorySegment.NULL, mu, n, elements, starts, watches, from, to, together, fast, threads);
     }
 
     private static List<Event> find(RustContext c, OneAxisEllipsoid earth, RustEphemeris planets, MemorySegment tles, double mu, long n,
-        MemorySegment elements, MemorySegment starts, List<Watch> watches, AbsoluteDate from, AbsoluteDate to, boolean together, int threads) {
+        MemorySegment elements, MemorySegment starts, List<Watch> watches, AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment rows = arena.allocate(64L * watches.size(), 8), count = arena.allocate(JAVA_LONG);
             for (int i = 0; i < watches.size(); i++) {
@@ -88,7 +89,7 @@ public final class RustGround {
             }
             MemorySegment bodies = planets == null ? MemorySegment.NULL : planets.handle;
             MemorySegment found = (MemorySegment) FIND.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), bodies, tles,
-                mu, n, elements, starts, (long) watches.size(), rows, RustTles.epochs(arena, List.of(from, to)), together ? 1 : 0, threads, count);
+                mu, n, elements, starts, (long) watches.size(), rows, RustTles.epochs(arena, List.of(from, to)), together ? 1 : 0, fast ? 1 : 0, threads, count);
             if (found.address() == 0) throw new IllegalArgumentException("shadows need an ephemeris");
             long size = count.get(JAVA_LONG, 0);
             MemorySegment e = found.reinterpret(40 * size);

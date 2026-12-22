@@ -200,7 +200,7 @@ fn main() {
             Target::Umbra(0.0), Target::Penumbra(0.0), Target::Node(Plane::Itrf), Target::Node(Plane::Gcrf)].map(watch);
         // the planets are only read around `start`
         let watches = if matches!(fleet, Fleet::Tle(_)) { &watches[..2] } else { &watches[..] };
-        let (found, failed) = Search { fleet, watches, earth, ellipsoid, ephemeris: Some(&planets), from, to: from.shifted(2e5), together: true }.run(threads);
+        let (found, failed) = Search { fleet, watches, earth, grid: None, ellipsoid, ephemeris: Some(&planets), from, to: from.shifted(2e5), together: true }.run(threads);
         for f in &found { h.all(&[f.satellite as f64, f.watch as f64, f.date.since(from), f.increasing as i32 as f64]); }
         h.add(failed.len() as f64);
     }

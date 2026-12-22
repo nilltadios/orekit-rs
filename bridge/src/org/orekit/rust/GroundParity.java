@@ -199,7 +199,18 @@ public final class GroundParity {
             for (int kind : new int[] {1, 2, 3, 4, 5, 5, 6, 7}) for (int i = 0; i < scale; i++) tles.add(Satellites.random(kind, r, utc, from.shiftedBy((r.nextDouble() * 9 - 4) * 86400)));
             try (RustTles rust = new RustTles(ctx, tles)) {
                 compare("two-line elements", tles.size(), i -> TLEPropagator.selectExtrapolator(tles.get(i), teme), all, from, to,
-                    (a, b, together) -> RustGround.events(ctx, earth, planets, rust, all, a, b, together, 4));
+                    (a, b, together) -> RustGround.events(ctx, earth, planets, rust, all, a, b, together, false, 4));
+                List<Event> exact = RustGround.events(ctx, earth, planets, rust, all, from, to, true, false, 4), fast = RustGround.events(ctx, earth, planets, rust, all, from, to, true, true, 4);
+                double apart = 0;
+                boolean same = exact.size() == fast.size();
+                for (int i = 0; same && i < exact.size(); i++) {
+                    Event a = exact.get(i), b = fast.get(i);
+                    same = a.satellite() == b.satellite() && a.watch() == b.watch() && a.change() == b.change();
+                    if (a.date() != null && b.date() != null) apart = Math.max(apart, Math.abs(a.date().durationFrom(b.date())));
+                }
+                boolean close = same && apart < 1e-3;
+                if (!close) failures++;
+                System.out.printf("%s fast mode: the same %,d events, at most %.1e s apart%n", close ? "PASS" : "FAIL", exact.size(), apart);
             }
 
             // real and test elements of all ages; two decay, giving positions that are not numbers or an error
@@ -213,7 +224,7 @@ public final class GroundParity {
             long[] sum = new long[3];
             spans.parallelStream().forEach(x -> { try (RustTles rust = new RustTles(ctx, List.of(x.tle))) {
                 long[] one = compare(null, 1, i -> TLEPropagator.selectExtrapolator(x.tle, teme), few, x.tle.getDate().shiftedBy(-86400 * x.before), x.tle.getDate().shiftedBy(86400 * x.after),
-                    (a, b, together) -> RustGround.events(ctx, earth, null, rust, few, a, b, together, 1));
+                    (a, b, together) -> RustGround.events(ctx, earth, null, rust, few, a, b, together, false, 1));
                 synchronized (sum) { for (int i = 0; i < 3; i++) sum[i] += one[i]; }
             } });
             report(spans.size() + " spans of bundled element sets", sum[0], sum[1], "events, " + sum[2] + " failed", "above");
@@ -226,7 +237,7 @@ public final class GroundParity {
             MemorySegment elements = arena.allocate(48L * orbits, 8), epochs = RustTles.epochs(arena, starts);
             for (int i = 0; i < orbits; i++) MemorySegment.copy(k[i], 0, elements, JAVA_DOUBLE, 48L * i, 6);
             compare("Keplerian orbits", orbits, i -> new KeplerianPropagator(new KeplerianOrbit(k[i][0], k[i][1], k[i][2], k[i][3], k[i][4], k[i][5], PositionAngleType.MEAN, gcrf, starts.get(i), MU)),
-                all, from, to, (a, b, together) -> RustGround.events(ctx, earth, planets, MU, orbits, elements, epochs, all, a, b, together, 4));
+                all, from, to, (a, b, together) -> RustGround.events(ctx, earth, planets, MU, orbits, elements, epochs, all, a, b, together, false, 4));
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
