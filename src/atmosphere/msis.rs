@@ -3,7 +3,10 @@
 use super::tables::*;
 use super::weather::Activity;
 use crate::math::fast::{cos, exp, log, pow, sin, sin_cos};
+use crate::math::lanes::Lanes;
 use crate::math::vector::linear_combination;
+use crate::time::{Date, Epoch};
+use std::array::from_fn;
 
 const DEG: f64 = 1.74533e-2;
 const DAY: f64 = 1.72142e-2;
@@ -30,9 +33,9 @@ pub struct Place { pub day_of_year: i32, /// Seconds in the day.
     pub solar_time: f64, /// Kilometres.
     pub altitude: f64 }
 
-/// Seasonal terms of every coefficient set, kept from one call to the next because they only change with the day.
+/// What only changes with the day, kept from one call to the next: midnight and the seasonal terms of every set.
 #[derive(Default)]
-pub struct Seasons { day: i32, wide: Vec<[f64; 4]>, narrow: Vec<[f64; 8]> }
+pub struct Seasons { pub(super) midnight: Option<(Date, Epoch)>, day: i32, wide: Vec<[f64; 4]>, narrow: Vec<[f64; 8]> }
 
 /// The 11 sets for `globe`: exospheric temperature, gradient, then densities; and the 14 for `region`.
 fn wide(i: usize) -> &'static [f64; 150] { match i { 0 => &PT, 1 => &PS, _ => &PD[i - 2] } }
@@ -58,6 +61,7 @@ struct Model<'a> {
     plg: [[f64; 8]; 4],
     /// (sin, cos) of one, two and three times the solar time angle, and of the longitude.
     tide: [(f64, f64); 3], lon: (f64, f64),
+    waves: Waves,
     /// Magnetic activity term of the last set used by `globe`.
     magnetic: f64,
 }
@@ -144,9 +148,33 @@ fn join(dd: f64, dm: f64, zhm: f64, xmm: f64, xm: f64) -> f64 {
     if y < -10.0 { dd } else if y > 10.0 { dm } else { dd * pow(1.0 + exp(y), 1.0 / a) }
 }
 
-/// `value * cos(angle)`, without the cosine if the coefficient is zero.
+/// Cosines of the daily waves of every set for `globe`, in the order in which it uses them.
+type Waves = [[f64; 6]; 11];
+
 #[inline(always)]
-fn wave(value: f64, angle: impl FnOnce() -> f64) -> f64 { if value == 0.0 { 0.0 } else { value * cos(angle()) } }
+fn waves(at: &Place) -> Waves {
+    let mut out: Waves = from_fn(|i| {
+        let p = wide(i);
+        [HOUR * (at.solar_time - p[124]), SEC * (at.sec - p[71]), SEC * (at.sec - p[79]) + 2.0 * (DEG * at.longitude),
+            DEG * (at.longitude - p[63]), DEG * (at.longitude - p[118]), SEC * (at.sec - p[75])]
+    });
+    // 66 is not a multiple of 4: the scalar cosine gives the same bits for the rest
+    let (groups, rest) = out.as_flattened_mut().as_chunks_mut::<4>();
+    for g in groups { *g = Lanes(*g).sin_cos().1.0; }
+    for x in rest { *x = cos(*x); }
+    out
+}
+
+fn waves_best(at: &Place) -> Waves {
+    #[cfg(target_arch = "x86_64")]
+    if crate::math::lanes::has_avx2() {
+        #[target_feature(enable = "avx2")]
+        fn avx2(at: &Place) -> Waves { waves(at) }
+        // SAFETY: AVX2 was detected
+        return unsafe { avx2(at) };
+    }
+    waves(at)
+}
 
 impl<'a> Model<'a> {
     fn new(at: &'a Place, activity: &'a Activity, seasons: &'a Seasons) -> Self {
@@ -180,14 +208,15 @@ impl<'a> Model<'a> {
         let add = |a: (f64, f64), b: (f64, f64)| (linear_combination([a.0, a.1], [b.1, b.0]), linear_combination([a.1, -a.0], [b.1, b.0]));
         let one = sin_cos(HOUR * at.solar_time);
         let two = add(one, one);
-        Self { at, activity, seasons, g_lat, r_lat, plg: p, tide: [one, two, add(one, two)], lon: sin_cos(DEG * at.longitude), magnetic: 0.0 }
+        Self { at, activity, seasons, g_lat, r_lat, plg: p, tide: [one, two, add(one, two)], lon: sin_cos(DEG * at.longitude), waves: waves_best(at), magnetic: 0.0 }
     }
 
     /// Global variation of set `i` with place, season, solar time and activity.
     fn globe(&mut self, i: usize) -> f64 {
-        let (p, l, at) = (wide(i), &self.plg, self.at);
+        let (p, l) = (wide(i), &self.plg);
         let [cd32, cd18, cd14, cd39] = self.seasons.wide[i];
         let [(s1, c1), (s2, c2), (s3, c3)] = self.tide;
+        let w = &self.waves[i];
         let df = self.activity.flux - self.activity.mean_flux;
         let dfa = self.activity.mean_flux - FLUX_REF;
         let t0 = p[19] * df * (1.0 + p[59] * dfa) + p[20] * df * df + p[21] * dfa + p[29] * dfa * dfa;
@@ -210,18 +239,18 @@ impl<'a> Model<'a> {
         let ap = apd + (p[44] - 1.0) * (apd + (exp(-p44 * apd) - 1.0) / p44);
         self.magnetic = ap;
         let t8 = ap * (p[32] + p[45] * l[0][2] + p[34] * l[0][4] + (p[100] * l[0][1] + p[101] * l[0][3] + p[102] * l[0][5]) * cd14
-            + wave(p[121] * l[1][1] + p[122] * l[1][3] + p[123] * l[1][5], || HOUR * (at.solar_time - p[124])));
+            + (p[121] * l[1][1] + p[122] * l[1][3] + p[123] * l[1][5]) * w[0]);
         let (sl, cl) = self.lon;
         let t10 = (1.0 + p[80] * dfa) * ((p[64] * l[1][2] + p[65] * l[1][4] + p[66] * l[1][6] + p[103] * l[1][1] + p[104] * l[1][3] + p[105] * l[1][5]
             + (p[109] * l[1][1] + p[110] * l[1][3] + p[111] * l[1][5]) * cd14) * cl
             + (p[90] * l[1][2] + p[91] * l[1][4] + p[92] * l[1][6] + p[106] * l[1][1] + p[107] * l[1][3] + p[108] * l[1][5]
             + (p[112] * l[1][1] + p[113] * l[1][3] + p[114] * l[1][5]) * cd14) * sl);
-        let mut t11 = wave((1.0 + p[95] * l[0][1]) * (1.0 + p[81] * dfa) * (1.0 + p[119] * l[0][1] * cd14)
-            * (p[68] * l[0][1] + p[69] * l[0][3] + p[70] * l[0][5]), || SEC * (at.sec - p[71]));
-        t11 += wave((1.0 + p[137] * dfa) * (p[76] * l[2][3] + p[77] * l[2][5] + p[78] * l[2][7]), || SEC * (at.sec - p[79]) + 2.0 * (DEG * at.longitude));
-        let t12 = ap * (1.0 + p[120] * l[0][1]) * wave(p[60] * l[1][2] + p[61] * l[1][4] + p[62] * l[1][6], || DEG * (at.longitude - p[63]))
-            + wave(ap * cd14 * (p[115] * l[1][1] + p[116] * l[1][3] + p[117] * l[1][5]), || DEG * (at.longitude - p[118]))
-            + wave(ap * (p[83] * l[0][1] + p[84] * l[0][3] + p[85] * l[0][5]), || SEC * (at.sec - p[75]));
+        let mut t11 = ((1.0 + p[95] * l[0][1]) * (1.0 + p[81] * dfa) * (1.0 + p[119] * l[0][1] * cd14)
+            * (p[68] * l[0][1] + p[69] * l[0][3] + p[70] * l[0][5])) * w[1];
+        t11 += ((1.0 + p[137] * dfa) * (p[76] * l[2][3] + p[77] * l[2][5] + p[78] * l[2][7])) * w[2];
+        let t12 = ap * (1.0 + p[120] * l[0][1]) * ((p[60] * l[1][2] + p[61] * l[1][4] + p[62] * l[1][6]) * w[3])
+            + (ap * cd14 * (p[115] * l[1][1] + p[116] * l[1][3] + p[117] * l[1][5])) * w[4]
+            + (ap * (p[83] * l[0][1] + p[84] * l[0][3] + p[85] * l[0][5])) * w[5];
         [t0, t1, t2, t3, t4, t5, t6, t7, t8, t10, t11, t12, t13].iter().fold(p[30], |sum, t| sum + t)
     }
 

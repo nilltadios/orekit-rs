@@ -178,7 +178,15 @@ impl Scale<'_> {
         let to_tai = match self {
             Scale::Utc(utc) => utc.offset_to_tai(t),
             Scale::Tai | Scale::Tt | Scale::Gps | Scale::Beidou => -self.offset_from_tai(naive),
-            _ => (0..8).fold(TimeOffset::ZERO, |o, _| -self.offset_from_tai(naive.shifted_exact(o))),
+            _ => {
+                let mut offset = TimeOffset::ZERO;
+                for _ in 0..8 {
+                    let next = -self.offset_from_tai(naive.shifted_exact(offset));
+                    if next == offset { break; }
+                    offset = next;
+                }
+                offset
+            }
         };
         naive.shifted_exact(to_tai)
     }

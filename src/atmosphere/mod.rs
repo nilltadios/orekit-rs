@@ -43,7 +43,11 @@ impl Atmosphere<'_> {
                 let first = crate::time::Date::new(now.date.year, 1, 1).unwrap();
                 let g = ellipsoid.geodetic(p);
                 let longitude = fast::to_degrees(g.longitude);
-                let midnight = ut1.to_epoch(&DateTime { date: now.date, hour: 0, minute: 0, second: TimeOffset::ZERO });
+                let midnight = match seasons.midnight {
+                    Some((day, midnight)) if day == now.date => midnight,
+                    _ => ut1.to_epoch(&DateTime { date: now.date, hour: 0, minute: 0, second: TimeOffset::ZERO }),
+                };
+                seasons.midnight = Some((now.date, midnight));
                 let solar_time = date.since(midnight) / 3600.0 + longitude / 15.0;
                 let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
                 msis::density(&msis::Place {
