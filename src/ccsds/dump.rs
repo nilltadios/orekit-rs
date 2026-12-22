@@ -9,7 +9,14 @@ use std::fmt::Write;
 #[derive(Default)]
 pub struct Dump { pub text: String }
 
-pub trait Message { fn dump(&self, out: &mut Dump); }
+/// Lines of a table, with `width` values and maybe a kind each.
+pub struct Columns<'a> { pub epochs: &'a [Epoch], pub kinds: &'a [u8], pub values: &'a [f64], pub width: usize }
+
+pub trait Message {
+    fn dump(&self, out: &mut Dump);
+    /// The table number `i` of the message.
+    fn columns(&self, _i: usize) -> Option<Columns<'_>> { None }
+}
 
 impl Dump {
     pub fn section(&mut self, name: &str) { let _ = writeln!(self.text, "[{name}]"); }

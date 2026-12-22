@@ -87,6 +87,7 @@ pub trait Parser<'u> {
         // name and unit of the element that has just started
         let mut leaf: Option<Option<String>> = None;
         let mut open: Vec<Cow<str>> = Vec::new();
+        let mut closed = "";
         while let Some(event) = xml.next()? {
             match event {
                 Event::Start { name, attributes } => {
@@ -99,11 +100,14 @@ pub trait Parser<'u> {
                         self.process(&Token { kind: Kind::Entry, name: id, content: version, unit: None })?;
                     }
                     open.push(own);
+                    closed = "";
                     leaf = Some(attribute("units").map(str::to_string));
                 }
                 Event::Text(text) => if leaf.is_some() { content += &text; },
                 Event::End(name) => {
                     let own = open.pop().unwrap_or_default();
+                    if leaf.is_none() && closed == name { return Err(format!("{name} within {name}")); }
+                    closed = name;
                     if let Some(unit) = leaf.take() && name != root {
                         let unit = if let Some(unit) = unit && name != USER_DEFINED { read_unit(&unit)? } else { None };
                         self.process(&Token { kind: Kind::Entry, name: &own, content: &content, unit })?;

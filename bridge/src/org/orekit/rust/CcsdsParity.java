@@ -10,6 +10,7 @@ import org.orekit.data.DataSource;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.cdm.*;
 import org.orekit.files.ccsds.ndm.odm.*;
+import org.orekit.files.ccsds.ndm.tdm.*;
 import org.orekit.files.ccsds.ndm.odm.StateVectorKey;
 import org.orekit.files.ccsds.ndm.odm.omm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.*;
@@ -30,7 +31,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing",
+    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata",
         "user-defined parameters in more than one object");
 
     record Input(Kind kind, String name, byte[] text) { }
@@ -78,6 +79,7 @@ public final class CcsdsParity {
             case OPM -> builder.buildOpmParser().parseMessage(source);
             case OMM -> builder.buildOmmParser().parseMessage(source);
             case CDM -> builder.buildCdmParser().parseMessage(source);
+            case TDM -> builder.buildTdmParser().parseMessage(source);
         };
     }
 
@@ -133,6 +135,13 @@ public final class CcsdsParity {
                     e.block("covariance axes", d.getSig3EigVec3CovarianceBlock().orElse(null), SigmaEigenvectorsCovarianceKey.class);
                     e.block("covariance details", d.getAdditionalCovMetadataBlock().orElse(null), AdditionalCovarianceMetadataKey.class);
                     e.user(d.getUserDefinedBlock().orElse(null));
+                }
+            }
+            case Tdm m -> {
+                e.header(m.getHeader());
+                for (var s : m.getSegments()) {
+                    e.block("metadata", s.getMetadata(), MetadataKey.class, TdmMetadataKey.class);
+                    e.add("data", s.getData().getComments(), Map.of(), (a, b) -> false);
                 }
             }
             default -> throw new IllegalStateException();
@@ -200,11 +209,22 @@ public final class CcsdsParity {
         }
     }
 
+    static void observations(ObservationsBlock want, RustCcsds.Table have) {
+        List<Observation> list = want.getObservations();
+        same("number of observations", (long) list.size(), have.rows());
+        for (int i = 0; i < Math.min(list.size(), have.rows()); i++) {
+            Observation o = list.get(i);
+            same("kind of observation", o.getType().ordinal(), (int) have.kinds().get(JAVA_BYTE, i));
+            same("date of observation", o.getEpoch(), have.date(i));
+            same("observation", o.getMeasurement(), have.value(i, 0));
+        }
+    }
+
     /** Compares one file; returns what happened to it. */
     static String compare(Input f) {
         Object java = null;
         String refused = null;
-        try { java = java(f); } catch (RuntimeException e) { refused = String.valueOf(e.getMessage()).lines().findFirst().orElse("") + (e instanceof org.orekit.errors.OrekitException ? "" : " (" + e.getClass().getSimpleName() + ")"); }
+        try { java = java(f); } catch (RuntimeException e) { if (System.getProperty("trace") != null && !(e instanceof org.orekit.errors.OrekitException)) e.printStackTrace(); refused = String.valueOf(e.getMessage()).lines().findFirst().orElse("") + (e instanceof org.orekit.errors.OrekitException ? "" : " (" + e.getClass().getSimpleName() + ")"); }
         try (RustCcsds rust = rust(f)) {
             if (java == null) {
                 if (differ++ == 0) first = "only Orekit refuses it: " + refused;
@@ -212,6 +232,7 @@ public final class CcsdsParity {
             }
             sections(expected(java), rust.sections());
             if (java instanceof Omm m) sgp4(m, rust);
+            if (java instanceof Tdm m) for (int i = 0; i < m.getSegments().size(); i++) observations(m.getSegments().get(i).getData(), rust.table(i));
             return "read by both";
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
@@ -223,7 +244,7 @@ public final class CcsdsParity {
     static List<Input> files() throws IOException {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds");
         List<Input> files = new ArrayList<>();
-        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM).entrySet()) {
+        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM, "tdm", Kind.TDM).entrySet()) {
             try (var list = Files.walk(resources.resolve(from.getKey()))) {
                 for (Path p : list.filter(Files::isRegularFile).toList()) files.add(new Input(from.getValue(), p.getFileName().toString(), Files.readAllBytes(p)));
             }

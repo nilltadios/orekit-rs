@@ -1,21 +1,21 @@
 //! CCSDS messages other than OEM.
 use super::Context;
-use crate::ccsds::{Cdm, Defaults, Dump, Message, Omm, Opm};
+use crate::ccsds::{Cdm, Defaults, Dump, Message, Omm, Opm, Tdm};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
-pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm) }
+pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm) }
 
 impl File {
-    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m } }
+    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m } }
 }
 
 /// Text or an error message on its way to the caller, who asks for its length first.
 pub type Text = Result<String, String>;
 
-/// Reads a message of kind 0: OPM, 1: OMM or 2: CDM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
+/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM or 3: TDM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
 /// Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
@@ -27,6 +27,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
         0 => Opm::parse(bytes, utc, defaults).map(File::Opm),
         1 => Omm::parse(bytes, utc, defaults).map(File::Omm),
         2 => Cdm::parse(bytes, utc).map(File::Cdm),
+        3 => Tdm::parse(bytes, utc).map(File::Tdm),
         _ => Err("unknown kind of message".into()),
     };
     match read {
@@ -65,6 +66,19 @@ pub extern "C" fn orekit_rs_ccsds_text_length(text: &Text) -> i64 { match text {
 pub unsafe extern "C" fn orekit_rs_ccsds_text_take(text: *mut Text, out: *mut u8) {
     let text = match *unsafe { Box::from_raw(text) } { Ok(t) | Err(t) => t };
     unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+}
+
+/// Table of a message: `rows` dates, `rows` kinds if there are any, and `rows` times `width` values.
+#[repr(C)]
+pub struct Rows { rows: usize, width: usize, epochs: *const Epoch, kinds: *const u8, values: *const f64 }
+
+/// Gives access to table `i` of a message, as long as that exists; returns 1 if there is no such table.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_table(file: &File, i: usize, out: &mut Rows) -> i32 {
+    let Some(t) = file.message().columns(i) else { return 1 };
+    let kinds = if t.kinds.is_empty() { std::ptr::null() } else { t.kinds.as_ptr() };
+    *out = Rows { rows: t.epochs.len(), width: t.width, epochs: t.epochs.as_ptr(), kinds, values: t.values.as_ptr() };
+    0
 }
 
 /// Position (m) and velocity in the TEME frame at `n` dates, from the SGP4 model with the elements of an OMM; NaN where

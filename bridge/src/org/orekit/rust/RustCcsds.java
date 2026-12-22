@@ -12,7 +12,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. */
 public final class RustCcsds implements AutoCloseable {
-    public enum Kind { OPM, OMM, CDM }
+    public enum Kind { OPM, OMM, CDM, TDM }
 
     /**
      * Part of a message, such as "header", "metadata" or "covariance", with its values by key, in SI units and radians.
@@ -67,6 +67,7 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle LENGTH = Native.bind("orekit_rs_ccsds_text_length", FunctionDescriptor.of(JAVA_LONG, ADDRESS));
     private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+    private static final MethodHandle TABLE = Native.bind("orekit_rs_ccsds_table", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle SGP4 = Native.bind("orekit_rs_ccsds_sgp4", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
     private final RustContext context;
@@ -115,6 +116,29 @@ public final class RustCcsds implements AutoCloseable {
             }
         } catch (IOException e) { throw new IllegalStateException(e); }
         return sections;
+    }
+
+    /**
+     * Table of a message in the memory of Rust, usable until the message is closed.
+     * @param epochs seconds and attoseconds for each row
+     * @param kinds place of the kind of each observation in Orekit's enumeration, or null
+     * @param values as many numbers per row as the width says
+     */
+    public record Table(long rows, int width, MemorySegment epochs, MemorySegment kinds, MemorySegment values) {
+        public AbsoluteDate date(long row) { return new AbsoluteDate(new TimeOffset(epochs.getAtIndex(JAVA_LONG, 2 * row), epochs.getAtIndex(JAVA_LONG, 2 * row + 1))); }
+        public double value(long row, int column) { return values.getAtIndex(JAVA_DOUBLE, row * width + column); }
+    }
+
+    /** The observations of the segments of a TDM; null if there are not so many tables. */
+    public Table table(int i) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(40, 8);
+            if ((int) TABLE.invokeExact(handle, (long) i, out) != 0) return null;
+            long rows = out.getAtIndex(JAVA_LONG, 0), width = out.getAtIndex(JAVA_LONG, 1);
+            MemorySegment kinds = out.get(ADDRESS, 24);
+            return new Table(rows, (int) width, out.get(ADDRESS, 16).reinterpret(16 * rows), kinds.address() == 0 ? null : kinds.reinterpret(rows),
+                out.get(ADDRESS, 32).reinterpret(8 * rows * width));
+        } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     private static String plain(String escaped) { return escaped.indexOf('\\') < 0 ? escaped : escaped.translateEscapes(); }

@@ -44,7 +44,7 @@ final class CcsdsKeys {
                 int from = m.end();
                 more = m.find();
                 String body = text.substring(from, more ? m.start() : text.length());
-                Matcher setter = Pattern.compile(object + "\\s*(?:::|\\.)\\s*(set\\w+)").matcher(body), index = Pattern.compile("processAs(?:Doubly)?(?:Indexed|Labeled)\\w*\\((\\d+), (?:(\\d+),)?").matcher(body);
+                Matcher setter = Pattern.compile(object + "\\s*(?:::|\\.)\\s*((?:set|add(?!Comment))\\w+)").matcher(body), index = Pattern.compile("processAs(?:Doubly)?(?:Indexed|Labeled)\\w*\\((\\d+), (?:(\\d+),)?").matcher(body);
                 if (!setter.find()) continue;
                 boolean indexed = index.find();
                 Key written = written(container, setter.group(1));
@@ -62,7 +62,7 @@ final class CcsdsKeys {
             if (!m.find()) continue;
             Matcher other = Pattern.compile("(set\\w+)\\((\\d), (\\d), ").matcher(m.group(1));
             if (other.find()) return new Key(setter, written(type, other.group(1)).field, Integer.parseInt(other.group(2)), Integer.parseInt(other.group(3)));
-            Matcher written = Pattern.compile("(?:this\\.)?(\\w+)(?:\\[[^]]*])*\\s*=[^=]|(\\w+)\\.(?:setEntry|addAll|add)\\(").matcher(m.group(1));
+            Matcher written = Pattern.compile("(?:this\\.)?(\\w+)(?:\\[[^]]*])*\\s*=[^=]|(\\w+)\\.(?:setEntry|addAll|add|put)\\(").matcher(m.group(1));
             String name = null;
             while (written.find()) name = written.group(1) != null ? written.group(1) : written.group(2);
             for (Class<?> d = c; d != Object.class; d = d.getSuperclass()) {
@@ -83,7 +83,7 @@ final class CcsdsKeys {
         for (Class<?> n : names) for (Key k : keys(container.getClass(), n)) {
             try {
                 Object v = k.field.get(container);
-                if (v != null && k.i >= 0) v = v instanceof RealMatrix m ? (Object) m.getEntry(k.i, k.j) : Array.get(v, k.i);
+                if (v != null && k.i >= 0) v = v instanceof RealMatrix m ? (Object) m.getEntry(k.i, k.j) : v instanceof Map<?, ?> m ? m.get(k.i) : Array.get(v, k.i);
                 String text = show(v);
                 if (text != null) values.put(k.name, text);
             } catch (IllegalAccessException e) { throw new IllegalStateException(e); }

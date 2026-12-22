@@ -7,12 +7,14 @@ mod block;
 mod cdm;
 mod dump;
 mod odm;
+mod tdm;
 mod xml;
 pub use block::{Block, Value};
 pub use cdm::{Cdm, Object};
-pub use dump::{Dump, Message};
+pub use dump::{Columns, Dump, Message};
 pub use names::{Center, FrameKind, FrameName};
 pub use odm::{Defaults, Omm, Opm, Segment, User};
+pub use tdm::{Tdm, Track, KINDS};
 
 use crate::time::Epoch;
 

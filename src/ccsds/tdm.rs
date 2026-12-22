@@ -1,0 +1,200 @@
+//! Tracking data messages, with the observations in columns.
+use super::block::{choice, date, integer, number, text, upper, Block, Context, Key, Table, Type};
+use super::dump::{Columns, Dump, Message};
+use super::names::FrameKind::Celestial;
+use super::token::*;
+use super::units::Unit;
+use super::Header;
+use crate::time::{Epoch, Utc};
+use std::sync::LazyLock;
+
+#[derive(Clone, Debug)]
+pub struct Tdm { pub header: Header, pub segments: Vec<Track> }
+
+/// Observations with common metadata, in SI units and radians.
+#[derive(Clone, Debug)]
+pub struct Track {
+    pub metadata: Block,
+    pub comments: Vec<String>,
+    /// Places in [`KINDS`].
+    pub kinds: Vec<u8>,
+    pub epochs: Vec<Epoch>,
+    pub values: Vec<f64>,
+}
+
+/// Names of the kinds of observations.
+pub static KINDS: [&str; 47] = [
+    "CARRIER_POWER", "DOPPLER_COUNT", "DOPPLER_INSTANTANEOUS", "DOPPLER_INTEGRATED", "PC_N0", "PR_N0", "RECEIVE_PHASE_CT_1", "RECEIVE_PHASE_CT_2",
+    "RECEIVE_PHASE_CT_3", "RECEIVE_PHASE_CT_4", "RECEIVE_PHASE_CT_5", "TRANSMIT_PHASE_CT_1", "TRANSMIT_PHASE_CT_2", "TRANSMIT_PHASE_CT_3",
+    "TRANSMIT_PHASE_CT_4", "TRANSMIT_PHASE_CT_5", "RANGE", "RECEIVE_FREQ_1", "RECEIVE_FREQ_2", "RECEIVE_FREQ_3", "RECEIVE_FREQ_4", "RECEIVE_FREQ_5",
+    "RECEIVE_FREQ", "TRANSMIT_FREQ_1", "TRANSMIT_FREQ_2", "TRANSMIT_FREQ_3", "TRANSMIT_FREQ_4", "TRANSMIT_FREQ_5", "TRANSMIT_FREQ_RATE_1",
+    "TRANSMIT_FREQ_RATE_2", "TRANSMIT_FREQ_RATE_3", "TRANSMIT_FREQ_RATE_4", "TRANSMIT_FREQ_RATE_5", "DOR", "VLBI_DELAY", "ANGLE_1", "ANGLE_2", "MAG", "RCS",
+    "CLOCK_BIAS", "CLOCK_DRIFT", "STEC", "TROPO_DRY", "TROPO_WET", "PRESSURE", "RHUMIDITY", "TEMPERATURE",
+];
+
+static SCALES: LazyLock<[f64; KINDS.len()]> = LazyLock::new(|| KINDS.map(|k| {
+    let unit = match k {
+        "DOPPLER_INSTANTANEOUS" | "DOPPLER_INTEGRATED" => "km/s",
+        "ANGLE_1" | "ANGLE_2" => "°", "RCS" => "m²", "STEC" => "TECU", "PRESSURE" => "hPa", "RHUMIDITY" => "%", "RANGE" => "km",
+        _ => "1",
+    };
+    Unit::parse(unit).map_or(1.0, |u| u.scale)
+}));
+
+const RANGE: usize = 16;
+const SPEED_OF_LIGHT: f64 = 299792458.0;
+
+static METADATA: Table = Table::new("metadata", &[
+    Key::new("TIME_SYSTEM", Type::TimeSystem),
+    text("TRACK_ID"), Key::new("DATA_TYPES", Type::Choices(&KINDS)), date("START_TIME"), date("STOP_TIME"),
+    text("PARTICIPANT_1"), text("PARTICIPANT_2"), text("PARTICIPANT_3"), text("PARTICIPANT_4"), text("PARTICIPANT_5"), choice("MODE", &["SEQUENTIAL", "SINGLE_DIFF"]),
+    Key::new("PATH", Type::Integers(',')), Key::new("PATH_1", Type::Integers(',')),
+    Key::new("PATH_2", Type::Integers(',')), text("EPHEMERIS_NAME_1"), text("EPHEMERIS_NAME_2"), text("EPHEMERIS_NAME_3"),
+    text("EPHEMERIS_NAME_4"), text("EPHEMERIS_NAME_5"), upper("TRANSMIT_BAND"), upper("RECEIVE_BAND"), integer("TURNAROUND_NUMERATOR"),
+    integer("TURNAROUND_DENOMINATOR"), choice("TIMETAG_REF", &["TRANSMIT", "RECEIVE"]), number("INTEGRATION_INTERVAL", "s"), choice("INTEGRATION_REF", &["START", "MIDDLE", "END"]),
+    number("FREQ_OFFSET", "Hz"), choice("RANGE_MODE", &["COHERENT", "CONSTANT", "ONE_WAY"]), number("RANGE_MODULUS", "1"), choice("RANGE_UNITS", &["km", "s", "RU"]), choice("ANGLE_TYPE", &["AZEL", "RADEC", "XEYN", "XSYE"]),
+    Key::new("REFERENCE_FRAME", Type::Frame(&[Celestial])), upper("INTERPOLATION"), integer("INTERPOLATION_DEGREE"), number("DOPPLER_COUNT_BIAS", "Hz"),
+    number("DOPPLER_COUNT_SCALE", "1"), Key::new("DOPPLER_COUNT_ROLLOVER", Type::Flag), number("TRANSMIT_DELAY_1", "s"),
+    number("TRANSMIT_DELAY_2", "s"), number("TRANSMIT_DELAY_3", "s"), number("TRANSMIT_DELAY_4", "s"), number("TRANSMIT_DELAY_5", "s"),
+    number("RECEIVE_DELAY_1", "s"), number("RECEIVE_DELAY_2", "s"), number("RECEIVE_DELAY_3", "s"), number("RECEIVE_DELAY_4", "s"), number("RECEIVE_DELAY_5", "s"),
+    choice("DATA_QUALITY", &["RAW", "VALIDATED", "DEGRADED"]), number("CORRECTION_ANGLE_1", "°"), number("CORRECTION_ANGLE_2", "°"), number("CORRECTION_DOPPLER", "km/s"),
+    number("CORRECTION_MAG", "1"), number("CORRECTION_RANGE", "1"), number("CORRECTION_RCS", "m²"), number("CORRECTION_RECEIVE", "Hz"),
+    number("CORRECTION_TRANSMIT", "Hz"), number("CORRECTION_ABERRATION_YEARLY", "°"), number("CORRECTION_ABERRATION_DIURNAL", "°"),
+    choice("CORRECTIONS_APPLIED", &["YES", "NO"]),
+]);
+
+static FORMAT: Format = Format { root: "tdm", version: "CCSDS_TDM_VERS", what: "a tracking data message", since: [2.0, f64::INFINITY], then: State::Structure };
+
+const OBSERVATIONS: u8 = 0;
+
+struct Reader<'u> {
+    core: Core<'u>,
+    metadata: Option<Block>,
+    /// Whether a block of data is open; what follows belongs to it.
+    open: bool,
+    comments: Comments,
+    kinds: Vec<u8>,
+    epochs: Vec<Epoch>,
+    values: Vec<f64>,
+    /// Date given on its own for the next observation.
+    pending: Option<Epoch>,
+    segments: Vec<Track>,
+}
+
+impl Tdm {
+    /// Orekit drops the last segment of a text without DATA_STOP; here that is an error.
+    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+        let mut r = Reader {
+            core: Core::new(bytes, &FORMAT, utc), metadata: None, open: false, comments: Comments::default(), kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
+            pending: None, segments: Vec::new(),
+        };
+        r.read(bytes)?;
+        if r.metadata.is_some() || r.open { return Err("the last segment is incomplete".into()); }
+        if r.segments.is_empty() { return Err("message without data".into()); }
+        Ok(Self { header: r.core.finish_header(), segments: r.segments })
+    }
+}
+
+impl Message for Tdm {
+    fn dump(&self, out: &mut Dump) {
+        out.header(&self.header);
+        for s in &self.segments {
+            out.block(&s.metadata);
+            out.section("data");
+            out.comments(&s.comments);
+        }
+    }
+
+    fn columns(&self, i: usize) -> Option<Columns<'_>> {
+        self.segments.get(i).map(|s| Columns { epochs: &s.epochs, kinds: &s.kinds, values: &s.values, width: 1 })
+    }
+}
+
+impl Reader<'_> {
+    fn observe(&mut self, t: &Token) -> Outcome<bool> {
+        let last = self.kinds.last().map_or(0, |k| *k as usize);
+        // messages often have the same kinds of observations in turn
+        let Some(kind) = (last..KINDS.len()).chain(0..last).find(|&k| KINDS[k] == t.name) else { return Ok(false) };
+        if t.kind != Kind::Entry { return Ok(true); }
+        let metadata = self.metadata.as_ref().filter(|_| self.open).ok_or("data without metadata")?;
+        let (epoch, value) = match self.pending.take() {
+            Some(epoch) => (epoch, t.content),
+            None => {
+                let mut words = t.content.split(|c| matches!(c, ' ' | '_' | '\t'..='\r')).filter(|w| !w.is_empty());
+                let (Some(date), Some(value), None) = (words.next(), words.next(), words.next()) else { return Err(format!("not a date and a value for {}", t.name)) };
+                (context(self.core.utc, metadata).date(date)?, value)
+            }
+        };
+        let scale = if kind == RANGE { range_scale(metadata).ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] };
+        let value = read_number(value)? * scale;
+        self.kinds.push(kind as u8);
+        self.epochs.push(epoch);
+        self.values.push(value);
+        self.comments.closed = true;
+        Ok(true)
+    }
+}
+
+/// Metres per unit in which a message gives distances.
+fn range_scale(metadata: &Block) -> Option<f64> {
+    Some(match metadata.text("RANGE_UNITS")? { "s" => SPEED_OF_LIGHT, "RU" => 1.0, _ => SCALES[RANGE] })
+}
+
+fn context<'u>(utc: &'u Utc, metadata: &Block) -> Context<'u> {
+    Context { utc, system: match metadata.get("TIME_SYSTEM") { Some(super::Value::Choice(s)) => Some(s), _ => None }, origin: None }
+}
+
+impl<'u> Parser<'u> for Reader<'u> {
+    fn core(&mut self) -> &mut Core<'u> { &mut self.core }
+
+    fn start_metadata(&mut self) -> Outcome {
+        if self.metadata.is_some() { return Err("metadata before the end of a segment".into()); }
+        self.metadata = Some(Block::new(&METADATA));
+        self.core.next = State::Metadata;
+        Ok(())
+    }
+
+    fn metadata(&mut self, t: &Token) -> Outcome<bool> {
+        self.core.next = State::Structure;
+        let metadata = self.metadata.as_mut().ok_or("no metadata")?;
+        let context = context(self.core.utc, metadata);
+        metadata.take(t, &context)
+    }
+
+    fn end_metadata(&mut self) -> Outcome {
+        let metadata = self.metadata.as_ref().ok_or("no metadata")?;
+        metadata.require(&["TIME_SYSTEM"])?;
+        if ["PARTICIPANT_1", "PARTICIPANT_2", "PARTICIPANT_3", "PARTICIPANT_4", "PARTICIPANT_5"].iter().all(|p| metadata.get(p).is_none()) { return Err("PARTICIPANT_1 is missing".into()); }
+        Ok(())
+    }
+
+    fn start_data(&mut self) -> Outcome {
+        if !self.kinds.is_empty() || self.comments.closed { return Err("data would be lost".into()); }
+        self.comments = Comments::default();
+        self.open = true;
+        self.core.next = State::Own(OBSERVATIONS);
+        Ok(())
+    }
+
+    fn end_data(&mut self) -> Outcome {
+        let metadata = self.metadata.take().ok_or("data without metadata")?;
+        let comments = std::mem::take(&mut self.comments).lines;
+        let (kinds, epochs, values) = (std::mem::take(&mut self.kinds), std::mem::take(&mut self.epochs), std::mem::take(&mut self.values));
+        self.segments.push(Track { metadata, comments, kinds, epochs, values });
+        (self.open, self.pending) = (false, None);
+        Ok(())
+    }
+
+    fn own(&mut self, _n: u8, t: &Token) -> Outcome<bool> {
+        self.core.next = State::Structure;
+        match t.name {
+            "COMMENT" => return Ok(self.comments.add(t)),
+            "observation" => self.pending = None,
+            "EPOCH" if t.kind != Kind::Entry => return Ok(true),
+            "EPOCH" => self.pending = Some(context(self.core.utc, self.metadata.as_ref().ok_or("data without metadata")?).date(t.content)?),
+            _ => return self.observe(t),
+        }
+        self.comments.closed = true;
+        Ok(true)
+    }
+}
