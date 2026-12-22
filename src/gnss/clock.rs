@@ -270,7 +270,7 @@ impl<'a> Reader<'a> {
             "LEAP SECONDS" => h.leap_seconds[0] = row.integer(0, 6)?,
             "LEAP SECONDS GNSS" if newest => h.leap_seconds[1] = row.integer(0, 6)?,
             l @ ("SYS / DCBS APPLIED" | "SYS / PCVS APPLIED") => {
-                let system = if row.text(0, 1).is_empty() { h.system? } else { letter(row.text(0, 1))? };
+                let system = if row.text(0, 1).is_empty() { h.system.unwrap_or(b' ') } else { letter(row.text(0, 1))? };
                 let list = if l.contains("DCBS") { &mut h.code_biases } else { &mut h.phase_variations };
                 list.push(Applied { system, program: row.words(2, 18), source: row.words(20, end - 20) });
             }

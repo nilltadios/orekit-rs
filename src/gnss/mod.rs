@@ -3,16 +3,19 @@
 //! GPS, Galileo, BeiDou, QZSS and NavIC send Keplerian elements with corrections ([`Broadcast`]); SBAS and GLONASS send a
 //! position with its derivatives ([`StateMessage`]). Almanacs give the same as the first kind, without corrections. Positions are Earth-fixed. Like Orekit, this takes the Earth-fixed frame of
 //! each system as ITRF and treats geostationary BeiDou satellites like all others (finding F30).
+//!
+//! Also what goes with their signals: observations ([`observation`]), clocks ([`clock`]), antennas ([`antenna`]), stations and biases ([`sinex`]).
 mod almanac;
-mod date;
-pub mod glonass;
 pub mod antenna;
 pub mod clock;
+mod date;
+pub mod glonass;
 mod hatanaka;
 mod header;
 pub mod observation;
 mod orbit;
 mod rinex;
+pub mod sinex;
 pub use date::{Calendar, GnssDate};
 pub use header::{Field, ObsType, Program, Records, SatId};
 

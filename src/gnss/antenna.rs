@@ -2,7 +2,8 @@
 //!
 //! Follows Orekit's reader in what it accepts and in every value. These files are refused, although Orekit reads them, because data would
 //! be lost or made up without a message: those that end within an antenna, antennas and frequencies that are not finished or given
-//! twice, frequencies without phase center or with missing directions, and anything outside an antenna.
+//! twice, two antennas of a satellite from the same date, frequencies without phase center or with missing directions, and anything outside an
+//! antenna.
 //!
 //! An antenna is found by its time of validity. Orekit instead gives the last antenna added after some date, also when that is not valid any
 //! more, and a wrong one if the file is not in the order of time (finding Q9).
@@ -156,7 +157,12 @@ impl Reader {
         let Some(antenna) = &mut self.antenna else { return self.refuse("outside an antenna") };
         let done = label == "END OF ANTENNA";
         if let Err(why) = if done { antenna.check() } else { antenna.line(row, label) } { self.why = why; return None; }
-        if done { let antenna = self.antenna.take()?.finish()?; self.antennas.push(antenna); }
+        if done {
+            let antenna = self.antenna.take()?.finish()?;
+            let start = |a: &Antenna| match &a.owner { Owner::Satellite(s) => Some((s.satellite, s.from)), Owner::Receiver(_) => None };
+            if start(&antenna).is_some_and(|s| self.antennas.iter().any(|a| start(a) == Some(s))) { return self.refuse("two antennas of a satellite from the same date"); }
+            self.antennas.push(antenna);
+        }
         Some(())
     }
 

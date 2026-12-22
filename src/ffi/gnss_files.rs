@@ -3,12 +3,13 @@ use super::Context;
 use crate::gnss::antenna::AntennaFile;
 use crate::gnss::clock::ClockFile;
 use crate::gnss::observation::{uncompress, Observations};
+use crate::gnss::sinex::{BiasFile, Sinex};
 use crate::gnss::Records;
 use crate::math::Vector3;
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
 
-pub enum GnssFile { Observations(Box<Observations>), Clocks(Box<ClockFile>), Antennas(AntennaFile) }
+pub enum GnssFile { Observations(Box<Observations>), Clocks(Box<ClockFile>), Antennas(AntennaFile), Stations(Box<Sinex>), Biases(Box<BiasFile>) }
 
 unsafe fn text<'a>(text: *const u8, len: usize) -> std::borrow::Cow<'a, str> { String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }) }
 
@@ -23,7 +24,8 @@ unsafe fn explain(why: &str, reason: *mut u8, room: usize) {
     if room > 0 { unsafe { give(why, reason, room - 1); *reason.add(why.len().min(room - 1)) = 0; } }
 }
 
-/// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks and 2 for ANTEX. On failure returns null and writes the reason, cut to
+/// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks,
+/// 2 for ANTEX, 3 for SINEX and 4 for SINEX biases. On failure returns null and writes the reason, cut to
 /// `room` bytes and followed by a zero, to `reason`.
 /// # Safety
 /// `bytes` must point to `len` bytes and `reason` to `room` bytes.
@@ -34,6 +36,8 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
         0 => Observations::parse(&text, utc).map(|f| GnssFile::Observations(Box::new(f))),
         1 => ClockFile::parse(&text, utc).map(|f| GnssFile::Clocks(Box::new(f))),
         2 => AntennaFile::parse(&text).map(GnssFile::Antennas),
+        3 => Sinex::parse(&text, utc).map(|f| GnssFile::Stations(Box::new(f))),
+        4 => BiasFile::parse(&text, utc).map(|f| GnssFile::Biases(Box::new(f))),
         _ => Err("unknown kind of file".into()),
     };
     match file {
@@ -52,7 +56,13 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_free(file: *mut GnssFile) { drop(un
 /// `out` must point to `room` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_gnss_file_describe(file: &GnssFile, out: *mut u8, room: usize) -> i64 {
-    let Records(text) = match file { GnssFile::Observations(f) => f.describe(), GnssFile::Clocks(f) => f.describe(), GnssFile::Antennas(f) => f.describe() };
+    let Records(text) = match file {
+        GnssFile::Observations(f) => f.describe(),
+        GnssFile::Clocks(f) => f.describe(),
+        GnssFile::Antennas(f) => f.describe(),
+        GnssFile::Stations(f) => f.describe(),
+        GnssFile::Biases(f) => f.describe(),
+    };
     unsafe { give(&text, out, room) }
 }
 
@@ -113,6 +123,19 @@ pub unsafe extern "C" fn orekit_rs_antenna_variations(file: &GnssFile, pattern: 
     let (directions, out) = unsafe { (slice::from_raw_parts(directions.cast::<[f64; 3]>(), n), slice::from_raw_parts_mut(out, n)) };
     for (o, &[x, y, z]) in out.iter_mut().zip(directions) { *o = pattern.variation(Vector3::new(x, y, z)).unwrap_or(f64::NAN); }
     0
+}
+
+/// Which entry holds at a date, -1 if none: the eccentricity (`table` 0) or antenna (1) of station number `item` in a SINEX file, or the bias of
+/// series number `item`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_sinex_find(file: &GnssFile, table: i32, item: usize, seconds: i64, attos: i64) -> i32 {
+    let date = Epoch(TimeOffset { seconds, attos });
+    let found = match file {
+        GnssFile::Stations(f) => f.find(table, item, date),
+        GnssFile::Biases(f) => f.series.get(item).and_then(|s| s.find(date)),
+        _ => None,
+    };
+    found.map_or(-1, |i| i as i32)
 }
 
 /// Index of the antenna of a satellite at a date, -1 if there is none.

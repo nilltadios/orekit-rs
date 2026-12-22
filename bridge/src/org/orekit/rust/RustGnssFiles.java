@@ -13,11 +13,12 @@ import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Files with GNSS observations and what goes with them, read in Rust with the results of {@code RinexObservationParser},
- * {@code HatanakaCompressFilter}, {@code RinexClockParser} and {@code AntexLoader}.
+ * {@code HatanakaCompressFilter}, {@code RinexClockParser}, {@code AntexLoader}, {@code SinexParser}
+ * and {@code SinexBiasParser}.
  */
 public final class RustGnssFiles implements AutoCloseable {
     /** Kinds of files, in the order of the Rust side. Observations can be plain or Hatanaka compressed. */
-    public enum Kind { OBSERVATIONS, CLOCKS, ANTENNAS }
+    public enum Kind { OBSERVATIONS, CLOCKS, ANTENNAS, STATIONS, BIASES }
 
     /**
      * Tables of observation files. {@code EPOCHS} has 32 bytes for each epoch: date (seconds and attoseconds since 2000-01-01T12:00:00 TAI, longs),
@@ -45,6 +46,7 @@ public final class RustGnssFiles implements AutoCloseable {
     private static final MethodHandle VARIATIONS = Native.bind("orekit_rs_antenna_variations",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FIND = Native.bind("orekit_rs_antenna_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_BYTE, JAVA_INT, JAVA_LONG, JAVA_LONG));
+    private static final MethodHandle SINEX_FIND = Native.bind("orekit_rs_sinex_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG));
 
     private final Arena arena = Arena.ofShared();
     final MemorySegment handle;
@@ -118,6 +120,19 @@ public final class RustGnssFiles implements AutoCloseable {
     public int findAntenna(SatInSystem satellite, AbsoluteDate date) {
         try { return (int) FIND.invokeExact(handle, (byte) satellite.getSystem().getKey(), satellite.getPRN(), date.getSeconds(), date.getAttoSeconds()); }
         catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Index among the {@code eccentricity} records of a station of the one for a date, -1 if there is none. */
+    public int findEccentricity(int station, AbsoluteDate date) { return find(0, station, date); }
+
+    /** Index among the {@code antenna} records of a station of the one for a date, -1 if there is none. */
+    public int findStationAntenna(int station, AbsoluteDate date) { return find(1, station, date); }
+
+    /** Index among the {@code bias} records of a series of the one for a date, -1 if there is none. */
+    public int findBias(int series, AbsoluteDate date) { return find(0, series, date); }
+
+    private int find(int table, int item, AbsoluteDate date) {
+        try { return (int) SINEX_FIND.invokeExact(handle, table, (long) item, date.getSeconds(), date.getAttoSeconds()); } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     private static String unescape(String s) {

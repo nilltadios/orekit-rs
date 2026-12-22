@@ -27,7 +27,7 @@ pub struct PhaseShift { pub system: u8, pub observation: Option<ObsType>, pub co
 #[derive(Clone, Debug)]
 pub struct ScaleFactor { pub system: u8, pub factor: f64, pub types: Vec<ObsType> }
 
-/// Corrections already applied to the observations: system, program and source.
+/// Corrections already applied to the observations: system (blank if a clock file does not name one), program and source.
 #[derive(Clone, Debug)]
 pub struct Applied { pub system: u8, pub program: String, pub source: String }
 
