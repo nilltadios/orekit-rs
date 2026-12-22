@@ -6,6 +6,12 @@ use super::fast;
 use std::array::from_fn;
 use std::ops::{Add, BitAnd, BitOr, Div, Mul, Neg, Not, Sub};
 
+/// Whether to use the copies of the hot loops compiled for AVX2. Building with `--cfg orekit_rs_portable`
+/// turns them off, to test the path other CPUs take.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub fn has_avx2() -> bool { cfg!(not(orekit_rs_portable)) && std::arch::is_x86_feature_detected!("avx2") }
+
 #[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
 pub struct Lanes<const W: usize>(pub [f64; W]);

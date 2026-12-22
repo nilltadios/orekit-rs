@@ -65,7 +65,7 @@ fn phase(m: &[[i8; W]; 15], a: &[f64; 15], planets: bool) -> Lanes<W> {
 impl<const K: usize> Series<K> {
     pub fn value(&self, a: &Arguments) -> [f64; K] {
         #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx2") {
+        if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
             return unsafe { self.value_avx2(a) };
         }

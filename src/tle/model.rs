@@ -313,7 +313,7 @@ fn propagate_row_avx2(m: &Sgp4, dates: &[Epoch], out: &mut [f64]) -> usize { pro
 /// Same bits on every path; the CPU only decides how fast.
 fn propagate_row_best(m: &Sgp4, dates: &[Epoch], out: &mut [f64]) -> usize {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if crate::math::lanes::has_avx2() {
         // SAFETY: AVX2 support was just checked
         return unsafe { propagate_row_avx2(m, dates, out) };
     }

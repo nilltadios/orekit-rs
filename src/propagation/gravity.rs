@@ -58,7 +58,7 @@ impl Gravity {
     /// Acceleration due to the non-central part of the field, at a position in the Earth-fixed frame.
     pub fn acceleration(&self, p: Vector3, w: &mut GravityWork) -> Vector3 {
         #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx2") {
+        if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
             return unsafe { self.acceleration_avx2(p, w) };
         }

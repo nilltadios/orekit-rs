@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/env.sh
 dir=target
-if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU"; dir=target/$OREKIT_RS_CPU; fi
+if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU ${OREKIT_RS_FLAGS:-}"; dir=target/$OREKIT_RS_CPU; fi
 systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=2G nice -n 10 cargo build --release -j 4 --target-dir "$dir" "$@"
 [ -n "${SKIP_JAVA:-}" ] && exit 0
 rm -rf bridge/out && mkdir -p bridge/out
