@@ -34,6 +34,8 @@ public final class RustTroposphere {
     private static final MethodHandle VIENNA_FREE = Native.bind("orekit_rs_vienna_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle VIENNA = Native.bind("orekit_rs_vienna", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
+    private static final MethodHandle REFRACTION = Native.bind("orekit_rs_refraction", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
+
     private RustTroposphere() { }
 
     /** Checks that a segment holds `doubles` doubles for each of `n` points. */
@@ -98,6 +100,17 @@ public final class RustTroposphere {
     public static void pressureTemperature(RustContext context, long n, MemorySegment epochs, MemorySegment points, MemorySegment undulations, MemorySegment out, int threads) {
         check(n, epochs, 2); check(n, points, 3); check(n, undulations, 1); check(n, out, 2);
         try { GPT1.invokeExact(context.handle, n, epochs, points, undulations, out, threads); } catch (Throwable t) { throw wrap(t); }
+    }
+
+    /** Refraction of light at true elevations, as in EarthStandardAtmosphereRefraction. */
+    public static void refraction(double pressure, double temperature, long n, MemorySegment elevations, MemorySegment out) { refraction(0, pressure, temperature, n, elevations, out); }
+
+    /** Refraction of radio waves at true elevations, as in ITURP834AtmosphericRefraction. */
+    public static void radioRefraction(double altitude, long n, MemorySegment elevations, MemorySegment out) { refraction(1, altitude, 0, n, elevations, out); }
+
+    private static void refraction(int model, double a, double b, long n, MemorySegment elevations, MemorySegment out) {
+        check(n, elevations, 1); check(n, out, 1);
+        try { status((int) REFRACTION.invokeExact(model, a, b, n, elevations, out)); } catch (Throwable t) { throw wrap(t); }
     }
 
     /** A grid of GPT2, GPT2w or GPT3. */

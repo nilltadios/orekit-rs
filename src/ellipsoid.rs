@@ -4,6 +4,7 @@ use crate::math::Vector3;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Ellipsoid { pub radius: f64, pub flattening: f64 }
 
 /// Geodetic coordinates (rad, m).

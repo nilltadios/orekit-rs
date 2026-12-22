@@ -1,9 +1,13 @@
-//! Troposphere and ionosphere for the C interface. Angles are in rad; a point is latitude (from -pi/2 to pi/2), longitude (from -pi to
+//! Troposphere, ionosphere, refraction, magnetic field and geoid for the C interface. Angles are in rad; a point is latitude (from -pi/2 to pi/2), longitude (from -pi to
 //! pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
 //! decrease factor.
 use super::Context;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::geoid::{Geoid, Reference};
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, Version};
+use crate::magnetic::{Elements, Field, FieldWork, MagneticModels};
+use crate::propagation::GravityWork;
+use crate::refraction::Refraction;
 use crate::time::Epoch;
 use crate::troposphere::{day_of_year, pressure_temperature, slant, Climate, Delay, Gpt, Humidity, Mapping, Model, Seasonal, Site, ViennaGrid, Weather};
 use std::slice;
@@ -289,4 +293,75 @@ pub unsafe extern "C" fn orekit_rs_nequick_path(ctx: &Context, version: i32, par
     let earth = Ellipsoid { radius, flattening };
     nequick_fill(ctx, model, d, unsafe { slice::from_raw_parts_mut(out, n) }, threads, |day, i| model.path_delay(&earth, day, &p[i], frequency));
     0
+}
+
+/// Refraction (rad) at true elevations (rad): for light (0) with a pressure (Pa) and a temperature (K), or for radio
+/// waves by ITU-R P.834 (1) at an altitude (m).
+/// # Safety
+/// `elevations` and `out` must point to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_refraction(model: i32, a: f64, b: f64, n: usize, elevations: *const f64, out: *mut f64) -> i32 {
+    let model = match model { 0 => Refraction::standard(a, b), 1 => Refraction::itu_p834(a), _ => return 1 };
+    let (e, out) = unsafe { (slice::from_raw_parts(elevations, n), slice::from_raw_parts_mut(out, n)) };
+    for (o, &e) in out.iter_mut().zip(e) { *o = model.at(e); }
+    0
+}
+
+/// Reads a file of magnetic field models, WMM.COF or IGRF.COF; null if it cannot be used.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_magnetic_new(text: *const u8, len: usize) -> *mut MagneticModels {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
+    MagneticModels::parse(&text).map_or(std::ptr::null_mut(), |m| Box::into_raw(Box::new(m)))
+}
+
+/// # Safety
+/// `models` must come from `orekit_rs_magnetic_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_magnetic_free(models: *mut MagneticModels) { drop(unsafe { Box::from_raw(models) }); }
+
+/// The field in one year (with decimals); null if the models do not cover it.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_magnetic_field(models: &MagneticModels, year: f64) -> *mut Field { models.at(year).map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f))) }
+
+/// # Safety
+/// `field` must come from `orekit_rs_magnetic_field` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_magnetic_field_free(field: *mut Field) { drop(unsafe { Box::from_raw(field) }); }
+
+/// The field at points above the WGS84 ellipsoid: vector (T; north, east, down), inclination, declination, total and
+/// horizontal intensity.
+/// # Safety
+/// `points` must point to `n` points and `out` to 7 doubles for each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_magnetic(field: &Field, n: usize, points: *const Geodetic, out: *mut Elements, threads: i32) {
+    let p = unsafe { slice::from_raw_parts(points, n) };
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, FieldWork::default, |work, i| field.at(&p[i], work));
+}
+
+/// The geoid of a gravity field, whose normalized coefficients are given as for `orekit_rs_gravity_new`. `reference` holds
+/// radius, flattening, central attraction and angular velocity of the reference ellipsoid.
+/// # Safety
+/// `cs` must point to that many pairs of doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_geoid_new(reference: &Reference, degree: usize, order: usize, ae: f64, mu: f64, cs: *const [f64; 2]) -> *mut Geoid {
+    let mut start = vec![0];
+    for m in 0..=order { start.push(start[m] + (degree + 1).saturating_sub(m.max(2))); }
+    let cs = unsafe { slice::from_raw_parts(cs, start[order + 1]) };
+    Box::into_raw(Box::new(Geoid::new(*reference, degree, order, ae, mu, |n, m| cs[start[m] + n - m.max(2)])))
+}
+
+/// # Safety
+/// `geoid` must come from `orekit_rs_geoid_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_geoid_free(geoid: *mut Geoid) { drop(unsafe { Box::from_raw(geoid) }); }
+
+/// Heights (m) of the geoid above the ellipsoid at points, whose altitudes do not matter.
+/// # Safety
+/// `points` must point to `n` points and `out` to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_undulation(geoid: &Geoid, n: usize, points: *const Geodetic, out: *mut f64, threads: i32) {
+    let p = unsafe { slice::from_raw_parts(points, n) };
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, GravityWork::default, |work, i| geoid.undulation(p[i].latitude, p[i].longitude, work));
 }
