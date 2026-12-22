@@ -3,6 +3,7 @@
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
+use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
@@ -119,4 +120,37 @@ pub unsafe extern "C" fn orekit_rs_from_calendar(ctx: &Context, id: i32, n: usiz
         o.copy_from_slice(&[e.seconds, e.attos]);
     }
     0
+}
+
+/// Parses `n` element sets, each given as 138 ASCII bytes (both 69-character lines), and prepares their models.
+/// On failure returns null and writes the index of the bad set to `bad`.
+/// # Safety
+/// `lines` must point to `138n` bytes, `bad` to one integer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tles_new(ctx: &Context, n: usize, lines: *const u8, bad: *mut i64) -> *mut Vec<Sgp4> {
+    let bytes = unsafe { slice::from_raw_parts(lines, 138 * n) };
+    let mut models = Vec::with_capacity(n);
+    for (k, b) in bytes.chunks_exact(138).enumerate() {
+        let parsed = std::str::from_utf8(b).ok().filter(|s| s.is_ascii()).and_then(|s| Tle::parse(&s[..69], &s[69..], &ctx.utc).ok());
+        match parsed {
+            Some(t) => models.push(Sgp4::new(t)),
+            None => { unsafe { *bad = k as i64 }; return std::ptr::null_mut(); }
+        }
+    }
+    Box::into_raw(Box::new(models))
+}
+
+/// # Safety
+/// `tles` must come from `orekit_rs_tles_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tles_free(tles: *mut Vec<Sgp4>) { drop(unsafe { Box::from_raw(tles) }); }
+
+/// Propagates every element set to every date; writes 6 doubles per point (TEME, m and m/s), dates varying
+/// fastest. Points where the model breaks down are NaN; their count is returned.
+/// # Safety
+/// `epochs` must point to `2 * dates` integers and `out` to `6 * tles.len() * dates` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tles_propagate(tles: &Vec<Sgp4>, dates: usize, epochs: *const Epoch, out: *mut f64, threads: i32) -> i64 {
+    let (e, o) = unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, 6 * dates * tles.len())) };
+    propagate_grid(tles, e, o, threads.max(1) as usize) as i64
 }
