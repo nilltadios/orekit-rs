@@ -704,8 +704,8 @@ public final class UpstreamFindings {
         show("C9    TDM without RANGE_MODULUS, getRangeModulus", s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getRangeModulus(null), tdm.replace("META_STOP", "RANGE_UNITS = km\nMETA_STOP"));
         show("C9    TDM without CORRECTION_RANGE, getCorrectionRange", s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getCorrectionRange(null), tdm.replace("META_STOP", "RANGE_UNITS = km\nMETA_STOP"));
         for (String word : List.of("YES", "UNKNOWN", "UNKOWN"))
-            show("C9    CDM with SOLAR_RAD_PRESSURE = " + word, s -> parsers().buildCdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getSolarRadiationPressure(),
-                ccsds("cdm/CDMExample_issue_940.txt").replaceFirst("SOLAR_RAD_PRESSURE.*", "SOLAR_RAD_PRESSURE = " + word));
+            show("C9    CDM with INTRACK_THRUST = " + word, s -> parsers().buildCdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getIntrackThrust(),
+                ccsds("cdm/CDMExample_issue_940.txt").replaceFirst("(?m)^INTRACK_THRUST .*", "INTRACK_THRUST = " + word));
         System.out.println("C9    values of YesNoUnknown: " + Arrays.toString(org.orekit.files.ccsds.definitions.YesNoUnknown.values()));
         show("C9    XML element whose only child has the same name", s -> parsers().buildOmmParser().parseMessage(text(s)), "<?xml version=\"1.0\"?>\n<omm id=\"CCSDS_OMM_VERS\" version=\"3.0\"><header><COMMENT><COMMENT>a</COMMENT></COMMENT></header></omm>");
     }

@@ -11,8 +11,8 @@ F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is n
 arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
 gives the state after it (F47).
-C1 to C9 are about the other CCSDS messages: the port copies C1 to C3, C9 (but for the exceptions) and, when writing, C8; it takes no notice of a GM in the
-message where C7 does not, and refuses the files of C4 and C6 and those with such parameters in several objects (C5).
+C1 to C9 are about the other CCSDS messages: the port copies C1 to C3 (but refuses an APM without an epoch), C7, C8 and the names of C9,
+and refuses the files of C4 and C6, messages that would lose parameters as in C5, and those that end in an exception in C5 and C9.
 
 ## Affects results
 
@@ -210,9 +210,10 @@ the message is accepted and its epoch is null.
 
 **C4. A CDM without `MISS_DISTANCE` is read as one with a miss distance of 0 m.** The key is mandatory, and no error is raised.
 
-**C5. User-defined parameters of one object of a CDM are given to the objects before it too.** In an XML message where only the
-second object has `OWNER = SECOND`, both have it once the message is read. In text, such parameters at the end of the
-message are refused unless the object also has an alternate covariance.
+**C5. User-defined parameters of a CDM can be lost or refused.** They count for the whole message, whichever object holds them. If both
+objects of an XML message have some, `OWNER = FIRST` and `OWNER = SECOND`, only those of the second are left, without an error. The
+form `<USER_DEFINED parameter="OWNER">`, which the parsers of OPM, OMM, OCM and ACM read, is refused in a CDM; only
+`<USER_DEFINED_OWNER>` is read. In a text message they are refused if the second object has no alternate covariance.
 
 **C6. Incomplete CCSDS messages are read without an error, with data missing or repeated.** An OPM whose last manoeuvre lacks
 its last line is returned without that manoeuvre. TDM and AEM without the final `DATA_STOP`, and OCM without `TRAJ_STOP`, lose the last segment,

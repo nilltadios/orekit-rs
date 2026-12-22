@@ -71,7 +71,8 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/build.sh` | builds the library and the bridge |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
-| `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
+| `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
+| `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PiecesBench`, `CcsdsBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
@@ -123,9 +124,14 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Lambert's problem, 1 thread | 570 ns | 424 ns | 1.3 |
 | SP3 file of 1.7 MB: reading | 28.7 ms | 4.3 ms | 6.7 |
 | SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
+| CDM, 5 kB of text: reading | 0.31 ms | 0.034 ms | 9 |
+| TDM of 100,000 observations, 4.8 MB: reading | 378 ms | 27.5 ms | 14 |
+| Same: writing | 60 ms | 22 ms | 2.7 |
+| AEM of 50,000 quaternions, 3.6 MB: reading | 109 ms | 14.5 ms | 8 |
+| OCM of 50,000 states, 5.2 MB: reading | 134 ms | 19.4 ms | 7 |
 | Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
 
-The rows from Keplerian orbits down are printed by the parity tests, the ones above them by `PiecesBench`.
+The rows from Keplerian orbits down are printed by the parity tests, the ones above them by `PiecesBench`, those of CCSDS messages (the best of at least ten runs) by `CcsdsBench`.
 
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 8.4 against 2.2 ms for passes),
 because it evaluates 1,312 nutation terms at every date. Use `fast` unless matching bits matter.
