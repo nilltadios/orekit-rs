@@ -5,16 +5,19 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.gnss.SatInSystem;
+import org.orekit.time.AbsoluteDate;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Files with GNSS observations and what goes with them, read in Rust with the results of {@code RinexObservationParser} and
- * {@code HatanakaCompressFilter}.
+ * Files with GNSS observations and what goes with them, read in Rust with the results of {@code RinexObservationParser},
+ * {@code HatanakaCompressFilter}, {@code RinexClockParser} and {@code AntexLoader}.
  */
 public final class RustGnssFiles implements AutoCloseable {
     /** Kinds of files, in the order of the Rust side. Observations can be plain or Hatanaka compressed. */
-    public enum Kind { OBSERVATIONS }
+    public enum Kind { OBSERVATIONS, CLOCKS, ANTENNAS }
 
     /**
      * Tables of observation files. {@code EPOCHS} has 32 bytes for each epoch: date (seconds and attoseconds since 2000-01-01T12:00:00 TAI, longs),
@@ -25,12 +28,23 @@ public final class RustGnssFiles implements AutoCloseable {
      */
     public enum Observations { EPOCHS, EVENTS, SATELLITES, STARTS, VALUES, FLAGS }
 
+    /**
+     * Tables of clock files. {@code LINES} has 32 bytes for each line: date as above, index of its first value (int), index of the clock (int),
+     * type in the order AR, AS, CR, DR and number of values (bytes). {@code VALUES} are doubles.
+     */
+    public enum Clocks { LINES, VALUES }
+
     private static final MethodHandle READ = Native.bind("orekit_rs_gnss_file_read",
         FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle FREE = Native.bind("orekit_rs_gnss_file_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle DESCRIBE = Native.bind("orekit_rs_gnss_file_describe", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_gnss_file_table", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle HATANAKA = Native.bind("orekit_rs_hatanaka", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+    private static final MethodHandle OFFSETS = Native.bind("orekit_rs_clock_offsets",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle VARIATIONS = Native.bind("orekit_rs_antenna_variations",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle FIND = Native.bind("orekit_rs_antenna_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_BYTE, JAVA_INT, JAVA_LONG, JAVA_LONG));
 
     private final Arena arena = Arena.ofShared();
     final MemorySegment handle;
@@ -72,6 +86,38 @@ public final class RustGnssFiles implements AutoCloseable {
             n = (long) DESCRIBE.invokeExact(handle, text, n);
             return new String(text.toArray(JAVA_BYTE), StandardCharsets.UTF_8).lines().map(line -> Arrays.stream(line.split("\t", -1)).map(RustGnssFiles::unescape).toList()).toList();
         } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * Bias, rate and acceleration of a clock at some dates, as {@code RinexClock.extractClockModel(name, samples).getOffset(date)}; NaN where there
+     * are no values. Clocks are counted in the order of the {@code clock} records.
+     */
+    public double[] clockOffsets(int clock, int samples, List<AbsoluteDate> dates) {
+        try (Arena local = Arena.ofConfined()) {
+            MemorySegment at = local.allocate(JAVA_LONG, 2L * dates.size()), out = local.allocate(JAVA_DOUBLE, 3L * dates.size());
+            for (int i = 0; i < dates.size(); i++) {
+                at.setAtIndex(JAVA_LONG, 2L * i, dates.get(i).getSeconds());
+                at.setAtIndex(JAVA_LONG, 2L * i + 1, dates.get(i).getAttoSeconds());
+            }
+            if ((int) OFFSETS.invokeExact(handle, (long) clock, (long) samples, at, (long) dates.size(), out) != 0) throw new IllegalArgumentException("not a file with clocks");
+            return out.toArray(JAVA_DOUBLE);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Phase center variations in some directions, for a pattern in the order of the {@code pattern} records; NaN where there is none. */
+    public double[] variations(int pattern, List<Vector3D> directions) {
+        try (Arena local = Arena.ofConfined()) {
+            MemorySegment in = local.allocate(JAVA_DOUBLE, 3L * directions.size()), out = local.allocate(JAVA_DOUBLE, directions.size());
+            for (int i = 0; i < directions.size(); i++) for (int k = 0; k < 3; k++) in.setAtIndex(JAVA_DOUBLE, 3L * i + k, directions.get(i).toArray()[k]);
+            if ((int) VARIATIONS.invokeExact(handle, (long) pattern, in, (long) directions.size(), out) != 0) throw new IllegalArgumentException("no such pattern");
+            return out.toArray(JAVA_DOUBLE);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Index among the {@code satellite} and {@code receiver} records of the antenna that a satellite has at a date, -1 if there is none. */
+    public int findAntenna(SatInSystem satellite, AbsoluteDate date) {
+        try { return (int) FIND.invokeExact(handle, (byte) satellite.getSystem().getKey(), satellite.getPRN(), date.getSeconds(), date.getAttoSeconds()); }
+        catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     private static String unescape(String s) {

@@ -6,6 +6,8 @@
 mod almanac;
 mod date;
 pub mod glonass;
+pub mod antenna;
+pub mod clock;
 mod hatanaka;
 mod header;
 pub mod observation;
