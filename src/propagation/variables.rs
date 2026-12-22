@@ -1,5 +1,6 @@
 //! The sets of variables that can be integrated.
 use super::State;
+use crate::math::matrix::{Matrix6, IDENTITY};
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian, Response};
 use std::ops::Add;
@@ -41,6 +42,31 @@ impl Variables {
             Self::Equinoctial(kind) => accepted::<Equinoctial>(y, kind)?.position_velocity(mu),
         };
         Some([p.x, p.y, p.z, v.x, v.y, v.z, y[6]])
+    }
+
+    /// Derivatives of the variables with respect to Cartesian coordinates, one row for each variable, at the values `y`.
+    pub fn jacobian(self, y: &State, mu: f64) -> Option<Matrix6> {
+        fn of<E: Elements>(y: &State, mu: f64, kind: Anomaly) -> Option<Matrix6> {
+            let k = accepted::<E>(y, kind)?;
+            let (p, v) = k.position_velocity(mu);
+            Some(k.jacobian(kind, mu, p, v).matrix())
+        }
+        match self {
+            Self::Cartesian => Some(IDENTITY),
+            Self::Keplerian(kind) => of::<Keplerian>(y, mu, kind),
+            Self::Circular(kind) => of::<Circular>(y, mu, kind),
+            Self::Equinoctial(kind) => of::<Equinoctial>(y, mu, kind),
+        }
+    }
+
+    /// The same at a position and velocity, as Orekit computes it from a `CartesianOrbit`.
+    pub fn jacobian_from_cartesian(self, p: Vector3, v: Vector3, mu: f64) -> Option<Matrix6> {
+        Some(match self {
+            Self::Cartesian => return Some(IDENTITY),
+            Self::Keplerian(kind) => Keplerian::jacobian_from_cartesian_orbit(p, v, mu, kind)?,
+            Self::Circular(kind) => Circular::jacobian_from_cartesian_orbit(p, v, mu, kind)?,
+            Self::Equinoctial(kind) => Equinoctial::jacobian_from_cartesian_orbit(p, v, mu, kind)?,
+        }.matrix())
     }
 
     /// How the elements respond to accelerations; `None` for Cartesian variables or refused elements.

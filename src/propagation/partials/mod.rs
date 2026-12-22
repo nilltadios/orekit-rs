@@ -9,15 +9,9 @@ use forces::Partials;
 use super::{integrate, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
 use crate::math::gradient::{Gradient, Triple};
+use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
 use crate::time::Epoch;
-
-pub const IDENTITY: [[f64; 6]; 6] = {
-    let mut m = [[0.0; 6]; 6];
-    let mut i = 0;
-    while i < 6 { m[i][i] = 1.0; i += 1; }
-    m
-};
 
 /// A parameter to differentiate with respect to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,13 +24,13 @@ pub enum Parameter {
     Thrust(usize),
 }
 
-/// Derivatives at one date: how the Cartesian state (m, m/s) changes with the start and with the parameters.
+/// Derivatives at one date: how the variables that are integrated change with the start and with the parameters.
 #[derive(Clone, Copy, Debug)]
 pub struct Tangent<'a>(&'a [f64]);
 
 impl Tangent<'_> {
-    /// Rows for x, y, z, vx, vy, vz; one column for each starting value.
-    pub fn matrix(&self) -> [[f64; 6]; 6] { std::array::from_fn(|i| std::array::from_fn(|j| self.0[6 * i + j])) }
+    /// One row for each variable, one column for each starting value.
+    pub fn matrix(&self) -> Matrix6 { std::array::from_fn(|i| std::array::from_fn(|j| self.0[6 * i + j])) }
     /// Derivative with respect to parameter `k`.
     pub fn column(&self, k: usize) -> [f64; 6] { std::array::from_fn(|i| self.0[36 + 6 * k + i]) }
 }
@@ -45,6 +39,9 @@ impl Tangent<'_> {
 struct Variation<'a> { motion: Motion<'a>, partials: Partials<'a> }
 
 const fn size(parameters: usize) -> usize { 7 + 36 + 6 * parameters }
+
+/// Where the matrix and each parameter start, and how many columns they have.
+fn columns<const N: usize>() -> impl Iterator<Item = (usize, usize)> { std::iter::once((7, 6)).chain((43..N).step_by(6).map(|c| (c, 1))) }
 
 fn orbit<const N: usize>(y: &[f64; N]) -> &State { y.first_chunk().expect("the orbit comes first") }
 
@@ -80,7 +77,7 @@ impl<const N: usize> Problem<N> for Variation<'_> {
             t = date.since(self.motion.start);
             if let Some((jump, gradient)) = self.motion.jump(edge, date, &state) {
                 let old = y;
-                for (from, width) in std::iter::once((7, 6)).chain((43..N).step_by(6).map(|c| (c, 1))) {
+                for (from, width) in columns::<N>() {
                     for (i, jump) in jump.iter().enumerate() {
                         for j in 0..width {
                             y[from + (3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + jump * gradient[k] * old[from + k * width + j]);
@@ -148,10 +145,10 @@ fn multiply<const W: usize>(factor: &[[f64; 6]; 3], x: &[f64], out: &mut [f64]) 
 }
 
 /// [`super::propagate`] with derivatives. `first` holds those of the Cartesian state at the start with respect to the
-/// variables wanted: the identity for derivatives with respect to that state itself. `output` also gets the derivatives, as
+/// starting values wanted: the inverse of [`Variables::jacobian`] for those of the variables themselves. `output` also gets the derivatives, as
 /// does `last` at the end. At most 16 parameters.
 #[allow(clippy::too_many_arguments)]
-pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &[[f64; 6]; 6], parameters: &[Parameter],
+pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
@@ -172,7 +169,7 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run<const N: usize>(mut variation: Variation, state: &State, first: &[[f64; 6]; 6], end: f64, steps: &Steps<7>, wanted: &[f64],
+fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6, end: f64, steps: &Steps<7>, wanted: &[f64],
     mut output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     let mut y = [0.0; N];
     y[..7].copy_from_slice(state);
@@ -180,9 +177,30 @@ fn run<const N: usize>(mut variation: Variation, state: &State, first: &[[f64; 6
     let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; N], relative: [0.0; N] };
     limits.absolute[..7].copy_from_slice(&steps.absolute);
     limits.relative[..7].copy_from_slice(&steps.relative);
-    let outcome = integrate(&mut variation, &y, end, &limits, wanted, |i, y| output(i, orbit(y), Tangent(&y[7..])));
+    // Cartesian derivatives are integrated whatever the variables
+    let (variables, mu) = (variation.motion.variables, variation.motion.forces.mu);
+    let mut outside = false;
+    let outcome = integrate(&mut variation, &y, end, &limits, wanted, |i, y| match in_variables(variables, mu, y) {
+        Some(y) => output(i, orbit(&y), Tangent(&y[7..])),
+        None => outside = true,
+    });
+    if outside { return Err(Failure::Singular); }
     if variation.motion.left_range { return Err(Failure::Singular); }
     let Outcome { t, y, calls, events } = outcome?;
+    let y = in_variables(variables, mu, &y).ok_or(Failure::Singular)?;
     last(orbit(&y), Tangent(&y[7..]));
     Ok(Outcome { t, y: *orbit(&y), calls, events })
+}
+
+/// Turns derivatives of Cartesian coordinates into those of the variables.
+fn in_variables<const N: usize>(variables: Variables, mu: f64, y: &[f64; N]) -> Option<[f64; N]> {
+    if variables == Variables::Cartesian { return Some(*y); }
+    let jacobian = variables.jacobian(orbit(y), mu)?;
+    let mut out = *y;
+    for (from, width) in columns::<N>() {
+        for (i, row) in jacobian.iter().enumerate() {
+            for j in 0..width { out[from + i * width + j] = (0..6).fold(0.0, |sum, k| sum + row[k] * y[from + k * width + j]); }
+        }
+    }
+    Some(out)
 }

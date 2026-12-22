@@ -1,5 +1,5 @@
 //! Equinoctial elements, regular for circular and equatorial orbits (except retrograde equatorial ones).
-use super::{argument, mean_motion, Anomaly, Elements, Response};
+use super::{argument, mean_motion, Anomaly, Elements, Partials, Response};
 use crate::math::fast::{atan2, sin_cos};
 use crate::math::Vector3;
 
@@ -32,8 +32,9 @@ impl Equinoctial {
         (u.scale(x) + v.scale(y), u.scale(dx) + v.scale(dy))
     }
 
-    /// Partial derivatives with respect to velocity, with the mean longitude argument.
-    fn mean_partials(&self, mu: f64, p: Vector3, v: Vector3) -> [Vector3; 6] {
+    /// Partial derivatives with the mean longitude argument.
+    #[inline(always)]
+    fn mean_partials(&self, mu: f64, p: Vector3, v: Vector3) -> Partials {
         let Self { a, ex, ey, hx, hy, .. } = *self;
         let sqrt_mu_a = (a * mu).sqrt();
         let epsilon = (1.0 - (ex * ex + ey * ey)).sqrt();
@@ -49,7 +50,23 @@ impl Equinoctial {
         let ey_v = Vector3::combine([(2.0 * dx * y - x * dy) / mu, -x * dx / mu, ex * d / epsilon], [f, g, w]);
         let h = (1.0 + hx2 + hy2) / (2.0 * sqrt_mu_a * epsilon);
         let longitude = Vector3::combine([-2.0 / sqrt_mu_a, ex * beta, -ey * beta, d], [p, ey_v, ex_v, w]);
-        [v.scale(2.0 * (a * a) / mu), ex_v, ey_v, w.scale(h * x), w.scale(h * y), longitude]
+        let velocity = [v.scale(2.0 * (a * a) / mu), ex_v, ey_v, w.scale(h * x), w.scale(h * y), longitude];
+        // the velocity, as ex and ey change at the same place
+        let r2 = p.norm_sq();
+        let r3 = r2.sqrt() * r2;
+        let ratio = epsilon * beta;
+        let c1 = a / (sqrt_mu_a * epsilon);
+        let c2 = a * sqrt_mu_a * beta / r3;
+        let c3 = sqrt_mu_a / (r3 * epsilon);
+        let v_ex = Vector3::combine([c1 * dx * dy - c2 * ey * x - c3 * x * y, -c1 * dx * dx - c2 * ey * y + c3 * x * x], [f, g]);
+        let v_ey = Vector3::combine([c1 * dy * dy + c2 * ex * x - c3 * y * y, -c1 * dx * dy + c2 * ex * y + c3 * x * y], [f, g]);
+        let d1 = -a * ratio / r3;
+        let d2 = (hy * dx - hx * dy) / (sqrt_mu_a * epsilon);
+        let l = -ratio / sqrt_mu_a;
+        let position = [p.scale(2.0 * (a * a) / r3), Vector3::combine([ex * d1, -ey * d2, epsilon / sqrt_mu_a], [p, w, v_ey]),
+            Vector3::combine([ey * d1, ex * d2, -epsilon / sqrt_mu_a], [p, w, v_ex]), w.scale(-h * dx), w.scale(-h * dy),
+            Vector3::combine([-1.0 / sqrt_mu_a, d2, l * ex, l * ey], [v, w, v_ex, v_ey])];
+        Partials { position, velocity }
     }
 }
 
@@ -80,6 +97,10 @@ impl Elements for Equinoctial {
         Some(Self { hx, hy, ..Self::from_state(p, v, mu, kind)? })
     }
 
+    fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {
+        self.mean_partials(mu, p, v).with_argument(kind, self.ex, self.ey, || sin_cos(self.angle(Anomaly::Eccentric)))
+    }
+
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) { self.place(mu, sin_cos(self.angle(Anomaly::Eccentric))) }
 
     fn shifted(&self, mu: f64, dt: f64) -> Self {
@@ -90,7 +111,7 @@ impl Elements for Equinoctial {
     fn response(&self, mu: f64) -> Response {
         let (_, at, rate) = argument::locate(self.kind, self.longitude, self.ex, self.ey, (mu / self.a).sqrt() / self.a);
         let (position, velocity) = self.place(mu, at);
-        let mut partials = self.mean_partials(mu, position, velocity);
+        let mut partials = self.mean_partials(mu, position, velocity).velocity;
         partials[5] = argument::partials(self.kind, self.ex, self.ey, at, [partials[1], partials[2], partials[5]]);
         Response { position, velocity, partials, rate }
     }

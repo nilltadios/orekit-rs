@@ -19,6 +19,7 @@ import org.orekit.models.earth.atmosphere.*;
 import org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
+import org.orekit.propagation.covariance.StateCovariance;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.rust.RustManeuvers.*;
 import org.orekit.rust.RustManeuvers.Maneuver;
@@ -157,6 +158,8 @@ public final class PartialsParity {
         return new RustTides(field.getAe(), field.getMu(), c.has("solid") ? new RustTides.Solid(true, true) : null, c.has("ocean") ? new RustTides.Ocean(w.oceanFile, 10, 8, true) : null);
     }
 
+    static boolean differ(double x, double y) { return x != y && !(Double.isNaN(x) && Double.isNaN(y)); }
+
     static void compare(World w, Case c, int sats, double longest) throws Exception {
         var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
         double mu = field.getMu();
@@ -164,6 +167,7 @@ public final class PartialsParity {
         List<Satellite> all = new ArrayList<>();
         for (int i = 0; i < sats; i++) all.add(draw(w, c, r, i, mu, longest));
         List<Parameter> parameters = c.parameters();
+        var refused = new java.util.concurrent.atomic.AtomicInteger();
         all.parallelStream().forEach(s -> {
             try {
                 NumericalPropagator p = java(w, c, s, field, mu);
@@ -174,6 +178,12 @@ public final class PartialsParity {
                 s.want = new double[SAMPLES + 1][];
                 s.want[0] = last;
                 for (int k = 0; k < SAMPLES; k++) s.want[k + 1] = values(h, parameters, ephemeris.propagate(s.dates.get(k)));
+            } catch (org.orekit.errors.OrekitException e) {
+                // elements that cannot describe the orbit
+                if (c.type == OrbitParamsType.CARTESIAN) throw e;
+                refused.incrementAndGet();
+                s.want = new double[SAMPLES + 1][42 + 6 * parameters.size()];
+                for (double[] row : s.want) Arrays.fill(row, Double.NaN);
             } catch (Exception e) { throw new IllegalStateException(e); }
         });
         try (RustGravity g = c.degree == 0 ? null : new RustGravity(field, w.date); RustTides tides = tides(w, c, field)) {
@@ -192,19 +202,83 @@ public final class PartialsParity {
                         int kind = j < 6 ? 0 : j < 42 ? 1 : 2;
                         double want = s.want[k][j], got = kind == 0 ? state[j] : one.tangents()[0][size * k + j - 6];
                         count[kind]++;
-                        if (want != got) { bad[kind]++; worst[kind] = Math.max(worst[kind], Double.isNaN(got) ? 1e300 : Math.abs(got - want) / Math.max(Math.abs(want), 1e-300)); }
+                        if (differ(want, got)) { bad[kind]++; worst[kind] = Math.max(worst[kind], Double.isNaN(got) ? 1e300 : Math.abs(got - want) / Math.max(Math.abs(want), 1e-300)); }
                     }
                 }
                 // many at once, and the orbit without derivatives
-                for (int j = 0; j < one.tangents()[0].length / (SAMPLES + 1); j++) { count[3]++; if (one.tangents()[0][j] != batch.tangents()[i][j]) bad[3]++; }
-                for (int j = 0; j < 7; j++) { count[3]++; if (plain.last()[i][j] != one.states().last()[0][j]) bad[3]++; }
+                for (int j = 0; j < one.tangents()[0].length / (SAMPLES + 1); j++) { count[3]++; if (differ(one.tangents()[0][j], batch.tangents()[i][j])) bad[3]++; }
+                for (int j = 0; j < 7; j++) { count[3]++; if (differ(plain.last()[i][j], one.states().last()[0][j])) bad[3]++; }
             }
             long sum = Arrays.stream(bad).sum();
             failures += sum;
-            System.out.printf("%-4s %s%s%s: %d satellites, %,d force evaluations; %,d of %,d state, %,d of %,d matrix and %,d of %,d parameter values differ, %,d of %,d between runs%s%n",
+            System.out.printf("%-4s %s%s%s: %d satellites, %,d force evaluations; %,d of %,d state, %,d of %,d matrix and %,d of %,d parameter values differ, %,d of %,d between runs%s%s%n",
                 sum == 0 ? "PASS" : "FAIL", c.name, c.degree == 0 ? "" : ", gravity " + c.degree + "x" + c.degree, c.type == OrbitParamsType.CARTESIAN ? "" : ", in " + c.type + " " + c.angle, sats, batch.states().evaluations(),
-                bad[0], count[0], bad[1], count[1], bad[2], count[2], bad[3], count[3], sum == 0 ? "" : ", worst relative " + Arrays.toString(worst));
+                bad[0], count[0], bad[1], count[1], bad[2], count[2], bad[3], count[3], refused.get() == 0 ? "" : ", " + refused + " fail in Orekit", sum == 0 ? "" : ", worst relative " + Arrays.toString(worst));
         }
+    }
+
+    static final List<OrbitParamsType> SETS = List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL);
+
+    static List<Case> inElements() {
+        List<Case> all = new ArrayList<>();
+        for (OrbitParamsType type : SETS) for (PositionAngleType angle : PositionAngleType.values()) all.add(new Case("elements, two-body, mu", 0, type, angle));
+        for (OrbitParamsType type : SETS) all.add(new Case("elements, Moon, Sun, relativity, sunlight, Harris-Priester drag, thrust, mu, Cd, Cr", 8, type, PositionAngleType.values()[SETS.indexOf(type)]));
+        return all;
+    }
+
+    /** Conversions of covariances between all variables and local orbital frames, with and without propagation. */
+    static void covariances(int n) {
+        List<RustCovariance.Representation> kinds = new ArrayList<>();
+        kinds.add(new RustCovariance.Representation(OrbitParamsType.CARTESIAN, PositionAngleType.TRUE));
+        for (OrbitParamsType type : SETS) for (PositionAngleType angle : PositionAngleType.values()) kinds.add(new RustCovariance.Representation(type, angle));
+        int variables = kinds.size();
+        for (LOFType frame : LOFType.values()) kinds.add(new RustCovariance.Representation(frame));
+        SplittableRandom r = new SplittableRandom(8);
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        List<CartesianOrbit> orbits = new ArrayList<>();
+        RealMatrix[] given = new RealMatrix[n], steps = new RealMatrix[n];
+        for (int i = 0; i < n; i++) {
+            CartesianOrbit o = PropagationParity.orbit(r, date, mu);
+            if (i % 5 == 0) o = new CartesianOrbit(new KeplerianOrbit(-2e7 * (1 + r.nextDouble()), 1.3 + r.nextDouble(), 0.1 + 2.9 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), r.nextDouble() - 0.5,
+                PositionAngleType.TRUE, ManeuverParity.GCRF, date, mu));
+            // a known acceleration turns the local orbital frames
+            if (i % 2 == 0) o = new CartesianOrbit(new TimeStampedPVCoordinates(date, o.getPosition(), o.getVelocity(), o.getPVCoordinates().getAcceleration().add(ManeuverParity.vector(r).scalarMultiply(1e-3))), o.getFrame(), mu);
+            orbits.add(o);
+            double[][] m = new double[6][6], t = new double[6][6];
+            for (int j = 0; j < 36; j++) { m[j / 6][j % 6] = r.nextDouble() - 0.5; t[j / 6][j % 6] = r.nextDouble() - 0.5; }
+            RealMatrix root = new org.hipparchus.linear.Array2DRowRealMatrix(m);
+            given[i] = root.multiplyTransposed(root);
+            steps[i] = new org.hipparchus.linear.Array2DRowRealMatrix(t);
+        }
+        long[] bad = new long[2], count = new long[2];
+        int refused = 0;
+        for (int from = 0; from < kinds.size(); from++) for (int to = 0; to < kinds.size(); to++) {
+            // each kind against the variables, and each local frame against a few others
+            if (from >= variables && to >= variables && (from + to) % 4 != 0) continue;
+            var a = kinds.get(from);
+            var b = kinds.get(to);
+            boolean step = (from + to) % 2 == 0;
+            RealMatrix[] got = RustCovariance.convert(orbits.stream().map(Orbit::getPVCoordinates).toList(), mu, a, b, step ? steps : null, given);
+            for (int i = 0; i < n; i++) {
+                RealMatrix start = step ? steps[i].multiply(given[i].multiplyTransposed(steps[i])) : given[i], want = null;
+                Orbit o = orbits.get(i);
+                try {
+                    var c = a.frame() == null ? new StateCovariance(start, date, o.getFrame(), a.type(), a.angle()) : new StateCovariance(start, date, a.frame());
+                    if (b.frame() != null) c = c.changeCovarianceFrame(o, b.frame());
+                    else c = (a.frame() == null ? c : c.changeCovarianceFrame(o, o.getFrame())).changeCovarianceType(o, b.type(), b.angle());
+                    want = c.getMatrix();
+                } catch (RuntimeException e) { refused++; }
+                int kind = from >= variables || to >= variables ? 1 : 0;
+                for (int j = 0; j < 36; j++) {
+                    double x = want == null ? Double.NaN : want.getEntry(j / 6, j % 6), y = got[i].getEntry(j / 6, j % 6);
+                    count[kind]++;
+                    if (differ(x, y)) bad[kind]++;
+                }
+            }
+        }
+        failures += bad[0] + bad[1];
+        System.out.printf("%-4s covariances: %,d of %,d values between variables and %,d of %,d with local orbital frames differ, %,d matrices refused by both%n", bad[0] + bad[1] == 0 ? "PASS" : "FAIL", bad[0], count[0], bad[1], count[1], refused);
     }
 
     static final List<Case> CASES = List.of(
@@ -217,6 +291,8 @@ public final class PartialsParity {
         String only = args.length > 0 ? args[0] : "";
         int sats = args.length > 1 ? Integer.parseInt(args[1]) : 24;
         try (World w = new World()) {
+            if ("covariances".contains(only)) covariances(200);
+            for (Case c : inElements()) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 30 ? 20000 : 50000);
             for (Case c : CASES) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 60 ? 20000 : 50000);
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

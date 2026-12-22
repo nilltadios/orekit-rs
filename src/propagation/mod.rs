@@ -5,7 +5,7 @@ mod gravity;
 mod icgem;
 mod maneuvers;
 mod ode;
-pub mod partials;
+mod partials;
 mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};

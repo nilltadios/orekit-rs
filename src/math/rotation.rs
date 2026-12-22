@@ -41,6 +41,14 @@ impl Rotation {
         Self::new(q0, k * q.x, k * q.y, k * q.z)
     }
 
+    /// Rows of the matrix that does the same as [`Rotation::apply`].
+    pub fn matrix(self) -> [[f64; 3]; 3] {
+        let Self { q0, q1, q2, q3 } = self;
+        [[2.0 * (q0 * q0 + q1 * q1) - 1.0, 2.0 * (q1 * q2 + q0 * q3), 2.0 * (q1 * q3 - q0 * q2)],
+            [2.0 * (q1 * q2 - q0 * q3), 2.0 * (q0 * q0 + q2 * q2) - 1.0, 2.0 * (q2 * q3 + q0 * q1)],
+            [2.0 * (q1 * q3 + q0 * q2), 2.0 * (q2 * q3 - q0 * q1), 2.0 * (q0 * q0 + q3 * q3) - 1.0]]
+    }
+
     #[inline(always)] pub fn revert(self) -> Self { Self::new(-self.q0, self.q1, self.q2, self.q3) }
 
     #[inline(always)]

@@ -2,7 +2,7 @@
 //! coefficient, 3 and up the thrust of burn 0 and up of each satellite.
 use super::maneuvers::{collect, Maneuver};
 use super::{propagate_batch, Context, Job, Settings};
-use crate::propagation::partials::IDENTITY;
+use crate::math::matrix::Matrix6;
 use crate::propagation::{propagate_with_partials, Failure, Forces, Outcome, Parameter, State, Steps, Tangent, Variables};
 use crate::time::Epoch;
 use std::slice;
@@ -23,7 +23,7 @@ impl<'a> Derivatives<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &State, parameters: &[Parameter], end: Epoch, steps: &Steps<7>,
+pub(super) fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &[Parameter], end: Epoch, steps: &Steps<7>,
     wanted: &[Epoch], tangents: &mut [f64], mut output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
     let size = 36 + 6 * parameters.len();
     let (last, sampled) = tangents.split_at_mut(size);
@@ -31,14 +31,14 @@ pub(super) fn propagate(forces: &Forces, variables: Variables, start: Epoch, sta
         out[..36].copy_from_slice(t.matrix().as_flattened());
         for (k, out) in out[36..].chunks_exact_mut(6).enumerate() { out.copy_from_slice(&t.column(k)); }
     };
-    let result = propagate_with_partials(forces, variables, start, state, &IDENTITY, parameters, end, steps, wanted,
+    let result = propagate_with_partials(forces, variables, start, state, first, parameters, end, steps, wanted,
         |i, y, t| { output(i, y); put(&mut sampled[size * i..][..size], t); }, |_, t| put(last, t));
     if result.is_err() { tangents.fill(f64::NAN); }
     result
 }
 
-/// The same as `orekit_rs_propagate_maneuvers`, with derivatives with respect to the starting state and to `count`
-/// parameters. For each satellite, `tangents` gets those at its end and at each date: a matrix of 36 values by rows, then
+/// The same as `orekit_rs_propagate_maneuvers`, with derivatives of the variables that are integrated with respect to their
+/// starting values and to `count` parameters. For each satellite, `tangents` gets those at its end and at each date: a matrix of 36 values by rows, then
 /// 6 values for each parameter. Returns -3 for an unknown parameter or more than 16.
 /// # Safety
 /// As for `orekit_rs_propagate_maneuvers`; `parameters` must point to `count` numbers and `tangents` to

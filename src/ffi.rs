@@ -7,6 +7,7 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
+use crate::math::matrix::inverse;
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
@@ -17,6 +18,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 mod analytical;
+mod covariance;
 mod elements;
 mod ephemeris;
 mod frames;
@@ -371,7 +373,13 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             let result = first.ok_or(Failure::Singular)
                 .and_then(|y| match parameters {
                     None => propagate(&forces, variables, job.start, &y, job.end, &steps, wanted, |i, y| row[i] = back(y)),
-                    Some(p) => partials::propagate(&forces, variables, job.start, &y, p, job.end, &steps, wanted, tangents, |i, y| row[i] = back(y)),
+                    Some(p) => {
+                        let [x, y0, z, vx, vy, vz, _] = job.state;
+                        let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) }
+                            else { variables.jacobian_from_cartesian(Vector3::new(x, y0, z), Vector3::new(vx, vy, vz), set.mu) };
+                        let first = jacobian.and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular)?;
+                        partials::propagate(&forces, variables, job.start, &y, &first, p, job.end, &steps, wanted, tangents, |i, y| row[i] = back(y))
+                    }
                 });
             match result {
                 _ if job.start == job.end => {}

@@ -6,6 +6,7 @@ pub mod gradient;
 pub mod hermite;
 #[allow(clippy::approx_constant)]
 pub mod lanes;
+pub mod matrix;
 pub mod roots;
 pub mod rotation;
 mod tables;
