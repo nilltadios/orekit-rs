@@ -1,0 +1,150 @@
+use super::*;
+use crate::attitude::Attitude;
+use crate::frames::{Conventions, Earth, Eop};
+use crate::math::Rotation;
+use crate::orbits::{Elements, Keplerian};
+use crate::propagation::{integrate, propagate_watching, Action, Event, Failure, Forces, Problem, Steps, Variables};
+use crate::time::Utc;
+use std::f64::consts::PI;
+
+const MU: f64 = 3.986004415e14;
+const WGS84: Ellipsoid = Ellipsoid { radius: 6378137.0, flattening: 1.0 / 298.257223563 };
+const START: Epoch = Epoch::J2000;
+
+fn earth() -> Earth {
+    let utc = Utc::parse_tai_utc_dat(" 1999 JAN  1 =JD 2451179.5  TAI-UTC=  32.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+    Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) }
+}
+fn scene(earth: &Earth) -> Scene<'_> {
+    Scene { earth, grids: None, ellipsoid: WGS84, ephemeris: None, others: Fleet::NONE, attitude: Attitude::Fixed(Rotation::IDENTITY) }
+}
+fn orbit(mean: f64) -> Keplerian { Keplerian::new([7.0e6, 0.01, 1.0, 0.0, 0.3, mean], Anomaly::Mean) }
+fn period() -> f64 { 2.0 * PI * (7.0e6f64.powi(3) / MU).sqrt() }
+
+/// Events of satellites on the orbit above, the first at perigee and each half a turn after the one before.
+fn find(detectors: &[Detector], n: usize, turns: f64, threads: usize) -> (Vec<Found>, Vec<Failed>) {
+    let earth = earth();
+    let orbits: Vec<_> = (0..n).map(|i| (START, orbit(0.1 + PI * i as f64))).collect();
+    let search = Search { fleet: Fleet::Kepler { orbits: &orbits, mu: MU }, detectors, scene: scene(&earth), from: START, to: START.shifted(turns * period()), together: false };
+    search.run(threads).unwrap()
+}
+fn perigee() -> Measure { Measure::Apside }
+fn times(found: &[Found]) -> Vec<f64> { found.iter().map(|f| f.date.since(START)).collect() }
+
+#[test]
+fn apsides_fall_half_a_turn_apart() {
+    let (found, failed) = find(&[Detector::new(perigee())], 1, 3.0, 1);
+    assert!(failed.is_empty());
+    let expected: Vec<f64> = (1..7).map(|k| (k as f64 * PI - 0.1) / (2.0 * PI) * period()).collect();
+    assert_eq!(found.len(), 6);
+    for ((t, x), f) in times(&found).iter().zip(&expected).zip(&found) {
+        assert!((t - x).abs() < 1e-5, "{t} {x}");
+        assert_eq!(f.change == Change::Increasing, ((t / period() * 2.0).round() as i64) % 2 == 0);
+    }
+}
+
+#[test]
+fn a_backward_search_finds_the_same_instants() {
+    let there = times(&find(&[Detector::new(perigee())], 1, 3.0, 1).0);
+    let earth = earth();
+    let orbits = [(START, orbit(0.1))];
+    let detectors = [Detector::new(perigee())];
+    let back = Search { fleet: Fleet::Kepler { orbits: &orbits, mu: MU }, detectors: &detectors, scene: scene(&earth), from: START.shifted(3.0 * period()), to: START, together: true };
+    let mut back = times(&back.run(1).unwrap().0);
+    back.reverse();
+    assert_eq!(there.len(), back.len());
+    for (a, b) in there.iter().zip(&back) { assert!((a - b).abs() < 1e-5); }
+}
+
+#[test]
+fn threads_change_nothing() {
+    let detectors: Vec<Detector> = vec![Detector::new(perigee()), Detector::new(Measure::Node(Frame::Itrf)), Detector::new(Measure::Latitude(0.5)),
+        Detector::new(Measure::Angle(Turn { angle: Angle::Latitude, kind: Anomaly::True, value: 1.0, threshold: 1e-6, max_calls: 100 }))];
+    let one = find(&detectors, 5, 4.0, 1);
+    assert!(one.0.len() > 100);
+    for threads in [2, 7] { assert_eq!(find(&detectors, 5, 4.0, threads), one); }
+}
+
+#[test]
+fn filters_keep_what_they_should() {
+    let only = |increasing| Detector::new(Measure::Slope { of: Box::new(perigee()), increasing });
+    let (all, up, down) = (find(&[Detector::new(perigee())], 1, 5.0, 1).0, find(&[only(true)], 1, 5.0, 1).0, find(&[only(false)], 1, 5.0, 1).0);
+    assert_eq!((all.len(), up.len(), down.len()), (10, 5, 5));
+    assert!(up.iter().all(|f| f.change == Change::Increasing) && down.iter().all(|f| f.change == Change::Decreasing));
+    let late = Measure::Date(START.shifted(2.25 * period()));
+    let enabled = find(&[Detector::new(Measure::Enabled { of: Box::new(perigee()), when: Box::new(late) })], 1, 5.0, 1).0;
+    assert_eq!(enabled.len(), 6);
+    let later = find(&[Detector::new(Measure::Shifted { of: Box::new(perigee()), increasing: 100.0, decreasing: 100.0, keep_date: true })], 1, 5.0, 1).0;
+    // the first one comes from before the start, the last one of the others is now after the end
+    assert_eq!(later.len(), 10);
+    for (a, b) in times(&later)[1..].iter().zip(times(&all)) { assert!((a - b - 100.0).abs() < 1e-4, "{a} {b}"); }
+}
+
+#[test]
+fn stopping_ends_only_that_propagation() {
+    let detectors = [Detector { response: Response::StopIncreasing, ..Detector::new(perigee()) }, Detector::new(perigee())];
+    let found = find(&detectors, 2, 5.0, 2).0;
+    let of = |s, d| found.iter().filter(|f| (f.satellite, f.detector) == (s, d)).map(|f| f.change).collect::<Vec<_>>();
+    assert_eq!(of(0, 0), [Change::Decreasing, Change::Increasing, Change::Stopped]);
+    assert_eq!(of(1, 0), [Change::Increasing, Change::Stopped]);
+    assert_eq!(of(0, 1).len(), 10);
+}
+
+#[test]
+fn odd_input_does_not_panic() {
+    let odd = [f64::NAN, f64::INFINITY, 0.0, -1.0];
+    for x in odd {
+        let measures = [Measure::Altitude(x), Measure::LongitudeCrossing(x), Measure::All(Vec::new()), Measure::Any(vec![Measure::Latitude(x)]),
+            Measure::Distance(Object::Other(3), x), Measure::Beta { sun: Object::Body(crate::bodies::Body::Sun), frame: Frame::Moon, limit: x },
+            Measure::Angle(Turn { angle: Angle::Anomaly, kind: Anomaly::Mean, value: x, threshold: x, max_calls: 0 }),
+            Measure::Dates(Dates::new(&[START], x).unwrap())];
+        for m in measures { find(&[Detector { max_calls: 5, ..Detector::new(m) }], 1, 0.2, 1); }
+    }
+    find(&[Detector::new(Measure::Slope { of: Box::new(Measure::Altitude(f64::NAN)), increasing: true })], 1, 0.1, 1);
+    assert!(Polygon::regular(Vector3::ZERO, Vector3::ZERO, 0.3, 4, true).is_none());
+    assert!(Polygon::regular(Vector3::PLUS_K, Vector3::PLUS_I, f64::NAN, 4, true).is_none());
+    assert!(Dates::new(&[START, START.shifted(5.0)], 10.0).is_none());
+}
+
+#[test]
+fn a_function_that_is_always_zero_is_given_up() {
+    struct Still;
+    impl Problem<1> for Still {
+        fn slope(&mut self, _: f64, _: &[f64; 1]) -> [f64; 1] { [0.0] }
+        fn events(&self) -> Vec<Event> { vec![Event { max_check: 1.0, threshold: 1e-6, max_calls: 100, action: Action::Continue }] }
+        fn switch(&mut self, _: usize, _: f64, _: &[f64; 1]) -> f64 { 0.0 }
+    }
+    let steps = Steps { min: 1e-3, max: 10.0, absolute: [1.0], relative: [1.0] };
+    assert_eq!(integrate(&mut Still, &[1.0], 10.0, &steps, &[], |_, _| {}).unwrap_err(), Failure::Event(0.0));
+}
+
+#[test]
+fn a_polygon_with_many_sides_is_a_circle() {
+    let shape = Polygon::regular(Vector3::PLUS_K, Vector3::PLUS_I, 0.4, 500, false).unwrap();
+    for (alpha, delta) in [(0.1, 1.5), (2.0, 1.2), (-1.0, 0.9)] {
+        let offset = shape.offset(Vector3::from_angles(alpha, delta), 5.0);
+        assert!((offset - (PI / 2.0 - delta - 0.4)).abs() < 1e-4, "{offset}");
+    }
+}
+
+#[test]
+fn numerical_propagation_finds_the_same_events_and_stops() {
+    let earth = earth();
+    let scene = scene(&earth);
+    let forces = Forces { mu: MU, ..Forces::default() };
+    let (p, v) = orbit(0.1).position_velocity(MU);
+    let state = [p.x, p.y, p.z, v.x, v.y, v.z, 100.0];
+    let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-4, 1e-4, 1e-4, 1e-7, 1e-7, 1e-7, 1e-6], relative: [1e-12; 7] };
+    let expected = times(&find(&[Detector::new(perigee())], 1, 3.0, 1).0);
+    for stop in [false, true] {
+        let detectors = [Detector { response: if stop { Response::StopIncreasing } else { Response::Continue }, ..Detector::new(perigee()) }];
+        let mut watching = Watching::new(&scene, &detectors).unwrap();
+        let end = START.shifted(3.0 * period());
+        let last = propagate_watching(&forces, Variables::Cartesian, START, &state, end, &steps, &[], |_, _| {}, Some(&mut watching)).unwrap();
+        assert_eq!(watching.found.len(), if stop { 3 } else { 6 });
+        for ((_, date, _), x) in watching.found.iter().zip(&expected).take(2) { assert!((date.since(START) - x).abs() < 1e-3); }
+        if stop { assert!((last.t - expected[1]).abs() < 1e-3); }
+    }
+    let shifted = [Detector::new(Measure::Shifted { of: Box::new(perigee()), increasing: 1.0, decreasing: 1.0, keep_date: true })];
+    assert!(Watching::new(&scene, &shifted).is_err());
+}

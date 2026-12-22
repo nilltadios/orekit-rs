@@ -125,16 +125,21 @@ impl<T: Clock> EventState<T> {
         if r.since(t).abs() > d { r.next(!self.forward) } else { r }
     }
 
-    /// Finds the sign at the start of the motion.
-    pub fn begin<S: Copy>(&mut self, i: usize, start: &At<T, S>, track: &mut impl Track<Time = T, State = S>) {
+    /// Finds the sign at the start of the motion. Orekit never comes back from a function that stays zero.
+    pub fn begin<S: Copy>(&mut self, i: usize, start: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<(), Lost<T>> {
+        const PATIENCE: u32 = 100_000;
         self.t0 = start.0;
         self.g0 = self.g(i, start, track);
+        let mut calls = 0;
         while self.g0 == 0.0 {
+            calls += 1;
+            if calls > PATIENCE { return Err(Lost(start.0)); }
             let half = self.t0.shifted(if self.forward { 0.5 } else { -0.5 } * self.event.threshold);
             self.t0 = if half == self.t0 { half.next(self.forward) } else { half };
             self.g0 = self.g_at(i, self.t0, track);
         }
         self.positive = self.g0 > 0.0;
+        Ok(())
     }
 
     /// Looks for the first event between two states.

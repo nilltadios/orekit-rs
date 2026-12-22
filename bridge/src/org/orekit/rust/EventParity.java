@@ -251,7 +251,7 @@ public final class EventParity {
         KINDS.put("closest approach", w -> { Aim a = w.r.nextInt(3) == 0 ? aim(w) : other(w); return new Both(h -> new ExtremumApproachDetector(a.java).withDetectionSettings(w.s).withHandler(h), Measure.approach(a.rust)); });
         KINDS.put("direct view", w -> { Aim a = w.r.nextInt(4) == 0 ? aim(w) : other(w); return Both.of(w.r.nextBoolean() ? 0 : w.between(-1e4, 5e5), 1, x -> new Both(h -> new InterSatDirectViewDetector(earth, a.java).withSkimmingAltitude(x).withDetectionSettings(w.s).withHandler(h), Measure.directView(a.rust, x))); });
         KINDS.put("field of view", w -> {
-            Aim a = aim(w); Vector3D c = direction(w); double half = w.between(0.05, 1.5), margin = w.angle(0.05), radius = w.r.nextBoolean() ? 0 : w.between(0, 5e6); boolean fully = w.r.nextBoolean();
+            Aim a = aim(w); Vector3D c = direction(w); double half = w.between(0.05, 1.5), margin = w.angle(0.05), radius = w.r.nextBoolean() ? 0 : w.between(0, a.java instanceof CelestialBody ? 5e6 : 1e3); boolean fully = w.r.nextBoolean();
             var trigger = fully ? VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV : VisibilityTrigger.VISIBLE_AS_SOON_AS_PARTIALLY_IN_FOV;
             Seeing see = seeing(w, c, half, margin);
             return new Both(h -> new FieldOfViewDetector(a.java, radius, trigger, see.java).withDetectionSettings(w.s).withHandler(h), Measure.inView(a.rust, radius, fully, see.rust));

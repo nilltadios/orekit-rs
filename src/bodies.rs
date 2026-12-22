@@ -167,7 +167,7 @@ impl Ephemeris {
     pub fn position(&self, body: Body, at: Moment) -> Vector3 { self.position_velocity(body, at).0 }
 
     /// The same position before the last sum: where the origin of the ephemeris of the body is, and the position from there.
-    pub(crate) fn from_origin(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
+    pub(crate) fn about_origin(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
         if matches!(body, Body::Moon | Body::EarthMoon) { return (Vector3::ZERO, self.position(body, at)); }
         let barycenter = self.raw(Body::Moon, at).0.scale(1.0 / (1.0 + self.earth_moon_ratio));
         (barycenter - self.raw(Body::EarthMoon, at).0, self.raw(body, at).0)

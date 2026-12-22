@@ -167,8 +167,9 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
         if !events.is_empty() {
             let (from, to) = ((step.t0, step.y0), (step.t1, step.y1));
             let mut track = Stretch { step: &mut step, problem: &mut problem };
-            if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut track); } }
-            let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(|Lost(t)| Failure::Event(t))?;
+            let lost = |Lost(t): Lost<f64>| Failure::Event(t);
+            if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut track).map_err(lost)?; } }
+            let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(lost)?;
             if let Some((action, (te, ye))) = action {
                 (t, y, until) = (te, ye, te);
                 stop = action == Action::Stop;

@@ -245,7 +245,7 @@ impl<'a> View<'a> {
             Object::Body(b) => {
                 if let (Frame::Moon, Some(e)) = (to, self.scene.ephemeris) {
                     // Orekit adds up the origins first
-                    let (origin, p) = e.from_origin(*b, Moment::new(self.date));
+                    let (origin, p) = e.about_origin(*b, Moment::new(self.date));
                     let t = self.sky.place(self.scene, Frame::Gcrf, to);
                     return Transform { translation: origin + t.translation, ..t }.position(p);
                 }
@@ -294,7 +294,7 @@ impl<'a> View<'a> {
         if self.frozen { return self.scene.attitude.rotation(p, v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation); }
         match &self.scene.attitude {
             Attitude::Nadir(earth) => {
-                let q = self.to_itrf().now();
+                let q = self.itrf().now();
                 towards_moving(q.apply_inverse(geodetic::below(earth, q.apply(p))), p, v)
             }
             Attitude::Centre(earth) => {
@@ -306,12 +306,12 @@ impl<'a> View<'a> {
     }
 
     /// From the satellite's own frame to the Earth-fixed one, with its rate.
-    fn to_itrf(&self) -> DualRotation {
+    fn itrf(&self) -> DualRotation {
         *self.sky.varying.get_or_init(|| self.scene.earth.turning_to_itrf(self.own == Frame::Teme, self.date))
     }
 
     /// Earth-fixed position with its rate.
-    pub fn earth_fixed(&self) -> [Dual; 3] { self.to_itrf().apply(geodetic::dual(self.at.p, self.at.v)) }
+    pub fn earth_fixed(&self) -> [Dual; 3] { self.itrf().apply(geodetic::dual(self.at.p, self.at.v)) }
 
     /// Semi-major axis (m).
     pub fn a(&self) -> f64 {

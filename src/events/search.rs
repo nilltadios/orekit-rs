@@ -208,8 +208,8 @@ impl Search<'_> {
             Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue }, forward, self.from)).collect();
         let (from, to) = ((self.from, ()), (self.to, ()));
         let mut flight = Flight { satellite, first, live, found };
-        for (i, s) in states.iter_mut().enumerate() { s.begin(i, &from, &mut flight); }
-        let end = walk(&mut states, from, to, &mut flight, &mut Vec::new());
+        let begun = states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &from, &mut flight));
+        let end = begun.and_then(|()| walk(&mut states, from, to, &mut flight, &mut Vec::new()));
         let Flight { satellite, found, .. } = flight;
         if let Some(date) = satellite.broken.get() { return Err(Lost(date)); }
         if let (Some((_, (date, ()))), Some(&last)) = (end?, found.last()) { found.push(Found { date, change: Change::Stopped, ..last }); }

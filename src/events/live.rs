@@ -13,7 +13,8 @@ enum Shape { Unset, Same, Opposite, Negative, Positive }
 impl Shape {
     fn of(self, g: f64) -> f64 {
         match self {
-            Self::Unset => 0.0,
+            // Orekit takes NaN for 0 here, which can keep it from ever starting
+            Self::Unset => if g.is_nan() { g } else { 0.0 },
             Self::Same => g,
             Self::Opposite => -g,
             Self::Negative => fast::min(-f64::MIN_POSITIVE, fast::min(-g, g)),

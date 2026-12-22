@@ -13,6 +13,8 @@ mod moon;
 mod polygon;
 mod scene;
 mod search;
+#[cfg(test)]
+mod tests;
 mod watching;
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
@@ -76,7 +78,7 @@ pub enum Measure {
     /// Less a limit; also changes sign on the opposite meridian, which [`Measure::LongitudeCrossing`] avoids.
     Longitude(f64),
     LongitudeCrossing(f64),
-    /// Positive between two limits, which for longitudes exclude the meridian of Greenwich.
+    /// Positive between two limits, for longitudes eastward from the first one.
     LatitudeRange(f64, f64), LongitudeRange(f64, f64),
     /// Rate of the latitude or longitude (`LatitudeExtremumDetector`, `LongitudeExtremumDetector`).
     LatitudeRate, LongitudeRate,

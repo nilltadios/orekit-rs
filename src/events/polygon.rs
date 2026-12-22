@@ -92,8 +92,8 @@ fn gather(mut limits: Vec<f64>, tolerance: f64) -> Option<Arcs> {
             i += 1;
         }
     }
-    let mut arcs: Arcs = limits.chunks_exact(2).map(|p| {
-        let [from, to] = [p[0], p[1]].map(|a| normalize_angle(a, PI));
+    let mut arcs: Arcs = limits.as_chunks::<2>().0.iter().map(|p| {
+        let [from, to] = p.map(|a| normalize_angle(a, PI));
         [from, if to < from { to + TWO_PI } else { to }]
     }).collect();
     arcs.sort_by(|a, b| a[0].total_cmp(&b[0]));
