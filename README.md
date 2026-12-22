@@ -41,8 +41,8 @@ integrated orbits are limited to those of `src/propagation`. Keep using Java for
 Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters, the
 ITU-R P.834 troposphere, SSR ionosphere, MSAFE solar activity files, and post-seismic and tectonic displacement. JB2006, JB2008, DTM2000 and the
 exponential model give densities but cannot be chosen for the drag of a propagation, and stations do not move with
-their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, where Orekit throws an
-exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
+their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
+below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
@@ -103,14 +103,14 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary 
 | Eckstein-Hechler, 1 thread | 2070 ns/point | 288 ns/point | 7.2 |
 | Keplerian orbits, 1 thread | 401 ns/point | 118 ns/point | 3.4 |
 | NRLMSISE-00 density, 1 thread | 15.7 us | 3.8 us | 4.1 |
-| JB2008 density at 450 km, 1 thread | 23.7 us | 10.0 us | 2.4 |
-| DTM2000 density at 450 km, 1 thread | 2525 ns | 661 ns | 3.8 |
-| GPT3 weather and Vienna coefficients, 1 thread | 4255 ns | 337 ns | 12.6 |
-| Vienna 3 mapping, one station, 1 thread | 1406 ns | 164 ns | 8.6 |
-| Ionosphere maps, one receiver, 1 thread | 1554 ns | 930 ns | 1.7 |
-| NeQuick (Galileo), one signal, 1 thread | 2.02 ms | 1.17 ms | 1.7 |
-| Magnetic field, degree 13, 1 thread | 853 ns | 647 ns | 1.3 |
-| Solid tides at 40 stations, per station and date, 1 thread | 5660 ns | 851 ns | 6.6 |
+| JB2008 density at 450 km, 1 thread | 24.0 us | 10.2 us | 2.3 |
+| DTM2000 density at 450 km, 1 thread | 2363 ns | 684 ns | 3.5 |
+| GPT3 weather and Vienna coefficients, 1 thread | 3212 ns | 347 ns | 9.3 |
+| Vienna 3 mapping, one station, 1 thread | 2100 ns | 244 ns | 8.6 |
+| Ionosphere maps, one receiver, 1 thread | 1307 ns | 897 ns | 1.5 |
+| NeQuick (Galileo), one signal, 1 thread | 2.03 ms | 1.17 ms | 1.7 |
+| Magnetic field, degree 13, 1 thread | 825 ns | 660 ns | 1.3 |
+| Solid tides at 40 stations, per station and date, 1 thread | 4044 ns | 610 ns | 6.6 |
 | Ocean loading at 8 stations, per station and date, 1 thread | 130 us | 33 us | 4.0 |
 | Lambert's problem, 1 thread | 570 ns | 424 ns | 1.3 |
 | SP3 file of 1.7 MB: reading | 28.7 ms | 4.3 ms | 6.7 |

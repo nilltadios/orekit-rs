@@ -408,7 +408,7 @@ public final class UpstreamFindings {
         TopocentricFrame pole = new TopocentricFrame(earth, new GeodeticPoint(FastMath.toRadians(87.5), 0, 0), "north");
         for (boolean missing : new boolean[] {false, true}) {
             String text = missing ? ionex.replaceAll("(?m)^(   92){16}$", " 9999".repeat(16)) : ionex;
-            var model = new GlobalIonosphereMapModel(earth, utc, new org.orekit.data.DataSource("maps", () -> new java.io.StringReader(text)));
+            var model = new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.SIMPLE_LINEAR, new org.orekit.data.DataSource("maps", () -> new java.io.StringReader(text)));
             System.out.println("M4    vertical delay of L1 near the pole from IONEX maps" + (missing ? " with 9999, no value available, there: " : ": ")
                 + model.pathDelay(Vector3D.ZERO, new Vector3D(0, 0, 2e7), pole, date.shiftedBy(60), 1575.42e6, new double[0]) + " m");
         }
