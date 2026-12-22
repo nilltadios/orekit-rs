@@ -1,8 +1,9 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F22
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F22 and G1 to G5
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F22,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
+It also copies G1, G2 and G5. It avoids G3, and at the date of an impulse it always gives the state after it (G4).
 
 ## Affects results
 
