@@ -36,6 +36,8 @@ impl GnssDate {
     pub fn new(week: i32, seconds: f64, calendar: Calendar, reference: Option<i32>) -> Option<Self> {
         let time = TimeOffset::from_f64(seconds);
         if week.unsigned_abs() > 1_000_000 || time.seconds.unsigned_abs() > 1_000_000_000_000 { return None; }
+        // what is left after rounding to attoseconds, without the sign of zero
+        let seconds = time.to_f64();
         // a missing time (NaN) becomes the last instant of the day before, as in Java
         let time = TimeOffset::new(time.seconds, time.attos);
         let mut day = calendar.origin() as i64 + 7 * week as i64 + time.seconds.div_euclid(86400);

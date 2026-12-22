@@ -25,7 +25,7 @@ import static java.lang.foreign.ValueLayout.*;
 /** Compares broadcast orbits, clocks and RINEX navigation files with Orekit, bit for bit; then the speed. */
 public final class GnssParity {
     static final Frame GCRF = FramesFactory.getGCRF();
-    static final SplittableRandom R = new SplittableRandom(11);
+    static SplittableRandom R = new SplittableRandom(11);
     static Frame itrf;
     static RustContext ctx;
     static Arena arena;
@@ -64,7 +64,7 @@ public final class GnssParity {
 
     static long[] state(AbstractEphemerisMessage m, int channel, double time, double clock, double rate) {
         double[] v = {time, m.getX(), m.getY(), m.getZ(), m.getXDot(), m.getYDot(), m.getZDot(), m.getXDotDot(), m.getYDotDot(), m.getZDotDot(), clock, rate, m.getHealth()};
-        return LongStream.concat(LongStream.of(m.getPRN() | (long) channel << 32, m.getDate().getSeconds(), m.getDate().getAttoSeconds()),
+        return LongStream.concat(LongStream.of(m.getPRN() & 0xFFFFFFFFL | (long) channel << 32, m.getDate().getSeconds(), m.getDate().getAttoSeconds()),
             DoubleStream.of(v).mapToLong(Double::doubleToLongBits)).toArray();
     }
 
@@ -232,7 +232,7 @@ public final class GnssParity {
 
     /** Whether a message has an eccentricity of 1, no date, or a week number or time in the week beyond all reason, which only Orekit accepts. */
     static boolean absurd(Messages messages) {
-        return messages.broadcasts.stream().anyMatch(m -> m.getOrbit().getE() == 1) || messages.glonass.stream().anyMatch(m -> m.getDate().getAttoSeconds() == 1_000_000_000_000_000_000L - 255 || m.getDate().getAttoSeconds() < 0) || messages.broadcasts.stream().map(RustGnss::fields).anyMatch(w -> IntStream.of(2, 6, 10).anyMatch(k -> Math.abs(w[k]) > 900_000 || Math.abs(Double.longBitsToDouble(w[k + 1])) > 1e12));
+        return messages.broadcasts.stream().anyMatch(m -> m.getOrbit().getE() == 1) || messages.glonass.stream().anyMatch(m -> m.getDate().getAttoSeconds() == 1_000_000_000_000_000_000L - 255 || m.getDate().getAttoSeconds() < 0) || messages.broadcasts.stream().map(RustGnss::fields).anyMatch(w -> Double.isNaN(Double.longBitsToDouble(w[7])) || IntStream.of(2, 6, 10).anyMatch(k -> Math.abs(w[k]) > 900_000 || Math.abs(Double.longBitsToDouble(w[k + 1])) > 1e12));
     }
 
     /** Damages files at random places: both sides must refuse the same ones, and read the same from the others. */
@@ -279,6 +279,30 @@ public final class GnssParity {
         only.keySet().stream().limit(25).forEach(s -> System.out.println("     " + s));
         report("damaged files, " + accepted + " read and " + refused + " refused by both");
         if (accepted == 0 || refused == 0) failures++;
+    }
+
+    /** Files where every zero on the lines of a message is another small number, so that no field can be missed or taken for its neighbour. */
+    static void filled(List<Path> files, int rounds) throws IOException {
+        for (Path file : files) for (int round = 0; round < rounds; round++) {
+            List<String> lines = new ArrayList<>(Files.readAllLines(file).stream().limit(200).toList());
+            // a message of the longest file must not be cut
+            while (lines.size() == 200 && !lines.removeLast().matches(" ?\\d+ 22 .*")) { }
+            int from = 0;
+            while (!lines.get(from++).contains("END OF HEADER")) { }
+            int indent = lines.getFirst().trim().startsWith("2") ? 3 : 4;
+            for (int i = from; i < lines.size(); i++) {
+                StringBuilder line = new StringBuilder(lines.get(i));
+                for (int at = indent; line.toString().startsWith("   ") && at + 19 <= line.length(); at += 19)
+                    if (line.substring(at, at + 19).matches(" *-?0?\\.0+[DEde][+-]00")) line.replace(at, at + 19, String.format("%19d", 1 + R.nextInt(18)));
+                lines.set(i, line.toString());
+            }
+            String text = String.join("\n", lines) + "\n";
+            Messages java;
+            try { java = java(text); } catch (RuntimeException e) { continue; }
+            try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) { compare(java, rust); }
+            catch (IOException e) { compared++; differ++; System.out.println("     " + file.getFileName() + ": " + e.getMessage()); }
+        }
+        report("files without zeros");
     }
 
     /** Files that stop early: only whole messages may be taken. */
@@ -491,6 +515,7 @@ public final class GnssParity {
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation");
         int size = args.length > 0 ? Integer.parseInt(args[0]) : 1;
+        if (args.length > 1) R = new SplittableRandom(Long.parseLong(args[1]));
         ctx = new RustContext(data);
         arena = Arena.ofConfined();
         itrf = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
@@ -515,6 +540,7 @@ public final class GnssParity {
         List<Path> good = files.stream().filter(f -> { try { java(Files.readString(f)); return true; } catch (Exception e) { return false; } }).toList();
         rollover(good);
         truncated(good);
+        filled(good, 20 * size);
         damaged(good, 60 * size);
         almanacs(folder.getParent(), 150 * size);
         glonass(good, 30 * size);

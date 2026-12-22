@@ -65,7 +65,7 @@ by at most 3.3e-16 rad (2 nm on the ground) over the 69 days tested by `examples
 
 ## Speed
 
-Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary by some tens of percent between runs.
+Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast orbits and files (`GnssParity`), the best of 6 to 12 rounds. Timings vary by some tens of percent between runs.
 
 | Task | Orekit | Rust | Ratio |
 |---|---|---|---|
@@ -73,6 +73,10 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary 
 | SDP4, geosynchronous, 1 thread | 752 ns/point | 201 ns/point | 3.7 |
 | SDP4, 12-hour eccentric, 1 thread | 991 ns/point | 350 ns/point | 2.8 |
 | GCRF to ITRF, exact, 1 thread | 70 us/date | 19 us/date | 3.8 |
+| Broadcast orbits, 32 satellites at 1,000 dates, Earth-fixed, 1 thread | 1,110 ns/point | 153 ns/point | 7 |
+| Same in GCRF with clocks, Orekit's usual frame against the exact one | 5,010 ns/point | 790 ns/point | 6 |
+| 24 GLONASS satellites, one day in steps of 60 s, 1 thread | 88 ms | 5.2 ms | 17 |
+| RINEX navigation file, 354 kB | 2.7 ms | 1.5 ms | 1.9 |
 | One satellite-day, gravity 36x36, exact frames, 16 threads | 20.3 ms | 4.0 ms | 5.0 |
 | Same, Orekit's usual frame against Rust `fast` | 2.07 ms | 0.51 ms | 4.0 |
 | One satellite-day, gravity 120x120, usual against `fast` | 12.9 ms | 3.6 ms | 3.5 |
