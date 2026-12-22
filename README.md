@@ -15,11 +15,12 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
+| Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
 | Dormand-Prince 8(5,3) in Cartesian GCRF, events, output at chosen dates | `src/propagation` | `PropagationParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
-Everything else in Orekit is **not** ported: circular and equinoctial elements, drag, tides, manoeuvres, attitude,
-estimation, most file formats and event types. Keep using Java for those.
+Everything else in Orekit is **not** ported: circular and equinoctial elements, drag, manoeuvres, attitude,
+tides of other bodies or conventions, estimation, most file formats and event types. Keep using Java for those.
 
 ## Running it
 
@@ -35,13 +36,14 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustPropagation` and `RustKepler` in `bridge/`, next to normal Orekit code.
+`RustTides`, `RustPropagation` and `RustKepler` in `bridge/`, next to normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
 ## Exact and fast
 
 Orekit's ready-made ITRF interpolates between cached points, and its last digits depend on earlier calls. The Rust
-transform is always the exact one, equal to `FramesFactory.getNonInterpolatingTransform`. For propagation there is also
+transform is always the exact one, equal to `FramesFactory.getNonInterpolatingTransform`. Tides are exact too, like `SolidTides` and `OceanTides` built with fewer
+than two interpolation points. For propagation there is also
 an opt-in `fast` mode that interpolates precession-nutation on a fixed grid. It is not bit-identical: rotations differ
 by at most 3.3e-16 rad (2 nm on the ground) over the 69 days tested by `examples/frames.rs`.
 
@@ -79,7 +81,7 @@ Java grows its heap while memory is free, so its default figures overstate what 
 
 ## Generated files
 
-`src/math/tables.rs`, `src/frames/series.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
+`src/math/tables.rs`, `src/frames/series.rs`, `src/tides/tables.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
 last needs the Hipparchus sources: `tools/fetch-hipparchus-sources.sh <folder>`.
 
 Licensed under Apache 2.0, like Orekit and Hipparchus; see `LICENSE.txt` and the `NOTICE` files.
