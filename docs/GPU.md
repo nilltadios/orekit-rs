@@ -12,6 +12,8 @@ Nothing here has been run on a GPU; these are judgements from the CPU work, for 
 | Brouwer-Lyddane, Eckstein-Hechler | Good | Independent points, plain arithmetic, no tables. |
 | Lambert's problem in bulk (porkchop plots) | Good | Independent problems; the number of iterations varies a little, so lanes wait for the slowest. |
 | Tides | Fair | The field depends on the date only: compute it once on the CPU, then treat it as part of the gravity field. |
+| Earth frames through the equinox | Good | The same kind of long sine and cosine series as the CIO-based ITRF, for independent dates; a table over time on the CPU often makes this unnecessary. |
+| Manoeuvres | Fair | Each satellite breaks its integration at other dates, so batches run out of step. Impulses with common dates, as in Monte Carlo studies of one plan, fit well. |
 | GNSS broadcast orbits | Fair | Independent points and little data, but a constellation has only some 130 satellites, so the CPU is rarely the limit. GLONASS integrates in fixed steps with a simple force, which also fits. |
 | Files of any kind | Poor | Parsing is branches and memory traffic. |
 | Conjunction screening (all pairs) | Good | Not ported; follows from batch SGP4. |
