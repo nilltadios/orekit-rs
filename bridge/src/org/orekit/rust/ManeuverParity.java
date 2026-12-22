@@ -30,6 +30,8 @@ public final class ManeuverParity {
     static final double RADIUS = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, FLATTENING = Constants.WGS84_EARTH_FLATTENING;
     static final int SAMPLES = 20;
     static long failures = 0;
+    /** Other random cases for another number. */
+    static long series = 0;
 
     /** Places for a manoeuvre, besides the ordinary ones: where a search for its start or stop could go wrong. */
     static final String[] PLACES = {"inside", "before the start", "from the start date", "up to the start date", "across the start", "cut by the end", "up to the end date",
@@ -169,7 +171,7 @@ public final class ManeuverParity {
         PositionAngleType angle, boolean forces, int cases) {
         double mu = field.getMu();
         Frame body = earth.getBodyFrame();
-        SplittableRandom seeds = new SplittableRandom(set.ordinal() * 10L + (forces ? 1 : 0));
+        SplittableRandom seeds = new SplittableRandom(series * 100 + set.ordinal() * 10L + (forces ? 1 : 0));
         long[] seed = seeds.longs(cases).toArray();
         long[] bad = new long[3], events = new long[2];
         int[] failed = new int[1];
@@ -186,6 +188,12 @@ public final class ManeuverParity {
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, forces ? 1 + 20 * r.nextDouble() : 0, 1.3, forces ? 1 + 5 * r.nextDouble() : 0, 2.2);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
             dates.add(end);
+            // also exactly when burns start and stop, unless the velocity jumps there: Orekit then gives the state before or after
+            int next = 0;
+            for (Both m : maneuvers) if (m.burn != null) for (AbsoluteDate d : List.of(m.rust.date(), m.rust.date().shiftedBy(m.rust.duration())))
+                if (d.durationFrom(start) * length > 0 && end.durationFrom(d) * length > 0
+                    && maneuvers.stream().noneMatch(x -> x.rust.kind() == 1 && Math.abs(x.rust.date().durationFrom(d)) < 1e-5)) dates.set(next++, d);
+            dates.sort(length > 0 ? Comparator.naturalOrder() : Comparator.reverseOrder());
 
             NumericalPropagator p = PropagationParity.java(o, tol, forces ? body : null, field, forces ? PropagationParity.extra(mu) : new ForceModel[0]);
             p.setOrbitParamsType(set);
@@ -211,7 +219,8 @@ public final class ManeuverParity {
                 long before = bad[0] + bad[1];
                 for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7; j++)
                     if (!MathParity.same(want[k][j], k == SAMPLES ? got.last()[0][j] : got.sampled()[0][k][j])) bad[k / SAMPLES]++;
-                if (bad[0] + bad[1] > before && bad[2]++ < 3) System.out.printf("     case %d, %s: %.3f s, want %s got %s%n", i, maneuvers.stream().map(Both::rust).toList(), length,
+                if (bad[0] + bad[1] > before && bad[2]++ < 3) System.out.printf("     case %d, %s: %.3f s, want %s got %s%n", i,
+                    maneuvers.stream().map(m -> m.burn == null ? "impulse " + m.rust.kind() : "burn for " + m.rust.duration() + " s").toList(), length,
                     Arrays.toString(want[SAMPLES]), Arrays.toString(got.last()[0]));
                 if (Double.isNaN(want[SAMPLES][0])) failed[0]++; else if (want[SAMPLES][6] != 500) events[0]++;
                 events[1] += maneuvers.size();
@@ -222,7 +231,9 @@ public final class ManeuverParity {
     }
 
     public static void main(String[] args) throws Throwable {
+        // arguments: number of satellites, number of the random series
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 280;
+        if (args.length > 1) series = Long.parseLong(args[1]);
         Path data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         var earth = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
