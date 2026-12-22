@@ -173,6 +173,8 @@ impl Problem<7> for Motion<'_> {
         }
         (event.t, *y)
     }
+    // elements that describe no orbit end the propagation
+    fn every_point(&self) -> bool { self.forces.maneuvers.is_some() && self.variables != Variables::Cartesian }
 }
 
 /// Where an event comes from.

@@ -113,7 +113,7 @@ public final class ManeuverParity {
     }
 
     /** Up to four burns and three impulses, in the direction of the propagation. */
-    static List<Both> draw(SplittableRandom r, int i, AbsoluteDate start, double length, AttitudeProvider common, OneAxisEllipsoid earth, double period) {
+    static List<Both> draw(SplittableRandom r, int i, AbsoluteDate start, double length, AttitudeProvider common, OneAxisEllipsoid earth, double period, int most) {
         List<Both> all = new ArrayList<>();
         AbsoluteDate last = null;
         int burns = i % 5 == 4 ? 0 : 1 + r.nextInt(4), impulses = i % 5 == 4 ? 1 + r.nextInt(3) : r.nextInt(4) == 0 ? 1 + r.nextInt(2) : 0;
@@ -149,7 +149,7 @@ public final class ManeuverParity {
             if (kind > 0) change = change.scalarMultiply(0.1);
             EventDetector trigger = kind == 0 ? new DateDetector(impulse) : kind == 1 ? new NodeDetector(settings, handler, GCRF) : new ApsideDetector(settings, handler);
             all.add(new Both(kind == 0 ? Maneuver.impulse(impulse, change, isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, period / 5, threshold, change, isp, law, cost)
-                : Maneuver.atApsides(crossing, period / 5, threshold, change, isp, law, cost), null, new ImpulseManeuver(trigger, override, limited(change), isp, cost)));
+                : Maneuver.atApsides(crossing, period / 5, threshold, change, isp, law, cost), null, new ImpulseManeuver(trigger, override, limited(change, most), isp, cost)));
         }
         return all;
     }
@@ -172,9 +172,9 @@ public final class ManeuverParity {
     static final class Endless extends RuntimeException { }
 
     /** The same impulse each time, up to a number of times: Orekit's ephemeris keeps every step in memory. */
-    static ImpulseProvider limited(Vector3D change) {
+    static ImpulseProvider limited(Vector3D change, int most) {
         int[] done = {0};
-        return (state, forward) -> { if (++done[0] > MOST) throw new Endless(); return forward ? change : change.negate(); };
+        return (state, forward) -> { if (++done[0] > most) throw new Endless(); return forward ? change : change.negate(); };
     }
 
     static double[] result(SpacecraftState s) { double[] v = Arrays.copyOf(PropagationParity.values(s.getPVCoordinates()), 7); v[6] = s.getMass(); return v; }
@@ -182,6 +182,8 @@ public final class ManeuverParity {
     static void propagation(RustContext ctx, RustEphemeris planets, OneAxisEllipsoid earth, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set,
         PositionAngleType angle, boolean forces, int cases) {
         double mu = field.getMu();
+        // Orekit is slow with all forces
+        int most = forces ? 500 : MOST;
         Frame body = earth.getBodyFrame();
         SplittableRandom seeds = new SplittableRandom(series * 100 + set.ordinal() * 10L + (forces ? 1 : 0));
         long[] seed = seeds.longs(cases).toArray();
@@ -195,7 +197,7 @@ public final class ManeuverParity {
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             double length = (i % 3 == 0 ? -1 : 1) * (1000 + r.nextDouble() * (forces ? 2e4 : 6e4));
             AttitudeProvider common = i % 3 == 0 ? new FrameAlignedProvider(FramesFactory.getEME2000()) : local(LOFType.values()[i % LOFType.values().length], r);
-            List<Both> maneuvers = draw(r, i, start, length, common, earth, o.getKeplerianPeriod());
+            List<Both> maneuvers = draw(r, i, start, length, common, earth, o.getKeplerianPeriod(), most);
             AbsoluteDate end = start.shiftedBy(length);
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, forces ? 1 + 20 * r.nextDouble() : 0, 1.3, forces ? 1 + 5 * r.nextDouble() : 0, 2.2);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
@@ -218,13 +220,14 @@ public final class ManeuverParity {
             }
             for (Both m : maneuvers) if (m.burn != null) p.addForceModel(m.burn); else p.addEventDetector(m.impulse);
             double[][] want = new double[SAMPLES + 1][];
+            String reason = "";
             EphemerisGenerator generator = p.getEphemerisGenerator();
             try {
                 want[SAMPLES] = result(p.propagate(end));
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < SAMPLES; k++) want[k] = result(ephemeris.propagate(dates.get(k)));
             } catch (Endless e) { synchronized (bad) { failed[1]++; } return;
-            } catch (RuntimeException e) { for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(7); }
+            } catch (RuntimeException e) { reason = " (" + e.getMessage() + ")"; for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(7); }
             var settings = new RustPropagation.Settings(forces ? gravity : null, planets, forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, mu,
                 RADIUS, FLATTENING, 0.001, 1000, false, 1).integrating(set, angle, false);
             var got = RustManeuvers.run(ctx, settings, List.of(job), List.of(maneuvers.stream().map(Both::rust).toList()), dates);
@@ -232,15 +235,15 @@ public final class ManeuverParity {
                 long before = bad[0] + bad[1];
                 for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7; j++)
                     if (!MathParity.same(want[k][j], k == SAMPLES ? got.last()[0][j] : got.sampled()[0][k][j])) bad[k / SAMPLES]++;
-                if (bad[0] + bad[1] > before && bad[2]++ < 3) System.out.printf("     case %d, %s: %.3f s, want %s got %s%n", i,
+                if (bad[0] + bad[1] > before && bad[2]++ < 3) System.out.printf("     case %d, %s: %.3f s, want %s%s got %s%n", i,
                     maneuvers.stream().map(m -> m.burn == null ? "impulse " + m.rust.kind() : "burn for " + m.rust.duration() + " s").toList(), length,
-                    Arrays.toString(want[SAMPLES]), Arrays.toString(got.last()[0]));
+                    Arrays.toString(want[SAMPLES]), reason, Arrays.toString(got.last()[0]));
                 if (Double.isNaN(want[SAMPLES][0])) failed[0]++; else if (want[SAMPLES][6] != 500) events[0]++;
                 events[1] += maneuvers.size();
             }
         });
         report(String.format("%s with %s angle, %s, %d satellites with %d manoeuvres", set, angle, forces ? "all forces" : "two-body", cases, events[1]), bad[0] + bad[1], 7L * (SAMPLES + 1) * (cases - failed[1]),
-            String.format(" (%d final, %d intermediate; the mass changes for %d satellites, %d fail in Orekit, %d left out with over %d impulses)", bad[1], bad[0], events[0], failed[0], failed[1], MOST));
+            String.format(" (%d final, %d intermediate; the mass changes for %d satellites, %d fail in Orekit, %d left out with over %d impulses)", bad[1], bad[0], events[0], failed[0], failed[1], most));
     }
 
     public static void main(String[] args) throws Throwable {
@@ -258,6 +261,11 @@ public final class ManeuverParity {
                 {OrbitParamsType.CIRCULAR, PositionAngleType.MEAN}, {OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE}};
             for (Object[] v : variables) for (boolean forces : new boolean[] {false, true})
                 propagation(ctx, planets, earth, field, gravity, (OrbitParamsType) v[0], (PositionAngleType) v[1], forces, forces ? cases / 4 : cases);
+            if (args.length == 0) {
+                // here an orbit gets a negative eccentricity at a point of a step that serves only output, where Orekit fails
+                series = 6;
+                propagation(ctx, planets, earth, field, gravity, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE, false, cases);
+            }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);

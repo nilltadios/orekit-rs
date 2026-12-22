@@ -30,6 +30,9 @@ pub trait Problem<const N: usize> {
     fn max_check(&self, _event: usize, _t: f64) -> Option<f64> { None }
     /// Time and state to go on from after an event that asks for a restart.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { (event.t, *y) }
+    /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
+    /// Points that serve only output or a rejected step are skipped otherwise.
+    fn every_point(&self) -> bool { false }
 }
 
 #[derive(Clone, Debug)]
@@ -59,16 +62,22 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
 }
 
 impl<const N: usize> Step<N> {
+    /// Computes what `at` needs.
+    fn prepare(&mut self, problem: &mut impl Problem<N>) {
+        for (s, row) in DENSE_A.iter().enumerate() {
+            self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k));
+        }
+        self.dense = true;
+    }
+    fn end_slope(&mut self, problem: &mut impl Problem<N>) {
+        self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
+        self.dense = false;
+    }
     /// State inside the step.
     pub fn at(&mut self, t: f64, problem: &mut impl Problem<N>) -> At<N> {
         let length = self.t1 - self.t0;
         if length.abs() <= self.t1.abs().next_up() - self.t1.abs() { return (self.t1, self.y1); }
-        if !self.dense {
-            for (s, row) in DENSE_A.iter().enumerate() {
-                self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k));
-            }
-            self.dense = true;
-        }
+        if !self.dense { self.prepare(problem); }
         let (since, left) = (t - self.t0, self.t1 - t);
         let theta = since / length;
         let eta = 1.0 - theta;
@@ -123,6 +132,7 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     let mut started = false;
+    let every_point = problem.every_point();
     loop {
         // try steps until the error is acceptable
         let error = loop {
@@ -134,14 +144,17 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
                 // the last stage is the slope at the end of the step, only needed if it is accepted
                 if s < 11 { step.k[s + 1] = problem.slope(step.t0 + h * C[s], &step.y1); }
             }
+            if every_point {
+                step.end_slope(&mut problem);
+                step.prepare(&mut problem);
+            }
             let error = error(&step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
             next = limit(h * growth(error))?;
         };
         step.t1 = step.t0 + step.h;
-        step.k[12] = problem.slope(step.t0 + step.h * C[11], &step.y1);
-        step.dense = false;
+        if !every_point { step.end_slope(&mut problem); }
 
         // where the next step starts: the end of this one, unless an event says otherwise
         let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
@@ -184,6 +197,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.problem.switch(event, t, y) }
     fn max_check(&self, event: usize, t: f64) -> Option<f64> { self.problem.max_check(event, t) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
+    fn every_point(&self) -> bool { self.problem.every_point() }
 }
 
 /// y + h * (weighted sum of slopes).
