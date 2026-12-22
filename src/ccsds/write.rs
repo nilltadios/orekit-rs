@@ -49,7 +49,8 @@ impl<'u> Writer<'u> {
 
     pub fn key(&mut self, key: &str) {
         self.text.push_str(key);
-        for _ in key.chars().count()..self.width { self.text.push(' '); }
+        const BLANKS: &str = "                              ";
+        self.text.push_str(&BLANKS[..self.width.saturating_sub(key.chars().count())]);
         self.text.push_str(" = ");
     }
 
@@ -114,15 +115,18 @@ pub fn push_value(out: &mut String, v: f64) { if v.is_nan() { out.push_str("null
 /// All decimals of the seconds without the final zeros, but at least three.
 pub fn push_date(out: &mut String, scale: Scale, date: Epoch) {
     let DateTime { date, hour, minute, second } = scale.to_date_time(date);
-    if (0..10000).contains(&date.year) { push_digits(out, date.year as u64, 4) } else { let _ = write!(out, "{:04}", date.year); }
-    for (before, value) in [('-', date.month as u64), ('-', date.day as u64), ('T', hour as u64), (':', minute as u64), (':', second.seconds as u64)] {
-        out.push(before);
-        push_digits(out, value, 2);
+    if !(0..10000).contains(&date.year) {
+        let _ = write!(out, "{:04}", date.year);
+    } else { push_digits(out, date.year as u64, 4); }
+    let mut text = *b"-00-00T00:00:00.";
+    for (place, value) in [(1, date.month), (4, date.day), (7, hour), (10, minute), (13, second.seconds as i32)] {
+        text[place] += (value / 10) as u8;
+        text[place + 1] += (value % 10) as u8;
     }
-    out.push('.');
+    out.push_str(std::str::from_utf8(&text).unwrap_or_default());
     let (mut digits, mut fraction) = (18, second.attos as u64);
     // most dates have no more than microseconds
-    for skip in [12, 3, 3] {
+    for skip in [12, 3] {
         let power = 10_u64.pow(skip as u32);
         if digits - skip >= 3 && fraction.is_multiple_of(power) { (digits, fraction) = (digits - skip, fraction / power); }
     }
@@ -130,10 +134,10 @@ pub fn push_date(out: &mut String, scale: Scale, date: Epoch) {
     push_digits(out, fraction, digits);
 }
 
-/// An integer with at least so many digits.
+/// An integer with at least so many digits, at most 18.
 fn push_digits(out: &mut String, value: u64, digits: usize) {
     let mut buffer = [0; 20];
     let text = decimal(value, &mut buffer);
-    out.push_str(&"000000000000000000"[..digits.saturating_sub(text.len()).min(18)]);
+    out.push_str(&"000000000000000000"[..digits.saturating_sub(text.len())]);
     out.push_str(text);
 }

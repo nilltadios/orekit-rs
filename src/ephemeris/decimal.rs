@@ -96,6 +96,12 @@ fn digits(value: f64) -> (u64, i32) {
     let exponent = e10 + high.checked_ilog10().unwrap_or(0) as i32;
     let least = if (-3..7).contains(&exponent) { 0 } else { 100 };
     let mut last = 0;
+    if !low_exact && !exact {
+        while high / 100 > low / 100 && high / 10 >= least {
+            last = v / 10 % 10;
+            (v, high, low) = (v / 100, high / 100, low / 100);
+        }
+    }
     while high / 10 > low / 10 && high >= least {
         low_exact &= low.is_multiple_of(10);
         exact &= last == 0;

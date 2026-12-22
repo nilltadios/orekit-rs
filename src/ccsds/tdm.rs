@@ -74,6 +74,11 @@ struct Reader<'u> {
     /// Whether a block of data is open; what follows belongs to it.
     open: bool,
     comments: Comments,
+    /// What dates and distances of this segment are given in.
+    system: Option<&'static str>,
+    range: Option<f64>,
+    /// The kind that came after each one the last time.
+    after: [u8; KINDS.len()],
     kinds: Vec<u8>,
     epochs: Vec<Epoch>,
     values: Vec<f64>,
@@ -86,7 +91,7 @@ impl Tdm {
     /// Orekit drops the last segment of a text without DATA_STOP; here that is an error.
     pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, open: false, comments: Comments::default(), kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
+            core: Core::new(bytes, &FORMAT, utc), metadata: None, open: false, comments: Comments::default(), system: None, range: None, after: [0; KINDS.len()], kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
             pending: None, segments: Vec::new(),
         };
         r.read(bytes)?;
@@ -142,12 +147,13 @@ impl Track {
         out.line("META_STOP");
         out.line("DATA_START");
         out.comments(&self.comments);
+        let range = range_scale(m);
         for ((&kind, &epoch), &value) in self.kinds.iter().zip(&self.epochs).zip(&self.values) {
             let kind = kind as usize;
             out.key(KINDS[kind]);
             out.push_date(epoch);
             out.text.push(' ');
-            push_value(&mut out.text, value / if kind == RANGE { range_scale(m).ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] });
+            push_value(&mut out.text, value / if kind == RANGE { range.ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] });
             out.text.push('\n');
         }
         out.line("DATA_STOP");
@@ -155,22 +161,39 @@ impl Track {
     }
 }
 
-impl Reader<'_> {
+/// Parts of a text between blanks, underscores or control characters.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    let blank = |c: u8| matches!(c, b' ' | b'_' | b'\t'..=b'\r');
+    std::iter::from_fn(move || {
+        let from = rest.bytes().position(|c| !blank(c))?;
+        let to = rest.bytes().skip(from).position(blank).map_or(rest.len(), |n| from + n);
+        let word = &rest[from..to];
+        rest = &rest[to..];
+        Some(word)
+    })
+}
+
+impl<'u> Reader<'u> {
+    fn context(&self) -> Context<'u> { Context { utc: self.core.utc, system: self.system, origin: None } }
+
     fn observe(&mut self, t: &Token) -> Outcome<bool> {
-        let last = self.kinds.last().map_or(0, |k| *k as usize);
         // messages often have the same kinds of observations in turn
-        let Some(kind) = (last..KINDS.len()).chain(0..last).find(|&k| KINDS[k] == t.name) else { return Ok(false) };
+        let last = self.kinds.last().map_or(0, |k| *k as usize);
+        let next = self.after[last] as usize;
+        let Some(kind) = Some(next).filter(|&k| KINDS[k] == t.name).or_else(|| KINDS.iter().position(|k| *k == t.name)) else { return Ok(false) };
         if t.kind != Kind::Entry { return Ok(true); }
-        let metadata = self.metadata.as_ref().filter(|_| self.open).ok_or("data without metadata")?;
+        if self.metadata.is_none() || !self.open { return Err("data without metadata".into()); }
+        self.after[last] = kind as u8;
         let (epoch, value) = match self.pending.take() {
             Some(epoch) => (epoch, t.content),
             None => {
-                let mut words = t.content.split(|c| matches!(c, ' ' | '_' | '\t'..='\r')).filter(|w| !w.is_empty());
+                let mut words = words(t.content);
                 let (Some(date), Some(value), None) = (words.next(), words.next(), words.next()) else { return Err(format!("not a date and a value for {}", t.name)) };
-                (context(self.core.utc, metadata).date(date)?, value)
+                (self.context().date(date)?, value)
             }
         };
-        let scale = if kind == RANGE { range_scale(metadata).ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] };
+        let scale = if kind == RANGE { self.range.ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] };
         let value = read_number(value)? * scale;
         self.kinds.push(kind as u8);
         self.epochs.push(epoch);
@@ -216,6 +239,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn start_data(&mut self) -> Outcome {
         if !self.kinds.is_empty() || self.comments.closed { return Err("data would be lost".into()); }
         self.comments = Comments::default();
+        (self.system, self.range) = self.metadata.as_ref().map_or((None, None), |m| (context(self.core.utc, m).system, range_scale(m)));
         self.open = true;
         self.core.next = State::Own(OBSERVATIONS);
         Ok(())
@@ -236,7 +260,10 @@ impl<'u> Parser<'u> for Reader<'u> {
             "COMMENT" => return Ok(self.comments.add(t)),
             "observation" => self.pending = None,
             "EPOCH" if t.kind != Kind::Entry => return Ok(true),
-            "EPOCH" => self.pending = Some(context(self.core.utc, self.metadata.as_ref().ok_or("data without metadata")?).date(t.content)?),
+            "EPOCH" => self.pending = {
+                if self.metadata.is_none() { return Err("data without metadata".into()); }
+                Some(self.context().date(t.content)?)
+            },
             _ => return self.observe(t),
         }
         self.comments.closed = true;

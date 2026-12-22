@@ -12,6 +12,8 @@ mod ocm;
 mod odm;
 mod tdm;
 mod turn;
+#[cfg(test)]
+mod tests;
 mod xml;
 pub use aem::{Aem, Attitudes};
 pub use apm::{Apm, Pose};

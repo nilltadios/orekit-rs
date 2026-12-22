@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F48
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F48 and C1 to C9
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -11,6 +11,8 @@ F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is n
 arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
 gives the state after it (F47).
+C1 to C9 are about the other CCSDS messages: the port copies C1 to C3, C9 (but for the exceptions) and, when writing, C8; it takes no notice of a GM in the
+message where C7 does not, and refuses the files of C4 and C6 and those with such parameters in several objects (C5).
 
 ## Affects results
 
@@ -190,10 +192,49 @@ From ITRF-2014 to ITRF-93, `getRotationRate` gives (-0.11, -0.19, 0.07) mas/yr, 
 transformed velocity is (-2.80, -2.26, -8.38) mm/yr. `HelmertTransformation.getTransform` builds the rotation as
 `VECTOR_OPERATOR` and passes the published rate unchanged. Only transformations with rotation rates are concerned.
 
+**C1. `ANGVEL_FRAME` in an AEM has no effect on the angular velocities.** With `REF_FRAME_A = EME2000`, `REF_FRAME_B =
+SC_BODY_1` and an angular velocity of (0, 0, 1) deg/s, the spin along the spacecraft axes is read as (0, 1, 0) for a spacecraft
+turned by 90 degrees around X, whether `ANGVEL_FRAME` is `SC_BODY_1` or `EME2000`. If the attitudes go from the spacecraft to
+the outer frame, both give the values for a velocity in the spacecraft frame. `AemMetadata.isSpacecraftBodyRate` uses only `RATE_FRAME`, a
+key of version 1, and tests `isPresent()` where the same method of `Euler`, for APM, tests `isEmpty()`.
+
+**C2. Attitudes that a message gives from the spacecraft to the outer frame are inverted once too often.** For an AEM
+with `REF_FRAME_A = SC_BODY_1` and `REF_FRAME_B = EME2000`, `getAngularCoordinates()` holds the rotation from EME2000 to the
+spacecraft, but the attitude provider of the segment returns its inverse, which is what the same numbers give with the frames
+the other way around. `AttitudeType` inverts such rotations while reading, and `AttitudeEndpoints.build` does so again. APM go
+through the same two steps.
+
+**C3. An APM is read with its angular velocity frame ignored, and without an epoch.** `ApmData.getAttitude` gives the same spin for
+`ANGVEL_FRAME = SC_BODY_1` and `EME2000`, although the spacecraft is turned by 90 degrees. Without the mandatory `EPOCH`
+the message is accepted and its epoch is null.
+
+**C4. A CDM without `MISS_DISTANCE` is read as one with a miss distance of 0 m.** The key is mandatory, and no error is raised.
+
+**C5. User-defined parameters of one object of a CDM are given to the objects before it too.** In an XML message where only the
+second object has `OWNER = SECOND`, both have it once the message is read. In text, such parameters at the end of the
+message are refused unless the object also has an alternate covariance.
+
+**C6. Incomplete CCSDS messages are read without an error, with data missing or repeated.** An OPM whose last manoeuvre lacks
+its last line is returned without that manoeuvre. TDM and AEM without the final `DATA_STOP`, and OCM without `TRAJ_STOP`, lose the last segment,
+which may be all there is. A second `DATA_START` in a TDM drops the observations before it, and a second `TRAJ_STOP` in an OCM
+returns the trajectory twice.
+
+**C7. The `GM` of an OCM is not used to convert its orbital elements.** With Keplerian elements and `GM = 300000` km³/s² in the
+perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value given to the parser, 398600.4, and the velocity is 7546.8 m/s either way.
+
+**C8. Messages are changed or refused when they are written again.** An OMM with `TRUE_ANOMALY` is written with the same number as
+`MEAN_ANOMALY`. An OMM with `BTERM` and `AGOM` instead of `BSTAR`, as for SGP4-XP, cannot be written: the writer asks for `BSTAR` and
+has no lines for the other two. An OPM with a manoeuvre without `MAN_DURATION`, which the parser accepts, cannot be written, and accelerations of an OPM are left
+out. From a CDM of version 2, among others `CLASSIFICATION`, `CONJUNCTION_ID` and the alternate covariance are left out, and so are user-defined parameters.
+
 ## Small or internal
 
 **F27. An OEM with a NaN coordinate is written with the text `null`,** which `OemParser` then cannot read, although it
 reads `NaN`.
+
+**C9. Smaller things in the CCSDS messages.** `TdmMetadata.getRangeModulus` and `getCorrectionRange` return an `Optional`, but
+throw a `NullPointerException` if the message has no such value. The third value of `YesNoUnknown` is spelled `UNKOWN`, so
+`UNKNOWN` in a CDM is refused. An XML element whose last child has the same name gives a `NullPointerException`.
 
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.

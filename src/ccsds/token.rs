@@ -75,7 +75,7 @@ pub trait Parser<'u> {
             return self.read_events(&mut xml).map_err(|e| format!("line {}: {e}", xml.line()));
         }
         for (i, line) in String::from_utf8_lossy(bytes).split('\n').flat_map(|l| l.strip_suffix('\r').unwrap_or(l).split('\r')).enumerate() {
-            if line.trim_matches(|c| c <= ' ').is_empty() { continue; }
+            if line.bytes().all(|c| c <= b' ') { continue; }
             line_token(line).and_then(|t| self.process(&t)).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
         }
         Ok(())

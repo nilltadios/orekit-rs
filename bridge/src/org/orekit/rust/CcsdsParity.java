@@ -430,23 +430,28 @@ public final class CcsdsParity {
     }
 
     /** Compares one file; returns what happened to it. */
+    /** Text of a message by Orekit. */
+    static String write(Object message) throws IOException {
+        WriterBuilder b = new WriterBuilder();
+        StringBuilder out = new StringBuilder();
+        switch (message) {
+            case Opm m -> b.buildOpmWriter().writeMessage(new KvnGenerator(out, OpmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+            case Omm m -> b.buildOmmWriter().writeMessage(new KvnGenerator(out, OmmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+            case Cdm m -> b.buildCdmWriter().writeMessage(new KvnGenerator(out, CdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+            case Tdm m -> b.buildTdmWriter().writeMessage(new KvnGenerator(out, TdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+            case Aem m -> b.buildAemWriter().writeMessage(new KvnGenerator(out, AemWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+            default -> throw new IllegalStateException();
+        }
+        return out.toString();
+    }
+
     /** Compares the texts that both write. */
     static String written(Input f, Object java, RustCcsds rust) {
         if (f.kind == Kind.APM || f.kind == Kind.OCM) return "";
         String want = null, got = null, why = null;
         if (((NdmConstituent<?, ?>) java).getHeader().getCreationDate() == null) return ", without CREATION_DATE";
         try {
-            WriterBuilder b = new WriterBuilder();
-            StringBuilder out = new StringBuilder();
-            switch (java) {
-                case Opm m -> b.buildOpmWriter().writeMessage(new KvnGenerator(out, OpmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-                case Omm m -> b.buildOmmWriter().writeMessage(new KvnGenerator(out, OmmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-                case Cdm m -> b.buildCdmWriter().writeMessage(new KvnGenerator(out, CdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-                case Tdm m -> b.buildTdmWriter().writeMessage(new KvnGenerator(out, TdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-                case Aem m -> b.buildAemWriter().writeMessage(new KvnGenerator(out, AemWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-                default -> throw new IllegalStateException();
-            }
-            want = out.toString();
+            want = write(java);
         } catch (IOException | RuntimeException e) { why = e.toString(); }
         try { got = rust.write(); } catch (IOException e) { why += " / " + e.getMessage(); }
         if (want == null && got == null) return ", refused by both writers";
@@ -563,11 +568,15 @@ public final class CcsdsParity {
         return differ == 0 ? 0 : 1;
     }
 
-    public static void main(String[] args) throws Exception {
+    static void start() throws Exception {
         Path data = Setup.orekitData();
-        int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60;
         GroundParity.frames();
         ctx = new RustContext(data);
+    }
+
+    public static void main(String[] args) throws Exception {
+        start();
+        int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60;
         List<Input> files = files();
         if (args.length > 2) files.removeIf(f -> !f.kind.name().equals(args[2]));
         int failed = 0, read = 0;
