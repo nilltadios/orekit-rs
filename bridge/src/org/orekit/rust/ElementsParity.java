@@ -167,6 +167,7 @@ public final class ElementsParity {
                 forces ? 1 + 20 * r.nextDouble() : 0, 1.3, forces && !open ? 1 + 5 * r.nextDouble() : 0, 2.2));
             dates.add(r.doubles(50).sorted().mapToObj(x -> start.shiftedBy(x * days * 86400)).toList());
         }
+        Map<String, Integer> reasons = new java.util.concurrent.ConcurrentSkipListMap<>();
         double[][][] want = new double[sats][51][], got = new double[sats][51][];
         IntStream.range(0, sats).parallel().forEach(i -> {
             RustPropagation.Job j = jobs.get(i);
@@ -182,7 +183,7 @@ public final class ElementsParity {
                 want[i][50] = result(set, angle, raw, p.propagate(j.end()));
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < 50; k++) want[i][k] = result(set, angle, raw, ephemeris.propagate(dates.get(i).get(k)));
-            } catch (RuntimeException e) { Arrays.fill(want[i], nan(6)); }
+            } catch (RuntimeException e) { Arrays.fill(want[i], nan(6)); reasons.merge(String.valueOf(e.getMessage()).replaceAll("-?\\d[\\d.,E-]*", "#"), 1, Integer::sum); }
             var settings = new RustPropagation.Settings(forces ? w.gravity : null, w.planets, forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, mu,
                 Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 1000, false, 1).integrating(set, angle, raw);
             var result = RustPropagation.run(w.ctx, settings, List.of(j), dates.get(i));
@@ -196,7 +197,7 @@ public final class ElementsParity {
             for (int k = 0; k < 51; k++) for (int j = 0; j < 6; j++) if (!MathParity.same(want[i][k][j], got[i][k][j])) bad[k / 50]++;
         }
         report(String.format("integrating %s with %s angle, %s, %d satellites", set, angle, forces ? "all forces" : "two-body", sats), bad[0] + bad[1], 306L * sats,
-            String.format(" (%d final, %d intermediate; %d satellites fail in Orekit)", bad[1], bad[0], failed));
+            String.format(" (%d final, %d intermediate; %d satellites fail in Orekit%s)", bad[1], bad[0], failed, failed == 0 ? "" : " " + reasons));
     }
 
     public static void main(String[] args) throws Throwable {

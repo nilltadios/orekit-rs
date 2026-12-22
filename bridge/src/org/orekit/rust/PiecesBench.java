@@ -85,7 +85,7 @@ public final class PiecesBench {
         double[] c = AnalyticalParity.C;
         int n = 64, m = 2000;
         SplittableRandom r = new SplittableRandom(4);
-        List<Orbit> orbits = IntStream.range(0, n).mapToObj(i -> (Orbit) orbit(r, date, mu)).toList();
+        List<Orbit> orbits = IntStream.range(0, n).mapToObj(i -> (Orbit) new KeplerianOrbit(7.3e6 + r.nextDouble() * 6e5, 0.02, 0.3 + r.nextDouble() * 0.5, r.nextDouble() * 6, r.nextDouble() * 6, r.nextDouble() * 6, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, mu)).toList();
         List<AbsoluteDate> dates = IntStream.range(0, m).mapToObj(j -> date.shiftedBy(60.0 * j)).toList();
         var attitude = new FrameAlignedProvider(FramesFactory.getGCRF());
         try (Arena arena = Arena.ofShared()) {
