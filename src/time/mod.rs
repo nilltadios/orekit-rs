@@ -17,6 +17,8 @@ pub struct Epoch(pub TimeOffset);
 
 impl Epoch {
     /// J2000.0, i.e. 2000-01-01T12:00:00 TT.
+    /// 2000-01-01T12:00:00 TAI, the origin of the internal count.
+    pub const J2000_TAI: Self = Self(TimeOffset::ZERO);
     pub const J2000: Self = Self(TimeOffset::new(-33, 816_000_000_000_000_000));
 
     #[inline] pub fn shifted(self, dt: f64) -> Self { Self(self.0 + TimeOffset::from_f64(dt)) }

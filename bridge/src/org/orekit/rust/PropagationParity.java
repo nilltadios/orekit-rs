@@ -78,7 +78,7 @@ public final class PropagationParity {
                 PVCoordinates[] want = new PVCoordinates[sats];
                 IntStream.range(0, sats).parallel().forEach(i -> want[i] = java(orbits.get(i), jobs.get(i).tolerances(), jobs.get(i).end(), degree == 0 ? null : body, field));
                 RustGravity g = degree == 0 ? null : new RustGravity(field, date);
-                double[][] got = RustGravity.propagate(ctx, g, mu, jobs, 0.001, 1000, 8);
+                double[][] got = RustGravity.propagate(ctx, g, mu, jobs, 0.001, 1000, false, 8);
                 if (g != null) g.close();
                 long bad = 0;
                 double worst = 0;

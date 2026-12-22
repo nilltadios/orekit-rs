@@ -1,7 +1,7 @@
 //! C interface used by the Java bridge (`bridge/`).
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
-use crate::frames::{map_dates, Earth, Eop};
+use crate::frames::{map_dates, Earth, Eop, NutationGrid};
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
@@ -9,7 +9,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 2;
+pub const ABI_VERSION: i32 = 3;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn orekit_rs_tles_propagate(tles: &Vec<Sgp4>, dates: usize
 pub unsafe extern "C" fn orekit_rs_gcrf_to_itrf(ctx: &Context, n: usize, epochs: *const Epoch, out: *mut [f64; 7], threads: i32) {
     let (e, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
     map_dates(e, o, threads.max(1) as usize, |d| {
-        let s = ctx.earth.gcrf_to_itrf(d);
+        let s = ctx.earth.gcrf_to_itrf(d, None);
         let (q, w) = (s.rotation, s.rate);
         [q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z]
     });
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn orekit_rs_gcrf_to_itrf(ctx: &Context, n: usize, epochs:
 pub unsafe extern "C" fn orekit_rs_transform_states(ctx: &Context, n: usize, epochs: *const Epoch, states: *mut [f64; 6], inverse: i32) {
     let (e, s) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(states, n)) };
     for (&d, s) in e.iter().zip(s) {
-        let mut t = ctx.earth.gcrf_to_itrf(d);
+        let mut t = ctx.earth.gcrf_to_itrf(d, None);
         if inverse != 0 { t = t.inverse(); }
         let (p, v) = t.position_velocity(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]));
         *s = [p.x, p.y, p.z, v.x, v.y, v.z];
@@ -223,15 +223,18 @@ pub unsafe extern "C" fn orekit_rs_gravity_acceleration(gravity: &Gravity, n: us
 pub struct Job { start: Epoch, end: Epoch, state: [f64; 7], absolute: [f64; 7], relative: [f64; 7] }
 
 /// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. `gravity` may be null (two-body motion).
-/// States that fail become NaN. Returns the number of failures; `calls`, if not null, gets the total number
+/// `fast` interpolates precession-nutation instead of matching Orekit bit for bit. States that fail become NaN. Returns the number of failures; `calls`, if not null, gets the total number
 /// of force evaluations.
 /// # Safety
 /// `jobs` must point to `n` jobs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, gravity: Option<&Gravity>, mu: f64, n: usize, jobs: *mut Job,
-    min_step: f64, max_step: f64, threads: i32, calls: *mut i64) -> i64 {
+    min_step: f64, max_step: f64, fast: i32, threads: i32, calls: *mut i64) -> i64 {
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
-    let forces = Forces { mu, gravity: gravity.map(|g| (g, &ctx.earth)) };
+    // the first step size trial may look a little outside the span; that falls back to the exact series
+    let span = jobs.iter().flat_map(|j| [j.start, j.end]).fold(None, |s: Option<(Epoch, Epoch)>, d| Some(s.map_or((d, d), |(a, b)| (a.min(d), b.max(d)))));
+    let grid = span.filter(|_| fast != 0 && gravity.is_some()).map(|(a, b)| NutationGrid::new(a, b));
+    let forces = Forces { mu, gravity: gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref() };
     let next = std::sync::Mutex::new(jobs.iter_mut());
     let work = || {
         let (mut failed, mut total) = (0, 0);

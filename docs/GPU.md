@@ -1,0 +1,23 @@
+# Where a GPU could help
+
+Nothing here has been run on a GPU; these are judgements from the CPU work, for a later decision.
+
+| Work | Fit | Why |
+|---|---|---|
+| SGP4/SDP4 for many satellites and dates | Best | Points are independent, little data in, 6 numbers out. Low orbits need no tables beyond sine and cosine. 12-hour and 24-hour orbits step through resonance, so sort them into their own batch. |
+| Gravity field for many satellites at once | Good at high degree | One set of coefficients shared by all; cost grows with degree squared. The sums must run in a fixed order to match bits, which is natural when each GPU lane is one satellite. |
+| Numerical propagation of large sets | Good with the above | Satellites choose different step sizes, so lanes go idle. Grouping similar orbits helps. |
+| Conjunction screening (all pairs) | Good | Not ported; follows from batch SGP4. |
+| Precession-nutation series | Poor | 1,312 terms, but one table every three hours serves every satellite, so the CPU cost is already gone in `fast` mode. |
+| One satellite, one orbit | Poor | Steps depend on each other; the CPU wins. |
+| Time scales, file reading | Poor | Integer work and branches, already fast. |
+
+**Precision.** NVIDIA and AMD GPUs have 64-bit floats, usually much slower than 32-bit on consumer models. The formulas
+avoid fused multiply-add, which GPU compilers may insert by default; that must be off to match bits, and division and
+square root must be correctly rounded. Apple GPUs have no 64-bit floats, so matching bits is not realistic there.
+
+**CPU to beat.** With 16 threads, SGP4 costs 13 ns/point and SDP4 24 to 41 ns/point (`tools/java.sh TleBench`), so about
+75 million low-orbit points per second. A GPU pays off only for larger batches than that serves comfortably.
+
+**No external crates.** GPU code needs a vendor driver interface (CUDA, HIP, Vulkan or Metal). Keeping the crate free of
+dependencies would mean declaring those interfaces by hand, or a separate optional crate.

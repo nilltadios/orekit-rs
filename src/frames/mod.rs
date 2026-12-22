@@ -2,11 +2,14 @@
 //!
 //! Orekit's ready-made frames interpolate between cached points, so their last digits depend on which
 //! dates were asked before. This module always computes the exact transform, which is what Orekit's
-//! `FramesFactory.getNonInterpolatingTransform` returns.
+//! `FramesFactory.getNonInterpolatingTransform` returns. Passing a [`NutationGrid`] trades the last bits
+//! (at most 3.3e-16 rad, see `examples/frames.rs`) for speed.
 mod eop;
+mod grid;
 mod poisson;
 mod series;
 pub use eop::{Eop, EopEntry, EopValues};
+pub use grid::NutationGrid;
 
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::{Convention, Rotation, Vector3};
@@ -47,8 +50,8 @@ pub struct Earth { pub utc: Utc, pub eop: Eop }
 
 impl Earth {
     /// GCRF to CIRF: precession, nutation and frame bias.
-    pub fn gcrf_to_cirf(&self, date: Epoch, e: &EopValues) -> Rotation {
-        let [x, y, s] = XYS.value(&Arguments::new(date));
+    pub fn gcrf_to_cirf(&self, date: Epoch, e: &EopValues, grid: Option<&NutationGrid>) -> Rotation {
+        let [x, y, s] = grid.and_then(|g| g.at(date)).unwrap_or_else(|| XYS.value(&Arguments::new(date)));
         let (x, y) = (x + e.dx, y + e.dy);
         let s = s - x * y / 2.0;
         let r2 = x * x + y * y;
@@ -77,13 +80,13 @@ impl Earth {
         turn(Vector3::PLUS_I, e.y).compose(turn(Vector3::PLUS_J, e.x).compose(turn(Vector3::PLUS_K, s), c), c).revert()
     }
 
-    /// GCRF to ITRF.
-    pub fn gcrf_to_itrf(&self, date: Epoch) -> Spin {
+    /// GCRF to ITRF; exact without a grid.
+    pub fn gcrf_to_itrf(&self, date: Epoch, grid: Option<&NutationGrid>) -> Spin {
         let c = Convention::FrameTransform;
         let e = self.eop.at(date);
         let polar = self.tirf_to_itrf(date, &e);
         let spin = self.cirf_to_tirf(date, &e);
-        Spin { rotation: self.gcrf_to_cirf(date, &e).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
+        Spin { rotation: self.gcrf_to_cirf(date, &e, grid).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
     }
 }
 

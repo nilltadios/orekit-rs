@@ -1,0 +1,68 @@
+# orekit-rs
+
+A Rust port of parts of [Orekit](https://www.orekit.org) with no external crates, plus a Java bridge so that both can
+run in one program. Unless stated otherwise, results are bit-identical to Orekit 14.1-SNAPSHOT (commit `456fa3608`)
+with Hipparchus 5.0. Orekit itself is not modified.
+
+## What is ported
+
+| Part | Rust | Checked against Java by |
+|---|---|---|
+| Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
+| TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
+| Two-line elements, SGP4 and SDP4 (TEME output) | `src/tle` | `TleParity` |
+| Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional | `src/frames` | `FrameParity` |
+| Gravity field (Holmes-Featherstone), Dormand-Prince 8(5,3) propagation in Cartesian GCRF | `src/propagation` | `PropagationParity` |
+
+Everything else in Orekit is **not** ported: TEME to GCRF, orbit element types, other forces (drag, third bodies,
+radiation pressure, tides), events, dense output, estimation, attitude, file formats. Keep using Java for those.
+The gravity coefficients come from Orekit through the bridge; there is no Rust reader for gravity files yet.
+
+## Running it
+
+Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools/env.sh` says where they are.
+
+| Command | Does |
+|---|---|
+| `tools/build.sh` | builds the library and the bridge |
+| `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
+| `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
+| `tools/java.sh TleBench` (or `FrameBench`, `PropagationBench`) | timings |
+| `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
+
+From Java, use `RustContext`, `RustTles`, `RustFrames` and `RustGravity` in `bridge/`, next to normal Orekit code.
+Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
+
+## Exact and fast
+
+Orekit's ready-made ITRF interpolates between cached points, and its last digits depend on earlier calls. The Rust
+transform is always the exact one, equal to `FramesFactory.getNonInterpolatingTransform`. For propagation there is also
+an opt-in `fast` mode that interpolates precession-nutation on a fixed grid. It is not bit-identical: rotations differ
+by at most 3.3e-16 rad (2 nm on the ground) over the 69 days tested by `examples/frames.rs`.
+
+## Speed
+
+Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary by some tens of percent between runs.
+
+| Task | Orekit | Rust | Ratio |
+|---|---|---|---|
+| SGP4, low orbits, 1 thread | 372 ns/point | 101 ns/point | 3.7 |
+| SDP4, geosynchronous, 1 thread | 752 ns/point | 201 ns/point | 3.7 |
+| SDP4, 12-hour eccentric, 1 thread | 991 ns/point | 350 ns/point | 2.8 |
+| GCRF to ITRF, exact, 1 thread | 70 us/date | 19 us/date | 3.8 |
+| One satellite-day, gravity 36x36, exact frames, 16 threads | 20.3 ms | 4.0 ms | 5.0 |
+| Same, Orekit's usual frame against Rust `fast` | 2.07 ms | 0.51 ms | 4.0 |
+| One satellite-day, gravity 120x120, usual against `fast` | 12.9 ms | 3.6 ms | 3.5 |
+
+**Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36), because it evaluates 1,312
+nutation terms at every step. Use `fast` unless matching bits matter.
+
+Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point. Peak memory and
+CPU time of whole processes have not been compared yet.
+
+## Generated files
+
+`src/math/tables.rs`, `src/frames/series.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
+last needs the Hipparchus sources: `tools/fetch-hipparchus-sources.sh <folder>`.
+
+Licensed under Apache 2.0, like Orekit and Hipparchus; see `LICENSE.txt` and the `NOTICE` files.
