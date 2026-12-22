@@ -12,7 +12,8 @@ const MAX: usize = 2048;
 pub struct Series<const K: usize> {
     /// The first `near` terms involve only the Moon and the Sun.
     pub near: usize,
-    pub multipliers: &'static [[i8; 15]],
+    /// Integer multipliers of the 15 arguments, for groups of eight terms.
+    pub multipliers: &'static [[[i8; W]; 15]],
     pub sums: [Sum; K],
 }
 
@@ -53,8 +54,8 @@ impl Arguments {
 
 /// Phase of each term (`angle` or `rate`), eight at a time.
 #[inline(always)]
-fn phase(m: &[[i8; 15]], a: &[f64; 15], planets: bool) -> Lanes<W> {
-    let col = |k: usize| Lanes::<W>(std::array::from_fn(|i| if i < m.len() { m[i][k] as f64 } else { 0.0 }));
+fn phase(m: &[[i8; W]; 15], a: &[f64; 15], planets: bool) -> Lanes<W> {
+    let col = |k: usize| Lanes(m[k].map(|v| v as f64));
     // a zero first product changes nothing, so every kind of term can share this order
     let mut s = col(0) * a[0];
     for k in 1..if planets { 15 } else { 6 } { s = s + col(k) * a[k]; }
@@ -77,7 +78,7 @@ impl<const K: usize> Series<K> {
 
     #[inline(always)]
     fn sin_cos(&self, a: &Arguments, sin: &mut [f64; MAX], cos: &mut [f64; MAX]) {
-        for (g, m) in self.multipliers.chunks(W).enumerate() {
+        for (g, m) in self.multipliers.iter().enumerate() {
             let (s, c) = phase(m, &a.angle, (g + 1) * W > self.near).sin_cos();
             sin[g * W..(g + 1) * W].copy_from_slice(&s.0);
             cos[g * W..(g + 1) * W].copy_from_slice(&c.0);
@@ -88,34 +89,37 @@ impl<const K: usize> Series<K> {
     fn value_impl(&self, a: &Arguments) -> [f64; K] {
         let (mut sin, mut cos) = ([0.0; MAX], [0.0; MAX]);
         self.sin_cos(a, &mut sin, &mut cos);
-        let mut v = [0.0; MAX];
-        std::array::from_fn(|k| {
-            let sum = &self.sums[k];
+        // one row per position in the sums; shorter sums end in zeros, which change nothing
+        let mut v = [[0.0; K]; MAX];
+        for (k, sum) in self.sums.iter().enumerate() {
             for (v, &(j, s, c)) in v.iter_mut().zip(sum.terms) {
-                *v = s * sin[j as usize % MAX] + c * cos[j as usize % MAX];
+                v[k] = s * sin[j as usize % MAX] + c * cos[j as usize % MAX];
             }
             for &(i, s, c) in sum.high {
                 let j = sum.terms[i as usize].0 as usize;
-                v[i as usize] = polynomial(s, a.tc) * sin[j] + polynomial(c, a.tc) * cos[j];
+                v[i as usize][k] = polynomial(s, a.tc) * sin[j] + polynomial(c, a.tc) * cos[j];
             }
-            // compensated summation, in Orekit's term order
-            let (mut high, mut low) = (0.0, 0.0);
-            for &x in &v[..sum.terms.len()] {
-                let s = high + x;
-                let x1 = s - high;
+        }
+        // compensated summation, in Orekit's term order
+        let (mut high, mut low) = ([0.0; K], [0.0; K]);
+        let longest = self.sums.iter().map(|s| s.terms.len()).max().unwrap_or(0);
+        for x in &v[..longest] {
+            for k in 0..K {
+                let s = high[k] + x[k];
+                let x1 = s - high[k];
                 let h1 = s - x1;
-                low += (high - h1) + (x - x1);
-                high = s;
+                low[k] += (high[k] - h1) + (x[k] - x1);
+                high[k] = s;
             }
-            high + (low + polynomial(sum.polynomial, a.tc))
-        })
+        }
+        std::array::from_fn(|k| high[k] + (low[k] + polynomial(self.sums[k].polynomial, a.tc)))
     }
 
     /// Time derivative of output `k`, for series with constant amplitudes and no polynomial.
     pub fn constant_rate(&self, k: usize, a: &Arguments) -> f64 {
         let (mut sin, mut cos, mut rate) = ([0.0; MAX], [0.0; MAX], [0.0; MAX]);
         self.sin_cos(a, &mut sin, &mut cos);
-        for (g, m) in self.multipliers.chunks(W).enumerate() {
+        for (g, m) in self.multipliers.iter().enumerate() {
             rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &a.rate, (g + 1) * W > self.near).0);
         }
         debug_assert!(self.sums[k].high.is_empty() && self.sums[k].polynomial.is_empty());

@@ -41,10 +41,14 @@ public final class GenerateSeries {
         int near = 0;
         for (int i = 0; i < n; i++) { at[order[i]] = i; if (!planetary.test(order[i])) near++; }
         out.printf("%npub static %s: Series<%d> = Series {%n    near: %d,%n    multipliers: &[%n", name, polys.length, near);
-        for (int i = 0; i < n; i += 4) {
-            StringBuilder b = new StringBuilder("       ");
-            for (int j = i; j < Math.min(n, i + 4); j++) b.append(' ').append(Arrays.toString(m[order[j]])).append(',');
-            out.println(b);
+        for (int i = 0; i < n; i += 8) {
+            StringJoiner columns = new StringJoiner(", ", "        [", "],");
+            for (int k = 0; k < 15; k++) {
+                int[] column = new int[8];
+                for (int j = i; j < Math.min(n, i + 8); j++) column[j - i] = m[order[j]][k];
+                columns.add(Arrays.toString(column));
+            }
+            out.println(columns);
         }
         out.print("    ],\n    sums: [\n");
         for (int k = 0; k < polys.length; k++) {
