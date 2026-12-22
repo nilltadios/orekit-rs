@@ -9,6 +9,7 @@ import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.data.*;
+import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.files.rinex.*;
 import org.orekit.files.rinex.observation.*;
 import org.orekit.files.rinex.clock.*;
@@ -188,6 +189,53 @@ public final class GnssFilesParity {
             compared++;
             if (epoch + 1 != count) fail("epochs " + (epoch + 1) + " and " + count);
         }
+
+        /** All combinations of a file. */
+        static void combinations(Path file) throws IOException {
+            String text = text(file);
+            RinexObservation java;
+            try { java = java(text); } catch (RuntimeException e) { return; }
+            context = file.getFileName().toString();
+            List<ObservationDataSet> sets = java.getObservationDataSets();
+            if (sets.isEmpty()) return;
+            try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8)); Arena arena = Arena.ofConfined()) {
+                for (RustGnssFiles.Combination kind : RustGnssFiles.Combination.values()) {
+                    MemorySegment all = rust.combine(kind, 0, sets.size(), arena);
+                    long at = 0;
+                    for (int row = 0; row < sets.size(); row++) {
+                        ObservationDataSet set = sets.get(row);
+                        SatelliteSystem system = set.getSatellite().getSystem();
+                        MeasurementCombination combination = switch (kind) {
+                            case GEOMETRY_FREE -> MeasurementCombinationFactory.getGeometryFreeCombination(system);
+                            case IONOSPHERE_FREE -> MeasurementCombinationFactory.getIonosphereFreeCombination(system);
+                            case NARROW_LANE -> MeasurementCombinationFactory.getNarrowLaneCombination(system);
+                            case WIDE_LANE -> MeasurementCombinationFactory.getWideLaneCombination(system);
+                            case MELBOURNE_WUBBENA -> MeasurementCombinationFactory.getMelbourneWubbenaCombination(system);
+                        };
+                        List<CombinedObservationData> want = null;
+                        try { want = combination.combine(set).getObservationData(); } catch (NullPointerException e) { unknown++; }
+                        long end = at;
+                        while (end < all.byteSize() && all.get(JAVA_INT, end + 16) == row) end += 24;
+                        if (want != null) {
+                            compared++;
+                            if (want.size() != (end - at) / 24) { fail(kind + " row " + row + ", " + want.size() + " and " + (end - at) / 24); return; }
+                            for (int i = 0; i < want.size(); i++) {
+                                CombinedObservationData c = want.get(i);
+                                long r = at + 24L * i;
+                                compared += 2 + c.getUsedObservationData().size();
+                                boolean ok = same(c.getValue(), all.get(JAVA_DOUBLE, r)) && same(c.getCombinedFrequency(), all.get(JAVA_DOUBLE, r + 8));
+                                for (int k = 0; k < c.getUsedObservationData().size(); k++) ok &= set.getObservationData().get(all.get(JAVA_BYTE, r + 20 + k)) == c.getUsedObservationData().get(k);
+                                if (!ok) fail(kind + " row " + row + " number " + i + ", " + c.getValue() + " and " + all.get(JAVA_DOUBLE, r));
+                            }
+                        }
+                        at = end;
+                    }
+                }
+            }
+        }
+
+        /** Rows where Orekit fails because a type has no signal in the system. */
+        static int unknown;
 
         /** The text after undoing Hatanaka compression, as Orekit's filter gives it. */
         static String plain(String text) throws IOException {
@@ -644,6 +692,9 @@ public final class GnssFilesParity {
             if (!Arrays.equals(want, got)) { context = file.getFileName().toString(); fail("uncompressed text"); };
         }
         report("Hatanaka compressed files as text");
+        for (Path file : observed) if (Files.size(file) < 2_000_000) Observations.combinations(file);
+        report("combinations of observations");
+        if (Observations.unknown > 0) System.out.println("     rows that Orekit cannot combine: " + Observations.unknown);
         damaged(observations, "observation files", observed, rounds, 120);
         Kind<RinexClock> clocks = new Kind<>(RustGnssFiles.Kind.CLOCKS, Clocks::java, Clocks::compare);
         files(clocks, "clock files", find("gnss/clock/*"));

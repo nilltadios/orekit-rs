@@ -35,6 +35,9 @@ public final class RustGnssFiles implements AutoCloseable {
      */
     public enum Clocks { LINES, VALUES }
 
+    /** Combinations of observations, as made by {@code MeasurementCombinationFactory}. */
+    public enum Combination { GEOMETRY_FREE, IONOSPHERE_FREE, NARROW_LANE, WIDE_LANE, MELBOURNE_WUBBENA }
+
     private static final MethodHandle READ = Native.bind("orekit_rs_gnss_file_read",
         FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle FREE = Native.bind("orekit_rs_gnss_file_free", FunctionDescriptor.ofVoid(ADDRESS));
@@ -47,6 +50,8 @@ public final class RustGnssFiles implements AutoCloseable {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FIND = Native.bind("orekit_rs_antenna_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_BYTE, JAVA_INT, JAVA_LONG, JAVA_LONG));
     private static final MethodHandle SINEX_FIND = Native.bind("orekit_rs_sinex_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG));
+    private static final MethodHandle COMBINE = Native.bind("orekit_rs_combinations",
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG));
 
     private final Arena arena = Arena.ofShared();
     final MemorySegment handle;
@@ -113,6 +118,20 @@ public final class RustGnssFiles implements AutoCloseable {
             for (int i = 0; i < directions.size(); i++) for (int k = 0; k < 3; k++) in.setAtIndex(JAVA_DOUBLE, 3L * i + k, directions.get(i).toArray()[k]);
             if ((int) VARIATIONS.invokeExact(handle, (long) pattern, in, (long) directions.size(), out) != 0) throw new IllegalArgumentException("no such pattern");
             return out.toArray(JAVA_DOUBLE);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * Combinations of the observations in some rows, 24 bytes each: value and combined frequency (doubles), row (int), and the places in the row
+     * of the two or four observations used (bytes, -1 for none).
+     */
+    public MemorySegment combine(Combination kind, long firstRow, long rows, SegmentAllocator allocator) {
+        try {
+            long n = (long) COMBINE.invokeExact(handle, kind.ordinal(), firstRow, rows, MemorySegment.NULL, 0L);
+            if (n < 0) throw new IllegalArgumentException("not a file with observations");
+            MemorySegment out = allocator.allocate(24 * n, 8);
+            n = (long) COMBINE.invokeExact(handle, kind.ordinal(), firstRow, rows, out, n);
+            return out;
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

@@ -1,0 +1,150 @@
+//! Combinations of observations of the same kind on two signals, and of all four for Melbourne-Wübbena.
+//!
+//! As in Orekit, both signals need the same tracking code, every combination of two is given again with its signals exchanged if there are at
+//! least four observations of its kind, except for the first and last ones, and Melbourne-Wübbena also takes pairs of signals that do not
+//! belong together (finding Q14). Types without a signal in the system of the satellite are left out; Orekit fails on them.
+use super::observation::Observations;
+use super::ObsType;
+use crate::math::vector::linear_combination;
+
+const F0: f64 = 10230000.0;
+const SPEED_OF_LIGHT: f64 = 299792458.0;
+
+/// In the order of the numbers used by the bridge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Combination { GeometryFree, IonosphereFree, NarrowLane, WideLane, MelbourneWubbena }
+
+impl Combination {
+    pub fn from_id(id: i32) -> Option<Self> { [Self::GeometryFree, Self::IonosphereFree, Self::NarrowLane, Self::WideLane, Self::MelbourneWubbena].get(usize::try_from(id).ok()?).copied() }
+}
+
+/// Result for one row: metres for ranges, geometry-free phases and Melbourne-Wübbena, cycles for other phases.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Combined {
+    pub value: f64,
+    /// Combined frequency (Hz), NaN for geometry-free ones.
+    pub frequency: f64,
+    pub row: u32,
+    /// Places in the row of the observations used: two, or two phases and two ranges. 255 stands for none.
+    pub used: [u8; 4],
+}
+
+#[derive(Clone, Copy)]
+struct Channel { place: u8, phase: bool, code: u8, /** Multiple of 10.23 MHz. */ ratio: f64, signal: [u8; 3] }
+
+/// Observations of one kind in a row, in the order of their types.
+struct Values { channels: [(usize, f64); 64], n: usize }
+
+/// Combines the observations of satellites of one system.
+struct Combiner { kind: Combination, channels: Vec<Channel> }
+
+impl Combiner {
+    fn new(kind: Combination, system: u8, types: &[ObsType]) -> Self {
+        let channel = |(place, t): (usize, &ObsType)| {
+            let phase = match t.0[0] { b'L' => true, b'C' | b'P' => false, _ => return None };
+            let signal = t.signal(system)?;
+            Some(Channel { place: u8::try_from(place).ok()?, phase, code: t.code(), ratio: ratio(signal)?, signal: signal.as_bytes().try_into().ok()? })
+        };
+        Self { kind, channels: types.iter().enumerate().filter_map(channel).collect() }
+    }
+
+    fn values(&self, row: &[f64], phase: bool) -> Values {
+        let mut v = Values { channels: [(0, 0.0); 64], n: 0 };
+        for (i, c) in self.channels.iter().enumerate().filter(|(_, c)| c.phase == phase) {
+            let value = row[c.place as usize];
+            if !value.is_nan() && let Some(slot) = v.channels.get_mut(v.n) { *slot = (i, value); v.n += 1; }
+        }
+        v
+    }
+
+    /// Calls `f` with every combination of two and the channels it is made of.
+    fn pairs(&self, kind: Combination, row: &[f64], phase: bool, mut f: impl FnMut(f64, f64, [&Channel; 2])) {
+        let v = self.values(row, phase);
+        let v = &v.channels[..v.n];
+        for &(i, first) in &v[..v.len().saturating_sub(1)] {
+            for &(j, second) in v.iter().skip(1) {
+                let (a, b) = (&self.channels[i], &self.channels[j]);
+                if a.signal == b.signal || a.code != b.code { continue; }
+                let frequency = frequency(kind, a.ratio, b.ratio);
+                let metres = |c: &Channel, x: f64| if phase { x * (SPEED_OF_LIGHT / (c.ratio * F0)) } else { x };
+                let value = value(kind, a.ratio, metres(a, first), b.ratio, metres(b, second));
+                f(if phase && !frequency.is_nan() { value * frequency / SPEED_OF_LIGHT } else { value }, frequency, [a, b]);
+            }
+        }
+    }
+
+    fn combine(&self, row: &[f64], number: u32, out: &mut Vec<Combined>) {
+        if self.kind != Combination::MelbourneWubbena {
+            for phase in [false, true] {
+                self.pairs(self.kind, row, phase, |value, frequency, [a, b]| out.push(Combined { value, frequency, row: number, used: [a.place, b.place, 255, 255] }));
+            }
+            return;
+        }
+        let apart = |[a, b]: [&Channel; 2]| (a.ratio * F0 - b.ratio * F0).abs();
+        self.pairs(Combination::WideLane, row, true, |wide, frequency, phases| {
+            self.pairs(Combination::NarrowLane, row, false, |narrow, _, ranges| {
+                if apart(phases) - apart(ranges) >= 1.0e-4 { return; }
+                let value = wide * (SPEED_OF_LIGHT / frequency) - narrow;
+                out.push(Combined { value, frequency, row: number, used: [phases[0].place, phases[1].place, ranges[0].place, ranges[1].place] });
+            });
+        });
+    }
+}
+
+fn frequency(kind: Combination, r1: f64, r2: f64) -> f64 {
+    match kind {
+        Combination::IonosphereFree => {
+            let k = if r1.fract() > 0.0 || r2.fract() > 0.0 { 1 } else { gcd(r1 as i32, r2 as i32) };
+            linear_combination([r1, -r2], [r1, r2]) * (F0 / k as f64)
+        }
+        Combination::NarrowLane => r1 * F0 + r2 * F0,
+        Combination::WideLane | Combination::MelbourneWubbena => r1 * F0 - r2 * F0,
+        Combination::GeometryFree => f64::NAN,
+    }
+}
+
+fn value(kind: Combination, r1: f64, x1: f64, r2: f64, x2: f64) -> f64 {
+    match kind {
+        Combination::GeometryFree => (x2 - x1).abs(),
+        Combination::IonosphereFree => { let (s1, s2) = (r1 * r1, r2 * r2); linear_combination([s1, -s2], [x1, x2]) / (s1 - s2) }
+        Combination::NarrowLane => linear_combination([r1, r2], [x1, x2]) / (r1 + r2),
+        Combination::WideLane | Combination::MelbourneWubbena => linear_combination([r1, -r2], [x1, x2]) / (r1 - r2),
+    }
+}
+
+fn gcd(a: i32, b: i32) -> i32 { if b == 0 { a } else { gcd(b, a % b) } }
+
+/// Carrier frequency as a multiple of 10.23 MHz.
+fn ratio(signal: &str) -> Option<f64> {
+    Some(match signal {
+        "G01" | "E01" | "B1C" | "B1A" | "J01" | "I01" | "S01" => 154.0,
+        "G02" | "J02" => 120.0,
+        "G05" | "E05" | "C05" | "B2A" | "J05" | "I05" | "S05" => 115.0,
+        "R01" => 1602.0 / 10.23,
+        "R02" => 1246.0 / 10.23,
+        "R03" => 117.5,
+        "R04" => 156.5,
+        "R06" => 122.0,
+        "E07" | "C06" | "B02" | "B2B" => 118.0,
+        "E08" | "C08" | "B08" => 116.5,
+        "E06" | "J06" => 125.0,
+        "C01" | "C02" | "B01" => 152.6,
+        "C07" | "B03" | "B3A" => 124.0,
+        "I09" => 243.6,
+        _ => return None,
+    })
+}
+
+impl Observations {
+    /// Combinations in some rows. At most 64 ranges and 64 phases of a row are used.
+    pub fn combine(&self, kind: Combination, rows: std::ops::Range<usize>, out: &mut Vec<Combined>) {
+        let mut combiners: [Option<Combiner>; 26] = [const { None }; 26];
+        for row in rows.start..rows.end.min(self.satellites.len()) {
+            let system = self.satellites[row].system;
+            let combiner = combiners[(system - b'A') as usize].get_or_insert_with(|| Combiner::new(kind, system, self.types(system)));
+            combiner.combine(&self.values[self.starts[row] as usize..self.starts[row + 1] as usize], row as u32, out);
+        }
+    }
+}

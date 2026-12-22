@@ -71,6 +71,23 @@ impl ObsType {
         entry(ODD, name).or_else(|| entry(SIGNALS, &name[1..]))
     }
 
+    /// The signal it is measured on, for a satellite of some system, such as `G01`.
+    pub fn signal(&self, system: u8) -> Option<&'static str> {
+        self.signals()?.split(',').find(|s| s.starts_with(if system == b'C' { 'B' } else { system as char }))
+    }
+
+    /// Tracking code, 0 if there is none.
+    pub(super) fn code(&self) -> u8 {
+        match self.0 {
+            [b'C', b'1'..=b'8', b' '] | [_, b'A' | b'D', b' '] | [_, _, b'E'] => b'C',
+            [_, b'B' | b'C', b' '] => b'L',
+            [_, b'0', b' '] | [_, _, b'N'] => 0,
+            [_, _, b' '] => b'P',
+            [_, _, b'R'] => b'M',
+            [_, _, code] => code,
+        }
+    }
+
     /// Whether Orekit knows the type.
     pub fn exists(&self) -> bool { self.signals().is_some() }
 }

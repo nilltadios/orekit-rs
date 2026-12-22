@@ -2,6 +2,7 @@
 use super::Context;
 use crate::gnss::antenna::AntennaFile;
 use crate::gnss::clock::ClockFile;
+use crate::gnss::combination::{Combination, Combined};
 use crate::gnss::observation::{uncompress, Observations};
 use crate::gnss::sinex::{BiasFile, Sinex};
 use crate::gnss::Records;
@@ -144,4 +145,18 @@ pub extern "C" fn orekit_rs_antenna_find(file: &GnssFile, system: u8, prn: i32, 
     let (GnssFile::Antennas(file), Ok(prn)) = (file, prn.try_into()) else { return -1 };
     let found = file.satellite(crate::gnss::SatId { system, prn }, Epoch(TimeOffset { seconds, attos }));
     found.and_then(|a| file.antennas.iter().position(|b| std::ptr::eq(a, b))).map_or(-1, |i| i as i32)
+}
+
+/// Combinations of the observations of some rows, see `gnss::combination`: 0 geometry-free, 1 ionosphere-free, 2 narrow lane, 3 wide lane,
+/// 4 Melbourne-Wubbena. Writes at most `room` of them, 24 bytes each, and returns how many there are; -1 if this is not a file with
+/// observations or the kind is unknown.
+/// # Safety
+/// `out` must have space for `room` results.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_combinations(file: &GnssFile, kind: i32, first_row: usize, rows: usize, out: *mut Combined, room: usize) -> i64 {
+    let (GnssFile::Observations(file), Some(kind)) = (file, Combination::from_id(kind)) else { return -1 };
+    let mut found = Vec::new();
+    file.combine(kind, first_row..first_row.saturating_add(rows), &mut found);
+    unsafe { std::ptr::copy_nonoverlapping(found.as_ptr(), out, found.len().min(room)); }
+    found.len() as i64
 }
