@@ -149,7 +149,7 @@ public final class ManeuverParity {
             if (kind > 0) change = change.scalarMultiply(0.1);
             EventDetector trigger = kind == 0 ? new DateDetector(impulse) : kind == 1 ? new NodeDetector(settings, handler, GCRF) : new ApsideDetector(settings, handler);
             all.add(new Both(kind == 0 ? Maneuver.impulse(impulse, change, isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, period / 5, threshold, change, isp, law, cost)
-                : Maneuver.atApsides(crossing, period / 5, threshold, change, isp, law, cost), null, new ImpulseManeuver(trigger, override, ImpulseProvider.of(change), isp, cost)));
+                : Maneuver.atApsides(crossing, period / 5, threshold, change, isp, law, cost), null, new ImpulseManeuver(trigger, override, limited(change), isp, cost)));
         }
         return all;
     }
@@ -165,6 +165,18 @@ public final class ManeuverParity {
         };
     }
 
+    /** One of the default satellites makes 9,387; it is the only one that tells the 32-bit weights in src/math/roots.rs from others. */
+    static final int MOST = 10_000;
+
+    /** Impulses of a satellite set each other off without end. */
+    static final class Endless extends RuntimeException { }
+
+    /** The same impulse each time, up to a number of times: Orekit's ephemeris keeps every step in memory. */
+    static ImpulseProvider limited(Vector3D change) {
+        int[] done = {0};
+        return (state, forward) -> { if (++done[0] > MOST) throw new Endless(); return forward ? change : change.negate(); };
+    }
+
     static double[] result(SpacecraftState s) { double[] v = Arrays.copyOf(PropagationParity.values(s.getPVCoordinates()), 7); v[6] = s.getMass(); return v; }
 
     static void propagation(RustContext ctx, RustEphemeris planets, OneAxisEllipsoid earth, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set,
@@ -174,7 +186,7 @@ public final class ManeuverParity {
         SplittableRandom seeds = new SplittableRandom(series * 100 + set.ordinal() * 10L + (forces ? 1 : 0));
         long[] seed = seeds.longs(cases).toArray();
         long[] bad = new long[3], events = new long[2];
-        int[] failed = new int[1];
+        int[] failed = new int[2];
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         IntStream.range(0, cases).parallel().forEach(i -> {
             SplittableRandom r = new SplittableRandom(seed[i]);
@@ -211,6 +223,7 @@ public final class ManeuverParity {
                 want[SAMPLES] = result(p.propagate(end));
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < SAMPLES; k++) want[k] = result(ephemeris.propagate(dates.get(k)));
+            } catch (Endless e) { synchronized (bad) { failed[1]++; } return;
             } catch (RuntimeException e) { for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(7); }
             var settings = new RustPropagation.Settings(forces ? gravity : null, planets, forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, mu,
                 RADIUS, FLATTENING, 0.001, 1000, false, 1).integrating(set, angle, false);
@@ -226,8 +239,8 @@ public final class ManeuverParity {
                 events[1] += maneuvers.size();
             }
         });
-        report(String.format("%s with %s angle, %s, %d satellites with %d manoeuvres", set, angle, forces ? "all forces" : "two-body", cases, events[1]), bad[0] + bad[1], 7L * (SAMPLES + 1) * cases,
-            String.format(" (%d final, %d intermediate; the mass changes for %d satellites, %d fail in Orekit)", bad[1], bad[0], events[0], failed[0]));
+        report(String.format("%s with %s angle, %s, %d satellites with %d manoeuvres", set, angle, forces ? "all forces" : "two-body", cases, events[1]), bad[0] + bad[1], 7L * (SAMPLES + 1) * (cases - failed[1]),
+            String.format(" (%d final, %d intermediate; the mass changes for %d satellites, %d fail in Orekit, %d left out with over %d impulses)", bad[1], bad[0], events[0], failed[0], failed[1], MOST));
     }
 
     public static void main(String[] args) throws Throwable {

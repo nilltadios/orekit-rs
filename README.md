@@ -25,12 +25,16 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
+| Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
+| Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
-resets on the way in the analytical models, manoeuvres, attitude, tides of other bodies or conventions, estimation, most file
+resets on the way in the analytical models, tides of other bodies or conventions, estimation, most file
 formats and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
-integrated orbits are limited to those of `src/propagation`. Keep using Java for those.
+integrated orbits are limited to those of `src/propagation`. Manoeuvres have constant thrust and start and stop at
+dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing.
+Attitudes are rotations without rates, seen from GCRF, and sequences of laws are missing. Keep using Java for those.
 
 ## Running it
 
@@ -41,12 +45,12 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/build.sh` | builds the library and the bridge |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
-| `tools/java.sh TleBench` (or `FrameBench`, `PropagationBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `PropagationBench`, `ManeuverBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

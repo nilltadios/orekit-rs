@@ -25,6 +25,24 @@ At 2016-12-31T23:59:60.5, `UT1Scale.offsetFromTAI` gives -36.4087 s for an `Abso
 `FieldAbsoluteDate`. `EOPHistory.DUT1Interpolator` compares `neighbor.getDate().shiftedBy(-1)` with the date, while
 `FieldDUT1Interpolator` compares `neighbor.getDate()`. One second of UT1 is about 460 m at the equator.
 
+**G1. A burn propagated backward has no thrust at the first evaluation after it starts, and the propagation can fail.**
+Started backward in the middle of a 0.8 m/s2 burn, `ConstantThrustManeuver` gives an acceleration of 0 at the initial
+date and 0.8 one millisecond away; forward it gives 0.8 for both. The same happens where a backward propagation enters
+a burn, and where it leaves one the thrust is still there. `AbstractManeuverTriggers` and `IntervalEventTrigger` record
+the change in a `TimeSpanMap` as valid strictly before the date, but the integrator restarts at the date itself. The first
+of the stages of a step then disagrees with the others, however short the step is. Mirrored in time, a propagation
+through a burn takes 1,189 evaluations backward against 409 forward, and with a smallest step of 0.1 s it stops with
+"minimal step size (1.00E-01) reached, integration needs 7.09E-02".
+
+**G2. Of two impulses at the final date, only the first is done.**
+Two `ImpulseManeuver` with the same `DateDetector` date are both done when the propagation goes on after the date. When it
+ends at the date only the first is done, and the second is also missing if the same propagator then goes on.
+
+**G4. The ephemeris at the date of an impulse is the state before or after it, depending on the length of the ephemeris.**
+With an impulse after 500 s, the mass at that date is the one after the impulse in ephemerides of 600 and 15,600 s, and the
+one before it for 3,600 and 30,600 s. `DenseOutputModel.getInterpolatedState` returns the first step it meets that
+contains the date, and its search depends on the number of steps.
+
 **F4. Blank rows at the end of `finals2000A.all` are read as zeros.**
 IERS files list future dates whose values are still blank. `RapidDataAndPredictionColumnsLoader` turns those into
 UT1-UTC = 0 and pole = 0. With the December 2026 file, UT1-UTC falls from -0.274 s to 0 between 2027-12-03 and
@@ -113,6 +131,16 @@ false and it compares as less than zero.
 
 **F3. `TimeOffset.divide` rounds negative values inconsistently.** (-1 as)/2 gives -1 as (away from zero), while
 (-1 s)/3 gives -0.333333333333333333 s (towards zero).
+
+**G3. `LofOffset` with ENU or NED fails exactly over a pole, though its rotation is defined there.**
+`LOFType.ENU` and `NED` choose an east direction at the poles for `getAttitudeRotation`, but `getAttitude` at the same
+state throws "cannot normalize a zero norm vector".
+
+**G5. A weight in `BracketingNthOrderBrentSolver` starts over after 32 steps.**
+`(1 << p) - 1` is computed with 32-bit integers, so it returns to 0 when one end of the bracket has stayed in place 34 times.
+The solver still converges; only the points it tries, and so the last digits of event dates, depend on it. This happens
+when the root lies almost at one end of a bracket more than 2^34 times wider than the accuracy: a straight line from -100
+to 0 with its root at -1e-13 takes 47 evaluations. The port met it with impulses that set off the next ones.
 
 **F1. `FastMath.rint(-0.5)` returns 0.0,** where `Math.rint` returns -0.0.
 
