@@ -2,7 +2,7 @@
 //!
 //! A [`Detector`] says what to measure, how often to check it and how exactly to date a change. [`Search`] looks for the
 //! events of satellites that move by formula, on two-line elements, Keplerian orbits or analytical models; numerical
-//! propagation takes the same detectors ([`crate::propagation::Watching`]). A new kind of event is one more [`Measure`]
+//! propagation takes the same detectors ([`Watching`]). A new kind of event is one more [`Measure`]
 //! with its function in `measures.rs`.
 //!
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
@@ -10,11 +10,15 @@ mod geodetic;
 mod live;
 mod measures;
 mod moon;
+mod polygon;
 mod scene;
 mod search;
+mod watching;
 pub use measures::{Field, Mask, Refraction};
+pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Scene};
 pub use search::{Failed, Found, Search};
+pub use watching::Watching;
 
 use crate::ellipsoid::Ellipsoid;
 use crate::ground::Station;

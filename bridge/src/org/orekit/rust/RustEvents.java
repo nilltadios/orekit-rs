@@ -7,6 +7,7 @@ import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.*;
+import org.orekit.geometry.fov.PolygonalFieldOfView;
 import org.orekit.orbits.*;
 import org.orekit.time.*;
 
@@ -46,7 +47,7 @@ public final class RustEvents {
         /** The one of the satellite's own coordinates; ITRF is the one of the Earth orientation data; MOON turns with the Moon around its centre. */
         public static final Frame OWN = new Frame(RustEvents.code(0)), GCRF = new Frame(RustEvents.code(1)), TEME = new Frame(RustEvents.code(2)),
             ITRF = new Frame(RustEvents.code(3)), MOON = new Frame(RustEvents.code(4));
-        /** Any other frame of the Earth, by its number in {@link RustFrames}. */
+        /** Any other frame of the Earth, by the ordinal of its {@link RustEarthFrames.Name}. */
         public static Frame earth(int id) { return new Frame(RustEvents.code(id + 5)); }
     }
 
@@ -69,6 +70,10 @@ public final class RustEvents {
     public record Field(long[] code) implements Part {
         /** As CircularFieldOfView. */
         public static Field circle(Vector3D center, double halfAperture, double margin) { return new Field(RustEvents.code(0, center, halfAperture, margin)); }
+        /** As PolygonalFieldOfView with a regular polygon, whose radius must be less than 90 degrees; the cone touches it inside at the middle of the edges, or outside at the vertices. */
+        public static Field polygon(Vector3D center, PolygonalFieldOfView.DefiningConeType cone, Vector3D meridian, double radius, int n, double margin) {
+            return new Field(RustEvents.code(1, center, meridian, radius, n, cone == PolygonalFieldOfView.DefiningConeType.INSIDE_CONE_TOUCHING_POLYGON_AT_EDGES_MIDDLE, margin));
+        }
     }
 
     /** Longest time between checks. */
@@ -209,8 +214,10 @@ public final class RustEvents {
         public Scene with(RustManeuvers.Law attitude) { return new Scene(context, earth, planets, others, attitude); }
     }
 
-    private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE,
-        ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
+    private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS,
+        JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
+    private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_events", FunctionDescriptor.of(ADDRESS,
+        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_events_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
 
     private RustEvents() { }
@@ -226,21 +233,62 @@ public final class RustEvents {
      */
     public static List<Event> find(Scene scene, Fleet fleet, List<Detector> detectors, AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
         try (Arena arena = Arena.ofConfined()) {
-            long[] code = code(detectors);
-            MemorySegment count = arena.allocate(JAVA_LONG), bodies = scene.planets == null ? MemorySegment.NULL : scene.planets.handle;
-            Rotation q = scene.attitude.rotation();
-            MemorySegment found = (MemorySegment) FIND.invokeExact(scene.context.handle, scene.earth.getEquatorialRadius(), scene.earth.getFlattening(), bodies,
-                fleet.write(arena), scene.others.write(arena), scene.attitude.id(), arena.allocateFrom(JAVA_DOUBLE, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()),
-                (long) code.length, arena.allocateFrom(JAVA_LONG, code), RustTles.epochs(arena, List.of(from, to)), together ? 1 : 0, fast ? 1 : 0, threads, count);
-            if (found.address() == 0) throw new IllegalArgumentException("these detectors cannot be used here");
-            long size = count.get(JAVA_LONG, 0);
-            MemorySegment e = found.reinterpret(40 * size);
-            List<Event> out = new ArrayList<>(FastMath.toIntExact(size));
-            for (long i = 0; i < size; i++) out.add(new Event((int) e.getAtIndex(JAVA_LONG, 5 * i), (int) e.getAtIndex(JAVA_LONG, 5 * i + 1),
-                new AbsoluteDate(new TimeOffset(e.getAtIndex(JAVA_LONG, 5 * i + 2), e.getAtIndex(JAVA_LONG, 5 * i + 3))),
-                Change.values()[(int) e.getAtIndex(JAVA_LONG, 5 * i + 4) + 1]));
-            FREE.invokeExact(found, size);
-            return out;
+            MemorySegment count = arena.allocate(JAVA_LONG);
+            return take((MemorySegment) FIND.invokeExact(scene.context.handle, watcher(arena, scene, detectors), fleet.write(arena), RustTles.epochs(arena, List.of(from, to)),
+                together ? 1 : 0, fast ? 1 : 0, threads, count), count);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Numerical propagations and the events met on the way, by satellite and in the order of the search. */
+    public record Watched(RustPropagation.Result result, List<Event> events) { }
+
+    /**
+     * Propagates satellites numerically while all detectors watch each of them; if one of them stops a satellite, the last state is the one there. Shifted
+     * measures and position angles are refused. Among events at the same time those of impulses come first, as if the impulses had been
+     * added to Orekit's propagator before the detectors.
+     * @param maneuvers those of each job, or null
+     * @param dates where to give intermediate states, as in {@link RustPropagation#run}
+     */
+    public static Watched propagate(Scene scene, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
+        List<Detector> detectors, List<AbsoluteDate> dates) {
+        if (maneuvers != null && maneuvers.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres per job");
+        List<Event> events = new ArrayList<>();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment count = arena.allocate(JAVA_LONG), watcher = watcher(arena, scene, detectors), plan = RustManeuvers.write(arena, maneuvers == null ? List.of() : maneuvers);
+            var result = RustPropagation.run(set, jobs, dates, (s, n, all, m, epochs, out, calls) -> {
+                events.addAll(take((MemorySegment) PROPAGATE.invokeExact(scene.context.handle, s, n, all, m, epochs, out, calls, plan.byteSize() / RustManeuvers.SIZE, plan, watcher, count), count));
+                return 0;
+            });
+            return new Watched(result, events);
+        }
+    }
+
+    /** The scene without the satellites that are watched, and the detectors. */
+    private static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) {
+        MemorySegment s = arena.allocate(88, 8);
+        long[] code = code(detectors);
+        Rotation q = scene.attitude.rotation();
+        s.set(JAVA_DOUBLE, 0, scene.earth.getEquatorialRadius());
+        s.set(JAVA_DOUBLE, 8, scene.earth.getFlattening());
+        s.set(ADDRESS, 16, scene.planets == null ? MemorySegment.NULL : scene.planets.handle);
+        s.set(ADDRESS, 24, scene.others.write(arena));
+        s.set(JAVA_LONG, 32, scene.attitude.id());
+        MemorySegment.copy(new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()}, 0, s, JAVA_DOUBLE, 40, 4);
+        s.set(JAVA_LONG, 72, code.length);
+        s.set(ADDRESS, 80, arena.allocateFrom(JAVA_LONG, code));
+        return s;
+    }
+
+    /** Copies events and frees them. */
+    private static List<Event> take(MemorySegment found, MemorySegment count) throws Throwable {
+        if (found.address() == 0) throw new IllegalArgumentException("these detectors cannot be used here");
+        long size = count.get(JAVA_LONG, 0);
+        MemorySegment e = found.reinterpret(40 * size);
+        List<Event> out = new ArrayList<>(FastMath.toIntExact(size));
+        for (long i = 0; i < size; i++) out.add(new Event((int) e.getAtIndex(JAVA_LONG, 5 * i), (int) e.getAtIndex(JAVA_LONG, 5 * i + 1),
+            new AbsoluteDate(new TimeOffset(e.getAtIndex(JAVA_LONG, 5 * i + 2), e.getAtIndex(JAVA_LONG, 5 * i + 3))),
+            Change.values()[(int) e.getAtIndex(JAVA_LONG, 5 * i + 4) + 1]));
+        FREE.invokeExact(found, size);
+        return out;
     }
 }

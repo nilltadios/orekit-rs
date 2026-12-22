@@ -1,16 +1,20 @@
 //! Events. Detectors arrive as a list of 64-bit integers, in which a double stands as its bits, a date as seconds and
 //! attoseconds, and a choice as its number in the order of the `match` that reads it.
-use super::{analytical::Models, maneuvers::attitude, Context};
+use super::analytical::Models;
+use super::maneuvers::{attitude, propagate_maneuvers, Maneuver};
+use super::{Context, Job, Settings};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{Angle, Dates, Detector, Field, Fleet, Frame, Interval, Mask, Measure, Object, Refraction, Response, Scene, Search, Turn};
-use crate::frames::{EarthFrame, NutationGrid, TemeGrid};
+use crate::events::{Angle, Dates, Detector, Field, Fleet, Frame, Interval, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching};
+use crate::frames::{Earth, EarthFrame, NutationGrid, TemeGrid};
 use crate::ground::Station;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Keplerian};
+use crate::propagation::{Failure, Outcome};
 use crate::time::{Epoch, TimeOffset};
 use crate::tle::Sgp4;
 use std::slice;
+use std::sync::Mutex;
 
 /// What is still to be read; every method gives `None` if it makes no sense.
 struct Reader<'a> { rest: std::slice::Iter<'a, i64>, ellipsoid: Ellipsoid }
@@ -48,6 +52,11 @@ impl Reader<'_> {
     fn field(&mut self) -> Option<Field> {
         Some(match self.int()? {
             0 => Field::Circle { centre: self.vector()?, half: self.double()?, margin: self.double()? },
+            1 => {
+                let (centre, meridian, radius) = (self.vector()?, self.vector()?, self.double()?);
+                let (sides, inside, margin) = (usize::try_from(self.int()?).ok()?, self.flag()?, self.double()?);
+                Field::Polygon { shape: Polygon::regular(centre, meridian, radius, sides, inside)?, margin }
+            }
             _ => return None,
         })
     }
@@ -126,7 +135,7 @@ impl Reader<'_> {
 }
 
 /// All detectors in a list that starts with their number, or `None` if it makes no sense.
-pub(super) fn detectors(code: &[i64], ellipsoid: Ellipsoid) -> Option<Vec<Detector>> {
+fn detectors(code: &[i64], ellipsoid: Ellipsoid) -> Option<Vec<Detector>> {
     let mut reader = Reader { rest: code.iter(), ellipsoid };
     let detectors = reader.list(Reader::detector)?;
     reader.rest.as_slice().is_empty().then_some(detectors)
@@ -158,38 +167,94 @@ impl Moving {
     }
 }
 
+/// Detectors in `code` and what they need: the shape of the Earth, bodies, the satellites that they compare the watched ones with,
+/// and the attitude of those that they watch.
+#[repr(C)]
+pub struct Watcher<'a> { radius: f64, flattening: f64, ephemeris: Option<&'a Ephemeris>, others: &'a Moving, attitude: i64, axes: [f64; 4],
+    length: usize, code: *const i64 }
+
+type Grids = Option<(NutationGrid, TemeGrid)>;
+
+impl<'a> Watcher<'a> {
+    /// `orbits` are those of the others.
+    unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
+        let ellipsoid = Ellipsoid { radius: self.radius, flattening: self.flattening };
+        let attitude = attitude(i32::try_from(self.attitude).ok()?, &self.axes, ellipsoid)?;
+        let others = unsafe { self.others.fleet(orbits) };
+        Some((detectors(unsafe { slice::from_raw_parts(self.code, self.length) }, ellipsoid)?,
+            Scene { earth, grids: grids.as_ref(), ellipsoid, ephemeris: self.ephemeris, others, attitude }))
+    }
+}
+
+fn grids(fast: bool, from: Epoch, to: Epoch) -> Grids { fast.then(|| (NutationGrid::new(from, to), TemeGrid::new(from, to))) }
+
 /// `change` is 1 if the measure increases, 0 if it decreases, 2 at the end of a propagation that the event before has
-/// stopped and -1 if the propagation failed at that date.
+/// stopped and -1 if the propagation failed, at that date if it is known, else at the start.
 #[repr(C)]
 pub struct EventRow { satellite: i64, detector: i64, date: Epoch, change: i64 }
 
-/// Finds events for many satellites. `others` are those that detectors compare them with. `together` watches everything
+fn hand_over(rows: Vec<EventRow>, count: &mut i64) -> *mut EventRow {
+    *count = rows.len() as i64;
+    Box::into_raw(rows.into_boxed_slice()) as *mut EventRow
+}
+
+/// Finds events for many satellites that move by formula, from `span[0]` to `span[1]`. `together` watches everything
 /// during one propagation per satellite; `fast` interpolates the slow motions of the frames. Writes the number of rows to
-/// `count` and returns them, to be freed with `orekit_rs_events_free`. Null if the detectors in `code` or the attitude are not
+/// `count` and returns them, to be freed with `orekit_rs_events_free`. Null if the detectors or the attitude are not
 /// understood or cannot be used with these satellites.
 /// # Safety
-/// `code` must point to `length` integers, `span` to two dates, and the pointers in `fleet` and `others` to what `kind` says.
+/// The pointers in `watcher` and `fleet` must point to what the numbers next to them say, `span` to two dates.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_events_find(ctx: &Context, radius: f64, flattening: f64, ephemeris: Option<&Ephemeris>, fleet: &Moving, others: &Moving,
-    attitude_id: i32, axes: &[f64; 4], length: usize, code: *const i64, span: &[Epoch; 2], together: i32, fast: i32, threads: i32, count: &mut i64) -> *mut EventRow {
-    let ellipsoid = Ellipsoid { radius, flattening };
-    let detectors = detectors(unsafe { slice::from_raw_parts(code, length) }, ellipsoid);
-    let (Some(detectors), Some(attitude)) = (detectors, attitude(attitude_id, axes, ellipsoid)) else { return std::ptr::null_mut() };
-    let orbits = unsafe { [fleet.orbits(), others.orbits()] };
-    let grids = (fast != 0).then(|| (NutationGrid::new(span[0], span[1]), TemeGrid::new(span[0], span[1])));
-    let scene = Scene { earth: &ctx.earth, grids: grids.as_ref(), ellipsoid, ephemeris, others: unsafe { others.fleet(&orbits[1]) }, attitude };
+pub unsafe extern "C" fn orekit_rs_events_find(ctx: &Context, watcher: &Watcher, fleet: &Moving, span: &[Epoch; 2], together: i32, fast: i32,
+    threads: i32, count: &mut i64) -> *mut EventRow {
+    let orbits = unsafe { [fleet.orbits(), watcher.others.orbits()] };
+    let grids = grids(fast != 0, span[0], span[1]);
+    let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &grids, &orbits[1]) }) else { return std::ptr::null_mut() };
     let search = Search { fleet: unsafe { fleet.fleet(&orbits[0]) }, detectors: &detectors, scene, from: span[0], to: span[1], together: together != 0 };
     let Ok((found, failed)) = search.run(threads.max(1) as usize) else { return std::ptr::null_mut() };
     let row = |satellite, detector, date, change| EventRow { satellite: satellite as i64, detector: detector as i64, date, change };
-    let rows: Box<[EventRow]> = found.iter().map(|f| row(f.satellite, f.detector, f.date, f.change as i64))
-        .chain(failed.iter().map(|f| row(f.satellite, f.detector, f.date, -1))).collect();
-    *count = rows.len() as i64;
-    Box::into_raw(rows) as *mut EventRow
+    hand_over(found.iter().map(|f| row(f.satellite, f.detector, f.date, f.change as i64))
+        .chain(failed.iter().map(|f| row(f.satellite, f.detector, f.date, -1))).collect(), count)
+}
+
+/// Detectors that watch a batch of numerical propagations.
+pub(super) struct Watched<'a> { detectors: Vec<Detector>, scene: Scene<'a>, rows: Mutex<Vec<EventRow>> }
+
+impl Watched<'_> {
+    /// Runs the propagation of one satellite and keeps its events.
+    pub fn follow<'b>(&'b self, satellite: usize, start: Epoch, run: impl FnOnce(Option<&mut Watching<'b>>) -> Result<Outcome<7>, Failure>) -> Result<Outcome<7>, Failure> {
+        let mut watching = Watching::new(&self.scene, &self.detectors).map_err(|_| Failure::Singular)?;
+        let outcome = run(Some(&mut watching));
+        let row = |detector, date, change| EventRow { satellite: satellite as i64, detector, date, change };
+        let mut rows = self.rows.lock().unwrap();
+        if outcome.is_ok() { rows.extend(watching.found.iter().map(|&(k, date, change)| row(k as i64, date, change as i64))); } else { rows.push(row(0, start, -1)); }
+        outcome
+    }
+}
+
+/// Propagates like `orekit_rs_propagate_maneuvers` while the detectors in `watcher` look for events, which may stop a satellite: its
+/// job then holds the state there. Returns the events by satellite, in the order they were met, to be freed with
+/// `orekit_rs_events_free`; null if something is not understood or a detector cannot be used in numerical propagation.
+/// # Safety
+/// As for `orekit_rs_propagate_maneuvers` and `orekit_rs_events_find`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
+    out: *mut [f64; 7], calls: *mut i64, maneuvers: usize, plan: *const Maneuver, watcher: &Watcher, count: &mut i64) -> *mut EventRow {
+    let span = super::span(unsafe { slice::from_raw_parts(jobs, n) });
+    let (orbits, grids) = (unsafe { watcher.others.orbits() }, span.and_then(|(a, b)| grids(set.fast != 0, a, b)));
+    let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
+    if Watching::new(&scene, &detectors).is_err() { return std::ptr::null_mut(); }
+    let watch = Watched { detectors, scene, rows: Mutex::new(Vec::new()) };
+    if unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, Some(&watch)) } < 0 { return std::ptr::null_mut(); }
+    let mut rows = watch.rows.into_inner().unwrap();
+    rows.sort_by_key(|r| r.satellite);
+    hand_over(rows, count)
 }
 
 /// # Safety
-/// `rows` and `count` must come from one call of `orekit_rs_events_find` and not be used afterwards.
+/// `rows` and `count` must come from one call of `orekit_rs_events_find` or `orekit_rs_propagate_events` and not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_events_free(rows: *mut EventRow, count: i64) {
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(rows, count as usize)) });

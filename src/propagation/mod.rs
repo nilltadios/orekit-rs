@@ -17,6 +17,7 @@ pub use variables::Variables;
 
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::bodies::{Body, Ephemeris, Moment};
+use crate::events::Watching;
 use crate::frames::{Earth, EopValues, NutationGrid, Spin};
 use crate::math::Vector3;
 use crate::tides::{TideWork, Tides};
@@ -120,11 +121,12 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
 }
 
 /// One propagation, with times in seconds from its start.
-struct Motion<'a> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, work: Work,
+struct Motion<'a, 'w> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, work: Work,
+    watching: Option<&'w mut Watching<'a>>,
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
     left_range: bool }
 
-impl Problem<7> for Motion<'_> {
+impl Problem<7> for Motion<'_, '_> {
     fn slope(&mut self, t: f64, y: &State) -> State {
         let date = self.start.shifted(t);
         if self.forces.maneuvers.is_some() && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
@@ -141,9 +143,14 @@ impl Problem<7> for Motion<'_> {
     fn events(&self) -> Vec<Event> {
         let m = self.forces.maneuvers;
         let light = self.forces.sunlight.iter().flat_map(|_| Sunlight::EVENTS);
-        m.iter().flat_map(|m| m.impulse_events()).chain(light).chain(m.iter().flat_map(|m| m.burn_events())).collect()
+        let watched = self.watching.iter().flat_map(|w| w.events());
+        m.iter().flat_map(|m| m.impulse_events()).chain(watched).chain(light).chain(m.iter().flat_map(|m| m.burn_events())).collect()
     }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
+        let event = match self.watched(event) {
+            Ok(k) => return self.seen(y).map_or(f64::NAN, |(w, y, a)| w.switch(k, t, &y, a)),
+            Err(event) => event,
+        };
         let date = self.start.shifted(t);
         let source = self.source(event);
         if let Some((m, Source::Burn(i))) = source { return m.burn_switch(i, date); }
@@ -155,13 +162,22 @@ impl Problem<7> for Motion<'_> {
         let sun = ephemeris.position(Body::Sun, Moment::new(date));
         Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
     }
-    fn max_check(&mut self, event: usize, t: f64, _y: &State) -> Option<f64> {
+    fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
+        let event = match self.watched(event) {
+            Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a)),
+            Err(event) => event,
+        };
         let Some((m, Source::Burn(i))) = self.source(event) else { return None };
         Some(m.burn_check(i, self.start.shifted(t), self.forward))
     }
+    fn respond(&mut self, event: &Occurrence, _y: &State, action: Action) -> Action {
+        match (self.watched(event.event), &mut self.watching) { (Ok(k), Some(w)) => w.respond(k, event.t, event.increasing), _ => action }
+    }
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
-        match self.source(event.event) {
+        if let Some(w) = &mut self.watching { w.restart(); }
+        let source = self.watched(event.event).err().and_then(|event| self.source(event));
+        match source {
             Some((_, Source::Impulse(i))) => {
                 let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, &mut self.work);
                 self.left_range |= y.is_none();
@@ -180,7 +196,18 @@ impl Problem<7> for Motion<'_> {
 /// Where an event comes from.
 enum Source { Impulse(usize), Sunlight, Burn(usize) }
 
-impl<'a> Motion<'a> {
+impl<'a> Motion<'a, '_> {
+    /// The number of a detector that watches the propagation, or else the number that an event of the forces has without them.
+    fn watched(&self, event: usize) -> Result<usize, usize> {
+        let (first, n) = (self.forces.maneuvers.map_or(0, |m| m.impulses.len()), self.watching.as_ref().map_or(0, |w| w.len()));
+        if event < first { Err(event) } else if event < first + n { Ok(event - first) } else { Err(event - n) }
+    }
+    /// What detectors see of a state: its Cartesian form and the semi-major axis if that is integrated.
+    fn seen(&mut self, y: &State) -> Option<(&mut Watching<'a>, State, Option<f64>)> {
+        let cartesian = if y[6] <= 0.0 { None } else { self.variables.to_cartesian(y, self.forces.mu) };
+        self.left_range |= cartesian.is_none();
+        Some((self.watching.as_deref_mut()?, cartesian?, (self.variables != Variables::Cartesian).then_some(y[0])))
+    }
     /// `None` without manoeuvres.
     fn source(&self, event: usize) -> Option<(&'a Maneuvers<'a>, Source)> {
         let m = self.forces.maneuvers?;
@@ -195,10 +222,25 @@ impl<'a> Motion<'a> {
 /// not: it also evaluates forces at points that this integrator can leave out, and refuses elements out of range there.
 pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
+    propagate_watching(forces, variables, start, state, end, steps, wanted, output, None)
+}
+
+/// The same while detectors look for events, which may stop the propagation; what they find is left in `watching`. The
+/// result counts events of impulses first, then those of the detectors, then those of the other forces.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-    let mut motion = Motion { forces, variables, start, forward, work, left_range: false };
+    if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
+    let mut motion = Motion { forces, variables, start, forward, work, watching, left_range: false };
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
-    if motion.left_range { Err(Failure::Singular) } else { outcome }
+    let Motion { left_range, watching, .. } = motion;
+    if left_range { return Err(Failure::Singular); }
+    if let (Ok(o), Some(w)) = (&outcome, watching) {
+        if w.broken() { return Err(Failure::Singular); }
+        w.end(o.t);
+    }
+    outcome
 }

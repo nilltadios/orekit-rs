@@ -57,7 +57,7 @@ public final class EventParity {
     }
 
     /** How satellites move. */
-    enum Motion { TLE, KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER }
+    enum Motion { TLE, KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, NUMERICAL }
 
     /** One satellite on both sides. */
     record Satellite(Motion motion, TLE tle, KeplerianOrbit orbit) {
@@ -68,6 +68,7 @@ public final class EventParity {
                 case KEPLER -> new KeplerianPropagator(orbit, law, MU);
                 case BROUWER_LYDDANE -> new BrouwerLyddanePropagator(orbit, law, 1000, RADIUS, MU, c[0], c[1], c[2], c[3], PropagationType.MEAN, 0);
                 case ECKSTEIN_HECHLER -> new EcksteinHechlerPropagator(orbit, law, 1000, RADIUS, MU, c[0], c[1], c[2], c[3], c[4], PropagationType.MEAN);
+                case NUMERICAL -> throw new IllegalStateException();
             };
         }
         org.orekit.frames.Frame frame() { return motion == Motion.TLE ? teme : gcrf; }
@@ -157,6 +158,18 @@ public final class EventParity {
 
     static Vector3D direction(World w) { return new Vector3D(w.angle(Math.PI), Math.asin(w.angle(1))); }
 
+    /** A field of view on both sides. */
+    record Seeing(FieldOfView java, Field rust) { }
+
+    /** A circle or a polygon. */
+    static Seeing seeing(World w, Vector3D center, double half, double margin) {
+        if (w.r.nextBoolean()) { var fov = new CircularFieldOfView(center, half, margin); return new Seeing(fov, Field.circle(fov.getCenter(), half, margin)); }
+        var cone = PolygonalFieldOfView.DefiningConeType.values()[w.r.nextInt(2)];
+        int n = w.r.nextInt(3) == 0 ? 3 + w.r.nextInt(40) : 3 + w.r.nextInt(4);
+        Vector3D meridian = direction(w);
+        return new Seeing(new PolygonalFieldOfView(center, cone, meridian, half, n, margin), Field.polygon(center, cone, meridian, half, n, margin));
+    }
+
     /** The same measure in both languages, for every detector. */
     static final Map<String, Function<World, Both>> KINDS = new LinkedHashMap<>();
 
@@ -240,14 +253,14 @@ public final class EventParity {
         KINDS.put("field of view", w -> {
             Aim a = aim(w); Vector3D c = direction(w); double half = w.between(0.05, 1.5), margin = w.angle(0.05), radius = w.r.nextBoolean() ? 0 : w.between(0, 5e6); boolean fully = w.r.nextBoolean();
             var trigger = fully ? VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV : VisibilityTrigger.VISIBLE_AS_SOON_AS_PARTIALLY_IN_FOV;
-            CircularFieldOfView fov = new CircularFieldOfView(c, half, margin);
-            return new Both(h -> new FieldOfViewDetector(a.java, radius, trigger, fov).withDetectionSettings(w.s).withHandler(h), Measure.inView(a.rust, radius, fully, Field.circle(fov.getCenter(), half, margin)));
+            Seeing see = seeing(w, c, half, margin);
+            return new Both(h -> new FieldOfViewDetector(a.java, radius, trigger, see.java).withDetectionSettings(w.s).withHandler(h), Measure.inView(a.rust, radius, fully, see.rust));
         });
         KINDS.put("ground field of view", w -> {
             GeodeticPoint p = w.r.nextInt(4) == 0 ? null : w.station(); double half = w.between(0.05, 1.5), margin = w.angle(0.05);
-            CircularFieldOfView fov = new CircularFieldOfView(p == null ? direction(w) : new Vector3D(w.angle(3), w.between(0.5, 1.57)), half, margin);
+            Seeing see = seeing(w, p == null ? direction(w) : new Vector3D(w.angle(3), w.between(0.5, 1.57)), half, margin);
             org.orekit.frames.Frame f = p == null ? itrf : w.topo(p);
-            return new Both(h -> new GroundFieldOfViewDetector(f, fov).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, Field.circle(fov.getCenter(), half, margin)));
+            return new Both(h -> new GroundFieldOfViewDetector(f, see.java).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, see.rust));
         });
         KINDS.put("position angle", w -> {
             var type = new OrbitParamsType[] {OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL}[w.r.nextInt(3)];
@@ -298,28 +311,32 @@ public final class EventParity {
     }
 
     /** A detector with its answer to events. */
-    record Asked(String kind, World world, Both both, Response response) { }
+    record Asked(String kind, World world, Both both, Response response) {
+        Detector rust() { return new Detector(both.rust, world.interval, world.s.getThreshold(), world.s.getMaxIterationCount(), response); }
+    }
     record Result(List<Event> events, String error) { }
+
+    /** Orekit's detector, which writes down what it finds. */
+    static EventDetector recording(Asked a, int index, List<Event> log, boolean[] stopped) {
+        Response response = a.response;
+        return a.both.java.apply((s, d, increasing) -> {
+            log.add(new Event(0, index, s.getDate(), increasing ? Change.INCREASING : Change.DECREASING));
+            boolean stop = response == Response.STOP || response == (increasing ? Response.STOP_ON_INCREASING : Response.STOP_ON_DECREASING);
+            stopped[0] |= stop;
+            return stop ? Action.STOP : Action.CONTINUE;
+        });
+    }
 
     static Result java(Case c) {
         List<Event> log = new ArrayList<>();
         boolean[] stopped = {false};
         try {
             AbstractAnalyticalPropagator p = c.satellite.java(c.law);
-            for (int i = 0; i < c.detectors.size(); i++) {
-                int index = i;
-                Response response = c.detectors.get(i).response;
-                p.addEventDetector(c.detectors.get(i).both.java.apply((s, d, increasing) -> {
-                    log.add(new Event(0, index, s.getDate(), increasing ? Change.INCREASING : Change.DECREASING));
-                    boolean stop = response == Response.STOP || response == (increasing ? Response.STOP_ON_INCREASING : Response.STOP_ON_DECREASING);
-                    stopped[0] |= stop;
-                    return stop ? Action.STOP : Action.CONTINUE;
-                }));
-            }
+            for (int i = 0; i < c.detectors.size(); i++) p.addEventDetector(recording(c.detectors.get(i), i, log, stopped));
             AbsoluteDate end = p.propagate(c.from, c.to).getDate();
             if (stopped[0]) log.add(new Event(0, log.getLast().detector(), end, Change.STOPPED));
             return new Result(log, null);
-        } catch (OrekitException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), e.getMessage()); }
+        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), e.getMessage()); }
     }
 
     record Case(Satellite satellite, List<Satellite> others, AttitudeProvider law, Law rustLaw, List<Asked> detectors, AbsoluteDate from, AbsoluteDate to) {
@@ -329,7 +346,7 @@ public final class EventParity {
     static List<Event> rust(Tools t, Case c) throws Exception {
         try (Arena arena = Arena.ofConfined(); Models m = Models.of(t.ctx, arena, List.of(c.satellite)); Models o = Models.of(t.ctx, arena, c.others)) {
             Scene scene = new Scene(t.ctx, earth, t.planets).with(o.fleet).with(c.rustLaw);
-            return RustEvents.find(scene, m.fleet, c.detectors.stream().map(a -> new Detector(a.both.rust, a.world.interval, a.world.s.getThreshold(), a.world.s.getMaxIterationCount(), a.response)).toList(),
+            return RustEvents.find(scene, m.fleet, c.detectors.stream().map(Asked::rust).toList(),
                 c.from, c.to, true, false, 1);
         }
     }
@@ -337,10 +354,14 @@ public final class EventParity {
     record Tools(RustContext ctx, RustEphemeris planets) { }
 
     /** Counts for one kind of detector. */
-    static final class Count { long cases, events, stops, failed, borders, tangents, bad; String first; }
+    static final class Count { long cases, events, stops, failed, borders, tangents, refused, bad; String first; }
+
+    /** Whether Orekit could not compute the rate of an attitude that points to the Earth, which it does for some orbits even if nothing needs the rate. */
+    static boolean refused(AttitudeProvider law, String error) { return law instanceof GroundPointing && error != null && error.contains("is larger than the maximum (0)"); }
 
     static List<Event> check(Tools t, Case c, Count n, String what) throws Exception {
         Result want = java(c);
+        if (refused(c.law, want.error)) { synchronized (n) { n.refused++; } return List.of(); }
         List<Event> got;
         try { got = settle(rust(t, c)); } catch (IllegalArgumentException e) { got = null; }
         List<Event> events = settle(want.events);
@@ -427,8 +448,7 @@ public final class EventParity {
             Rotation q = new Rotation(direction(new World(r, s, others, null, from, to, null, null)), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
             LOFType lof = LOFType.values()[r.nextInt(LOFType.values().length)];
             record Laws(AttitudeProvider java, Law rust) { }
-            // far from the Earth Orekit fails to compute the rate of the two laws that point to it
-            Laws law = switch (r.nextInt(4) & (s.orbit != null && s.orbit.getE() > 1 ? 1 : 3)) {
+            Laws law = switch (r.nextInt(4)) {
                 case 0 -> new Laws(new FrameAlignedProvider(q, s.frame()), new Law(0, q));
                 case 2 -> new Laws(new NadirPointing(s.frame(), earth), new Law(1, Rotation.IDENTITY));
                 case 3 -> new Laws(new BodyCenterPointing(s.frame(), earth), new Law(2, Rotation.IDENTITY));
@@ -480,7 +500,7 @@ public final class EventParity {
                 if (sign * g.applyAsDouble(x) < sign * g.applyAsDouble(y)) low = x; else high = y;
             }
             return g.applyAsDouble((low + high) / 2);
-        } catch (OrekitException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { return null; }
+        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { return null; }
     }
 
     static void frames() throws Exception {
@@ -512,8 +532,8 @@ public final class EventParity {
                     try { one(t, kind, seed, n, "case " + i + ", "); } catch (Exception | Error e) { synchronized (n) { if (n.bad++ == 0) { n.first = "case " + i + ": " + e; e.printStackTrace(); } } }
                 });
                 bad += n.bad;
-                System.out.printf("%-4s %s: %,d propagations (%,d from or to an event, %,d tangent, %,d stopped, %,d failed), %,d events, %,d propagations differ, %.1f s%n%s", n.bad == 0 ? "PASS" : "FAIL", kind,
-                    n.cases, n.borders, n.tangents, n.stops, n.failed, n.events, n.bad, (System.nanoTime() - began) / 1e9, n.bad == 0 ? "" : "  first: " + n.first + "\n");
+                System.out.printf("%-4s %s: %,d propagations (%,d from or to an event, %,d tangent, %,d stopped, %,d failed, %,d left out for their attitude), %,d events, %,d propagations differ, %.1f s%n%s", n.bad == 0 ? "PASS" : "FAIL", kind,
+                    n.cases, n.borders, n.tangents, n.stops, n.failed, n.refused, n.events, n.bad, (System.nanoTime() - began) / 1e9, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
         }
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");

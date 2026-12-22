@@ -1,5 +1,6 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
 use super::geodetic::{dual, latitude};
+use super::polygon::Polygon;
 use super::scene::{Frame, View};
 use super::Measure;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
@@ -55,17 +56,22 @@ impl Mask {
     }
 }
 
-/// Where a satellite points: a cone around a direction in its axes.
+/// Directions in the axes of a satellite or a station, widened by a margin (rad).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Field {
-    /// Centre, half aperture and margin (rad) (`CircularFieldOfView`).
+    /// A cone with this half aperture (`CircularFieldOfView`).
     Circle { centre: Vector3, half: f64, margin: f64 },
+    /// `PolygonalFieldOfView`.
+    Polygon { shape: Polygon, margin: f64 },
 }
 
 impl Field {
     /// Angle from the boundary, negative inside; `radius` widens the target if positive.
     fn offset(&self, sight: Vector3, radius: f64) -> f64 {
-        match self { Self::Circle { centre, half, margin } => centre.angle(sight) - half + radius - margin }
+        match self {
+            Self::Circle { centre, half, margin } => centre.angle(sight) - half + radius - margin,
+            Self::Polygon { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
+        }
     }
 }
 

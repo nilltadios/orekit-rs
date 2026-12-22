@@ -99,8 +99,8 @@ enum Memory {
 pub(super) struct Live<'a> { measure: &'a Measure, forward: bool, memory: Memory, parts: Vec<Live<'a>> }
 
 impl<'a> Live<'a> {
-    /// `start` is the satellite at the start of the propagation.
-    pub fn new(measure: &'a Measure, forward: bool, start: &View) -> Self {
+    /// `start` is the satellite at the start of the propagation, which position angles need.
+    pub fn new(measure: &'a Measure, forward: bool, start: Option<&View>) -> Self {
         let part = |m: &'a Measure| Self::new(m, forward, start);
         let (memory, parts) = match measure {
             Measure::Not(m) => (Memory::Nothing, vec![part(m)]),
@@ -110,7 +110,7 @@ impl<'a> Live<'a> {
             Measure::Enabled { of, when } => (Memory::Enabled(History::new(forward), f64::NAN), vec![part(of), part(when)]),
             Measure::LongitudeCrossing(_) => (Memory::Enabled(History::new(forward), f64::NAN), Vec::new()),
             Measure::Dates(dates) => (Memory::Dates(dates.first), Vec::new()),
-            Measure::Angle(turn) => (Memory::Angle(vec![(None, Unrolled::new(start, turn, 1.0))]), Vec::new()),
+            Measure::Angle(turn) => (Memory::Angle(start.map(|s| (None, Unrolled::new(s, turn, 1.0))).into_iter().collect()), Vec::new()),
             _ => (Memory::Nothing, Vec::new()),
         };
         Self { measure, forward, memory, parts }
@@ -157,6 +157,12 @@ impl<'a> Live<'a> {
             }
             (measure, _) => measure.plain(s),
         }
+    }
+
+    /// After an event that changed the motion: filters forget the date and value from which they go on, but not what they did.
+    pub fn restart(&mut self) {
+        if let Memory::Enabled(history, before) = &mut self.memory { (history.latest, *before) = (None, f64::NAN); }
+        for p in &mut self.parts { p.restart(); }
     }
 
     /// The date and direction that the handler of the innermost filtered detector is told.
@@ -209,7 +215,7 @@ impl View<'_> {
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
         let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
         let (p, v) = moved.unwrap_or_else(|| { let nan = self.fail(); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
-        look(&View { sky: &sky, date, at: Place { p, v, orbit }, ..*self })
+        look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit }, ..*self })
     }
 }
 

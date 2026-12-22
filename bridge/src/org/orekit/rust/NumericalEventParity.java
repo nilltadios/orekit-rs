@@ -1,0 +1,146 @@
+package org.orekit.rust;
+
+import java.lang.foreign.Arena;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.stream.*;
+import org.hipparchus.geometry.euclidean.threed.*;
+import org.orekit.attitudes.*;
+import org.orekit.errors.*;
+import org.orekit.forces.ForceModel;
+import org.orekit.forces.drag.*;
+import org.orekit.forces.gravity.potential.*;
+import org.orekit.forces.radiation.*;
+import org.orekit.frames.LOFType;
+import org.orekit.models.earth.atmosphere.HarrisPriester;
+import org.orekit.orbits.*;
+import org.orekit.propagation.*;
+import org.orekit.propagation.analytical.KeplerianPropagator;
+import org.orekit.propagation.numerical.NumericalPropagator;
+import org.orekit.rust.RustEvents.*;
+import org.orekit.rust.RustManeuvers.Law;
+import org.orekit.time.*;
+import org.orekit.utils.*;
+
+/**
+ * Compares event detectors in numerical propagation with Orekit, bit for bit: the detectors of {@link EventParity} on random satellites with and without
+ * manoeuvres, in all variables, with their final states.
+ * Arguments: number of propagations, and a number for other random cases. With -Dcase=7 only that one, with Orekit's errors.
+ */
+public final class NumericalEventParity {
+    private static final OrbitParamsType[] VARIABLES = OrbitParamsType.values();
+
+    record Outcome(List<Event> events, double[] last, String error) { }
+
+    /** Counts by what is integrated. */
+    static final class Count { long cases, events, stops, failed, maneuvers, bad; String first; }
+
+    static void one(EventParity.Tools t, RustGravity gravity, NormalizedSphericalHarmonicsProvider field, int i, long seed, Count[] counts) throws Exception {
+        SplittableRandom r = new SplittableRandom(seed);
+        double mu = EventParity.MU;
+        var gcrf = EventParity.gcrf;
+        AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * (5000 + 25000 * r.nextDouble()));
+        CartesianOrbit o = PropagationParity.orbit(r, from, mu);
+        boolean forces = i % 8 == 7;
+        OrbitParamsType set = VARIABLES[r.nextInt(VARIABLES.length)];
+        PositionAngleType angle = PositionAngleType.values()[r.nextInt(3)];
+        double length = to.durationFrom(from);
+        var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o));
+        var others = Stream.generate(() -> EventParity.satellite(r, EventParity.Motion.values()[1], s)).limit(1 + r.nextInt(2)).toList();
+        Rotation q = new Rotation(new Vector3D(6 * r.nextDouble(), 3 * r.nextDouble() - 1.5), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
+        AttitudeProvider law = switch (r.nextInt(4)) {
+            case 0 -> new FrameAlignedProvider(q, gcrf);
+            case 1 -> new NadirPointing(gcrf, EventParity.earth);
+            case 2 -> new BodyCenterPointing(gcrf, EventParity.earth);
+            default -> new LofOffset(gcrf, LOFType.values()[r.nextInt(LOFType.values().length)]);
+        };
+        List<EventParity.Asked> asked = new ArrayList<>();
+        List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
+        do {
+            if (!asked.isEmpty() && r.nextInt(4) == 0) { var a = asked.getFirst(); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), a.response())); }
+            else asked.add(EventParity.asked(r, s, others, from, to, asked.isEmpty() ? kinds.get(i % kinds.size()) : kinds.get(r.nextInt(kinds.size()))));
+        } while (r.nextInt(5) < 2);
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.01 : 10).getTolerances(o, set, angle);
+        // an impulse in the attitude of the propagator takes it with its rate, which rounds laws that point to the Earth in another way than RustManeuvers does
+        var maneuvers = law instanceof GroundPointing || r.nextInt(3) == 0 ? List.<ManeuverParity.Both>of() : ManeuverParity.draw(r, r.nextInt(100), from, length, law, EventParity.earth, o.getKeplerianPeriod(), 200);
+        double area = forces ? 1 + 20 * r.nextDouble() : 0, drag = forces ? 1 + 5 * r.nextDouble() : 0;
+
+        List<Event> log = new ArrayList<>();
+        boolean[] stopped = {false};
+        Outcome want;
+        try {
+            NumericalPropagator p = PropagationParity.java(o, tol, forces ? EventParity.itrf : null, field, forces ? PropagationParity.extra(mu) : new ForceModel[0]);
+            p.setOrbitParamsType(set);
+            p.setPositionAngleType(angle);
+            p.setAttitudeProvider(law);
+            p.setInitialState(new SpacecraftState(o, law.getAttitude(o, from, gcrf)).withMass(500));
+            if (forces) {
+                p.addForceModel(new SolarRadiationPressure(EventParity.sun, EventParity.earth, new IsotropicRadiationSingleCoefficient(area, 1.3)));
+                p.addForceModel(new DragForce(new HarrisPriester(EventParity.sun, EventParity.earth), new IsotropicDragBuilder(drag).addDragCoeff(2.2).build()));
+            }
+            for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
+            for (int k = 0; k < asked.size(); k++) p.addEventDetector(EventParity.recording(asked.get(k), k, log, stopped));
+            SpacecraftState last = p.propagate(to);
+            if (stopped[0]) log.add(new Event(0, log.getLast().detector(), last.getDate(), Change.STOPPED));
+            want = new Outcome(log, ManeuverParity.result(last), null);
+        } catch (ManeuverParity.Endless e) { return;
+        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) {
+            if (EventParity.ONE >= 0) e.printStackTrace(System.out);
+            if (EventParity.refused(law, e.getMessage())) return;
+            want = new Outcome(List.of(new Event(0, 0, from, Change.FAILED)), ElementsParity.nan(7), e.getMessage());
+        }
+
+        var settings = new RustPropagation.Settings(forces ? gravity : null, t.planets(), forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, mu,
+            EventParity.earth.getEquatorialRadius(), EventParity.earth.getFlattening(), 0.001, 1000, false, 1).integrating(set, angle, false);
+        var job = new RustPropagation.Job(from, o.getPVCoordinates(), 500, tol, to, area, 1.3, drag, 2.2);
+        RustEvents.Watched got;
+        try (Arena arena = Arena.ofConfined(); var models = EventParity.Models.of(t.ctx(), arena, others)) {
+            Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(models.fleet()).with(Law.of(law));
+            got = RustEvents.propagate(scene, settings, List.of(job), List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList()), asked.stream().map(EventParity.Asked::rust).toList(), List.of());
+        }
+        List<Event> a = EventParity.settle(want.events), b = EventParity.settle(got.events());
+        double[] end = want.last, last = got.result().last()[0];
+        String wrong = !a.equals(b) ? EventParity.describe(a, b) : IntStream.range(0, 7).allMatch(k -> MathParity.same(end[k], last[k])) ? null
+            : ", final state\n  java=" + Arrays.toString(end) + "\n  rust=" + Arrays.toString(last);
+        Count n = counts[set.ordinal()];
+        synchronized (n) {
+            n.cases++;
+            n.maneuvers += maneuvers.size();
+            if (want.error != null) n.failed++; else n.events += a.size();
+            if (stopped[0]) n.stops++;
+            if (wrong != null) {
+                String text = "case " + i + (forces ? " all forces" : "") + (length > 0 ? " forward, " : " backward, ") + asked.stream().map(EventParity.Asked::kind).toList() + ", " + maneuvers.size() + " manoeuvres"
+                    + wrong + (want.error == null ? "" : " (" + want.error + ")");
+                if (n.bad++ == 0) n.first = text;
+                if (EventParity.VERBOSE) System.out.println(text);
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 2000, only = EventParity.ONE;
+        long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        Path data = Setup.orekitData();
+        EventParity.frames();
+        EventParity.epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, TimeScalesFactory.getUTC());
+        Count[] counts = Stream.generate(Count::new).limit(VARIABLES.length).toArray(Count[]::new);
+        var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, EventParity.epoch);
+        try (RustContext ctx = new RustContext(data); RustGravity gravity = new RustGravity(field, EventParity.epoch); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
+            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
+            var t = new EventParity.Tools(ctx, planets);
+            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
+                try { one(t, gravity, field, i, 7_000_003L * i + 1_000_000_007L * series, counts); }
+                catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
+            });
+        }
+        long bad = 0;
+        for (OrbitParamsType set : VARIABLES) {
+            Count n = counts[set.ordinal()];
+            bad += n.bad;
+            System.out.printf("%-4s %s: %,d propagations with %,d manoeuvres (%,d stopped, %,d failed), %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", set,
+                n.cases, n.maneuvers, n.stops, n.failed, n.events, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
+        }
+        System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
+        System.exit(bad == 0 ? 0 : 1);
+    }
+}

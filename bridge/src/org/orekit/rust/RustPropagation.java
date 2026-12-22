@@ -84,10 +84,19 @@ public final class RustPropagation {
     public static PVCoordinates pack(double[] e) { return new PVCoordinates(new Vector3D(e[0], e[1], e[2]), new Vector3D(e[3], e[4], e[5])); }
 
     /** @param dates where to give intermediate states, going from the start towards the end of the jobs; may be empty */
-    public static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates) { return run(c, set, jobs, dates, 0, MemorySegment.NULL); }
+    public static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates) {
+        return run(set, jobs, dates, (s, n, all, m, epochs, out, calls) -> (long) PROPAGATE.invokeExact(c.handle, s, n, all, m, epochs, out, calls));
+    }
 
     /** The same with manoeuvres, as {@link RustManeuvers} writes them. */
     static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates, long count, MemorySegment maneuvers) {
+        return run(set, jobs, dates, (s, n, all, m, epochs, out, calls) -> (long) PROPAGATE_MANEUVERS.invokeExact(c.handle, s, n, all, m, epochs, out, calls, count, maneuvers));
+    }
+
+    /** What runs the propagations. Its result is negative if it refuses the settings (-1) or the manoeuvres (-2). */
+    interface Call { long run(MemorySegment settings, long n, MemorySegment jobs, long m, MemorySegment epochs, MemorySegment out, MemorySegment calls) throws Throwable; }
+
+    static Result run(Settings set, List<Job> jobs, List<AbsoluteDate> dates, Call call) {
         int n = jobs.size(), m = dates.size();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment s = arena.allocate((long) JOB * n, 8), calls = arena.allocate(JAVA_LONG), out = arena.allocate(56L * n * m, 8), t = arena.allocate(SETTINGS, 8);
@@ -117,8 +126,7 @@ public final class RustPropagation {
             int[] integrated = {RustElements.id(set.variables), RustElements.id(set.angle), set.elements ? 1 : 0};
             MemorySegment.copy(integrated, 0, t, JAVA_INT, 96, 3);
             MemorySegment epochs = RustTles.epochs(arena, dates);
-            long failed = count == 0 ? (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls)
-                : (long) PROPAGATE_MANEUVERS.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls, count, maneuvers);
+            long failed = call.run(t, n, s, m, epochs, out, calls);
             if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : "unknown manoeuvre");
             double[][] last = new double[n][];
             double[][][] sampled = new double[n][m][];
@@ -127,6 +135,6 @@ public final class RustPropagation {
                 for (int k = 0; k < m; k++) sampled[i][k] = out.asSlice(56L * (i * (long) m + k), 56).toArray(JAVA_DOUBLE);
             }
             return new Result(last, sampled, calls.get(JAVA_LONG, 0));
-        } catch (Throwable e) { throw new IllegalStateException(e); }
+        } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 }

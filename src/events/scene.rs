@@ -28,9 +28,9 @@ pub enum Fleet<'a> {
     EcksteinHechler { models: &'a [Result<EcksteinHechler, Rejected>], mu: f64 },
 }
 
-/// Position, velocity and, if the motion is described by elements, those.
+/// Position and velocity, with the semi-major axis or all elements if they describe the motion.
 #[derive(Clone, Copy)]
-pub(crate) struct Place { pub p: Vector3, pub v: Vector3, pub orbit: Option<Keplerian> }
+pub(crate) struct Place { pub p: Vector3, pub v: Vector3, pub a: Option<f64>, pub orbit: Option<Keplerian> }
 
 impl<'a> Fleet<'a> {
     pub const NONE: Fleet<'a> = Fleet::Kepler { orbits: &[], mu: 0.0 };
@@ -52,24 +52,24 @@ impl<'a> Fleet<'a> {
 
     /// `None` where the model stops working. Decaying two-line elements can also give NaN, which Orekit accepts.
     pub(super) fn at(&self, satellite: usize, date: Epoch, cursor: &mut ResonanceCursor) -> Option<Place> {
-        let formula = |s: [f64; 6]| Place { p: Vector3::new(s[0], s[1], s[2]), v: Vector3::new(s[3], s[4], s[5]), orbit: None };
+        let formula = |s: [f64; 6]| Place { p: Vector3::new(s[0], s[1], s[2]), v: Vector3::new(s[3], s[4], s[5]), a: None, orbit: None };
         match self {
             Self::Tle(models) => {
                 let model = &models[satellite];
                 let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
-                Some(Place { p, v, orbit: None })
+                Some(Place { p, v, a: None, orbit: None })
             }
             Self::Kepler { orbits, mu } => {
                 let (start, orbit) = &orbits[satellite];
                 let orbit = orbit.shifted(*mu, date.since(*start));
                 let (p, v) = orbit.position_velocity(*mu);
-                Some(Place { p, v, orbit: Some(orbit) })
+                Some(Place { p, v, a: Some(orbit.a), orbit: Some(orbit) })
             }
             Self::BrouwerLyddane { models, .. } => {
                 let model = models[satellite].as_ref().ok()?;
                 let dt = date.since(model.start());
                 let [s] = model.states(Lanes([dt]));
-                (!s[0].is_nan()).then(|| Place { orbit: Some(model.osculating(dt)), ..formula(s) })
+                (!s[0].is_nan()).then(|| { let orbit = model.osculating(dt); Place { a: Some(orbit.a), orbit: Some(orbit), ..formula(s) } })
             }
             Self::EcksteinHechler { models, .. } => {
                 let model = models[satellite].as_ref().ok()?;
@@ -119,7 +119,7 @@ pub struct Scene<'a> {
 
 /// What depends on the date only.
 pub(crate) struct Sky {
-    date: Epoch,
+    pub date: Epoch,
     /// TEME to GCRF for positions, and GCRF to TEME with its rate: Orekit rounds the two differently.
     teme: OnceLock<Rotation>,
     teme_spin: OnceLock<Spin>,
@@ -199,6 +199,8 @@ pub(crate) struct View<'a> {
     pub own: Frame,
     pub mu: f64,
     pub at: Place,
+    /// Take the attitude without its rate, which Orekit rounds differently.
+    pub frozen: bool,
     /// Set when something could not be computed where Orekit throws an exception.
     pub broken: &'a Cell<Option<Epoch>>,
 }
@@ -234,7 +236,7 @@ impl<'a> View<'a> {
     fn other(&self, k: usize) -> Place {
         let others = &self.scene.others;
         let place = (k < others.len()).then(|| others.at(k, self.date, &mut ResonanceCursor::default())).flatten();
-        place.unwrap_or_else(|| { self.fail(); Place { p: NAN, v: NAN, orbit: None } })
+        place.unwrap_or_else(|| { self.fail(); Place { p: NAN, v: NAN, a: None, orbit: None } })
     }
 
     pub fn object(&self, object: &Object, frame: Frame) -> Vector3 {
@@ -285,9 +287,11 @@ impl<'a> View<'a> {
         }
     }
 
-    /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation.
+    /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation unless they
+    /// are `frozen`.
     pub fn attitude(&self) -> Rotation {
         let (p, v) = (self.at.p, self.at.v);
+        if self.frozen { return self.scene.attitude.rotation(p, v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation); }
         match &self.scene.attitude {
             Attitude::Nadir(earth) => {
                 let q = self.to_itrf().now();
@@ -311,7 +315,7 @@ impl<'a> View<'a> {
 
     /// Semi-major axis (m).
     pub fn a(&self) -> f64 {
-        self.at.orbit.map_or_else(|| { let r = self.at.p.norm(); r / (2.0 - r * self.at.v.norm_sq() / self.mu) }, |k| k.a)
+        self.at.a.unwrap_or_else(|| { let r = self.at.p.norm(); r / (2.0 - r * self.at.v.norm_sq() / self.mu) })
     }
     pub fn period(&self) -> f64 {
         let a = self.a();
@@ -321,7 +325,7 @@ impl<'a> View<'a> {
 
     /// The angle along the orbit; NaN if the elements cannot describe it.
     pub fn angle(&self, angle: Angle, kind: Anomaly) -> f64 {
-        let Place { p, v, orbit } = self.at;
+        let Place { p, v, orbit, .. } = self.at;
         match (angle, orbit) {
             (Angle::Anomaly, Some(k)) => Some(k.angle(kind)),
             (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),

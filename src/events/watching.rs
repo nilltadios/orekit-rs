@@ -1,0 +1,88 @@
+//! Detectors in numerical propagation.
+use super::live::Live;
+use super::scene::{Frame, Place, Scene, Sky, View};
+use super::{Change, Detector};
+use crate::math::Vector3;
+use crate::propagation::{Action, Event, State};
+use crate::time::Epoch;
+use std::cell::Cell;
+
+/// What to watch while one satellite is propagated. Times are in seconds from the start.
+pub struct Watching<'a> {
+    scene: &'a Scene<'a>,
+    detectors: &'a [Detector],
+    /// The detector, date and change of each event so far.
+    pub found: Vec<(usize, Epoch, Change)>,
+    mu: f64, start: Epoch, forward: bool,
+    /// Whether the latest event stops the propagation.
+    stopping: bool,
+    live: Vec<Live<'a>>,
+    /// The latest dates.
+    skies: [Sky; 3], oldest: usize,
+    broken: Cell<Option<Epoch>>,
+}
+
+impl<'a> Watching<'a> {
+    /// Fails if a detector needs more than position and velocity: shifted events and position angles are not found in
+    /// numerical propagation.
+    pub fn new(scene: &'a Scene<'a>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
+        for d in detectors { d.measure.check(false)?; }
+        Ok(Self { scene, detectors, found: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, stopping: false, live: Vec::new(),
+            skies: [Epoch::J2000; 3].map(Sky::new), oldest: 0, broken: Cell::new(None) })
+    }
+
+    pub(crate) fn begin(&mut self, mu: f64, start: Epoch, forward: bool) {
+        (self.mu, self.start, self.forward, self.stopping) = (mu, start, forward, false);
+        self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
+        self.found.clear();
+        self.broken.set(None);
+    }
+
+    pub(crate) fn len(&self) -> usize { self.detectors.len() }
+    /// Whether a detector met something that Orekit refuses.
+    pub(crate) fn broken(&self) -> bool { self.broken.get().is_some() }
+
+    pub(crate) fn events(&self) -> impl Iterator<Item = Event> + '_ {
+        self.detectors.iter().map(|d| Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue })
+    }
+
+    /// Position, velocity and mass in GCRF, with the semi-major axis if elements are integrated.
+    fn view(&mut self, t: f64, y: &State, a: Option<f64>) -> (View<'_>, &mut [Live<'a>]) {
+        let date = self.start.shifted(t);
+        let k = self.skies.iter().position(|s| s.date == date).unwrap_or_else(|| {
+            let k = self.oldest;
+            self.skies[k] = Sky::new(date);
+            self.oldest = (k + 1) % self.skies.len();
+            k
+        });
+        let at = Place { p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), a, orbit: None };
+        (View { scene: self.scene, sky: &self.skies[k], date, own: Frame::Gcrf, mu: self.mu, at, frozen: false, broken: &self.broken }, &mut self.live)
+    }
+
+    pub(crate) fn switch(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
+        let frozen = self.detectors[k].measure.frozen();
+        let (view, live) = self.view(t, y, a);
+        live[k].value(&View { frozen, ..view })
+    }
+
+    pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
+        let (interval, forward) = (&self.detectors[k].interval, self.forward);
+        interval.constant().unwrap_or_else(|| interval.at(&self.view(t, y, a).0, forward))
+    }
+
+    pub(crate) fn respond(&mut self, k: usize, t: f64, increasing: bool) -> Action {
+        let (date, increasing) = self.live[k].told(self.start.shifted(t), increasing);
+        self.found.push((k, date, if increasing { Change::Increasing } else { Change::Decreasing }));
+        let action = self.detectors[k].response.to(increasing);
+        self.stopping = action == Action::Stop;
+        action
+    }
+
+    /// After a change of the forces or the state.
+    pub(crate) fn restart(&mut self) { for l in &mut self.live { l.restart(); } }
+
+    /// Notes where the propagation ended if an event stopped it.
+    pub(crate) fn end(&mut self, t: f64) {
+        if let Some(&(k, ..)) = self.found.last().filter(|_| self.stopping) { self.found.push((k, self.start.shifted(t), Change::Stopped)); }
+    }
+}

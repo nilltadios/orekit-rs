@@ -40,7 +40,7 @@ const MAX_SHARED: usize = 100_000;
 
 impl Interval {
     /// If it is the same for all satellites.
-    fn constant(&self) -> Option<f64> {
+    pub(super) fn constant(&self) -> Option<f64> {
         match self {
             Self::Constant(x) => Some(*x),
             Self::Shortest(all) => all.iter().try_fold(f64::INFINITY, |a, i| Some(a.min(i.constant()?))),
@@ -97,7 +97,7 @@ impl<'a> Satellite<'a> {
         self.search.fleet.at(self.index, date, &mut self.cursor).unwrap_or_else(|| {
             if self.broken.get().is_none() { self.broken.set(Some(date)); }
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-            Place { p: nan, v: nan, orbit: None }
+            Place { p: nan, v: nan, a: None, orbit: None }
         })
     }
 
@@ -118,7 +118,7 @@ impl<'a> Satellite<'a> {
         let sky = sky.as_ref().or_else(|| shared.map(|k| &self.shared.skies[k]));
         let Some(sky) = sky else { unreachable!() };
         let fleet = &self.search.fleet;
-        View { scene: &self.search.scene, sky, date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, broken: &self.broken }
+        View { scene: &self.search.scene, sky, date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, frozen: false, broken: &self.broken }
     }
 }
 
@@ -152,7 +152,7 @@ impl Track for Flight<'_, '_> {
 
 impl Response {
     /// What to do about an event of this direction.
-    pub(crate) fn to(self, increasing: bool) -> Action {
+    pub(super) fn to(self, increasing: bool) -> Action {
         let stop = match self { Self::Continue => false, Self::Stop => true, Self::StopIncreasing => increasing, Self::StopDecreasing => !increasing };
         if stop { Action::Stop } else { Action::Continue }
     }
@@ -203,7 +203,7 @@ impl Search<'_> {
         satellite.recent = [const { None }; 4];
         let (forward, first) = (self.to >= self.from, detectors.start);
         let used = &self.detectors[detectors];
-        let live = used.iter().map(|d| Live::new(&d.measure, forward, &satellite.view(self.from))).collect();
+        let live = used.iter().map(|d| Live::new(&d.measure, forward, Some(&satellite.view(self.from)))).collect();
         let mut states: Vec<_> = used.iter().map(|d| EventState::new(
             Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue }, forward, self.from)).collect();
         let (from, to) = ((self.from, ()), (self.to, ()));
@@ -219,7 +219,7 @@ impl Search<'_> {
 
 impl Measure {
     /// Whether it can be used; `shifts` tells if the motion around a date is Keplerian.
-    pub(crate) fn check(&self, shifts: bool) -> Result<(), &'static str> {
+    pub(super) fn check(&self, shifts: bool) -> Result<(), &'static str> {
         match self {
             Self::Not(m) | Self::Slope { of: m, .. } => m.check(shifts),
             Self::Enabled { of, when } => of.check(shifts).and(when.check(shifts)),
@@ -227,6 +227,17 @@ impl Measure {
             Self::Shifted { .. } | Self::Angle(_) if !shifts => Err("shifted events and position angles need two-line elements or Keplerian orbits"),
             Self::Shifted { of, .. } => if of.turns() { Err("events of the attitude cannot be shifted") } else { of.check(shifts) },
             _ => Ok(()),
+        }
+    }
+
+    /// Whether Orekit's integrators show it states whose attitude has no rate. A predicate is taken to be one that does not say
+    /// what it depends on, which is the default.
+    pub(super) fn frozen(&self) -> bool {
+        match self {
+            Self::Enabled { .. } => false,
+            Self::Not(m) | Self::Slope { of: m, .. } | Self::Shifted { of: m, .. } => m.frozen(),
+            Self::All(m) | Self::Any(m) => m.iter().all(Self::frozen),
+            _ => true,
         }
     }
 

@@ -1,6 +1,7 @@
 //! Manoeuvres and attitudes. An attitude is given by a number: 0 constant, 1 towards the point of the ellipsoid right
 //! below, 2 towards the Earth's centre, 3 and up for the local axes of `AXES`. A rotation is the constant
 //! attitude, or what follows the local axes.
+use super::events::Watched;
 use super::{propagate_batch, Context, Job, Settings};
 use crate::attitude::Attitude;
 use crate::lof::{Axes, Lof};
@@ -53,12 +54,18 @@ pub struct Maneuver {
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_propagate_maneuvers(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver) -> i64 {
+    unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, count, maneuvers, None) }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn propagate_maneuvers(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
+    out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver, watch: Option<&Watched>) -> i64 {
     let mut all = vec![Maneuvers { burns: Vec::new(), impulses: Vec::new(), earth: &ctx.earth }; n];
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     for m in unsafe { slice::from_raw_parts(maneuvers, count) } {
         if add(&mut all, m, ellipsoid).is_none() { return -2; }
     }
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, if count == 0 { &[] } else { &all }) }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, if count == 0 { &[] } else { &all }, watch) }
 }
 
 fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> {
