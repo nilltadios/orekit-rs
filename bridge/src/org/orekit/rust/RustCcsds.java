@@ -12,7 +12,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. */
 public final class RustCcsds implements AutoCloseable {
-    public enum Kind { OPM, OMM, CDM, TDM, AEM }
+    public enum Kind { OPM, OMM, CDM, TDM, AEM, APM }
 
     /**
      * Part of a message, such as "header", "metadata" or "covariance", with its values by key, in SI units and radians.
@@ -130,7 +130,7 @@ public final class RustCcsds implements AutoCloseable {
         public double value(long row, int column) { return values.getAtIndex(JAVA_DOUBLE, row * width + column); }
     }
 
-    /** The observations or attitudes of the segments of a TDM or AEM; null if there are not so many tables. */
+    /** The observations or attitudes of the segments of a TDM, AEM or APM; null if there are not so many tables. */
     public Table table(int i) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(40, 8);

@@ -9,15 +9,19 @@ import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.orekit.attitudes.*;
 import org.orekit.data.DataSource;
+import org.orekit.files.ccsds.definitions.*;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.adm.*;
 import org.orekit.files.ccsds.ndm.adm.aem.*;
+import org.orekit.files.ccsds.ndm.adm.apm.*;
 import org.orekit.files.ccsds.ndm.cdm.*;
 import org.orekit.files.ccsds.ndm.odm.*;
 import org.orekit.files.ccsds.ndm.tdm.*;
 import org.orekit.files.ccsds.ndm.odm.StateVectorKey;
 import org.orekit.files.ccsds.ndm.odm.omm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.*;
+import org.orekit.files.ccsds.ndm.odm.opm.Maneuver;
+import org.orekit.files.ccsds.ndm.odm.opm.ManeuverKey;
 import org.orekit.files.ccsds.section.*;
 import org.orekit.frames.Frame;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
@@ -36,7 +40,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata", "segment without attitudes", "attitude without EPOCH", "incomplete attitude", "end of data without start",
+    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata", "segment without attitudes", "attitude without EPOCH", "incomplete attitude", "end of data without start", "message without EPOCH",
         "user-defined parameters in more than one object");
 
     record Input(Kind kind, String name, byte[] text) { }
@@ -85,6 +89,7 @@ public final class CcsdsParity {
             case OMM -> builder.buildOmmParser().parseMessage(source);
             case CDM -> builder.buildCdmParser().parseMessage(source);
             case TDM -> builder.buildTdmParser().parseMessage(source);
+            case APM -> builder.buildApmParser().parseMessage(source);
             case AEM -> builder.buildAemParser().parseMessage(source);
         };
     }
@@ -156,6 +161,20 @@ public final class CcsdsParity {
                     e.block("metadata", s.getMetadata(), MetadataKey.class, AdmMetadataKey.class, AdmCommonMetadataKey.class, AemMetadataKey.class);
                     endpoints(e, s.getMetadata().getEndpoints(), "ATTITUDE_DIR");
                     e.add("data", s.getData().getComments(), Map.of(), (a, b) -> false);
+                }
+            }
+            case Apm m -> {
+                e.header(m.getHeader());
+                for (var s : m.getSegments()) {
+                    ApmData d = s.getData();
+                    e.block("metadata", s.getMetadata(), MetadataKey.class, AdmMetadataKey.class, AdmCommonMetadataKey.class);
+                    e.add("data", d.getComments(), Map.of("EPOCH", String.valueOf(CcsdsKeys.show(d.getEpoch()))), (a, b) -> false);
+                    d.getQuaternionBlock().ifPresent(b -> { e.block("quaternion", b, ApmQuaternionKey.class); endpoints(e, b.getEndpoints(), "Q_DIR"); });
+                    d.getEulerBlock().ifPresent(b -> { e.block("Euler angles", b, EulerKey.class); endpoints(e, b.getEndpoints(), "EULER_DIR"); });
+                    d.getAngularVelocityBlock().ifPresent(b -> { e.block("angular velocity", b, AngularVelocityKey.class); endpoints(e, b.getEndpoints(), ""); });
+                    d.getSpinStabilizedBlock().ifPresent(b -> { e.block("spin", b, SpinStabilizedKey.class); endpoints(e, b.getEndpoints(), "SPIN_DIR"); });
+                    d.getInertiaBlock().ifPresent(b -> e.block("inertia", b, InertiaKey.class));
+                    for (var man : d.getManeuvers()) e.block("maneuver", man, org.orekit.files.ccsds.ndm.adm.apm.ManeuverKey.class);
                 }
             }
             default -> throw new IllegalStateException();
@@ -248,6 +267,26 @@ public final class CcsdsParity {
         };
     }
 
+    /** Lets an outer frame that Orekit cannot use alone be another one; that does not change the orientation. */
+    static void simplify(AttitudeEndpoints ends) {
+        FrameFacade frame = new FrameFacade(org.orekit.frames.FramesFactory.getEME2000(), CelestialBodyFrame.EME2000, null, null, "EME2000");
+        if (ends.getFrameA().asSpacecraftBodyFrame().isPresent()) ends.setFrameB(frame); else ends.setFrameA(frame);
+    }
+
+    static void attitudes(Apm m, RustCcsds rust) {
+        for (int i = 0; i < m.getSegments().size(); i++) {
+            ApmData d = m.getSegments().get(i).getData();
+            RustCcsds.Table table = rust.table(i);
+            d.getQuaternionBlock().ifPresent(b -> simplify(b.getEndpoints()));
+            d.getEulerBlock().ifPresent(b -> simplify(b.getEndpoints()));
+            d.getSpinStabilizedBlock().ifPresent(b -> simplify(b.getEndpoints()));
+            Attitude a = null;
+            try { a = d.getAttitude(null, null); } catch (org.orekit.errors.OrekitException e) { }
+            same("number of attitudes", a == null ? 0L : 1L, table.rows());
+            for (int j = 0; a != null && j < 10; j++) same("attitude, value " + j, motion(a.getOrientation())[j], table.value(0, j));
+        }
+    }
+
     static void attitudes(Aem m, RustCcsds rust) {
         for (int i = 0; i < m.getSegments().size(); i++) {
             List<TimeStampedAngularCoordinates> list = m.getSegments().get(i).getAngularCoordinates();
@@ -310,6 +349,7 @@ public final class CcsdsParity {
             sections(expected(java), rust.sections());
             if (java instanceof Omm m) sgp4(m, rust);
             if (java instanceof Aem m) attitudes(m, rust);
+            if (java instanceof Apm m) attitudes(m, rust);
             if (java instanceof Tdm m) for (int i = 0; i < m.getSegments().size(); i++) observations(m.getSegments().get(i).getData(), rust.table(i));
             return "read by both";
         } catch (IOException e) {
@@ -322,13 +362,45 @@ public final class CcsdsParity {
     static List<Input> files() throws IOException {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds");
         List<Input> files = new ArrayList<>();
-        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM, "tdm", Kind.TDM, "adm/aem", Kind.AEM).entrySet()) {
+        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM, "tdm", Kind.TDM, "adm/aem", Kind.AEM, "adm/apm", Kind.APM).entrySet()) {
             try (var list = Files.walk(resources.resolve(from.getKey()))) {
                 for (Path p : list.filter(Files::isRegularFile).toList()) files.add(new Input(from.getValue(), p.getFileName().toString(), Files.readAllBytes(p)));
             }
         }
         files.sort(Comparator.comparing(Input::kind).thenComparing(Input::name));
         return files;
+    }
+
+    static <T> T one(List<T> of) { return of.get(random.nextInt(of.size())); }
+
+    static final String[] TYPES = {
+        "QUATERNION", "QUATERNION/DERIVATIVE", "QUATERNION/RATE", "QUATERNION/ANGVEL", "EULER_ANGLE", "EULER_ANGLE/DERIVATIVE", "EULER_ANGLE/ANGVEL", "SPIN", "SPIN/NUTATION", "SPIN/NUTATION_MOM"
+    };
+
+    /** An attitude ephemeris with an unusual combination of properties: a slow or fast tumble, or values without any order. */
+    static Input attitudes(String type) {
+        boolean old = random.nextBoolean(), outward = random.nextBoolean(), wild = random.nextInt(4) == 0;
+        int rows = random.nextInt(2, 30), quaternion = type.startsWith("QUATERNION") ? 4 : 0;
+        int columns = switch (type) { case "EULER_ANGLE" -> 3; case "QUATERNION", "SPIN" -> 4; case "QUATERNION/DERIVATIVE" -> 8; case "EULER_ANGLE/DERIVATIVE", "EULER_ANGLE/ANGVEL" -> 6; default -> 7; };
+        StringBuilder s = new StringBuilder("CCSDS_AEM_VERS = " + (old ? "1.0" : "2.0") + "\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nOBJECT_ID = 2100-017F\n");
+        s.append(outward ? "REF_FRAME_A = SC_BODY_1\nREF_FRAME_B = EME2000\n" : "REF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\n");
+        if (old) s.append("ATTITUDE_DIR = " + one(List.of("A2B", "B2A")) + "\nQUATERNION_TYPE = " + one(List.of("FIRST", "LAST")) + "\n");
+        s.append("TIME_SYSTEM = TAI\nSTART_TIME = 2021-12-31T00:00:00\nSTOP_TIME = 2022-01-01T00:00:00\nATTITUDE_TYPE = " + type + "\nEULER_ROT_SEQ = ");
+        s.append(one(List.of("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX", "XYX", "XZX", "YXY", "YZY", "ZXZ", "ZYZ")));
+        s.append("\nRATE_FRAME = REF_FRAME_" + one(List.of("A", "B")) + "\nANGVEL_FRAME = SC_BODY_1\nINTERPOLATION_METHOD = HERMITE\nINTERPOLATION_DEGREE = " + random.nextInt(Math.min(rows, 9)) + "\nMETA_STOP\nDATA_START\n");
+        double[] start = random.doubles(columns, -1, 1).toArray(), rate = random.doubles(columns, -1, 1).toArray();
+        double time = 0, speed = Math.pow(10, random.nextDouble(-4, 1));
+        for (int i = 0; i < rows; i++) {
+            time += random.nextDouble(1, 30);
+            s.append(String.format("2021-12-31T00:%02d:%09.6f", (int) time / 60, time % 60));
+            for (int j = 0; j < columns; j++) {
+                double angle = random.nextInt(5) == 0 && wild ? 90 * random.nextInt(-2, 3) : 100 * start[j] + speed * time * rate[j];
+                double v = j < quaternion || columns == 8 ? Math.cos(j + start[j] + speed / 50 * time * rate[j]) : angle;
+                s.append(' ').append(wild && random.nextBoolean() ? (float) v : v);
+            }
+            s.append('\n');
+        }
+        return new Input(Kind.AEM, "made-up", s.append("DATA_STOP\n").toString().getBytes(StandardCharsets.UTF_8));
     }
 
     public static void main(String[] args) throws Exception {
@@ -345,6 +417,13 @@ public final class CcsdsParity {
             if (outcome.equals("read by both")) read++;
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
+        }
+        for (String type : args.length > 2 && !args[2].equals("AEM") ? new String[0] : TYPES) {
+            compared = differ = 0;
+            Map<String, Integer> outcomes = new TreeMap<>();
+            for (int i = 0; i < 5 * copies; i++) outcomes.merge(compare(attitudes(type)).replaceAll("line \\d+: ", ""), 1, Integer::sum);
+            if (differ > 0) failed++;
+            System.out.printf("%s made-up attitudes of type %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", type, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
         for (Kind kind : Kind.values()) {
             compared = differ = 0;

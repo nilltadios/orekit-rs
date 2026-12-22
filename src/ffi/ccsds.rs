@@ -1,21 +1,21 @@
 //! CCSDS messages other than OEM.
 use super::Context;
-use crate::ccsds::{Aem, Cdm, Defaults, Dump, Message, Motion, Omm, Opm, Tdm};
+use crate::ccsds::{Aem, Apm, Cdm, Defaults, Dump, Message, Motion, Omm, Opm, Tdm};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
-pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm), Aem(Aem) }
+pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm), Aem(Aem), Apm(Apm) }
 
 impl File {
-    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m, Self::Aem(m) => m } }
+    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m, Self::Aem(m) => m, Self::Apm(m) => m } }
 }
 
 /// Text or an error message on its way to the caller, who asks for its length first.
 pub type Text = Result<String, String>;
 
-/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM or 4: AEM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
+/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM or 5: APM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
 /// Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
@@ -29,6 +29,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
         2 => Cdm::parse(bytes, utc).map(File::Cdm),
         3 => Tdm::parse(bytes, utc).map(File::Tdm),
         4 => Aem::parse(bytes, utc).map(File::Aem),
+        5 => Apm::parse(bytes, utc).map(File::Apm),
         _ => Err("unknown kind of message".into()),
     };
     match read {

@@ -28,8 +28,10 @@ pub struct Attitudes {
     sorted: Option<(Vec<Epoch>, Vec<f64>)>,
 }
 
-pub(super) static METADATA: Table = Table::new("metadata", &[
-    Key::new("TIME_SYSTEM", Type::TimeSystem), free("OBJECT_NAME"), Key::new("CENTER_NAME", Type::Center), upper("OBJECT_ID"),
+/// What every attitude message says about its satellite.
+pub(super) const METADATA_KEYS: [Key; 4] = [Key::new("TIME_SYSTEM", Type::TimeSystem), free("OBJECT_NAME"), Key::new("CENTER_NAME", Type::Center), upper("OBJECT_ID")];
+static METADATA: Table = Table::new("metadata", &[
+    METADATA_KEYS[0], METADATA_KEYS[1], METADATA_KEYS[2], METADATA_KEYS[3],
     Key::new("REF_FRAME_A", Type::Frame(&[Celestial, Orbit, Spacecraft])).open(), Key::new("REF_FRAME_B", Type::Frame(&[Celestial, Orbit, Spacecraft])).open(),
     Key::new("ATTITUDE_DIR", Type::Test(|t| Some(t.chars().next()? == 'A'))).open(), date("START_TIME"), date("STOP_TIME"), date("USEABLE_START_TIME"),
     date("USEABLE_STOP_TIME"), Key::new("ATTITUDE_TYPE", Type::Named(KINDS)), Key::new("QUATERNION_TYPE", Type::Test(|t| Some(t == "FIRST"))),
@@ -37,7 +39,7 @@ pub(super) static METADATA: Table = Table::new("metadata", &[
     Key::new("ANGVEL_FRAME", Type::Frame(&[Celestial, Orbit, Spacecraft])).open(), upper("INTERPOLATION_METHOD"), integer("INTERPOLATION_DEGREE"),
 ]);
 
-pub(super) static FORMAT: Format = Format { root: "aem", version: "CCSDS_AEM_VERS", what: "an attitude ephemeris message", since: [2.0, 2.0], then: State::Structure };
+static FORMAT: Format = Format { root: "aem", version: "CCSDS_AEM_VERS", what: "an attitude ephemeris message", since: [2.0, 2.0], then: State::Structure };
 
 const LINES: u8 = 0;
 /// Attitudes in XML, and what is in one.
@@ -151,17 +153,17 @@ pub(super) fn second_frame(block: &mut Block, t: &Token) -> Outcome {
 }
 
 /// Checks both frames and their direction; one of them has to be that of the spacecraft.
-pub(super) fn check_frames(block: &Block, version: f64) -> Outcome {
+pub(super) fn check_frames(block: &Block, direction: &str, version: f64) -> Outcome {
     block.require(&["REF_FRAME_A", "REF_FRAME_B"])?;
     let spacecraft = |name: &str| block.frame(name).is_some_and(|f| f.kind == Spacecraft);
     if spacecraft("REF_FRAME_A") == spacecraft("REF_FRAME_B") { return Err("one of both frames has to be that of the spacecraft".into()); }
-    if version < 2.0 { block.require(&["ATTITUDE_DIR"]) }
-        else if block.flag("ATTITUDE_DIR") == Some(false) { Err("ATTITUDE_DIR is not allowed in this version of the format".into()) } else { Ok(()) }
+    if version < 2.0 { block.require(&[direction]) }
+        else if block.flag(direction) == Some(false) { Err(format!("{direction} has a value that is not allowed in this version of the format")) } else { Ok(()) }
 }
 
 /// Whether the rotations go from the outer frame to the spacecraft.
-pub(super) fn to_body(block: &Block) -> Outcome<bool> {
-    Ok(block.flag("ATTITUDE_DIR").unwrap_or(true) == (block.frame("REF_FRAME_B").ok_or("REF_FRAME_B is missing")?.kind == Spacecraft))
+pub(super) fn to_body(block: &Block, direction: &str) -> Outcome<bool> {
+    Ok(block.flag(direction).unwrap_or(true) == (block.frame("REF_FRAME_B").ok_or("REF_FRAME_B is missing")?.kind == Spacecraft))
 }
 
 impl Reader<'_> {
@@ -171,7 +173,7 @@ impl Reader<'_> {
         let body_rate = m.flag("RATE_FRAME").unwrap_or(false) != (m.frame("REF_FRAME_A").ok_or("REF_FRAME_A is missing")?.kind == Spacecraft);
         let layout = Layout {
             kind: m.text("ATTITUDE_TYPE").and_then(Sort::new).ok_or("ATTITUDE_TYPE is missing")?, scalar_first: m.flag("QUATERNION_TYPE").unwrap_or(false),
-            to_body: to_body(m)?, order: m.text("EULER_ROT_SEQ").and_then(Order::new), body_rate,
+            to_body: to_body(m, "ATTITUDE_DIR")?, order: m.text("EULER_ROT_SEQ").and_then(Order::new), body_rate,
         };
         // the zero acceleration of an inverted motion can have signs
         let width = if layout.to_body || layout.kind.width() == 4 { layout.kind.width() } else { 10 };
@@ -324,7 +326,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn end_metadata(&mut self) -> Outcome {
         let (m, version) = (self.metadata.as_ref().ok_or("no metadata")?, self.core.header.version);
         m.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"])?;
-        check_frames(m, version)?;
+        check_frames(m, "ATTITUDE_DIR", version)?;
         m.require(&["ATTITUDE_TYPE", "START_TIME", "STOP_TIME"])?;
         match m.text("ATTITUDE_TYPE") {
             Some("QUATERNION" | "QUATERNION_DERIVATIVE") if version < 2.0 => m.require(&["QUATERNION_TYPE"])?,

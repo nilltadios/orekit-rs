@@ -28,6 +28,7 @@ impl<'a> Reader<'a> {
         names.next_if_eq(&"encoding");
         names.next_if_eq(&"standalone");
         if header.at != end || !version || names.next().is_some() { return Err("wrong XML declaration".into()); }
+        if attributes[0].1 != "1.0" { return Err(format!("XML {} is not supported", attributes[0].1)); }
         let encoding = attributes.iter().find(|a| a.0 == "encoding").map_or("UTF-8".into(), |a| a.1.to_ascii_uppercase());
         let known = matches!(&*encoding, "UTF-8" | "UTF8") || text.is_ascii() && matches!(&*encoding, "US-ASCII" | "ASCII" | "ISO-8859-1" | "WINDOWS-1252");
         if !known { return Err(format!("the encoding {encoding} is not supported")); }

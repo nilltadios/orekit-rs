@@ -23,7 +23,7 @@ final class CcsdsKeys {
     record Key(String name, Field field, int i, int j) { }
 
     private static final Map<List<Class<?>>, List<Key>> CACHE = new ConcurrentHashMap<>();
-    private static final Pattern CONSTANT = Pattern.compile("(?m)^ {4}([A-Z][A-Z0-9_]*)\\s*\\(\\(\\w+, \\w+, (\\w+)\\) ->");
+    private static final Pattern CONSTANT = Pattern.compile("(?m)^ {4}([A-Z][A-Z0-9_]*)\\s*\\(\\(\\w+, \\w+, (\\w+)(?:, \\w+)?\\) ->");
 
     private CcsdsKeys() { }
 
@@ -44,7 +44,7 @@ final class CcsdsKeys {
                 int from = m.end();
                 more = m.find();
                 String body = text.substring(from, more ? m.start() : text.length());
-                Matcher setter = Pattern.compile(object + "\\s*(?:::|\\.)\\s*((?:set|add(?!Comment))\\w+)").matcher(body), index = Pattern.compile("processAs(?:Doubly)?(?:Indexed|Labeled)\\w*\\((\\d+), (?:(\\d+),)?").matcher(body);
+                Matcher setter = Pattern.compile(object + "\\s*(?:::|\\.)\\s*((?:set(?!Labeled)|add(?!Comment))\\w+)").matcher(body), index = Pattern.compile("processAs(?:Doubly)?(?:Indexed|Labeled)\\w*\\((\\d+), (?:(\\d+),)?").matcher(body);
                 if (!setter.find()) continue;
                 boolean indexed = index.find();
                 Key written = written(container, setter.group(1));
