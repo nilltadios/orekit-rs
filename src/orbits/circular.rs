@@ -23,9 +23,9 @@ impl Circular {
         Equinoctial { a, ex: ex * c - ey * s, ey: ey * c + ex * s, hx: c * t, hy: s * t, longitude: f64::NAN, kind: Anomaly::Eccentric }
     }
 
-    /// Partial derivatives with the mean latitude argument.
+    /// Partial derivatives with the mean latitude argument; those for the position are zero unless `BOTH`.
     #[inline(always)]
-    fn mean_partials(&self, mu: f64, p: Vector3, vel: Vector3, (sr, cr): (f64, f64)) -> Partials {
+    fn mean_partials<const BOTH: bool>(&self, mu: f64, p: Vector3, vel: Vector3, (sr, cr): (f64, f64)) -> Partials {
         let Self { a, ex, ey, .. } = *self;
         let pv = p.dot(vel);
         let r2 = p.norm_sq();
@@ -80,7 +80,7 @@ impl Circular {
             let latitude = Vector3::combine([c3[row][0], c3[row][1], m4, m5, -sle / a, cle / a], [p, vel, dex, dey, du, dv]);
             [da, dex, dey, di, dnode, latitude]
         };
-        Partials { position: half_rows(true, p.scale(2.0 * a_r * a_r2)), velocity: half_rows(false, vel.scale(2.0 * (a * a) / mu)) }
+        Partials { position: if BOTH { half_rows(true, p.scale(2.0 * a_r * a_r2)) } else { [Vector3::ZERO; 6] }, velocity: half_rows(false, vel.scale(2.0 * (a * a) / mu)) }
     }
 
     /// The latitude argument from the mean one, which grows at `rate`.
@@ -152,7 +152,7 @@ impl Elements for Circular {
     }
 
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {
-        self.mean_partials(mu, p, v, sin_cos(self.node)).with_argument(kind, self.ex, self.ey, || sin_cos(self.angle(Anomaly::Eccentric)))
+        self.mean_partials::<true>(mu, p, v, sin_cos(self.node)).with_argument(kind, self.ex, self.ey, || sin_cos(self.angle(Anomaly::Eccentric)))
     }
 
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) {
@@ -170,7 +170,7 @@ impl Elements for Circular {
         let node = sin_cos(self.node);
         let (eccentric, at, rate) = argument::locate(self.kind, self.latitude, self.ex, self.ey, (mu / self.a).sqrt() / self.a);
         let (position, velocity) = Equinoctial { longitude: eccentric + self.node, ..self.equinoctial(node) }.position_velocity(mu);
-        let mut partials = self.mean_partials(mu, position, velocity, node).velocity;
+        let mut partials = self.mean_partials::<false>(mu, position, velocity, node).velocity;
         partials[5] = argument::partials(self.kind, self.ex, self.ey, at, [partials[1], partials[2], partials[5]]);
         Response { position, velocity, partials, rate }
     }

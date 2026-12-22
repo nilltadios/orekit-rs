@@ -11,8 +11,38 @@ F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is n
 arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
 gives the state after it (F47).
+P1 to P3, reproduced by the same command, are about state transition matrices: the port copies P1, and P3 for `SolarRadiationPressure`; it always keeps the two
+values of P2 apart, as Orekit does without matrices.
 
 ## Affects results
+
+**P3. State transition matrices are wrong with sunlight pressure and the Earth's shadow, hugely with `ConicallyShadowedLightFluxModel`.**
+For a satellite of 500 kg and 5 m^2 at 7,000 km, a day long, compared with differences of propagations started 1 m or 1 mm/s
+apart (largest error over largest value, position by position):
+
+| Tolerance | no sunlight | `SolarRadiationPressure` | `ConicallyShadowedLightFluxModel` |
+|---|---|---|---|
+| 1 m | 4.0e-6 | 1.5e-4 | 36 |
+| 1 mm | 6.6e-9 | 1.4e-4 | 140 |
+| 0.01 mm | 1.1e-8 | 2.7e-5 | 21 |
+
+Starting 0.1 mm away changes the matrix by 5.3e-9 without sunlight, by up to 3.6e-4 with `SolarRadiationPressure` and by 0.3 to 2 times its largest value with the other model.
+The trajectories themselves are not affected. (For sixteen low orbits, `PartialsBench` finds matrices up to 2.8e-3 apart between
+Orekit's usual Earth frame and the exact one of the port.) One source of error is the derivative of the lighting ratio next to the edges of the
+shadow, where it should fall to zero with the square root of the distance: 1 mm from the edge of the umbra it is 2.7e-4 per metre
+in `SolarRadiationPressure` and 6.7e-7 in the other model instead of 4.7e-9, and at 100 m both are right. The steps
+after an edge start on it. That this explains the errors of the matrices was not shown, and for
+`ConicallyShadowedLightFluxModel`, which the port does not have, the cause was not traced.
+
+**P1. State transition matrices ignore how an impulse depends on the state.** Compared with differences over 8,000 s, the
+matrix is right to 3e-8 when an impulse of 100 m/s has a fixed direction and date. It is off by 0.3 to 0.7% of its largest values
+when the impulse is along the velocity (`LofOffset`), and by 9% when it is set off by the ascending node. The matrix is
+carried through `ImpulseManeuver` unchanged, without a warning, and the documentation of `setupMatricesComputation` does not mention it.
+
+**P2. Asking for matrices can change the trajectory.** With an orbit whose mu is 1e-6 larger than that of the gravity field, the
+propagator uses both values. After `setupMatricesComputation`, the gravity field takes the mu of the orbit, even if no parameter
+is selected, and the satellite is 1.1 m away after a day. `setUpRegularParametersJacobiansColumns` puts all parameters in a
+`ParameterDriversList`, which gives those of the same name the same value.
 
 **F33. A GNSS propagator made through a message's factory is thousands of kilometres off after two hours.**
 For a GPS message with a mean motion correction deltaN0 = 3.79e-9 rad/s and no rate deltaN0Dot, the propagator from

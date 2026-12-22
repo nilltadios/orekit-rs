@@ -51,9 +51,9 @@ pub fn ellipse(k: &Keplerian, mu: f64, p: Vector3, v: Vector3, (si, ci): SinCos,
     }
 }
 
-/// The same for a hyperbola.
+/// The same for a hyperbola; those for the position are zero unless `BOTH`.
 #[inline(always)]
-pub fn hyperbola(k: &Keplerian, mu: f64, p: Vector3, v: Vector3, (si, ci): SinCos) -> Partials {
+pub fn hyperbola<const BOTH: bool>(k: &Keplerian, mu: f64, p: Vector3, v: Vector3, (si, ci): SinCos) -> Partials {
     let (a, e) = (k.a, k.e);
     let momentum = p.cross(v);
     let r2 = p.norm_sq();
@@ -99,7 +99,8 @@ pub fn hyperbola(k: &Keplerian, mu: f64, p: Vector3, v: Vector3, (si, ci): SinCo
         let cu = Vector3::combine([ux, -(pv * ux) * ux], [other, bu]);
         [da.scale(-1.0), de, di, dperigee, dnode, Vector3::combine([1.0, -e / (1.0 + r / abs_a)], [au, cu])]
     };
-    Partials { position: half_rows(p.scale(-2.0 * (a * a) / (r * r2)), v, true), velocity: half_rows(v.scale(-2.0 * (a * a) / mu), p, false) }
+    Partials { position: if BOTH { half_rows(p.scale(-2.0 * (a * a) / (r * r2)), v, true) } else { [Vector3::ZERO; 6] },
+        velocity: half_rows(v.scale(-2.0 * (a * a) / mu), p, false) }
 }
 
 /// Partial derivatives of the eccentric and true anomalies from those of the mean anomaly and `de`, for an ellipse.

@@ -33,6 +33,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
 | Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
+| State transition matrices with all these forces, in Cartesian coordinates or elements; derivatives for the central attraction, drag and reflection coefficients and thrusts | `src/propagation/partials` | `PartialsParity` |
+| Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
@@ -44,6 +46,10 @@ orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinishe
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
 there either.
 Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Attitudes are rotations without rates, seen from GCRF, and sequences of laws are missing.
+Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
+durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
+good to about 1e-3 with sunlight and shadow (P1 and P3 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
+velocity, not between other frames, and are not shifted in time or interpolated.
 Keep using Java for those.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
@@ -64,12 +70,12 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
-| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PiecesBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

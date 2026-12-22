@@ -278,7 +278,7 @@ impl Elements for Keplerian {
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {
         let ellipse = self.a > 0.0;
         let mut partials = if ellipse { keplerian_partials::ellipse(self, mu, p, v, sin_cos(self.i), sin_cos(self.perigee)) }
-            else { keplerian_partials::hyperbola(self, mu, p, v, sin_cos(self.i)) };
+            else { keplerian_partials::hyperbola::<true>(self, mu, p, v, sin_cos(self.i)) };
         if kind == Anomaly::Mean { return partials; }
         let eccentric = self.angle(Anomaly::Eccentric);
         for half in [&mut partials.position, &mut partials.velocity] {
@@ -312,7 +312,7 @@ impl Elements for Keplerian {
         let (position, velocity) = self.place(mu, directions, at);
         let [_, perigee, inclination] = directions;
         let mut partials = if ellipse { keplerian_partials::ellipse(self, mu, position, velocity, inclination, perigee).velocity }
-            else { keplerian_partials::hyperbola(self, mu, position, velocity, inclination).velocity };
+            else { keplerian_partials::hyperbola::<false>(self, mu, position, velocity, inclination).velocity };
         let n = mean_motion(self.a, mu);
         if kind == Anomaly::Mean { return Response { position, velocity, partials, rate: n }; }
         let anomalies = if ellipse { keplerian_partials::ellipse_anomalies(e, at, partials[5], partials[1]) }
