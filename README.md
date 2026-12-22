@@ -44,6 +44,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 |---|---|
 | `tools/build.sh` | builds the library and the bridge |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
+| `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
@@ -72,6 +73,8 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary 
 | SDP4, geosynchronous, 1 thread | 752 ns/point | 201 ns/point | 3.7 |
 | SDP4, 12-hour eccentric, 1 thread | 991 ns/point | 350 ns/point | 2.8 |
 | GCRF to ITRF, exact, 1 thread | 70 us/date | 19 us/date | 3.8 |
+| GCRF to true of date (TOD), IERS 2010, exact, 1 thread | 230 us/date | 32 us/date | 7 |
+| GCRF to ITRF through the equinox, IERS 2010, exact, 1 thread | 470 us/date | 32 us/date | 15 |
 | One satellite-day, gravity 36x36, exact frames, 16 threads | 20.3 ms | 4.0 ms | 5.0 |
 | Same, Orekit's usual frame against Rust `fast` | 2.07 ms | 0.51 ms | 4.0 |
 | One satellite-day, gravity 120x120, usual against `fast` | 12.9 ms | 3.6 ms | 3.5 |
