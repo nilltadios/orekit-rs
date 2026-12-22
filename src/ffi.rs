@@ -1,13 +1,14 @@
 //! C interface used by the Java bridge (`bridge/`).
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
+use crate::frames::{map_dates, Earth, Eop};
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 1;
+pub const ABI_VERSION: i32 = 2;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -61,18 +62,18 @@ pub unsafe extern "C" fn orekit_rs_geometry_probe(input: *const f64, out: *mut f
 }
 
 /// Data shared by the functions below; created once and then only read, so it can be used from many threads.
-pub struct Context { utc: Utc }
+pub struct Context { earth: Earth }
 
-/// Creates a context from the text of `tai-utc.dat`. Returns null if it cannot be parsed.
+/// Creates a context from the text of `tai-utc.dat` and of `finals2000A.all` (which may be empty: no Earth
+/// orientation corrections). `tides` adds the ocean tide corrections. Returns null if parsing fails.
 /// # Safety
-/// `text` must point to `len` bytes.
+/// `text` must point to `len` bytes and `eop` to `eop_len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_context_new(text: *const u8, len: usize) -> *mut Context {
-    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    match Utc::parse_tai_utc_dat(&text) {
-        Ok(utc) => Box::into_raw(Box::new(Context { utc })),
-        Err(_) => std::ptr::null_mut(),
-    }
+pub unsafe extern "C" fn orekit_rs_context_new(text: *const u8, len: usize, eop: *const u8, eop_len: usize, tides: i32) -> *mut Context {
+    let read = |p, n| String::from_utf8_lossy(unsafe { slice::from_raw_parts(p, n) });
+    let earth = Utc::parse_tai_utc_dat(&read(text, len))
+        .and_then(|utc| Ok(Earth { eop: Eop::parse_finals2000a(&read(eop, eop_len), &utc, tides != 0)?, utc }));
+    earth.map_or(std::ptr::null_mut(), |earth| Box::into_raw(Box::new(Context { earth })))
 }
 
 /// # Safety
@@ -80,10 +81,11 @@ pub unsafe extern "C" fn orekit_rs_context_new(text: *const u8, len: usize) -> *
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_context_free(ctx: *mut Context) { drop(unsafe { Box::from_raw(ctx) }); }
 
-fn scale(ctx: &Context, id: i32) -> Option<Scale<'_>> {
+fn scale<'a>(ctx: &'a Context, id: i32, dut1: &'a dyn Fn(Epoch) -> f64) -> Option<Scale<'a>> {
     Some(match id {
         0 => Scale::Tai, 1 => Scale::Tt, 2 => Scale::Tdb, 3 => Scale::Tcg, 4 => Scale::Tcb, 5 => Scale::Gps,
-        6 => Scale::Beidou, 7 => Scale::Utc(&ctx.utc),
+        6 => Scale::Beidou, 7 => Scale::Utc(&ctx.earth.utc),
+        8 => Scale::Ut1(&ctx.earth.utc, dut1), 9 => Scale::Gmst(&ctx.earth.utc, dut1),
         _ => return None,
     })
 }
@@ -94,7 +96,8 @@ fn scale(ctx: &Context, id: i32) -> Option<Scale<'_>> {
 /// `epochs` must point to `2n` integers and `out` to `9n`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_to_calendar(ctx: &Context, id: i32, n: usize, epochs: *const i64, out: *mut i64) -> i32 {
-    let Some(s) = scale(ctx, id) else { return 1 };
+    let dut1 = |d| ctx.earth.eop.at(d).ut1_utc;
+    let Some(s) = scale(ctx, id, &dut1) else { return 1 };
     let (e, o) = unsafe { (slice::from_raw_parts(epochs, 2 * n), slice::from_raw_parts_mut(out, 9 * n)) };
     for (e, o) in e.chunks_exact(2).zip(o.chunks_exact_mut(9)) {
         let date = Epoch(TimeOffset { seconds: e[0], attos: e[1] });
@@ -111,7 +114,8 @@ pub unsafe extern "C" fn orekit_rs_to_calendar(ctx: &Context, id: i32, n: usize,
 /// `cal` must point to `7n` integers and `out` to `2n`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_from_calendar(ctx: &Context, id: i32, n: usize, cal: *const i64, out: *mut i64) -> i32 {
-    let Some(s) = scale(ctx, id) else { return 1 };
+    let dut1 = |d| ctx.earth.eop.at(d).ut1_utc;
+    let Some(s) = scale(ctx, id, &dut1) else { return 1 };
     let (c, o) = unsafe { (slice::from_raw_parts(cal, 7 * n), slice::from_raw_parts_mut(out, 2 * n)) };
     for (c, o) in c.chunks_exact(7).zip(o.chunks_exact_mut(2)) {
         let Some(date) = Date::new(c[0] as i32, c[1] as i32, c[2] as i32) else { return 2 };
@@ -131,7 +135,7 @@ pub unsafe extern "C" fn orekit_rs_tles_new(ctx: &Context, n: usize, lines: *con
     let bytes = unsafe { slice::from_raw_parts(lines, 138 * n) };
     let mut models = Vec::with_capacity(n);
     for (k, b) in bytes.chunks_exact(138).enumerate() {
-        let parsed = std::str::from_utf8(b).ok().filter(|s| s.is_ascii()).and_then(|s| Tle::parse(&s[..69], &s[69..], &ctx.utc).ok());
+        let parsed = std::str::from_utf8(b).ok().filter(|s| s.is_ascii()).and_then(|s| Tle::parse(&s[..69], &s[69..], &ctx.earth.utc).ok());
         match parsed {
             Some(t) => models.push(Sgp4::new(t)),
             None => { unsafe { *bad = k as i64 }; return std::ptr::null_mut(); }
@@ -153,4 +157,31 @@ pub unsafe extern "C" fn orekit_rs_tles_free(tles: *mut Vec<Sgp4>) { drop(unsafe
 pub unsafe extern "C" fn orekit_rs_tles_propagate(tles: &Vec<Sgp4>, dates: usize, epochs: *const Epoch, out: *mut f64, threads: i32) -> i64 {
     let (e, o) = unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, 6 * dates * tles.len())) };
     propagate_grid(tles, e, o, threads.max(1) as usize) as i64
+}
+
+/// GCRF to ITRF at `n` dates; 7 doubles each: quaternion q0..q3, then angular velocity (rad/s, in ITRF).
+/// # Safety
+/// `epochs` must point to `2n` integers and `out` to `7n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gcrf_to_itrf(ctx: &Context, n: usize, epochs: *const Epoch, out: *mut [f64; 7], threads: i32) {
+    let (e, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
+    map_dates(e, o, threads.max(1) as usize, |d| {
+        let s = ctx.earth.gcrf_to_itrf(d);
+        let (q, w) = (s.rotation, s.rate);
+        [q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z]
+    });
+}
+
+/// Moves `n` states (x, y, z, vx, vy, vz), one per date, from GCRF to ITRF (`inverse` = 0) or back, in place.
+/// # Safety
+/// `epochs` must point to `2n` integers and `states` to `6n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_transform_states(ctx: &Context, n: usize, epochs: *const Epoch, states: *mut [f64; 6], inverse: i32) {
+    let (e, s) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(states, n)) };
+    for (&d, s) in e.iter().zip(s) {
+        let mut t = ctx.earth.gcrf_to_itrf(d);
+        if inverse != 0 { t = t.inverse(); }
+        let (p, v) = t.position_velocity(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]));
+        *s = [p.x, p.y, p.z, v.x, v.y, v.z];
+    }
 }

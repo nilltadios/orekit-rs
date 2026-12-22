@@ -1,0 +1,14 @@
+package org.orekit.rust;
+
+import java.io.File;
+import java.nio.file.Path;
+import org.orekit.data.*;
+
+/** Points Orekit at the same data folder the Rust side reads. */
+final class Setup {
+    static Path orekitData() {
+        Path data = Path.of(System.getProperty("orekit.data"));
+        DataContext.getDefault().getDataProvidersManager().addProvider(new DirectoryCrawler(new File(data.toString())));
+        return data;
+    }
+}

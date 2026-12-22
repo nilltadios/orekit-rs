@@ -1,0 +1,96 @@
+//! Celestial and Earth-fixed frames, IERS 2010 conventions.
+//!
+//! Orekit's ready-made frames interpolate between cached points, so their last digits depend on which
+//! dates were asked before. This module always computes the exact transform, which is what Orekit's
+//! `FramesFactory.getNonInterpolatingTransform` returns.
+mod eop;
+mod poisson;
+mod series;
+pub use eop::{Eop, EopEntry, EopValues};
+
+use crate::math::fast::{atan2, sin_cos, TWO_PI};
+use crate::math::{Convention, Rotation, Vector3};
+use crate::time::{Epoch, Utc, JULIAN_CENTURY, JULIAN_DAY};
+use poisson::Arguments;
+use series::XYS;
+
+/// Rotation from one frame to another, with the angular velocity of the second relative to the first
+/// (expressed in the second).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spin { pub rotation: Rotation, pub rate: Vector3 }
+
+impl Spin {
+    pub fn position(&self, p: Vector3) -> Vector3 { self.rotation.apply(p) }
+    pub fn position_velocity(&self, p: Vector3, v: Vector3) -> (Vector3, Vector3) {
+        let p = self.rotation.apply(p);
+        (p, self.rotation.apply(v) - self.rate.cross(p))
+    }
+    pub fn inverse(&self) -> Self {
+        Self { rotation: self.rotation.revert(), rate: -self.rotation.apply_inverse(self.rate) }
+    }
+}
+
+const ERA_1A: f64 = TWO_PI / JULIAN_DAY;
+const ERA_1B: f64 = ERA_1A * 0.00273781191135448;
+const ERA_RATE: f64 = ERA_1A + ERA_1B;
+
+/// Earth rotation angle, given UT1-TAI in seconds.
+fn era_from_ut1(date: Epoch, ut1_tai: f64) -> f64 {
+    let dt = date.0.to_f64();
+    let whole = 86400.0 * (dt as i64 / 86400) as f64;
+    let rest = (dt - whole) + ut1_tai;
+    TWO_PI * 0.7790572732640 + ERA_1A * rest + ERA_1B * (whole + rest)
+}
+
+/// Earth orientation: leap seconds plus the IERS history.
+pub struct Earth { pub utc: Utc, pub eop: Eop }
+
+impl Earth {
+    /// GCRF to CIRF: precession, nutation and frame bias.
+    pub fn gcrf_to_cirf(&self, date: Epoch, e: &EopValues) -> Rotation {
+        let [x, y, s] = XYS.value(&Arguments::new(date));
+        let (x, y) = (x + e.dx, y + e.dy);
+        let s = s - x * y / 2.0;
+        let r2 = x * x + y * y;
+        let z = 1.0 + (1.0 - r2).sqrt();
+        let r = r2.sqrt();
+        let (sin, cos) = sin_cos(0.5 * (s + atan2(y, x)));
+        let xr = x + r;
+        let (xc, xs, yc, ys) = (xr * cos, xr * sin, y * cos, y * sin);
+        Rotation::normalized(z * (xc + ys), -r * (yc + xs), r * (xc - ys), z * (yc - xs))
+    }
+
+    /// CIRF to TIRF: rotation about the pole.
+    pub fn cirf_to_tirf(&self, date: Epoch, e: &EopValues) -> Spin {
+        let ut1_tai = (self.utc.offset_from_tai(date) + crate::time::TimeOffset::from_f64(e.ut1_utc)).to_f64();
+        let rate = 7.292115146706979e-5 * (1.0 - e.lod / JULIAN_DAY);
+        Spin { rotation: Rotation::from_axis_angle(Vector3::PLUS_K, era_from_ut1(date, ut1_tai), Convention::FrameTransform),
+            rate: Vector3::new(rate * 0.0, rate * 0.0, rate) }
+    }
+
+    /// TIRF to ITRF: polar motion.
+    pub fn tirf_to_itrf(&self, date: Epoch, e: &EopValues) -> Rotation {
+        const S_PRIME_RATE: f64 = -47e-6 * (TWO_PI / 1296000.0);
+        let c = Convention::FrameTransform;
+        let turn = |axis, angle| Rotation::from_axis_angle(axis, angle, c);
+        let s = -S_PRIME_RATE * (date.since(Epoch::J2000) / JULIAN_CENTURY);
+        turn(Vector3::PLUS_I, e.y).compose(turn(Vector3::PLUS_J, e.x).compose(turn(Vector3::PLUS_K, s), c), c).revert()
+    }
+
+    /// GCRF to ITRF.
+    pub fn gcrf_to_itrf(&self, date: Epoch) -> Spin {
+        let c = Convention::FrameTransform;
+        let e = self.eop.at(date);
+        let polar = self.tirf_to_itrf(date, &e);
+        let spin = self.cirf_to_tirf(date, &e);
+        Spin { rotation: self.gcrf_to_cirf(date, &e).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
+    }
+}
+
+/// Transforms for many dates on several threads, `f` being called once per date.
+pub fn map_dates<T: Send>(dates: &[Epoch], out: &mut [T], threads: usize, f: impl Fn(Epoch) -> T + Sync) {
+    let share = dates.len().div_ceil(threads.max(1)).max(1);
+    let run = |d: &[Epoch], o: &mut [T]| for (o, &d) in o.iter_mut().zip(d) { *o = f(d); };
+    if share >= dates.len() { return run(dates, out); }
+    std::thread::scope(|s| for (d, o) in dates.chunks(share).zip(out.chunks_mut(share)) { s.spawn(|| run(d, o)); });
+}

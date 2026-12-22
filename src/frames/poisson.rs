@@ -1,0 +1,127 @@
+//! Sums of periodic terms with secular amplitudes (Poisson series), as used for nutation and tides.
+use super::series::{ARGUMENTS, GMST_MINUS_ERA};
+use super::{era_from_ut1, ERA_RATE};
+use crate::math::lanes::Lanes;
+use crate::time::{Epoch, JULIAN_CENTURY};
+use std::f64::consts::PI;
+
+const W: usize = 8;
+/// Largest number of terms in any series, for the on-stack work space.
+const MAX: usize = 2048;
+
+pub struct Series<const K: usize> {
+    /// The first `near` terms involve only the Moon and the Sun.
+    pub near: usize,
+    pub multipliers: &'static [[i8; 15]],
+    pub sums: [Sum; K],
+}
+
+/// One output: a polynomial plus terms (argument index, sine and cosine amplitudes).
+pub struct Sum {
+    pub polynomial: &'static [f64],
+    pub terms: &'static [(u16, f64, f64)],
+    /// Terms whose amplitudes vary with time: position in `terms`, then sine and cosine polynomials.
+    pub high: &'static [(u16, &'static [f64], &'static [f64])],
+}
+
+#[inline]
+pub fn polynomial(c: &[f64], t: f64) -> f64 { c.iter().rev().fold(0.0, |p, &a| p * t + a) }
+
+/// Derivative with respect to seconds of a polynomial in Julian centuries.
+fn polynomial_rate(c: &[f64], t: f64) -> f64 {
+    c.iter().enumerate().skip(1).rev().fold(0.0, |p, (i, &a)| p * t + i as f64 * a) / JULIAN_CENTURY
+}
+
+/// Fundamental arguments at one date: GMST+pi, then `ARGUMENTS` in order.
+pub struct Arguments { pub tc: f64, pub angle: [f64; 15], pub rate: [f64; 15] }
+
+impl Arguments {
+    pub fn new(date: Epoch) -> Self {
+        let tc = date.since(Epoch::J2000) / JULIAN_CENTURY;
+        let mut a = Self { tc, angle: [0.0; 15], rate: [0.0; 15] };
+        for (o, c) in a.angle[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial(c, tc); }
+        a
+    }
+    /// Adds what the ocean tide terms need: sidereal time (from TT in place of UT1) and all rates.
+    pub fn with_tides(mut self, date: Epoch) -> Self {
+        self.angle[0] = era_from_ut1(date, 32.184) + polynomial(GMST_MINUS_ERA, self.tc) + PI;
+        self.rate[0] = ERA_RATE + polynomial_rate(GMST_MINUS_ERA, self.tc);
+        for (o, c) in self.rate[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial_rate(c, self.tc); }
+        self
+    }
+}
+
+/// Phase of each term (`angle` or `rate`), eight at a time.
+#[inline(always)]
+fn phase(m: &[[i8; 15]], a: &[f64; 15], planets: bool) -> Lanes<W> {
+    let col = |k: usize| Lanes::<W>(std::array::from_fn(|i| if i < m.len() { m[i][k] as f64 } else { 0.0 }));
+    // a zero first product changes nothing, so every kind of term can share this order
+    let mut s = col(0) * a[0];
+    for k in 1..if planets { 15 } else { 6 } { s = s + col(k) * a[k]; }
+    s
+}
+
+impl<const K: usize> Series<K> {
+    pub fn value(&self, a: &Arguments) -> [f64; K] {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support was just checked
+            return unsafe { self.value_avx2(a) };
+        }
+        self.value_impl(a)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn value_avx2(&self, a: &Arguments) -> [f64; K] { self.value_impl(a) }
+
+    #[inline(always)]
+    fn sin_cos(&self, a: &Arguments, sin: &mut [f64; MAX], cos: &mut [f64; MAX]) {
+        for (g, m) in self.multipliers.chunks(W).enumerate() {
+            let (s, c) = phase(m, &a.angle, (g + 1) * W > self.near).sin_cos();
+            sin[g * W..(g + 1) * W].copy_from_slice(&s.0);
+            cos[g * W..(g + 1) * W].copy_from_slice(&c.0);
+        }
+    }
+
+    #[inline(always)]
+    fn value_impl(&self, a: &Arguments) -> [f64; K] {
+        let (mut sin, mut cos) = ([0.0; MAX], [0.0; MAX]);
+        self.sin_cos(a, &mut sin, &mut cos);
+        let mut v = [0.0; MAX];
+        std::array::from_fn(|k| {
+            let sum = &self.sums[k];
+            for (v, &(j, s, c)) in v.iter_mut().zip(sum.terms) {
+                *v = s * sin[j as usize % MAX] + c * cos[j as usize % MAX];
+            }
+            for &(i, s, c) in sum.high {
+                let j = sum.terms[i as usize].0 as usize;
+                v[i as usize] = polynomial(s, a.tc) * sin[j] + polynomial(c, a.tc) * cos[j];
+            }
+            // compensated summation, in Orekit's term order
+            let (mut high, mut low) = (0.0, 0.0);
+            for &x in &v[..sum.terms.len()] {
+                let s = high + x;
+                let x1 = s - high;
+                let h1 = s - x1;
+                low += (high - h1) + (x - x1);
+                high = s;
+            }
+            high + (low + polynomial(sum.polynomial, a.tc))
+        })
+    }
+
+    /// Time derivative of output `k`, for series with constant amplitudes and no polynomial.
+    pub fn constant_rate(&self, k: usize, a: &Arguments) -> f64 {
+        let (mut sin, mut cos, mut rate) = ([0.0; MAX], [0.0; MAX], [0.0; MAX]);
+        self.sin_cos(a, &mut sin, &mut cos);
+        for (g, m) in self.multipliers.chunks(W).enumerate() {
+            rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &a.rate, (g + 1) * W > self.near).0);
+        }
+        debug_assert!(self.sums[k].high.is_empty() && self.sums[k].polynomial.is_empty());
+        self.sums[k].terms.iter().fold(0.0, |v, &(j, s, c)| {
+            let j = j as usize;
+            v + ((0.0 - c * rate[j]) * sin[j] + (0.0 + s * rate[j]) * cos[j])
+        })
+    }
+}

@@ -4,5 +4,6 @@
 //! `bridge/` holds the Java side, which calls this crate in-process and checks that claim.
 pub mod math;
 pub mod ffi;
+pub mod frames;
 pub mod time;
 pub mod tle;
