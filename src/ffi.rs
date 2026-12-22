@@ -9,7 +9,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 4;
+pub const ABI_VERSION: i32 = 5;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -175,29 +175,23 @@ pub unsafe extern "C" fn orekit_rs_transforms(ctx: &Context, change: i32, n: usi
     0
 }
 
-/// Moves `rows` rows of `n` states to another frame, in place; column `i` is for date `i`, so that many
-/// satellites share the work for each date. `change` as in `orekit_rs_transforms`.
+/// Applies the changes of frame from `orekit_rs_transforms` to `rows` rows of `n` states, in place; column `i`
+/// uses transform `i`, so that many satellites share the work done for each date.
 /// # Safety
-/// `epochs` must point to `n` dates and `states` to `rows * n` groups of 6 doubles.
+/// `transforms` must point to `7n` doubles and `states` to `rows * n` groups of 6 doubles.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_transform_states(ctx: &Context, change: i32, n: usize, epochs: *const Epoch, rows: usize,
-    states: *mut [f64; 6], threads: i32) -> i32 {
-    let Some(change) = Change::from_id(change) else { return -1 };
-    let (e, s) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(states, rows * n)) };
-    if s.is_empty() { return 0; }
-    let threads = threads.max(1) as usize;
-    let mut spins = vec![Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO }; n];
-    map_dates(e, &mut spins, threads, |d| change.at(&ctx.earth, d, None));
-    let spins = &spins;
+pub unsafe extern "C" fn orekit_rs_apply_transforms(n: usize, transforms: *const [f64; 7], rows: usize, states: *mut [f64; 6], threads: i32) {
+    let (t, s) = unsafe { (slice::from_raw_parts(transforms, n), slice::from_raw_parts_mut(states, rows * n)) };
+    if s.is_empty() { return; }
     let run = |rows: &mut [[f64; 6]]| for row in rows.chunks_mut(n) {
-        for (s, t) in row.iter_mut().zip(spins) {
+        for (s, t) in row.iter_mut().zip(t) {
+            let t = Spin { rotation: Rotation::new(t[0], t[1], t[2], t[3]), rate: Vector3::new(t[4], t[5], t[6]) };
             let (p, v) = t.position_velocity(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]));
             *s = [p.x, p.y, p.z, v.x, v.y, v.z];
         }
     };
-    if threads == 1 || rows == 1 { run(s); return 0; }
-    std::thread::scope(|scope| for part in s.chunks_mut(rows.div_ceil(threads) * n) { scope.spawn(|| run(part)); });
-    0
+    if threads <= 1 || rows == 1 { return run(s); }
+    std::thread::scope(|scope| for part in s.chunks_mut(rows.div_ceil(threads as usize) * n) { scope.spawn(|| run(part)); });
 }
 
 /// Builds a gravity field from normalized coefficients: `cs` holds C, S for each order m = 0..=order and,

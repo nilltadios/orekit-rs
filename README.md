@@ -11,10 +11,10 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
 | Two-line elements, SGP4 and SDP4 (TEME output) | `src/tle` | `TleParity` |
-| Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional | `src/frames` | `FrameParity` |
+| Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional; TEME | `src/frames` | `FrameParity` |
 | Gravity field (Holmes-Featherstone), Dormand-Prince 8(5,3) propagation in Cartesian GCRF | `src/propagation` | `PropagationParity` |
 
-Everything else in Orekit is **not** ported: TEME to GCRF, orbit element types, other forces (drag, third bodies,
+Everything else in Orekit is **not** ported: orbit element types, other forces (drag, third bodies,
 radiation pressure, tides), events, dense output, estimation, attitude, file formats. Keep using Java for those.
 The gravity coefficients come from Orekit through the bridge; there is no Rust reader for gravity files yet.
 
@@ -28,6 +28,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
 | `tools/java.sh TleBench` (or `FrameBench`, `PropagationBench`) | timings |
+| `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames` and `RustGravity` in `bridge/`, next to normal Orekit code.
@@ -57,8 +58,20 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary 
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36), because it evaluates 1,312
 nutation terms at every step. Use `fast` unless matching bits matter.
 
-Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point. Peak memory and
-CPU time of whole processes have not been compared yet.
+Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
+
+Whole processes, including start-up and reading data (`tools/bench-process.sh`, 8 threads):
+
+| Task | Program | Elapsed | CPU | Peak memory |
+|---|---|---|---|---|
+| 6,000 satellites, one day by the minute, TLE to ITRF | Orekit, default heap | 1.50 s | 9.1 s | 743 MB |
+| | Orekit, heap limited to 96 MB | 1.54 s | 9.3 s | 181 MB |
+| | Java with the Rust bridge | 0.55 s | 2.3 s | 107 MB |
+| | Rust alone (`examples/catalogue.rs`) | 0.19 s | 1.5 s | 9 MB |
+| 128 satellites, three days, gravity 36x36 | Orekit, default heap | 1.94 s | 14.6 s | 687 MB |
+| | Java with the Rust bridge (`fast`) | 0.48 s | 2.3 s | 128 MB |
+
+Java grows its heap while memory is free, so its default figures overstate what it needs; the 96 MB row is fairer.
 
 ## Generated files
 

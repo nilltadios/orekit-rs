@@ -22,7 +22,7 @@ public final class FrameParity {
         for (var change : new RustFrames.Change[] {RustFrames.Change.TEME_TO_GCRF, RustFrames.Change.TEME_TO_ITRF}) {
             RustFrames.transforms(ctx, change, n, e, out, 4);
             for (int i = 0; i < n; i++) for (int j = 0; j < 6; j++) moved.setAtIndex(JAVA_DOUBLE, 6L * i + j, in[i][j / 3].toArray()[j % 3]);
-            RustFrames.transform(ctx, change, n, e, 1, moved, 4);
+            RustFrames.apply(out, n, 1, moved, 4);
             int[] bad = new int[2];
             String[] first = {"", ""};
             IntStream.range(0, n).parallel().forEach(i -> {
@@ -85,7 +85,9 @@ public final class FrameParity {
                 for (int k = 0; k < 2; k++) {
                     moved[k] = arena.allocate(JAVA_DOUBLE, 6L * n);
                     for (int i = 0; i < n; i++) for (int j = 0; j < 6; j++) moved[k].setAtIndex(JAVA_DOUBLE, 6L * i + j, in[i][j / 3].toArray()[j % 3]);
-                    RustFrames.transform(ctx, RustFrames.Change.values()[k], n, e, 1, moved[k], 1);
+                    MemorySegment t = arena.allocate(JAVA_DOUBLE, 7L * n);
+                    RustFrames.transforms(ctx, RustFrames.Change.values()[k], n, e, t, 4);
+                    RustFrames.apply(t, n, 1, moved[k], 1);
                 }
                 {
                     double worst = 0;
