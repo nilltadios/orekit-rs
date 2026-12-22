@@ -32,7 +32,7 @@ public final class PropagationBench {
                 double[] t = new double[4];
                 double[] apart = {0, 0};
                 try (RustGravity g = new RustGravity(field, date)) {
-                    double[][] got = RustGravity.propagate(ctx, g, field.getMu(), jobs, 0.001, 1000, false, cores);
+                    double[][] got = RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, false, cores);
                     for (int k = 0; k < 2; k++) {
                         Frame body = k == 0 ? usual : exact;
                         PVCoordinates[] pv = new PVCoordinates[sats];
@@ -47,9 +47,9 @@ public final class PropagationBench {
                             if (k == 0) apart[0] = Math.max(apart[0], d);
                         }
                     }
-                    t[2] = TleBench.seconds(() -> RustGravity.propagate(ctx, g, field.getMu(), jobs, 0.001, 1000, false, cores)) * 1e3 / sats;
-                    t[3] = TleBench.seconds(() -> RustGravity.propagate(ctx, g, field.getMu(), jobs, 0.001, 1000, true, cores)) * 1e3 / sats;
-                    double[][] fast = RustGravity.propagate(ctx, g, field.getMu(), jobs, 0.001, 1000, true, cores);
+                    t[2] = TleBench.seconds(() -> RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, false, cores)) * 1e3 / sats;
+                    t[3] = TleBench.seconds(() -> RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, true, cores)) * 1e3 / sats;
+                    double[][] fast = RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, true, cores);
                     for (int i = 0; i < sats; i++) apart[1] = Math.max(apart[1], Math.hypot(fast[i][0] - got[i][0], Math.hypot(fast[i][1] - got[i][1], fast[i][2] - got[i][2])));
                 }
                 System.out.printf("gravity %3dx%-3d ms per satellite-day on %d threads: Orekit usual %.2f, exact %.2f; Rust exact %.2f (%.1fx Orekit exact), fast %.2f (%.1fx Orekit usual)%n",

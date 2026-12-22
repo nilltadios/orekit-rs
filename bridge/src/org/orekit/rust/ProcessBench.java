@@ -93,7 +93,7 @@ public final class ProcessBench {
                         PropagationParity.java(orbits.get(i), jobs.get(i).tolerances(), jobs.get(i).end(), itrf, field).getPosition().getX()).toArray();
                     for (double v : x) total += v;
                 } else try (RustContext ctx = new RustContext(data); RustGravity g = new RustGravity(field, epoch)) {
-                    double[][] out = RustGravity.propagate(ctx, g, field.getMu(), jobs, 0.001, 1000, true, threads);
+                    double[][] out = RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, true, threads);
                     for (int i = 0; i < jobs.size(); i++) total += out[i][0];
                 }
                 System.out.printf("%d satellites, checksum %.6e%n", jobs.size(), total);

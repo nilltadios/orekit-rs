@@ -11,4 +11,6 @@ final class Setup {
         DataContext.getDefault().getDataProvidersManager().addProvider(new DirectoryCrawler(new File(data.toString())));
         return data;
     }
+
+    static Path ephemeris(Path data) { return data.resolve("DE-440-ephemerides/lnxp1990.440"); }
 }

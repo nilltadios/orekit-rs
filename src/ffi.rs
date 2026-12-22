@@ -1,6 +1,7 @@
 //! C interface used by the Java bridge (`bridge/`).
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
+use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps};
@@ -9,7 +10,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 5;
+pub const ABI_VERSION: i32 = 6;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -225,23 +226,57 @@ pub unsafe extern "C" fn orekit_rs_gravity_acceleration(gravity: &Gravity, n: us
     }
 }
 
+/// Reads a JPL ephemeris for the bodies in `bodies` (bit i for body i, in the order of `bodies::Body`) between
+/// two dates. Returns null if the file is unsuitable.
+/// # Safety
+/// `bytes` must point to `len` bytes and `span` to two dates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ephemeris_new(bytes: *const u8, len: usize, bodies: i32, span: *const [Epoch; 2]) -> *mut Ephemeris {
+    let (bytes, [a, b]) = unsafe { (slice::from_raw_parts(bytes, len), *span) };
+    let bodies: Vec<Body> = Body::ALL.into_iter().filter(|&b| bodies >> b as i32 & 1 != 0).collect();
+    Ephemeris::parse(bytes, &bodies, Some((a, b))).map_or(std::ptr::null_mut(), |e| Box::into_raw(Box::new(e)))
+}
+
+/// # Safety
+/// `ephemeris` must come from `orekit_rs_ephemeris_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ephemeris_free(ephemeris: *mut Ephemeris) { drop(unsafe { Box::from_raw(ephemeris) }); }
+
+/// Position and velocity of a body in GCRF at `n` dates; returns its gravitational coefficient.
+/// # Safety
+/// `epochs` must point to `n` dates and `out` to `6n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ephemeris_states(ephemeris: &Ephemeris, body: i32, n: usize, epochs: *const Epoch, out: *mut [f64; 6]) -> f64 {
+    let Some(&body) = usize::try_from(body).ok().and_then(|b| Body::ALL.get(b)) else { return f64::NAN };
+    let (e, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
+    for (&e, o) in e.iter().zip(o) {
+        let (p, v) = ephemeris.position_velocity(body, Moment::new(e));
+        *o = [p.x, p.y, p.z, v.x, v.y, v.z];
+    }
+    ephemeris.gm(body)
+}
+
 /// One satellite to propagate; `state` (x, y, z, vx, vy, vz, mass in GCRF) is replaced by the result.
 #[repr(C)]
 pub struct Job { start: Epoch, end: Epoch, state: [f64; 7], absolute: [f64; 7], relative: [f64; 7] }
 
-/// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. `gravity` may be null (two-body motion).
+/// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. `gravity` may be null, and so may
+/// `ephemeris`, which adds the attraction of the bodies in the bit set `bodies`.
 /// `fast` interpolates precession-nutation instead of matching Orekit bit for bit. States that fail become NaN. Returns the number of failures; `calls`, if not null, gets the total number
 /// of force evaluations.
 /// # Safety
 /// `jobs` must point to `n` jobs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, gravity: Option<&Gravity>, mu: f64, n: usize, jobs: *mut Job,
+pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, gravity: Option<&Gravity>, ephemeris: Option<&Ephemeris>,
+    bodies: i32, relativity: i32, mu: f64, n: usize, jobs: *mut Job,
     min_step: f64, max_step: f64, fast: i32, threads: i32, calls: *mut i64) -> i64 {
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
     // the first step size trial may look a little outside the span; that falls back to the exact series
     let span = jobs.iter().flat_map(|j| [j.start, j.end]).fold(None, |s: Option<(Epoch, Epoch)>, d| Some(s.map_or((d, d), |(a, b)| (a.min(d), b.max(d)))));
     let grid = span.filter(|_| fast != 0 && gravity.is_some()).map(|(a, b)| NutationGrid::new(a, b));
-    let forces = Forces { mu, gravity: gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref() };
+    let bodies: Vec<(Body, f64)> = ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
+    let forces = Forces { mu, gravity: gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref(),
+        bodies: ephemeris.map(|e| (e, bodies.as_slice())), relativity: relativity != 0 };
     let next = std::sync::Mutex::new(jobs.iter_mut());
     let work = || {
         let (mut failed, mut total) = (0, 0);

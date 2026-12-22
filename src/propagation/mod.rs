@@ -5,16 +5,24 @@ mod ode;
 pub use gravity::{Gravity, GravityWork};
 pub use ode::{integrate, Failure, Steps};
 
+use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::{Earth, NutationGrid};
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 
-/// Forces on the satellite: central attraction plus an optional Earth gravity field.
+/// Forces on the satellite, besides the central attraction. They are added in the order of the fields,
+/// with the central attraction last.
+#[derive(Default)]
 pub struct Forces<'a> {
     pub mu: f64,
+    /// Earth gravity field.
     pub gravity: Option<(&'a Gravity, &'a Earth)>,
     /// Speeds up the Earth rotation; `None` for results bit-identical to Orekit's exact frames.
     pub grid: Option<&'a NutationGrid>,
+    /// Attraction of other bodies, with the gravitational coefficient to use for each.
+    pub bodies: Option<(&'a Ephemeris, &'a [(Body, f64)])>,
+    /// Schwarzschild term of general relativity.
+    pub relativity: bool,
 }
 
 /// Work space for one propagation, remembering the last Earth rotation: the last two stages of a step share a date.
@@ -28,19 +36,40 @@ impl Forces<'_> {
     /// Time derivative of a GCRF state.
     pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State {
         let p = Vector3::new(y[0], y[1], y[2]);
-        let r2 = p.norm_sq();
-        let k = -self.mu / (r2 * r2.sqrt());
-        let mut a = Vector3::new(k * y[0], k * y[1], k * y[2]);
+        let mut a = Vector3::ZERO;
         if let Some((gravity, earth)) = self.gravity {
             let q = match work.last {
                 Some((d, q)) if d == date => q,
                 _ => earth.gcrf_to_itrf(date, self.grid).rotation,
             };
             work.last = Some((date, q));
-            a = q.apply_inverse(gravity.acceleration(q.apply(p), &mut work.gravity)) + a;
+            a = a + q.apply_inverse(gravity.acceleration(q.apply(p), &mut work.gravity));
         }
+        if let Some((ephemeris, bodies)) = self.bodies {
+            let moment = Moment::new(date);
+            for &(body, gm) in bodies { a = a + third_body(p, ephemeris.position(body, moment), gm); }
+        }
+        if self.relativity { a = a + relativity(p, Vector3::new(y[3], y[4], y[5]), self.mu); }
+        let r2 = p.norm_sq();
+        let k = -self.mu / (r2 * r2.sqrt());
+        a = a + Vector3::new(k * y[0], k * y[1], k * y[2]);
         [y[3], y[4], y[5], a.x, a.y, a.z, 0.0]
     }
+}
+
+/// Attraction of a body at `body`, less its attraction on the Earth.
+fn third_body(p: Vector3, body: Vector3, gm: f64) -> Vector3 {
+    let to_body = body - p;
+    let (r2_earth, r2) = (body.norm_sq(), to_body.norm_sq());
+    Vector3::combine([gm / (r2 * r2.sqrt()), -gm / (r2_earth * r2_earth.sqrt())], [to_body, body])
+}
+
+/// Schwarzschild correction (IERS 2010 conventions, equation 10.12, first term).
+fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
+    const C2: f64 = 299792458.0 * 299792458.0;
+    let r2 = p.norm_sq();
+    let r = r2.sqrt();
+    Vector3::combine([4.0 * gm / r - v.norm_sq(), 4.0 * p.dot(v)], [p, v]).scale(gm / (r2 * r * C2))
 }
 
 /// Propagates `state` from `start` to `end`; also returns the number of force evaluations.
