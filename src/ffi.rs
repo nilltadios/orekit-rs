@@ -3,6 +3,7 @@
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
 use crate::frames::{map_dates, Earth, Eop};
 use crate::math::{fast, Convention, Rotation, Vector3};
+use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
@@ -184,4 +185,70 @@ pub unsafe extern "C" fn orekit_rs_transform_states(ctx: &Context, n: usize, epo
         let (p, v) = t.position_velocity(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]));
         *s = [p.x, p.y, p.z, v.x, v.y, v.z];
     }
+}
+
+/// Builds a gravity field from normalized coefficients: `cs` holds C, S for each order m = 0..=order and,
+/// within it, each degree n = max(2, m)..=degree.
+/// # Safety
+/// `cs` must point to that many pairs of doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gravity_new(degree: usize, order: usize, ae: f64, mu: f64, cs: *const [f64; 2]) -> *mut Gravity {
+    let mut start = Vec::with_capacity(order + 1);
+    let mut total = 0;
+    for m in 0..=order { start.push(total); total += (degree + 1).saturating_sub(m.max(2)); }
+    let cs = unsafe { slice::from_raw_parts(cs, total) };
+    Box::into_raw(Box::new(Gravity::new(degree, order, ae, mu, |n, m| cs[start[m] + n - m.max(2)])))
+}
+
+/// # Safety
+/// `gravity` must come from `orekit_rs_gravity_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gravity_free(gravity: *mut Gravity) { drop(unsafe { Box::from_raw(gravity) }); }
+
+/// Non-central accelerations at `n` Earth-fixed positions.
+/// # Safety
+/// `positions` and `out` must each point to `3n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gravity_acceleration(gravity: &Gravity, n: usize, positions: *const [f64; 3], out: *mut [f64; 3]) {
+    let (p, o) = unsafe { (slice::from_raw_parts(positions, n), slice::from_raw_parts_mut(out, n)) };
+    let mut work = GravityWork::default();
+    for (p, o) in p.iter().zip(o) {
+        let a = gravity.acceleration(Vector3::new(p[0], p[1], p[2]), &mut work);
+        *o = [a.x, a.y, a.z];
+    }
+}
+
+/// One satellite to propagate; `state` (x, y, z, vx, vy, vz, mass in GCRF) is replaced by the result.
+#[repr(C)]
+pub struct Job { start: Epoch, end: Epoch, state: [f64; 7], absolute: [f64; 7], relative: [f64; 7] }
+
+/// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. `gravity` may be null (two-body motion).
+/// States that fail become NaN. Returns the number of failures; `calls`, if not null, gets the total number
+/// of force evaluations.
+/// # Safety
+/// `jobs` must point to `n` jobs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, gravity: Option<&Gravity>, mu: f64, n: usize, jobs: *mut Job,
+    min_step: f64, max_step: f64, threads: i32, calls: *mut i64) -> i64 {
+    let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
+    let forces = Forces { mu, gravity: gravity.map(|g| (g, &ctx.earth)) };
+    let next = std::sync::Mutex::new(jobs.iter_mut());
+    let work = || {
+        let (mut failed, mut total) = (0, 0);
+        loop {
+            // taken one at a time, because satellites need very different numbers of steps
+            let Some(job) = next.lock().unwrap().next() else { return (failed, total) };
+            let steps = Steps { min: min_step, max: max_step, absolute: job.absolute, relative: job.relative };
+            match propagate(&forces, job.start, &job.state, job.end, &steps) {
+                Ok((state, calls)) => { job.state = state; total += calls as i64; }
+                Err(_) => { job.state = [f64::NAN; 7]; failed += 1; }
+            }
+        }
+    };
+    let (failed, total) = std::thread::scope(|s| {
+        let others: Vec<_> = (1..threads.max(1)).map(|_| s.spawn(work)).collect();
+        others.into_iter().fold(work(), |a, j| { let b = j.join().unwrap(); (a.0 + b.0, a.1 + b.1) })
+    });
+    if !calls.is_null() { unsafe { *calls = total }; }
+    failed
 }

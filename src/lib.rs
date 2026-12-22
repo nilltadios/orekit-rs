@@ -5,5 +5,6 @@
 pub mod math;
 pub mod ffi;
 pub mod frames;
+pub mod propagation;
 pub mod time;
 pub mod tle;
