@@ -24,7 +24,7 @@ header .group{margin-left:auto}
 h2{font:600 45px/1.14 Heading,serif;letter-spacing:-.006em;margin:20px 0 24px;max-width:1390px;text-wrap:balance}
 .body{flex:1;min-height:0;display:grid;grid-template:auto 1fr/minmax(0,1fr) 720px;column-gap:64px;row-gap:22px;align-content:start}
 .text p{margin-bottom:14px}
-.text code{font-size:.8em;background:var(--water);padding:.08em .3em;overflow-wrap:anywhere}
+.text code,.why code{font-size:.8em;background:var(--water);padding:.08em .3em;overflow-wrap:anywhere}
 .scope{color:var(--soft)}
 .scope b,.caveat b{font-family:SansB;color:var(--ink);margin-right:.35em}
 .caveat{font-size:20px;border-top:1px solid var(--rule);padding-top:12px;color:var(--soft)}
@@ -33,12 +33,13 @@ h3{font:700 23px/1.3 SansB,sans-serif;margin-bottom:20px}
 .code{align-self:end;min-width:0;border-top:2px solid var(--ink)}
 .code figcaption{font-size:19px;padding:8px 0 6px;font-family:SansB}
 .code figcaption span{font-family:Sans;color:var(--soft);margin-left:10px}
-.code ol{list-style:none;padding:0;font-size:15.5px;line-height:1.5}
+.why{font-size:20px;line-height:1.35;margin:0 0 10px}
+.code ol{color:var(--soft);list-style:none;padding:0;font-size:15.5px;line-height:1.5}
 .code li{display:flex;gap:14px;padding:0 8px 0 0}
 .code li i{font:normal 14px/1.65 Mono;color:var(--soft);width:44px;text-align:right;flex:none;user-select:none}
 .code li code{white-space:pre-wrap;overflow-wrap:anywhere;padding-left:1.4em;text-indent:-1.4em}
 .out p{font:15.5px/1.55 Mono,monospace;margin:0 0 9px;overflow-wrap:anywhere;padding-left:1.4em;text-indent:-1.4em}
-.code .hit{background:var(--badbg);box-shadow:inset 4px 0 var(--bad)}
+.code .hit{color:var(--ink);background:var(--badbg);box-shadow:inset 4px 0 var(--bad)}
 svg{width:100%;display:block;overflow:visible}
 svg text{font-family:Sans;font-size:21px;fill:var(--ink)}
 svg .tick{fill:var(--soft);font-size:19px}
@@ -92,7 +93,7 @@ td.ok span{color:var(--ok);font-family:SansB}
 .flow .body{display:block}.flow .fig,.flow .code{margin-top:26px}
 .flow header{flex-wrap:wrap;gap:6px 14px;font-size:16px}.flow header .group{margin-left:0;width:100%}
 .flow .pair b{font-size:46px}.flow .pair .long b{font-size:27px}.flow table{font-size:17px}.flow td,.flow th{padding-left:6px;padding-right:6px}
-.flow .code ol{font-size:12px}.flow .code li i{width:32px;font-size:11px}
+.flow .why{font-size:15px}.flow .code ol{font-size:12px}.flow .code li i{width:32px;font-size:11px}
 .flow .java{position:static;margin-top:20px}.flow .java summary{text-align:left}.flow .java pre{font-size:12px}.flow .java[open]{padding:14px}
 .flow #cover .words{padding:20px 0;width:auto}.flow #cover h1{font-size:64px}.flow #cover p{font-size:20px}.flow #cover .how{display:none}.flow #cover .count{position:static;transform:none;font-size:200px;line-height:1;margin-top:10px}.flow #cover .key{flex-direction:column;gap:10px;margin-top:26px;font-size:18px}
 .flow .lists{columns:auto;height:auto}

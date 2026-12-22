@@ -35,7 +35,7 @@ slide("F33", "wrong", "Satellite navigation", "GNSS factory propagator: 2,592 km
 slide("F30", "wrong", "Satellite navigation", "Geostationary BeiDou positions: 700–850 km off",
       "Positions of geostationary BeiDou satellites are hundreds of kilometres off",
       ["Two messages of C01 with reference times one hour apart should describe nearly the same orbit. Their positions differ by 703 km and 850 km. For C06, which is not geostationary, it is 0.8 m.",
-       "Orekit uses the same equations for all BeiDou satellites. The BeiDou interface document has other ones for geostationary satellites, with a rotation of 5°."],
+       "The BeiDou interface document has other equations for geostationary satellites, with a rotation of 5°."],
       "Geostationary BeiDou satellites (D2 messages).",
       bars("Distance between positions from two messages, one hour apart (m)",
            ("C01, geostationary, as computed", 703418.1, BAD, "703 km"), ("the same, one hour later", 849719.6, BAD, "850 km"),
@@ -46,8 +46,7 @@ slide("F30", "wrong", "Satellite navigation", "Geostationary BeiDou positions: 7
 
 slide("F31", "wrong", "Satellite navigation", "GLONASS: up to 439 km jump at midnight in Moscow",
       "GLONASS positions jump by up to 439 km at midnight in Moscow",
-      ["Each message of `brdc0130.22g` was propagated to the next one of the same satellite, at most 30 minutes later. Normally they agree within metres. With midnight in Moscow (21:00 UTC) in between, they do not.",
-       "The sidereal time is taken for the day of the result, but the Earth’s rotation is counted from the day of the message. One day’s rotation, 360.99°, is counted twice."],
+      ["Each message of `brdc0130.22g` was propagated to the next one of the same satellite, at most 30 minutes later. Normally they agree within metres. With midnight in Moscow (21:00 UTC) in between, they do not."],
       "Every GLONASS propagation that crosses 21:00 UTC.",
       bars("Distance to the next message (m)",
            ("same day, median of 1,047 pairs", 1.9, OK, "1.9 m"), ("across midnight, smallest of 23", 196e3, BAD, "196 km"), ("across midnight, largest of 23", 439e3, BAD, "439 km"), log=True),
@@ -77,8 +76,7 @@ slide("F15", "wrong", "Orbits", "Brouwer-Lyddane: tens of kilometres off",
 
 slide("F44", "wrong", "Time and frames", "C04 files at 12h: UT1 one second off after a leap second",
       "With C04 files sampled at 12h UTC, UT1 is one second off for twelve hours after a leap second",
-      ["`EOPHistory` compares the date with one second before the entry that follows the leap second. That is the start of the leap second only if the entry is at 0h UTC.",
-       "With `eopc04.15` from Orekit’s tests, UT1−UTC stays at its value from before the leap second until noon."],
+      ["With `eopc04.15` from Orekit’s tests, UT1−UTC stays at its value from before the leap second until noon."],
       "The half day after a leap second. One second of UT1 is about 460 m at the equator.",
       line("UT1−UTC around the leap second of 2015-06-30 (s)",
            [("C04, values at 12h", BAD, [(-0.999, -0.6766), (1, -0.6767), (6, -0.6768), (11.9, -0.6769), (12, -0.6769, 0), (12, 0.3231, 0), (12.1, 0.3231)]),
@@ -182,8 +180,7 @@ slide("F20", "wrong", "Propagation", "Tolerance provider ignores the kind of ang
 
 slide("F8", "wrong", "Propagation", "First step differs forward and backward",
       "The automatic first step differs between forward and backward integration",
-      ["The backward solution of y′ = 1 + 10000 t² mirrors the forward one, so both should start with the same step.",
-       "The estimate of the second derivative is divided by the signed step. Going backward it is negative and loses the `max` that follows."],
+      ["The backward solution of y′ = 1 + 10000 t² mirrors the forward one, so both should start with the same step."],
       "Backward integration with adaptive steps. Error control still applies, so this costs rejected steps rather than accuracy.",
       pair("Size of the first trial step", ("forward", "0.0194", OK, ""), ("backward", "0.0345", BAD, "")),
       [r"forward 0\.01939\d+, backward -0\.03448"],
@@ -191,8 +188,7 @@ slide("F8", "wrong", "Propagation", "First step differs forward and backward",
 
 slide("F9", "wrong", "Gravity and tides", "ICGEM 2.0: periodic terms counted several times",
       "In ICGEM 2.0 files, periodic terms can be counted several times, depending on line order",
-      ["C₂₀ is valid from 2000 to 2010 and C₃₀ from 2003 to 2005. An annual term of 1.0·10⁻¹⁰ on C₂₀ is tripled if its line comes after the C₃₀ line.",
-       "`copyContainer` splits the time span, but both parts keep the same `TimeDependentHarmonic` objects. The term is then added once per part."],
+      ["C₂₀ is valid from 2000 to 2010 and C₃₀ from 2003 to 2005. An annual term of 1.0·10⁻¹⁰ on C₂₀ is tripled if its line comes after the C₃₀ line."],
       "Fields in the ICGEM 2.0 format. EIGEN-6S, in orekit-data, is in the older 1.0 format and is not affected.",
       pair("Annual term of C₂₀ as evaluated", ("its line before C₃₀", "1.0·10⁻¹⁰", OK, ""), ("its line after C₃₀", "3.0·10⁻¹⁰", BAD, "")),
       [r"C30 line after it: C20 \+ 4\.8e-4 = 9\.9999\d+E-11", r"C30 line before it: C20 \+ 4\.8e-4 = 2\.9999\d+E-10"],
@@ -200,8 +196,7 @@ slide("F9", "wrong", "Gravity and tides", "ICGEM 2.0: periodic terms counted sev
 
 slide("F53", "wrong", "Gravity and tides", "Geoid depends on the field’s reference radius",
       "The undulation of the geoid depends on the reference radius of the gravity field",
-      ["The same field was given twice, the second time with its zonal terms converted to a reference radius 0.1 % larger. The undulation should not change.",
-       "`getCorrectedCnm` scales the terms of the ellipsoid by the ratio of the radii to the power n/2, for degree n."],
+      ["The same field was given twice, the second time with its zonal terms converted to a reference radius 0.1 % larger. The undulation should not change."],
       "In usual cases the two radii differ by less than 1 m. In proportion, that is 0.1 to 0.2 mm of undulation.",
       pair("Undulation at 45° north from zonal terms (m)", ("radius 6,378,136 m", "−0.335", OK, ""), ("radius 6,384,515 m", "1.376", BAD, "the same field")),
       [r"6378136\.46 m: -0\.3353", r"6384514\.59646 m: 1\.3757"],
@@ -216,7 +211,7 @@ slide("F51", "wrong", "Atmosphere", "Vienna grids jump at the prime meridian",
            [("VMF1", INK, [(355, .2719), (357.5, .2966), (358.75, .3090), (359.9, .3204)]), ("", INK, [(360, .2920), (361.25, .2763), (362.5, .2606)]), ("jump", BAD, [(359.9, .3204), (360, .2920)])],
            [(355, "355°"), (357.5, "357.5°"), (360, "0°"), (362.5, "2.5°")], marks=[(360, "prime meridian")]),
       [r"H18: 355\.0: 0\.2719 357\.5: 0\.2966 358\.75: 0\.3090 359\.9: 0\.3204 0\.0: 0\.2920 1\.25: 0\.2763 2\.5: 0\.2606", r"359\.9: 0\.2396 0\.0: 0\.2642"],
-      (P + "models/earth/troposphere/ViennaModelCoefficientsLoader.java", 361, 364, []))
+      (P + "models/earth/troposphere/ViennaModelCoefficientsLoader.java", 361, 364, range(361, 365)))
 
 slide("F54", "wrong", "Atmosphere", "Kp for DTM2000 is not the delayed one",
       "The Kp values for DTM2000 are not those its interface describes",
@@ -315,8 +310,7 @@ slide("F67", "wrong", "Files", "SINEX dates one second early after a leap second
 
 slide("F61", "wrong", "Files", "RINEX 3 scale factor lost on a second line",
       "A scale factor in RINEX 3 is ignored when its list of types needs a second line",
-      ["`SYS / SCALE FACTOR` says that the observations in the file are 100 times too large, for all 14 types. The 14 types take two lines, and the values are then returned as they are in the file.",
-       "The factor is in a local variable, which is 1 again when the second line is read."],
+      ["`SYS / SCALE FACTOR` says that the observations in the file are 100 times too large, for all 14 types. The 14 types take two lines, and the values are then returned as they are in the file."],
       "Observation files with a scale factor for more than 12 types.",
       pair("Observation of 100 with a scale factor of 100", ("scaled", "1", OK, ""), ("returned, for all 14 types", "100", BAD, "")),
       [r"14 observations of 100, all with a scale factor of 100: G01: C1C 100\.0 .*L5Q 100\.0"],
@@ -344,7 +338,7 @@ slide("F26", "wrong", "Files", "OEM INTERPOLATION method has no effect",
       table("Position between two states, degree 1 (m)", ["INTERPOLATION", "x", "y"],
             [("HERMITE", INK), ("6,971,668.896", OK), ("629,149.823", OK)], [("LAGRANGE", INK), ("6,971,668.896", BAD), ("629,149.823", BAD)], [("LINEAR", INK), ("6,971,668.896", BAD), ("629,149.823", BAD)]),
       [r"HERMITE.*\{6,971,668\.896\d*; 629,149\.822", r"LAGRANGE.*\{6,971,668\.896", r"LINEAR.*\{6,971,668\.896"],
-      (P + "files/ccsds/ndm/odm/oem/OemSegment.java", 99, 102, []))
+      (P + "files/general/EphemerisSegmentPropagator.java", 81, 84, [82]))
 
 slide("F28", "wrong", "Files", "CPF: velocities unused, unknown lines skipped",
       "In CPF files, velocities are not used and unknown lines are skipped",
@@ -389,7 +383,7 @@ slide("F52", "input", "Atmosphere", "IONEX 9999 “no value” used as data",
       "Maps that leave places without a value.",
       pair("Vertical delay of L1 near the pole", ("with the values", "1.5 m", OK, ""), ("with 9999, no value", "162 m", BAD, "")),
       [r"IONEX maps: 1\.4938", r"no value available, there: 162\.35"],
-      (P + "models/earth/ionosphere/GlobalIonosphereMapModel.java", 113, 113, [113]))
+      (P + "models/earth/ionosphere/GlobalIonosphereMapModel.java", 684, 690, [689]))
 
 slide("F24", "input", "Files", "Damaged OEM read with data missing",
       "Damaged OEM files are read without a message, with part of the data missing",
@@ -520,7 +514,7 @@ slide("F29", "small", "Files", "STK: announced number of points not checked",
       "STK ephemeris files that are incomplete.",
       pair("Ephemeris points", ("announced", "1,000", OK, ""), ("read, without a message", "3", BAD, "")),
       [r"announces 1000 points: 3 points read"],
-      (P + "files/stk/STKEphemerisFileParser.java", 412, 418, []))
+      (P + "files/stk/STKEphemerisFileParser.java", 326, 329, [327, 328]))
 
 slide("F37", "small", "Satellite navigation", "Group delay always 0 for Galileo and BeiDou",
       "ClockCorrectionsProvider gives a group delay of 0 for Galileo and BeiDou",
@@ -655,3 +649,56 @@ slide("F1", "small", "Math and time", "FastMath.rint(-0.5) loses the sign of zer
       pair("rint(−0.5)", ("Math", "−0.0", OK, ""), ("FastMath", "0.0", BAD, "")),
       [r"FastMath\.rint\(-0\.5\) = 0\.0, Math\.rint\(-0\.5\) = -0\.0"],
       (H + "core/org/hipparchus/util/FastMath.java", 3826, 3828, [3828]))
+
+
+# ---------------------------------------------------------------- what the marked source lines do, for each slide with source
+
+WHY = {
+    "F33": "Line 469 sets the rate of the correction, `deltaN0Dot`, to the correction itself, `deltaN0`.",
+    "F30": "This turns the orbit with the Earth. It is the same for every satellite: no case handles the geostationary ones.",
+    "F31": "Line 517 takes the sidereal time at the start of the day of the result. Line 521 adds the rotation since the start of the day of the message. Across midnight, the 360.99° of one day are counted twice.",
+    "F35": "A date more than 512 weeks before the reference date is moved forward by 1,024 weeks, again and again, until it is not.",
+    "F44": "Line 410 goes back one second from the entry and takes that as the start of the leap second. For an entry at 12h, this is just before noon.",
+    "F7": "Line 472 compares with the entry itself. The version for `AbsoluteDate` first goes back one second, to the start of the leap second.",
+    "F40": "Line 631 builds the rotation in one sense (`VECTOR_OPERATOR`). Line 632 passes the published rate unchanged, and `Transform` counts it in the other sense.",
+    "F41": "This is the rate at which the position turns. It is used for every type of frame, also for those that follow the velocity.",
+    "F39": "The frame is looked up by its name alone. `convention` and `simpleEOP` are not part of the key.",
+    "F20": "The angle is always `TRUE` here. The argument `positionAngleType` is not used.",
+    "F8": "Backward, `h` is negative, so line 236 gives a negative number. The `max` in line 240 then always takes the other one.",
+    "F9": "This copies the list of terms, but both copies hold the same term objects. A periodic term added later is then counted once per copy.",
+    "F53": "The ratio of the radii is raised to `halfN`, which is n/2. The terms of degree n change with the power n.",
+    "F51": "Each grid ends at the last longitude in the file. Nothing tells the interpolation that the first longitude comes next.",
+    "F54": "Line 269 adds the eight values of the calendar day and divides by 8, whatever the time of day.",
+    "F11": "The date is set at `BEGIN MONTHLY_FIT`. By then the monthly predictions are also in `set`, so its last date is one of theirs.",
+    "F49": "Line 106 only uses the temperature. The humidity in `weather` is not read.",
+    "F34": "`jd0 - ref` is in days, but `JULIAN_CENTURY` is in seconds. The result is 86,400 times too small.",
+    "F36": "The 10,800 s are the 3 hours between Moscow and UTC. They are taken off a time that is already in UTC, or was never read.",
+    "F71": "Line 155 compares two differences without the absolute value of the result. Any negative number is below the threshold, so the pair is accepted.",
+    "F66": "Only the start date, `getValidFrom()`, is passed on. The first antenna, in line 139, gets no dates at all.",
+    "F68": "A second earthquake starts a new, empty list, valid from its date. The corrections of the first are not copied into it.",
+    "F69": "Only the end date is passed on. A later entry then also covers the gap before its own start.",
+    "F67": "Line 348 counts every day as 86,400 s. The day with the leap second has 86,401.",
+    "F61": "Line 653 sets the factor to 1 for every line of the file. Line 658 reads the real one, but only on the first line.",
+    "F62": "With 0 types the loop never runs, so `types` stays empty and the factor applies to nothing.",
+    "F26": "The propagator always creates a Hermite interpolator. The method named in the file is not looked at.",
+    "F32": "These are starting values for a typical satellite. What the cut file no longer contains keeps them.",
+    "F56": "The pattern allows no space between two numbers (`*` means none or more), so one number can be read as two.",
+    "F52": "Every number of the map goes into the list of values. None is compared with 9999.",
+    "F12": "The table starts out full of NaN. A term without a line in the file keeps it.",
+    "F45": "Line 184 records the burn as valid before the date, not at it. The integration restarts at exactly that date, where the engine still counts as off.",
+    "F50": "This keeps the index from being too large, but not from being negative. South of the last row it is −1.",
+    "F21": "For an inclination of 180° the method gives NaN on purpose, and the position is then computed from it.",
+    "F10": "Outside every interval `pieces.get(date)` returns `null`. It is not checked here, and fails when it is used.",
+    "F65": "No types are stored for the satellite’s own system, so `types` is `null`. Line 807 then uses it.",
+    "F29": "The announced number is only used to stop reading once it is reached. Finding fewer points is not reported.",
+    "F37": "The provider only asks for `getTgd()`. For Galileo and BeiDou the delays are stored elsewhere.",
+    "F58": "`D1M` is on band 1, but the last word of the line files it under `G02`, which is L2.",
+    "F70": "This takes the number of the vehicle, here G061, as if it were the number the satellite transmits, G02.",
+    "F13": "The check compares the largest order found, 4, with the one asked for, 5, and takes this for missing data.",
+    "F5": "Line 277 always passes the tidal corrections, also if the original history has none.",
+    "F6": "Line 74 removes the cache from the Earth orientation data, but passes the old `ut1`, which still uses it.",
+    "F2": "The tiny fraction rounds to 0, so `attoSeconds` becomes a full second. It is not carried over to `seconds`.",
+    "F48": "`1 << p` is a 32-bit number. For p = 32 it is 1 again, so the weight is 0.",
+    "F1": "For −0.5, `y` is −1. Adding 1.0 gives 0.0, without the minus sign.",
+}
+for s in SLIDES: s["why"] = WHY.get(s["id"])

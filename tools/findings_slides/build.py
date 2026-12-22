@@ -139,7 +139,7 @@ FIGURES = dict(bars=bars, line=line, pair=pair, table=table)
 
 # ---------------------------------------------------------------- source excerpts
 
-def excerpt(code, repo, kept):
+def excerpt(code, why, repo, kept):
     path, a, b, marked = code
     if path.startswith("hipparchus:"):
         name, key = path.split(":")[1], f"{path}:{a}-{b}"
@@ -151,7 +151,7 @@ def excerpt(code, repo, kept):
         name, origin = path, f"Orekit {COMMIT}"
     indent = min(len(l) - len(l.lstrip()) for l in lines if l.strip())
     rows = "".join(f'<li{" class=hit" if n in marked else ""}><i>{n}</i><code>{esc(l[indent:]) or " "}</code></li>' for n, l in enumerate(lines, a))
-    return f'<figure class="code"><figcaption>{esc(Path(name).name)} <span>{origin}</span></figcaption><ol>{rows}</ol></figure>'
+    return f'<figure class="code"><figcaption>The cause <span>{esc(Path(name).name)}, {origin}</span></figcaption><p class="why">{rich(why)}</p><ol>{rows}</ol></figure>'
 
 
 # ---------------------------------------------------------------- page
@@ -181,6 +181,7 @@ def main(repo, output, page):
     for s in SLIDES:
         for p in s["proof"]:
             if not any(re.search(p, l) for l in java.get(s["id"], [])): problems.append(f"{s['id']}: not in the Java output: {p}")
+    problems += [f"{s['id']}: the source lines need marks and a sentence in WHY" for s in SLIDES if bool(s["code"]) != bool(s["why"]) or s["code"] and not list(s["code"][3])]
     if problems: sys.exit("\n".join(problems))
 
     store = HERE / "hipparchus.json"
@@ -188,10 +189,10 @@ def main(repo, output, page):
     names, sections = dict(GROUPS), []
     for s in SLIDES:
         fig = s["fig"]
-        code = excerpt(s["code"], repo, kept) if s["code"] else ""
+        code = excerpt(s["code"], s["why"], repo, kept) if s["code"] else ""
         rows = "\n".join(java[s["id"]])
         if not code and len(rows) < 800:
-            code = f'<figure class="code out"><figcaption>Java output</figcaption>{"".join(f"<p>{esc(l)}</p>" for l in java[s["id"]])}</figure>'
+            code = f'<figure class="code out"><figcaption>What Java prints</figcaption>{"".join(f"<p>{esc(l)}</p>" for l in java[s["id"]])}</figure>'
         sections.append(f'''<section class="slide" id="{s["id"]}" data-group="{s["group"]}" aria-label="{s["id"]}: {esc(s["title"])}">
 <header><b class="id">{s["id"]}</b><span>{esc(s["area"])}</span><span class="group">{esc(names[s["group"]])}</span></header>
 <h2>{esc(s["title"])}</h2>
