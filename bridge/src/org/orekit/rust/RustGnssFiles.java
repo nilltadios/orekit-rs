@@ -115,7 +115,8 @@ public final class RustGnssFiles implements AutoCloseable {
     public double[] variations(int pattern, List<Vector3D> directions) {
         try (Arena local = Arena.ofConfined()) {
             MemorySegment in = local.allocate(JAVA_DOUBLE, 3L * directions.size()), out = local.allocate(JAVA_DOUBLE, directions.size());
-            for (int i = 0; i < directions.size(); i++) for (int k = 0; k < 3; k++) in.setAtIndex(JAVA_DOUBLE, 3L * i + k, directions.get(i).toArray()[k]);
+            long at = 0;
+            for (Vector3D d : directions) for (double x : new double[] {d.getX(), d.getY(), d.getZ()}) in.setAtIndex(JAVA_DOUBLE, at++, x);
             if ((int) VARIATIONS.invokeExact(handle, (long) pattern, in, (long) directions.size(), out) != 0) throw new IllegalArgumentException("no such pattern");
             return out.toArray(JAVA_DOUBLE);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }

@@ -198,14 +198,14 @@ impl Observations {
         r.maybe("last", &h.last);
         r.add("clock applied", &[&(h.clock_applied as i32)]);
         applied(&mut r, &h.code_biases, &h.phase_variations);
-        for s in &h.scale_factors { r.add("scale factor", &[&(s.system as char), &s.factor, &join(&s.types)]); }
-        for s in &h.phase_shifts { r.add("phase shift", &[&(s.system as char), &s.observation.map_or(String::new(), |o| o.name().into()), &s.correction, &join(&s.satellites)]); }
+        for s in &h.scale_factors { r.add("scale factor", &[&(s.system as char), &s.factor, &Join(&s.types)]); }
+        for s in &h.phase_shifts { r.add("phase shift", &[&(s.system as char), &s.observation.map_or(String::new(), |o| o.name().into()), &s.correction, &Join(&s.satellites)]); }
         for (satellite, k) in &h.channels { r.add("channel", &[satellite, k]); }
         r.add("glonass biases", &[&h.glonass_biases[0], &h.glonass_biases[1], &h.glonass_biases[2], &h.glonass_biases[3]]);
         r.add("leap seconds", &[&h.leap_seconds[0], &h.leap_seconds[1], &h.leap_seconds[2], &h.leap_seconds[3]]);
         r.maybe("satellites", &h.satellites);
         for (satellite, kind, n) in &h.counts { r.add("count", &[satellite, kind, n]); }
-        for (system, types) in &h.types { r.add("types", &[&(*system as char), &join(types)]); }
+        for (system, types) in &h.types { r.add("types", &[&(*system as char), &Join(types)]); }
         for (line, comment) in &self.comments { r.add("comment", &[&(*line as usize), comment]); }
         r
     }
@@ -218,10 +218,9 @@ pub(super) fn applied(r: &mut Records, code_biases: &[Applied], phase_variations
 }
 
 /// Items with a comma after each.
-pub(super) fn join<T: super::Field>(items: &[T]) -> String {
-    let mut out = String::new();
-    for i in items { i.write(&mut out); out.push(','); }
-    out
+pub(super) struct Join<'a, T>(pub &'a [T]);
+impl<T: super::Field> super::Field for Join<'_, T> {
+    fn write(&self, out: &mut String) { for i in self.0 { i.write(out); out.push(','); } }
 }
 
 /// What comes next.

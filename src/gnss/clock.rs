@@ -4,12 +4,13 @@
 //! would be lost or made up without a message: those that end within the header or a clock, those with a negative number of values
 //! or none at all, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
 use super::header::{letter, FileScale, Row};
-use super::observation::{applied, join, Applied};
+use super::observation::{applied, Applied, Join};
 use super::rinex::{integer, number, text};
 use super::{Lines, ObsType, Program, Records, SatId};
 use crate::ephemeris::window;
 use crate::math::hermite::Hermite;
 use crate::time::{DateTime, Epoch, TimeOffset, Utc};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 const VERSIONS: [f64; 5] = [2.00, 3.00, 3.01, 3.02, 3.04];
@@ -150,7 +151,7 @@ impl ClockFile {
         let h = &self.header;
         r.add("version", &[&h.version, &h.system.map_or(String::new(), |s| (s as char).into())]);
         r.maybe("program", &h.program);
-        for (system, types) in &h.types { r.add("types", &[&(*system as char), &join(types)]); }
+        for (system, types) in &h.types { r.add("types", &[&(*system as char), &Join(types)]); }
         r.add("time system", &[&h.time_system]);
         r.add("leap seconds", &[&h.leap_seconds[0], &h.leap_seconds[1]]);
         applied(&mut r, &h.code_biases, &h.phase_variations);
@@ -164,7 +165,7 @@ impl ClockFile {
         }
         r.add("frame", &[&h.frame]);
         for s in &h.stations { r.add("position", &[&s.name, &s.id, &s.position]); }
-        r.add("satellites", &[&join(&h.satellites)]);
+        r.add("satellites", &[&Join(&h.satellites)]);
         for (line, comment) in &self.comments { r.add("comment", &[&(*line as usize), comment]); }
         for c in &self.clocks { r.add("clock", &[&c.name, &((c.lines.end - c.lines.start) as usize)]); }
         r
@@ -383,14 +384,22 @@ impl<'a> Reader<'a> {
         let n = integer(line, start + 27, 2)?;
         if n < 1 { return self.refuse("a clock without values"); }
         if n > 6 { return None; }
-        let clocks = self.clocks.len() as u32;
-        let clock = match self.clocks.get(text(line, 3, width)) {
-            Some(&c) if line.len() == row.words(0, usize::MAX).len() => c,
-            _ => *self.clocks.entry(row.words(3, width)).or_insert(clocks),
-        };
+        let clock = self.clock(row, width);
         let first = self.file.values.len().try_into().ok()?;
         self.file.lines.push(ClockLine { date: self.previous.1, start: first, clock, kind, values: n as u8 });
         self.values(line, start + 32, n as usize, 2)
+    }
+
+    /// The index of a clock, often the one after that of the previous line.
+    fn clock(&mut self, row: &Row, width: usize) -> u32 {
+        let name = if row.is_ascii() { Cow::Borrowed(row.text(3, width)) } else { row.words(3, width).into() };
+        let next = self.file.lines.last().map_or(0, |l| l.clock as usize + 1);
+        if let Some(i) = [next, 0].into_iter().find(|&i| self.file.clocks.get(i).is_some_and(|c| c.name == name)) { return i as u32; }
+        if let Some(&i) = self.clocks.get(&*name) { return i; }
+        let clock = self.file.clocks.len() as u32;
+        self.clocks.insert(name.to_string(), clock);
+        self.file.clocks.push(Clock { name: name.into(), lines: 0..0 });
+        clock
     }
 
     /// Reads up to `most` of the `n` values to come.
@@ -398,7 +407,7 @@ impl<'a> Reader<'a> {
         let step = if self.newest() { 21 } else { 20 };
         for k in 0..n.min(most) {
             let s = text(line, start + k * step, 19);
-            self.file.values.push(if s.is_empty() { f64::NAN } else if s.contains('D') { number(&s.replace('D', "E"))? } else { number(s)? });
+            self.file.values.push(super::header::field_real(s.as_bytes())?);
         }
         Some(if n > most { State::More(n - most) } else { State::Data })
     }
@@ -407,13 +416,11 @@ impl<'a> Reader<'a> {
         let mut file = self.file;
         file.order = (0..file.lines.len() as u32).collect();
         file.order.sort_by_key(|&i| { let l = &file.lines[i as usize]; (l.clock, l.date) });
-        let mut names: Vec<(String, u32)> = self.clocks.into_iter().collect();
-        names.sort_unstable_by_key(|n| n.1);
         let mut start = 0;
-        file.clocks = names.into_iter().map(|(name, clock)| {
-            let end = start + file.order[start as usize..].iter().take_while(|&&i| file.lines[i as usize].clock == clock).count() as u32;
-            Clock { name, lines: std::mem::replace(&mut start, end)..end }
-        }).collect();
+        for (i, clock) in file.clocks.iter_mut().enumerate() {
+            let end = start + file.order[start as usize..].partition_point(|&l| file.lines[l as usize].clock as usize == i) as u32;
+            clock.lines = std::mem::replace(&mut start, end)..end;
+        }
         file
     }
 }

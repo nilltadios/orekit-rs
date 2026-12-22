@@ -59,7 +59,7 @@ public final class GnssFilesParity {
                 else if (f instanceof Vector3D v) { r.add(v.getX()); r.add(v.getY()); r.add(v.getZ()); }
                 else if (f instanceof SatelliteSystem s) r.add("" + s.getKey());
                 else if (f instanceof SatInSystem s) r.add(name(s));
-                else if (f instanceof List<?> list) r.add(list.stream().map(x -> (x instanceof SatInSystem s ? name(s) : String.valueOf(x).replaceAll("[^ -~]", "?")) + ",").collect(Collectors.joining()));
+                else if (f instanceof List<?> list) r.add(list.stream().map(x -> (x instanceof SatInSystem s ? name(s) : String.valueOf(x).replaceAll("[^\\t -~]", "?")) + ",").collect(Collectors.joining()));
                 else r.add(f instanceof Double ? f : String.valueOf(f));
             }
             all.add(r);
@@ -674,6 +674,86 @@ public final class GnssFilesParity {
         try (Stream<Path> all = Files.walk(root)) { return all.filter(p -> m.matches(root.relativize(p)) && Files.isRegularFile(p)).sorted().toList(); }
     }
 
+    static long heap() {
+        for (int i = 0; i < 4; i++) System.gc();
+        return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+    }
+
+    /** Best time of some rounds (ms), and what the results take in memory (MB): Java objects after a collection, or the tables in Rust. */
+    static void speed(String what, String text, int rounds, Function<String, ?> java, RustGnssFiles.Kind kind, Enum<?>[] tables) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        double[] best = {1e99, 1e99};
+        double size = 0, own = 0;
+        for (int round = 0; round < rounds; round++) {
+            long before = round == 0 ? heap() : 0, t = System.nanoTime();
+            Object file = java.apply(text);
+            best[0] = Math.min(best[0], System.nanoTime() - t);
+            if (round == 0) size = (heap() - before) / 1e6;
+            Objects.requireNonNull(file);
+            t = System.nanoTime();
+            try (RustGnssFiles rust = new RustGnssFiles(ctx, kind, bytes)) {
+                best[1] = Math.min(best[1], System.nanoTime() - t);
+                own = 0;
+                for (Enum<?> table : tables) own += rust.table(table).byteSize() / 1e6;
+            }
+        }
+        System.out.printf("%s, %.1f MB: Orekit %.1f ms, Rust %.2f ms (%.1fx)%s%n", what, bytes.length / 1e6, best[0] / 1e6, best[1] / 1e6, best[0] / best[1],
+            own == 0 ? "" : String.format("; in memory Orekit %.1f MB, Rust %.1f MB (%.1fx)", size, own, size / own));
+    }
+
+    static void speed() throws IOException {
+        Path day = find("rinex/DJIG*").getFirst();
+        String text = text(day);
+        speed("one day of observations, Hatanaka compressed", text, 4, Observations::java, RustGnssFiles.Kind.OBSERVATIONS, RustGnssFiles.Observations.values());
+        speed("the same uncompressed", Observations.plain(text), 4, Observations::java, RustGnssFiles.Kind.OBSERVATIONS, RustGnssFiles.Observations.values());
+
+        // a day of clocks, 30 s apart, with the header of a real file
+        String part = text(find("gnss/clock/part-1.clk").getFirst()), header = part.substring(0, part.indexOf("END OF HEADER") + 13);
+        StringBuilder clocks = new StringBuilder(header).append('\n');
+        for (int i = 0; i < 2880; i++) for (int k = 1; k <= 60; k++)
+            clocks.append(String.format("AS G%02d  2020 09 01 %02d %02d %9.6f  2   %19.12e %19.12e%n", k, i / 120, i / 2 % 60, 30.0 * (i % 2), R.nextDouble(-1e-3, 1e-3), 1e-10));
+        speed("one day of clocks", clocks.toString(), 4, Clocks::java, RustGnssFiles.Kind.CLOCKS, RustGnssFiles.Clocks.values());
+        RinexClock java = Clocks.java(clocks.toString());
+        SampledClockModel model = java.extractClockModel("G07", 4);
+        AbsoluteDate start = java.getEarliestEpoch();
+        List<AbsoluteDate> dates = IntStream.range(0, 100_000).mapToObj(i -> start.shiftedBy(R.nextDouble(0, 86000))).toList();
+        AntexLoader antennas = Antennas.java(text(find("antex/igs20-small.atx").getFirst()));
+        FrequencyPattern pattern = antennas.getSatellitesAntennas().stream().flatMap(m -> IntStream.range(0, m.getSpansNumber()).mapToObj(m::get)).filter(a -> a.getType().equals("QZSS-2A")).findFirst().orElseThrow().getPattern(PredefinedGnssSignal.J01);
+        List<Vector3D> directions = dates.stream().map(d -> new Vector3D(R.nextDouble(-7, 7), R.nextDouble(1.3, 1.57))).toList();
+        double[] best = {1e99, 1e99, 1e99, 1e99};
+        double sum = 0;
+        try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.CLOCKS, clocks.toString().getBytes(StandardCharsets.UTF_8));
+             RustGnssFiles atx = new RustGnssFiles(ctx, RustGnssFiles.Kind.ANTENNAS, text(find("antex/igs20-small.atx").getFirst()).getBytes(StandardCharsets.UTF_8))) {
+            List<List<String>> records = atx.records();
+            int number = -1;
+            boolean found = false;
+            for (List<String> r : records) {
+                if (r.getFirst().equals("satellite")) found = r.get(1).equals("QZSS-2A");
+                if (r.getFirst().equals("pattern")) { number++; if (found && r.get(1).equals("J01")) break; }
+            }
+            for (int round = 0; round < 8; round++) {
+                long t = System.nanoTime();
+                for (AbsoluteDate d : dates) sum += model.getOffset(d).getBias();
+                best[0] = Math.min(best[0], System.nanoTime() - t);
+                t = System.nanoTime();
+                sum += rust.clockOffsets(6, 4, dates)[0];
+                best[1] = Math.min(best[1], System.nanoTime() - t);
+                t = System.nanoTime();
+                for (Vector3D d : directions) sum += pattern.getPhaseCenterVariation(d);
+                best[2] = Math.min(best[2], System.nanoTime() - t);
+                t = System.nanoTime();
+                sum += atx.variations(number, directions)[0];
+                best[3] = Math.min(best[3], System.nanoTime() - t);
+            }
+        }
+        for (int i = 0; i < 4; i++) best[i] /= dates.size();
+        System.out.printf("ns per value, 1 thread: clock interpolated through 4 lines Orekit %.0f, Rust %.0f (%.1fx); phase center variation by azimuth Orekit %.0f, Rust %.0f (%.1fx)%s%n",
+            best[0], best[1], best[0] / best[1], best[2], best[3], best[2] / best[3], sum == 0 ? "!" : "");
+        speed("antennas", text(find("antex/igs20-small.atx").getFirst()), 60, Antennas::java, RustGnssFiles.Kind.ANTENNAS, new Enum<?>[0]);
+        speed("stations", text(find("sinex/ESA0OPS*").getFirst()), 60, Stations::java, RustGnssFiles.Kind.STATIONS, new Enum<?>[0]);
+        speed("biases", text(find("sinex/code.bia").getFirst()), 60, Biases::java, RustGnssFiles.Kind.BIASES, new Enum<?>[0]);
+    }
+
     public static void main(String[] args) throws IOException {
         ctx = new RustContext(Setup.orekitData());
         GPS = DataContext.getDefault().getTimeScales().getGPS();
@@ -712,6 +792,8 @@ public final class GnssFilesParity {
         List<Path> biased = find("sinex/*.{bia,BSX}");
         files(biases, "bias files", biased);
         damaged(biases, "bias files", biased, 4 * rounds, 400);
+        speed();
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
 }

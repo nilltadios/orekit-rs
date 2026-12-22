@@ -103,11 +103,13 @@ pub(super) struct Row<'a> {
 impl<'a> Row<'a> {
     pub fn new(raw: &'a str) -> Self { Self { raw, plain: plain(raw) } }
 
+    pub fn is_ascii(&self) -> bool { matches!(self.plain, Cow::Borrowed(_)) }
+
     pub fn text(&self, start: usize, width: usize) -> &str { text(&self.plain, start, width) }
 
     /// The same with the original characters.
     pub fn words(&self, start: usize, width: usize) -> String {
-        if self.raw.len() == self.plain.len() { return self.text(start, width).to_string(); }
+        if self.is_ascii() { return self.text(start, width).to_string(); }
         let units: Vec<u16> = self.raw.encode_utf16().skip(start).take(width).collect();
         String::from_utf16_lossy(&units).trim_matches(blank).to_string()
     }
@@ -250,24 +252,33 @@ fn written_time(s: &str) -> Option<[i32; 3]> {
     Some([hour, minute, two(rest.strip_prefix(':').unwrap_or(rest))?])
 }
 
-/// A number written with digits and at most one point, as nearly all are; quick, and rounded correctly because both parts are exact.
+/// A number written with digits, at most one point and an exponent of two digits, as nearly all are; quick, and rounded correctly because
+/// both parts are exact.
 /// Falls back to [`real`] for everything else.
 #[inline]
 pub(super) fn quick_real(field: &[u8]) -> Option<f64> {
-    const TENS: [f64; 16] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15];
+    const TENS: [f64; 23] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22];
     let start = field.iter().position(|&b| b != b' ')?;
     let (negative, body) = match field[start] { b'-' => (true, &field[start + 1..]), _ => (false, &field[start..]) };
-    let (mut value, mut digits, mut point) = (0u64, 0, None);
-    for &b in body {
+    let (mut value, mut digits, mut point, mut exponent) = (0u64, 0, None, 0);
+    for (i, &b) in body.iter().enumerate() {
         match b {
             b'0'..=b'9' => { value = 10 * value + (b - b'0') as u64; digits += 1; }
             b'.' if point.is_none() => point = Some(digits),
+            b'e' | b'E' | b'D' => {
+                let &[sign @ (b'+' | b'-'), tens @ b'0'..=b'9', ones @ b'0'..=b'9'] = &body[i + 1..] else { return None };
+                exponent = (tens - b'0') as i32 * 10 + (ones - b'0') as i32;
+                if sign == b'-' { exponent = -exponent; }
+                break;
+            }
             _ => return None,
         }
         if digits > 15 { return None; }
     }
     if digits == 0 { return None; }
-    let value = value as f64 / TENS[digits - point.unwrap_or(digits)];
+    let power = exponent - (digits - point.unwrap_or(digits)) as i32;
+    let ten = *TENS.get(power.unsigned_abs() as usize)?;
+    let value = if power < 0 { value as f64 / ten } else { value as f64 * ten };
     Some(if negative { -value } else { value })
 }
 
