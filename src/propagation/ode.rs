@@ -1,7 +1,7 @@
 //! Dormand-Prince 8(5,3) integration with adaptive steps, output at chosen times and event detection, taking the
 //! same steps as Hipparchus. The three stages that only serve output between steps are computed on demand.
 use super::dp853::{A, C, D, DENSE_A, DENSE_C, E1, E2};
-use super::events::{Event, EventState, Occurrence, Action};
+use super::events::{walk, Action, Event, EventState, Lost, Occurrence, Track};
 use crate::math::fast::pow;
 
 /// Step size limits (s) and error tolerances for each component.
@@ -39,8 +39,17 @@ pub struct Outcome<const N: usize> {
 /// An accepted step.
 pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool }
 
-/// A time and the state there.
-pub(super) type At<const N: usize> = (f64, [f64; N]);
+type At<const N: usize> = (f64, [f64; N]);
+
+/// An accepted step, seen by the event search.
+struct Stretch<'a, const N: usize, P> { step: &'a mut Step<N>, problem: &'a mut P }
+
+impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
+    type Time = f64;
+    type State = [f64; N];
+    fn at(&mut self, t: f64) -> At<N> { self.step.at(t, self.problem) }
+    fn switch(&mut self, event: usize, at: &At<N>) -> f64 { self.problem.switch(event, at.0, &at.1) }
+}
 
 impl<const N: usize> Step<N> {
     /// State inside the step.
@@ -100,7 +109,7 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
     let growth = |error: f64| 10.0f64.min(0.2f64.max(0.9 * pow(error, -1.0 / ORDER)));
 
     let mut problem = Counted { problem, calls: 0 };
-    let mut events: Vec<EventState> = problem.events().into_iter().map(|e| EventState::new(e, forward)).collect();
+    let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false };
@@ -131,8 +140,10 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
         let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
         let mut stop = false;
         if !events.is_empty() {
-            if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &mut step, &mut problem); } }
-            let action = super::events::walk(&mut events, &mut step, &mut problem, &mut occurred)?;
+            let (from, to) = ((step.t0, step.y0), (step.t1, step.y1));
+            let mut track = Stretch { step: &mut step, problem: &mut problem };
+            if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut track); } }
+            let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(|Lost(t)| Failure::Event(t))?;
             if let Some((action, (te, ye))) = action {
                 (t, y) = (te, ye);
                 stop = action == Action::Stop;
