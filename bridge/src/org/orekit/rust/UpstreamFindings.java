@@ -300,6 +300,13 @@ public final class UpstreamFindings {
             if (gap > worst) { worst = gap; at = t; }
         }
         System.out.printf("R4    pole x from getPoleCorrection, double and field versions, differ by up to %.3e rad (%.4f mas) from 1995 to 2026, at %s%n", worst, worst / Constants.ARC_SECONDS_TO_RADIANS * 1000, at.toString(utc));
+        TimeScales ts = org.orekit.data.DataContext.getDefault().getTimeScales();
+        var noon = EopHistoryLoader.Parser.newEopC04Parser(IERSConventions.IERS_2010, ts).parse(new org.orekit.data.DataSource(new java.io.File(System.getProperty("orekit.repo"), "src/test/resources/eopc04/eopc04.15")));
+        EOPHistory fromNoon = new EOPHistory(IERSConventions.IERS_2010, 3, noon, true, ts);
+        for (double hour : new double[] {-1, 1, 6, 11.9, 12.1}) {
+            AbsoluteDate t = new AbsoluteDate(2015, 7, 1, utc).shiftedBy(hour * 3600);
+            System.out.printf("R6    %s UT1-UTC %.4f s from the C04 file with values at 12h UTC, %.4f s from finals2000A%n", t.toString(utc), fromNoon.getUT1MinusUTC(t), eop.getUT1MinusUTC(t));
+        }
         for (Vector3D a : new Vector3D[] {Vector3D.ZERO, new Vector3D(0, 0, -8)}) {
             PVCoordinates overPole = new PVCoordinates(new Vector3D(0, 0, 7e6), new Vector3D(7500, 0, 0), a);
             String result;

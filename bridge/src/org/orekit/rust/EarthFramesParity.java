@@ -21,8 +21,8 @@ public final class EarthFramesParity {
         private final Map<Frame, TransformProvider> providers = new HashMap<>();
         private final TimeScalarFunction era, gast;
 
-        Exact(IERSConventions c, boolean tides) {
-            EOPHistory h = FramesFactory.getEOPHistory(c, !tides), history = tides ? h.getEOPHistoryWithoutCachedTidalCorrection() : h;
+        Exact(IERSConventions c, boolean tides, EOPHistory h) {
+            EOPHistory history = tides ? h.getEOPHistoryWithoutCachedTidalCorrection() : h;
             UTCScale utc = TimeScalesFactory.getUTC();
             TimeScale ut1 = new TimeScale() {
                 public TimeOffset offsetFromTAI(AbsoluteDate d) { return utc.offsetFromTAI(d).add(new TimeOffset(history.getUT1MinusUTC(d))); }
@@ -187,7 +187,7 @@ public final class EarthFramesParity {
         for (IERSConventions c : IERSConventions.values()) for (String mode : new String[] {"no corrections", "corrections", "corrections and tides"}) {
             boolean tides = mode.endsWith("tides"), none = mode.startsWith("no");
             Map<Integer, Frame> frames = none ? uncorrected(c) : corrected(c, !tides);
-            Exact exact = new Exact(c, tides);
+            Exact exact = new Exact(c, tides, FramesFactory.getEOPHistory(c, !tides));
             frames.values().forEach(exact::prepare);
             List<AbsoluteDate> dates = dates(n, 7 * c.ordinal() + mode.length(), FramesFactory.getEOPHistory(c, !tides));
             List<int[]> pairs = new ArrayList<>();
@@ -203,6 +203,7 @@ public final class EarthFramesParity {
                 }
             }
         }
+        failures += c04(data, n);
         try (Arena arena = Arena.ofShared()) {
             List<AbsoluteDate> dates = dates(400, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true));
             MemorySegment e = RustTles.epochs(arena, dates), one = arena.allocate(JAVA_DOUBLE, (long) RustEarthFrames.SIZE * 400);
@@ -220,6 +221,34 @@ public final class EarthFramesParity {
         }
         System.out.println(failures == 0 ? "ALL IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
+    }
+
+    /** EOP C04 files of 2011 to 2015 from Orekit's tests: old and new layouts, both kinds of nutation corrections, days from 0h and from 12h. */
+    static long c04(Path data, int n) throws Exception {
+        TimeScales ts = org.orekit.data.DataContext.getDefault().getTimeScales();
+        List<Path> files = new ArrayList<>();
+        for (int year = 11; year < 16; year++) files.add(Path.of(System.getProperty("orekit.repo"), "src/test/resources/eopc04/eopc04." + year));
+        List<byte[]> texts = new ArrayList<>();
+        for (Path f : files) texts.add(java.nio.file.Files.readAllBytes(f));
+        long failures = 0;
+        for (IERSConventions c : IERSConventions.values()) for (boolean tides : new boolean[] {false, true}) {
+            List<EOPEntry> entries = new ArrayList<>();
+            for (Path f : files) entries.addAll(EopHistoryLoader.Parser.newEopC04Parser(c, ts).parse(new org.orekit.data.DataSource(f.toFile())));
+            EOPHistory h = new EOPHistory(c, 3, entries, !tides, ts);
+            Frame tod = new Frame(FramesFactory.getMOD(c), make("TODProvider", c, h, ts), "TOD"), gtod = new Frame(tod, make("GTODProvider", c, h, ts), "GTOD");
+            Frame itrf = FramesFactory.buildUncachedITRF(h, ts.getUTC()), gcrf = FramesFactory.getGCRF();
+            Exact exact = new Exact(c, tides, h);
+            for (Frame f : new Frame[] {gtod, itrf}) exact.prepare(f);
+            List<AbsoluteDate> dates = dates(n, 11, h);
+            try (RustContext ctx = RustEarthFrames.c04(data, c, tides, texts); Arena arena = Arena.ofShared()) {
+                MemorySegment e = RustTles.epochs(arena, dates), out = arena.allocate(JAVA_DOUBLE, (long) RustEarthFrames.SIZE * n);
+                for (Name to : new Name[] {Name.GTOD, Name.ITRF}) {
+                    RustEarthFrames.transforms(ctx, 0, to.ordinal(), n, e, out, 4);
+                    failures += compare(c + ", EOP C04" + (tides ? " and tides" : "") + ": GCRF to " + to, n, out, i -> exact.transform(gcrf, to == Name.ITRF ? itrf : gtod, dates.get(i)), i -> dates.get(i).toString());
+                }
+            }
+        }
+        return failures;
     }
 
     private static String name(int id) { return id < Name.values().length ? Name.values()[id].name() : "ITRF " + id; }
