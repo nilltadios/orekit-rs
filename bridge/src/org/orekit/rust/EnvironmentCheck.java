@@ -86,7 +86,7 @@ final class EnvironmentCheck {
             for (int j = 0; j < w.length; j++, values++) {
                 double g = got.getAtIndex(JAVA_DOUBLE, (long) i * w.length + j);
                 if (Double.isFinite(w[j])) finite++;
-                if (Double.doubleToLongBits(w[j]) != Double.doubleToLongBits(g) && !(w[j] == 0 && g == 0) && bad++ == 0) first = "; first: item " + i + ", value " + j + ": " + g + " for " + w[j];
+                if (Double.doubleToLongBits(w[j]) != Double.doubleToLongBits(g) && bad++ == 0) first = "; first: item " + i + ", value " + j + ": " + g + " for " + w[j];
             }
         }
         // a comparison of nothing but NaN would show nothing
