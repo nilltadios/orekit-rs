@@ -1,4 +1,5 @@
 //! Interpolation through samples of values and derivatives, evaluated at zero.
+use super::vector::linear_combination;
 use std::array::from_fn;
 
 /// Newton's divided differences for up to `N` conditions on `K` values.
@@ -39,6 +40,18 @@ impl<const N: usize, const K: usize> Hermite<N, K> {
                 c[j] *= dx;
                 if j > 0 { c[j] += j as f64 * c[j - 1]; }
             }
+        }
+        v
+    }
+
+    /// Value and slope at zero, the slope rounded as Hipparchus does for differentiated numbers.
+    pub fn dual_at_zero(&self) -> [[f64; K]; 2] {
+        let mut v = [[0.0; K]; 2];
+        let mut c = [1.0, 0.0];
+        for (top, x) in self.top.iter().zip(&self.x).take(self.n) {
+            for j in 0..2 { for k in 0..K { v[j][k] += top[k] * c[j]; } }
+            let dx = 0.0 - x;
+            c = [c[0] * dx, linear_combination([c[1], c[0]], [dx, 1.0])];
         }
         v
     }

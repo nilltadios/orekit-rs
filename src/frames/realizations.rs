@@ -1,0 +1,95 @@
+//! Realizations of the International Terrestrial Reference Frame and the transformations between them.
+use super::tables::HELMERT;
+use super::{Spin, Transform};
+use crate::math::{Convention, Rotation, Vector3};
+use crate::time::{Date, Epoch, TimeOffset};
+
+/// Realization of the ITRF, by year of publication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItrfVersion { I1988, I1989, I1990, I1991, I1992, I1993, I1994, I1996, I1997, I2000, I2005, I2008, I2014, I2020 }
+
+impl ItrfVersion {
+    const ALL: [(i32, Self); 14] = [(1988, Self::I1988), (1989, Self::I1989), (1990, Self::I1990), (1991, Self::I1991), (1992, Self::I1992),
+        (1993, Self::I1993), (1994, Self::I1994), (1996, Self::I1996), (1997, Self::I1997), (2000, Self::I2000), (2005, Self::I2005),
+        (2008, Self::I2008), (2014, Self::I2014), (2020, Self::I2020)];
+
+    /// From a year with two or four digits.
+    pub fn from_year(year: i32) -> Option<Self> {
+        let year = if year >= 100 { year } else if year > 87 { year + 1900 } else { year + 2000 };
+        Self::ALL.iter().find(|v| v.0 == year).map(|v| v.1)
+    }
+
+    /// Change of coordinates from this realization to another.
+    pub fn to(self, other: Self, date: Epoch) -> Transform {
+        if self == other { return Transform::IDENTITY; }
+        let direct = |a, b| HELMERT.iter().find_map(|(from, to, h)| {
+            if (*from, *to) == (a, b) { Some(h.at(date)) } else if (*from, *to) == (b, a) { Some(h.at(date).inverse()) } else { None }
+        });
+        // every realization is linked to the latest one
+        direct(self, other).unwrap_or_else(|| {
+            let (first, second) = (direct(self, Self::I2020), direct(Self::I2020, other));
+            first.unwrap_or(Transform::IDENTITY).then(&second.unwrap_or(Transform::IDENTITY))
+        })
+    }
+}
+
+/// Seven-parameter transformation without its scale, drifting linearly with time.
+pub struct Helmert { epoch: Epoch, translation: Vector3, velocity: Vector3, angles: Vector3, rate: Vector3 }
+
+impl Helmert {
+    /// Values at the reference epoch, in metres and radians per second.
+    pub const fn new(seconds: i64, attos: i64, [translation, velocity, angles, rate]: [Vector3; 4]) -> Self {
+        Self { epoch: Epoch(TimeOffset { seconds, attos }), translation, velocity, angles, rate }
+    }
+
+    pub fn at(&self, date: Epoch) -> Transform {
+        let dt = date.since(self.epoch);
+        let turn = Vector3::combine([1.0, dt], [self.angles, self.rate]);
+        let angle = turn.norm();
+        let rotation = if angle < f64::MIN_POSITIVE { Rotation::IDENTITY } else { Rotation::from_axis_angle(turn, angle, Convention::VectorOperator) };
+        // the zero acceleration only decides how the sum is rounded
+        Transform { translation: Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.translation, self.velocity, Vector3::ZERO]), velocity: self.velocity,
+            spin: Spin { rotation, rate: self.rate } }
+    }
+}
+
+/// Which realization the Earth orientation files refer to: Orekit's `itrf-versions.conf`.
+#[derive(Clone, Debug, Default)]
+pub struct ItrfVersions(Vec<Validity>);
+
+/// File name prefix, and first and last (excluded) modified Julian day.
+#[derive(Clone, Debug)]
+struct Validity { prefix: String, days: std::ops::Range<i32>, version: ItrfVersion }
+
+impl ItrfVersions {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let day = |s: &str, open: i32| -> Option<i32> {
+            if s.bytes().all(|c| c == b'-') { return Some(open); }
+            let mut f = s.split('-').map(|p| p.parse::<i32>().ok());
+            Some(Date::new(f.next()??, f.next()??, f.next()??)?.mjd())
+        };
+        let version = |s: &str| {
+            let year = s.get(..4).filter(|p| p.eq_ignore_ascii_case("itrf")).and(s.get(4..))?;
+            ItrfVersion::from_year(year.strip_prefix(['-', '_']).unwrap_or(year).parse().ok()?)
+        };
+        let line = |l: &str| -> Option<Validity> {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let [prefix, from, to, itrf] = f[..] else { return None };
+            if prefix.contains(['/', '\\']) { return None; }
+            Some(Validity { prefix: prefix.into(), days: day(from, i32::MIN)?..day(to, i32::MAX)?, version: version(itrf)? })
+        };
+        let lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('#'));
+        lines.map(|(n, l)| line(l).ok_or_else(|| format!("ITRF versions line {}: cannot parse {l:?}", n + 1))).collect::<Result<_, _>>().map(Self)
+    }
+
+    /// A lookup for the days of one file. An answer is kept as long as it is valid, as in Orekit; ITRF 2014 is the default.
+    pub fn of_file<'a>(&'a self, name: &'a str) -> impl FnMut(i32) -> ItrfVersion + 'a {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        let mut current: Option<(std::ops::Range<i32>, ItrfVersion)> = None;
+        move |mjd| {
+            if let Some((_, v)) = current.as_ref().filter(|c| c.0.contains(&mjd)) { return *v; }
+            let found = self.0.iter().find(|v| name.starts_with(&v.prefix) && v.days.contains(&mjd));
+            current.insert(found.map_or((i32::MIN..i32::MAX, ItrfVersion::I2014), |v| (v.days.clone(), v.version))).1
+        }
+    }
+}

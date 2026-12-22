@@ -1,7 +1,8 @@
 //! Sums of periodic terms with secular amplitudes (Poisson series), as used for nutation and tides.
 use super::dual::Dual;
+use super::conventions::Conventions;
 use super::series::{ARGUMENTS, GMST_MINUS_ERA};
-use super::{era_from_ut1, ERA_RATE};
+use super::era_from_ut1;
 use crate::math::lanes::Lanes;
 use crate::time::{Epoch, JULIAN_CENTURY};
 use std::f64::consts::PI;
@@ -32,18 +33,20 @@ pub struct Sum {
 pub fn polynomial(c: &[f64], t: f64) -> f64 { c.iter().rev().fold(0.0, |p, &a| p * t + a) }
 
 /// Derivative with respect to seconds of a polynomial in Julian centuries.
-fn polynomial_rate(c: &[f64], t: f64) -> f64 {
+pub(super) fn polynomial_rate(c: &[f64], t: f64) -> f64 {
     c.iter().enumerate().skip(1).rev().fold(0.0, |p, (i, &a)| p * t + i as f64 * a) / JULIAN_CENTURY
 }
 
-/// Fundamental arguments at one date: GMST+pi, then `ARGUMENTS` in order.
+/// Fundamental arguments at one date: GMST+pi, then the others in the order of `ARGUMENTS`.
 pub struct Arguments { pub tc: f64, pub angle: [f64; 15], pub rate: [f64; 15] }
 
 impl Arguments {
-    pub fn new(date: Epoch) -> Self {
+    /// Those of the 2010 conventions.
+    pub fn new(date: Epoch) -> Self { Self::of(&ARGUMENTS, date) }
+    pub(super) fn of(coefficients: &[&[f64]; 14], date: Epoch) -> Self {
         let tc = date.since(Epoch::J2000) / JULIAN_CENTURY;
         let mut a = Self { tc, angle: [0.0; 15], rate: [0.0; 15] };
-        for (o, c) in a.angle[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial(c, tc); }
+        for (o, c) in a.angle[1..].iter_mut().zip(coefficients) { *o = polynomial(c, tc); }
         a
     }
     /// Adds GMST+pi, given UT1-TAI in seconds.
@@ -51,13 +54,66 @@ impl Arguments {
         self.angle[0] = era_from_ut1(date, ut1_tai) + polynomial(GMST_MINUS_ERA, self.tc) + PI;
         self
     }
-    /// Adds what the ocean tide terms of the Earth orientation need: sidereal time (from TT in place of UT1) and all rates.
-    pub fn with_tides(self, date: Epoch) -> Self {
-        let mut a = self.with_sidereal_time(date, 32.184);
-        a.rate[0] = ERA_RATE + polynomial_rate(GMST_MINUS_ERA, a.tc);
-        for (o, c) in a.rate[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial_rate(c, a.tc); }
+    /// What the ocean tide terms of the Earth orientation need: sidereal time (from TT in place of UT1) and all rates.
+    pub(super) fn tidal(conventions: Conventions, date: Epoch) -> Self {
+        let mut a = Self::of(conventions.arguments(), date);
+        let (gmst, rate) = conventions.mean_sidereal_time(date, 32.184);
+        (a.angle[0], a.rate[0]) = (gmst + PI, rate);
+        for (o, c) in a.rate[1..].iter_mut().zip(conventions.arguments()) { *o = polynomial_rate(c, a.tc); }
         a
     }
+}
+
+/// Compensated sums, in Orekit's term order.
+#[inline(always)]
+fn plain_sums<const K: usize, const N: usize>(sums: &[Sum; K], tc: f64, sin: &[f64; N], cos: &[f64; N]) -> [f64; K] {
+    // one row per position in the sums; shorter sums end in zeros, which change nothing
+    let mut v = [[0.0; K]; N];
+    for (k, sum) in sums.iter().enumerate() {
+        for (v, &(j, s, c)) in v.iter_mut().zip(sum.terms) {
+            v[k] = s * sin[j as usize % N] + c * cos[j as usize % N];
+        }
+        for &(i, s, c) in sum.high {
+            let j = sum.terms[i as usize].0 as usize;
+            v[i as usize][k] = polynomial(s, tc) * sin[j] + polynomial(c, tc) * cos[j];
+        }
+    }
+    let (mut high, mut low) = ([0.0; K], [0.0; K]);
+    let longest = sums.iter().map(|s| s.terms.len()).max().unwrap_or(0);
+    for x in &v[..longest] {
+        for k in 0..K {
+            let s = high[k] + x[k];
+            let x1 = s - high[k];
+            let h1 = s - x1;
+            low[k] += (high[k] - h1) + (x[k] - x1);
+            high[k] = s;
+        }
+    }
+    std::array::from_fn(|k| high[k] + (low[k] + polynomial(sums[k].polynomial, tc)))
+}
+
+/// Sums with their time derivatives. They are not compensated, as in Orekit's version for differentiated numbers, so
+/// values may differ from [`plain_sums`] in the last bits.
+#[inline(always)]
+fn dual_sums<const K: usize, const N: usize>(sums: &[Sum; K], tc: Dual, sin: &[f64; N], cos: &[f64; N], rate: &[f64; N]) -> [Dual; K] {
+    let (mut sin_rate, mut cos_rate) = ([0.0; N], [0.0; N]);
+    for j in 0..N { (sin_rate[j], cos_rate[j]) = (cos[j] * rate[j], -sin[j] * rate[j]); }
+    let mut rows = [[Dual::constant(0.0); K]; N];
+    for (k, sum) in sums.iter().enumerate() {
+        // Orekit's compensated products with a constant amplitude round to the plain ones
+        for (row, &(j, s, c)) in rows.iter_mut().zip(sum.terms) {
+            let j = j as usize % N;
+            row[k] = Dual { v: s * sin[j] + c * cos[j], d: s * sin_rate[j] + c * cos_rate[j] };
+        }
+        for &(i, s, c) in sum.high {
+            let j = sum.terms[i as usize].0 as usize;
+            rows[i as usize][k] = Dual::polynomial(s, tc) * Dual { v: sin[j], d: sin_rate[j] } + Dual::polynomial(c, tc) * Dual { v: cos[j], d: cos_rate[j] };
+        }
+    }
+    let mut total = [Dual::constant(0.0); K];
+    let longest = sums.iter().map(|s| s.terms.len()).max().unwrap_or(0);
+    for row in &rows[..longest] { for k in 0..K { total[k] = total[k] + row[k]; } }
+    std::array::from_fn(|k| total[k] + Dual::polynomial(sums[k].polynomial, tc))
 }
 
 /// Phase of each term (`angle` or `rate`), eight at a time.
@@ -101,57 +157,44 @@ impl<const K: usize> Series<K> {
     fn value_impl<const N: usize>(&self, a: &Arguments) -> [f64; K] {
         let (mut sin, mut cos) = ([0.0; N], [0.0; N]);
         self.sin_cos(a, &mut sin, &mut cos);
-        // one row per position in the sums; shorter sums end in zeros, which change nothing
-        let mut v = [[0.0; K]; N];
-        for (k, sum) in self.sums.iter().enumerate() {
-            for (v, &(j, s, c)) in v.iter_mut().zip(sum.terms) {
-                v[k] = s * sin[j as usize % N] + c * cos[j as usize % N];
-            }
-            for &(i, s, c) in sum.high {
-                let j = sum.terms[i as usize].0 as usize;
-                v[i as usize][k] = polynomial(s, a.tc) * sin[j] + polynomial(c, a.tc) * cos[j];
-            }
-        }
-        // compensated summation, in Orekit's term order
-        let (mut high, mut low) = ([0.0; K], [0.0; K]);
-        let longest = self.sums.iter().map(|s| s.terms.len()).max().unwrap_or(0);
-        for x in &v[..longest] {
-            for k in 0..K {
-                let s = high[k] + x[k];
-                let x1 = s - high[k];
-                let h1 = s - x1;
-                low[k] += (high[k] - h1) + (x[k] - x1);
-                high[k] = s;
-            }
-        }
-        std::array::from_fn(|k| high[k] + (low[k] + polynomial(self.sums[k].polynomial, a.tc)))
+        plain_sums(&self.sums, a.tc, &sin, &cos)
     }
 
-    /// Values with their time derivatives, for date `tc` and arguments `a`. The sums are not compensated,
-    /// as in Orekit's version for differentiated numbers, so values may differ from [`Series::value`] in the last bits.
-    pub fn dual(&self, tc: Dual, a: &[Dual; 14]) -> [Dual; K] {
+    /// Values and time derivatives of the first `D` sums, for date `tc` and arguments `a`, and plain values of the `V` sums
+    /// from number `from` on, for arguments `plain`. Both belong to one date, but Orekit rounds the time differently for
+    /// the two kinds; sines and cosines are computed once if that made no difference.
+    pub fn mixed<const D: usize, const V: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
+        if self.multipliers.len() * W <= SHORT { self.sized_mixed::<D, V, SHORT>(tc, a, from, plain) }
+        else { self.sized_mixed::<D, V, MAX>(tc, a, from, plain) }
+    }
+
+    fn sized_mixed<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
+        #[cfg(target_arch = "x86_64")]
+        if crate::math::lanes::has_avx2() {
+            // SAFETY: AVX2 support was just checked
+            return unsafe { self.mixed_avx2::<D, V, N>(tc, a, from, plain) };
+        }
+        self.mixed_impl::<D, V, N>(tc, a, from, plain)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn mixed_avx2<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
+        self.mixed_impl::<D, V, N>(tc, a, from, plain)
+    }
+
+    #[inline(always)]
+    fn mixed_impl<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
         let mut x = Arguments { tc: tc.v, angle: [0.0; 15], rate: [0.0; 15] };
         for (i, a) in a.iter().enumerate() { (x.angle[i + 1], x.rate[i + 1]) = (a.v, a.d); }
-        let (mut sin, mut cos, mut rate) = ([0.0; MAX], [0.0; MAX], [0.0; MAX]);
+        let (mut sin, mut cos, mut rate) = ([0.0; N], [0.0; N], [0.0; N]);
         self.sin_cos(&x, &mut sin, &mut cos);
         for (g, m) in self.multipliers.iter().enumerate() {
             rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &x.rate, (g + 1) * W > self.near).0);
         }
-        std::array::from_fn(|k| {
-            let sum = &self.sums[k];
-            let mut high = sum.high.iter().peekable();
-            let mut total = Dual::constant(0.0);
-            for (i, &(j, s, c)) in sum.terms.iter().enumerate() {
-                let j = j as usize;
-                let (s, c) = match high.next_if(|h| h.0 as usize == i) {
-                    Some(&(_, s, c)) => (Dual::polynomial(s, tc), Dual::polynomial(c, tc)),
-                    None => (Dual::constant(s), Dual::constant(c)),
-                };
-                let (sin, cos) = (Dual { v: sin[j], d: cos[j] * rate[j] }, Dual { v: cos[j], d: -sin[j] * rate[j] });
-                total = total + (s * sin + c * cos);
-            }
-            total + Dual::polynomial(sum.polynomial, tc)
-        })
+        let duals = dual_sums(self.sums[..D].try_into().unwrap(), tc, &sin, &cos, &rate);
+        if V > 0 && (plain.tc != x.tc || plain.angle[1..] != x.angle[1..]) { self.sin_cos(plain, &mut sin, &mut cos); }
+        (duals, plain_sums(self.sums[from..from + V].try_into().unwrap(), plain.tc, &sin, &cos))
     }
 
     /// Time derivative of output `k`, for series with constant amplitudes and no polynomial.
