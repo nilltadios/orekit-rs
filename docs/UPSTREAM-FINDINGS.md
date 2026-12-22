@@ -80,7 +80,7 @@ With i = pi, `getPosition()` returns NaN without an exception, although the elem
 `KeplerianOrbit` returns it. `getHx` and `getHy` are NaN within 1e-10 rad of pi, and the position is computed from them.
 
 **P1. Damaged OEM files are read without a message, with part of the data missing.** In a file of two segments, if the
-states of the first are missing, one segment is returned. If the file ends within a covariance matrix, after any complete
+states of the first are missing, one segment is returned. If the file ends within a covariance matrix, after a complete
 row, the states are returned with no covariance. If it ends right after `META_STOP`, the parser throws a
 `NullPointerException`.
 
