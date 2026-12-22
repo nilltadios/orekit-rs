@@ -81,8 +81,13 @@ impl Eop {
                 x_rate: f64::NAN, y_rate: f64::NAN,
             });
         }
-        if entries.windows(2).any(|w| w[0].date >= w[1].date) { return Err("finals2000A: dates are not increasing".into()); }
-        if !entries.is_empty() && entries.len() < 4 { return Err("finals2000A: fewer than four days".into()); }
+        Self::new(entries, conventions, tides)
+    }
+
+    /// From one entry per day in order of time. A missing (NaN) length of day or pole rate comes from the days around.
+    pub fn new(entries: Vec<EopEntry>, conventions: Conventions, tides: bool) -> Result<Self, String> {
+        if entries.windows(2).any(|w| w[0].date >= w[1].date) { return Err("Earth orientation: dates are not increasing".into()); }
+        if !entries.is_empty() && entries.len() < 4 { return Err("Earth orientation: fewer than four days".into()); }
         let mut eop = Self { entries, conventions, tides, corrected: true };
         let rates: Vec<[f64; 3]> = eop.entries.iter().map(|e| {
             let mut h = Hermite::<4, 3>::new();
@@ -91,8 +96,8 @@ impl Eop {
         }).collect();
         for (e, [ut1, x, y]) in eop.entries.iter_mut().zip(rates) {
             if e.lod.is_nan() { e.lod = -JULIAN_DAY * ut1; }
-            e.x_rate = x;
-            e.y_rate = y;
+            if e.x_rate.is_nan() { e.x_rate = x; }
+            if e.y_rate.is_nan() { e.y_rate = y; }
         }
         Ok(eop)
     }

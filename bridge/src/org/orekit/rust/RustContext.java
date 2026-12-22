@@ -14,6 +14,9 @@ public final class RustContext implements AutoCloseable {
     private static final MethodHandle FREE = Native.bind("orekit_rs_context_free", FunctionDescriptor.ofVoid(ADDRESS));
     final MemorySegment handle;
 
+    /** Takes ownership of a context made elsewhere, see {@link RustEarthFrames}. */
+    RustContext(MemorySegment handle) { this.handle = handle; }
+
     /** Reads leap seconds and Earth orientation from an orekit-data folder, without ocean tide corrections. */
     public RustContext(Path orekitData) throws IOException { this(orekitData, false); }
 

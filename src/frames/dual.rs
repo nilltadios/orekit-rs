@@ -34,7 +34,7 @@ impl Mul for Dual {
 
 /// Rotation between frames that varies with time.
 #[derive(Clone, Copy, Debug)]
-pub struct DualRotation([Dual; 4]);
+pub struct DualRotation(pub [Dual; 4]);
 
 impl DualRotation {
     /// Frame rotation by `angle` about axis 1, 2 or 3.

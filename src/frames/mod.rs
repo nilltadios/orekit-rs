@@ -8,6 +8,7 @@ mod conventions;
 pub(crate) mod dual;
 mod earth;
 mod eop;
+mod eop_c04;
 mod equinox;
 mod grid;
 pub(crate) mod poisson;

@@ -9,7 +9,7 @@ use crate::math::fast::{cos, rint, sin, sin_cos, TWO_PI};
 use crate::math::vector::linear_combination;
 use crate::time::{Epoch, JULIAN_CENTURY, JULIAN_DAY};
 
-const ARC_SECOND: f64 = TWO_PI / 1296000.0;
+pub(super) const ARC_SECOND: f64 = TWO_PI / 1296000.0;
 
 /// Edition of the IERS conventions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
