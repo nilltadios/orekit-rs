@@ -2,6 +2,7 @@
 use super::poisson::Arguments;
 use super::series::TIDES;
 use crate::math::fast::TWO_PI;
+use crate::math::hermite::Hermite;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 
 const ARC_SECOND: f64 = TWO_PI / 1296000.0;
@@ -23,57 +24,6 @@ pub struct Eop { entries: Vec<EopEntry>, pub tides: bool }
 /// Everything the Earth-fixed transform needs at one date.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EopValues { pub ut1_utc: f64, pub lod: f64, pub x: f64, pub y: f64, pub dx: f64, pub dy: f64 }
-
-/// Newton's divided differences at zero for `N` samples of `K` values, one derivative at most per sample.
-struct Hermite<const N: usize, const K: usize> { x: [f64; N], bottom: [[f64; K]; N], top: [[f64; K]; N], n: usize }
-
-impl<const N: usize, const K: usize> Hermite<N, K> {
-    #[inline(always)]
-    fn new() -> Self { Self { x: [0.0; N], bottom: [[0.0; K]; N], top: [[0.0; K]; N], n: 0 } }
-
-    /// `rows` holds the value at `x`, then its derivative.
-    #[inline(always)]
-    fn add(&mut self, x: f64, rows: &[[f64; K]]) {
-        for (i, &row) in rows.iter().enumerate() {
-            let n = self.n;
-            self.bottom.copy_within(n - i..n, n - i + 1);
-            self.bottom[n - i] = row;
-            let mut b0 = row;
-            for p in (0..n - i).rev() {
-                let inv = 1.0 / (x - self.x[p]);
-                b0 = std::array::from_fn(|k| inv * (b0[k] - self.bottom[p][k]));
-                self.bottom[p] = b0;
-            }
-            self.top[n] = b0;
-            self.x[n] = x;
-            self.n += 1;
-        }
-    }
-
-    #[inline(always)]
-    fn at_zero(&self) -> [f64; K] {
-        let mut v = [0.0; K];
-        let mut c = 1.0;
-        for i in 0..self.n {
-            for k in 0..K { v[k] += self.top[i][k] * c; }
-            c *= 0.0 - self.x[i];
-        }
-        v
-    }
-
-    fn rate_at_zero(&self) -> [f64; K] {
-        let mut v = [0.0; K];
-        let (mut c0, mut c1) = (1.0, 0.0);
-        for i in 0..self.n {
-            let dx = 0.0 - self.x[i];
-            for k in 0..K { v[k] += self.top[i][k] * c1; }
-            c1 *= dx;
-            c1 += 1.0 * c0;
-            c0 *= dx;
-        }
-        v
-    }
-}
 
 impl Eop {
     pub const EMPTY: Self = Self { entries: Vec::new(), tides: false };
@@ -112,7 +62,7 @@ impl Eop {
         let rates: Vec<[f64; 3]> = eop.entries.iter().map(|e| {
             let mut h = Hermite::<4, 3>::new();
             for f in eop.neighbors::<4>(e.date) { h.add(f.date.since(e.date), &[[f.ut1_utc, f.x, f.y]]); }
-            h.rate_at_zero()
+            h.at_zero::<2>()[1]
         }).collect();
         for (e, [ut1, x, y]) in eop.entries.iter_mut().zip(rates) {
             if e.lod.is_nan() { e.lod = -JULIAN_DAY * ut1; }
@@ -156,10 +106,10 @@ impl Eop {
                 }
                 h.add(e.date.since(date), &[[dut, e.lod, e.dx, e.dy]]);
             }
-            let [dut, lod, dx, dy] = h.at_zero();
+            let [dut, lod, dx, dy] = h.at_zero::<1>()[0];
             let mut h = Hermite::<4, 2>::new();
             for e in self.neighbors::<2>(date) { h.add(e.date.since(date), &[[e.x, e.y], [e.x_rate, e.y_rate]]); }
-            let [x, y] = h.at_zero();
+            let [x, y] = h.at_zero::<1>()[0];
             v = EopValues { ut1_utc: if before_leap { dut } else { dut + 1.0 }, lod, x, y, dx, dy };
         }
         if self.tides {

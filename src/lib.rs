@@ -11,5 +11,6 @@ pub mod lambert;
 pub mod math;
 pub mod orbits;
 pub mod propagation;
+pub mod sp3;
 pub mod time;
 pub mod tle;

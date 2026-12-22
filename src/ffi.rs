@@ -9,12 +9,13 @@ use crate::lambert::Lambert;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
 use crate::propagation::{propagate, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight};
+use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 11;
+pub const ABI_VERSION: i32 = 12;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -485,4 +486,43 @@ pub unsafe extern "C" fn orekit_rs_lambert(mu: f64, posigrade: i32, revolutions:
         let parts: Vec<_> = problems.chunks(size).zip(out.chunks_mut(size * slots)).map(|(p, o)| scope.spawn(move || run(p, o))).collect();
         parts.into_iter().map(|part| part.join().unwrap()).sum()
     })
+}
+
+/// Reads an SP3 file; null if it cannot be read.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_new(ctx: &Context, text: *const u8, len: usize) -> *mut Sp3 {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
+    Sp3::parse(&text, &ctx.earth.utc).map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f)))
+}
+
+/// # Safety
+/// `file` must come from `orekit_rs_sp3_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { drop(unsafe { Box::from_raw(file) }); }
+
+/// Number of satellites; `ids`, if not null, gets 3 characters for each, padded with spaces.
+/// # Safety
+/// `ids` must be null or point to room for all satellites.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_satellites(file: &Sp3, ids: *mut [u8; 3]) -> usize {
+    if !ids.is_null() {
+        for (i, s) in file.satellites.iter().enumerate() {
+            let mut id = [b' '; 3];
+            for (o, b) in id.iter_mut().zip(s.id.bytes()) { *o = b; }
+            unsafe { *ids.add(i) = id };
+        }
+    }
+    file.satellites.len()
+}
+
+/// States of one satellite at `n` dates, interpolated through `samples` points; NaN where there is no data.
+/// # Safety
+/// `epochs` must point to `n` dates and `out` to `n` states.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_states(file: &Sp3, satellite: usize, samples: usize, n: usize, epochs: *const Epoch, out: *mut Sp3State) {
+    let (epochs, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
+    const NONE: Sp3State = Sp3State { position: [f64::NAN; 3], clock: f64::NAN, velocity: [f64::NAN; 3], clock_rate: f64::NAN, acceleration: [f64::NAN; 3] };
+    for (o, &e) in out.iter_mut().zip(epochs) { *o = file.state(satellite, e, samples).unwrap_or(NONE); }
 }
