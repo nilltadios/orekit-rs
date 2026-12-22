@@ -1,8 +1,8 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F11
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8 and F11, because
-it aims to match; F5 to F7 concern code paths it does not have, and the Rust gravity file reader avoids F9 and F10.
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F14
+without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8 and F11 to F14,
+because it aims to match; F5 to F7 concern code paths it does not have, and the Rust gravity file reader avoids F9 and F10.
 
 ## Affects results
 
@@ -39,7 +39,21 @@ predictions, so it is 2096-10-01, the last date of the file, and not 2027-01-15,
 therefore stays at 70.1 through June 2030 and jumps to 69.5 on July 1. Only dates in the long-term predictions are
 affected.
 
+**F12. A coefficient missing from an ocean tide file silently becomes NaN.**
+For a wave whose lines are only (2,0) and (3,1), C30 is NaN; with a line of zeros for (3,0) it is 0. `OceanTidesReader`
+fills its arrays with NaN and `OceanTidesWave` then uses every term up to the largest degree and order found. The FES2004
+file of orekit-data has no such gaps.
+
 ## Small or internal
+
+**F13. Asking for ocean tides with an order above the degree says there are no data.** `getOceanTidesWaves(4, 5)` ends in
+"no ocean tide data loaded" although the file goes to 100x100: the order found, 4, never equals the one asked for.
+
+**F14. The pole tides use the mean pole of the 2010 edition of the conventions,** a line extrapolated since 2010: x = 206.2,
+y = 343.8 mas in 2024. The IERS web
+pages say that updated chapters 6 and 7 replace the mean pole by a secular pole, and also that these updates are working
+versions, not an approved edition. The new formula was not checked here, so the size of the difference is not known.
+Sources: https://iers-conventions.obspm.fr/chapter7.php and https://iers-conventions.obspm.fr/conventions_versions.php
 
 **F5. `EOPHistory.getEOPHistoryWithoutCachedTidalCorrection()` adds tides to a history built without them.**
 For a `simpleEOP = true` history, UT1-UTC changes from -0.0033907 to -0.0034228 s.

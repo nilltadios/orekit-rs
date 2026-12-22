@@ -12,5 +12,6 @@ pub mod math;
 pub mod orbits;
 pub mod propagation;
 pub mod sp3;
+pub mod tides;
 pub mod time;
 pub mod tle;

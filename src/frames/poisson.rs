@@ -9,6 +9,8 @@ use std::f64::consts::PI;
 const W: usize = 8;
 /// Largest number of terms in any series, for the on-stack work space.
 const MAX: usize = 2048;
+/// The same for the short series, which need much less of it.
+const SHORT: usize = 128;
 
 pub struct Series<const K: usize> {
     /// The first `near` terms involve only the Moon and the Sun.
@@ -44,12 +46,17 @@ impl Arguments {
         for (o, c) in a.angle[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial(c, tc); }
         a
     }
-    /// Adds what the ocean tide terms need: sidereal time (from TT in place of UT1) and all rates.
-    pub fn with_tides(mut self, date: Epoch) -> Self {
-        self.angle[0] = era_from_ut1(date, 32.184) + polynomial(GMST_MINUS_ERA, self.tc) + PI;
-        self.rate[0] = ERA_RATE + polynomial_rate(GMST_MINUS_ERA, self.tc);
-        for (o, c) in self.rate[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial_rate(c, self.tc); }
+    /// Adds GMST+pi, given UT1-TAI in seconds.
+    pub fn with_sidereal_time(mut self, date: Epoch, ut1_tai: f64) -> Self {
+        self.angle[0] = era_from_ut1(date, ut1_tai) + polynomial(GMST_MINUS_ERA, self.tc) + PI;
         self
+    }
+    /// Adds what the ocean tide terms of the Earth orientation need: sidereal time (from TT in place of UT1) and all rates.
+    pub fn with_tides(self, date: Epoch) -> Self {
+        let mut a = self.with_sidereal_time(date, 32.184);
+        a.rate[0] = ERA_RATE + polynomial_rate(GMST_MINUS_ERA, a.tc);
+        for (o, c) in a.rate[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial_rate(c, a.tc); }
+        a
     }
 }
 
@@ -65,20 +72,24 @@ fn phase(m: &[[i8; W]; 15], a: &[f64; 15], planets: bool) -> Lanes<W> {
 
 impl<const K: usize> Series<K> {
     pub fn value(&self, a: &Arguments) -> [f64; K] {
+        if self.multipliers.len() * W <= SHORT { self.sized_value::<SHORT>(a) } else { self.sized_value::<MAX>(a) }
+    }
+
+    fn sized_value<const N: usize>(&self, a: &Arguments) -> [f64; K] {
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
-            return unsafe { self.value_avx2(a) };
+            return unsafe { self.value_avx2::<N>(a) };
         }
-        self.value_impl(a)
+        self.value_impl::<N>(a)
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn value_avx2(&self, a: &Arguments) -> [f64; K] { self.value_impl(a) }
+    fn value_avx2<const N: usize>(&self, a: &Arguments) -> [f64; K] { self.value_impl::<N>(a) }
 
     #[inline(always)]
-    fn sin_cos(&self, a: &Arguments, sin: &mut [f64; MAX], cos: &mut [f64; MAX]) {
+    fn sin_cos<const N: usize>(&self, a: &Arguments, sin: &mut [f64; N], cos: &mut [f64; N]) {
         for (g, m) in self.multipliers.iter().enumerate() {
             let (s, c) = phase(m, &a.angle, (g + 1) * W > self.near).sin_cos();
             sin[g * W..(g + 1) * W].copy_from_slice(&s.0);
@@ -87,14 +98,14 @@ impl<const K: usize> Series<K> {
     }
 
     #[inline(always)]
-    fn value_impl(&self, a: &Arguments) -> [f64; K] {
-        let (mut sin, mut cos) = ([0.0; MAX], [0.0; MAX]);
+    fn value_impl<const N: usize>(&self, a: &Arguments) -> [f64; K] {
+        let (mut sin, mut cos) = ([0.0; N], [0.0; N]);
         self.sin_cos(a, &mut sin, &mut cos);
         // one row per position in the sums; shorter sums end in zeros, which change nothing
-        let mut v = [[0.0; K]; MAX];
+        let mut v = [[0.0; K]; N];
         for (k, sum) in self.sums.iter().enumerate() {
             for (v, &(j, s, c)) in v.iter_mut().zip(sum.terms) {
-                v[k] = s * sin[j as usize % MAX] + c * cos[j as usize % MAX];
+                v[k] = s * sin[j as usize % N] + c * cos[j as usize % N];
             }
             for &(i, s, c) in sum.high {
                 let j = sum.terms[i as usize].0 as usize;

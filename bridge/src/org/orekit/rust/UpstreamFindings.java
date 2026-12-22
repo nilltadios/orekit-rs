@@ -57,6 +57,38 @@ public final class UpstreamFindings {
         return reader.getProvider(true, 3, 0);
     }
 
+    /** An ocean tide model given as text, with the coefficients in the format of fes2004_Cnm-Snm.dat. */
+    static double c30(String text) throws Exception {
+        FESCnmSnmReader reader = new FESCnmSnmReader("x", 1e-11);
+        reader.setMaxParseDegree(3);
+        reader.setMaxParseOrder(1);
+        reader.loadData(new java.io.ByteArrayInputStream(text.getBytes()), "x");
+        double[][] c = new double[4][4], s = new double[4][4];
+        var arguments = IERSConventions.IERS_2010.getNutationArguments(TimeScalesFactory.getTT());
+        for (OceanTidesWave wave : reader.getWaves()) wave.addContribution(arguments.evaluateAll(AbsoluteDate.J2000_EPOCH), c, s);
+        return c[3][0];
+    }
+
+    static void tides() throws Exception {
+        String line = " 65.455 Mm    2   0   1.0   0.0   0.0   0.0\n 65.455 Mm    3   1   1.0   0.0   0.0   0.0\n";
+        System.out.println("F12   ocean tide wave with only (2,0) and (3,1) in the file: its part of C30 is " + c30(line)
+            + "; with a line of zeros for (3,0) it is " + c30(line + " 65.455 Mm    2   1   0.0   0.0   0.0   0.0\n 65.455 Mm    3   0   0.0   0.0   0.0   0.0\n"));
+        try { GravityFieldFactory.getOceanTidesWaves(4, 5); }
+        catch (org.orekit.errors.OrekitException e) { System.out.println("F13   getOceanTidesWaves(4, 5) with fes2004_Cnm-Snm.dat (up to 100x100) present: " + e.getMessage()); }
+        UTCScale utc = TimeScalesFactory.getUTC();
+        EOPHistory eop = FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true);
+        TimeVectorFunction pole = IERSConventions.IERS_2010.getSolidPoleTide(eop);
+        for (int year : new int[] {2005, 2015, 2024}) {
+            AbsoluteDate d = new AbsoluteDate(year, 1, 1, utc);
+            double[] v = pole.value(d);
+            // the two equations of getSolidPoleTide solved for m1 and m2
+            double k = -1.333e-9, r = 0.0115, m1 = (v[0] - r * v[1]) / k / (1 + r * r), m2 = (v[1] + r * v[0]) / k / (1 + r * r);
+            double as = Constants.ARC_SECONDS_TO_RADIANS;
+            System.out.printf("F14   %d: mean pole used for the pole tide x = %.1f, y = %.1f mas%n", year,
+                (eop.getPoleCorrection(d).getXp() / as - m1) * 1000, (m2 + eop.getPoleCorrection(d).getYp() / as) * 1000);
+        }
+    }
+
     static void earth() throws Exception {
         UTCScale utc = TimeScalesFactory.getUTC();
         EOPHistory plain = FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true);
@@ -102,6 +134,7 @@ public final class UpstreamFindings {
         spaceWeather();
         earth();
         gravityFile();
+        tides();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

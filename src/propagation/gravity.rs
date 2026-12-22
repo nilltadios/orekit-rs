@@ -13,6 +13,8 @@ pub struct Gravity {
     pub ae: f64, pub mu: f64,
     /// Orders from highest to lowest, in the order the recursion visits them.
     rows: Vec<Row>,
+    /// C and S coefficients, in the order of [`Gravity::terms`].
+    cs: Vec<[f64; 2]>,
 }
 
 /// Everything for one order m; entries are for degrees max(2, m) and up.
@@ -23,8 +25,6 @@ struct Row {
     sectorial: Option<f64>,
     /// Recursion factors, zero at the sectorial entry.
     g: Vec<f64>, h: Vec<f64>, e: Vec<f64>,
-    /// C and S coefficients; empty above the maximum order.
-    cs: Vec<[f64; 2]>,
 }
 
 /// Reusable work space, so that evaluation never allocates.
@@ -34,6 +34,13 @@ pub struct GravityWork { p0: Vec<f64>, p1: Vec<f64>, p2: Vec<f64>, d: Vec<f64>, 
 impl Gravity {
     /// `cs(n, m)` gives the normalized coefficients (C, S).
     pub fn new(degree: usize, order: usize, ae: f64, mu: f64, cs: impl Fn(usize, usize) -> [f64; 2]) -> Self {
+        let mut field = Self::without_coefficients(degree, order, ae, mu);
+        field.cs = field.terms().map(|(n, m)| cs(n, m)).collect();
+        field
+    }
+
+    /// Only the factors of the recursion, for coefficients that change with time: see [`Gravity::acceleration_with`].
+    pub fn without_coefficients(degree: usize, order: usize, ae: f64, mu: f64) -> Self {
         let mut sectorial = vec![scalb(1.0, -SCALING)];
         for m in 1..=degree {
             let f = if m == 1 { 3f64.sqrt() } else { ((2 * m + 1) as f64 / (2.0 * m as f64)).sqrt() };
@@ -49,28 +56,36 @@ impl Gravity {
                 g: row(&|n| (2 * (m + 1)) as f64 / (j * f(n)).sqrt()),
                 h: row(&|n| (((n + m + 2) * (n - m - 1)) as f64 / (j * f(n))).sqrt()),
                 e: row(&|n| (f(n) / j).sqrt()),
-                cs: if m <= order { (first..=degree).map(|n| cs(n, m)).collect() } else { Vec::new() },
             }
         }).collect();
-        Self { degree, order, ae, mu, rows }
+        Self { degree, order, ae, mu, rows, cs: Vec::new() }
+    }
+
+    /// Degree and order of each coefficient, in the order they are stored.
+    pub fn terms(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let degree = self.degree;
+        (0..=self.order.min(degree)).rev().flat_map(move |m| (m.max(2)..=degree).map(move |n| (n, m)))
     }
 
     /// Acceleration due to the non-central part of the field, at a position in the Earth-fixed frame.
-    pub fn acceleration(&self, p: Vector3, w: &mut GravityWork) -> Vector3 {
+    pub fn acceleration(&self, p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_with(&self.cs, p, w) }
+
+    /// The same with other coefficients (C, S), in the order of [`Gravity::terms`].
+    pub fn acceleration_with(&self, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 {
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
-            return unsafe { self.acceleration_avx2(p, w) };
+            return unsafe { self.acceleration_avx2(cs, p, w) };
         }
-        self.acceleration_impl(p, w)
+        self.acceleration_impl(cs, p, w)
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn acceleration_avx2(&self, p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_impl(p, w) }
+    fn acceleration_avx2(&self, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_impl(cs, p, w) }
 
     #[inline(always)]
-    fn acceleration_impl(&self, p: Vector3, w: &mut GravityWork) -> Vector3 {
+    fn acceleration_impl(&self, mut cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 {
         let Vector3 { x, y, z } = p;
         let r2 = x * x + y * y + z * z;
         let r = r2.sqrt();
@@ -94,12 +109,13 @@ impl Gravity {
             if let Some(s) = row.sectorial { p0[0] = s; }
             let mt = m * t_u;
             for k in 0..len { d[k] = mt * p0[k] - e[k] * u * p1[k]; }
-            if !row.cs.is_empty() {
+            if row.m <= self.order {
                 // sums over the degree: value C and S, latitude derivative C and S, radial derivative C and S
                 let (mut a, mut b) = ([0.0; 4], [0.0; 2]);
-                let cs = &row.cs[..len];
+                let (now, rest) = cs.split_at(len);
+                cs = rest;
                 for k in 0..len {
-                    let q = [a_r_n[k] * cs[k][0], a_r_n[k] * cs[k][1]];
+                    let q = [a_r_n[k] * now[k][0], a_r_n[k] * now[k][1]];
                     let v = [p0[k] * q[0], p0[k] * q[1], d[k] * q[0], d[k] * q[1]];
                     for i in 0..4 { a[i] += v[i]; }
                     for i in 0..2 { b[i] -= n_r[k] * v[i]; }

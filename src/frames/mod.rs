@@ -8,7 +8,7 @@ mod dual;
 mod eop;
 mod equinox;
 mod grid;
-mod poisson;
+pub(crate) mod poisson;
 mod series;
 pub use eop::{Eop, EopEntry, EopValues};
 pub use equinox::teme_to_gcrf;
@@ -74,9 +74,14 @@ impl Earth {
         Rotation::normalized(z * (xc + ys), -r * (yc + xs), r * (xc - ys), z * (yc - xs))
     }
 
+    /// UT1-TAI in seconds.
+    pub fn ut1_tai(&self, date: Epoch, e: &EopValues) -> f64 {
+        (self.utc.offset_from_tai(date) + crate::time::TimeOffset::from_f64(e.ut1_utc)).to_f64()
+    }
+
     /// CIRF to TIRF: rotation about the pole.
     pub fn cirf_to_tirf(&self, date: Epoch, e: &EopValues) -> Spin {
-        let ut1_tai = (self.utc.offset_from_tai(date) + crate::time::TimeOffset::from_f64(e.ut1_utc)).to_f64();
+        let ut1_tai = self.ut1_tai(date, e);
         let rate = 7.292115146706979e-5 * (1.0 - e.lod / JULIAN_DAY);
         Spin { rotation: Rotation::from_axis_angle(Vector3::PLUS_K, era_from_ut1(date, ut1_tai), Convention::FrameTransform),
             rate: Vector3::new(rate * 0.0, rate * 0.0, rate) }
@@ -93,11 +98,15 @@ impl Earth {
 
     /// GCRF to ITRF; exact without a grid.
     pub fn gcrf_to_itrf(&self, date: Epoch, grid: Option<&NutationGrid>) -> Spin {
+        self.gcrf_to_itrf_with(date, &self.eop.at(date), grid)
+    }
+
+    /// The same for Earth orientation parameters already looked up.
+    pub fn gcrf_to_itrf_with(&self, date: Epoch, e: &EopValues, grid: Option<&NutationGrid>) -> Spin {
         let c = Convention::FrameTransform;
-        let e = self.eop.at(date);
-        let polar = self.tirf_to_itrf(date, &e);
-        let spin = self.cirf_to_tirf(date, &e);
-        Spin { rotation: self.gcrf_to_cirf(date, &e, grid).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
+        let polar = self.tirf_to_itrf(date, e);
+        let spin = self.cirf_to_tirf(date, e);
+        Spin { rotation: self.gcrf_to_cirf(date, e, grid).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
     }
 }
 
