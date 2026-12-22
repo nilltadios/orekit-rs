@@ -13,6 +13,37 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Compares the exact GCRF/ITRF transform and UT1, GMST with Orekit, bit for bit, with and without tides. */
 public final class FrameParity {
+    /** TEME to GCRF and to ITRF: rotation, angular velocity and states. */
+    static long teme(RustContext ctx, Arena arena, ExactEarth exact, List<AbsoluteDate> dates, Vector3D[][] in) {
+        int n = dates.size();
+        long failures = 0;
+        Frame teme = FramesFactory.getTEME(), gcrf = FramesFactory.getGCRF();
+        MemorySegment e = RustTles.epochs(arena, dates), out = arena.allocate(JAVA_DOUBLE, 7L * n), moved = arena.allocate(JAVA_DOUBLE, 6L * n);
+        for (var change : new RustFrames.Change[] {RustFrames.Change.TEME_TO_GCRF, RustFrames.Change.TEME_TO_ITRF}) {
+            RustFrames.transforms(ctx, change, n, e, out, 4);
+            for (int i = 0; i < n; i++) for (int j = 0; j < 6; j++) moved.setAtIndex(JAVA_DOUBLE, 6L * i + j, in[i][j / 3].toArray()[j % 3]);
+            RustFrames.transform(ctx, change, n, e, 1, moved, 4);
+            int[] bad = new int[2];
+            String[] first = {"", ""};
+            IntStream.range(0, n).parallel().forEach(i -> {
+                Transform t = FramesFactory.getNonInterpolatingTransform(teme, gcrf, dates.get(i));
+                if (change == RustFrames.Change.TEME_TO_ITRF) t = new Transform(dates.get(i), t, exact.getTransform(dates.get(i)));
+                Rotation q = t.getRotation();
+                double[] w = t.getRotationRate().toArray(), want = {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), w[0], w[1], w[2]};
+                PVCoordinates pv = t.transformPVCoordinates(new PVCoordinates(in[i][0], in[i][1]));
+                double[] p = pv.getPosition().toArray(), v = pv.getVelocity().toArray();
+                synchronized (bad) {
+                    for (int j = 0; j < 7; j++) if (want[j] != out.getAtIndex(JAVA_DOUBLE, 7L * i + j) && bad[0]++ == 0)
+                        first[0] = " first: " + dates.get(i) + " value " + j + " java=" + want[j] + " rust=" + out.getAtIndex(JAVA_DOUBLE, 7L * i + j);
+                    for (int j = 0; j < 6; j++) if ((j < 3 ? p[j] : v[j - 3]) != moved.getAtIndex(JAVA_DOUBLE, 6L * i + j)) bad[1]++;
+                }
+            });
+            failures += bad[0] + bad[1];
+            System.out.printf("%-4s %s: %,d dates, %,d rotation and rate values differ, %,d state values differ%s%n", bad[0] + bad[1] == 0 ? "PASS" : "FAIL", change, n, bad[0], bad[1], first[0]);
+        }
+        return failures;
+    }
+
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 20000;
         Path data = Setup.orekitData();
@@ -47,14 +78,14 @@ public final class FrameParity {
                     f.getPosition().getX(), f.getPosition().getY(), f.getPosition().getZ(), f.getVelocity().getX(), f.getVelocity().getY(), f.getVelocity().getZ(),
                     b.getPosition().getX(), b.getPosition().getY(), b.getPosition().getZ(), b.getVelocity().getX(), b.getVelocity().getY(), b.getVelocity().getZ()};
             });
-            try (RustContext ctx = new RustContext(data, tides); Arena arena = Arena.ofConfined()) {
+            try (RustContext ctx = new RustContext(data, tides); Arena arena = Arena.ofShared()) {
                 MemorySegment e = RustTles.epochs(arena, dates), out = arena.allocate(JAVA_DOUBLE, 7L * n);
-                RustFrames.gcrfToItrf(ctx, n, e, out, 4);
+                RustFrames.transforms(ctx, RustFrames.Change.GCRF_TO_ITRF, n, e, out, 4);
                 MemorySegment[] moved = new MemorySegment[2];
                 for (int k = 0; k < 2; k++) {
                     moved[k] = arena.allocate(JAVA_DOUBLE, 6L * n);
                     for (int i = 0; i < n; i++) for (int j = 0; j < 6; j++) moved[k].setAtIndex(JAVA_DOUBLE, 6L * i + j, in[i][j / 3].toArray()[j % 3]);
-                    RustFrames.transform(ctx, n, e, moved[k], k == 1);
+                    RustFrames.transform(ctx, RustFrames.Change.values()[k], n, e, 1, moved[k], 1);
                 }
                 {
                     double worst = 0;
@@ -79,6 +110,7 @@ public final class FrameParity {
                     System.out.printf("%-4s %-13s %-18s %,d dates, %,d values differ%s%s%n", bad == 0 ? "PASS" : "FAIL",
                         tides ? "with tides" : "without tides", names[g], n, bad, bad == 0 ? "" : ", worst " + worst, first);
                 }
+                if (!tides) failures += teme(ctx, arena, exact, dates, in);
                 failures += TimeParity.compare(ctx, 8, "UT1", exact.ut1, dates);
                 if (!tides) failures += TimeParity.compare(ctx, 9, "GMST", TimeScalesFactory.getGMST(IERSConventions.IERS_2010, true), dates);
             }

@@ -1,4 +1,5 @@
 //! Sums of periodic terms with secular amplitudes (Poisson series), as used for nutation and tides.
+use super::dual::Dual;
 use super::series::{ARGUMENTS, GMST_MINUS_ERA};
 use super::{era_from_ut1, ERA_RATE};
 use crate::math::lanes::Lanes;
@@ -113,6 +114,33 @@ impl<const K: usize> Series<K> {
             }
         }
         std::array::from_fn(|k| high[k] + (low[k] + polynomial(self.sums[k].polynomial, a.tc)))
+    }
+
+    /// Values with their time derivatives, for date `tc` and arguments `a`. The sums are not compensated,
+    /// as in Orekit's version for differentiated numbers, so values may differ from [`Series::value`] in the last bits.
+    pub fn dual(&self, tc: Dual, a: &[Dual; 14]) -> [Dual; K] {
+        let mut x = Arguments { tc: tc.v, angle: [0.0; 15], rate: [0.0; 15] };
+        for (i, a) in a.iter().enumerate() { (x.angle[i + 1], x.rate[i + 1]) = (a.v, a.d); }
+        let (mut sin, mut cos, mut rate) = ([0.0; MAX], [0.0; MAX], [0.0; MAX]);
+        self.sin_cos(&x, &mut sin, &mut cos);
+        for (g, m) in self.multipliers.iter().enumerate() {
+            rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &x.rate, (g + 1) * W > self.near).0);
+        }
+        std::array::from_fn(|k| {
+            let sum = &self.sums[k];
+            let mut high = sum.high.iter().peekable();
+            let mut total = Dual::constant(0.0);
+            for (i, &(j, s, c)) in sum.terms.iter().enumerate() {
+                let j = j as usize;
+                let (s, c) = match high.next_if(|h| h.0 as usize == i) {
+                    Some(&(_, s, c)) => (Dual::polynomial(s, tc), Dual::polynomial(c, tc)),
+                    None => (Dual::constant(s), Dual::constant(c)),
+                };
+                let (sin, cos) = (Dual { v: sin[j], d: cos[j] * rate[j] }, Dual { v: cos[j], d: -sin[j] * rate[j] });
+                total = total + (s * sin + c * cos);
+            }
+            total + Dual::polynomial(sum.polynomial, tc)
+        })
     }
 
     /// Time derivative of output `k`, for series with constant amplitudes and no polynomial.

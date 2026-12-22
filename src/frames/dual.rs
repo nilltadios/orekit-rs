@@ -1,0 +1,56 @@
+//! Numbers that carry their time derivative, and rotations made of them.
+use super::Spin;
+use crate::math::fast::sin_cos;
+use crate::math::vector::linear_combination;
+use crate::math::{Rotation, Vector3};
+use std::ops::{Add, Mul, Neg, Sub};
+
+/// A value and its time derivative.
+#[derive(Clone, Copy, Debug)]
+pub struct Dual { pub v: f64, pub d: f64 }
+
+impl Dual {
+    pub const fn constant(v: f64) -> Self { Self { v, d: 0.0 } }
+    pub fn sin_cos(self) -> (Self, Self) {
+        let (s, c) = sin_cos(self.v);
+        (Self { v: s, d: c * self.d }, Self { v: c, d: -s * self.d })
+    }
+    pub fn polynomial(c: &[f64], t: Self) -> Self { c.iter().rev().fold(Self::constant(0.0), |p, &a| p * t + Self::constant(a)) }
+}
+
+impl Add for Dual { type Output = Self; fn add(self, b: Self) -> Self { Self { v: self.v + b.v, d: self.d + b.d } } }
+impl Sub for Dual { type Output = Self; fn sub(self, b: Self) -> Self { Self { v: self.v - b.v, d: self.d - b.d } } }
+impl Neg for Dual { type Output = Self; fn neg(self) -> Self { Self { v: -self.v, d: -self.d } } }
+impl Mul<f64> for Dual { type Output = Self; fn mul(self, b: f64) -> Self { Self { v: self.v * b, d: self.d * b } } }
+impl Mul for Dual {
+    type Output = Self;
+    fn mul(self, b: Self) -> Self { Self { v: self.v * b.v, d: linear_combination([self.d, self.v], [b.v, b.d]) } }
+}
+
+/// Rotation between frames that varies with time.
+#[derive(Clone, Copy, Debug)]
+pub struct DualRotation([Dual; 4]);
+
+impl DualRotation {
+    /// Frame rotation by `angle` about axis 1, 2 or 3.
+    pub fn about(axis: usize, angle: Dual) -> Self {
+        let (s, c) = (angle * 0.5).sin_cos();
+        let mut q = [Dual::constant(0.0); 4];
+        (q[0], q[axis]) = (c, s);
+        Self(q)
+    }
+    pub fn constant(q: Rotation) -> Self { Self([q.q0, q.q1, q.q2, q.q3].map(Dual::constant)) }
+    /// This frame change followed by `next`.
+    pub fn then(self, next: Self) -> Self {
+        let ([q0, q1, q2, q3], [r0, r1, r2, r3]) = (next.0, self.0);
+        Self([r0 * q0 - (r1 * q1 + r2 * q2 + r3 * q3), r1 * q0 + r0 * q1 + (r2 * q3 - r3 * q2),
+              r2 * q0 + r0 * q2 + (r3 * q1 - r1 * q3), r3 * q0 + r0 * q3 + (r1 * q2 - r2 * q1)])
+    }
+    pub fn spin(self) -> Spin {
+        let [q0, q1, q2, q3] = self.0.map(|q| q.v);
+        let d = self.0.map(|q| q.d);
+        let rate = Vector3::new(2.0 * linear_combination([-q1, q0, q3, -q2], d), 2.0 * linear_combination([-q2, -q3, q0, q1], d),
+                                2.0 * linear_combination([-q3, q2, -q1, q0], d));
+        Spin { rotation: Rotation::new(q0, q1, q2, q3), rate }
+    }
+}

@@ -1,7 +1,7 @@
 //! C interface used by the Java bridge (`bridge/`).
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
-use crate::frames::{map_dates, Earth, Eop, NutationGrid};
+use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
@@ -9,7 +9,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 3;
+pub const ABI_VERSION: i32 = 4;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -160,31 +160,44 @@ pub unsafe extern "C" fn orekit_rs_tles_propagate(tles: &Vec<Sgp4>, dates: usize
     propagate_grid(tles, e, o, threads.max(1) as usize) as i64
 }
 
-/// GCRF to ITRF at `n` dates; 7 doubles each: quaternion q0..q3, then angular velocity (rad/s, in ITRF).
+/// Changes of frame at `n` dates: q0..q3 and the angular velocity. `change`: 0 GCRF to ITRF, 1 ITRF to GCRF,
+/// 2 TEME to GCRF, 3 TEME to ITRF. Returns 0, or -1 for an unknown change.
 /// # Safety
-/// `epochs` must point to `2n` integers and `out` to `7n` doubles.
+/// `epochs` must point to `n` dates and `out` to `7n` doubles.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gcrf_to_itrf(ctx: &Context, n: usize, epochs: *const Epoch, out: *mut [f64; 7], threads: i32) {
+pub unsafe extern "C" fn orekit_rs_transforms(ctx: &Context, change: i32, n: usize, epochs: *const Epoch, out: *mut [f64; 7], threads: i32) -> i32 {
+    let Some(change) = Change::from_id(change) else { return -1 };
     let (e, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
     map_dates(e, o, threads.max(1) as usize, |d| {
-        let s = ctx.earth.gcrf_to_itrf(d, None);
-        let (q, w) = (s.rotation, s.rate);
+        let Spin { rotation: q, rate: w } = change.at(&ctx.earth, d, None);
         [q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z]
     });
+    0
 }
 
-/// Moves `n` states (x, y, z, vx, vy, vz), one per date, from GCRF to ITRF (`inverse` = 0) or back, in place.
+/// Moves `rows` rows of `n` states to another frame, in place; column `i` is for date `i`, so that many
+/// satellites share the work for each date. `change` as in `orekit_rs_transforms`.
 /// # Safety
-/// `epochs` must point to `2n` integers and `states` to `6n` doubles.
+/// `epochs` must point to `n` dates and `states` to `rows * n` groups of 6 doubles.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_transform_states(ctx: &Context, n: usize, epochs: *const Epoch, states: *mut [f64; 6], inverse: i32) {
-    let (e, s) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(states, n)) };
-    for (&d, s) in e.iter().zip(s) {
-        let mut t = ctx.earth.gcrf_to_itrf(d, None);
-        if inverse != 0 { t = t.inverse(); }
-        let (p, v) = t.position_velocity(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]));
-        *s = [p.x, p.y, p.z, v.x, v.y, v.z];
-    }
+pub unsafe extern "C" fn orekit_rs_transform_states(ctx: &Context, change: i32, n: usize, epochs: *const Epoch, rows: usize,
+    states: *mut [f64; 6], threads: i32) -> i32 {
+    let Some(change) = Change::from_id(change) else { return -1 };
+    let (e, s) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(states, rows * n)) };
+    if s.is_empty() { return 0; }
+    let threads = threads.max(1) as usize;
+    let mut spins = vec![Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO }; n];
+    map_dates(e, &mut spins, threads, |d| change.at(&ctx.earth, d, None));
+    let spins = &spins;
+    let run = |rows: &mut [[f64; 6]]| for row in rows.chunks_mut(n) {
+        for (s, t) in row.iter_mut().zip(spins) {
+            let (p, v) = t.position_velocity(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]));
+            *s = [p.x, p.y, p.z, v.x, v.y, v.z];
+        }
+    };
+    if threads == 1 || rows == 1 { run(s); return 0; }
+    std::thread::scope(|scope| for part in s.chunks_mut(rows.div_ceil(threads) * n) { scope.spawn(|| run(part)); });
+    0
 }
 
 /// Builds a gravity field from normalized coefficients: `cs` holds C, S for each order m = 0..=order and,

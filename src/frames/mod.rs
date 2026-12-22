@@ -1,14 +1,17 @@
-//! Celestial and Earth-fixed frames, IERS 2010 conventions.
+//! Celestial and Earth-fixed frames, IERS 2010 conventions, and TEME (IERS 1996).
 //!
 //! Orekit's ready-made frames interpolate between cached points, so their last digits depend on which
 //! dates were asked before. This module always computes the exact transform, which is what Orekit's
 //! `FramesFactory.getNonInterpolatingTransform` returns. Passing a [`NutationGrid`] trades the last bits
 //! (at most 3.3e-16 rad, see `examples/frames.rs`) for speed.
+mod dual;
 mod eop;
+mod equinox;
 mod grid;
 mod poisson;
 mod series;
 pub use eop::{Eop, EopEntry, EopValues};
+pub use equinox::teme_to_gcrf;
 pub use grid::NutationGrid;
 
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
@@ -27,6 +30,14 @@ impl Spin {
     pub fn position_velocity(&self, p: Vector3, v: Vector3) -> (Vector3, Vector3) {
         let p = self.rotation.apply(p);
         (p, self.rotation.apply(v) - self.rate.cross(p))
+    }
+    /// This change of frame followed by `next`.
+    pub fn then(&self, next: &Self) -> Self {
+        Self { rotation: self.rotation.compose(next.rotation, Convention::FrameTransform), rate: next.rate + next.rotation.apply(self.rate) }
+    }
+    /// The constant rotation `first` followed by this change of frame.
+    pub fn after(&self, first: Rotation) -> Self {
+        Self { rotation: first.compose(self.rotation, Convention::FrameTransform), rate: self.rate }
     }
     pub fn inverse(&self) -> Self {
         Self { rotation: self.rotation.revert(), rate: -self.rotation.apply_inverse(self.rate) }
@@ -87,6 +98,24 @@ impl Earth {
         let polar = self.tirf_to_itrf(date, &e);
         let spin = self.cirf_to_tirf(date, &e);
         Spin { rotation: self.gcrf_to_cirf(date, &e, grid).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
+    }
+}
+
+/// The changes of frame offered to other languages, by number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change { GcrfToItrf, ItrfToGcrf, TemeToGcrf, TemeToItrf }
+
+impl Change {
+    pub fn from_id(id: i32) -> Option<Self> {
+        [Self::GcrfToItrf, Self::ItrfToGcrf, Self::TemeToGcrf, Self::TemeToItrf].get(usize::try_from(id).ok()?).copied()
+    }
+    pub fn at(self, earth: &Earth, date: Epoch, grid: Option<&NutationGrid>) -> Spin {
+        match self {
+            Self::GcrfToItrf => earth.gcrf_to_itrf(date, grid),
+            Self::ItrfToGcrf => earth.gcrf_to_itrf(date, grid).inverse(),
+            Self::TemeToGcrf => teme_to_gcrf(date),
+            Self::TemeToItrf => teme_to_gcrf(date).then(&earth.gcrf_to_itrf(date, grid)),
+        }
     }
 }
 
