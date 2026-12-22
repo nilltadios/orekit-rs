@@ -1,0 +1,19 @@
+[package]
+name = "orekit-rs"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Dependency-free Rust port of parts of Orekit, bit-compatible with the Java library"
+
+[lib]
+name = "orekit_rs"
+crate-type = ["rlib", "cdylib"]
+
+# No dependencies, by design.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

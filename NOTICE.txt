@@ -1,0 +1,5 @@
+orekit-rs
+Rust port of parts of Orekit (Copyright 2002-2026 CS GROUP) and of Hipparchus
+(Copyright the Hipparchus project and The Apache Software Foundation), both under
+the Apache License 2.0. The code here is modified from the originals: it is
+rewritten in Rust. Orekit's own notice is kept in NOTICE-orekit.txt.

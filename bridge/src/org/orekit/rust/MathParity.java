@@ -1,0 +1,135 @@
+package org.orekit.rust;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.util.SplittableRandom;
+import java.util.function.*;
+import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.util.FastMath;
+import org.hipparchus.util.MathUtils;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** Compares every ported math function with Hipparchus, bit for bit, on random and special values. */
+public final class MathParity {
+    static final MethodHandle M1 = Native.bind("orekit_rs_math1", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
+    static final MethodHandle M2 = Native.bind("orekit_rs_math2", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    static final MethodHandle GEO = Native.bind("orekit_rs_geometry_probe", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+    static final double[] SPECIAL = {0.0, -0.0, 1, -1, 0.5, -0.5, 2, 3, 10, 1.5707963267948966, 3.141592653589793, 1e-300, -1e-300,
+        Double.MIN_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN,
+        709.5, 710, -709.5, -745, -746.5, 3294198.0, 3294199.0, 1e22, 0.99, 1.01, 0.995, 1.005, Double.MIN_NORMAL, 1 - 1e-16, 1e-320};
+    static int failures = 0;
+
+    /** Same bits, or both NaN. */
+    static boolean same(double a, double b) {
+        return Double.doubleToRawLongBits(a) == Double.doubleToRawLongBits(b) || Double.isNaN(a) && Double.isNaN(b);
+    }
+
+    static double draw(SplittableRandom r, int i, double scale) {
+        return switch (i & 3) {
+            case 0 -> (r.nextDouble() * 2 - 1) * scale;
+            case 1 -> (r.nextDouble() * 2 - 1) * 10;
+            case 2 -> (r.nextDouble() * 2 - 1);
+            default -> Double.longBitsToDouble(r.nextLong());
+        };
+    }
+
+    static void report(String name, long bad, int n, String first) {
+        if (bad > 0) failures++;
+        System.out.printf("%-4s %-14s %,d values, %,d differ %s%n", bad == 0 ? "PASS" : "FAIL", name, n, bad, first);
+    }
+
+    static void one(String name, int op, int n, double scale, DoubleUnaryOperator java) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment x = arena.allocate(JAVA_DOUBLE, n), out = arena.allocate(JAVA_DOUBLE, n);
+            SplittableRandom r = new SplittableRandom(op + 1);
+            for (int i = 0; i < n; i++) x.setAtIndex(JAVA_DOUBLE, i, i < SPECIAL.length ? SPECIAL[i] : draw(r, i, scale));
+            if ((int) M1.invokeExact(op, (long) n, x, out) != 0) throw new IllegalStateException(name);
+            long bad = 0;
+            String first = "";
+            for (int i = 0; i < n; i++) {
+                double in = x.getAtIndex(JAVA_DOUBLE, i), want = java.applyAsDouble(in), got = out.getAtIndex(JAVA_DOUBLE, i);
+                if (!same(want, got) && bad++ == 0) first = "first: f(" + in + ") java=" + want + " rust=" + got;
+            }
+            report(name, bad, n, first);
+        }
+    }
+
+    static void two(String name, int op, int n, double sx, double sy, DoubleBinaryOperator java) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment x = arena.allocate(JAVA_DOUBLE, n), y = arena.allocate(JAVA_DOUBLE, n), out = arena.allocate(JAVA_DOUBLE, n);
+            SplittableRandom r = new SplittableRandom(op + 100);
+            int k = SPECIAL.length;
+            for (int i = 0; i < n; i++) {
+                boolean special = i < k * k;
+                x.setAtIndex(JAVA_DOUBLE, i, special ? SPECIAL[i / k] : draw(r, i, sx));
+                y.setAtIndex(JAVA_DOUBLE, i, special ? SPECIAL[i % k] : draw(r, i / 4, sy));
+            }
+            if ((int) M2.invokeExact(op, (long) n, x, y, out) != 0) throw new IllegalStateException(name);
+            long bad = 0;
+            String first = "";
+            for (int i = 0; i < n; i++) {
+                double a = x.getAtIndex(JAVA_DOUBLE, i), b = y.getAtIndex(JAVA_DOUBLE, i);
+                double want = java.applyAsDouble(a, b), got = out.getAtIndex(JAVA_DOUBLE, i);
+                if (!same(want, got) && bad++ == 0) first = "first: f(" + a + ", " + b + ") java=" + want + " rust=" + got;
+            }
+            report(name, bad, n, first);
+        }
+    }
+
+    static void geometry(int n) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate(JAVA_DOUBLE, 7), out = arena.allocate(JAVA_DOUBLE, 22);
+            SplittableRandom r = new SplittableRandom(7);
+            long bad = 0;
+            String first = "";
+            for (int k = 0; k < n; k++) {
+                double[] p = new double[7];
+                for (int i = 0; i < 7; i++) p[i] = (r.nextDouble() * 2 - 1) * (k % 2 == 0 ? 1 : 7e6);
+                if (k % 5 == 0) for (int i = 0; i < 3; i++) p[i + 3] = p[i] * (k % 10 == 0 ? -1 : 1) * (1 + 1e-9 * i);
+                MemorySegment.copy(p, 0, in, JAVA_DOUBLE, 0, 7);
+                GEO.invokeExact(in, out);
+                Vector3D u = new Vector3D(p[0], p[1], p[2]), v = new Vector3D(p[3], p[4], p[5]);
+                Rotation a = new Rotation(u, p[6], RotationConvention.VECTOR_OPERATOR), s = new Rotation(u, v);
+                Rotation c = a.compose(s, RotationConvention.FRAME_TRANSFORM), d = a.composeInverse(s, RotationConvention.VECTOR_OPERATOR);
+                Vector3D x = u.crossProduct(v), e = c.applyTo(v), f = d.applyInverseTo(u), l = new Vector3D(p[6], u, 2.5, v, -1.25, x);
+                double[] want = {u.dotProduct(v), Vector3D.angle(u, v), u.getAlpha(), u.getDelta(), x.getX(), x.getY(), x.getZ(),
+                    e.getX(), e.getY(), e.getZ(), f.getX(), f.getY(), f.getZ(), l.getX(), l.getY(), l.getZ(), c.getAngle(),
+                    c.getQ0(), c.getQ1(), c.getQ2(), c.getQ3(), d.getAxis(RotationConvention.VECTOR_OPERATOR).getX()};
+                for (int i = 0; i < want.length; i++) {
+                    double got = out.getAtIndex(JAVA_DOUBLE, i);
+                    if (!same(want[i], got) && bad++ == 0) first = "first: value " + i + " java=" + want[i] + " rust=" + got;
+                }
+            }
+            report("geometry", bad, n * 22, first);
+        }
+    }
+
+    public static void main(String[] args) throws Throwable {
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 2_000_000;
+        one("sin", 0, n, 1e7, FastMath::sin);
+        one("cos", 1, n, 1e7, FastMath::cos);
+        one("tan", 2, n, 1e7, FastMath::tan);
+        one("asin", 3, n, 1, FastMath::asin);
+        one("acos", 4, n, 1, FastMath::acos);
+        one("atan", 5, n, 100, FastMath::atan);
+        one("exp", 6, n, 750, FastMath::exp);
+        one("log", 7, n, 1e9, FastMath::log);
+        one("log10", 8, n, 1e9, FastMath::log10);
+        one("cbrt", 9, n, 1e9, FastMath::cbrt);
+        one("toRadians", 10, n, 360, FastMath::toRadians);
+        one("toDegrees", 11, n, 7, FastMath::toDegrees);
+        one("sinCos.sin", 12, n, 1e7, x -> FastMath.sinCos(x).sin());
+        one("sinCos.cos", 13, n, 1e7, x -> FastMath.sinCos(x).cos());
+        one("rint", 14, n, 1e5, FastMath::rint);
+        one("floor", 15, n, 1e5, FastMath::floor);
+        one("ceil", 16, n, 1e5, FastMath::ceil);
+        two("atan2", 0, n, 1e7, 1e7, FastMath::atan2);
+        two("pow", 1, n, 100, 30, FastMath::pow);
+        two("hypot", 2, n, 1e7, 1e7, FastMath::hypot);
+        two("normalizeAngle", 3, n, 1e4, 7, MathUtils::normalizeAngle);
+        geometry(n / 10);
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " FUNCTION(S) DIFFER");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}

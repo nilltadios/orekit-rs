@@ -1,0 +1,130 @@
+//! 3D vectors with Hipparchus' compensated dot and cross products.
+use super::fast;
+use std::ops::{Add, Neg, Sub};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct Vector3 { pub x: f64, pub y: f64, pub z: f64 }
+
+/// Product with the low-order part the reference uses: 26/27-bit splitting. An FMA would be more
+/// exact, but the split form can round the lowest product, so the two are not interchangeable.
+#[inline(always)]
+fn two_prod(a: f64, b: f64) -> (f64, f64) {
+    let ah = f64::from_bits(a.to_bits() & (!0u64 << 27));
+    let bh = f64::from_bits(b.to_bits() & (!0u64 << 27));
+    let (al, bl) = (a - ah, b - bh);
+    let p = a * b;
+    (p, al * bl - (((p - ah * bh) - al * bh) - ah * bl))
+}
+
+#[inline(always)]
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let p = s - b;
+    (s, (b - (s - p)) + (a - p))
+}
+
+/// Accurate sum of products a[0]*b[0] + a[1]*b[1] + ... for 2 to 4 terms.
+#[inline(always)]
+pub fn linear_combination<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
+    let (mut hi, mut low) = two_prod(a[0], b[0]);
+    let mut errs = [0.0; N];
+    for i in 1..N {
+        let (p, l) = two_prod(a[i], b[i]);
+        low += l;
+        (hi, errs[i]) = two_sum(hi, p);
+    }
+    // product errors first, then sum errors in order: the grouping decides the last bit
+    for e in &errs[1..] { low += e; }
+    let r = hi + low;
+    if r.is_nan() || r == 0.0 {
+        let mut s = a[0] * b[0];
+        for i in 1..N { s += a[i] * b[i]; }
+        return s;
+    }
+    r
+}
+
+impl Vector3 {
+    pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
+    pub const PLUS_I: Self = Self::new(1.0, 0.0, 0.0);
+    pub const PLUS_J: Self = Self::new(0.0, 1.0, 0.0);
+    pub const PLUS_K: Self = Self::new(0.0, 0.0, 1.0);
+    pub const MINUS_I: Self = Self::new(-1.0, 0.0, 0.0);
+
+    #[inline(always)]
+    pub const fn new(x: f64, y: f64, z: f64) -> Self { Self { x, y, z } }
+
+    /// Unit vector from right ascension and declination.
+    pub fn from_angles(alpha: f64, delta: f64) -> Self {
+        let ((sa, ca), (sd, cd)) = (fast::sin_cos(alpha), fast::sin_cos(delta));
+        Self::new(ca * cd, sa * cd, sd)
+    }
+
+    /// Accurate a1*u1 + a2*u2 (+ ...).
+    #[inline(always)]
+    pub fn combine<const N: usize>(a: [f64; N], u: [Self; N]) -> Self {
+        Self::new(linear_combination(a, u.map(|v| v.x)),
+                  linear_combination(a, u.map(|v| v.y)),
+                  linear_combination(a, u.map(|v| v.z)))
+    }
+
+    #[inline(always)] pub fn scale(self, a: f64) -> Self { Self::new(a * self.x, a * self.y, a * self.z) }
+    #[inline(always)] pub fn norm_sq(self) -> f64 { self.x * self.x + self.y * self.y + self.z * self.z }
+    #[inline(always)] pub fn norm(self) -> f64 { self.norm_sq().sqrt() }
+    #[inline] pub fn normalize(self) -> Self { self.scale(1.0 / self.norm()) }
+    pub fn alpha(self) -> f64 { fast::atan2(self.y, self.x) }
+    pub fn delta(self) -> f64 { fast::asin(self.z / self.norm()) }
+
+    #[inline(always)]
+    pub fn dot(self, v: Self) -> f64 { linear_combination([self.x, self.y, self.z], [v.x, v.y, v.z]) }
+
+    #[inline(always)]
+    pub fn cross(self, v: Self) -> Self {
+        Self::new(linear_combination([self.y, -self.z], [v.z, v.y]),
+                  linear_combination([self.z, -self.x], [v.x, v.z]),
+                  linear_combination([self.x, -self.y], [v.y, v.x]))
+    }
+
+    pub fn distance(self, v: Self) -> f64 { (v - self).norm() }
+
+    /// A unit vector orthogonal to this one.
+    pub fn orthogonal(self) -> Self {
+        let Self { x, y, z } = self;
+        let threshold = 0.6 * self.norm();
+        if x.abs() <= threshold {
+            let inv = 1.0 / (y * y + z * z).sqrt();
+            Self::new(0.0, inv * z, -inv * y)
+        } else if y.abs() <= threshold {
+            let inv = 1.0 / (x * x + z * z).sqrt();
+            Self::new(-inv * z, 0.0, inv * x)
+        } else {
+            let inv = 1.0 / (x * x + y * y).sqrt();
+            Self::new(inv * y, -inv * x, 0.0)
+        }
+    }
+
+    /// Angular separation, accurate for nearly parallel vectors too.
+    pub fn angle(self, v: Self) -> f64 {
+        let n = self.norm() * v.norm();
+        let dot = self.dot(v);
+        if dot.abs() > n * 0.9999 {
+            let a = fast::asin(self.cross(v).norm() / n);
+            return if dot >= 0.0 { a } else { std::f64::consts::PI - a };
+        }
+        fast::acos(dot / n)
+    }
+}
+
+impl Add for Vector3 {
+    type Output = Self;
+    #[inline(always)] fn add(self, v: Self) -> Self { Self::new(self.x + v.x, self.y + v.y, self.z + v.z) }
+}
+impl Sub for Vector3 {
+    type Output = Self;
+    #[inline(always)] fn sub(self, v: Self) -> Self { Self::new(self.x - v.x, self.y - v.y, self.z - v.z) }
+}
+impl Neg for Vector3 {
+    type Output = Self;
+    #[inline(always)] fn neg(self) -> Self { Self::new(-self.x, -self.y, -self.z) }
+}
