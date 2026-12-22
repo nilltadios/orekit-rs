@@ -12,5 +12,7 @@ final class Setup {
         return data;
     }
 
+    static Path weather(Path data) { return data.resolve("CSSI-Space-Weather-Data/SpaceWeather-All-v1.2.txt"); }
+
     static Path ephemeris(Path data) { return data.resolve("DE-440-ephemerides/lnxp1990.440"); }
 }

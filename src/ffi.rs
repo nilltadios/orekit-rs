@@ -1,7 +1,9 @@
 //! C interface used by the Java bridge (`bridge/`).
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
+use crate::atmosphere::{msis::Seasons, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
@@ -11,7 +13,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 9;
+pub const ABI_VERSION: i32 = 10;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -261,25 +263,35 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_states(ephemeris: &Ephemeris, body:
 /// One satellite to propagate; `state` (x, y, z, vx, vy, vz, mass in GCRF) is replaced by the result.
 /// Sunlight pushes it if `area` (m^2) is not zero.
 #[repr(C)]
-pub struct Job { start: Epoch, end: Epoch, state: [f64; 7], absolute: [f64; 7], relative: [f64; 7], area: f64, reflection: f64 }
+pub struct Job { start: Epoch, end: Epoch, state: [f64; 7], absolute: [f64; 7], relative: [f64; 7], area: f64, reflection: f64,
+    /// The same for drag: area and drag coefficient.
+    drag_area: f64, drag_coefficient: f64 }
 
 /// What the satellites of a batch have in common.
 #[repr(C)]
 pub struct Settings<'a> {
     /// Null for no gravity field.
     gravity: Option<&'a Gravity>,
-    /// Null if neither the bodies nor sunlight are wanted.
+    /// Null if neither the bodies, sunlight nor Harris-Priester drag are wanted.
     ephemeris: Option<&'a Ephemeris>,
+    /// Selects NRLMSISE-00 for drag; null for Harris-Priester.
+    weather: Option<&'a SpaceWeather>,
     mu: f64,
-    /// Earth radius and flattening, for its shadow.
+    /// Earth radius and flattening, for its shadow and for drag.
     radius: f64, flattening: f64,
     min_step: f64, max_step: f64,
+    /// Exponent of the Harris-Priester day-night bulge.
+    bulge: f64,
     /// Attracting bodies, bit i for body i.
     bodies: i32,
     relativity: i32,
     /// Interpolate precession-nutation instead of matching Orekit bit for bit.
     fast: i32,
     threads: i32,
+}
+
+fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephemeris>, exponent: f64) -> Option<Atmosphere<'a>> {
+    weather.map(Atmosphere::Nrlmsise00).or(ephemeris.map(|ephemeris| Atmosphere::HarrisPriester { ephemeris, exponent }))
 }
 
 /// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. With `dates` > 0, `out` gets the 7 state values of
@@ -295,10 +307,12 @@ pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: u
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
+    let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let light = set.ephemeris.filter(|_| jobs.iter().any(|j| j.area != 0.0));
+    let atmosphere = atmosphere(set.weather, set.ephemeris, set.bulge).filter(|_| jobs.iter().any(|j| j.drag_area != 0.0));
     // the first step size trial may look a little outside the span; that falls back to the exact series
     let span = jobs.iter().flat_map(|j| [j.start, j.end]).fold(None, |s: Option<(Epoch, Epoch)>, d| Some(s.map_or((d, d), |(a, b)| (a.min(d), b.max(d)))));
-    let grid = span.filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some())).map(|(a, b)| NutationGrid::new(a, b));
+    let grid = span.filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some())).map(|(a, b)| NutationGrid::new(a, b));
     let bodies: Vec<(Body, f64)> = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
     let rows: Vec<&mut [[f64; 7]]> = if dates == 0 { jobs.iter().map(|_| &mut [][..]).collect() } else { out.chunks_mut(dates).collect() };
     let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows));
@@ -311,7 +325,9 @@ pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: u
             let forces = Forces { mu: set.mu, gravity: set.gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref(),
                 bodies: set.ephemeris.map(|e| (e, bodies.as_slice())), relativity: set.relativity != 0,
                 sunlight: light.filter(|_| job.area != 0.0).map(|e|
-                    (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)) };
+                    (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
+                drag: atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
+                    Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }) };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
             match propagate(&forces, job.start, &job.state, job.end, &steps, wanted, |i, y| row[i] = *y) {
                 Ok(o) => { job.state = o.y; total += o.calls as i64; }
@@ -387,4 +403,55 @@ pub unsafe extern "C" fn orekit_rs_gravity_read(text: *const u8, len: usize, dat
     let terms = (0..=file.order).flat_map(|m| (m.max(2)..=file.degree).map(move |n| (n, m)));
     for (o, (n, m)) in cs.chunks_exact_mut(2).zip(terms) { o.copy_from_slice(&at(n, m)); }
     0
+}
+
+/// Reads a CSSI space weather file; null if it cannot be read.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_weather_new(ctx: &Context, text: *const u8, len: usize) -> *mut SpaceWeather {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
+    SpaceWeather::parse(&text, &ctx.earth.utc).map_or(std::ptr::null_mut(), |w| Box::into_raw(Box::new(w)))
+}
+
+/// # Safety
+/// `weather` must come from `orekit_rs_weather_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_weather_free(weather: *mut SpaceWeather) { drop(unsafe { Box::from_raw(weather) }); }
+
+/// Air density at `n` dates and Earth-fixed positions: NRLMSISE-00 if there is space weather, else Harris-Priester.
+/// NaN where the model does not apply. Returns 1 if both sources are null.
+/// # Safety
+/// `epochs` must point to `n` dates, `positions` to `n` positions and `out` to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_density(ctx: &Context, weather: Option<&SpaceWeather>, ephemeris: Option<&Ephemeris>, bulge: f64,
+    radius: f64, flattening: f64, n: usize, epochs: *const Epoch, positions: *const Vector3, out: *mut f64) -> i32 {
+    let Some(atmosphere) = atmosphere(weather, ephemeris, bulge) else { return 1 };
+    let (epochs, positions, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(positions, n), slice::from_raw_parts_mut(out, n)) };
+    let ellipsoid = Ellipsoid { radius, flattening };
+    let mut seasons = Seasons::default();
+    for i in 0..n {
+        // only Harris-Priester looks at the Sun
+        let spin = if weather.is_some() { Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO } } else { ctx.earth.gcrf_to_itrf(epochs[i], None) };
+        out[i] = atmosphere.density(&ctx.earth, &ellipsoid, epochs[i], positions[i], &spin, &mut seasons);
+    }
+    0
+}
+
+/// Converts `n` Earth-fixed positions (m) to latitude, longitude (rad) and altitude (m), or back if `back` is not zero.
+/// # Safety
+/// `input` and `out` must each point to `3n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_geodetic(radius: f64, flattening: f64, back: i32, n: usize, input: *const [f64; 3], out: *mut [f64; 3]) {
+    let (input, out) = unsafe { (slice::from_raw_parts(input, n), slice::from_raw_parts_mut(out, n)) };
+    let earth = Ellipsoid { radius, flattening };
+    for (&[x, y, z], o) in input.iter().zip(out) {
+        *o = if back != 0 {
+            let p = earth.position(&Geodetic { latitude: x, longitude: y, altitude: z });
+            [p.x, p.y, p.z]
+        } else {
+            let g = earth.geodetic(Vector3::new(x, y, z));
+            [g.latitude, g.longitude, g.altitude]
+        };
+    }
 }

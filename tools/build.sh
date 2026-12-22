@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/env.sh
+. tools/lock.sh; lock build
 dir=target
 if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU ${OREKIT_RS_FLAGS:-}"; dir=target/$OREKIT_RS_CPU; fi
 systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=2G nice -n 10 cargo build --release -j 4 --target-dir "$dir" "$@"

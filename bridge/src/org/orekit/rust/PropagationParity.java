@@ -9,9 +9,12 @@ import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.orekit.bodies.*;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.gravity.*;
+import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.radiation.*;
 import org.orekit.frames.*;
+import org.orekit.models.earth.atmosphere.*;
+import org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.numerical.NumericalPropagator;
@@ -81,9 +84,13 @@ public final class PropagationParity {
             Frame body = new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF");
             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400));
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, body);
-            for (String name : new String[] {"two-body", "gravity 8x8", "gravity 36x36", "gravity 12x12, Moon, Sun, relativity", "gravity 12x12, Moon, Sun, relativity, sunlight"}) {
+            RustWeather weather = new RustWeather(ctx, Setup.weather(data));
+            Atmosphere harris = new HarrisPriester(CelestialBodyFactory.getSun(), earth);
+            Atmosphere msis = new NRLMSISE00(new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES), CelestialBodyFactory.getSun(), earth);
+            for (String name : new String[] {"two-body", "gravity 8x8", "gravity 36x36", "gravity 12x12, Moon, Sun, relativity", "gravity 12x12, Moon, Sun, relativity, sunlight",
+                "gravity 8x8, Harris-Priester drag", "gravity 8x8, NRLMSISE-00 drag"}) {
                 int degree = name.startsWith("gravity") ? Integer.parseInt(name.replaceAll("gravity (\\d+)x.*", "$1")) : 0;
-                boolean more = name.contains("Moon"), light = name.contains("sunlight");
+                boolean more = name.contains("Moon"), light = name.contains("sunlight"), drag = name.contains("drag");
                 var field = degree == 0 ? null : GravityFieldFactory.getConstantNormalizedProvider(degree, degree, date);
                 double mu = degree == 0 ? 3.986004418e14 : field.getMu();
                 SplittableRandom r = new SplittableRandom(name.length());
@@ -95,7 +102,7 @@ public final class PropagationParity {
                     double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(o, OrbitParamsType.CARTESIAN);
                     double days = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * (degree == 0 ? 5 : 1);
                     orbits.add(o);
-                    jobs.add(new RustPropagation.Job(o.getDate(), o.getPVCoordinates(), 500, tol, o.getDate().shiftedBy(days * 86400), light ? 1 + 20 * r.nextDouble() : 0, 1.3));
+                    jobs.add(new RustPropagation.Job(o.getDate(), o.getPVCoordinates(), 500, tol, o.getDate().shiftedBy(days * 86400), light ? 1 + 20 * r.nextDouble() : 0, 1.3, drag ? 1 + 5 * r.nextDouble() : 0, 2.2));
                     double[] t = r.doubles(100).sorted().toArray();
                     List<AbsoluteDate> d = new ArrayList<>();
                     for (double x : t) d.add(o.getDate().shiftedBy(x * days * 86400));
@@ -106,6 +113,7 @@ public final class PropagationParity {
                     RustPropagation.Job j = jobs.get(i);
                     NumericalPropagator p = java(orbits.get(i), j.tolerances(), degree == 0 ? null : body, field, more ? extra(mu) : new ForceModel[0]);
                     if (light) p.addForceModel(new SolarRadiationPressure(CelestialBodyFactory.getSun(), earth, new IsotropicRadiationSingleCoefficient(j.area(), j.reflection())));
+                    if (drag) p.addForceModel(new DragForce(name.contains("NRLMSISE") ? msis : harris, new IsotropicDragBuilder(j.dragArea()).addDragCoeff(j.dragCoefficient()).build()));
                     EphemerisGenerator generator = p.getEphemerisGenerator();
                     PVCoordinates end = p.propagate(j.end()).getPVCoordinates();
                     var ephemeris = generator.getGeneratedEphemeris();
@@ -114,7 +122,7 @@ public final class PropagationParity {
                     for (int k = 1; k < want[i].length; k++) want[i][k] = values(ephemeris.propagate(dates.get(i).get(k - 1)).getPVCoordinates());
                 });
                 RustGravity g = degree == 0 ? null : new RustGravity(field, date);
-                var settings = new RustPropagation.Settings(g, planets, more ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), more, mu,
+                var settings = new RustPropagation.Settings(g, planets, more ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), more, name.contains("NRLMSISE") ? weather : null, 4, mu,
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 1000, false, 8);
                 RustPropagation.Result[] got = new RustPropagation.Result[sats];
                 IntStream.range(0, sats).parallel().forEach(i -> got[i] = RustPropagation.run(ctx, settings, List.of(jobs.get(i)), dates.get(i)));
@@ -132,6 +140,7 @@ public final class PropagationParity {
                     bad[0] + bad[1] == 0 ? "PASS" : "FAIL", name, sats, batch.evaluations(), bad[0], bad[1], 600L * sats, bad[0] + bad[1] == 0 ? "" : ", worst " + Arrays.toString(worst));
             }
             planets.close();
+            weather.close();
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);

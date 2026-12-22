@@ -1,0 +1,107 @@
+package org.orekit.rust;
+
+import java.lang.foreign.*;
+import java.util.*;
+import java.util.stream.IntStream;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.bodies.*;
+import org.orekit.frames.*;
+import org.orekit.models.earth.atmosphere.*;
+import org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData;
+import org.orekit.time.*;
+import org.orekit.utils.Constants;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** Compares geodetic coordinates and air density with Orekit, bit for bit; then the speed of NRLMSISE-00. */
+public final class AtmosphereParity {
+    static long failures = 0;
+
+    static void report(String name, long bad, long n) {
+        failures += bad;
+        System.out.printf("%-4s %s: %,d values, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, n, bad);
+    }
+
+    static Vector3D point(MemorySegment s, long i) {
+        return new Vector3D(s.getAtIndex(JAVA_DOUBLE, 3 * i), s.getAtIndex(JAVA_DOUBLE, 3 * i + 1), s.getAtIndex(JAVA_DOUBLE, 3 * i + 2));
+    }
+
+    static void set(MemorySegment s, long i, Vector3D p) { MemorySegment.copy(p.toArray(), 0, s, JAVA_DOUBLE, 24 * i, 3); }
+
+    public static void main(String[] args) throws Exception {
+        var data = Setup.orekitData();
+        double ae = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, f = Constants.WGS84_EARTH_FLATTENING;
+        Frame gcrf = FramesFactory.getGCRF(), body = new Frame(gcrf, new ExactEarth(false), "exact ITRF");
+        OneAxisEllipsoid earth = new OneAxisEllipsoid(ae, f, body);
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate from = new AbsoluteDate(1995, 1, 1, utc), to = new AbsoluteDate(2027, 6, 1, utc);
+        try (RustContext context = new RustContext(data); RustWeather weather = new RustWeather(context, Setup.weather(data));
+             RustEphemeris sun = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), from, to); Arena arena = Arena.ofShared()) {
+            SplittableRandom r = new SplittableRandom(11);
+            int n = 100_000;
+            MemorySegment p = arena.allocate(24L * n, 8), g = arena.allocate(24L * n, 8), back = arena.allocate(24L * n, 8), out = arena.allocate(8L * n, 8);
+            for (int i = 0; i < n; i++) {
+                Vector3D u = new Vector3D(2 * Math.PI * r.nextDouble(), Math.asin(2 * r.nextDouble() - 1));
+                double size = switch (i % 4) { case 0 -> ae * r.nextDouble(); case 1 -> ae + 1e4 * r.nextDouble(); default -> ae + 4e7 * r.nextDouble(); };
+                double tiny = Math.pow(10, -20 * r.nextDouble());
+                set(p, i, i % 10 == 0 ? new Vector3D(size, 0, tiny * (r.nextDouble() - 0.5)) : i % 10 == 1 ? new Vector3D(tiny, 0, size * (r.nextBoolean() ? 1 : -1)) : new Vector3D(size, u));
+            }
+            RustWeather.geodetic(ae, f, false, n, p, g);
+            RustWeather.geodetic(ae, f, true, n, g, back);
+            long[] bad = new long[2];
+            for (int i = 0; i < n; i++) {
+                GeodeticPoint q = earth.transform(point(p, i), body, from);
+                Vector3D b = earth.transform(new GeodeticPoint(g.getAtIndex(JAVA_DOUBLE, 3L * i), g.getAtIndex(JAVA_DOUBLE, 3L * i + 1), g.getAtIndex(JAVA_DOUBLE, 3L * i + 2)));
+                double[] want = {q.getLatitude(), q.getLongitude(), q.getAltitude()}, w = b.toArray();
+                for (int j = 0; j < 3; j++) {
+                    // GeodeticPoint wraps angles, which only matters for inputs outside the usual range
+                    if (want[j] != g.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[0]++;
+                    if (w[j] != back.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[1]++;
+                }
+            }
+            report("position to latitude, longitude, altitude", bad[0], 3L * n);
+            report("latitude, longitude, altitude to position", bad[1], 3L * n);
+
+            int m = 20_000;
+            for (String model : new String[] {"NRLMSISE-00, 0 to 1000 km", "Harris-Priester, 100 to 1100 km"}) {
+                boolean msis = model.startsWith("N");
+                List<AbsoluteDate> dates = new ArrayList<>();
+                // up to 2060 for NRLMSISE-00, to use the long-term predictions as well
+                for (int i = 0; i < m; i++) dates.add(from.shiftedBy((msis && i % 4 == 0 ? 65 * 365.25 * 86400 : to.durationFrom(from)) * r.nextDouble()));
+                for (int i = 0; i < m; i++) set(p, i, earth.transform(new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 2 * Math.PI * r.nextDouble() - Math.PI,
+                    msis ? (i % 3 == 0 ? 1.4e5 : 1e6) * r.nextDouble() : 1.3e5 + 1e6 * r.nextDouble())));
+                MemorySegment epochs = RustTles.epochs(arena, dates);
+                if (msis) weather.density(context, ae, f, m, epochs, p, out); else RustWeather.harrisPriester(context, sun, 4, ae, f, m, epochs, p, out);
+                CssiSpaceWeatherData activity = new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
+                Atmosphere java = msis ? new NRLMSISE00(activity, CelestialBodyFactory.getSun(), earth) : new HarrisPriester(CelestialBodyFactory.getSun(), earth);
+                double[] want = IntStream.range(0, m).parallel().mapToDouble(i -> java.getDensity(dates.get(i), point(p, i), body)).toArray();
+                long wrong = 0;
+                double worst = 0;
+                for (int i = 0; i < m; i++) if (want[i] != out.getAtIndex(JAVA_DOUBLE, i)) { wrong++; worst = Math.max(worst, Math.abs(out.getAtIndex(JAVA_DOUBLE, i) / want[i] - 1)); }
+                report("density, " + model + (wrong == 0 ? "" : ", largest relative difference " + worst), wrong, m);
+                if (msis) {
+                    // consecutive dates, as along an orbit; Orekit's own frame, which is quicker than the exact one
+                    int k = 3000;
+                    AbsoluteDate start = new AbsoluteDate(2024, 5, 1, utc);
+                    dates.clear();
+                    for (int i = 0; i < k; i++) { dates.add(start.shiftedBy(30.0 * i)); set(p, i, new Vector3D(ae + 4.5e5, new Vector3D(0.03 * i, Math.sin(0.03 * i)))); }
+                    MemorySegment s = RustTles.epochs(arena, dates);
+                    double[] best = {1e18, 1e18};
+                    double sum = 0;
+                    for (int round = 0; round < 20; round++) {
+                        long t0 = System.nanoTime();
+                        for (int i = 0; i < k; i++) sum += java.getDensity(dates.get(i), point(p, i), body);
+                        long t1 = System.nanoTime();
+                        weather.density(context, ae, f, k, s, p, out);
+                        long t2 = System.nanoTime();
+                        best[0] = Math.min(best[0], t1 - t0);
+                        best[1] = Math.min(best[1], t2 - t1);
+                    }
+                    System.out.printf("NRLMSISE-00 at 450 km, one thread, per call: Orekit %.2f us, Rust %.2f us (%.1fx) %s%n", best[0] / k / 1e3, best[1] / k / 1e3, best[0] / best[1], sum > 0 ? "" : "!");
+                }
+            }
+        }
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}

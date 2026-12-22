@@ -1,0 +1,98 @@
+//! The Earth's ellipsoid: latitude, longitude and altitude.
+use crate::math::fast::{atan, atan2, hypot, scalb, sin_cos};
+use crate::math::Vector3;
+use std::f64::consts::PI;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ellipsoid { pub radius: f64, pub flattening: f64 }
+
+/// Geodetic coordinates (rad, m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geodetic { pub latitude: f64, pub longitude: f64, pub altitude: f64 }
+
+impl Ellipsoid {
+    pub const WGS84: Self = Self { radius: 6378137.0, flattening: 1.0 / 298.257223563 };
+
+    pub fn position(&self, g: &Geodetic) -> Vector3 {
+        let e2 = self.flattening * (2.0 - self.flattening);
+        let ((sl, cl), (sp, cp)) = (sin_cos(g.longitude), sin_cos(g.latitude));
+        let n = self.radius / (1.0 - e2 * sp * sp).sqrt();
+        let r = (n + g.altitude) * cp;
+        let ratio = 1.0 - self.flattening;
+        Vector3::new(r * cl, r * sl, (ratio * ratio * n + g.altitude) * sp)
+    }
+
+    /// Geodetic coordinates of an Earth-fixed position, by Fukushima's iteration (2006).
+    pub fn geodetic(&self, p: Vector3) -> Geodetic {
+        const THRESHOLD: f64 = 1.0e-4;
+        let a = self.radius;
+        let e2 = self.flattening * (2.0 - self.flattening);
+        let g = 1.0 - self.flattening;
+        let r2 = p.x * p.x + p.y * p.y;
+        let (r, z) = (r2.sqrt(), p.z);
+        let longitude = atan2(p.y, p.x);
+        let (latitude, altitude) = if r <= THRESHOLD * z.abs() {
+            // near the polar axis
+            let osculating = a * a / (a * (1.0 - self.flattening));
+            let dz = z - (a * e2 / g).copysign(-z);
+            ((0.5 * PI - atan(r / dz.abs())).copysign(dz), hypot(dz, r) - osculating)
+        } else if z.abs() <= THRESHOLD * r {
+            // near the equator
+            let osculating = a * a * (g * g) / a;
+            let dr = r - a * e2;
+            if dr >= 0.0 {
+                (if dr == 0.0 { 0.0 } else { atan(z / dr) }, hypot(dr, z) - osculating)
+            } else {
+                let close = r / e2;
+                let z_close = (g * (a * a - close * close).sqrt()).copysign(z);
+                (atan((z_close - z) / (close - r)), -hypot(r - close, z - z_close))
+            }
+        } else { self.iterate(r, r2, z, e2, g) };
+        Geodetic { latitude, longitude, altitude }
+    }
+
+    fn iterate(&self, r: f64, r2: f64, z: f64, e2: f64, g: f64) -> (f64, f64) {
+        let a = self.radius;
+        let accuracy = 1.0e-14 * a.max((r2 + z * z).sqrt());
+        let c = a * e2;
+        let abs_z = z.abs();
+        let zc = g * abs_z;
+        let (mut sn, mut cn) = (abs_z, g * r);
+        let (mut sn2, mut cn2) = (sn * sn, cn * cn);
+        let mut an2 = cn2 + sn2;
+        let mut an = an2.sqrt();
+        let (mut phi, mut h) = (f64::INFINITY, f64::INFINITY);
+        for _ in 0..1000 {
+            let (old_sn, old_cn, old_phi, old_h) = (sn, cn, phi, h);
+            let an3 = an2 * an;
+            let csncn = c * sn * cn;
+            let bn = 1.5 * csncn * ((r * sn - zc * cn) * an - csncn);
+            sn = (zc * an3 + c * sn2 * sn) * an3 - bn * sn;
+            cn = (r * an3 - c * cn2 * cn) * an3 - bn * cn;
+            if sn * old_sn < 0.0 || cn < 0.0 {
+                while sn * old_sn < 0.0 || cn < 0.0 {
+                    sn = (sn + old_sn) / 2.0;
+                    cn = (cn + old_cn) / 2.0;
+                }
+            } else {
+                // rescale to keep the products in range
+                let exponent = |x: f64| (x.to_bits() >> 52 & 0x7ff) as i32 - 1023;
+                let e = (exponent(sn) + exponent(cn)) / 2;
+                sn = scalb(sn, -e);
+                cn = scalb(cn, -e);
+                sn2 = sn * sn;
+                cn2 = cn * cn;
+                an2 = cn2 + sn2;
+                an = an2.sqrt();
+                let cc = g * cn;
+                h = (r * cc + abs_z * sn - a * g * an) / (an2 - e2 * cn2).sqrt();
+                if (old_h - h).abs() < accuracy {
+                    phi = atan(sn / cc).copysign(z);
+                    if (old_phi - phi).abs() < 1.0e-15 { break; }
+                }
+            }
+        }
+        if phi.is_infinite() { phi = atan(sn / (g * cn)).copysign(z); }
+        (phi, h)
+    }
+}

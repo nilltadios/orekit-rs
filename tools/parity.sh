@@ -2,6 +2,8 @@
 # Runs every Java comparison (four at a time) against the current build; exit 0 only if all match.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+. tools/lock.sh; lock java
+export OREKIT_RS_LOCKED=1
 export JAVA_OPTS=${JAVA_OPTS:--Xmx1g}
 one() {
   if out=$(tools/java.sh "$1" 2>&1); then echo "PASS ${OREKIT_RS_CPU:-portable} $1: $(tail -1 <<<"$out")"

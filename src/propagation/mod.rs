@@ -11,9 +11,10 @@ pub use icgem::GravityFile;
 pub use ode::{integrate, Failure, Outcome, Problem, Steps};
 pub use sunlight::Sunlight;
 
+use crate::atmosphere::{msis::Seasons, Drag};
 use crate::bodies::{Body, Ephemeris, Moment};
-use crate::frames::{Earth, NutationGrid};
-use crate::math::{Rotation, Vector3};
+use crate::frames::{Earth, NutationGrid, Spin};
+use crate::math::Vector3;
 use crate::time::Epoch;
 
 /// Forces on the satellite, besides the central attraction. They are added in the order of the fields,
@@ -31,23 +32,24 @@ pub struct Forces<'a> {
     pub relativity: bool,
     /// Pressure of sunlight; needs an ephemeris with the Sun and the Earth's orientation.
     pub sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>,
+    pub drag: Option<Drag<'a>>,
 }
 
 /// Work space for one propagation, remembering the last Earth rotation: the last two stages of a step share a date.
 #[derive(Default)]
-pub struct Work { gravity: GravityWork, last: Option<(Epoch, Rotation)> }
+pub struct Work { gravity: GravityWork, last: Option<(Epoch, Spin)>, seasons: Seasons }
 
 /// Position (m), velocity (m/s) and mass (kg). Mass takes part in the step size control, as in Orekit.
 pub type State = [f64; 7];
 
 impl Forces<'_> {
-    fn to_earth_fixed(&self, earth: &Earth, date: Epoch, work: &mut Work) -> Rotation {
-        let q = match work.last {
-            Some((d, q)) if d == date => q,
-            _ => earth.gcrf_to_itrf(date, self.grid).rotation,
+    fn to_earth_fixed(&self, earth: &Earth, date: Epoch, work: &mut Work) -> Spin {
+        let spin = match work.last {
+            Some((d, spin)) if d == date => spin,
+            _ => earth.gcrf_to_itrf(date, self.grid),
         };
-        work.last = Some((date, q));
-        q
+        work.last = Some((date, spin));
+        spin
     }
 
     /// Time derivative of a GCRF state.
@@ -55,7 +57,7 @@ impl Forces<'_> {
         let p = Vector3::new(y[0], y[1], y[2]);
         let mut a = Vector3::ZERO;
         if let Some((gravity, earth)) = self.gravity {
-            let q = self.to_earth_fixed(earth, date, work);
+            let q = self.to_earth_fixed(earth, date, work).rotation;
             a = a + q.apply_inverse(gravity.acceleration(q.apply(p), &mut work.gravity));
         }
         if let Some((ephemeris, bodies)) = self.bodies {
@@ -65,8 +67,12 @@ impl Forces<'_> {
         if self.relativity { a = a + relativity(p, Vector3::new(y[3], y[4], y[5]), self.mu); }
         if let Some((light, ephemeris, earth)) = &self.sunlight {
             let sun = ephemeris.position(Body::Sun, Moment::new(date));
-            let q = self.to_earth_fixed(earth, date, work);
+            let q = self.to_earth_fixed(earth, date, work).rotation;
             a = a + light.acceleration(p, sun, &light.angles(q.apply(p), q.apply(sun)), y[6]);
+        }
+        if let Some(drag) = &self.drag {
+            let spin = self.to_earth_fixed(drag.earth, date, work);
+            a = a + drag.acceleration(date, p, Vector3::new(y[3], y[4], y[5]), y[6], &spin, &mut work.seasons);
         }
         let r2 = p.norm_sq();
         let k = -self.mu / (r2 * r2.sqrt());
@@ -99,7 +105,7 @@ impl Problem<7> for Motion<'_> {
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
         let Some((light, ephemeris, earth)) = &self.forces.sunlight else { return f64::NAN };
         let date = self.start.shifted(t);
-        let q = self.forces.to_earth_fixed(earth, date, &mut self.work);
+        let q = self.forces.to_earth_fixed(earth, date, &mut self.work).rotation;
         let sun = ephemeris.position(Body::Sun, Moment::new(date));
         Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
     }

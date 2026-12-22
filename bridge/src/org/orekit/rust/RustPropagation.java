@@ -12,7 +12,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustPropagation {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int JOB = 32 + 23 * 8, SETTINGS = 7 * 8 + 4 * 4;
+    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4;
 
     /**
      * What all satellites have in common.
@@ -20,24 +20,28 @@ public final class RustPropagation {
      * @param ephemeris Sun, Moon and planets, or null
      * @param bodies which of them attract the satellites
      * @param mu central attraction
-     * @param radius Earth radius (m), for its shadow
-     * @param flattening Earth flattening, for its shadow
+     * @param weather selects NRLMSISE-00 for drag; null for Harris-Priester, which needs an ephemeris with the Sun
+     * @param bulge exponent of the Harris-Priester day-night bulge
+     * @param radius Earth radius (m), for its shadow and for drag
+     * @param flattening Earth flattening, likewise
      * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
      */
-    public record Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, double mu,
+    public record Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
         double radius, double flattening, double minStep, double maxStep, boolean fast, int threads) {
         /** Gravity field only. */
         public static Settings of(RustGravity gravity, double mu, boolean fast, int threads) {
-            return new Settings(gravity, null, Set.of(), false, mu, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 1000, fast, threads);
+            return new Settings(gravity, null, Set.of(), false, null, 4, mu, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 1000, fast, threads);
         }
     }
 
     /**
      * One satellite, with the tolerances Orekit would use.
      * @param area cross section for sunlight (m2), 0 to leave sunlight out
+     * @param dragArea cross section for drag (m2), 0 to leave drag out
      */
-    public record Job(AbsoluteDate start, PVCoordinates pv, double mass, double[][] tolerances, AbsoluteDate end, double area, double reflection) {
-        public Job(AbsoluteDate start, PVCoordinates pv, double mass, double[][] tolerances, AbsoluteDate end) { this(start, pv, mass, tolerances, end, 0, 0); }
+    public record Job(AbsoluteDate start, PVCoordinates pv, double mass, double[][] tolerances, AbsoluteDate end, double area, double reflection,
+        double dragArea, double dragCoefficient) {
+        public Job(AbsoluteDate start, PVCoordinates pv, double mass, double[][] tolerances, AbsoluteDate end) { this(start, pv, mass, tolerances, end, 0, 0, 0, 0); }
     }
 
     /**
@@ -64,13 +68,16 @@ public final class RustPropagation {
                 MemorySegment.copy(j.tolerances[1], 0, o, JAVA_DOUBLE, 144, 7);
                 o.set(JAVA_DOUBLE, 200, j.area);
                 o.set(JAVA_DOUBLE, 208, j.reflection);
+                o.set(JAVA_DOUBLE, 216, j.dragArea);
+                o.set(JAVA_DOUBLE, 224, j.dragCoefficient);
             }
             t.set(ADDRESS, 0, set.gravity == null ? MemorySegment.NULL : set.gravity.handle);
             t.set(ADDRESS, 8, set.ephemeris == null ? MemorySegment.NULL : set.ephemeris.handle);
-            double[] numbers = {set.mu, set.radius, set.flattening, set.minStep, set.maxStep};
-            MemorySegment.copy(numbers, 0, t, JAVA_DOUBLE, 16, 5);
+            t.set(ADDRESS, 16, set.weather == null ? MemorySegment.NULL : set.weather.handle);
+            double[] numbers = {set.mu, set.radius, set.flattening, set.minStep, set.maxStep, set.bulge};
+            MemorySegment.copy(numbers, 0, t, JAVA_DOUBLE, 24, 6);
             int[] flags = {RustEphemeris.bits(set.bodies), set.relativity ? 1 : 0, set.fast ? 1 : 0, set.threads};
-            MemorySegment.copy(flags, 0, t, JAVA_INT, 56, 4);
+            MemorySegment.copy(flags, 0, t, JAVA_INT, 72, 4);
             MemorySegment epochs = RustTles.epochs(arena, dates);
             long failed = (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls);
             double[][] last = new double[n][];
