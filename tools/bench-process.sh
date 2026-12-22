@@ -25,4 +25,6 @@ for threads in 1 8; do
   measure "TLE to ITRF: Rust alone" target/release/examples/catalogue "$OREKIT_DATA" "$work/tles" $threads
   measure "Gravity 36x36: Orekit" tools/java.sh ProcessBench orbits-orekit "${2:-128}"
   measure "Gravity 36x36: Java with bridge" tools/java.sh ProcessBench orbits-bridge "${2:-128}"
+  measure "Same with matrices: Orekit" tools/java.sh ProcessBench partials-orekit "${2:-128}"
+  measure "Same with matrices: with bridge" tools/java.sh ProcessBench partials-bridge "${2:-128}"
 done

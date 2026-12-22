@@ -20,6 +20,7 @@ import org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.covariance.StateCovariance;
+import org.orekit.propagation.events.*;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.rust.RustManeuvers.*;
 import org.orekit.rust.RustManeuvers.Maneuver;
@@ -85,6 +86,7 @@ public final class PartialsParity {
         RustPropagation.Job job;
         List<AbsoluteDate> dates;
         final List<ForceModel> burns = new ArrayList<>();
+        final List<EventDetector> impulses = new ArrayList<>();
         final List<Maneuver> maneuvers = new ArrayList<>();
         /** At the end and then at the dates: 6 values of the state, 36 of the matrix and 6 for each parameter. */
         double[][] want;
@@ -119,6 +121,18 @@ public final class PartialsParity {
             s.burns.add(new ConstantThrustManeuver(from, duration, thrust, isp, law, direction, "burn " + k));
             s.maneuvers.add(Maneuver.burn(from, duration, thrust, isp, direction, Law.of(law), Control3DVectorCostType.TWO_NORM));
         }
+        if (c.has("impulses")) {
+            // the matrix does not change there, although the state does
+            AttitudeProvider law = ManeuverParity.local(LOFType.TNW, r);
+            Vector3D change = ManeuverParity.vector(r).scalarMultiply(5);
+            AbsoluteDate at = start.shiftedBy(r.nextDouble() * span);
+            var cost = Control3DVectorCostType.TWO_NORM;
+            s.impulses.add(new ImpulseManeuver(new DateDetector(at), law, change, 300));
+            s.maneuvers.add(Maneuver.impulse(at, change, 300, Law.of(law), cost));
+            var settings = new EventDetectionSettings(600, 1e-6, 100);
+            s.impulses.add(new ImpulseManeuver(new NodeDetector(settings, new org.orekit.propagation.events.handlers.StopOnEvent(), ManeuverParity.GCRF), law, change, 300));
+            s.maneuvers.add(Maneuver.atNodes(RustManeuvers.Crossing.ALL, 600, 1e-6, change, 300, Law.of(law), cost));
+        }
         return s;
     }
 
@@ -136,6 +150,7 @@ public final class PartialsParity {
         NumericalPropagator p = PropagationParity.java(s.orbit, j.tolerances(), c.degree == 0 ? null : w.exact.itrf, field, more.toArray(new ForceModel[0]));
         p.setOrbitParamsType(c.type);
         p.setPositionAngleType(c.angle);
+        s.impulses.forEach(p::addEventDetector);
         return p;
     }
 
@@ -401,7 +416,7 @@ public final class PartialsParity {
     static final List<Case> CASES = List.of(
         new Case("two-body, mu", 0), new Case("gravity alone, mu", 8), new Case("gravity alone", 36), new Case("near the Moon", 0), new Case("near the Moon, Sun", 8), new Case("relativity in a strong field, mu", 0),
         new Case("solid tides, mu", 2), new Case("ocean tides, mu", 2), new Case("Harris-Priester drag of a balloon, Cd", 0), new Case("Harris-Priester drag", 8), new Case("NRLMSISE-00 drag of a balloon, Cd", 8),
-        new Case("sunlight on a balloon, Cr", 0), new Case("sunlight", 8), new Case("thrust", 0), new Case("thrust, mu", 8),
+        new Case("sunlight on a balloon, Cr", 0), new Case("sunlight", 8), new Case("thrust", 0), new Case("thrust, mu", 8), new Case("thrust, impulses, sunlight, Cr", 8),
         new Case("Moon, Sun, relativity, sunlight, NRLMSISE-00 drag, solid and ocean tides, thrust, mu, Cd, Cr", 12));
 
     public static void main(String[] args) throws Exception {
@@ -411,7 +426,7 @@ public final class PartialsParity {
             if ("covariances".contains(only)) { covariances(200); propagated(w, 24); }
             for (Case c : inElements()) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 30 ? 20000 : 50000);
             for (Case c : CASES) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 60 ? 20000 : 50000);
-            for (Case c : CASES) if (("differences " + c.name).contains(only)) {
+            for (Case c : CASES) if (("differences " + c.name).contains(only) && !c.has("impulses")) {
                 // the steps are chosen for the orbit alone, which leaves larger errors in the derivatives where a force changes fast
                 differences(w, c, 4, 10000, c.has("balloon") ? 1e-3 : 1e-4);
             }

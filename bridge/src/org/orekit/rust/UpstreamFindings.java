@@ -583,8 +583,76 @@ public final class UpstreamFindings {
         System.out.println("F48   solver of order 5 on a straight line from -100 to 0 with its root at -1e-13: " + asked.size() + " evaluations, the low end moves each time; (1 << 32) - 1 = " + ((1 << 32) - 1));
     }
 
+    /** Largest difference between the state transition matrix and central differences, over the largest value, for each block of 3x3. */
+    static double[] matrixError(java.util.function.Supplier<NumericalPropagator> make, double length) {
+        NumericalPropagator p = make.get();
+        MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+        SpacecraftState s = p.getInitialState();
+        AbsoluteDate end = s.getDate().shiftedBy(length);
+        var matrix = h.getStateTransitionMatrix(p.propagate(end));
+        double[] error = new double[4], size = new double[4];
+        for (int k = 0; k < 6; k++) {
+            double step = k < 3 ? 1 : 1e-3;
+            PVCoordinates[] at = new PVCoordinates[2];
+            for (int side = 0; side < 2; side++) {
+                double[] x = new double[6];
+                x[k] = side == 0 ? -step : step;
+                PVCoordinates pv = s.getPVCoordinates();
+                NumericalPropagator q = make.get();
+                q.setInitialState(new SpacecraftState(new CartesianOrbit(new PVCoordinates(pv.getPosition().add(new Vector3D(x[0], x[1], x[2])), pv.getVelocity().add(new Vector3D(x[3], x[4], x[5]))),
+                    s.getFrame(), s.getDate(), s.getOrbit().getMu())).withMass(s.getMass()));
+                at[side] = q.propagate(end).getPVCoordinates();
+            }
+            double[] dp = at[1].getPosition().subtract(at[0].getPosition()).toArray(), dv = at[1].getVelocity().subtract(at[0].getVelocity()).toArray();
+            for (int i = 0; i < 6; i++) {
+                int block = i / 3 * 2 + k / 3;
+                double want = (i < 3 ? dp[i] : dv[i - 3]) / (2 * step);
+                size[block] = Math.max(size[block], Math.abs(want));
+                error[block] = Math.max(error[block], Math.abs(want - matrix.getEntry(i, k)));
+            }
+        }
+        for (int i = 0; i < 4; i++) error[i] /= size[i];
+        return error;
+    }
+
+    static void partials() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH;
+        for (String kind : new String[] {"no impulse", "fixed direction, fixed date", "along the velocity, fixed date", "fixed direction, at the ascending node"}) {
+            double[] error = matrixError(() -> {
+                NumericalPropagator p = ship(new DormandPrince853Integrator(1e-6, 1000, 1, 1), 1);
+                // away from the node, where it would start
+                p.setInitialState(new SpacecraftState(p.getInitialState().getOrbit().shiftedBy(500)).withMass(500));
+                AttitudeProvider law = kind.contains("velocity") ? new LofOffset(gcrf, LOFType.TNW) : new FrameAlignedProvider(gcrf);
+                EventDetector when = kind.contains("node") ? new NodeDetector(gcrf).withHandler(new org.orekit.propagation.events.handlers.StopOnIncreasing()) : new DateDetector(t0.shiftedBy(3000));
+                if (!kind.startsWith("no")) p.addEventDetector(new ImpulseManeuver(when, law, new Vector3D(100, 0, 0), 300));
+                return p;
+            }, 8000);
+            System.out.printf("P1    state transition matrix over 8000 s, impulse of 100 m/s: %s: off by %.1e, %.1e, %.1e, %.1e of the largest value (position by position, position by velocity, velocity by position, velocity by velocity)%n",
+                kind, error[0], error[1], error[2], error[3]);
+        }
+        var field = GravityFieldFactory.getNormalizedProvider(2, 0);
+        for (String kind : new String[] {"never", "after", "before"}) {
+            // the mu of the orbit is not that of the gravity field
+            double mu = field.getMu() * (1 + 1e-6);
+            var orbit = new CartesianOrbit(ship(new DormandPrince853Integrator(1e-6, 1000, 1, 1), 1).getInitialState().getPVCoordinates(), gcrf, t0, mu);
+            double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(0.001).getTolerances(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+            NumericalPropagator p = new NumericalPropagator(new DormandPrince853Integrator(1e-6, 1000, tolerances[0], tolerances[1]));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.setInitialState(new SpacecraftState(orbit).withMass(500));
+            if (kind.equals("before")) p.setupMatricesComputation("stm", null, null);
+            p.addForceModel(new HolmesFeatherstoneAttractionModel(FramesFactory.getITRF(IERSConventions.IERS_2010, true), field));
+            if (kind.equals("after")) p.setupMatricesComputation("stm", null, null);
+            SpacecraftState end = p.propagate(t0.shiftedBy(86400));
+            StringBuilder mus = new StringBuilder();
+            for (var f : p.getAllForceModels()) for (var d : f.getParametersDrivers()) mus.append(' ').append(d.getValue());
+            System.out.println("P2    matrices asked for: " + kind + "; position after a day " + end.getPosition() + ", mu of the force models" + mus);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
+        partials();
         ephemerisFiles();
         spaceWeather();
         analytical();
