@@ -49,21 +49,23 @@ impl Conventions {
         match self { Self::Iers1996 => pole_1996(&a), Self::Iers2003 => XYS_2003.value(&a), Self::Iers2010 => XYS.value(&a) }
     }
 
-    pub(super) fn nutation(self, date: Epoch, tc: Dual) -> Nutation {
-        let plain = Arguments::of(self.arguments(), date);
+    /// Without `sidereal`, the parts of sidereal time are left at zero, which is faster.
+    pub(super) fn nutation(self, date: Epoch, tc: Dual, sidereal: bool) -> Nutation {
+        let plain = sidereal.then(|| Arguments::of(self.arguments(), date));
+        let plain = plain.as_ref();
         // each argument is evaluated as t * p + a
         let duals = self.arguments().map(|c| Dual::polynomial(c, tc));
         match self {
             Self::Iers1996 => {
-                let ([psi, epsilon], [plain_psi]) = NUTATION_1996.mixed(tc, &duals, 0, &plain);
-                Nutation { psi, epsilon, plain_psi, complement: resolution_c7(date, plain.angle[5]) }
+                let ([psi, epsilon], [plain_psi]) = NUTATION_1996.mixed(tc, &duals, 0, plain);
+                Nutation { psi, epsilon, plain_psi, complement: plain.map_or(0.0, |a| resolution_c7(date, a.angle[5])) }
             }
             Self::Iers2003 => {
-                let ([psi, epsilon, psi_planets, epsilon_planets], [plain_psi, plain_planets, complement]) = NUTATION_2003.mixed(tc, &duals, 4, &plain);
+                let ([psi, epsilon, psi_planets, epsilon_planets], [plain_psi, plain_planets, complement]) = NUTATION_2003.mixed(tc, &duals, 4, plain);
                 Nutation { psi: psi + psi_planets, epsilon: epsilon + epsilon_planets, plain_psi: plain_psi + plain_planets, complement }
             }
             Self::Iers2010 => {
-                let ([psi, epsilon], [plain_psi, complement]) = NUTATION_2010.mixed(tc, &duals, 2, &plain);
+                let ([psi, epsilon], [plain_psi, complement]) = NUTATION_2010.mixed(tc, &duals, 2, plain);
                 Nutation { psi, epsilon, plain_psi, complement }
             }
         }

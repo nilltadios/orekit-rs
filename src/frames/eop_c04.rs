@@ -73,3 +73,28 @@ impl Eop {
         Self::new(entries, conventions, tides)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEAPS: &str = " 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S\n";
+    const HEADER: &str = "# EOP (IERS) 20 C04 TIME SERIES\n";
+
+    fn file(days: impl Iterator<Item = i32>) -> String {
+        days.fold(HEADER.into(), |s, d| s + &format!("2020 1 {d} 0 {}.00 0.1 0.2 -0.3 0.0001 0.0002 0.001 0.002 0.0005{}\n", 58848 + d, " 0.0".repeat(8)))
+    }
+
+    #[test]
+    fn reads_files_in_any_order_and_refuses_bad_ones() {
+        let utc = Utc::parse_tai_utc_dat(LEAPS).unwrap();
+        let read = |files: &[String]| Eop::parse_c04(files.iter().map(String::as_str), &utc, Conventions::Iers2010, false);
+        let eop = read(&[file(5..9), file(1..5)]).unwrap();
+        assert_eq!(eop.entries().len(), 8);
+        assert!(eop.entries().iter().all(|e| e.itrf == ItrfVersion::I2020 && e.x_rate == 0.001 * ARC_SECOND / JULIAN_DAY));
+        assert!(read(&[file(1..5), file(4..9)]).is_err(), "overlap");
+        assert!(read(&[file(1..3)]).is_err(), "too few days");
+        assert!(read(&[file(1..9).replace("58851.00", "58852.00")]).is_err(), "day and date disagree");
+        assert!(read(&[HEADER.into()]).is_err(), "no data");
+    }
+}

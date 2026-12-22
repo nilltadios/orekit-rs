@@ -175,7 +175,7 @@ public final class EarthFramesParity {
         // getPZ9011 returns the frame of its first call whatever the conventions, so only its last step can be used
         frames.put(Name.PZ90_11.ordinal(), new Frame(FramesFactory.getITRF(ITRFVersion.ITRF_2008, c, simple), FramesFactory.getPZ9011(c, simple).getTransformProvider(), "PZ-90.11"));
         frames.put(Name.ECLIPTIC.ordinal(), FramesFactory.getEcliptic(c));
-        for (ITRFVersion v : new ITRFVersion[] {ITRFVersion.ITRF_2020, ITRFVersion.ITRF_2014, ITRFVersion.ITRF_2000}) frames.put(v.getYear(), FramesFactory.getITRF(v, c, simple));
+        for (ITRFVersion v : new ITRFVersion[] {ITRFVersion.ITRF_2020, ITRFVersion.ITRF_2014, ITRFVersion.ITRF_1993}) frames.put(v.getYear(), FramesFactory.getITRF(v, c, simple));
         return frames;
     }
 

@@ -20,7 +20,8 @@ unsafe fn text<'a>(p: *const u8, n: usize) -> std::borrow::Cow<'a, str> { String
 /// Creates a context for the conventions of `year` (1996, 2003 or 2010) from the texts of `tai-utc.dat`, of an Earth
 /// orientation file (`finals.all` for 1996, else `finals2000A.all`) and of `itrf-versions.conf` (may be empty). The file
 /// name decides which lines of the latter apply; `eopc04` stands for EOP C04 files, separated by a zero byte. With an
-/// empty name there are no Earth orientation corrections at all. Returns null if parsing fails.
+/// empty name there are no Earth orientation corrections at all. Tidal forces and the GMST time scale follow IERS 2010
+/// whatever the year. Returns null if parsing fails.
 /// # Safety
 /// Each pointer must be followed by its length in bytes.
 #[unsafe(no_mangle)]

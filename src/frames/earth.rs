@@ -62,6 +62,8 @@ struct Instant<'a> {
     date: Epoch,
     /// Julian centuries since J2000.0, rounded as for differentiated numbers.
     tc: Dual,
+    /// Whether sidereal time is needed.
+    sidereal: bool,
     eop: OnceCell<EopValues>,
     nutation: OnceCell<(Nutation, [Dual; 2])>,
 }
@@ -69,7 +71,7 @@ struct Instant<'a> {
 impl Instant<'_> {
     fn eop(&self) -> &EopValues { self.eop.get_or_init(|| self.earth.eop.at(self.date)) }
     fn nutation(&self) -> &(Nutation, [Dual; 2]) {
-        self.nutation.get_or_init(|| (self.earth.eop.conventions.nutation(self.date, self.tc), self.earth.eop.nutation_offsets(self.date)))
+        self.nutation.get_or_init(|| (self.earth.eop.conventions.nutation(self.date, self.tc, self.sidereal), self.earth.eop.nutation_offsets(self.date)))
     }
 
     /// From the parent of `frame` to `frame`.
@@ -128,7 +130,8 @@ impl Earth {
     /// Exact change of frame, as from `FramesFactory.getNonInterpolatingTransform`.
     pub fn transform(&self, from: EarthFrame, to: EarthFrame, date: Epoch) -> Transform {
         let inverse = 1.0 / JULIAN_CENTURY;
-        let at = Instant { earth: self, date, tc: Dual { v: date.since(Epoch::J2000) * inverse, d: inverse }, eop: OnceCell::new(), nutation: OnceCell::new() };
+        let turning = |f| matches!(f, EarthFrame::Gtod | EarthFrame::ItrfEquinox | EarthFrame::Veis1950);
+        let at = Instant { earth: self, date, sidereal: turning(from) != turning(to), tc: Dual { v: date.since(Epoch::J2000) * inverse, d: inverse }, eop: OnceCell::new(), nutation: OnceCell::new() };
         // nearest frame above both
         let (mut a, mut b) = (from, to);
         while a != b {

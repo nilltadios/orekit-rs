@@ -162,13 +162,13 @@ impl<const K: usize> Series<K> {
 
     /// Values and time derivatives of the first `D` sums, for date `tc` and arguments `a`, and plain values of the `V` sums
     /// from number `from` on, for arguments `plain`. Both belong to one date, but Orekit rounds the time differently for
-    /// the two kinds; sines and cosines are computed once if that made no difference.
-    pub fn mixed<const D: usize, const V: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
+    /// the two kinds; sines and cosines are computed once if that made no difference. Without `plain`, its sums are zero.
+    pub fn mixed<const D: usize, const V: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: Option<&Arguments>) -> ([Dual; D], [f64; V]) {
         if self.multipliers.len() * W <= SHORT { self.sized_mixed::<D, V, SHORT>(tc, a, from, plain) }
         else { self.sized_mixed::<D, V, MAX>(tc, a, from, plain) }
     }
 
-    fn sized_mixed<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
+    fn sized_mixed<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: Option<&Arguments>) -> ([Dual; D], [f64; V]) {
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
@@ -179,12 +179,12 @@ impl<const K: usize> Series<K> {
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn mixed_avx2<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
+    fn mixed_avx2<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: Option<&Arguments>) -> ([Dual; D], [f64; V]) {
         self.mixed_impl::<D, V, N>(tc, a, from, plain)
     }
 
     #[inline(always)]
-    fn mixed_impl<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: &Arguments) -> ([Dual; D], [f64; V]) {
+    fn mixed_impl<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: Option<&Arguments>) -> ([Dual; D], [f64; V]) {
         let mut x = Arguments { tc: tc.v, angle: [0.0; 15], rate: [0.0; 15] };
         for (i, a) in a.iter().enumerate() { (x.angle[i + 1], x.rate[i + 1]) = (a.v, a.d); }
         let (mut sin, mut cos, mut rate) = ([0.0; N], [0.0; N], [0.0; N]);
@@ -193,7 +193,8 @@ impl<const K: usize> Series<K> {
             rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &x.rate, (g + 1) * W > self.near).0);
         }
         let duals = dual_sums(self.sums[..D].try_into().unwrap(), tc, &sin, &cos, &rate);
-        if V > 0 && (plain.tc != x.tc || plain.angle[1..] != x.angle[1..]) { self.sin_cos(plain, &mut sin, &mut cos); }
+        let Some(plain) = plain else { return (duals, [0.0; V]) };
+        if plain.tc != x.tc || plain.angle[1..] != x.angle[1..] { self.sin_cos(plain, &mut sin, &mut cos); }
         (duals, plain_sums(self.sums[from..from + V].try_into().unwrap(), plain.tc, &sin, &cos))
     }
 

@@ -93,3 +93,18 @@ impl ItrfVersions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_depend_on_file_and_day() {
+        let text = "# comment\nfinals. ---------- 2011-02-01 ITRF-2005\nfinals. 2011-02-01 ---------- itrf08\n";
+        let versions = ItrfVersions::parse(text).unwrap();
+        let mut of_file = versions.of_file("some/folder/finals.all");
+        assert_eq!([40000, 55592, 55593, 60000].map(&mut of_file), [ItrfVersion::I2005, ItrfVersion::I2005, ItrfVersion::I2008, ItrfVersion::I2008]);
+        assert_eq!(versions.of_file("eopc04.20")(55000), ItrfVersion::I2014);
+        assert!(ItrfVersions::parse("finals. 2011-02-01 ITRF-2005").is_err());
+    }
+}

@@ -49,7 +49,7 @@ pub fn teme_to_gcrf_static(date: Epoch) -> Rotation {
 fn from_teme(date: Epoch, tc: Dual) -> Spin {
     const C: Conventions = Conventions::Iers1996;
     let c = Convention::FrameTransform;
-    let n = C.nutation(date, tc);
+    let n = C.nutation(date, tc, true);
     let teme = Rotation::from_axis_angle(Vector3::PLUS_K, C.equation_of_equinoxes(date, &n, 0.0), c);
     let (tod, mean) = (nutation(C, tc, n.psi, n.epsilon).spin(), precession(C, tc).spin());
     let from_mod = Spin { rotation: tod.rotation.compose(teme, c), rate: teme.apply(tod.rate) };

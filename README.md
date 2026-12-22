@@ -11,7 +11,10 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
 | Two-line elements, SGP4 and SDP4 (TEME output) | `src/tle` | `TleParity` |
-| Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional; TEME | `src/frames` | `FrameParity` |
+| Earth orientation (`finals`, `finals2000A`, EOP C04 text files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity` |
+| GCRF, EME2000, MOD, TOD, GTOD, CIRF, TIRF, ITRF (from equinox or CIO) with IERS 1996, 2003 and 2010; TEME, Veis 1950, ecliptic, PZ-90.11 | `src/frames` | `FrameParity`, `EarthFramesParity` |
+| Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
+| Local orbital frames (all of `LOFType`), as rotations or full transforms | `src/lof.rs` | `LofParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
 | Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
@@ -28,7 +31,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
-resets on the way in the analytical models, manoeuvres, attitude, tides of other bodies or conventions, estimation, most file
+resets on the way in the analytical models, manoeuvres, attitude, other frames (topocentric, of other bodies, CCSDS names, Bulletin A and B, CSV and XML Earth orientation files), frame
+accelerations and derivatives, tides of other bodies or conventions, estimation, most file
 formats and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
 integrated orbits are limited to those of `src/propagation`. Keep using Java for those.
 
@@ -41,11 +45,11 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/build.sh` | builds the library and the bridge |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
-| `tools/java.sh TleBench` (or `FrameBench`, `PropagationBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
-From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
+From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
@@ -92,7 +96,7 @@ Java grows its heap while memory is free, so its default figures overstate what 
 
 ## Generated files
 
-`src/math/tables.rs`, `src/frames/series.rs`, `src/tides/tables.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
+`src/math/tables.rs`, `src/frames/series.rs`, `src/frames/tables.rs`, `src/tides/tables.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
 last needs the Hipparchus sources: `tools/fetch-hipparchus-sources.sh <folder>`.
 
 Licensed under Apache 2.0, like Orekit and Hipparchus; see `LICENSE.txt` and the `NOTICE` files.
