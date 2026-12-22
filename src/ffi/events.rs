@@ -111,6 +111,8 @@ impl Reader<'_> {
             31 => Measure::Shifted { increasing: self.double()?, decreasing: self.double()?, keep_date: self.flag()?, of: boxed(self)? },
             32 => Measure::Slope { increasing: self.flag()?, of: boxed(self)? },
             33 => Measure::Enabled { of: boxed(self)?, when: boxed(self)? },
+            34 => Measure::LatitudeRate,
+            35 => Measure::LongitudeRate,
             _ => return None,
         })
     }

@@ -49,6 +49,16 @@ impl Conventions {
         match self { Self::Iers1996 => pole_1996(&a), Self::Iers2003 => XYS_2003.value(&a), Self::Iers2010 => XYS.value(&a) }
     }
 
+    /// The same with time derivatives.
+    pub(super) fn varying_pole(self, tc: Dual) -> [Dual; 3] {
+        let a = self.arguments().map(|c| Dual::polynomial(c, tc));
+        match self {
+            Self::Iers1996 => varying_pole_1996(tc, &a),
+            Self::Iers2003 => XYS_2003.mixed::<3, 0>(tc, &a, 0, None).0,
+            Self::Iers2010 => XYS.mixed::<3, 0>(tc, &a, 0, None).0,
+        }
+    }
+
     /// Without `sidereal`, the parts of sidereal time are left at zero, which is faster.
     pub(super) fn nutation(self, date: Epoch, tc: Dual, sidereal: bool) -> Nutation {
         let plain = sidereal.then(|| Arguments::of(self.arguments(), date));
@@ -58,7 +68,7 @@ impl Conventions {
         match self {
             Self::Iers1996 => {
                 let ([psi, epsilon], [plain_psi]) = NUTATION_1996.mixed(tc, &duals, 0, plain);
-                Nutation { psi, epsilon, plain_psi, complement: plain.map_or(0.0, |a| resolution_c7(date, a.angle[5])) }
+                Nutation { psi, epsilon, plain_psi, complement: plain.map_or(0.0, |a| resolution_c7(date, Dual::constant(a.angle[5])).v) }
             }
             Self::Iers2003 => {
                 let ([psi, epsilon, psi_planets, epsilon_planets], [plain_psi, plain_planets, complement]) = NUTATION_2003.mixed(tc, &duals, 4, plain);
@@ -116,10 +126,11 @@ impl Conventions {
 }
 
 /// IAU 1994 resolution C7, in use since 1997-02-27: terms of the equation of the equinoxes that depend on the Moon's node.
-fn resolution_c7(date: Epoch, node: f64) -> f64 {
+pub(super) fn resolution_c7(date: Epoch, node: Dual) -> Dual {
     /// 1997-02-27T00:00:30 TAI.
     const START: Epoch = Epoch(crate::time::TimeOffset { seconds: -89_726_370, attos: 0 });
-    if date >= START { 0.00264 * ARC_SECOND * sin(node) + 0.000063 * ARC_SECOND * sin(node + node) } else { 0.0 }
+    if date < START { return Dual::constant(0.0); }
+    node.sin_cos().0 * (0.00264 * ARC_SECOND) + (node + node).sin_cos().0 * (0.000063 * ARC_SECOND)
 }
 
 /// IAU 1982 Greenwich mean sidereal time and its derivative.
@@ -136,15 +147,28 @@ fn gmst_1982(date: Epoch, ut1_tai: f64) -> (f64, f64) {
     (seconds * SCALE, rate * SCALE)
 }
 
+const X_1996: [f64; 5] = [0.0, 2004.3109 * ARC_SECOND, -0.42665 * ARC_SECOND, -0.198656 * ARC_SECOND, 0.0000140 * ARC_SECOND];
+const Y_1996: [f64; 5] = [-0.00013 * ARC_SECOND, 0.0, -22.40992 * ARC_SECOND, 0.001836 * ARC_SECOND, 0.0011130 * ARC_SECOND];
+
 fn pole_1996(a: &Arguments) -> [f64; 3] {
-    const X: [f64; 5] = [0.0, 2004.3109 * ARC_SECOND, -0.42665 * ARC_SECOND, -0.198656 * ARC_SECOND, 0.0000140 * ARC_SECOND];
-    const Y: [f64; 5] = [-0.00013 * ARC_SECOND, 0.0, -22.40992 * ARC_SECOND, 0.001836 * ARC_SECOND, 0.0011130 * ARC_SECOND];
     let [x, y] = XY_1996.value(a);
     let (t, f, d, node) = (a.tc, a.angle[3], a.angle[4], a.angle[5]);
     let ((sin1, cos1), (sin_fd, cos_fd)) = (sin_cos(node), sin_cos(2.0 * (f - d + node)));
     let sin2 = linear_combination([sin1, cos1], [cos1, sin1]);
     let s = |v: f64| v * ARC_SECOND;
-    [polynomial(&X, t) + SIN_OBLIQUITY_1996 * x + t * t * (s(0.00006) * cos1 + s(0.00204) * sin1 + s(0.00016) * cos_fd),
-     polynomial(&Y, t) + y + t * t * (s(-0.00231) * cos1 + s(-0.00014) * cos_fd),
+    [polynomial(&X_1996, t) + SIN_OBLIQUITY_1996 * x + t * t * (s(0.00006) * cos1 + s(0.00204) * sin1 + s(0.00016) * cos_fd),
+     polynomial(&Y_1996, t) + y + t * t * (s(-0.00231) * cos1 + s(-0.00014) * cos_fd),
      s(-0.00264) * sin1 + s(-0.00006) * sin2 + t * (s(0.00385) + t * (s(0.00074) * sin1 + s(0.00006) * sin_fd + t * s(-0.07259)))]
+}
+
+fn varying_pole_1996(t: Dual, a: &[Dual; 14]) -> [Dual; 3] {
+    let ([x, y], []) = XY_1996.mixed(t, a, 0, None);
+    let (f, d, node) = (a[2], a[3], a[4]);
+    let ((sin1, cos1), (sin_fd, cos_fd)) = (node.sin_cos(), ((f - d + node) * 2.0).sin_cos());
+    let sum = |v: [f64; 4]| linear_combination(v, [cos1.v, cos1.d, sin1.v, sin1.d]);
+    let sin2 = Dual { v: linear_combination([sin1.v, cos1.v], [cos1.v, sin1.v]), d: sum([sin1.d, sin1.v, cos1.d, cos1.v]) };
+    let (t2, s) = (t.square(), |v: f64| v * ARC_SECOND);
+    [Dual::polynomial(&X_1996, t) + x * SIN_OBLIQUITY_1996 + t2 * (cos1 * s(0.00006) + sin1 * s(0.00204) + cos_fd * s(0.00016)),
+     Dual::polynomial(&Y_1996, t) + y + t2 * (cos1 * s(-0.00231) + cos_fd * s(-0.00014)),
+     sin1 * s(-0.00264) + sin2 * s(-0.00006) + ((t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) * t + Dual::constant(s(0.00385))) * t]
 }

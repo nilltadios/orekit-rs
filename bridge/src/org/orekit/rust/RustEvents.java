@@ -102,6 +102,10 @@ public final class RustEvents {
         public static Measure latitudeRange(double from, double to) { return new Measure(RustEvents.code(7, from, to)); }
         /** LongitudeRangeCrossingDetector. */
         public static Measure longitudeRange(double from, double to) { return new Measure(RustEvents.code(8, from, to)); }
+        /** LatitudeExtremumDetector. */
+        public static Measure latitudeExtremum() { return new Measure(RustEvents.code(34)); }
+        /** LongitudeExtremumDetector. */
+        public static Measure longitudeExtremum() { return new Measure(RustEvents.code(35)); }
         /** SingleDateDetector. */
         public static Measure date(AbsoluteDate d) { return new Measure(RustEvents.code(9, d)); }
         /** DateDetector: refused if two dates are closer than the gap or one falls between earlier ones. */

@@ -36,13 +36,22 @@ impl Attitude {
             }
             Self::Centre(earth) => {
                 let q = to_earth();
-                let f = q.apply(p);
-                let polar = earth.radius * (1.0 - earth.flattening);
-                let scaled = Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar);
-                towards(q.apply_inverse(f.scale(1.0 / scaled.norm())), p, v)
+                towards(q.apply_inverse(central(earth, q.apply(p))), p, v)
             }
         }
     }
+}
+
+/// Where the line from the centre to an Earth-fixed position crosses the ellipsoid.
+pub(crate) fn central(earth: &Ellipsoid, f: Vector3) -> Vector3 {
+    let polar = earth.radius * (1.0 - earth.flattening);
+    f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar).norm())
+}
+
+/// The same rotation as Orekit computes it together with its rate, which can differ in the last bits.
+pub(crate) fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+    let sight = target - p;
+    Rotation::aligning([sight.normalize(), sight.cross(v).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J])
 }
 
 fn towards(target: Vector3, p: Vector3, v: Vector3) -> Rotation {

@@ -133,6 +133,25 @@ impl Eop {
         std::array::from_fn(|k| Dual { v: v[k], d: d[k] })
     }
 
+    /// Celestial pole offsets and pole coordinates with their rates. Here Orekit interpolates the coordinates of the pole
+    /// without the rates of the table, unlike in [`Eop::at`].
+    pub(super) fn varying(&self, date: Epoch) -> [Dual; 4] {
+        let mut out = [Dual::constant(0.0); 4];
+        if self.covers(date) {
+            let mut h = Hermite::<4, 4>::new();
+            for e in self.neighbors::<4>(date) { h.add(e.date.since(date), &[[e.dx, e.dy, e.x, e.y]]); }
+            let [v, d] = h.dual_at_zero();
+            out = std::array::from_fn(|k| Dual { v: v[k], d: d[k] });
+        }
+        if self.tides {
+            let series = self.conventions.ocean_tides();
+            let a = Arguments::tidal(self.conventions, date);
+            let v = series.value(&a);
+            for k in 0..2 { out[k + 2] = out[k + 2] + Dual { v: v[k], d: series.constant_rate(k, &a) }; }
+        }
+        out
+    }
+
     /// UT1-UTC, length-of-day excess, pole coordinates and celestial pole offsets.
     pub fn at(&self, date: Epoch) -> EopValues {
         let mut v = EopValues::default();

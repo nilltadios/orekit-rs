@@ -6,6 +6,7 @@
 //! with its function in `measures.rs`.
 //!
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
+mod geodetic;
 mod live;
 mod measures;
 mod moon;
@@ -73,6 +74,8 @@ pub enum Measure {
     LongitudeCrossing(f64),
     /// Positive between two limits, which for longitudes exclude the meridian of Greenwich.
     LatitudeRange(f64, f64), LongitudeRange(f64, f64),
+    /// Rate of the latitude or longitude (`LatitudeExtremumDetector`, `LongitudeExtremumDetector`).
+    LatitudeRate, LongitudeRate,
     /// Time since a date (`SingleDateDetector`).
     Date(Epoch),
     /// Time from the closest of several dates, alternately before and after it (`DateDetector`).

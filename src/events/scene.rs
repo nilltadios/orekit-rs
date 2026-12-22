@@ -1,10 +1,11 @@
 //! What detectors look at: a satellite at one date, and the frames and bodies around it. Everything is computed when a
 //! detector first asks for it, and what depends on the date alone is shared by satellites at common dates.
-use super::moon;
+use super::{geodetic, moon};
 use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model, Rejected};
-use crate::attitude::Attitude;
+use crate::attitude::{central, towards_moving, Attitude};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
+use crate::frames::dual::{Dual, DualRotation};
 use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, TemeGrid, Transform};
 use crate::ground::Station;
 use crate::math::lanes::Lanes;
@@ -123,6 +124,8 @@ pub(crate) struct Sky {
     teme: OnceLock<Rotation>,
     teme_spin: OnceLock<Spin>,
     itrf: OnceLock<Spin>,
+    /// From the frame of the satellites, which is the same for all.
+    varying: OnceLock<DualRotation>,
     sun: OnceLock<Vector3>,
     /// Another frame from GCRF or, for frames of the mean equator, from TEME.
     other: OnceLock<(Frame, Frame, Transform)>,
@@ -134,7 +137,7 @@ fn topocentric(s: &Station) -> Transform { Transform { translation: s.offset, ..
 
 impl Sky {
     pub fn new(date: Epoch) -> Self {
-        Self { date, teme: OnceLock::new(), teme_spin: OnceLock::new(), itrf: OnceLock::new(), sun: OnceLock::new(), other: OnceLock::new() }
+        Self { date, teme: OnceLock::new(), teme_spin: OnceLock::new(), itrf: OnceLock::new(), varying: OnceLock::new(), sun: OnceLock::new(), other: OnceLock::new() }
     }
     fn teme(&self, scene: &Scene) -> Rotation {
         *self.teme.get_or_init(|| scene.grids.map_or_else(|| teme_to_gcrf_static(self.date), |g| g.1.at(self.date)))
@@ -282,10 +285,29 @@ impl<'a> View<'a> {
         }
     }
 
-    /// From the satellite's own frame to its axes.
+    /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation.
     pub fn attitude(&self) -> Rotation {
-        self.scene.attitude.rotation(self.at.p, self.at.v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation)
+        let (p, v) = (self.at.p, self.at.v);
+        match &self.scene.attitude {
+            Attitude::Nadir(earth) => {
+                let q = self.to_itrf().now();
+                towards_moving(q.apply_inverse(geodetic::below(earth, q.apply(p))), p, v)
+            }
+            Attitude::Centre(earth) => {
+                let q = self.sky.motion(self.scene, self.own, Frame::Itrf).spin.rotation;
+                towards_moving(q.apply_inverse(central(earth, q.apply(p))), p, v)
+            }
+            law => law.rotation(p, v, || Rotation::IDENTITY),
+        }
     }
+
+    /// From the satellite's own frame to the Earth-fixed one, with its rate.
+    fn to_itrf(&self) -> DualRotation {
+        *self.sky.varying.get_or_init(|| self.scene.earth.turning_to_itrf(self.own == Frame::Teme, self.date))
+    }
+
+    /// Earth-fixed position with its rate.
+    pub fn earth_fixed(&self) -> [Dual; 3] { self.to_itrf().apply(geodetic::dual(self.at.p, self.at.v)) }
 
     /// Semi-major axis (m).
     pub fn a(&self) -> f64 {

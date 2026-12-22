@@ -1,8 +1,8 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
+use super::geodetic::{dual, latitude};
 use super::scene::{Frame, View};
 use super::Measure;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::dual::Dual;
 use crate::ground::Station;
 use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, tan, to_degrees, to_radians, TWO_PI};
 use crate::math::{roots, Vector3};
@@ -88,7 +88,7 @@ fn sign(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x } 
 
 /// Rate of the elevation of a moving point in the axes of a station.
 fn elevation_rate(p: Vector3, v: Vector3) -> f64 {
-    let [x, y, z] = [(p.x, v.x), (p.y, v.y), (p.z, v.z)].map(|(v, d)| Dual { v, d });
+    let [x, y, z] = dual(p, v);
     z.over((x.square() + y.square() + z.square()).sqrt()).asin().d
 }
 
@@ -114,6 +114,8 @@ impl Measure {
             }
             Self::Date(date) => s.date.since(*date),
             Self::Between(from, to) => fast::min(s.date.since(*from), -s.date.since(*to)),
+            Self::LatitudeRate => latitude(&s.scene.ellipsoid, s.earth_fixed()).d,
+            Self::LongitudeRate => { let [x, y, _] = s.earth_fixed(); y.atan2(x).d }
             Self::Elevation { station, minimum, air } => seen(elevation(station), air) - minimum,
             Self::Masked { station, mask, air } => {
                 let p = s.station(station).local(s.at.p);

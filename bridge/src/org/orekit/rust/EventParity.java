@@ -170,6 +170,8 @@ public final class EventParity {
         KINDS.put("raw longitude", w -> { double x = w.angle(Math.PI); return new Both(h -> EventDetector.of(new LongitudeValueCrossingFunction(earth, x), h, w.s), Measure.longitude(x)); });
         KINDS.put("latitude range", w -> { double a = w.angle(1.3), b = a + w.between(0.01, 0.8); return new Both(h -> new LatitudeRangeCrossingDetector(earth, a, b).withDetectionSettings(w.s).withHandler(h), Measure.latitudeRange(a, b)); });
         KINDS.put("longitude range", w -> { double a = w.angle(Math.PI), b = w.angle(Math.PI); return new Both(h -> new LongitudeRangeCrossingDetector(earth, a, b).withDetectionSettings(w.s).withHandler(h), Measure.longitudeRange(a, b)); });
+        KINDS.put("highest latitude", w -> new Both(h -> new LatitudeExtremumDetector(earth).withDetectionSettings(w.s).withHandler(h), Measure.latitudeExtremum()));
+        KINDS.put("extreme longitude", w -> new Both(h -> new LongitudeExtremumDetector(earth).withDetectionSettings(w.s).withHandler(h), Measure.longitudeExtremum()));
         KINDS.put("date", w -> { AbsoluteDate d = w.date(); return new Both(h -> new SingleDateDetector(new SingleDateEventFunction(d), w.s, h), Measure.date(d)); });
         KINDS.put("dates", w -> {
             List<AbsoluteDate> all = new ArrayList<>(List.of(w.date()));
@@ -425,10 +427,11 @@ public final class EventParity {
             Rotation q = new Rotation(direction(new World(r, s, others, null, from, to, null, null)), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
             LOFType lof = LOFType.values()[r.nextInt(LOFType.values().length)];
             record Laws(AttitudeProvider java, Law rust) { }
-            Laws law = switch (r.nextInt(4)) {
+            // far from the Earth Orekit fails to compute the rate of the two laws that point to it
+            Laws law = switch (r.nextInt(4) & (s.orbit != null && s.orbit.getE() > 1 ? 1 : 3)) {
                 case 0 -> new Laws(new FrameAlignedProvider(q, s.frame()), new Law(0, q));
-                case 1 -> new Laws(new NadirPointing(s.frame(), earth), new Law(1, Rotation.IDENTITY));
-                case 2 -> new Laws(new BodyCenterPointing(s.frame(), earth), new Law(2, Rotation.IDENTITY));
+                case 2 -> new Laws(new NadirPointing(s.frame(), earth), new Law(1, Rotation.IDENTITY));
+                case 3 -> new Laws(new BodyCenterPointing(s.frame(), earth), new Law(2, Rotation.IDENTITY));
                 default -> new Laws(new LofOffset(s.frame(), lof), Law.of(new LofOffset(gcrf, lof)));
             };
             try { s.java(law.java); } catch (OrekitException e) { continue; }

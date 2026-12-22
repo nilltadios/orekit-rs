@@ -16,6 +16,7 @@ mod realizations;
 mod series;
 mod tables;
 mod transform;
+mod varying;
 pub use conventions::Conventions;
 pub use earth::EarthFrame;
 pub use eop::{Eop, EopEntry, EopValues};

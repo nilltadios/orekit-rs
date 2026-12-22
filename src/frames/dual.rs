@@ -1,9 +1,12 @@
 //! Numbers that carry their time derivative, and rotations made of them.
 use super::Spin;
-use crate::math::fast::{asin, sin_cos};
+use crate::math::fast::{asin, atan, atan2, scalb, sin_cos};
 use crate::math::vector::linear_combination;
 use crate::math::{Rotation, Vector3};
 use std::ops::{Add, Mul, Neg, Sub};
+
+/// Power of two of a number.
+pub fn exponent(x: f64) -> i32 { (x.to_bits() >> 52 & 0x7ff) as i32 - 1023 }
 
 /// A value and its time derivative.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +28,13 @@ impl Dual {
     pub fn square(self) -> Self { self.compose(self.v * self.v, 2.0 * self.v) }
     pub fn sqrt(self) -> Self { let s = self.v.sqrt(); self.compose(s, 1.0 / (2.0 * s)) }
     pub fn asin(self) -> Self { self.compose(asin(self.v), 1.0 / (1.0 - self.v * self.v).sqrt()) }
+    pub fn inverse(self) -> Self { let v = 1.0 / self.v; self.compose(v, -v * v) }
+    pub fn atan(self) -> Self { self.compose(atan(self.v), 1.0 / (1.0 + self.v * self.v)) }
+    pub fn atan2(self, x: Self) -> Self {
+        Self { v: atan2(self.v, x.v), d: linear_combination([x.v, -x.d], [self.d, self.v]) * (1.0 / (self.v * self.v + x.v * x.v)) }
+    }
+    pub fn copysign(self, sign: f64) -> Self { if self.v.is_sign_negative() == sign.is_sign_negative() { self } else { -self } }
+    pub fn scalb(self, n: i32) -> Self { Self { v: scalb(self.v, n), d: scalb(self.d, n) } }
     pub fn polynomial(c: &[f64], t: Self) -> Self { c.iter().rev().fold(Self::constant(0.0), |p, &a| p * t + Self::constant(a)) }
 }
 
@@ -50,6 +60,19 @@ impl DualRotation {
         Self(q)
     }
     pub fn constant(q: Rotation) -> Self { Self([q.q0, q.q1, q.q2, q.q3].map(Dual::constant)) }
+    pub fn normalized(q: [Dual; 4]) -> Self {
+        let inverse = (q[0].square() + q[1].square() + q[2].square() + q[3].square()).sqrt().inverse();
+        Self(q.map(|q| inverse * q))
+    }
+    pub fn revert(self) -> Self { let [q0, q1, q2, q3] = self.0; Self([-q0, q1, q2, q3]) }
+    pub fn apply(self, [x, y, z]: [Dual; 3]) -> [Dual; 3] {
+        let [q0, q1, q2, q3] = self.0;
+        let s = q1 * x + q2 * y + q3 * z;
+        let turned = |a: Dual, b: Dual, q: Dual| { let half = q0 * (a * q0 - b) + s * q; half + half - a };
+        [turned(x, q2 * z - q3 * y, q1), turned(y, q3 * x - q1 * z, q2), turned(z, q1 * y - q2 * x, q3)]
+    }
+    /// This rotation at the date itself.
+    pub fn now(self) -> Rotation { let [q0, q1, q2, q3] = self.0.map(|q| q.v); Rotation::new(q0, q1, q2, q3) }
     /// This frame change followed by `next`.
     pub fn then(self, next: Self) -> Self {
         let ([q0, q1, q2, q3], [r0, r1, r2, r3]) = (next.0, self.0);
