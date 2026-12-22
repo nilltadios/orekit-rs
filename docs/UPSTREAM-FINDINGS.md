@@ -1,9 +1,9 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F10
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4 and F8, because it
-aims to match; F5 to F7 concern code paths it does
-not have, and the Rust gravity file reader avoids F9 and F10.
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F10,
+G1 and G2 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8 and
+G1, because it aims to match; F5 to F7 concern code paths it does not have, and the Rust gravity file reader avoids F9
+and F10.
 
 ## Affects results
 
@@ -33,7 +33,19 @@ in orekit-data, is in the older 1.0 format and is not affected.
 **F10. Dates outside every interval of an ICGEM 2.0 file end in a `NullPointerException`** from
 `PiecewiseSphericalHarmonics.onDate(...).getRawCnm`, with nothing that points to the date or the file.
 
+**G1. A decaying TLE can give NaN positions without an error, and event detection then ends in an internal error.**
+For satellite 22312 in Orekit's own test resources (`SatCode-entry`), `TLEPropagator` gives a position 64 km from the
+Earth's centre 19 days after the element epoch, and NaN after 20 days, without an exception. Propagating with a
+`NodeDetector` for 480 hours returns the NaN state. For 481 hours it ends in `OrekitInternalError`, "internal error,
+please notify development team", from the bracketing check in `EventState.findRoot`, with nothing that points to the TLE.
+
 ## Small or internal
+
+**G2. Events found on an analytical propagator can depend on its earlier use.** With six elevation detectors and a low
+orbit, 20 days backward give 468 rises and sets on a new propagator, but 466 on one that first went forward; 468 again
+if it gets new detectors in between. `EventState.init` does not clear `earliestTimeConsidered`. The missing pair is a
+pass of 289 s, shorter than the check interval of 600 s, which the new propagator only finds through events of the
+other detectors. The Rust search always starts afresh.
 
 **F5. `EOPHistory.getEOPHistoryWithoutCachedTidalCorrection()` adds tides to a history built without them.**
 For a `simpleEOP = true` history, UT1-UTC changes from -0.0033907 to -0.0034228 s.
