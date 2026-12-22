@@ -1,0 +1,136 @@
+package org.orekit.rust;
+
+import java.io.IOException;
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.stream.Stream;
+import org.orekit.time.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. */
+public final class RustCcsds implements AutoCloseable {
+    public enum Kind { OPM, OMM }
+
+    /**
+     * Part of a message, such as "header", "metadata" or "covariance", with its values by key, in SI units and radians.
+     * Every segment starts with its metadata.
+     */
+    public record Section(String name, List<String> comments, Map<String, String> values) {
+        private String of(String key, String sorts) {
+            String v = values.get(key);
+            return v == null || sorts.indexOf(v.charAt(0)) < 0 ? null : v.substring(2);
+        }
+        /** NaN if there is none. */
+        public double number(String key) {
+            String v = of(key, "n");
+            return v == null ? Double.NaN : real(v);
+        }
+        public double[] numbers(String key) {
+            String v = of(key, "N");
+            return v == null ? null : words(v).mapToDouble(Section::real).toArray();
+        }
+        public Integer integer(String key) {
+            String v = of(key, "i");
+            return v == null ? null : Integer.valueOf(v);
+        }
+        public int[] integers(String key) {
+            String v = of(key, "I");
+            return v == null ? null : words(v).mapToInt(Integer::parseInt).toArray();
+        }
+        public Boolean flag(String key) {
+            String v = of(key, "b");
+            return v == null ? null : Boolean.valueOf(v);
+        }
+        public AbsoluteDate date(String key) {
+            String v = of(key, "d");
+            return v == null ? null : new AbsoluteDate(new TimeOffset(Long.parseLong(v.split(" ")[0]), Long.parseLong(v.split(" ")[1])));
+        }
+        /** A text, or the name of a frame or centre. */
+        public String text(String key) {
+            String v = of(key, "tfc");
+            return v == null || values.get(key).startsWith("t") ? v : v.substring(1);
+        }
+        public List<String> texts(String key) {
+            String v = of(key, "T");
+            return v == null ? null : List.of(v.split("\n", -1));
+        }
+        private static Stream<String> words(String v) { return Arrays.stream(v.split(" ")).filter(w -> !w.isEmpty()); }
+        private static double real(String bits) { return Double.longBitsToDouble(Long.parseUnsignedLong(bits, 16)); }
+    }
+
+    private static final MethodHandle NEW = Native.bind("orekit_rs_ccsds_new",
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle FREE = Native.bind("orekit_rs_ccsds_free", FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle LENGTH = Native.bind("orekit_rs_ccsds_text_length", FunctionDescriptor.of(JAVA_LONG, ADDRESS));
+    private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+    private static final MethodHandle SGP4 = Native.bind("orekit_rs_ccsds_sgp4", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+
+    private final RustContext context;
+    private final MemorySegment handle;
+
+    /**
+     * Reads a message.
+     * @param mu gravitational parameter (m³/s²) for messages that give none; NaN refuses such messages
+     * @param mass mass (kg) for messages that give none
+     * @throws IOException if the message is malformed or needs something that is not supported; the text says which
+     */
+    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass) throws IOException {
+        this.context = context;
+        String error = null;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
+            handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
+                message, message.byteSize(), length);
+            if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+        if (error != null) throw new IOException(error);
+    }
+
+    private byte[] text(int what) throws IOException {
+        byte[] text;
+        long length;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment made = (MemorySegment) TEXT.invokeExact(context.handle, handle, what);
+            length = (long) LENGTH.invokeExact(made);
+            MemorySegment out = arena.allocate(length < 0 ? -1 - length : length);
+            TAKE.invokeExact(made, out);
+            text = out.toArray(JAVA_BYTE);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+        if (length < 0) throw new IOException(new String(text, StandardCharsets.UTF_8));
+        return text;
+    }
+
+    /** Everything in the message except long tables. */
+    public List<Section> sections() {
+        List<Section> sections = new ArrayList<>();
+        try {
+            for (String line : new String(text(0), StandardCharsets.UTF_8).split("\n")) {
+                if (line.startsWith("[")) sections.add(new Section(line.substring(1, line.length() - 1), new ArrayList<>(), new LinkedHashMap<>()));
+                else if (line.startsWith("#")) sections.getLast().comments.add(plain(line.substring(1)));
+                else sections.getLast().values.put(plain(line.substring(0, line.indexOf('='))), plain(line.substring(line.indexOf('=') + 1)));
+            }
+        } catch (IOException e) { throw new IllegalStateException(e); }
+        return sections;
+    }
+
+    private static String plain(String escaped) { return escaped.indexOf('\\') < 0 ? escaped : escaped.translateEscapes(); }
+
+    /**
+     * Propagates the mean elements of an OMM with the SGP4 model.
+     * @param out 6 values per date: position (m) and velocity in the TEME frame, NaN where the model fails
+     */
+    public void sgp4(long n, MemorySegment epochs, MemorySegment out) {
+        if (epochs.byteSize() < 16 * n || out.byteSize() < 48 * n) throw new IllegalArgumentException("buffer too small");
+        int error;
+        try { error = (int) SGP4.invokeExact(context.handle, handle, n, epochs, out); } catch (Throwable t) { throw new IllegalStateException(t); }
+        if (error != 0) throw new IllegalArgumentException("the message has no elements for SGP4");
+    }
+
+    @Override public void close() {
+        try { FREE.invokeExact(handle); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+}

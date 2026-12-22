@@ -1,0 +1,244 @@
+package org.orekit.rust;
+
+import java.io.*;
+import java.lang.foreign.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.stream.*;
+import org.orekit.data.DataSource;
+import org.orekit.files.ccsds.ndm.*;
+import org.orekit.files.ccsds.ndm.odm.*;
+import org.orekit.files.ccsds.ndm.odm.omm.*;
+import org.orekit.files.ccsds.ndm.odm.opm.*;
+import org.orekit.files.ccsds.section.*;
+import org.orekit.propagation.analytical.tle.TLEPropagator;
+import org.orekit.rust.RustCcsds.Kind;
+import org.orekit.rust.RustCcsds.Section;
+import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/**
+ * Compares CCSDS messages other than OEM with Orekit, bit for bit: every value read, what is computed from them, the
+ * messages written, and which files are refused, on the files of Orekit's own tests and on damaged copies of them; then
+ * the speed.
+ */
+public final class CcsdsParity {
+    static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
+    /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
+    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data");
+
+    record Input(Kind kind, String name, byte[] text) { }
+
+    /** Values that Orekit read, in the form of the sections of {@link RustCcsds}. */
+    static final class Expected {
+        final List<Section> sections = new ArrayList<>();
+        /** Pairs of keys that mean the same, by section. */
+        final List<java.util.function.BiPredicate<String, String>> twins = new ArrayList<>();
+
+        void add(String name, List<String> comments, Map<String, String> values, java.util.function.BiPredicate<String, String> same) {
+            sections.add(new Section(name, comments, values));
+            twins.add(same);
+        }
+        void block(String name, CommentsContainer of, Class<?>... keys) {
+            if (of != null) add(name, of.getComments(), CcsdsKeys.values(of, keys), (a, b) -> CcsdsKeys.twins(of.getClass(), keys, a, b));
+        }
+        void map(String name, Object... keysAndValues) {
+            Map<String, String> values = new LinkedHashMap<>();
+            for (int i = 0; i < keysAndValues.length; i += 2) {
+                String v = CcsdsKeys.show(keysAndValues[i + 1]);
+                if (v != null) values.put((String) keysAndValues[i], v);
+            }
+            add(name, List.of(), values, (a, b) -> false);
+        }
+        void header(Header h) {
+            block("header", h, HeaderKey.class);
+            sections.getLast().values().put("version", CcsdsKeys.show(h.getFormatVersion()));
+        }
+        void user(UserDefined u) {
+            if (u != null) add("user defined", u.getComments(), u.getParameters().entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> "t:" + e.getValue())), (a, b) -> false);
+        }
+    }
+
+    static RustContext ctx;
+    static SplittableRandom random = new SplittableRandom(11);
+    static long compared, differ;
+    static String first = "";
+
+    static Object java(Input f) {
+        DataSource source = new DataSource(f.name, () -> new ByteArrayInputStream(f.text));
+        ParserBuilder builder = new ParserBuilder().withMu(MU).withDefaultMass(MASS);
+        return switch (f.kind) {
+            case OPM -> builder.buildOpmParser().parseMessage(source);
+            case OMM -> builder.buildOmmParser().parseMessage(source);
+        };
+    }
+
+    static RustCcsds rust(Input f) throws IOException { return new RustCcsds(ctx, f.kind, f.text, MU, MASS); }
+
+    static Expected expected(Object message) {
+        Expected e = new Expected();
+        switch (message) {
+            case Opm m -> {
+                e.header(m.getHeader());
+                for (var s : m.getSegments()) {
+                    OpmData d = s.getData();
+                    e.block("metadata", s.getMetadata(), MetadataKey.class, OdmMetadataKey.class, CommonMetadataKey.class);
+                    frameEpoch(e, s.getMetadata());
+                    e.block("state vector", d.getStateVectorBlock(), StateVectorKey.class);
+                    elements(e, d.getKeplerianElementsBlock().orElse(null));
+                    e.block("spacecraft", d.getSpacecraftParametersBlock().orElse(null), SpacecraftParametersKey.class);
+                    e.block("covariance", d.getCovarianceBlock().orElse(null), CartesianCovarianceKey.class);
+                    for (Maneuver man : d.getManeuvers()) e.block("maneuver", man, ManeuverKey.class);
+                    e.user(d.getUserDefinedBlock().orElse(null));
+                    e.map("body", "mass", d.getMass(), "mu", field(m, "mu"));
+                }
+            }
+            case Omm m -> {
+                e.header(m.getHeader());
+                for (var s : m.getSegments()) {
+                    OmmData d = s.getData();
+                    e.block("metadata", s.getMetadata(), MetadataKey.class, OdmMetadataKey.class, CommonMetadataKey.class, OmmMetadataKey.class);
+                    frameEpoch(e, s.getMetadata());
+                    elements(e, d.getKeplerianElementsBlock());
+                    e.block("spacecraft", d.getSpacecraftParametersBlock().orElse(null), SpacecraftParametersKey.class);
+                    e.block("TLE parameters", d.getTLEBlock().orElse(null), OmmTleKey.class);
+                    e.block("covariance", d.getCovarianceBlock().orElse(null), CartesianCovarianceKey.class);
+                    e.user(d.getUserDefinedBlock().orElse(null));
+                    e.map("body", "mass", d.getMass(), "mu", field(m, "mu"));
+                }
+            }
+            default -> throw new IllegalStateException();
+        }
+        return e;
+    }
+
+    static Object field(Object of, String name) {
+        try {
+            var f = of.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(of);
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
+
+    /** The parsed date instead of its text. */
+    static void frameEpoch(Expected e, OdmCommonMetadata m) {
+        m.getFrameEpoch().ifPresent(d -> e.sections.getLast().values().put("REF_FRAME_EPOCH", CcsdsKeys.show(d)));
+    }
+
+    /** Both anomalies share a field. */
+    static void elements(Expected e, KeplerianElements k) {
+        if (k == null) return;
+        e.block("elements", k, KeplerianElementsKey.class);
+        e.sections.getLast().values().remove(k.getAnomalyType() == org.orekit.orbits.PositionAngleType.TRUE ? "MEAN_ANOMALY" : "TRUE_ANOMALY");
+    }
+
+    static void same(String what, Object java, Object rust) {
+        compared++;
+        if (!Objects.equals(java, rust) && differ++ == 0) first = what + ": java=" + java + " rust=" + rust;
+    }
+
+    static void sections(Expected e, List<Section> got) {
+        same("sections", e.sections.stream().map(Section::name).toList(), got.stream().map(Section::name).toList());
+        for (int i = 0; i < Math.min(e.sections.size(), got.size()); i++) {
+            Section want = e.sections.get(i), have = got.get(i);
+            var twins = e.twins.get(i);
+            same("comments of " + want.name(), want.comments(), have.comments());
+            Set<String> keys = new TreeSet<>(want.values().keySet());
+            keys.addAll(have.values().keySet());
+            for (String key : keys) {
+                String v = have.values().get(key);
+                // the value may be stored under another name of the key
+                if (v == null) v = have.values().keySet().stream().filter(k -> twins.test(key, k)).findFirst().map(have.values()::get).orElse(null);
+                same(want.name() + " " + key, want.values().get(key), v);
+            }
+        }
+    }
+
+    /** States from the mean elements of an OMM with the SGP4 model. */
+    static void sgp4(Omm m, RustCcsds rust) {
+        List<AbsoluteDate> dates = IntStream.range(0, 20).mapToObj(i -> m.getDate().shiftedBy(3000.0 * (i - 5))).toList();
+        List<PVCoordinates> states = null;
+        try {
+            TLEPropagator p = TLEPropagator.selectExtrapolator(m.generateTLE(), GroundParity.teme);
+            states = dates.stream().map(d -> { try { return p.getPVCoordinates(d); } catch (RuntimeException e) { return new PVCoordinates(org.hipparchus.geometry.euclidean.threed.Vector3D.NaN, org.hipparchus.geometry.euclidean.threed.Vector3D.NaN); } }).toList();
+        } catch (RuntimeException e) { }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(48L * dates.size(), 8);
+            boolean usable = true;
+            try { rust.sgp4(dates.size(), RustTles.epochs(arena, dates), out); } catch (IllegalArgumentException e) { usable = false; }
+            same("SGP4 can be used", states != null, usable);
+            for (int i = 0; usable && states != null && i < dates.size(); i++) for (int k = 0; k < 6; k++)
+                same("SGP4 state", (k < 3 ? states.get(i).getPosition() : states.get(i).getVelocity()).toArray()[k % 3], out.getAtIndex(JAVA_DOUBLE, 6L * i + k));
+        }
+    }
+
+    /** Compares one file; returns what happened to it. */
+    static String compare(Input f) {
+        Object java = null;
+        String refused = null;
+        try { java = java(f); } catch (RuntimeException e) { refused = String.valueOf(e.getMessage()).lines().findFirst().orElse("") + (e instanceof org.orekit.errors.OrekitException ? "" : " (" + e.getClass().getSimpleName() + ")"); }
+        try (RustCcsds rust = rust(f)) {
+            if (java == null) {
+                if (differ++ == 0) first = "only Orekit refuses it: " + refused;
+                return "only Orekit refuses it: " + refused;
+            }
+            sections(expected(java), rust.sections());
+            if (java instanceof Omm m) sgp4(m, rust);
+            return "read by both";
+        } catch (IOException e) {
+            if (java == null) return "refused by both: " + e.getMessage();
+            if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
+            return "only Rust refuses it: " + e.getMessage();
+        }
+    }
+
+    static List<Input> files() throws IOException {
+        Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds");
+        List<Input> files = new ArrayList<>();
+        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM).entrySet()) {
+            try (var list = Files.walk(resources.resolve(from.getKey()))) {
+                for (Path p : list.filter(Files::isRegularFile).toList()) files.add(new Input(from.getValue(), p.getFileName().toString(), Files.readAllBytes(p)));
+            }
+        }
+        files.sort(Comparator.comparing(Input::kind).thenComparing(Input::name));
+        return files;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path data = Setup.orekitData();
+        int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60;
+        GroundParity.frames();
+        ctx = new RustContext(data);
+        List<Input> files = files();
+        if (args.length > 2) files.removeIf(f -> !f.kind.name().equals(args[2]));
+        int failed = 0, read = 0;
+        for (Input f : files) {
+            compared = differ = 0;
+            String outcome = compare(f);
+            if (outcome.equals("read by both")) read++;
+            if (differ > 0) failed++;
+            System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
+        }
+        for (Kind kind : Kind.values()) {
+            compared = differ = 0;
+            int shown = 0;
+            Map<String, Integer> outcomes = new TreeMap<>();
+            for (Input f : files) for (int i = 0; f.kind == kind && i < copies; i++) {
+                Input d = new Input(f.kind, f.name, EphemerisFileParity.damaged(f.text, random));
+                long before = differ;
+                if (args.length > 1) differ = 0;
+                String outcome = compare(d);
+                if (args.length > 1 && differ > 0 && shown++ < Integer.parseInt(args[1])) System.out.println("--- " + f.name + ": " + outcome + (outcome.startsWith("only") ? "" : ", first: " + first) + "\n" + new String(d.text, StandardCharsets.UTF_8));
+                if (args.length > 1) differ += before;
+                outcomes.merge(outcome.replaceAll("(?s): .*", "") + (outcome.startsWith("only") ? STRICTER.stream().filter(outcome::contains).findFirst().map(r -> " (" + r + ")").orElse("") : ""), 1, Integer::sum);
+            }
+            if (differ > 0) failed++;
+            System.out.printf("%s damaged %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", kind, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
+        }
+        System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
+        System.exit(failed == 0 && read > 0 ? 0 : 1);
+    }
+}

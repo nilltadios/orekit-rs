@@ -17,6 +17,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 mod analytical;
+mod ccsds;
 mod elements;
 mod ephemeris;
 mod frames;

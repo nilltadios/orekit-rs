@@ -317,8 +317,10 @@ public final class EphemerisFileParity {
     }
 
     /** A copy with one to three random changes of lines, words or characters. */
-    static Input damaged(Input f) {
-        List<String> lines = new ArrayList<>(new String(f.text, StandardCharsets.UTF_8).lines().toList());
+    static Input damaged(Input f) { return new Input(f.format, f.name, damaged(f.text, random)); }
+
+    static byte[] damaged(byte[] text, SplittableRandom random) {
+        List<String> lines = new ArrayList<>(new String(text, StandardCharsets.UTF_8).lines().toList());
         // long tables are shortened so that the changes also hit the headers
         while (lines.size() > 60) lines.subList(20 + random.nextInt(lines.size() - 40), lines.size() - 15).clear();
         for (int k = 0; k <= random.nextInt(3) && !lines.isEmpty(); k++) {
@@ -337,7 +339,7 @@ public final class EphemerisFileParity {
                 default -> lines.set(i, line.replace(line.contains("=") ? "=" : " ", random.nextBoolean() ? "" : "  "));
             }
         }
-        return new Input(f.format, f.name, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
+        return (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8);
     }
 
     public static void main(String[] args) throws Exception {

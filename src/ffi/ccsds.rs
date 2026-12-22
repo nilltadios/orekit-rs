@@ -1,0 +1,84 @@
+//! CCSDS messages other than OEM.
+use super::Context;
+use crate::ccsds::{Defaults, Dump, Message, Omm, Opm};
+use crate::math::Vector3;
+use crate::time::Epoch;
+use crate::tle::Sgp4;
+use std::slice;
+
+pub enum File { Opm(Opm), Omm(Omm) }
+
+impl File {
+    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m } }
+}
+
+/// Text or an error message on its way to the caller, who asks for its length first.
+pub type Text = Result<String, String>;
+
+/// Reads a message of kind 0: OPM or 1: OMM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
+/// Returns null on failure, with the reason in `message` and its length.
+/// # Safety
+/// `text` must point to `len` bytes and `message` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, mass: f64, text: *const u8, len: usize,
+    message: *mut u8, room: usize, message_len: &mut usize) -> *mut File {
+    let (bytes, utc, defaults) = (unsafe { slice::from_raw_parts(text, len) }, &ctx.earth.utc, Defaults { mu, mass });
+    let read = match kind {
+        0 => Opm::parse(bytes, utc, defaults).map(File::Opm),
+        1 => Omm::parse(bytes, utc, defaults).map(File::Omm),
+        _ => Err("unknown kind of message".into()),
+    };
+    match read {
+        Ok(file) => Box::into_raw(Box::new(file)),
+        Err(e) => {
+            *message_len = e.len().min(room);
+            unsafe { std::ptr::copy_nonoverlapping(e.as_ptr(), message, *message_len) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `file` must come from `orekit_rs_ccsds_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_free(file: *mut File) { drop(unsafe { Box::from_raw(file) }); }
+
+/// Makes a text, to be read with the functions below: all values of the message (`what` 0, see `ccsds::Dump`).
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_text(_ctx: &Context, file: &File, what: i32) -> *mut Text {
+    let text = match what {
+        0 => { let mut dump = Dump::default(); file.message().dump(&mut dump); Ok(dump.text) }
+        _ => Err("unknown text".into()),
+    };
+    Box::into_raw(Box::new(text))
+}
+
+/// Length of the text, or of the error message with its sign changed (and one less).
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_text_length(text: &Text) -> i64 { match text { Ok(t) => t.len() as i64, Err(e) => -1 - e.len() as i64 } }
+
+/// Copies the text or the error message to `out` and frees it.
+/// # Safety
+/// `text` must come from `orekit_rs_ccsds_text` and not be used afterwards, `out` must have room for it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_text_take(text: *mut Text, out: *mut u8) {
+    let text = match *unsafe { Box::from_raw(text) } { Ok(t) | Err(t) => t };
+    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+}
+
+/// Position (m) and velocity in the TEME frame at `n` dates, from the SGP4 model with the elements of an OMM; NaN where
+/// the model fails. Returns 1 if the message has no elements for it.
+/// # Safety
+/// `epochs` must point to `n` dates and `out` to `n` states.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_sgp4(ctx: &Context, file: &File, n: usize, epochs: *const Epoch, out: *mut [f64; 6]) -> i32 {
+    let File::Omm(omm) = file else { return 1 };
+    let Ok(tle) = omm.tle(&ctx.earth.utc) else { return 1 };
+    let model = Sgp4::new(tle);
+    let (epochs, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
+    for (o, &date) in out.iter_mut().zip(epochs) {
+        let (p, v) = model.at(date).unwrap_or((Vector3::new(f64::NAN, f64::NAN, f64::NAN), Vector3::new(f64::NAN, f64::NAN, f64::NAN)));
+        *o = [p.x, p.y, p.z, v.x, v.y, v.z];
+    }
+    0
+}

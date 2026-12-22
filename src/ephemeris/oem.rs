@@ -1,6 +1,6 @@
 //! CCSDS orbit ephemeris messages, as `KEY = value` text or XML.
 use super::{vector, EphemerisFile, Frame, Point, Satellite, Segment};
-use crate::ccsds::names::{celestial_frame, covariance_frame};
+use crate::ccsds::names::{celestial_frame, FrameKind, FrameName};
 use crate::ccsds::token::*;
 use crate::ccsds::units::Unit;
 use crate::ccsds::Header;
@@ -265,7 +265,7 @@ impl Reader<'_> {
                 m.comments.closed = true;
             }
             "COV_REF_FRAME" => {
-                m.frame = Some(covariance_frame(frame_text(t.content)));
+                m.frame = Some(FrameName::read(frame_text(t.content), &[FrameKind::Celestial, FrameKind::Orbit, FrameKind::Spacecraft]).name);
                 m.comments.closed = true;
             }
             _ => {

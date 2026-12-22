@@ -3,7 +3,14 @@ pub(crate) mod names;
 pub(crate) mod token;
 pub(crate) mod units;
 pub(crate) mod write;
+mod block;
+mod dump;
+mod odm;
 mod xml;
+pub use block::{Block, Value};
+pub use dump::{Dump, Message};
+pub use names::{Center, FrameKind, FrameName};
+pub use odm::{Defaults, Omm, Opm, Segment, User};
 
 use crate::time::Epoch;
 
