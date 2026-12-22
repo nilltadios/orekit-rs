@@ -4,6 +4,7 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::Celestial;
 use super::token::*;
 use super::units::Unit;
+use super::write::{push_value, Writer};
 use super::Header;
 use crate::time::{Epoch, Utc};
 use std::sync::LazyLock;
@@ -105,8 +106,52 @@ impl Message for Tdm {
         }
     }
 
+    fn write(&self, utc: &Utc) -> Result<String, String> {
+        let observations: usize = self.segments.iter().map(|s| s.values.len()).sum();
+        let mut out = Writer::new(29, 2000 * (1 + self.segments.len()) + 80 * observations, utc);
+        out.header(&FORMAT, &self.header)?;
+        self.segments.iter().try_for_each(|s| s.write(&mut out))?;
+        Ok(out.text)
+    }
+
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
         self.segments.get(i).map(|s| Columns { epochs: &s.epochs, kinds: &s.kinds, values: &s.values, width: 1 })
+    }
+}
+
+impl Track {
+    fn write(&self, out: &mut Writer) -> Outcome {
+        let m = &self.metadata;
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
+        out.line("META_START");
+        out.comments(m.comments());
+        out.others(m, &["TRACK_ID", "DATA_TYPES", "TIME_SYSTEM", "START_TIME", "STOP_TIME"]);
+        out.required(m, &["PARTICIPANT_1"])?;
+        out.others(m, &["PARTICIPANT_2", "PARTICIPANT_3", "PARTICIPANT_4", "PARTICIPANT_5", "MODE"]);
+        let paths: &[&str] = match m.text("MODE") { Some("SEQUENTIAL") => &["PATH"], Some(_) => &["PATH_1", "PATH_2"], None => &[] };
+        for path in paths { if m.get(path).is_some() { out.others(m, &[path]) } else { out.entry(path, "") } }
+        // the other keys are written in the order of the table
+        let place = |name| METADATA.position(name).unwrap_or(0);
+        for k in &METADATA.keys[place("EPHEMERIS_NAME_1")..] {
+            match k.name {
+                "INTERPOLATION_DEGREE" if m.get("INTERPOLATION").is_none() => {}
+                "INTERPOLATION_DEGREE" => out.required(m, &[k.name])?,
+                name => out.others(m, &[name]),
+            }
+        }
+        out.line("META_STOP");
+        out.line("DATA_START");
+        out.comments(&self.comments);
+        for ((&kind, &epoch), &value) in self.kinds.iter().zip(&self.epochs).zip(&self.values) {
+            let kind = kind as usize;
+            out.key(KINDS[kind]);
+            out.push_date(epoch);
+            out.text.push(' ');
+            push_value(&mut out.text, value / if kind == RANGE { range_scale(m).ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] });
+            out.text.push('\n');
+        }
+        out.line("DATA_STOP");
+        Ok(())
     }
 }
 

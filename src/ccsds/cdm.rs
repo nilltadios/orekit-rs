@@ -5,6 +5,7 @@ use super::names::Center;
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::odm::User;
 use super::token::*;
+use super::write::Writer;
 use super::Header;
 use crate::time::Utc;
 
@@ -165,9 +166,54 @@ impl Message for Cdm {
             if let Some(user) = &o.user { out.user(user); }
         }
     }
+
+    /// Orekit leaves out most of what only messages of version 2 have; the same is left out here, and
+    /// a relative position or velocity without all of its coordinates.
+    fn write(&self, utc: &Utc) -> Result<String, String> {
+        let (mut out, r) = (Writer::new(17, 8000, utc), &self.relative);
+        out.header(&FORMAT, &self.header)?;
+        out.comments(r.comments());
+        out.required(r, &["TCA", "MISS_DISTANCE"])?;
+        out.others(r, &["RELATIVE_SPEED"]);
+        for vector in [["RELATIVE_POSITION_R", "RELATIVE_POSITION_T", "RELATIVE_POSITION_N"], ["RELATIVE_VELOCITY_R", "RELATIVE_VELOCITY_T", "RELATIVE_VELOCITY_N"]] {
+            if r.present(&vector).is_ok() { out.others(r, &vector); }
+        }
+        out.others(r, &["START_SCREEN_PERIOD", "STOP_SCREEN_PERIOD", "SCREEN_VOLUME_FRAME", "SCREEN_VOLUME_SHAPE", "SCREEN_VOLUME_X", "SCREEN_VOLUME_Y",
+            "SCREEN_VOLUME_Z", "SCREEN_ENTRY_TIME", "SCREEN_EXIT_TIME", "COLLISION_PROBABILITY", "COLLISION_PROBABILITY_METHOD"]);
+        self.objects.iter().try_for_each(|o| o.write(&mut out))?;
+        Ok(out.text)
+    }
 }
 
 impl Object {
+    fn write(&self, out: &mut Writer) -> Outcome {
+        let m = &self.metadata;
+        out.comments(m.comments());
+        out.required(m, &["OBJECT", "OBJECT_DESIGNATOR", "CATALOG_NAME", "OBJECT_NAME", "INTERNATIONAL_DESIGNATOR"])?;
+        out.others(m, &["OBJECT_TYPE", "OPERATOR_CONTACT_POSITION", "OPERATOR_ORGANIZATION", "OPERATOR_PHONE", "OPERATOR_EMAIL"]);
+        out.required(m, &["EPHEMERIS_NAME", "COVARIANCE_METHOD", "MANEUVERABLE"])?;
+        out.others(m, &["ORBIT_CENTER"]);
+        out.required(m, &["REF_FRAME"])?;
+        out.others(m, &["GRAVITY_MODEL", "ATMOSPHERIC_MODEL", "N_BODY_PERTURBATIONS", "SOLAR_RAD_PRESSURE", "EARTH_TIDES", "INTRACK_THRUST"]);
+        if let Some(b) = &self.determination {
+            out.comments(&self.comments);
+            out.comments(b.comments());
+            out.others(b, &["TIME_LASTOB_START", "TIME_LASTOB_END", "RECOMMENDED_OD_SPAN", "ACTUAL_OD_SPAN", "OBS_AVAILABLE", "OBS_USED", "TRACKS_AVAILABLE", "TRACKS_USED",
+                "RESIDUALS_ACCEPTED", "WEIGHTED_RMS"]);
+        }
+        if let Some(b) = &self.parameters {
+            out.comments(b.comments());
+            out.others(b, &["AREA_PC", "AREA_DRG", "AREA_SRP", "MASS", "CD_AREA_OVER_MASS", "CR_AREA_OVER_MASS", "THRUST_ACCELERATION", "SEDR"]);
+        }
+        out.comments(self.state.comments());
+        out.required(&self.state, &["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?;
+        let c = self.covariance.as_ref().ok_or("object without covariance")?;
+        out.comments(c.comments());
+        RTN.keys[..21].iter().try_for_each(|k| out.required(c, &[k.name]))?;
+        RTN.keys[21..].iter().for_each(|k| out.others(c, &[k.name]));
+        Ok(())
+    }
+
     /// Position (m) and velocity.
     pub fn state(&self) -> [[f64; 3]; 2] { [self.state.numbers(["X", "Y", "Z"]), self.state.numbers(["X_DOT", "Y_DOT", "Z_DOT"])] }
 

@@ -3,7 +3,7 @@
 use super::block::{Block, Value};
 use super::names::{Center, FrameKind};
 use super::{Header, User};
-use crate::time::Epoch;
+use crate::time::{Epoch, Utc};
 use std::fmt::Write;
 
 #[derive(Default)]
@@ -14,6 +14,8 @@ pub struct Columns<'a> { pub epochs: &'a [Epoch], pub kinds: &'a [u8], pub value
 
 pub trait Message {
     fn dump(&self, out: &mut Dump);
+    /// The message as `KEY = value` text, the same as Orekit writes with its default settings; fails if something mandatory is missing.
+    fn write(&self, _utc: &Utc) -> Result<String, String> { Err("messages of this kind cannot be written".into()) }
     /// The table number `i` of the message.
     fn columns(&self, _i: usize) -> Option<Columns<'_>> { None }
 }

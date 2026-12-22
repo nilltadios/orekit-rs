@@ -121,6 +121,12 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     /**
+     * The message in the text format, the same as Orekit writes with its default settings.
+     * @throws IOException if something is missing that must be there, or messages of this kind are not written
+     */
+    public String write() throws IOException { return new String(text(1), StandardCharsets.UTF_8); }
+
+    /**
      * Table of a message in the memory of Rust, usable until the message is closed.
      * @param epochs seconds and attoseconds for each row
      * @param kinds place of the kind of each observation in Orekit's enumeration, or null

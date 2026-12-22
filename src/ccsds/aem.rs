@@ -6,8 +6,9 @@ use super::names::FrameName;
 use super::token::*;
 use super::turn::{Kind as Sort, Layout, Motion, Order, Sample, KINDS, MOST_CONDITIONS};
 use super::units::Unit;
+use super::write::Writer;
 use super::Header;
-use crate::ephemeris::window;
+use crate::ephemeris::{push_number, window};
 use crate::time::{Epoch, Utc};
 use std::borrow::Cow;
 
@@ -103,12 +104,68 @@ impl Message for Aem {
         }
     }
 
+    fn write(&self, utc: &Utc) -> Result<String, String> {
+        let attitudes: usize = self.segments.iter().map(|s| s.epochs.len()).sum();
+        let mut out = Writer::new(20, 2000 * (1 + self.segments.len()) + 200 * attitudes, utc);
+        out.header(&FORMAT, &self.header)?;
+        self.segments.iter().try_for_each(|s| s.write(&mut out, self.header.version))?;
+        Ok(out.text)
+    }
+
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
         self.segments.get(i).map(|s| Columns { epochs: &s.epochs, kinds: &[], values: &s.values, width: s.width })
     }
 }
 
 impl Attitudes {
+    fn write(&self, out: &mut Writer, version: f64) -> Outcome {
+        self.write_metadata(out, version)?;
+        out.line("DATA_START");
+        out.comments(&self.comments);
+        let units = self.layout.kind.units();
+        for (&epoch, row) in self.epochs.iter().zip(self.values.chunks_exact(self.width)) {
+            let (values, _) = self.layout.values(Motion::from_slice(row))?;
+            out.push_date(epoch);
+            for (v, unit) in values.iter().zip(units) {
+                out.text.push(' ');
+                push_number(&mut out.text, v / unit);
+            }
+            out.text.push('\n');
+        }
+        out.line("DATA_STOP");
+        Ok(())
+    }
+
+    fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
+        let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
+        out.line("META_START");
+        out.comments(m.comments());
+        out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
+        out.others(m, &["CENTER_NAME"]);
+        out.required(m, &["REF_FRAME_A", "REF_FRAME_B"])?;
+        if old { out.entry("ATTITUDE_DIR", if m.flag("ATTITUDE_DIR") == Some(false) { "B2A" } else { "A2B" }); }
+        out.required(m, &["TIME_SYSTEM", "START_TIME"])?;
+        out.others(m, &["USEABLE_START_TIME", "USEABLE_STOP_TIME"]);
+        out.required(m, &["STOP_TIME"])?;
+        // the first of two texts for the same kind is that of version 1
+        let mut texts = KINDS.iter().filter(|k| k.1 == kind).map(|k| k.0);
+        out.entry("ATTITUDE_TYPE", if old { texts.next() } else { texts.last() }.ok_or("ATTITUDE_TYPE is missing")?);
+        if old && matches!(kind, "QUATERNION" | "QUATERNION_DERIVATIVE" | "QUATERNION_ANGVEL") { out.entry("QUATERNION_TYPE", if self.layout.scalar_first { "FIRST" } else { "LAST" }); }
+        if kind.starts_with("EULER") || kind == "QUATERNION_EULER_RATES" {
+            let order = m.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing")?;
+            if old { out.entry("EULER_ROT_SEQ", &order.replace('X', "1").replace('Y', "2").replace('Z', "3")); } else { out.entry("EULER_ROT_SEQ", order); }
+        }
+        if old && kind == "EULER_ANGLE_DERIVATIVE" { out.entry("RATE_FRAME", if m.flag("RATE_FRAME") == Some(true) { "REF_FRAME_A" } else { "REF_FRAME_B" }); }
+        if kind.ends_with("ANGVEL") { out.required(m, &["ANGVEL_FRAME"])?; }
+        if m.get("INTERPOLATION_METHOD").is_some() {
+            out.others(m, &["INTERPOLATION_METHOD"]);
+            out.entry("INTERPOLATION_DEGREE", &(self.samples() - 1).to_string());
+        }
+        out.line("META_STOP");
+        Ok(())
+    }
+
     pub fn satellite(&self) -> &str { self.metadata.text("OBJECT_ID").filter(|id| *id != "UNKNOWN").or(self.metadata.text("OBJECT_NAME")).unwrap_or("UNKNOWN") }
 
     /// First date for which the attitudes are meant.

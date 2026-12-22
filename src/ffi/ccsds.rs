@@ -48,11 +48,13 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_free(file: *mut File) { drop(unsafe { Box::from_raw(file) }); }
 
-/// Makes a text, to be read with the functions below: all values of the message (`what` 0, see `ccsds::Dump`).
+/// Makes a text, to be read with the functions below: all values of the message (`what` 0, see `ccsds::Dump`)
+/// or the message in `KEY = value` format (1).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_ccsds_text(_ctx: &Context, file: &File, what: i32) -> *mut Text {
+pub extern "C" fn orekit_rs_ccsds_text(ctx: &Context, file: &File, what: i32) -> *mut Text {
     let text = match what {
         0 => { let mut dump = Dump::default(); file.message().dump(&mut dump); Ok(dump.text) }
+        1 => file.message().write(&ctx.earth.utc),
         _ => Err("unknown text".into()),
     };
     Box::into_raw(Box::new(text))

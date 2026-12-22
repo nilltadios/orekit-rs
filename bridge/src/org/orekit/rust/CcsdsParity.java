@@ -25,6 +25,7 @@ import org.orekit.files.ccsds.ndm.odm.opm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.Maneuver;
 import org.orekit.files.ccsds.ndm.odm.opm.ManeuverKey;
 import org.orekit.files.ccsds.section.*;
+import org.orekit.files.ccsds.utils.generation.KvnGenerator;
 import org.orekit.frames.Frame;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
 import org.orekit.rust.RustCcsds.Kind;
@@ -429,6 +430,36 @@ public final class CcsdsParity {
     }
 
     /** Compares one file; returns what happened to it. */
+    /** Compares the texts that both write. */
+    static String written(Input f, Object java, RustCcsds rust) {
+        if (f.kind == Kind.APM || f.kind == Kind.OCM) return "";
+        String want = null, got = null, why = null;
+        if (((NdmConstituent<?, ?>) java).getHeader().getCreationDate() == null) return ", without CREATION_DATE";
+        try {
+            WriterBuilder b = new WriterBuilder();
+            StringBuilder out = new StringBuilder();
+            switch (java) {
+                case Opm m -> b.buildOpmWriter().writeMessage(new KvnGenerator(out, OpmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+                case Omm m -> b.buildOmmWriter().writeMessage(new KvnGenerator(out, OmmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+                case Cdm m -> b.buildCdmWriter().writeMessage(new KvnGenerator(out, CdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+                case Tdm m -> b.buildTdmWriter().writeMessage(new KvnGenerator(out, TdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+                case Aem m -> b.buildAemWriter().writeMessage(new KvnGenerator(out, AemWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+                default -> throw new IllegalStateException();
+            }
+            want = out.toString();
+        } catch (IOException | RuntimeException e) { why = e.toString(); }
+        try { got = rust.write(); } catch (IOException e) { why += " / " + e.getMessage(); }
+        if (want == null && got == null) return ", refused by both writers";
+        if (want == null || got == null) {
+            if (differ++ == 0) first = "written by one only: " + why;
+            return ", written by one";
+        }
+        String[] a = want.split("\n", -1), b = got.split("\n", -1);
+        same("number of lines written", (long) a.length, (long) b.length);
+        for (int i = 0; i < Math.min(a.length, b.length); i++) same("line written", a[i], b[i]);
+        return " and written";
+    }
+
     static String compare(Input f) {
         Object java = null;
         String refused = null;
@@ -444,7 +475,7 @@ public final class CcsdsParity {
             if (java instanceof Apm m) attitudes(m, rust);
             if (java instanceof Ocm m) tables(m, rust);
             if (java instanceof Tdm m) for (int i = 0; i < m.getSegments().size(); i++) observations(m.getSegments().get(i).getData(), rust.table(i));
-            return "read by both";
+            return "read by both" + written(f, java, rust);
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
             if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
@@ -543,7 +574,7 @@ public final class CcsdsParity {
         for (Input f : files) {
             compared = differ = 0;
             String outcome = compare(f);
-            if (outcome.equals("read by both")) read++;
+            if (outcome.startsWith("read by both")) read++;
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }

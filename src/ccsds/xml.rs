@@ -1,6 +1,8 @@
 //! A small reader of well-formed XML 1.0 in UTF-8, enough for CCSDS messages. Document types are refused.
 use std::borrow::Cow;
 
+const BLANK: [char; 4] = [' ', '\t', '\n', '\r'];
+
 pub enum Event<'a> {
     Start { name: &'a str, attributes: Vec<(&'a str, String)> },
     Text(Cow<'a, str>),
@@ -18,8 +20,9 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// `text` starts with an XML declaration.
+    /// Reads the XML declaration at the start of `text`, if there is one.
     pub fn new(text: &'a str) -> Result<Self, String> {
+        if !text.strip_prefix("<?xml").is_some_and(|t| t.starts_with(BLANK)) { return Ok(Self { text, at: 0, open: Vec::new(), started: false, closed: false }); }
         let end = text.find("?>").ok_or("unfinished XML declaration")?;
         let mut header = Self { text: &text[..end], at: 5, open: Vec::new(), started: false, closed: false };
         let attributes = header.attributes()?;
@@ -60,7 +63,10 @@ impl<'a> Reader<'a> {
             } else if rest.starts_with("<!") {
                 return Err("document types are not supported".into());
             } else if rest.starts_with("<?") {
-                if self.take(2, "?>")?.get(..3).is_some_and(|t| t.eq_ignore_ascii_case("xml")) { return Err("misplaced XML declaration".into()); }
+                self.at += 2;
+                let (name, rest) = (self.name()?, self.take(0, "?>")?);
+                if name.eq_ignore_ascii_case("xml") { return Err("misplaced XML declaration".into()); }
+                if !rest.is_empty() && !rest.starts_with(BLANK) { return Err("wrong processing instruction".into()); }
             } else if rest.starts_with("</") {
                 let name = self.take(2, ">")?.trim_ascii_end();
                 return if self.open.pop() == Some(name) { Ok(Some(Event::End(name))) } else { Err(format!("unexpected </{name}>")) };
@@ -98,7 +104,7 @@ impl<'a> Reader<'a> {
 
     fn blanks(&mut self) -> bool {
         let rest = &self.text[self.at..];
-        let n = rest.len() - rest.trim_start_matches([' ', '\t', '\r', '\n']).len();
+        let n = rest.len() - rest.trim_start_matches(BLANK).len();
         self.at += n;
         n > 0
     }
@@ -197,6 +203,8 @@ mod tests {
             "<!DOCTYPE a><a/>", "<a", "<a x='", "<a>&amp</a>", "<a><!-- -- --></a>", "<a>]]></a>", "<a><?xml?></a>", "<é", "</a>", "<"] {
             assert!(events(text).is_err(), "{text}");
         }
-        assert!(Reader::new("<?xml").is_err() && Reader::new("<?xml?>").is_err());
+        let start = |text| Reader::new(text).and_then(|mut r| r.next().map(|_| ()));
+        for text in ["<?xml", "<?xml?>", "<?xml version='1.1'?><a/>", "<?xml encoding='UTF-8' version='1.0'?><a/>", "<?xml=?><a/>", "<?a+?><a/>"] { assert!(start(text).is_err(), "{text}"); }
+        for text in ["<?xml version='1.0'?><a/>", "<?xml-a?><a/>", "<?a b?><a/>"] { assert!(start(text).is_ok(), "{text}"); }
     }
 }
