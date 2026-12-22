@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Runs every Java comparison (four at a time) against the current build; exit 0 only if all match.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export JAVA_OPTS=${JAVA_OPTS:--Xmx1g}
+one() {
+  if out=$(tools/java.sh "$1" 2>&1); then echo "PASS ${OREKIT_RS_CPU:-portable} $1: $(tail -1 <<<"$out")"
+  else echo "FAIL ${OREKIT_RS_CPU:-portable} $1"; echo "$out" | rg -v '^PASS' | head -20; exit 1; fi
+}
+export -f one
+basename -s .java -a bridge/src/org/orekit/rust/*Parity.java | xargs -P4 -I{} bash -c 'one {}'

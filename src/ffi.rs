@@ -2,6 +2,7 @@
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
 use crate::math::{fast, Convention, Rotation, Vector3};
+use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
@@ -56,4 +57,66 @@ pub unsafe extern "C" fn orekit_rs_geometry_probe(input: *const f64, out: *mut f
     let l = Vector3::combine([i[6], 2.5, -1.25], [u, v, x]);
     o.copy_from_slice(&[u.dot(v), u.angle(v), u.alpha(), u.delta(), x.x, x.y, x.z, a.x, a.y, a.z, b.x, b.y, b.z,
         l.x, l.y, l.z, c.angle(), c.q0, c.q1, c.q2, c.q3, d.axis(Convention::VectorOperator).x]);
+}
+
+/// Data shared by the functions below; created once and then only read, so it can be used from many threads.
+pub struct Context { utc: Utc }
+
+/// Creates a context from the text of `tai-utc.dat`. Returns null if it cannot be parsed.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_context_new(text: *const u8, len: usize) -> *mut Context {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
+    match Utc::parse_tai_utc_dat(&text) {
+        Ok(utc) => Box::into_raw(Box::new(Context { utc })),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// `ctx` must come from `orekit_rs_context_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_context_free(ctx: *mut Context) { drop(unsafe { Box::from_raw(ctx) }); }
+
+fn scale(ctx: &Context, id: i32) -> Option<Scale<'_>> {
+    Some(match id {
+        0 => Scale::Tai, 1 => Scale::Tt, 2 => Scale::Tdb, 3 => Scale::Tcg, 4 => Scale::Tcb, 5 => Scale::Gps,
+        6 => Scale::Beidou, 7 => Scale::Utc(&ctx.utc),
+        _ => return None,
+    })
+}
+
+/// For `n` instants (seconds, attoseconds): writes the scale offset from TAI and the calendar reading,
+/// 9 integers each: offset s, offset as, year, month, day, hour, minute, second s, second as.
+/// # Safety
+/// `epochs` must point to `2n` integers and `out` to `9n`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_to_calendar(ctx: &Context, id: i32, n: usize, epochs: *const i64, out: *mut i64) -> i32 {
+    let Some(s) = scale(ctx, id) else { return 1 };
+    let (e, o) = unsafe { (slice::from_raw_parts(epochs, 2 * n), slice::from_raw_parts_mut(out, 9 * n)) };
+    for (e, o) in e.chunks_exact(2).zip(o.chunks_exact_mut(9)) {
+        let date = Epoch(TimeOffset { seconds: e[0], attos: e[1] });
+        let (off, t) = (s.offset_from_tai(date), s.to_date_time(date));
+        let d = t.date;
+        o.copy_from_slice(&[off.seconds, off.attos, d.year as i64, d.month as i64, d.day as i64,
+            t.hour as i64, t.minute as i64, t.second.seconds, t.second.attos]);
+    }
+    0
+}
+
+/// Inverse of `orekit_rs_to_calendar`: 7 integers in (year .. second as), 2 out per date.
+/// # Safety
+/// `cal` must point to `7n` integers and `out` to `2n`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_from_calendar(ctx: &Context, id: i32, n: usize, cal: *const i64, out: *mut i64) -> i32 {
+    let Some(s) = scale(ctx, id) else { return 1 };
+    let (c, o) = unsafe { (slice::from_raw_parts(cal, 7 * n), slice::from_raw_parts_mut(out, 2 * n)) };
+    for (c, o) in c.chunks_exact(7).zip(o.chunks_exact_mut(2)) {
+        let Some(date) = Date::new(c[0] as i32, c[1] as i32, c[2] as i32) else { return 2 };
+        let t = DateTime { date, hour: c[3] as i32, minute: c[4] as i32, second: TimeOffset { seconds: c[5], attos: c[6] } };
+        let e = s.to_epoch(&t).0;
+        o.copy_from_slice(&[e.seconds, e.attos]);
+    }
+    0
 }

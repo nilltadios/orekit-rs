@@ -1,0 +1,28 @@
+//! Exact dates, durations, calendar conversion and time scales.
+mod calendar;
+mod offset;
+mod scales;
+pub use calendar::{Date, DateTime};
+pub use offset::TimeOffset;
+pub use scales::{Leap, Scale, Utc};
+
+pub const JULIAN_DAY: f64 = 86400.0;
+pub const JULIAN_CENTURY: f64 = 36525.0 * JULIAN_DAY;
+pub const JULIAN_YEAR: f64 = 31557600.0;
+
+/// An instant: exact time elapsed since 2000-01-01T12:00:00 TAI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+pub struct Epoch(pub TimeOffset);
+
+impl Epoch {
+    /// J2000.0, i.e. 2000-01-01T12:00:00 TT.
+    pub const J2000: Self = Self(TimeOffset::new(-33, 816_000_000_000_000_000));
+
+    #[inline] pub fn shifted(self, dt: f64) -> Self { Self(self.0 + TimeOffset::from_f64(dt)) }
+    #[inline] pub fn shifted_exact(self, dt: TimeOffset) -> Self { Self(self.0 + dt) }
+    /// Elapsed seconds since `other`, rounded once from the exact difference.
+    #[inline] pub fn since(self, other: Self) -> f64 { (self.0 - other.0).to_f64() }
+    #[inline] pub fn since_exact(self, other: Self) -> TimeOffset { self.0 - other.0 }
+    pub fn is_finite(self) -> bool { self.0.is_finite() }
+}
