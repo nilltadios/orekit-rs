@@ -105,7 +105,7 @@ impl<'a> Live<'a> {
         let (memory, parts) = match measure {
             Measure::Not(m) => (Memory::Nothing, vec![part(m)]),
             Measure::All(m) | Measure::Any(m) => (Memory::Nothing, m.iter().map(part).collect()),
-            Measure::Shifted { of, .. } => (Memory::Nothing, vec![part(of), part(of)]),
+            Measure::Shifted { of, .. } => (Memory::Nothing, vec![part(of)]),
             Measure::Slope { of, .. } => (Memory::Slope(History::new(forward)), vec![part(of)]),
             Measure::Enabled { of, when } => (Memory::Enabled(History::new(forward), f64::NAN), vec![part(of), part(when)]),
             Measure::LongitudeCrossing(_) => (Memory::Enabled(History::new(forward), f64::NAN), Vec::new()),
@@ -124,7 +124,7 @@ impl<'a> Live<'a> {
             (Measure::Any(m), _) => (1..m.len()).fold(part(0, s), |g, k| fast::max(g, part(k, s))),
             (Measure::Shifted { increasing, decreasing, .. }, _) => {
                 let [up, down] = [-increasing, -decreasing];
-                let (a, b) = (s.shifted(up, |s| part(0, s)), s.shifted(down, |s| part(1, s)));
+                let (a, b) = (s.shifted(up, |s| part(0, s)), s.shifted(down, |s| part(0, s)));
                 if up >= down { fast::max(a, b) } else { fast::min(a, b) }
             }
             (Measure::Slope { increasing, .. }, Memory::Slope(history)) => {

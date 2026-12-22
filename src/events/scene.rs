@@ -238,6 +238,12 @@ impl<'a> View<'a> {
         let to = self.frame(frame);
         match object {
             Object::Body(b) => {
+                if let (Frame::Moon, Some(e)) = (to, self.scene.ephemeris) {
+                    // Orekit adds up the origins first
+                    let (origin, p) = e.from_origin(*b, Moment::new(self.date));
+                    let t = self.sky.place(self.scene, Frame::Gcrf, to);
+                    return Transform { translation: origin + t.translation, ..t }.position(p);
+                }
                 let p = self.sky.body(self.scene, *b);
                 if to == Frame::Gcrf { p } else { self.sky.place(self.scene, Frame::Gcrf, to).position(p) }
             }
@@ -293,14 +299,14 @@ impl<'a> View<'a> {
 
     /// The angle along the orbit; NaN if the elements cannot describe it.
     pub fn angle(&self, angle: Angle, kind: Anomaly) -> f64 {
-        let (p, v) = (self.at.p, self.at.v);
-        match angle {
-            Angle::Anomaly => match self.at.orbit {
-                Some(k) => Some(k.angle(kind)),
-                None => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
-            },
-            Angle::Latitude => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
-            Angle::Longitude => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+        let Place { p, v, orbit } = self.at;
+        match (angle, orbit) {
+            (Angle::Anomaly, Some(k)) => Some(k.angle(kind)),
+            (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+            (Angle::Latitude, Some(k)) => Some(Circular::from_keplerian(&k, kind).angle(kind)),
+            (Angle::Latitude, None) => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+            (Angle::Longitude, Some(k)) => Some(Equinoctial::from_keplerian(&k, kind).angle(kind)),
+            (Angle::Longitude, None) => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
         }.unwrap_or_else(|| self.fail())
     }
 }

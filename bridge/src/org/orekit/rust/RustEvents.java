@@ -197,12 +197,12 @@ public final class RustEvents {
 
     /**
      * Where satellites move: Earth orientation and shape, bodies (null if no detector needs them), the satellites that detectors compare with, and
-     * the orientation of the watched ones for fields of view, by its number in {@link RustManeuvers} with a rotation.
+     * the orientation of the watched ones for fields of view, seen from the frame in which they move.
      */
-    public record Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets, Fleet others, int attitude, Rotation axes) {
-        public Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets) { this(context, earth, planets, Fleet.NONE, 0, Rotation.IDENTITY); }
-        public Scene with(Fleet others) { return new Scene(context, earth, planets, others, attitude, axes); }
-        public Scene with(int attitude, Rotation axes) { return new Scene(context, earth, planets, others, attitude, axes); }
+    public record Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets, Fleet others, RustManeuvers.Law attitude) {
+        public Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets) { this(context, earth, planets, Fleet.NONE, new RustManeuvers.Law(0, Rotation.IDENTITY)); }
+        public Scene with(Fleet others) { return new Scene(context, earth, planets, others, attitude); }
+        public Scene with(RustManeuvers.Law attitude) { return new Scene(context, earth, planets, others, attitude); }
     }
 
     private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE,
@@ -224,9 +224,9 @@ public final class RustEvents {
         try (Arena arena = Arena.ofConfined()) {
             long[] code = code(detectors);
             MemorySegment count = arena.allocate(JAVA_LONG), bodies = scene.planets == null ? MemorySegment.NULL : scene.planets.handle;
-            Rotation q = scene.axes;
+            Rotation q = scene.attitude.rotation();
             MemorySegment found = (MemorySegment) FIND.invokeExact(scene.context.handle, scene.earth.getEquatorialRadius(), scene.earth.getFlattening(), bodies,
-                fleet.write(arena), scene.others.write(arena), scene.attitude, arena.allocateFrom(JAVA_DOUBLE, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()),
+                fleet.write(arena), scene.others.write(arena), scene.attitude.id(), arena.allocateFrom(JAVA_DOUBLE, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()),
                 (long) code.length, arena.allocateFrom(JAVA_LONG, code), RustTles.epochs(arena, List.of(from, to)), together ? 1 : 0, fast ? 1 : 0, threads, count);
             if (found.address() == 0) throw new IllegalArgumentException("these detectors cannot be used here");
             long size = count.get(JAVA_LONG, 0);

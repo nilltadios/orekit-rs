@@ -14,9 +14,11 @@ import org.orekit.utils.IERSConventions;
 final class ExactEarth implements TransformProvider {
     private final TransformProvider cirf, tirf, itrf;
     private final TimeScalarFunction era;
+    private final boolean tides;
     final TimeScale ut1;
 
     ExactEarth(boolean tides) throws Exception {
+        this.tides = tides;
         Frame f = FramesFactory.getITRF(IERSConventions.IERS_2010, !tides);
         itrf = peel(f); tirf = peel(f.getParent()); cirf = peel(f.getParent().getParent());
         EOPHistory h = FramesFactory.getEOPHistory(IERSConventions.IERS_2010, !tides);
@@ -43,6 +45,8 @@ final class ExactEarth implements TransformProvider {
     }
 
     @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) {
-        throw new UnsupportedOperationException();
+        // without tides the angle of the original has no cache
+        if (tides) throw new UnsupportedOperationException();
+        return new FieldTransform<>(d, cirf.getTransform(d), new FieldTransform<>(d, tirf.getTransform(d), itrf.getTransform(d)));
     }
 }
