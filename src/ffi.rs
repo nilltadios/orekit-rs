@@ -8,7 +8,7 @@ use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
-use crate::propagation::{propagate, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight};
+use crate::propagation::{propagate, Failure, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight, Variables};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
@@ -293,6 +293,10 @@ pub struct Settings<'a> {
     /// Interpolate precession-nutation instead of matching Orekit bit for bit.
     fast: i32,
     threads: i32,
+    /// What to integrate, and the kind of angle in it: see `Variables::from_ids`. The tolerances apply to these.
+    variables: i32, angle: i32,
+    /// The states given and returned are these variables too, instead of Cartesian.
+    elements: i32,
 }
 
 fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephemeris>, exponent: f64) -> Option<Atmosphere<'a>> {
@@ -301,13 +305,14 @@ fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephem
 
 /// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. With `dates` > 0, `out` gets the 7 state values of
 /// each satellite at each of these dates, which must go from the start towards the end of every job; dates beyond a
-/// job's span are NaN. States that fail become NaN too. Returns the number of failures; `calls`, if not null, gets
-/// the total number of force evaluations.
+/// job's span are NaN. States that fail become NaN too. Returns the number of failures, or -1 for unknown variables;
+/// `calls`, if not null, gets the total number of force evaluations.
 /// # Safety
 /// `jobs` must point to `n` jobs, `epochs` to `dates` dates and `out` to `n * dates` states.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64) -> i64 {
+    let Some(variables) = Variables::from_ids(set.variables, set.angle) else { return -1 };
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
@@ -334,8 +339,13 @@ pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: u
                 drag: atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
                     Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }) };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-            match propagate(&forces, job.start, &job.state, job.end, &steps, wanted, |i, y| row[i] = *y) {
-                Ok(o) => { job.state = o.y; total += o.calls as i64; }
+            let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu) };
+            let back = |y: &[f64; 7]| if set.elements != 0 { *y } else { variables.to_cartesian(y, set.mu).unwrap_or([f64::NAN; 7]) };
+            let result = first.ok_or(Failure::Singular)
+                .and_then(|y| propagate(&forces, variables, job.start, &y, job.end, &steps, wanted, |i, y| row[i] = back(y)));
+            match result {
+                _ if job.start == job.end => {}
+                Ok(o) => { job.state = back(&o.y); total += o.calls as i64; }
                 Err(_) => { job.state = [f64::NAN; 7]; row.fill([f64::NAN; 7]); failed += 1; }
             }
         }

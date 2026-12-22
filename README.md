@@ -14,11 +14,13 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional; TEME | `src/frames` | `FrameParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
+| Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
-| Dormand-Prince 8(5,3) in Cartesian GCRF, events, output at chosen dates | `src/propagation` | `PropagationParity` |
+| Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
+| The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
-Everything else in Orekit is **not** ported: circular and equinoctial elements, drag, tides, manoeuvres, attitude,
+Everything else in Orekit is **not** ported: elements that carry derivatives, drag, tides, manoeuvres, attitude,
 estimation, most file formats and event types. Keep using Java for those.
 
 ## Running it
@@ -35,7 +37,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustPropagation` and `RustKepler` in `bridge/`, next to normal Orekit code.
+`RustPropagation`, `RustKepler` and `RustElements` in `bridge/`, next to normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
 ## Exact and fast

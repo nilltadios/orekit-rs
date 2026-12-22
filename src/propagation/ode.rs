@@ -16,6 +16,8 @@ pub enum Failure {
     NotANumber(f64),
     /// An event before this time could not be located.
     Event(f64),
+    /// The variables cannot describe the orbit, or a point near it that integration needs.
+    Singular,
 }
 
 /// What to integrate: y' = slope(t, y), with functions whose sign changes are events.
