@@ -1,11 +1,14 @@
-//! Troposphere, ionosphere, refraction, magnetic field and geoid for the C interface. Angles are in rad; a point is latitude (from -pi/2 to pi/2), longitude (from -pi to
-//! pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
+//! Troposphere, ionosphere, refraction, magnetic field, geoid and air density for the C interface. Angles are in rad;
+//! a point is latitude (from -pi/2 to pi/2), longitude (from -pi to pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
 //! decrease factor.
 use super::Context;
+use crate::atmosphere::{dtm2000, jacchia_bowman, SolarIndices, SpaceWeather};
+use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::geoid::{Geoid, Reference};
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, Version};
 use crate::magnetic::{Elements, Field, FieldWork, MagneticModels};
+use crate::math::{fast, Vector3};
 use crate::propagation::GravityWork;
 use crate::refraction::Refraction;
 use crate::time::Epoch;
@@ -364,4 +367,81 @@ pub unsafe extern "C" fn orekit_rs_geoid_free(geoid: *mut Geoid) { drop(unsafe {
 pub unsafe extern "C" fn orekit_rs_undulation(geoid: &Geoid, n: usize, points: *const Geodetic, out: *mut f64, threads: i32) {
     let p = unsafe { slice::from_raw_parts(points, n) };
     fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, GravityWork::default, |work, i| geoid.undulation(p[i].latitude, p[i].longitude, work));
+}
+
+/// Reads the solar indices of JB2008 from SOLFSMY.TXT and DTCFILE.TXT; null if they cannot be read.
+/// # Safety
+/// `fluxes` and `storms` must point to as many bytes as their lengths say.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_solar_indices_new(ctx: &Context, fluxes: *const u8, fluxes_len: usize, storms: *const u8, storms_len: usize) -> *mut SolarIndices {
+    let text = |p, len| String::from_utf8_lossy(unsafe { slice::from_raw_parts(p, len) });
+    SolarIndices::parse(&text(fluxes, fluxes_len), &text(storms, storms_len), &ctx.earth.utc).map_or(std::ptr::null_mut(), |s| Box::into_raw(Box::new(s)))
+}
+
+/// # Safety
+/// `indices` must come from `orekit_rs_solar_indices_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_solar_indices_free(indices: *mut SolarIndices) { drop(unsafe { Box::from_raw(indices) }); }
+
+/// Indices of JB2008 at `n` dates: F10, S10, M10 and Y10, each followed by its mean, and the change of temperature by
+/// magnetic storms. NaN outside the files.
+/// # Safety
+/// `epochs` must point to `n` dates and `out` to 9 doubles for each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_solar_indices(indices: &SolarIndices, n: usize, epochs: *const Epoch, out: *mut jacchia_bowman::Indices) {
+    const NONE: jacchia_bowman::Indices = { const N: f64 = f64::NAN; jacchia_bowman::Indices { f10: N, f10b: N, s10: N, s10b: N, m10: N, m10b: N, y10: N, y10b: N, storm: N } };
+    let epochs = unsafe { slice::from_raw_parts(epochs, n) };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| indices.at(epochs[i]).unwrap_or(NONE));
+}
+
+/// Indices of DTM2000 at `n` dates: flux, mean flux, Kp over 3 and 24 hours. NaN outside the file.
+/// # Safety
+/// `epochs` must point to `n` dates and `out` to 4 doubles for each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_weather_indices(ctx: &Context, weather: &SpaceWeather, n: usize, epochs: *const Epoch, out: *mut dtm2000::Indices) {
+    const NONE: dtm2000::Indices = dtm2000::Indices { flux: f64::NAN, mean_flux: f64::NAN, kp3: f64::NAN, kp24: f64::NAN };
+    let epochs = unsafe { slice::from_raw_parts(epochs, n) };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| weather.for_dtm2000(epochs[i], &ctx.earth.utc).unwrap_or(NONE));
+}
+
+/// Air density (kg/m3) at `n` dates and Earth-fixed positions by JB2006 (0), JB2008 (1) or DTM2000 (2), with the indices for
+/// each: 9 doubles as from [`orekit_rs_solar_indices`] (for JB2006 the last is ap), or 4 as from
+/// [`orekit_rs_weather_indices`]. NaN below 90 km, or 120 km for DTM2000. Returns 1 for another model.
+/// # Safety
+/// `epochs`, `positions` and `indices` must point to `n` items and `out` to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_air_density(ctx: &Context, ephemeris: &Ephemeris, model: i32, radius: f64, flattening: f64, n: usize,
+    epochs: *const Epoch, positions: *const Vector3, indices: *const f64, out: *mut f64, threads: i32) -> i32 {
+    if !(0..=2).contains(&model) { return 1; }
+    let (epochs, positions) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(positions, n)) };
+    let row = if model == 2 { 4 } else { 9 };
+    let indices = unsafe { slice::from_raw_parts(indices, row * n) };
+    let out = unsafe { slice::from_raw_parts_mut(out, n) };
+    let ellipsoid = Ellipsoid { radius, flattening };
+    let utc = &ctx.earth.utc;
+    // the Sun is kept as long as the date is the same
+    fill_with(out, threads, || (None::<(Epoch, Vector3)>, None), |(sun, season), i| {
+        let (date, p) = (epochs[i], positions[i]);
+        let sun = match *sun {
+            Some((at, sun)) if at == date => sun,
+            _ => sun.insert((date, ctx.earth.gcrf_to_itrf(date, None).rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))))).1,
+        };
+        let x = &indices[row * i..][..row];
+        if model == 2 {
+            return crate::atmosphere::dtm2000(utc, &ellipsoid, date, p, sun, &dtm2000::Indices { flux: x[0], mean_flux: x[1], kp3: x[2], kp24: x[3] }, season);
+        }
+        let version = if model == 0 { jacchia_bowman::Version::Jb2006 } else { jacchia_bowman::Version::Jb2008 };
+        crate::atmosphere::jacchia_bowman(version, utc, &ellipsoid, date, p, sun, &jacchia_bowman::Indices { f10: x[0], f10b: x[1], s10: x[2], s10b: x[3], m10: x[4], m10b: x[5], y10: x[6], y10b: x[7], storm: x[8] })
+    });
+    0
+}
+
+/// Density at Earth-fixed positions that falls exponentially from `density` at `altitude`.
+/// # Safety
+/// `positions` must point to `n` positions and `out` to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_exponential_density(radius: f64, flattening: f64, density: f64, altitude: f64, scale: f64, n: usize, positions: *const Vector3, out: *mut f64) {
+    let positions = unsafe { slice::from_raw_parts(positions, n) };
+    let ellipsoid = Ellipsoid { radius, flattening };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| density * fast::exp((altitude - ellipsoid.geodetic(positions[i]).altitude) / scale));
 }
