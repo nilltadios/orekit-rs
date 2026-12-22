@@ -3,12 +3,14 @@ mod dp853;
 pub(crate) mod events;
 mod gravity;
 mod icgem;
+mod maneuvers;
 mod ode;
 mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork};
 pub use icgem::GravityFile;
+pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Steps};
 pub use sunlight::Sunlight;
 pub use variables::Variables;
@@ -39,11 +41,14 @@ pub struct Forces<'a> {
     pub sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>,
     pub drag: Option<Drag<'a>>,
     pub tides: Option<Tides<'a>>,
+    pub maneuvers: Option<&'a Maneuvers<'a>>,
 }
 
 /// Work space for one propagation, remembering the last Earth rotation and tides: the last two stages of a step share a date.
 #[derive(Default)]
-pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, seasons: Seasons, tides: TideWork }
+pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, seasons: Seasons, tides: TideWork,
+    /// When each engine was on.
+    firing: Vec<maneuvers::Firing> }
 
 /// Position (m), velocity (m/s) and mass (kg). Mass takes part in the step size control, as in Orekit.
 pub type State = [f64; 7];
@@ -85,6 +90,7 @@ impl Forces<'_> {
             let (e, spin) = self.orientation(tides.earth, date, work);
             for f in tides.accelerations(date, p, &e, spin.rotation, &mut work.tides, &mut work.gravity) { a = a + f; }
         }
+        if let Some(m) = self.maneuvers { a = self.add_thrust(m, date, y, work, a); }
         a
     }
 
@@ -94,7 +100,7 @@ impl Forces<'_> {
         let r2 = Vector3::new(y[0], y[1], y[2]).norm_sq();
         let k = -self.mu / (r2 * r2.sqrt());
         let a = a + Vector3::new(k * y[0], k * y[1], k * y[2]);
-        [y[3], y[4], y[5], a.x, a.y, a.z, 0.0]
+        [y[3], y[4], y[5], a.x, a.y, a.z, self.mass_rate(date, work)]
     }
 }
 
@@ -114,30 +120,71 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
 }
 
 /// One propagation, with times in seconds from its start.
-struct Motion<'a> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, work: Work,
-    /// Set when the elements stopped describing an orbit, or became singular.
+struct Motion<'a> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, work: Work,
+    /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
     left_range: bool }
 
 impl Problem<7> for Motion<'_> {
     fn slope(&mut self, t: f64, y: &State) -> State {
         let date = self.start.shifted(t);
+        if self.forces.maneuvers.is_some() && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.variables == Variables::Cartesian { return self.forces.derivative(date, y, &mut self.work); }
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
         let rates = Rates { partials: &at.partials, sum: [0.0; 6] };
         let [a, b, c, d, e, f] = self.forces.add_accelerations(date, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, rates).sum;
-        let rates = [a, b, c, d, e, f + at.rate, 0.0];
+        let rates = [a, b, c, d, e, f + at.rate, self.forces.mass_rate(date, &self.work)];
         self.left_range |= rates.iter().any(|r| r.is_nan());
         rates
     }
-    fn events(&self) -> Vec<Event> { self.forces.sunlight.iter().flat_map(|_| Sunlight::EVENTS).collect() }
+    /// In Orekit's order, which decides between events at the same time.
+    fn events(&self) -> Vec<Event> {
+        let m = self.forces.maneuvers;
+        let light = self.forces.sunlight.iter().flat_map(|_| Sunlight::EVENTS);
+        m.iter().flat_map(|m| m.impulse_events()).chain(light).chain(m.iter().flat_map(|m| m.burn_events())).collect()
+    }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
-        let Some((light, ephemeris, earth)) = &self.forces.sunlight else { return f64::NAN };
-        let Some(y) = self.variables.to_cartesian(y, self.forces.mu) else { self.left_range = true; return f64::NAN };
         let date = self.start.shifted(t);
+        let source = self.source(event);
+        if let Some((m, Source::Burn(i))) = source { return m.burn_switch(i, date); }
+        let Some(y) = self.variables.to_cartesian(y, self.forces.mu) else { self.left_range = true; return f64::NAN };
+        if let Some((m, Source::Impulse(i))) = source { return m.impulse_switch(i, date, &y); }
+        let Some((light, ephemeris, earth)) = &self.forces.sunlight else { return f64::NAN };
+        let event = event - self.forces.maneuvers.map_or(0, |m| m.impulses.len());
         let q = self.forces.to_earth_fixed(earth, date, &mut self.work).rotation;
         let sun = ephemeris.position(Body::Sun, Moment::new(date));
         Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
+    }
+    fn max_check(&self, event: usize, t: f64) -> Option<f64> {
+        let Some((m, Source::Burn(i))) = self.source(event) else { return None };
+        Some(m.burn_check(i, self.start.shifted(t), self.forward))
+    }
+    fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
+        let date = self.start.shifted(event.t);
+        match self.source(event.event) {
+            Some((m, Source::Impulse(i))) => {
+                let y = self.forces.after_impulse(m, i, self.forward, date, self.variables, y, &mut self.work);
+                self.left_range |= y.is_none();
+                // Orekit goes on from the date
+                return (date.since(self.start), y.unwrap_or([f64::NAN; 7]));
+            }
+            Some((_, Source::Burn(i))) => self.work.switched(i, date, event.increasing),
+            _ => {}
+        }
+        (event.t, *y)
+    }
+}
+
+/// Where an event comes from.
+enum Source { Impulse(usize), Sunlight, Burn(usize) }
+
+impl<'a> Motion<'a> {
+    /// `None` without manoeuvres.
+    fn source(&self, event: usize) -> Option<(&'a Maneuvers<'a>, Source)> {
+        let m = self.forces.maneuvers?;
+        let light = if self.forces.sunlight.is_some() { Sunlight::EVENTS.len() } else { 0 };
+        let impulses = m.impulses.len();
+        Some((m, if event < impulses { Source::Impulse(event) } else if event < impulses + light { Source::Sunlight } else { Source::Burn(event - impulses - light) }))
     }
 }
 
@@ -147,7 +194,9 @@ impl Problem<7> for Motion<'_> {
 pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
-    let mut motion = Motion { forces, variables, start, work: Work::default(), left_range: false };
+    let forward = end >= start;
+    let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
+    let mut motion = Motion { forces, variables, start, forward, work, left_range: false };
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
     if motion.left_range { Err(Failure::Singular) } else { outcome }
 }

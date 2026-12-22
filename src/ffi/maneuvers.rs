@@ -1,0 +1,94 @@
+//! Manoeuvres and attitudes. An attitude is given by a number: 0 constant, 1 towards the point of the ellipsoid right
+//! below, 2 towards the Earth's centre, 3 and up for the local axes of `LocalAxes::ALL`. A rotation is the constant
+//! attitude, or what follows the local axes.
+use super::{propagate_batch, Context, Job, Settings};
+use crate::attitude::{Attitude, LocalAxes};
+use crate::ellipsoid::Ellipsoid;
+use crate::math::{Rotation, Vector3};
+use crate::propagation::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
+use crate::time::Epoch;
+use std::slice;
+
+fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<Attitude> {
+    let q = Rotation::new(q[0], q[1], q[2], q[3]);
+    Some(match id {
+        0 => Attitude::Fixed(q),
+        1 => Attitude::Nadir(ellipsoid),
+        2 => Attitude::Centre(ellipsoid),
+        _ => Attitude::Local(*LocalAxes::ALL.get(usize::try_from(id).ok()?.checked_sub(3)?)?, q),
+    })
+}
+
+/// One manoeuvre of the satellite with number `satellite`.
+#[repr(C)]
+pub struct Maneuver {
+    satellite: usize,
+    /// Start of a burn and its duration (s), or when an impulse occurs.
+    date: Epoch, duration: f64,
+    /// Direction of thrust, or change of velocity (m/s), in the satellite frame.
+    vector: Vector3,
+    /// In N, for burns.
+    thrust: f64,
+    isp: f64,
+    rotation: [f64; 4],
+    /// Longest interval between checks and accuracy (s), for impulses at nodes and apsides.
+    max_check: f64, threshold: f64,
+    max_calls: u32,
+    /// 0 for a burn, or an impulse at a date (1), at nodes (2) or at apsides (3).
+    kind: i32,
+    /// 0 all crossings, 1 ascending nodes or closest points, 2 the others.
+    crossing: i32,
+    attitude: i32,
+    /// See `Cost::ALL`.
+    cost: i32,
+}
+
+/// The same as `orekit_rs_propagate`, with `count` manoeuvres. Returns -2 if one of them is not understood.
+/// # Safety
+/// As for `orekit_rs_propagate`; `maneuvers` must point to `count` manoeuvres.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_propagate_maneuvers(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
+    out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver) -> i64 {
+    let mut all = vec![Maneuvers { burns: Vec::new(), impulses: Vec::new(), earth: &ctx.earth }; n];
+    let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
+    for m in unsafe { slice::from_raw_parts(maneuvers, count) } {
+        if add(&mut all, m, ellipsoid).is_none() { return -2; }
+    }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, if count == 0 { &[] } else { &all }) }
+}
+
+fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> {
+    let attitude = attitude(m.attitude, &m.rotation, ellipsoid)?;
+    let cost = *Cost::ALL.get(usize::try_from(m.cost).ok()?)?;
+    let satellite = all.get_mut(m.satellite)?;
+    let watch = Watch { max_check: m.max_check, threshold: m.threshold, max_calls: m.max_calls,
+        increasing: match m.crossing { 0 => None, 1 => Some(true), 2 => Some(false), _ => return None } };
+    let trigger = match m.kind {
+        0 => {
+            satellite.burns.push(Burn::new(m.date, m.duration, m.thrust, m.isp, m.vector, cost, attitude));
+            return Some(());
+        }
+        1 => Trigger::Date(m.date),
+        2 => Trigger::Node(watch),
+        3 => Trigger::Apside(watch),
+        _ => return None,
+    };
+    satellite.impulses.push(Impulse { trigger, delta_v: m.vector, isp: m.isp, cost, attitude });
+    Some(())
+}
+
+/// Attitudes (q0 to q3) for `n` states in GCRF. Returns 1 for an unknown attitude.
+/// # Safety
+/// `rotation` must point to 4 doubles, `epochs` to `n` dates, `states` to `6n` doubles and `out` to `4n`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_attitude(ctx: &Context, id: i32, rotation: *const [f64; 4], radius: f64, flattening: f64, n: usize,
+    epochs: *const Epoch, states: *const [f64; 6], out: *mut Rotation) -> i32 {
+    let Some(attitude) = attitude(id, unsafe { &*rotation }, Ellipsoid { radius, flattening }) else { return 1 };
+    let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n)) };
+    for ((&d, s), o) in epochs.iter().zip(states).zip(out) {
+        *o = attitude.rotation(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]), || ctx.earth.gcrf_to_itrf(d, None).rotation);
+    }
+    0
+}

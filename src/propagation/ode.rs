@@ -16,7 +16,7 @@ pub enum Failure {
     NotANumber(f64),
     /// An event before this time could not be located.
     Event(f64),
-    /// The variables cannot describe the orbit, or a point near it that integration needs.
+    /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }
 
@@ -26,6 +26,10 @@ pub trait Problem<const N: usize> {
     fn events(&self) -> Vec<Event> { Vec::new() }
     /// The function of event number `event`.
     fn switch(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> f64 { f64::NAN }
+    /// Longest interval to the next check of event number `event`, if it depends on the time.
+    fn max_check(&self, _event: usize, _t: f64) -> Option<f64> { None }
+    /// Time and state to go on from after an event that asks for a restart.
+    fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { (event.t, *y) }
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +55,7 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     type State = [f64; N];
     fn at(&mut self, t: f64) -> At<N> { self.step.at(t, self.problem) }
     fn switch(&mut self, event: usize, at: &At<N>) -> f64 { self.problem.switch(event, at.0, &at.1) }
+    fn max_check(&self, event: usize, t: f64) -> Option<f64> { self.problem.max_check(event, t) }
 }
 
 impl<const N: usize> Step<N> {
@@ -140,23 +145,28 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
 
         // where the next step starts: the end of this one, unless an event says otherwise
         let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
-        let mut stop = false;
+        let (mut stop, mut restarted, mut until) = (false, false, step.t1);
         if !events.is_empty() {
             let (from, to) = ((step.t0, step.y0), (step.t1, step.y1));
             let mut track = Stretch { step: &mut step, problem: &mut problem };
             if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut track); } }
             let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(|Lost(t)| Failure::Event(t))?;
             if let Some((action, (te, ye))) = action {
-                (t, y) = (te, ye);
+                (t, y, until) = (te, ye, te);
                 stop = action == Action::Stop;
-                if !stop { slope = problem.slope(te, &ye); }
+                restarted = !stop;
+                if let Some(event) = occurred.last().filter(|_| restarted) {
+                    (t, y) = problem.restart(event, &ye);
+                    slope = problem.slope(t, &y);
+                }
             }
         }
         started = true;
-        while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 <= t } else { w.1 >= t }) {
+        // the state at a restart belongs to the next step, which may start from another one
+        while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && !restarted) {
             output(i, &step.at(w, &mut problem).1);
         }
-        let reached = t == step.t1 && (t - end).abs() < end.abs().next_up() - end.abs();
+        let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
         if stop || reached { return Ok(Outcome { t, y, calls: problem.calls, events: occurred }); }
         let scaled = step.h * growth(error);
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
@@ -172,6 +182,8 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] { self.calls += 1; self.problem.slope(t, y) }
     fn events(&self) -> Vec<Event> { self.problem.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.problem.switch(event, t, y) }
+    fn max_check(&self, event: usize, t: f64) -> Option<f64> { self.problem.max_check(event, t) }
+    fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
 }
 
 /// y + h * (weighted sum of slopes).

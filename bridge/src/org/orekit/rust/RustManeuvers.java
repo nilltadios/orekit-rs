@@ -1,0 +1,126 @@
+package org.orekit.rust;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.util.*;
+import org.hipparchus.geometry.euclidean.threed.*;
+import org.orekit.attitudes.*;
+import org.orekit.forces.maneuvers.Control3DVectorCostType;
+import org.orekit.frames.*;
+import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.PVCoordinates;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** Propagation with manoeuvres, in GCRF: the counterpart of ConstantThrustManeuver and ImpulseManeuver. */
+public final class RustManeuvers {
+    private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_attitude", FunctionDescriptor.of(JAVA_INT,
+        ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final int SIZE = 144;
+    private static final List<LOFType> AXES = List.of(LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED);
+
+    private RustManeuvers() { }
+
+    /** An attitude law; its number is explained in src/ffi/maneuvers.rs. */
+    public record Law(int id, Rotation rotation) {
+        /**
+         * The counterpart of an Orekit law: FrameAlignedProvider with a frame that does not turn, LofOffset with a LOFType,
+         * NadirPointing or BodyCenterPointing. The last two take the size of the Earth from the settings of the propagation.
+         */
+        public static Law of(AttitudeProvider law) {
+            Frame gcrf = FramesFactory.getGCRF();
+            switch (law) {
+                case FrameAlignedProvider f -> {
+                    Rotation q = f.getAttitudeRotation(null, AbsoluteDate.J2000_EPOCH, gcrf), later = f.getAttitudeRotation(null, AbsoluteDate.J2000_EPOCH.shiftedBy(1e7), gcrf);
+                    if (Rotation.distance(q, later) != 0) throw new IllegalArgumentException("this frame turns");
+                    return new Law(0, q);
+                }
+                case LofOffset l when l.getInertialFrame() == gcrf && l.getLof() instanceof LOFType type -> {
+                    LOFType same = switch (type) {
+                        case LVLH, LVLH_INERTIAL -> LOFType.QSW;
+                        case VVLH, VVLH_INERTIAL -> LOFType.LVLH_CCSDS;
+                        default -> LOFType.valueOf(type.name().replace("_INERTIAL", ""));
+                    };
+                    return new Law(3 + AXES.indexOf(same), l.getOffset());
+                }
+                case NadirPointing n -> { return new Law(1, Rotation.IDENTITY); }
+                case BodyCenterPointing b -> { return new Law(2, Rotation.IDENTITY); }
+                default -> throw new IllegalArgumentException("not ported: " + law.getClass());
+            }
+        }
+    }
+
+    /** Which crossings set off an impulse: all, ascending nodes or periapsides, or descending nodes or apoapsides. */
+    public enum Crossing { ALL, INCREASING, DECREASING }
+
+    /** One manoeuvre, made by the methods below. Burns act after all other forces, in the order given. */
+    public record Maneuver(int kind, AbsoluteDate date, double duration, Vector3D vector, double thrust, double isp, Law law, Control3DVectorCostType cost,
+        double maxCheck, double threshold, Crossing crossing) {
+        /** Constant thrust (N) in a direction of the satellite frame. */
+        public static Maneuver burn(AbsoluteDate date, double duration, double thrust, double isp, Vector3D direction, Law law, Control3DVectorCostType cost) {
+            if (!(thrust >= 0 && isp > 0)) throw new IllegalArgumentException("thrust or specific impulse out of range");
+            return new Maneuver(0, date, duration, direction, thrust, isp, law, cost, 0, 0, Crossing.ALL);
+        }
+
+        /** Change of velocity (m/s) in the satellite frame at a date. */
+        public static Maneuver impulse(AbsoluteDate date, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(1, date, 0, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL);
+        }
+
+        /** The same at the nodes in GCRF, with the settings of the event search (s). */
+        public static Maneuver atNodes(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing);
+        }
+
+        /** The same at the apsides. */
+        public static Maneuver atApsides(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(3, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing);
+        }
+    }
+
+    /**
+     * Propagates satellites with their manoeuvres; the masses are part of the results. The state sampled at the date of an
+     * impulse is the one after it.
+     * @param maneuvers those of each job
+     */
+    public static RustPropagation.Result run(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<Maneuver>> maneuvers, List<AbsoluteDate> dates) {
+        if (maneuvers.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres per job");
+        int count = maneuvers.stream().mapToInt(List::size).sum();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment all = arena.allocate((long) SIZE * count, 8);
+            int k = 0;
+            for (int i = 0; i < jobs.size(); i++) for (Maneuver m : maneuvers.get(i)) write(all.asSlice((long) SIZE * k++, SIZE), i, m);
+            return RustPropagation.run(c, set, jobs, dates, count, all);
+        }
+    }
+
+    private static void write(MemorySegment o, int satellite, Maneuver m) {
+        Rotation q = m.law.rotation;
+        o.set(JAVA_LONG, 0, satellite);
+        o.set(JAVA_LONG, 8, m.date.getSeconds());
+        o.set(JAVA_LONG, 16, m.date.getAttoSeconds());
+        double[] numbers = {m.duration, m.vector.getX(), m.vector.getY(), m.vector.getZ(), m.thrust, m.isp, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), m.maxCheck, m.threshold};
+        MemorySegment.copy(numbers, 0, o, JAVA_DOUBLE, 24, numbers.length);
+        int[] flags = {100, m.kind, m.crossing.ordinal(), m.law.id, m.cost.ordinal()};
+        MemorySegment.copy(flags, 0, o, JAVA_INT, 120, flags.length);
+    }
+
+    /** Rotations from GCRF to the satellite for states in GCRF; radius and flattening are those of the Earth. */
+    public static Rotation[] attitudes(RustContext c, Law law, double radius, double flattening, List<AbsoluteDate> dates, List<PVCoordinates> states) {
+        int n = dates.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment s = arena.allocate(48L * n, 8), out = arena.allocate(32L * n, 8);
+            for (int i = 0; i < n; i++) MemorySegment.copy(PropagationParity.values(states.get(i)), 0, s, JAVA_DOUBLE, 48L * i, 6);
+            Rotation q = law.rotation;
+            int status = (int) ATTITUDE.invokeExact(c.handle, law.id, arena.allocateFrom(JAVA_DOUBLE, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()), radius, flattening,
+                (long) n, RustTles.epochs(arena, dates), s, out);
+            if (status != 0) throw new IllegalArgumentException("unknown attitude");
+            Rotation[] r = new Rotation[n];
+            for (int i = 0; i < n; i++) {
+                double[] v = out.asSlice(32L * i, 32).toArray(JAVA_DOUBLE);
+                r[i] = new Rotation(v[0], v[1], v[2], v[3], false);
+            }
+            return r;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+}
