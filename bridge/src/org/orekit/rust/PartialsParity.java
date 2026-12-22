@@ -59,6 +59,9 @@ public final class PartialsParity {
     record Case(String name, int degree, OrbitParamsType type, PositionAngleType angle) {
         Case(String name, int degree) { this(name, degree, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE); }
         boolean has(String word) { return name.contains(word); }
+        /** Next to the central attraction, the last bits of a small force would not be seen. These cases make one large. */
+        double mu(double mu) { return has("strong field") ? 1e6 * mu : mu; }
+        double lightness() { return has("balloon") ? 1000 : has("light satellite") ? 20 : 1; }
         List<Parameter> parameters() {
             List<Parameter> p = new ArrayList<>();
             if (has("thrust")) { p.add(Parameter.thrust(1)); p.add(Parameter.thrust(0)); }
@@ -87,11 +90,18 @@ public final class PartialsParity {
 
     static Satellite draw(World w, Case c, SplittableRandom r, int i, double mu, double longest) {
         Satellite s = new Satellite();
-        s.orbit = PropagationParity.orbit(r, w.date.shiftedBy(r.nextDouble() * 1e6), mu);
-        double span = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * longest;
+        AbsoluteDate start = w.date.shiftedBy(r.nextDouble() * 1e6);
+        s.orbit = PropagationParity.orbit(r, start, mu);
+        if (c.has("near the Moon")) {
+            // 2,000 to 60,000 km from it, with up to 1 km/s
+            PVCoordinates moon = CelestialBodyFactory.getMoon().getPVCoordinates(start, ManeuverParity.GCRF);
+            s.orbit = new CartesianOrbit(new PVCoordinates(moon.getPosition().add(ManeuverParity.vector(r).normalize().scalarMultiply(2e6 * Math.pow(30, r.nextDouble()))),
+                moon.getVelocity().add(ManeuverParity.vector(r).normalize().scalarMultiply(1000 * r.nextDouble()))), ManeuverParity.GCRF, start, mu);
+        }
+        double span = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * longest * (c.has("strong field") ? 1e-3 : 1);
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(s.orbit, c.type, c.angle);
-        s.job = new RustPropagation.Job(s.orbit.getDate(), s.orbit.getPVCoordinates(), 500, tol, s.orbit.getDate().shiftedBy(span), c.has("sunlight") ? 1 + 20 * r.nextDouble() : 0, 1.3,
-            c.has("drag") ? 1 + 5 * r.nextDouble() : 0, 2.2);
+        s.job = new RustPropagation.Job(s.orbit.getDate(), s.orbit.getPVCoordinates(), 500, tol, s.orbit.getDate().shiftedBy(span), c.has("sunlight") ? c.lightness() * (1 + 20 * r.nextDouble()) : 0, 1.3,
+            c.has("drag") ? c.lightness() * (1 + 5 * r.nextDouble()) : 0, 2.2);
         s.dates = r.doubles(SAMPLES).sorted().mapToObj(x -> s.orbit.getDate().shiftedBy(x * span)).toList();
         if (c.has("thrust")) for (int k = 0; k < 2; k++) {
             LOFType[] axes = {LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED};
@@ -162,7 +172,7 @@ public final class PartialsParity {
 
     static void compare(World w, Case c, int sats, double longest) throws Exception {
         var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
-        double mu = field.getMu();
+        double mu = c.mu(field.getMu());
         SplittableRandom r = new SplittableRandom(c.name.hashCode());
         List<Satellite> all = new ArrayList<>();
         for (int i = 0; i < sats; i++) all.add(draw(w, c, r, i, mu, longest));
@@ -179,8 +189,7 @@ public final class PartialsParity {
                 s.want[0] = last;
                 for (int k = 0; k < SAMPLES; k++) s.want[k + 1] = values(h, parameters, ephemeris.propagate(s.dates.get(k)));
             } catch (org.orekit.errors.OrekitException e) {
-                // elements that cannot describe the orbit
-                if (c.type == OrbitParamsType.CARTESIAN) throw e;
+                // elements that cannot describe the orbit, or a satellite that hits something: both must refuse it
                 refused.incrementAndGet();
                 s.want = new double[SAMPLES + 1][42 + 6 * parameters.size()];
                 for (double[] row : s.want) Arrays.fill(row, Double.NaN);
@@ -210,6 +219,8 @@ public final class PartialsParity {
                 for (int j = 0; j < 7; j++) { count[3]++; if (differ(plain.last()[i][j], one.states().last()[0][j])) bad[3]++; }
             }
             long sum = Arrays.stream(bad).sum();
+            // too few left to compare
+            if (refused.get() > sats / 2) sum++;
             failures += sum;
             System.out.printf("%-4s %s%s%s: %d satellites, %,d force evaluations; %,d of %,d state, %,d of %,d matrix and %,d of %,d parameter values differ, %,d of %,d between runs%s%s%n",
                 sum == 0 ? "PASS" : "FAIL", c.name, c.degree == 0 ? "" : ", gravity " + c.degree + "x" + c.degree, c.type == OrbitParamsType.CARTESIAN ? "" : ", in " + c.type + " " + c.angle, sats, batch.states().evaluations(),
@@ -222,7 +233,7 @@ public final class PartialsParity {
     /** Derivatives against differences of the plain propagation, to the accuracy that these allow. */
     static void differences(World w, Case c, int sats, double longest, double accuracy) throws Exception {
         var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
-        double mu = field.getMu(), worst = 0, raw = 0;
+        double mu = c.mu(field.getMu()), worst = 0, raw = 0;
         SplittableRandom r = new SplittableRandom(c.name.hashCode());
         List<Parameter> parameters = c.parameters();
         for (int i = 0; i < sats; i++) {
@@ -385,9 +396,9 @@ public final class PartialsParity {
     }
 
     static final List<Case> CASES = List.of(
-        new Case("two-body, mu", 0), new Case("gravity alone, mu", 8), new Case("gravity alone", 36), new Case("Moon", 0), new Case("Moon and Sun", 8), new Case("relativity, mu", 0),
-        new Case("solid tides, mu", 2), new Case("ocean tides, mu", 2), new Case("Harris-Priester drag, Cd", 0), new Case("Harris-Priester drag", 8), new Case("NRLMSISE-00 drag, Cd", 8),
-        new Case("sunlight, Cr", 0), new Case("sunlight", 8), new Case("thrust", 0), new Case("thrust, mu", 8),
+        new Case("two-body, mu", 0), new Case("gravity alone, mu", 8), new Case("gravity alone", 36), new Case("near the Moon", 0), new Case("near the Moon, Sun", 8), new Case("relativity in a strong field, mu", 0),
+        new Case("solid tides, mu", 2), new Case("ocean tides, mu", 2), new Case("Harris-Priester drag of a light satellite, Cd", 0), new Case("Harris-Priester drag", 8), new Case("NRLMSISE-00 drag of a light satellite, Cd", 8),
+        new Case("sunlight on a balloon, Cr", 0), new Case("sunlight", 8), new Case("thrust", 0), new Case("thrust, mu", 8),
         new Case("Moon, Sun, relativity, sunlight, NRLMSISE-00 drag, solid and ocean tides, thrust, mu, Cd, Cr", 12));
 
     public static void main(String[] args) throws Exception {
