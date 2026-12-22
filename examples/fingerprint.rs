@@ -11,6 +11,11 @@ use orekit_rs::ellipsoid::{Ellipsoid, Geodetic};
 use orekit_rs::ephemeris::Oem;
 use orekit_rs::frames::{map_dates, teme_to_gcrf, Conventions, Earth, EarthFrame, Eop, NutationGrid, Spin};
 use orekit_rs::geoid::{Geoid, Reference};
+use orekit_rs::gnss::antenna::AntennaFile;
+use orekit_rs::gnss::clock::ClockFile;
+use orekit_rs::gnss::combination::Combination;
+use orekit_rs::gnss::observation::Observations;
+use orekit_rs::gnss::sinex::Sinex;
 use orekit_rs::gnss::{self, glonass, Messages};
 use orekit_rs::ground::Station;
 use orekit_rs::ionosphere::{Interpolation, Ionex, Klobuchar, NeQuick, Path as Signal, ToEarth, Version};
@@ -392,6 +397,27 @@ fn main() {
             let (solid, ocean) = (tide.at(earth, &planets, date), OceanMoment::at(earth, date));
             h.vector(solid.displacement(ellipsoid.position(&at)));
             for s in &sites { h.vector(s.displacement(&ocean, &at)); }
+        }
+    }
+    {
+        let mut h = Hash::new("GNSS observation and station files");
+        let text = |name: &str| fs::read_to_string(input("gnss").join(name)).unwrap();
+        for name in ["ZIMM.crx", "GANP.crx", "brca083.06o"] {
+            let file = Observations::parse(&text(name), &utc).unwrap();
+            h.all(&file.values);
+            let mut combined = Vec::new();
+            for id in 0..5 { file.combine(Combination::from_id(id).unwrap(), 0..file.satellites.len(), &mut combined); }
+            for c in &combined { h.all(&[c.value, c.frequency]); }
+        }
+        let clocks = ClockFile::parse(&text("igr21101_truncated_300.clk"), &utc).unwrap();
+        h.all(&clocks.values);
+        for line in clocks.lines.iter().step_by(7) { if let Some(offset) = clocks.offset(line.clock as usize, 2, line.date.shifted(0.0)) { h.all(&offset); } }
+        for p in AntennaFile::parse(&text("igs20-small.atx")).unwrap().antennas.iter().flat_map(|a| &a.patterns) {
+            h.all(&p.center);
+            for _ in 0..200 { h.add(p.variation(Vector3::from_angles(r.between(-3.1, 3.1), r.between(-1.5, 1.5))).unwrap_or(f64::NAN)); }
+        }
+        for name in ["ITRF2020-psd-gnss.snx", "SLRF2008_150928_2015.09.28.snx"] {
+            for b in Sinex::parse(&text(name), &utc).unwrap().describe().0.bytes() { h.add(b as f64); }
         }
     }
 }
