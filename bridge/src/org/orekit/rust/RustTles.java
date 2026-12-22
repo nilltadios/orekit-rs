@@ -15,7 +15,7 @@ public final class RustTles implements AutoCloseable {
     private static final MethodHandle FREE = Native.bind("orekit_rs_tles_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle RUN = Native.bind("orekit_rs_tles_propagate",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
-    private final MemorySegment handle;
+    final MemorySegment handle;
     private final int size;
 
     public RustTles(RustContext context, List<TLE> tles) {
