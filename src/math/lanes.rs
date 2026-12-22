@@ -41,6 +41,9 @@ op!(Sub, sub, -);
 op!(Mul, mul, *);
 op!(Div, div, /);
 
+impl<const W: usize> From<f64> for Lanes<W> {
+    #[inline(always)] fn from(v: f64) -> Self { Self::splat(v) }
+}
 impl<const W: usize> Neg for Lanes<W> {
     type Output = Self;
     #[inline(always)] fn neg(self) -> Self { Self(from_fn(|i| -self.0[i])) }
@@ -241,8 +244,8 @@ impl<const W: usize> Lanes<W> {
 
 /// Accurate a*x + b*y, the lane version of `vector::linear_combination`.
 #[inline(always)]
-pub fn sum_of_products<const W: usize>(a: Lanes<W>, x: f64, b: Lanes<W>, y: f64) -> Lanes<W> {
-    let (x, y) = (Lanes::splat(x), Lanes::splat(y));
+pub fn sum_of_products<const W: usize>(a: Lanes<W>, x: impl Into<Lanes<W>>, b: Lanes<W>, y: impl Into<Lanes<W>>) -> Lanes<W> {
+    let (x, y) = (x.into(), y.into());
     let top = |v: Lanes<W>| Lanes(from_fn(|i| f64::from_bits(v.0[i].to_bits() & (!0u64 << 27))));
     let product = |a: Lanes<W>, b: Lanes<W>| {
         let (ah, bh) = (top(a), top(b));

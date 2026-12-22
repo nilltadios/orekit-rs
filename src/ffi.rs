@@ -12,6 +12,8 @@ use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
+mod analytical;
+
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
 pub const ABI_VERSION: i32 = 10;
 

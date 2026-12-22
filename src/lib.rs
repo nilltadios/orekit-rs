@@ -2,6 +2,7 @@
 //!
 //! Results are bit-identical to Java Orekit (with Hipparchus 5.0) unless a function says otherwise.
 //! `bridge/` holds the Java side, which calls this crate in-process and checks that claim.
+pub mod analytical;
 pub mod atmosphere;
 pub mod bodies;
 pub mod ellipsoid;
