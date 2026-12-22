@@ -22,17 +22,17 @@ public final class PropagationBench {
                 var field = GravityFieldFactory.getConstantNormalizedProvider(degree, degree, date);
                 SplittableRandom r = new SplittableRandom(1);
                 List<CartesianOrbit> orbits = new ArrayList<>();
-                List<RustGravity.Job> jobs = new ArrayList<>();
+                List<RustPropagation.Job> jobs = new ArrayList<>();
                 for (int i = 0; i < sats; i++) {
                     CartesianOrbit o = new CartesianOrbit(new KeplerianOrbit(6.778e6 + r.nextDouble() * 1e6, 0.001, r.nextDouble() * 3, r.nextDouble() * 6, r.nextDouble() * 6,
                         r.nextDouble() * 6, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, field.getMu()));
                     orbits.add(o);
-                    jobs.add(new RustGravity.Job(date, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(dP).getTolerances(o, OrbitParamsType.CARTESIAN), date.shiftedBy(86400)));
+                    jobs.add(new RustPropagation.Job(date, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(dP).getTolerances(o, OrbitParamsType.CARTESIAN), date.shiftedBy(86400)));
                 }
                 double[] t = new double[4];
                 double[] apart = {0, 0};
                 try (RustGravity g = new RustGravity(field, date)) {
-                    double[][] got = RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, false, cores);
+                    double[][] got = RustPropagation.run(ctx, RustPropagation.Settings.of(g, field.getMu(), false, cores), jobs, List.of()).last();
                     for (int k = 0; k < 2; k++) {
                         Frame body = k == 0 ? usual : exact;
                         PVCoordinates[] pv = new PVCoordinates[sats];
@@ -47,9 +47,9 @@ public final class PropagationBench {
                             if (k == 0) apart[0] = Math.max(apart[0], d);
                         }
                     }
-                    t[2] = TleBench.seconds(() -> RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, false, cores)) * 1e3 / sats;
-                    t[3] = TleBench.seconds(() -> RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, true, cores)) * 1e3 / sats;
-                    double[][] fast = RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, true, cores);
+                    t[2] = TleBench.seconds(() -> RustPropagation.run(ctx, RustPropagation.Settings.of(g, field.getMu(), false, cores), jobs, List.of()).last()) * 1e3 / sats;
+                    t[3] = TleBench.seconds(() -> RustPropagation.run(ctx, RustPropagation.Settings.of(g, field.getMu(), true, cores), jobs, List.of()).last()) * 1e3 / sats;
+                    double[][] fast = RustPropagation.run(ctx, RustPropagation.Settings.of(g, field.getMu(), true, cores), jobs, List.of()).last();
                     for (int i = 0; i < sats; i++) apart[1] = Math.max(apart[1], Math.hypot(fast[i][0] - got[i][0], Math.hypot(fast[i][1] - got[i][1], fast[i][2] - got[i][2])));
                 }
                 System.out.printf("gravity %3dx%-3d ms per satellite-day on %d threads: Orekit usual %.2f, exact %.2f; Rust exact %.2f (%.1fx Orekit exact), fast %.2f (%.1fx Orekit usual)%n",

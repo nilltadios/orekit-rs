@@ -79,12 +79,12 @@ public final class ProcessBench {
                 var field = GravityFieldFactory.getConstantNormalizedProvider(36, 36, epoch);
                 SplittableRandom r = new SplittableRandom(1);
                 List<CartesianOrbit> orbits = new ArrayList<>();
-                List<RustGravity.Job> jobs = new ArrayList<>();
+                List<RustPropagation.Job> jobs = new ArrayList<>();
                 for (int i = 0; i < Integer.parseInt(args[1]); i++) {
                     CartesianOrbit o = new CartesianOrbit(new KeplerianOrbit(6.778e6 + r.nextDouble() * 1e6, 0.001, r.nextDouble() * 3, r.nextDouble() * 6, r.nextDouble() * 6,
                         r.nextDouble() * 6, PositionAngleType.MEAN, FramesFactory.getGCRF(), epoch, field.getMu()));
                     orbits.add(o);
-                    jobs.add(new RustGravity.Job(epoch, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, OrbitParamsType.CARTESIAN), epoch.shiftedBy(3 * 86400)));
+                    jobs.add(new RustPropagation.Job(epoch, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, OrbitParamsType.CARTESIAN), epoch.shiftedBy(3 * 86400)));
                 }
                 double total = 0;
                 if (args[0].equals("orbits-orekit")) {
@@ -93,7 +93,7 @@ public final class ProcessBench {
                         PropagationParity.java(orbits.get(i), jobs.get(i).tolerances(), jobs.get(i).end(), itrf, field).getPosition().getX()).toArray();
                     for (double v : x) total += v;
                 } else try (RustContext ctx = new RustContext(data); RustGravity g = new RustGravity(field, epoch)) {
-                    double[][] out = RustGravity.propagate(ctx, RustGravity.Forces.of(g), field.getMu(), jobs, 0.001, 1000, true, threads);
+                    double[][] out = RustPropagation.run(ctx, RustPropagation.Settings.of(g, field.getMu(), true, threads), jobs, List.of()).last();
                     for (int i = 0; i < jobs.size(); i++) total += out[i][0];
                 }
                 System.out.printf("%d satellites, checksum %.6e%n", jobs.size(), total);

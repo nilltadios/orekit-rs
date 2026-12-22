@@ -1,5 +1,7 @@
-//! Dormand-Prince 8(5,3) integration with adaptive steps, taking the same steps as Hipparchus.
-use super::dp853::{A, C, E1, E2};
+//! Dormand-Prince 8(5,3) integration with adaptive steps, output at chosen times and event detection, taking the
+//! same steps as Hipparchus. The three stages that only serve output between steps are computed on demand.
+use super::dp853::{A, C, D, DENSE_A, DENSE_C, E1, E2};
+use super::events::{Event, EventState, Occurrence, Action};
 use crate::math::fast::pow;
 
 /// Step size limits (s) and error tolerances for each component.
@@ -12,15 +14,83 @@ pub enum Failure {
     StepTooSmall(f64),
     /// Not-a-number appeared before this time.
     NotANumber(f64),
+    /// An event before this time could not be located.
+    Event(f64),
+}
+
+/// What to integrate: y' = slope(t, y), with functions whose sign changes are events.
+pub trait Problem<const N: usize> {
+    fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N];
+    fn events(&self) -> Vec<Event> { Vec::new() }
+    /// The function of event number `event`.
+    fn switch(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> f64 { f64::NAN }
+}
+
+#[derive(Clone, Debug)]
+pub struct Outcome<const N: usize> {
+    /// Where integration ended, before the requested end if an event stopped it.
+    pub t: f64,
+    pub y: [f64; N],
+    /// Number of calls to `slope`.
+    pub calls: u32,
+    pub events: Vec<Occurrence>,
+}
+
+/// An accepted step.
+pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool }
+
+/// A time and the state there.
+pub(super) type At<const N: usize> = (f64, [f64; N]);
+
+impl<const N: usize> Step<N> {
+    /// State inside the step.
+    pub fn at(&mut self, t: f64, problem: &mut impl Problem<N>) -> At<N> {
+        let length = self.t1 - self.t0;
+        if length.abs() <= self.t1.abs().next_up() - self.t1.abs() { return (self.t1, self.y1); }
+        if !self.dense {
+            for (s, row) in DENSE_A.iter().enumerate() {
+                self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k));
+            }
+            self.dense = true;
+        }
+        let (since, left) = (t - self.t0, self.t1 - t);
+        let theta = since / length;
+        let eta = 1.0 - theta;
+        // start from the nearer end
+        let (mut y, f) = if theta <= 0.5 {
+            let f1 = since * eta;
+            let f2 = f1 * theta;
+            let f3 = f2 * eta;
+            let f4 = f3 * theta;
+            let f5 = f4 * eta;
+            (self.y0, [since, f1, f2, f3, f4, f5, f5 * theta])
+        } else {
+            let f1 = left * theta;
+            let f2 = f1 * theta;
+            let f3 = f2 * eta;
+            let f4 = f3 * theta;
+            let f5 = f4 * eta;
+            (self.y1, [-left, f1, f2, f3, f4, f5, f5 * theta])
+        };
+        for (s, d) in &D {
+            let p = (1..7).fold(f[0] * d[0], |p, j| p + f[j] * d[j]);
+            for (y, k) in y.iter_mut().zip(&self.k[*s]) { *y += p * k; }
+        }
+        (t, y)
+    }
 }
 
 const ORDER: f64 = 8.0;
 
-/// Integrates y' = f(t, y) from 0 to `end`. Returns the final state and the number of calls to `f`.
-pub fn integrate<const N: usize>(mut f: impl FnMut(f64, &[f64; N]) -> [f64; N], y0: &[f64; N], end: f64, steps: &Steps<N>)
-    -> Result<([f64; N], u32), Failure> {
-    let mut y = *y0;
-    if end == 0.0 { return Ok((y, 0)); }
+/// Integrates from 0 to `end`. `output` is called with the index and state for each of the times `wanted`, which
+/// must be in the order of integration; those beyond the end are skipped.
+pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], end: f64, steps: &Steps<N>, wanted: &[f64],
+    mut output: impl FnMut(usize, &[f64; N])) -> Result<Outcome<N>, Failure> {
+    let mut wanted = wanted.iter().copied().enumerate().peekable();
+    if end == 0.0 {
+        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0); }
+        return Ok(Outcome { t: 0.0, y: *y0, calls: 0, events: Vec::new() });
+    }
     let forward = end > 0.0;
     let past_end = |t: f64| if forward { t >= end } else { t <= end };
     let tolerance = |i: usize, scale: f64| steps.absolute[i] + steps.relative[i] * scale;
@@ -29,49 +99,78 @@ pub fn integrate<const N: usize>(mut f: impl FnMut(f64, &[f64; N]) -> [f64; N], 
     };
     let growth = |error: f64| 10.0f64.min(0.2f64.max(0.9 * pow(error, -1.0 / ORDER)));
 
-    let mut t = 0.0;
-    let mut k = [[0.0; N]; 13];
-    k[0] = f(t, &y);
-    let mut calls = 1;
-    let mut next = first_step(&mut f, &y, &k[0], forward, steps, std::array::from_fn(|i| tolerance(i, y[i].abs())));
-    calls += 1;
+    let mut problem = Counted { problem, calls: 0 };
+    let mut events: Vec<EventState> = problem.events().into_iter().map(|e| EventState::new(e, forward)).collect();
+    let mut occurred = Vec::new();
+    let first = problem.slope(0.0, y0);
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false };
+    step.k[0] = first;
+    let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
+    let mut started = false;
     loop {
         // try steps until the error is acceptable
-        let (h, error, y1) = loop {
+        let error = loop {
             let mut h = next;
-            if past_end(t + h) { h = end - t; }
-            let mut y1 = y;
+            if past_end(step.t0 + h) { h = end - step.t0; }
+            step.h = h;
             for (s, row) in A.iter().enumerate() {
-                y1 = weighted(&y, h, row, &k);
+                step.y1 = weighted(&step.y0, h, row, &step.k);
                 // the last stage is the slope at the end of the step, only needed if it is accepted
-                if s < 11 { k[s + 1] = f(t + h * C[s], &y1); calls += 1; }
+                if s < 11 { step.k[s + 1] = problem.slope(step.t0 + h * C[s], &step.y1); }
             }
-            let error = error(&k, &y, &y1, h, tolerance);
-            if error.is_nan() { return Err(Failure::NotANumber(t + h)); }
-            if error < 1.0 { break (h, error, y1); }
+            let error = error(&step.k, &step.y0, &step.y1, h, tolerance);
+            if error.is_nan() { return Err(Failure::NotANumber(step.t0 + h)); }
+            if error < 1.0 { break error; }
             next = limit(h * growth(error))?;
         };
-        k[0] = f(t + h * C[11], &y1);
-        calls += 1;
-        t += h;
-        y = y1;
-        if (t - end).abs() < end.abs().next_up() - end.abs() { return Ok((y, calls)); }
-        let scaled = h * growth(error);
+        step.t1 = step.t0 + step.h;
+        step.k[12] = problem.slope(step.t0 + step.h * C[11], &step.y1);
+        step.dense = false;
+
+        // where the next step starts: the end of this one, unless an event says otherwise
+        let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
+        let mut stop = false;
+        if !events.is_empty() {
+            if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &mut step, &mut problem); } }
+            let action = super::events::walk(&mut events, &mut step, &mut problem, &mut occurred)?;
+            if let Some((action, (te, ye))) = action {
+                (t, y) = (te, ye);
+                stop = action == Action::Stop;
+                if !stop { slope = problem.slope(te, &ye); }
+            }
+        }
+        started = true;
+        while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 <= t } else { w.1 >= t }) {
+            output(i, &step.at(w, &mut problem).1);
+        }
+        let reached = t == step.t1 && (t - end).abs() < end.abs().next_up() - end.abs();
+        if stop || reached { return Ok(Outcome { t, y, calls: problem.calls, events: occurred }); }
+        let scaled = step.h * growth(error);
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
         if past_end(t + next) { next = end - t; }
+        (step.t0, step.y0, step.k[0]) = (t, y, slope);
     }
+}
+
+struct Counted<'a, P> { problem: &'a mut P, calls: u32 }
+
+impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
+    #[inline(always)]
+    fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] { self.calls += 1; self.problem.slope(t, y) }
+    fn events(&self) -> Vec<Event> { self.problem.events() }
+    fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.problem.switch(event, t, y) }
 }
 
 /// y + h * (weighted sum of slopes).
 #[inline(always)]
-fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 13]) -> [f64; N] {
+fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 16]) -> [f64; N] {
     let mut sum = k[row[0].0].map(|v| v * row[0].1);
     for &(s, w) in &row[1..] { for i in 0..N { sum[i] += k[s][i] * w; } }
     std::array::from_fn(|i| y[i] + h * sum[i])
 }
 
 #[inline(always)]
-fn error<const N: usize>(k: &[[f64; N]; 13], y0: &[f64; N], y1: &[f64; N], h: f64, tolerance: impl Fn(usize, f64) -> f64) -> f64 {
+fn error<const N: usize>(k: &[[f64; N]; 16], y0: &[f64; N], y1: &[f64; N], h: f64, tolerance: impl Fn(usize, f64) -> f64) -> f64 {
     let (mut e1, mut e2) = (0.0, 0.0);
     let sum = |e: &[(usize, f64); 8], i: usize| e[1..].iter().fold(e[0].1 * k[0][i], |a, &(s, w)| a + w * k[s][i]);
     for i in 0..N {
@@ -85,14 +184,14 @@ fn error<const N: usize>(k: &[[f64; N]; 13], y0: &[f64; N], y1: &[f64; N], h: f6
 }
 
 /// First step size, from the sizes of the first and second derivatives relative to the tolerances.
-fn first_step<const N: usize>(f: &mut impl FnMut(f64, &[f64; N]) -> [f64; N], y: &[f64; N], dy: &[f64; N], forward: bool,
+fn first_step<const N: usize>(problem: &mut impl Problem<N>, y: &[f64; N], dy: &[f64; N], forward: bool,
     steps: &Steps<N>, scale: [f64; N]) -> f64 {
     let size = |v: &[f64; N]| (0..N).fold(0.0, |a, i| { let r = v[i] / scale[i]; a + r * r });
     let sign = |h: f64| if forward { h } else { -h };
     let (y2, dy2) = (size(y), size(dy));
     let h = if y2 < 1.0e-10 || dy2 < 1.0e-10 { 1.0e-6 } else { 0.01 * (y2 / dy2).sqrt() };
     let h = sign(if h > steps.max { steps.max } else { h });
-    let dy1 = f(h, &std::array::from_fn(|i| y[i] + h * dy[i]));
+    let dy1 = problem.slope(h, &std::array::from_fn(|i| y[i] + h * dy[i]));
     let ddy = size(&std::array::from_fn(|i| dy1[i] - dy[i])).sqrt() / h;
     let largest = dy2.sqrt().max(ddy);
     let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / ORDER) };

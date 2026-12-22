@@ -4,13 +4,13 @@
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::{fast, Convention, Rotation, Vector3};
-use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps};
+use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps, Sunlight};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 6;
+pub const ABI_VERSION: i32 = 7;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -257,41 +257,68 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_states(ephemeris: &Ephemeris, body:
 }
 
 /// One satellite to propagate; `state` (x, y, z, vx, vy, vz, mass in GCRF) is replaced by the result.
+/// Sunlight pushes it if `area` (m^2) is not zero.
 #[repr(C)]
-pub struct Job { start: Epoch, end: Epoch, state: [f64; 7], absolute: [f64; 7], relative: [f64; 7] }
+pub struct Job { start: Epoch, end: Epoch, state: [f64; 7], absolute: [f64; 7], relative: [f64; 7], area: f64, reflection: f64 }
 
-/// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. `gravity` may be null, and so may
-/// `ephemeris`, which adds the attraction of the bodies in the bit set `bodies`.
-/// `fast` interpolates precession-nutation instead of matching Orekit bit for bit. States that fail become NaN. Returns the number of failures; `calls`, if not null, gets the total number
-/// of force evaluations.
+/// What the satellites of a batch have in common.
+#[repr(C)]
+pub struct Settings<'a> {
+    /// Null for no gravity field.
+    gravity: Option<&'a Gravity>,
+    /// Null if neither the bodies nor sunlight are wanted.
+    ephemeris: Option<&'a Ephemeris>,
+    mu: f64,
+    /// Earth radius and flattening, for its shadow.
+    radius: f64, flattening: f64,
+    min_step: f64, max_step: f64,
+    /// Attracting bodies, bit i for body i.
+    bodies: i32,
+    relativity: i32,
+    /// Interpolate precession-nutation instead of matching Orekit bit for bit.
+    fast: i32,
+    threads: i32,
+}
+
+/// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. With `dates` > 0, `out` gets the 7 state values of
+/// each satellite at each of these dates, which must go from the start towards the end of every job; dates beyond a
+/// job's span are NaN. States that fail become NaN too. Returns the number of failures; `calls`, if not null, gets
+/// the total number of force evaluations.
 /// # Safety
-/// `jobs` must point to `n` jobs.
+/// `jobs` must point to `n` jobs, `epochs` to `dates` dates and `out` to `n * dates` states.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, gravity: Option<&Gravity>, ephemeris: Option<&Ephemeris>,
-    bodies: i32, relativity: i32, mu: f64, n: usize, jobs: *mut Job,
-    min_step: f64, max_step: f64, fast: i32, threads: i32, calls: *mut i64) -> i64 {
+pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
+    out: *mut [f64; 7], calls: *mut i64) -> i64 {
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
+    let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
+        unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
+    };
+    let light = set.ephemeris.filter(|_| jobs.iter().any(|j| j.area != 0.0));
     // the first step size trial may look a little outside the span; that falls back to the exact series
     let span = jobs.iter().flat_map(|j| [j.start, j.end]).fold(None, |s: Option<(Epoch, Epoch)>, d| Some(s.map_or((d, d), |(a, b)| (a.min(d), b.max(d)))));
-    let grid = span.filter(|_| fast != 0 && gravity.is_some()).map(|(a, b)| NutationGrid::new(a, b));
-    let bodies: Vec<(Body, f64)> = ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
-    let forces = Forces { mu, gravity: gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref(),
-        bodies: ephemeris.map(|e| (e, bodies.as_slice())), relativity: relativity != 0 };
-    let next = std::sync::Mutex::new(jobs.iter_mut());
+    let grid = span.filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some())).map(|(a, b)| NutationGrid::new(a, b));
+    let bodies: Vec<(Body, f64)> = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
+    let rows: Vec<&mut [[f64; 7]]> = if dates == 0 { jobs.iter().map(|_| &mut [][..]).collect() } else { out.chunks_mut(dates).collect() };
+    let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows));
     let work = || {
         let (mut failed, mut total) = (0, 0);
         loop {
             // taken one at a time, because satellites need very different numbers of steps
-            let Some(job) = next.lock().unwrap().next() else { return (failed, total) };
-            let steps = Steps { min: min_step, max: max_step, absolute: job.absolute, relative: job.relative };
-            match propagate(&forces, job.start, &job.state, job.end, &steps) {
-                Ok((state, calls)) => { job.state = state; total += calls as i64; }
-                Err(_) => { job.state = [f64::NAN; 7]; failed += 1; }
+            let Some((job, row)) = next.lock().unwrap().next() else { return (failed, total) };
+            row.fill([f64::NAN; 7]);
+            let forces = Forces { mu: set.mu, gravity: set.gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref(),
+                bodies: set.ephemeris.map(|e| (e, bodies.as_slice())), relativity: set.relativity != 0,
+                sunlight: light.filter(|_| job.area != 0.0).map(|e|
+                    (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)) };
+            let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
+            match propagate(&forces, job.start, &job.state, job.end, &steps, wanted, |i, y| row[i] = *y) {
+                Ok(o) => { job.state = o.y; total += o.calls as i64; }
+                Err(_) => { job.state = [f64::NAN; 7]; row.fill([f64::NAN; 7]); failed += 1; }
             }
         }
     };
     let (failed, total) = std::thread::scope(|s| {
-        let others: Vec<_> = (1..threads.max(1)).map(|_| s.spawn(work)).collect();
+        let others: Vec<_> = (1..set.threads.max(1)).map(|_| s.spawn(work)).collect();
         others.into_iter().fold(work(), |a, j| { let b = j.join().unwrap(); (a.0 + b.0, a.1 + b.1) })
     });
     if !calls.is_null() { unsafe { *calls = total }; }

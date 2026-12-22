@@ -1,0 +1,88 @@
+//! Root finding with a guaranteed bracket.
+
+/// A point (x, f(x)).
+pub type Point = (f64, f64);
+
+const SIZE: usize = 6;
+
+/// Bracketing Brent solver of order 5, the same steps as Hipparchus's `BracketingNthOrderBrentSolver`. `f` must
+/// change sign between `min` and `max`. Returns the ends of an interval no wider than `accuracy` around the root,
+/// or `None` if there is no sign change or `max_calls` is exceeded.
+pub fn bracket_root(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: f64, max_calls: u32) -> Option<(Point, Point)> {
+    let mut calls = 0;
+    let mut f = |x: f64| { calls += 1; (calls <= max_calls).then(|| f(x)) };
+    let start = min + 0.5 * (max - min);
+    if min >= max || start < min || max < start { return None; }
+    let (mut x, mut y) = ([0.0; SIZE], [0.0; SIZE]);
+    (x[0], x[1], x[2]) = (min, start, max);
+    for i in [1, 0] {
+        y[i] = f(x[i])?;
+        if y[i] == 0.0 { return Some(((x[i], y[i]), (x[i], y[i]))); }
+    }
+    let (mut points, mut change);
+    if y[0] * y[1] < 0.0 { (points, change) = (2, 1); } else {
+        y[2] = f(x[2])?;
+        if y[2] == 0.0 { return Some(((x[2], y[2]), (x[2], y[2]))); }
+        if y[1] * y[2] >= 0.0 { return None; }
+        (points, change) = (3, 2);
+    }
+    let (mut a, mut b) = ((x[change - 1], y[change - 1]), (x[change], y[change]));
+    // how many times in a row each end has stayed in place
+    let (mut age_a, mut age_b) = (0, 0);
+    loop {
+        if b.0 - a.0 <= accuracy || a.0.next_up() >= b.0 { return Some((a, b)); }
+        // aim beyond zero to move an end that has not moved for a while
+        let target = if age_a >= 2 {
+            let p = age_a - 2;
+            let (wa, wb) = (((1i64 << p) - 1) as f64, (p + 1) as f64);
+            (wa * a.1 - wb * (1.0 / 16.0) * b.1) / (wa + wb)
+        } else if age_b >= 2 {
+            let p = age_b - 2;
+            let (wa, wb) = ((p + 1) as f64, ((1i64 << p) - 1) as f64);
+            (wb * b.1 - wa * (1.0 / 16.0) * a.1) / (wa + wb)
+        } else { 0.0 };
+        // inverse interpolation through as many points as give a guess inside the bracket
+        let (mut from, mut to) = (0, points);
+        let next = loop {
+            let guess = guess(target, x, &y, from, to);
+            if guess > a.0 && guess < b.0 { break Some(guess); }
+            if change - from >= to - change { from += 1; } else { to -= 1; }
+            if to - from <= 1 { break None; }
+        };
+        let next = next.unwrap_or_else(|| {
+            (from, to) = (change - 1, change);
+            a.0 + 0.5 * (b.0 - a.0)
+        });
+        let value = f(next)?;
+        if value == 0.0 { return Some(((next, value), (next, value))); }
+        if points > 2 && to - from != points {
+            // drop the points that were not used
+            points = to - from;
+            x.copy_within(from..to, 0);
+            y.copy_within(from..to, 0);
+            change -= from;
+        } else if points == SIZE {
+            points -= 1;
+            if change >= SIZE.div_ceil(2) {
+                x.copy_within(1.., 0);
+                y.copy_within(1.., 0);
+                change -= 1;
+            }
+        }
+        x.copy_within(change..points, change + 1);
+        y.copy_within(change..points, change + 1);
+        (x[change], y[change]) = (next, value);
+        points += 1;
+        if value * a.1 <= 0.0 { b = (next, value); age_a += 1; age_b = 0; }
+        else { a = (next, value); age_a = 0; age_b += 1; change += 1; }
+    }
+}
+
+/// Value at `target` of the polynomial x(y) through points `from..to`.
+fn guess(target: f64, mut x: [f64; SIZE], y: &[f64; SIZE], from: usize, to: usize) -> f64 {
+    for i in from..to - 1 {
+        let delta = i + 1 - from;
+        for j in (i + 1..to).rev() { x[j] = (x[j] - x[j - 1]) / (y[j] - y[j - delta]); }
+    }
+    (from..to).rev().fold(0.0, |v, j| x[j] + v * (target - y[j]))
+}

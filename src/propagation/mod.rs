@@ -1,9 +1,13 @@
 //! Numerical orbit propagation in Cartesian coordinates.
 mod dp853;
+mod events;
 mod gravity;
 mod ode;
+mod sunlight;
+pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork};
-pub use ode::{integrate, Failure, Steps};
+pub use ode::{integrate, Failure, Outcome, Problem, Steps};
+pub use sunlight::Sunlight;
 
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::{Earth, NutationGrid};
@@ -23,6 +27,8 @@ pub struct Forces<'a> {
     pub bodies: Option<(&'a Ephemeris, &'a [(Body, f64)])>,
     /// Schwarzschild term of general relativity.
     pub relativity: bool,
+    /// Pressure of sunlight; needs an ephemeris with the Sun and the Earth's orientation.
+    pub sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>,
 }
 
 /// Work space for one propagation, remembering the last Earth rotation: the last two stages of a step share a date.
@@ -33,16 +39,21 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, Rotation)> }
 pub type State = [f64; 7];
 
 impl Forces<'_> {
+    fn to_earth_fixed(&self, earth: &Earth, date: Epoch, work: &mut Work) -> Rotation {
+        let q = match work.last {
+            Some((d, q)) if d == date => q,
+            _ => earth.gcrf_to_itrf(date, self.grid).rotation,
+        };
+        work.last = Some((date, q));
+        q
+    }
+
     /// Time derivative of a GCRF state.
     pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State {
         let p = Vector3::new(y[0], y[1], y[2]);
         let mut a = Vector3::ZERO;
         if let Some((gravity, earth)) = self.gravity {
-            let q = match work.last {
-                Some((d, q)) if d == date => q,
-                _ => earth.gcrf_to_itrf(date, self.grid).rotation,
-            };
-            work.last = Some((date, q));
+            let q = self.to_earth_fixed(earth, date, work);
             a = a + q.apply_inverse(gravity.acceleration(q.apply(p), &mut work.gravity));
         }
         if let Some((ephemeris, bodies)) = self.bodies {
@@ -50,6 +61,11 @@ impl Forces<'_> {
             for &(body, gm) in bodies { a = a + third_body(p, ephemeris.position(body, moment), gm); }
         }
         if self.relativity { a = a + relativity(p, Vector3::new(y[3], y[4], y[5]), self.mu); }
+        if let Some((light, ephemeris, earth)) = &self.sunlight {
+            let sun = ephemeris.position(Body::Sun, Moment::new(date));
+            let q = self.to_earth_fixed(earth, date, work);
+            a = a + light.acceleration(p, sun, &light.angles(q.apply(p), q.apply(sun)), y[6]);
+        }
         let r2 = p.norm_sq();
         let k = -self.mu / (r2 * r2.sqrt());
         a = a + Vector3::new(k * y[0], k * y[1], k * y[2]);
@@ -72,8 +88,25 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
     Vector3::combine([4.0 * gm / r - v.norm_sq(), 4.0 * p.dot(v)], [p, v]).scale(gm / (r2 * r * C2))
 }
 
-/// Propagates `state` from `start` to `end`; also returns the number of force evaluations.
-pub fn propagate(forces: &Forces, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>) -> Result<(State, u32), Failure> {
-    let mut work = Work::default();
-    integrate(|t, y| forces.derivative(start.shifted(t), y, &mut work), state, end.since(start), steps)
+/// One propagation, with times in seconds from its start.
+struct Motion<'a> { forces: &'a Forces<'a>, start: Epoch, work: Work }
+
+impl Problem<7> for Motion<'_> {
+    fn slope(&mut self, t: f64, y: &State) -> State { self.forces.derivative(self.start.shifted(t), y, &mut self.work) }
+    fn events(&self) -> Vec<Event> { self.forces.sunlight.iter().flat_map(|_| Sunlight::EVENTS).collect() }
+    fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
+        let Some((light, ephemeris, earth)) = &self.forces.sunlight else { return f64::NAN };
+        let date = self.start.shifted(t);
+        let q = self.forces.to_earth_fixed(earth, date, &mut self.work);
+        let sun = ephemeris.position(Body::Sun, Moment::new(date));
+        Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
+    }
+}
+
+/// Propagates `state` from `start` to `end`. `output` receives the index and state for each date in `wanted`,
+/// which must go from `start` towards `end`.
+pub fn propagate(forces: &Forces, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
+    let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    integrate(&mut Motion { forces, start, work: Work::default() }, state, end.since(start), steps, &wanted, output)
 }
