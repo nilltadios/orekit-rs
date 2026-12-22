@@ -191,23 +191,19 @@ impl FieldWork {
     fn prepare(&mut self, field: &Field, x: f64, longitude: f64) {
         let z = ((1.0 - x) * (1.0 + x)).sqrt();
         self.p.resize(field.terms.len(), [0.0; 2]);
-        let p = &mut self.p;
+        // rows of the last two degrees, by order
+        let (mut last, mut before): (&[[f64; 2]], &[[f64; 2]]) = (&[[1.0, 0.0]], &[]);
+        let (mut p, mut terms) = (&mut self.p[..], &field.terms[..]);
         for n in 1..=field.degree {
-            // of degree 0 there is only one, 1
-            let get = |p: &[[f64; 2]], n: usize, m: usize| if n == 0 { [1.0, 0.0] } else { p[index(n, m)] };
-            for m in 0..=n {
-                p[index(n, m)] = if m == n {
-                    let q = get(p, n - 1, m - 1);
-                    [z * q[0], z * q[1] + x * q[0]]
-                } else {
-                    let q = get(p, n - 1, m);
-                    let (value, slope) = (x * q[0], x * q[1] - z * q[0]);
-                    if m + 2 > n { [value, slope] } else {
-                        let (k, o) = (field.terms[index(n, m)].k, get(p, n - 2, m));
-                        [value - k * o[0], slope - k * o[1]]
-                    }
-                };
+            let (row, rest) = p.split_at_mut(n + 1);
+            let (now, later) = terms.split_at(n + 1);
+            for (((r, q), o), t) in row.iter_mut().zip(last).zip(before).zip(now) {
+                *r = [x * q[0] - t.k * o[0], x * q[1] - z * q[0] - t.k * o[1]];
             }
+            let q = last[n - 1];
+            row[n - 1] = [x * q[0], x * q[1] - z * q[0]];
+            row[n] = [z * q[0], z * q[1] + x * q[0]];
+            (before, last, p, terms) = (last, row, rest, later);
         }
         let (s, c) = sin_cos(longitude);
         self.turns.clear();
