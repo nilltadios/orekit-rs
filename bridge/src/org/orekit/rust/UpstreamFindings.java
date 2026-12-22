@@ -1,5 +1,6 @@
 package org.orekit.rust;
 
+import java.nio.file.Files;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
 import org.hipparchus.geometry.euclidean.threed.*;
@@ -7,12 +8,14 @@ import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.hipparchus.util.*;
-import org.orekit.attitudes.FrameAlignedProvider;
+import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
+import org.orekit.data.*;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.odm.oem.*;
 import org.orekit.files.ccsds.utils.generation.KvnGenerator;
 import org.orekit.files.ilrs.*;
+import org.orekit.files.rinex.navigation.*;
 import org.orekit.files.stk.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
@@ -22,6 +25,8 @@ import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.ToleranceProvider;
 import org.orekit.propagation.analytical.*;
+import org.orekit.propagation.analytical.gnss.*;
+import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
@@ -372,6 +377,102 @@ public final class UpstreamFindings {
             .getSatellites().get("sat").getSegments().get(0).getCoordinates().size() + " points read");
     }
 
+    /** Changes a position computed with the usual equations into one of a geostationary BeiDou satellite, dt after the reference time. */
+    static Vector3D geostationary(Vector3D x, double dt) {
+        Rotation turn = new Rotation(Vector3D.PLUS_K, GNSSConstants.BEIDOU_AV * dt, RotationConvention.VECTOR_OPERATOR);
+        Rotation tilt = new Rotation(Vector3D.PLUS_I, Math.toRadians(5), RotationConvention.VECTOR_OPERATOR);
+        return turn.applyInverseTo(tilt.applyTo(turn.applyTo(x)));
+    }
+
+    static GLONASSFdmaNavigationMessage copy(GLONASSFdmaNavigationMessage m) {
+        var c = new GLONASSFdmaNavigationMessage();
+        c.setPRN(m.getPRN()); c.setDate(m.getDate()); c.setToc(m.getToc()); c.setTime(m.getTime());
+        c.setX(m.getX()); c.setY(m.getY()); c.setZ(m.getZ());
+        c.setXDot(m.getXDot()); c.setYDot(m.getYDot()); c.setZDot(m.getZDot());
+        c.setXDotDot(m.getXDotDot()); c.setYDotDot(m.getYDotDot()); c.setZDotDot(m.getZDotDot());
+        return c;
+    }
+
+    static RinexNavigation navigation(String text) throws java.io.IOException {
+        return new RinexNavigationParser().parse(new DataSource("x", () -> new java.io.ByteArrayInputStream(text.getBytes())));
+    }
+
+    static void gnss() throws Exception {
+        java.nio.file.Path folder = java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation");
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true), pz90 = FramesFactory.getPZ9011(IERSConventions.IERS_2010, true);
+        AttitudeProvider attitude = FrameAlignedProvider.of(gcrf);
+
+        for (var list : navigation(Files.readString(folder.resolve("Example_Beidou_Rinex400.n"))).getBeidouLegacyNavigationMessages().values()) {
+            var one = list.get(0);
+            var two = list.get(1);
+            var p = new GNSSPropagator<>(one, gcrf, itrf, attitude, 1000);
+            var q = new GNSSPropagator<>(two, gcrf, itrf, attitude, 1000);
+            for (double t : new double[] {0, 3600}) {
+                AbsoluteDate d = one.getDate().shiftedBy(t);
+                Vector3D x = p.propagateInEcef(d).getPosition(), y = q.propagateInEcef(d).getPosition();
+                System.out.printf("F30   BeiDou C%02d (%s), messages with reference times one hour apart, %4.0f s after the first: positions differ by %.1f m%s%n", one.getPrn(), one.isD2() ? "D2, geostationary" : "D1", t, x.distance(y),
+                    one.isD2() ? String.format(", by %.1f m with the rotations for geostationary satellites", geostationary(x, t).distance(geostationary(y, t - 3600))) : "");
+            }
+        }
+
+        TimeScale moscow = TimeScalesFactory.getGLONASS();
+        var glonass = navigation(Files.readString(folder.resolve("brdc0130.22g"))).getGlonassNavigationMessages().values();
+        for (int mode = 0; mode < 3; mode++) {
+            List<Double> same = new ArrayList<>(), next = new ArrayList<>();
+            for (var list : glonass) for (int i = 0; i + 1 < list.size(); i++) {
+                var from = list.get(i);
+                var to = list.get(i + 1);
+                double dt = to.getDate().durationFrom(from.getDate());
+                if (dt <= 0 || dt > 1800 || from.getHealth() != 0 || to.getHealth() != 0) continue;
+                GLONASSDate start = new GLONASSDate(from.getDate(), moscow), end = new GLONASSDate(to.getDate(), moscow);
+                var m = copy(from);
+                if (mode > 0) { m.setXDotDot(0); m.setYDotDot(0); m.setZDotDot(0); }
+                if (mode > 1) m.setTime(start.getSecInDay());
+                Vector3D x = m.getPropagator(60, DataContext.getDefault(), attitude, gcrf, 1000).propagate(to.getDate()).getPosition(pz90);
+                (start.getDayNumber() == end.getDayNumber() ? same : next).add(x.distance(new Vector3D(to.getX(), to.getY(), to.getZ())));
+            }
+            Collections.sort(same); Collections.sort(next);
+            String[] names = {"as read", "without accelerations", "without accelerations, with the time of day in Moscow as time"};
+            System.out.printf("N%s   GLONASS messages %s, propagated to the next one within 30 minutes: median distance to it %.1f m for %d pairs", mode == 0 ? "2 " : "7 ", names[mode], same.get(same.size() / 2), same.size());
+            System.out.println(mode == 0 ? String.format("; %.0f to %.0f km for the %d pairs with midnight in Moscow in between", next.getFirst() / 1e3, next.getLast() / 1e3, next.size()) : "");
+        }
+
+        String gps = Files.readString(folder.resolve("Example_GPS_Rinex304.n"));
+        for (int lines : new int[] {15, 11, 9}) {
+            var m = navigation(String.join("\n", gps.lines().limit(lines).toList())).getGPSLegacyNavigationMessages().values().iterator().next().getFirst();
+            System.out.println("F32   RINEX file " + (lines == 15 ? "with one whole message" : "cut after line " + lines + ", within its only message") + ": a = " + m.getOrbit().getA() + ", e = " + m.getOrbit().getE()
+                + ", i = " + m.getOrbit().getI() + ", crc = " + m.getCrc() + ", week " + m.getTimeOfEphemeris().getWeekNumber());
+        }
+
+        for (var list : navigation(Files.readString(folder.resolve("Example_GPS_Rinex400.n"))).getGPSLegacyNavigationMessages().values()) {
+            var m = list.getFirst();
+            var direct = new GNSSPropagator<>(m, gcrf, itrf, attitude, 1000);
+            var made = new GNSSPropagator<>(m.factory(gcrf, itrf));
+            System.out.println("F33   GPS message with deltaN0 = " + m.getDeltaN0() + ", deltaN0Dot = " + m.getDeltaN0Dot() + "; in the propagator from message.factory(...) deltaN0Dot = " + made.getOrbitalElements().getDeltaN0Dot());
+            for (double t : new double[] {900, 3600, 7200}) System.out.printf("F33   distance to the propagator made from the message itself after %.0f s: %.0f km%n", t,
+                direct.propagateInEcef(m.getDate().shiftedBy(t)).getPosition().distance(made.propagateInEcef(m.getDate().shiftedBy(t)).getPosition()) / 1e3);
+        }
+
+        UT1Scale ut1 = TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true);
+        for (int year : new int[] {2000, 2012, 2024}) {
+            GLONASSDate g = new GLONASSDate(new AbsoluteDate(year, 1, 1, 12, 0, 0, moscow), moscow);
+            AbsoluteDate same = new AbsoluteDate(new DateComponents(DateComponents.JULIAN_EPOCH, (int) (g.getJD0() + 0.5)), TimeComponents.H00, ut1);
+            System.out.printf("F34   GLONASSDate.getGMST() on %d-01-01 minus that of the IERS 2010 conventions at the same Julian date: %.4f degrees%n", year,
+                Math.toDegrees(MathUtils.normalizeAngle(g.getGMST() - IERSConventions.IERS_2010.getGMSTFunction(ut1).value(same), 0)));
+        }
+
+        String old = gps.replace("2021 03 05 23 59 44", "1998 07 05 00 00 00").replace("5.183840000000E+05", "0.000000000000E+00").replace("2.147000000000E+03", "9.650000000000E+02");
+        var first = navigation(old).getGPSLegacyNavigationMessages().values().iterator().next().getFirst();
+        System.out.println("F35   GPS message dated 1998-07-05, week 965, as read: clock date " + first.getTimeOfClock().getDate() + ", reference date " + first.getDate() + "; rollover reference " + GNSSDate.getRolloverReference());
+
+        var galileo = navigation(Files.readString(folder.resolve("Example_Galileo_Rinex400.n"))).getGalileoNavigationMessages().values().iterator().next().getFirst();
+        double[] clock = new ClockCorrectionsProvider(galileo, galileo.getCycleDuration()).getAdditionalData(new GNSSPropagator<>(galileo, gcrf, itrf, attitude, 1000).getInitialState());
+        System.out.println("F37   Galileo message with a group delay E5a/E1 of " + galileo.getBGDE1E5a() + " s: group delay from ClockCorrectionsProvider " + clock[2] + " s");
+
+        try { navigation(gps.replaceFirst("(?m)^ *18 .*LEAP SECONDS.*$", "    18")); }
+        catch (RuntimeException e) { System.out.println("F38   RINEX file with a header line of 6 characters: " + e); }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         ephemerisFiles();
@@ -383,6 +484,7 @@ public final class UpstreamFindings {
         tolerances();
         gravityFile();
         tides();
+        gnss();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
