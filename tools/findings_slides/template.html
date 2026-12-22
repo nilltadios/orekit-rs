@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orekit: {{COUNT}} findings</title>
+<style>
+{{FONTS}}
+:root{--paper:#FBFCFA;--ink:#14212B;--soft:#51626E;--rule:#C9D3D8;--water:#E3EEF4;--bad:#B0217A;--badbg:#F8E4F0;--ok:#1B6CA8;--okbg:#E1EDF6;--sea:#CFDDE5}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--sea);color:var(--ink);font:24px/1.42 Sans,sans-serif;font-feature-settings:"tnum","lnum"}
+code,pre{font-family:Mono,monospace}
+#stage{position:absolute;left:50%;top:50%;width:1600px;height:900px;transform-origin:0 0;background:var(--paper)}
+.slide{position:absolute;inset:0;overflow:hidden;padding:46px 72px 66px;display:none;flex-direction:column}
+.slide.on{display:flex}
+/* map border: graduated like the edge of a sea chart, one step per slide */
+#edge{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;border-top:2px solid var(--ink);background:var(--paper)}
+#edge a{flex:1;border-right:1px solid var(--ink);background:linear-gradient(var(--ink),var(--ink)) no-repeat 0 0/0 0;position:relative}
+#edge a:nth-child(even){background:var(--ink)}
+#edge a:hover,#edge a:focus-visible{background:var(--soft);outline:0}
+#edge a.on{background:var(--bad)}
+header{display:flex;align-items:baseline;gap:22px;font-size:22px;color:var(--soft)}
+header .id{font:400 40px/1 Display,serif;color:var(--ink);border:2px solid var(--ink);padding:5px 14px 3px;margin-right:4px}
+header .group{margin-left:auto}
+h2{font:600 45px/1.14 Heading,serif;letter-spacing:-.006em;margin:20px 0 24px;max-width:1390px;text-wrap:balance}
+.body{flex:1;min-height:0;display:grid;grid-template:auto 1fr/minmax(0,1fr) 720px;column-gap:64px;row-gap:22px;align-content:start}
+.text p{margin-bottom:14px}
+.text code{font-size:.8em;background:var(--water);padding:.08em .3em;overflow-wrap:anywhere}
+.scope{color:var(--soft)}
+.scope b,.caveat b{font-family:SansB;color:var(--ink);margin-right:.35em}
+.caveat{font-size:20px;border-top:1px solid var(--rule);padding-top:12px;color:var(--soft)}
+.fig{grid-column:2;grid-row:1/3;align-self:start}
+h3{font:700 23px/1.3 SansB,sans-serif;margin-bottom:20px}
+.code{align-self:end;min-width:0;border-top:2px solid var(--ink)}
+.code figcaption{font-size:19px;padding:8px 0 6px;font-family:SansB}
+.code figcaption span{font-family:Sans;color:var(--soft);margin-left:10px}
+.code ol{list-style:none;padding:0;font-size:15.5px;line-height:1.5}
+.code li{display:flex;gap:14px;padding:0 8px 0 0}
+.code li i{font:normal 14px/1.65 Mono;color:var(--soft);width:44px;text-align:right;flex:none;user-select:none}
+.code li code{white-space:pre-wrap;overflow-wrap:anywhere;padding-left:1.4em;text-indent:-1.4em}
+.out p{font:15.5px/1.55 Mono,monospace;margin:0 0 9px;overflow-wrap:anywhere;padding-left:1.4em;text-indent:-1.4em}
+.code .hit{background:var(--badbg);box-shadow:inset 4px 0 var(--bad)}
+svg{width:100%;display:block;overflow:visible}
+svg text{font-family:Sans;font-size:21px;fill:var(--ink)}
+svg .tick{fill:var(--soft);font-size:19px}
+svg .head,svg .val{font-family:SansB}
+.grid{stroke:var(--rule)}.axis{stroke:var(--ink);stroke-width:1.5}.note{stroke:var(--soft);stroke-dasharray:2 5}
+.fill.bad{fill:var(--bad)}.fill.ok{fill:var(--ok)}.fill.ink{fill:var(--soft)}
+.line{fill:none;stroke-width:3;stroke-linejoin:round}.line.bad{stroke:var(--bad)}.line.ok{stroke:var(--ok)}.line.ink{stroke:var(--soft)}.dash{stroke-dasharray:7 6}
+.dot{stroke:var(--paper);stroke-width:2}.dot.bad{fill:var(--bad)}.dot.ok{fill:var(--ok)}.dot.ink{fill:var(--soft)}
+.mark:hover,.mark:focus{opacity:.8;outline:0}
+#tip{position:fixed;z-index:9;background:var(--ink);color:var(--paper);font-size:17px;padding:6px 12px;pointer-events:none;opacity:0}
+.pair{display:grid;gap:18px}
+.pair div{padding:22px 28px 24px;border-left:10px solid var(--soft);background:var(--water)}
+.pair span,.pair i{display:block;font-style:normal;color:var(--ink)}
+.pair i{color:var(--soft);font-size:21px;margin-top:6px}
+.pair b{display:block;font:400 74px/1.12 Display,serif;margin-top:4px;overflow-wrap:break-word}
+.pair .long b{font-size:46px}.pair sup{font-size:.55em;vertical-align:.62em;line-height:0}
+.pair .bad{border-color:var(--bad);background:var(--badbg)}.pair .bad b{color:var(--bad)}
+.pair .ok{border-color:var(--ok);background:var(--okbg)}.pair .ok b{color:var(--ok)}
+table{border-collapse:collapse;width:100%;font-size:24px}
+th{font:400 20px/1.3 Sans;color:var(--soft);text-align:left;padding:0 14px 8px;border-bottom:2px solid var(--ink)}
+td{padding:14px;border-bottom:1px solid var(--rule);vertical-align:top;overflow-wrap:anywhere}
+td.bad span{background:var(--badbg);box-shadow:-6px 0 0 var(--badbg),6px 0 0 var(--badbg);color:var(--bad);font-family:SansB}
+td.ok span{color:var(--ok);font-family:SansB}
+.java{position:absolute;right:72px;bottom:38px;font-size:18px}
+.java summary{cursor:pointer;color:var(--soft);list-style:none;text-align:right;text-decoration:underline;text-underline-offset:4px}
+.java summary:focus-visible{outline:2px solid var(--ink)}
+.java[open]{left:72px;top:46px;background:var(--ink);padding:26px 32px;display:flex;flex-direction:column;z-index:3}
+.java[open] summary{color:var(--paper)}
+.java pre{white-space:pre-wrap;overflow:auto;color:var(--paper);font-size:18px;line-height:1.6;overflow-wrap:anywhere;margin-top:14px}
+#cover{background:var(--water);padding:0;flex-direction:row}
+#cover .words{padding:120px 0 0 110px;width:880px;position:relative;z-index:1}
+#cover h1{font:400 118px/1 Display,serif;letter-spacing:-.015em}
+#cover p{font-size:29px;margin-top:34px;max-width:680px}
+#cover .key{display:flex;gap:44px;margin-top:64px;font-size:24px}
+#cover .key span::before{content:"";display:inline-block;width:26px;height:26px;margin-right:12px;vertical-align:-5px;background:var(--ok)}
+#cover .key .b::before{background:var(--bad)}
+#cover .how{font-size:20px;color:var(--soft);margin-top:70px}
+#cover svg{position:absolute;right:-150px;top:-60px;width:960px;height:960px}
+#index h2{margin:0 0 20px}
+.lists{columns:4;column-gap:38px;column-fill:auto;height:730px}
+.list h3{font-size:20px;margin:0 0 8px;padding-bottom:5px;border-bottom:2px solid var(--ink)}
+.list h3{break-after:avoid;white-space:nowrap}.list h3 i{font-style:normal;color:var(--soft);font-family:Sans;margin-left:6px}
+.list ol{list-style:none;padding:0;margin-bottom:22px}
+.list a{display:flex;gap:9px;font-size:16.5px;line-height:1.2;color:var(--ink);text-decoration:none;padding:4.6px 0;break-inside:avoid}
+.list a b{font:400 17px/1.15 Display;width:34px;flex:none;color:var(--soft)}
+.list a:hover,.list a:focus-visible{color:var(--bad);outline:0;text-decoration:underline}
+/* narrow screens: one long page */
+.flow #stage{position:static;width:auto;height:auto;transform:none!important}
+.flow .slide,.flow #cover{position:static;display:block;padding:30px 20px 34px;border-bottom:6px double var(--ink)}
+.flow{font-size:18px}.flow h2{font-size:29px}.flow #edge{display:none}
+.flow .body{display:block}.flow .fig,.flow .code{margin-top:26px}
+.flow header{flex-wrap:wrap;gap:6px 14px;font-size:16px}.flow header .group{margin-left:0;width:100%}
+.flow .pair b{font-size:46px}.flow .pair .long b{font-size:27px}.flow table{font-size:17px}.flow td,.flow th{padding-left:6px;padding-right:6px}
+.flow .code ol{font-size:12px}.flow .code li i{width:32px;font-size:11px}
+.flow .java{position:static;margin-top:20px}.flow .java summary{text-align:left}.flow .java pre{font-size:12px}.flow .java[open]{padding:14px}
+.flow #cover .words{padding:20px 0;width:auto}.flow #cover h1{font-size:64px}.flow #cover p{font-size:20px}.flow #cover svg,.flow #cover .how{display:none}.flow #cover .key{flex-direction:column;gap:10px;margin-top:26px;font-size:18px}
+.flow .lists{columns:auto;height:auto}
+@media (prefers-reduced-motion:no-preference){.slide.on .fill,.slide.on .pair div,.slide.on tbody tr{animation:in .35s both}.slide.on tbody tr:nth-child(2),.slide.on .pair div:nth-child(2){animation-delay:.08s}.slide.on tbody tr:nth-child(n+3){animation-delay:.14s}@keyframes in{from{opacity:0}}}
+@media print{@page{size:1600px 900px;margin:0}html,body{height:auto;width:1600px;background:none}#stage{position:static;transform:none!important;height:auto}.slide{display:flex;position:relative;height:900px;break-after:page}#edge,.java,#tip,.how{display:none!important}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;animation:none!important}}
+</style>
+</head>
+<body>
+<main id="stage">
+<section class="slide" id="cover" aria-label="Title">
+<div class="words"><h1>Orekit<br>{{COUNT}} findings</h1>
+<p>Each slide shows one problem as Java alone reproduces it, with Orekit {{COMMIT}} and Hipparchus 5.0.</p>
+<div class="key"><span class="b">what Orekit returns</span><span>what is expected</span></div>
+<p class="how">Arrow keys or the bar below: change slide. O: Java output. I: overview. F: full screen.</p></div>
+<svg viewBox="-500 -500 1000 1000" aria-hidden="true" id="rose"></svg>
+</section>
+<section class="slide" id="index" aria-label="Overview"><h2>Overview</h2><div class="lists">{{LISTS}}</div></section>
+{{SLIDES}}
+<nav id="edge" aria-label="Slides"></nav>
+</main>
+<div id="tip" role="status"></div>
+<script>
+const slides=[...document.querySelectorAll('.slide')],stage=document.getElementById('stage'),edge=document.getElementById('edge'),tip=document.getElementById('tip');
+let now=0;
+slides.forEach((s,i)=>{const a=document.createElement('a');a.href='#'+s.id;a.title=s.getAttribute('aria-label');a.setAttribute('aria-label',a.title);edge.append(a)});
+const flow=()=>document.body.classList.contains('flow');
+function show(i,push=true){now=Math.max(0,Math.min(slides.length-1,i));slides.forEach((s,k)=>s.classList.toggle('on',k===now));[...edge.children].forEach((a,k)=>a.classList.toggle('on',k===now));tip.style.opacity=0;if(push&&!flow())history.replaceState(null,'','#'+slides[now].id)}
+function fit(){const f=innerWidth<900&&innerWidth<innerHeight;document.body.classList.toggle('flow',f);if(f){stage.style.transform='';return}const k=Math.min(innerWidth/1600,innerHeight/900);stage.style.transform=`scale(${k}) translate(-50%,-50%)`}
+const fromHash=()=>{const i=slides.findIndex(s=>'#'+s.id===location.hash);if(i>=0)show(i,false)};
+addEventListener('hashchange',fromHash);addEventListener('resize',fit);
+addEventListener('keydown',e=>{if(flow()||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key,d=slides[now].querySelector('.java');
+ if(k===' '&&e.target.closest('summary,a'))return;
+ if(['ArrowRight','ArrowDown','PageDown',' '].includes(k))show(now+1);else if(['ArrowLeft','ArrowUp','PageUp'].includes(k))show(now-1);
+ else if(k==='Home')show(0);else if(k==='End')show(slides.length-1);else if(k==='i')show(1);else if(k==='o'&&d)d.open=!d.open;
+ else if(k==='Escape'&&d)d.open=false;else if(k==='f')document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();else return;e.preventDefault()});
+let x0=null;addEventListener('touchstart',e=>x0=e.touches[0].clientX,{passive:true});addEventListener('touchend',e=>{const d=e.changedTouches[0].clientX-x0;if(!flow()&&Math.abs(d)>60)show(now+(d<0?1:-1))});
+const over=e=>{const m=e.target.closest?.('.mark');if(!m){tip.style.opacity=0;return}const r=m.getBoundingClientRect();tip.textContent=m.dataset.tip;tip.style.opacity=1;tip.style.left=Math.min(innerWidth-tip.offsetWidth-8,r.left+r.width/2)+'px';tip.style.top=Math.max(4,r.top-tip.offsetHeight-6)+'px'};
+addEventListener('pointerover',over);addEventListener('focusin',over);
+// compass rose of the cover: two graduated rings
+let p='';for(const [r,n,big] of [[470,360,10],[330,72,6]])for(let i=0;i<n;i++){const a=i*2*Math.PI/n,l=i%big?(i%5?12:20):34,c=Math.cos(a),s=Math.sin(a);p+=`M${r*c},${r*s}L${(r-l)*c},${(r-l)*s}`}
+document.getElementById('rose').innerHTML=`<g fill="none" stroke="#B0217A" stroke-width="1.6"><circle r="470"/><circle r="330"/><path d="${p}"/><path d="M0,-410L22,0L0,410L-22,0Z M-410,0L0,-22L410,0L0,22Z"/></g><path d="M0,-410L22,0L0,0Z M0,410L-22,0L0,0Z M410,0L0,22L0,0Z M-410,0L0,-22L0,0Z" fill="#B0217A"/>`;
+fit();show(0,false);fromHash();
+</script>
+</body>
+</html>

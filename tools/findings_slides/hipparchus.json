@@ -1,0 +1,54 @@
+{
+ "hipparchus:ode/org/hipparchus/ode/nonstiff/AdaptiveStepsizeIntegrator.java:231-243": [
+  "        double yDDotOnScale = 0;",
+  "        for (int j = 0; j < scale.length; ++j) {",
+  "            final double ratioDotDot = (yDot1[j] - yDot0[j]) / scale[j];",
+  "            yDDotOnScale += ratioDotDot * ratioDotDot;",
+  "        }",
+  "        yDDotOnScale = FastMath.sqrt(yDDotOnScale) / h;",
+  "",
+  "        // step size is computed such that",
+  "        // h^order * max (||y'/tol||, ||y''/tol||) = 0.01",
+  "        final double maxInv2 = FastMath.max(FastMath.sqrt(yDotOnScale2), yDDotOnScale);",
+  "        final double h1 = (maxInv2 < 1.0e-15) ?",
+  "                           FastMath.max(1.0e-6, 0.001 * FastMath.abs(h)) :",
+  "                           FastMath.pow(0.01 / maxInv2, 1.0 / order);"
+ ],
+ "hipparchus:core/org/hipparchus/analysis/solvers/BracketingNthOrderBrentSolver.java:242-253": [
+  "                // we keep updating the high bracket, try to compensate this",
+  "                final int p = agingA - MAXIMAL_AGING;",
+  "                final double weightA = (1 << p) - 1;",
+  "                final double weightB = p + 1;",
+  "                targetY = (weightA * yA - weightB * REDUCTION_FACTOR * yB) / (weightA + weightB);",
+  "            } else if (agingB >= MAXIMAL_AGING) {",
+  "                // we keep updating the low bracket, try to compensate this",
+  "                final int p = agingB - MAXIMAL_AGING;",
+  "                final double weightA = p + 1;",
+  "                final double weightB = (1 << p) - 1;",
+  "                targetY = (weightB * yB - weightA * REDUCTION_FACTOR * yA) / (weightA + weightB);",
+  "            } else {"
+ ],
+ "hipparchus:core/org/hipparchus/util/FastMath.java:3826-3828": [
+  "        /* half way, round to even */",
+  "        long z = (long) y;",
+  "        return (z & 1) == 0 ? y : y + 1.0;"
+ ],
+ "hipparchus:ode/org/hipparchus/ode/nonstiff/AdaptiveStepsizeIntegrator.java:236-243": [
+  "        yDDotOnScale = FastMath.sqrt(yDDotOnScale) / h;",
+  "",
+  "        // step size is computed such that",
+  "        // h^order * max (||y'/tol||, ||y''/tol||) = 0.01",
+  "        final double maxInv2 = FastMath.max(FastMath.sqrt(yDotOnScale2), yDDotOnScale);",
+  "        final double h1 = (maxInv2 < 1.0e-15) ?",
+  "                           FastMath.max(1.0e-6, 0.001 * FastMath.abs(h)) :",
+  "                           FastMath.pow(0.01 / maxInv2, 1.0 / order);"
+ ],
+ "hipparchus:core/org/hipparchus/analysis/solvers/BracketingNthOrderBrentSolver.java:241-246": [
+  "            if (agingA >= MAXIMAL_AGING) {",
+  "                // we keep updating the high bracket, try to compensate this",
+  "                final int p = agingA - MAXIMAL_AGING;",
+  "                final double weightA = (1 << p) - 1;",
+  "                final double weightB = p + 1;",
+  "                targetY = (weightA * yA - weightB * REDUCTION_FACTOR * yB) / (weightA + weightB);"
+ ]
+}

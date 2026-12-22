@@ -1,0 +1,538 @@
+"""What each slide says. `proof` holds patterns that must occur in the Java output of the finding, so that no number here
+can drift from what Orekit prints. Tones: "bad" is what Orekit returns, "ok" the expected value, "ink" neither."""
+
+P = "src/main/java/org/orekit/"
+H = "hipparchus:"
+BAD, OK, INK = "bad", "ok", "ink"
+
+GROUPS = [("wrong", "Wrong results"), ("input", "Damaged or missing data accepted"), ("fail", "NaN, exceptions and failures"), ("small", "Small or internal")]
+
+SLIDES = []
+
+
+def slide(id, group, area, short, title, what, scope, fig, proof, code=None, note=None):
+    SLIDES.append(dict(id=id, group=group, area=area, short=short, title=title, what=what, scope=scope, fig=fig, proof=proof, code=code, note=note))
+
+
+def pair(title, *items): return dict(kind="pair", title=title, items=items)
+def table(title, head, *rows): return dict(kind="table", title=title, head=head, rows=rows)
+def bars(title, *rows, log=False, legend=None): return dict(kind="bars", title=title, rows=rows, log=log, legend=legend)
+def line(title, series, xticks, unit="", marks=(), step=False, zero=False): return dict(kind="line", title=title, series=series, xticks=xticks, unit=unit, marks=marks, step=step, zero=zero)
+
+
+# ---------------------------------------------------------------- wrong results
+
+slide("F33", "wrong", "Satellite navigation", "GNSS factory propagator: 2,592 km off after 2 h",
+      "A GNSS propagator made through a message’s factory is 2,592 km off after two hours",
+      ["The propagator from `new GNSSPropagator<>(message.factory(inertial, bodyFixed))` gets the mean motion correction Δn₀ also as its rate, `deltaN0Dot`.",
+       "For a GPS message with Δn₀ = 3.79·10⁻⁹ rad/s and no rate, it drifts away from the propagator made from the message itself."],
+      "Anything that starts from `GNSSOrbitalElements.factory`, since all of it gets the same elements.",
+      line("Distance between the two propagators (km)", [("from the factory", BAD, [(900, 40), (3600, 646), (7200, 2592)])],
+           [(0, "0"), (1800, "30 min"), (3600, "1 h"), (5400, "1 h 30"), (7200, "2 h")], zero=True),
+      [r"after 900 s: 40 km", r"after 3600 s: 646 km", r"after 7200 s: 2592 km", r"deltaN0Dot = 3\.79"],
+      (P + "propagation/analytical/gnss/data/GNSSOrbitalElements.java", 467, 471, [469]))
+
+slide("F30", "wrong", "Satellite navigation", "Geostationary BeiDou positions: 700–850 km off",
+      "Positions of geostationary BeiDou satellites are hundreds of kilometres off",
+      ["Two messages of C01 with reference times one hour apart should describe nearly the same orbit. Their positions differ by 703 km and 850 km. For C06, which is not geostationary, it is 0.8 m.",
+       "Orekit uses the same equations for all BeiDou satellites. The BeiDou interface document has other ones for geostationary satellites, with a rotation of 5°."],
+      "Geostationary BeiDou satellites (D2 messages).",
+      bars("Distance between positions from two messages, one hour apart (m)",
+           ("C01, geostationary, as computed", 703418.1, BAD, "703 km"), ("the same, one hour later", 849719.6, BAD, "850 km"),
+           ("C01 with the 5° rotations", 0.4, OK, "0.4 m"), ("C06, not geostationary", 0.8, INK, "0.8 m"), log=True),
+      [r"C01.*0 s after the first: positions differ by 703418\.1 m, by 0\.4 m", r"differ by 849719\.6 m", r"C06.*differ by 0\.8 m"],
+      (P + "propagation/analytical/gnss/GNSSPropagator.java", 330, 334, [330]),
+      note="The geostationary equations used for the 0.4 m were written from memory, not checked against the BeiDou document. The agreement between the two messages supports them.")
+
+slide("F31", "wrong", "Satellite navigation", "GLONASS: up to 439 km jump at midnight in Moscow",
+      "GLONASS positions jump by up to 439 km at midnight in Moscow",
+      ["Each message of `brdc0130.22g` was propagated to the next one of the same satellite, at most 30 minutes later. Normally they agree within metres. With midnight in Moscow (21:00 UTC) in between, they do not.",
+       "The sidereal time is taken for the day of the result, but the Earth’s rotation is counted from the day of the message. One day’s rotation, 360.99°, is counted twice."],
+      "Every GLONASS propagation that crosses 21:00 UTC.",
+      bars("Distance to the next message (m)",
+           ("same day, median of 1,047 pairs", 1.9, OK, "1.9 m"), ("across midnight, smallest of 23", 196e3, BAD, "196 km"), ("across midnight, largest of 23", 439e3, BAD, "439 km"), log=True),
+      [r"median distance to it 1\.9 m for 1047 pairs; 196 to 439 km for the 23 pairs"],
+      (P + "propagation/numerical/GLONASSNumericalPropagator.java", 513, 521, [517, 521]))
+
+slide("F35", "wrong", "Satellite navigation", "GPS messages before 22 Aug 1999 moved by 19.6 years",
+      "RINEX messages from before 22 August 1999 are moved by 19.6 years or more",
+      ["The file states the year in full, but `GNSSDate` takes every week number below 1024 for a truncated one and adds multiples of 1024 weeks.",
+       "How far the date moves also depends on the last date in the Earth orientation data that is loaded."],
+      "Navigation files from before the first GPS week rollover.",
+      pair("Clock date of a GPS message in week 965", ("in the file", "1998-07-05", OK, ""), ("as read", "2037-10-03", BAD, "with Earth orientation data to January 2028")),
+      [r"dated 1998-07-05, week 965, as read: clock date 2037-10-03"],
+      (P + "time/GNSSDate.java", 208, 213, [210, 211, 212]))
+
+slide("F15", "wrong", "Orbits", "Brouwer-Lyddane: tens of kilometres off",
+      "Brouwer-Lyddane positions are tens of kilometres off",
+      ["Compared with a numerical integration of the same zonal terms, from osculating elements at 7,200 km perigee, 97° inclination and e = 0.002. With e = 0.3 it is 20 km off.",
+       "Its velocity differs from the derivative of its position by up to 55 m/s. This shrinks 1000 times when the zonal terms do, so the error is of first order in J₂. For 264 of 1,000 random orbits with e < 0.002, no mean elements are found within 200 iterations."],
+      "All uses of `BrouwerLyddanePropagator`. These formulas date from commit `adf66daf2` (2024-09-23).",
+      bars("Distance to the numerical integration (m)",
+           ("after 600 s", None, None, None), ("Brouwer-Lyddane", 29266, BAD, "29,266"), ("Eckstein-Hechler", 61, OK, "61"),
+           ("after 3,000 s", None, None, None), ("Brouwer-Lyddane", 28861, BAD, "28,861"), ("Eckstein-Hechler", 80, OK, "80"),
+           ("after 20,000 s", None, None, None), ("Brouwer-Lyddane", 22024, BAD, "22,024"), ("Eckstein-Hechler", 60, OK, "60"), log=True),
+      [r"after\s+600 s: Brouwer-Lyddane 29266 m, Eckstein-Hechler 61 m", r"after\s+3000 s: Brouwer-Lyddane 28861 m, Eckstein-Hechler 80 m",
+       r"after 20000 s: Brouwer-Lyddane 22024 m, Eckstein-Hechler 60 m", r"up to 55 m/s", r"up to 0\.055 m/s", r"264 of 1000", r"e = 0\.300.*after\s+600 s: Brouwer-Lyddane 19980 m"])
+
+slide("F44", "wrong", "Time and frames", "C04 files at 12h: UT1 one second off after a leap second",
+      "With C04 files sampled at 12h UTC, UT1 is one second off for twelve hours after a leap second",
+      ["`EOPHistory` compares the date with one second before the entry that follows the leap second. That is the start of the leap second only if the entry is at 0h UTC.",
+       "With `eopc04.15` from Orekit’s tests, UT1−UTC stays at its value from before the leap second until noon."],
+      "The half day after a leap second. One second of UT1 is about 460 m at the equator.",
+      line("UT1−UTC around the leap second of 2015-06-30 (s)",
+           [("C04, values at 12h", BAD, [(-0.999, -0.6766), (1, -0.6767), (6, -0.6768), (11.9, -0.6769), (12, -0.6769, 0), (12, 0.3231, 0), (12.1, 0.3231)]),
+            ("finals2000A", OK, [(-0.999, -0.6766), (0, -0.6766, 0), (0, 0.3233, 0), (1, 0.3233), (6, 0.3232), (11.9, 0.3231), (12.1, 0.3231)])],
+           [(0, "0h, 1 July"), (6, "6h"), (12, "12h")]),
+      [r"T23:00:01\.000 UT1-UTC -0\.6766 s.*-0\.6766 s from finals", r"T01:00:00\.000 UT1-UTC -0\.6767 s.*0\.3233 s", r"T06:00:00\.000 UT1-UTC -0\.6768 s.*0\.3232 s",
+       r"T11:54:00\.000 UT1-UTC -0\.6769 s.*0\.3231 s", r"T12:06:00\.000 UT1-UTC 0\.3231 s.*0\.3231 s"],
+      (P + "frames/EOPHistory.java", 405, 410, [410]))
+
+slide("F7", "wrong", "Time and frames", "Field version: UT1 one second off during a leap second",
+      "UT1 is one second off during a leap second in the field version",
+      ["At 2016-12-31T23:59:60.5, `UT1Scale.offsetFromTAI` gives different results for an `AbsoluteDate` and for a `FieldAbsoluteDate`, which is used for automatic differentiation.",
+       "The first compares the date with one second before the next entry, the second with the entry itself."],
+      "During a leap second. One second of UT1 is about 460 m at the equator.",
+      pair("UT1−TAI at 2016-12-31T23:59:60.5 (s)", ("AbsoluteDate", "−36.4087", OK, ""), ("FieldAbsoluteDate", "−37.4087", BAD, "")),
+      [r"23:59:60\.500.*UT1-TAI: -36\.4087\d+ and -37\.4087"],
+      (P + "frames/EOPHistory.java", 468, 474, [472]))
+
+slide("F4", "wrong", "Time and frames", "Blank rows of finals2000A.all read as zeros",
+      "Blank rows at the end of finals2000A.all are read as zeros",
+      ["IERS files list future dates whose values are still blank. `RapidDataAndPredictionColumnsLoader` turns them into UT1−UTC = 0 and pole = 0.",
+       "Interpolation spreads this into the last valid days: −0.291 s at noon on 2 December, between daily values of −0.2738 and −0.2740."],
+      "Dates from about a day and a half before the end of the predictions. `getEopDataType` returns UNKNOWN on the blank days, but UT1 and transforms give no warning.",
+      line("UT1−UTC at the end of the file of December 2026 (s)",
+           [("UT1−UTC", BAD, [(2, -0.273820), (2.5, -0.291052), (3, -0.274026), (3.5, -0.137026), (4, 0.0)])],
+           [(2, "2 Dec 2027"), (3, "3 Dec"), (4, "4 Dec")], marks=[(3, "last row with data")]),
+      [r"12-02T00:00:00\.000 UT1-UTC = -0\.273820", r"12-02T12:00:00\.000 UT1-UTC = -0\.291052", r"12-03T00:00:00\.000 UT1-UTC = -0\.274026",
+       r"12-03T12:00:00\.000 UT1-UTC = -0\.137026", r"12-04T00:00:00\.000 UT1-UTC = 0\.000000 s, type UNKNOWN"])
+
+slide("F40", "wrong", "Time and frames", "Rotation rate between ITRF versions: wrong sign",
+      "The angular velocity between ITRF realizations has the wrong sign",
+      ["A point fixed on the equator of ITRF-2014 moves in ITRF-93. Its transformed velocity does not match the change of its transformed position over a year.",
+       "`getRotationRate` gives (−0.11, −0.19, 0.07) mas/yr, two rotations one year apart give (0.11, 0.19, −0.07)."],
+      "Velocities between ITRF realizations whose transformation has rotation rates. Positions are not affected.",
+      bars("Velocity of the point in ITRF-93 (mm/yr)",
+           ("x", None, None, None), ("transformed velocity", -2.80, BAD, "−2.80"), ("change of position", -2.80, OK, "−2.80"),
+           ("y", None, None, None), ("transformed velocity", -2.26, BAD, "−2.26"), ("change of position", 2.06, OK, "2.06"),
+           ("z", None, None, None), ("transformed velocity", -8.38, BAD, "−8.38"), ("change of position", 3.38, OK, "3.38")),
+      [r"velocity \{-2\.79\d*; -2\.26\d*; -8\.37\d*\} mm/yr, change of position over one year \{-2\.79\d*; 2\.06\d*; 3\.37\d*\}", r"getRotationRate \{-0\.11; -0\.19; 0\.07\}"],
+      (P + "frames/HelmertTransformation.java", 628, 632, [631, 632]))
+
+slide("F41", "wrong", "Time and frames", "Local orbital frames: wrong rate without acceleration",
+      "Local orbital frames built without acceleration have the wrong angular velocity",
+      ["A zero acceleration counts as unknown, and every frame type then gets the angular velocity of the position. That is right for QSW only; TNW and VNC follow the velocity.",
+       "For ENU the vertical component is 0 instead of 1.327·10⁻³ rad/s."],
+      "Velocities in these frames. Rotations are not affected.",
+      bars("Angular velocity, e = 0.3, true anomaly 1.2 rad (10⁻⁴ rad/s)",
+           ("TNW", None, None, None), ("getRotationRate", 8.940064, BAD, "8.940"), ("from two rotations", 7.581309, OK, "7.581"),
+           ("VNC", None, None, None), ("getRotationRate", 8.940064, BAD, "8.940"), ("from two rotations", 7.581309, OK, "7.581"),
+           ("QSW", None, None, None), ("getRotationRate", 8.940064, INK, "8.940"), ("from two rotations", 8.940064, OK, "8.940")),
+      [r"TNW, e = 0\.3, acceleration zero : getRotationRate \{-0; -0; 0\.0008940064\}, from two rotations \{0; -0; 0\.0007581309\}",
+       r"VNC, e = 0\.3, acceleration zero : getRotationRate \{-0; 0\.0008940064; 0\}", r"QSW, e = 0\.3, acceleration zero", r"ENU, e = 0\.3, acceleration zero.*0\.001327283"],
+      (P + "frames/LOF.java", 384, 392, [389, 390]))
+
+slide("F39", "wrong", "Time and frames", "getPZ9011 ignores its arguments after the first call",
+      "getPZ9011 ignores its arguments after the first call",
+      ["The frame is stored under one key for all conventions and both kinds of Earth orientation data. A second call with other arguments returns the first frame."],
+      "Programs that ask for PZ-90.11 with more than one set of arguments.",
+      table("Two calls in a row", ["Call", "Frame returned"],
+            [("getPZ9011(IERS_2010, true)", INK), ("ITRF-2008, IERS 2010, simple EOP", OK)], [("getPZ9011(IERS_1996, false)", INK), ("the same object: ITRF-2008, IERS 2010, simple EOP", BAD)]),
+      [r"same object true; parent of the second: ITRF-2008/CIO/2010"],
+      (P + "frames/AbstractFrames.java", 649, 659, [654, 655]))
+
+slide("F46", "wrong", "Propagation", "Two impulses at the final date: only one is done",
+      "Of two impulses at the final date, only the first is done",
+      ["Two `ImpulseManeuver` with the same date are both done when the propagation goes on after that date. When it ends there, only the first is.",
+       "The second is also missing if the same propagator then goes on to a later date."],
+      "Several impulses at one date at which a propagation ends.",
+      pair("Mass after two impulses of 0.17 kg, from 500 kg", ("propagated past the date", "499.660 kg", OK, ""), ("propagated to the date, then on", "499.830 kg", BAD, "one impulse is missing")),
+      [r"propagated to 2000\.0 s.*499\.6602\d+ kg at 3000", r"propagated to 1000\.0 s.*499\.8300\d+ kg at 3000"])
+
+slide("F47", "wrong", "Propagation", "Ephemeris at an impulse: state before or after, by length",
+      "At the date of an impulse, an ephemeris gives the state before or after it, depending on its length",
+      ["`DenseOutputModel.getInterpolatedState` returns the first step it meets that contains the date. Its search depends on the number of steps, and two steps share that date."],
+      "Ephemerides generated through an impulse, at the exact date of the impulse.",
+      table("Mass at the date of an impulse from 500 to 483.29 kg", ["Length of the ephemeris", "Mass", "State"],
+            [("600 s", INK), ("483.29 kg", INK), ("after", INK)], [("3,600 s", INK), ("500.00 kg", INK), ("before", BAD)],
+            [("15,600 s", INK), ("483.29 kg", INK), ("after", INK)], [("30,600 s", INK), ("500.00 kg", INK), ("before", BAD)]),
+      [r"of 600\.0 s.*: 483\.29", r"of 3600\.0 s.*: 500\.0", r"of 15600\.0 s.*: 483\.29", r"of 30600\.0 s.*: 500\.0"])
+
+slide("F23", "wrong", "Propagation", "Default tolerances: elements far less accurate",
+      "With the default tolerances, integrating orbital elements is far less accurate than coordinates",
+      ["A tolerance of 1 m applies to each step, and errors in the semi-major axis then grow along the orbit.",
+       "The steps also become sensitive to rounding: two Earth frames that differ by about 10⁻¹⁶ rad led to results 53 m apart in equinoctial elements, and 0.02 mm in Cartesian coordinates."],
+      "Numerical propagation in equinoctial elements, the default, with the default tolerance provider.",
+      bars("Error after one day with gravity 36×36, e = 0.002 (m)",
+           ("tolerance 1 m", None, None, None), ("equinoctial elements", 10180.8, BAD, "10,181"), ("Cartesian coordinates", 608.3, OK, "608"),
+           ("tolerance 1 cm", None, None, None), ("equinoctial elements", 459.1, BAD, "459"), ("Cartesian coordinates", 0.6, OK, "0.6"), log=True),
+      [r"CARTESIAN, tolerance 1\.0 m: 608\.3", r"CARTESIAN, tolerance 0\.01 m: 0\.6", r"EQUINOCTIAL, tolerance 1\.0 m: 10180\.8", r"EQUINOCTIAL, tolerance 0\.01 m: 459\.1", r"5\.3e\+01 m apart", r"1\.6e-05 m apart"])
+
+slide("F20", "wrong", "Propagation", "Tolerance provider ignores the kind of angle",
+      "The default tolerance provider ignores the kind of angle",
+      ["`getTolerances(orbit, type, positionAngleType)` always uses the Jacobian for the true angle, whichever angle is integrated."],
+      "Integration with mean or eccentric angles. Tolerances guide the step size, so the steps change, not the equations.",
+      bars("Tolerance of the longitude argument at perigee, e = 0.7, dP = 10 m (10⁻⁶ rad)",
+           ("mean", None, None, None), ("returned", 1.923077, BAD, "1.923"), ("from the Jacobian", 3.487243, OK, "3.487"),
+           ("eccentric", None, None, None), ("returned", 1.923077, BAD, "1.923"), ("from the Jacobian", 2.064263, OK, "2.064"),
+           ("true", None, None, None), ("returned", 1.923077, INK, "1.923"), ("from the Jacobian", 1.923077, OK, "1.923")),
+      [r"MEAN.*: 1\.92307\d+E-6 rad.*: 3\.48724\d+E-6", r"ECCENTRIC.*: 1\.92307\d+E-6 rad.*: 2\.06426\d+E-6", r"TRUE.*: 1\.92307\d+E-6 rad.*: 1\.92307"],
+      (P + "propagation/ToleranceProvider.java", 187, 191, [191]))
+
+slide("F8", "wrong", "Propagation", "First step differs forward and backward",
+      "The automatic first step differs between forward and backward integration",
+      ["The backward solution of y′ = 1 + 10000 t² mirrors the forward one, so both should start with the same step.",
+       "The estimate of the second derivative is divided by the signed step. Going backward it is negative and loses the `max` that follows."],
+      "Backward integration with adaptive steps. Error control still applies, so this costs rejected steps rather than accuracy.",
+      pair("Size of the first trial step", ("forward", "0.0194", OK, ""), ("backward", "0.0345", BAD, "")),
+      [r"forward 0\.01939\d+, backward -0\.03448"],
+      (H + "ode/org/hipparchus/ode/nonstiff/AdaptiveStepsizeIntegrator.java", 236, 243, [236, 240]))
+
+slide("F9", "wrong", "Gravity and tides", "ICGEM 2.0: periodic terms counted several times",
+      "In ICGEM 2.0 files, periodic terms can be counted several times, depending on line order",
+      ["C₂₀ is valid from 2000 to 2010 and C₃₀ from 2003 to 2005. An annual term of 1.0·10⁻¹⁰ on C₂₀ is tripled if its line comes after the C₃₀ line.",
+       "`copyContainer` splits the time span, but both parts keep the same `TimeDependentHarmonic` objects. The term is then added once per part."],
+      "Fields in the ICGEM 2.0 format. EIGEN-6S, in orekit-data, is in the older 1.0 format and is not affected.",
+      pair("Annual term of C₂₀ as evaluated", ("its line before C₃₀", "1.0·10⁻¹⁰", OK, ""), ("its line after C₃₀", "3.0·10⁻¹⁰", BAD, "")),
+      [r"C30 line after it: C20 \+ 4\.8e-4 = 9\.9999\d+E-11", r"C30 line before it: C20 \+ 4\.8e-4 = 2\.9999\d+E-10"],
+      (P + "forces/gravity/potential/ICGEMFormatReader.java", 557, 561, [560]))
+
+slide("F53", "wrong", "Gravity and tides", "Geoid depends on the field’s reference radius",
+      "The undulation of the geoid depends on the reference radius of the gravity field",
+      ["The same field was given twice, the second time with its zonal terms converted to a reference radius 0.1 % larger. The undulation should not change.",
+       "`getCorrectedCnm` scales the terms of the ellipsoid by the ratio of the radii to the power n/2, for degree n."],
+      "In usual cases the two radii differ by less than 1 m. In proportion, that is 0.1 to 0.2 mm of undulation.",
+      pair("Undulation at 45° north from zonal terms (m)", ("radius 6,378,136 m", "−0.335", OK, ""), ("radius 6,384,515 m", "1.376", BAD, "the same field")),
+      [r"6378136\.46 m: -0\.3353", r"6384514\.59646 m: 1\.3757"],
+      (P + "models/earth/Geoid.java", 339, 349, [348, 349]))
+
+slide("F51", "wrong", "Atmosphere", "Vienna grids jump at the prime meridian",
+      "Vienna grids are not joined at the prime meridian",
+      ["Between the last longitude of the file and the first, values are extrapolated from one side, so they jump at 0°.",
+       "The VMF1 file of the tests gives 0.3204 m at 359.9° and 0.2920 m at 0°. The 5° VMF3 file gives 0.2396 and 0.2642 m."],
+      "Stations just west of the prime meridian, within one grid step.",
+      line("Zenith wet delay at latitude 7.5°, VMF1 (m)",
+           [("VMF1", INK, [(355, .2719), (357.5, .2966), (358.75, .3090), (359.9, .3204)]), ("", INK, [(360, .2920), (361.25, .2763), (362.5, .2606)]), ("jump", BAD, [(359.9, .3204), (360, .2920)])],
+           [(355, "355°"), (357.5, "357.5°"), (360, "0°"), (362.5, "2.5°")], marks=[(360, "prime meridian")]),
+      [r"H18: 355\.0: 0\.2719 357\.5: 0\.2966 358\.75: 0\.3090 359\.9: 0\.3204 0\.0: 0\.2920 1\.25: 0\.2763 2\.5: 0\.2606", r"359\.9: 0\.2396 0\.0: 0\.2642"],
+      (P + "models/earth/troposphere/ViennaModelCoefficientsLoader.java", 361, 364, []))
+
+slide("F54", "wrong", "Atmosphere", "Kp for DTM2000 is not the delayed one",
+      "The Kp values for DTM2000 are not those its interface describes",
+      ["`DTM2000InputParameters` asks for the 3-hour index with a delay of 3 to 6 hours, and for the mean of the last 24 hours.",
+       "`CssiSpaceWeatherData` returns the index of the current 3 hours and the mean of the current calendar day, including the hours still to come."],
+      "Air density by DTM2000 when geomagnetic activity changes quickly.",
+      line("Kp in the storm of 2003-10-29",
+           [("24-hour value", BAD, [(-1, 3.7625, 0), (-0.01, 3.7625), (0, 7.3125), (6.01, 7.3125), (9.01, 7.3125), (12.01, 7.3125), (13, 7.3125, 0)]),
+            ("3-hour value", INK, [(-1, 4.0, 0), (-0.01, 4.0), (0, 4.7), (3, 4.7, 0), (3, 4.0, 0), (5.99, 4.0), (6.01, 9.0), (9, 9.0, 0), (9.01, 8.0), (12, 8.0, 0), (12.01, 7.7), (13, 7.7, 0)])],
+           [(0, "0h"), (3, "3h"), (6, "6h"), (9, "9h"), (12, "12h")], marks=[(6, "storm begins")], zero=True),
+      [r"10-28T23:59:24\.000: 3 hours 4\.0, 24 hours 3\.7625", r"10-29T00:00:00\.000: 3 hours 4\.7, 24 hours 7\.3125", r"T05:59:24\.000: 3 hours 4\.0", r"T06:00:36\.000: 3 hours 9\.0", r"T09:00:36\.000: 3 hours 8\.0", r"T12:00:36\.000: 3 hours 7\.7"],
+      (P + "models/earth/atmosphere/data/CssiSpaceWeatherData.java", 263, 270, [267, 268, 269]))
+
+slide("F11", "wrong", "Atmosphere", "Monthly space weather held constant",
+      "Monthly space weather predictions are held constant instead of interpolated",
+      ["After the last daily prediction only monthly values exist, and `CssiSpaceWeatherData` interpolates between them.",
+       "The loader sets that date at the line `BEGIN MONTHLY_FIT`, which comes after the monthly predictions. It becomes 2096-10-01, the last date of the file, and not 2027-01-15."],
+      "Dates in the long-term predictions, with `SpaceWeather-All-v1.2.txt`.",
+      line("81-day mean of F10.7, middle of 2030", [("F10.7", BAD, [(1, 70.1), (15, 70.1), (30, 70.1), (31, 70.1, 0), (31, 69.5)])],
+           [(1, "1 June"), (15, "15 June"), (31, "1 July")]),
+      [r"last daily predicted date 2096-10-01", r"2030-06-1: 70\.1", r"2030-06-15: 70\.1", r"2030-06-30: 70\.1", r"2030-07-1: 69\.5"],
+      (P + "models/earth/atmosphere/data/CssiSpaceWeatherDataLoader.java", 115, 117, [115, 116]))
+
+slide("F49", "wrong", "Atmosphere", "Modified Hopfield ignores water vapour",
+      "ModifiedHopfieldModel does not use the water vapour pressure",
+      ["The wet zenith delay is the same for dry and for humid air at 288.15 K. The wet refractivity `nw` is computed from the temperature alone."],
+      "Every wet delay from this model.",
+      bars("Wet zenith delay at 288.15 K (mm)", ("0 Pa of vapour", 9.752, BAD, "9.75"), ("1,000 Pa", 9.752, BAD, "9.75"), ("3,000 Pa", 9.752, BAD, "9.75")),
+      [r"pressure of 0\.0 Pa: 0\.0097523", r"pressure of 1000\.0 Pa: 0\.0097523", r"pressure of 3000\.0 Pa: 0\.0097523"],
+      (P + "models/earth/troposphere/ModifiedHopfieldModel.java", 100, 106, [106]))
+
+slide("F34", "wrong", "Satellite navigation", "GLONASS sidereal time loses the precession",
+      "GLONASSDate.getGMST() loses the precession since 2000",
+      ["`computeGMST` divides a number of days by `Constants.JULIAN_CENTURY`, which is in seconds. The terms that depend on the time since 2000 almost vanish.",
+       "`GLONASSDateTest` allows a difference of 3·10⁻³ rad, 0.17°."],
+      "`GLONASSNumericalPropagator` turns by this angle and back, so positions only change through the direction of the Moon and the Sun.",
+      line("GMST minus that of the IERS 2010 conventions (degrees)", [("getGMST()", BAD, [(2000, 0.0), (2012, -0.1537), (2024, -0.3075)])], [(2000, "2000"), (2012, "2012"), (2024, "2024")]),
+      [r"2000-01-01.*: 0\.0000", r"2012-01-01.*: -0\.1537", r"2024-01-01.*: -0\.3075"],
+      (P + "time/GLONASSDate.java", 181, 182, [182]))
+
+slide("F36", "wrong", "Satellite navigation", "GLONASS time of day: Moscow or UTC",
+      "GLONASS messages from RINEX files carry another time of day than the propagator assumes",
+      ["`GLONASSNumericalPropagator` subtracts 3 hours from `getTime()`, so it expects the time of day in Moscow. For RINEX 2 files it stays 0, and for later versions it is in UTC.",
+       "Shown with the accelerations of `brdc0130.22g` set to zero."],
+      "Messages without accelerations. The Moon and the Sun are then put in the wrong direction.",
+      bars("Median distance to the next message, 30 minutes later (m)", ("time as read", 6.4, BAD, "6.4"), ("time of day in Moscow", 1.6, OK, "1.6")),
+      [r"messages without accelerations, propagated.*6\.4 m", r"time of day in Moscow as time.*1\.6 m"],
+      (P + "propagation/numerical/GLONASSNumericalPropagator.java", 265, 265, [265]))
+
+slide("F26", "wrong", "Files", "OEM INTERPOLATION method has no effect",
+      "The INTERPOLATION method of an OEM has no effect on its propagator",
+      ["`HERMITE`, `LAGRANGE` and `LINEAR` give the same position between two states: that of a Hermite interpolation, which also uses the velocities."],
+      "Orbit ephemeris messages that ask for another method than Hermite.",
+      table("Position between two states, degree 1 (m)", ["INTERPOLATION", "x", "y"],
+            [("HERMITE", INK), ("6,971,668.896", OK), ("629,149.823", OK)], [("LAGRANGE", INK), ("6,971,668.896", BAD), ("629,149.823", BAD)], [("LINEAR", INK), ("6,971,668.896", BAD), ("629,149.823", BAD)]),
+      [r"HERMITE.*\{6,971,668\.896\d*; 629,149\.822", r"LAGRANGE.*\{6,971,668\.896", r"LINEAR.*\{6,971,668\.896"],
+      (P + "files/ccsds/ndm/odm/oem/OemSegment.java", 99, 102, []))
+
+slide("F28", "wrong", "Files", "CPF: velocities unused, unknown lines skipped",
+      "In CPF files, velocities are not used and unknown lines are skipped",
+      ["Velocity records (`20`) are stored with the points, but the propagator differentiates the positions instead.",
+       "With `1O` typed for `10` in one position record, the file is read with one position fewer and no message. An empty comment, a line with `00` alone, throws an `ArrayIndexOutOfBoundsException`."],
+      "Laser-ranging predictions with velocity records, or with damaged lines.",
+      table("Velocity at the date of a record (m/s)", ["", "x", "y", "z"],
+            [("in the file", INK), ("1,000", OK), ("2,000", OK), ("3,000", OK)], [("returned", INK), ("−629.06", BAD), ("6,970.62", BAD), ("0", BAD)]),
+      [r"CPF: 4 positions; second velocity in the file \{1,000; 2,000; 3,000\}, interpolated at the same date \{-629\.05\d+; 6,970\.62\d+; 0\}", r"with 1O for 10.*: 3 positions", r"empty comment: java\.lang\.ArrayIndexOutOfBounds"])
+
+# ---------------------------------------------------------------- damaged or missing data
+
+slide("F32", "input", "Satellite navigation", "Truncated navigation file: invented values",
+      "A navigation file that ends within a message gives a message with invented values",
+      ["`Example_GPS_Rinex304.n` was cut inside its first message. The parser returns a message without an error, and fills in what is missing with the defaults of the factory."],
+      "Files cut off by an interrupted download or a full disk.",
+      table("First message, by the last line kept", ["", "a (km)", "e", "i (rad)"],
+            [("whole", INK), ("26,560.5", OK), ("0.010476", OK), ("0.98330", OK)], [("line 11", INK), ("26,560.5", OK), ("0.010476", OK), ("0.97738", BAD)], [("line 9", INK), ("26,000.0", BAD), ("0.00000001", BAD), ("0.97738", BAD)]),
+      [r"one whole message: a = 2\.65605\d+E7, e = 0\.010475\d+, i = 0\.98330", r"after line 11.*a = 2\.65605\d+E7.*i = 0\.97738", r"after line 9.*a = 2\.6E7, e = 1\.0E-8, i = 0\.97738"],
+      (P + "propagation/analytical/gnss/data/GNSSOrbitalElementsFactory.java", 513, 521, [515, 519]))
+
+slide("F56", "input", "Gravity and tides", "BLQ line with a missing column: 7 m tide",
+      "Ocean loading files with a missing column are read with invented values",
+      ["If a line has 10 numbers instead of 11, the last one is split in two: `.00037` becomes `.0003` and `7`. The tides after the gap get the values of their neighbours.",
+       "No error is raised."],
+      "Damaged BLQ files.",
+      table("Amplitudes read (m)", ["Tide", "11 numbers", "one missing"],
+            [("Q₁", INK), ("0.00003", OK), ("0.00082", BAD)], [("Mf", INK), ("0.00082", OK), ("0.00044", BAD)], [("Mm", INK), ("0.00044", OK), ("0.00030", BAD)], [("Ssa", INK), ("0.00037", OK), ("7.0", BAD)]),
+      [r"Q1 3\.0E-5, Mf 8\.2E-4, Mm 4\.4E-4, Ssa 3\.7E-4", r"Q1 8\.2E-4, Mf 4\.4E-4, Mm 3\.0E-4, Ssa 7\.0"],
+      (P + "models/earth/displacement/OceanLoadingCoefficientsBlqParser.java", 56, 60, [57, 60]))
+
+slide("F52", "input", "Atmosphere", "IONEX 9999 “no value” used as data",
+      "In IONEX maps, the “no value” marker 9999 is used as a measurement",
+      ["The files say “9999, if no value available”. Here 9999 was put in place of the values around the North Pole in `gpsg0150.19i`, and `GlobalIonosphereMapModel` used it as a content of electrons."],
+      "Maps that leave places without a value.",
+      pair("Vertical delay of L1 near the pole", ("with the values", "1.5 m", OK, ""), ("with 9999, no value", "162 m", BAD, "")),
+      [r"IONEX maps: 1\.4938", r"no value available, there: 162\.35"],
+      (P + "models/earth/ionosphere/GlobalIonosphereMapModel.java", 113, 113, [113]))
+
+slide("F24", "input", "Files", "Damaged OEM read with data missing",
+      "Damaged OEM files are read without a message, with part of the data missing",
+      ["An orbit ephemeris message with two segments, damaged in three ways. Two of them go unnoticed; the third ends in an exception that does not name the file or the line."],
+      "Files that are incomplete.",
+      table("Reading a damaged OEM", ["Damage", "Result"],
+            [("no states in the first segment", INK), ("one segment, no message", BAD)], [("cut off within a covariance", INK), ("states without covariance, no message", BAD)], [("cut off after META_STOP", INK), ("NullPointerException", BAD)]),
+      [r"OEM with 2 segments: \[4 states.*\] \[4 states", r"without the states of the first: \[4 states[^]]*\]$", r"cut off within the covariance: .*0 covariances", r"cut off before the states: java\.lang\.NullPointerException"])
+
+slide("F25", "input", "Files", "OEM in XML: mandatory elements may be missing",
+      "OEM state vectors in XML may lack mandatory elements",
+      ["The XML form of an orbit ephemeris message is read without an error when an element of a state vector is missing."],
+      "Orbit ephemeris messages in XML.",
+      table("First state as read", ["Element left out", "Result"], [("none", INK), ("x = 7,000,000 m", OK)], [("X", INK), ("x = NaN", BAD)], [("EPOCH", INK), ("date = null", BAD)]),
+      [r"OEM in XML: .*x = 7000000\.0", r"without the first X: .*x = NaN", r"without the first EPOCH: .*first at null"])
+
+slide("F12", "input", "Gravity and tides", "Gap in an ocean tide file becomes NaN",
+      "A coefficient missing from an ocean tide file silently becomes NaN",
+      ["For a wave whose lines are only (2,0) and (3,1), `OceanTidesReader` leaves NaN at (3,0). `OceanTidesWave` then uses every term up to the largest degree and order found."],
+      "Files with gaps. The FES2004 file of orekit-data has none.",
+      pair("Part of the wave in C₃₀", ("a line of zeros for (3,0)", "0.0", OK, ""), ("no line for (3,0)", "NaN", BAD, "")),
+      [r"its part of C30 is NaN; with a line of zeros for \(3,0\) it is 0\.0"],
+      (P + "forces/gravity/potential/OceanTidesReader.java", 158, 163, [161]))
+
+# ---------------------------------------------------------------- NaN, exceptions and failures
+
+slide("F45", "fail", "Propagation", "Backward burn starts without thrust",
+      "A burn propagated backward has no thrust at the first evaluation, and the propagation can fail",
+      ["Going backward, `ConstantThrustManeuver` gives no acceleration at the initial date and 0.8 m/s² one millisecond away. Forward it gives 0.8 at both.",
+       "The change is recorded as valid strictly before the date, but the integrator restarts at the date itself. With a smallest step of 0.1 s it stops: “minimal step size (1.00E-01) reached, integration needs 7.09E-02”."],
+      "Backward propagation that starts in, enters or leaves a burn.",
+      bars("Evaluations for a propagation through a burn", ("forward", 409, OK, "409"), ("backward, mirrored in time", 1189, BAD, "1,189")),
+      [r"forward through a burn, smallest step 1\.0E-6 s: 409", r"backward through a burn, smallest step 1\.0E-6 s: 1189", r"minimal step size \(1\.00E-01\) reached, integration needs 7\.09E-02", r"backward, started in the middle of a burn: acceleration at the start 0\.0 m/s2, 1 ms later 0\.8"],
+      (P + "forces/maneuvers/trigger/IntervalEventTrigger.java", 181, 185, [184]))
+
+slide("F18", "fail", "Orbits", "Decaying TLE: NaN, then an internal error",
+      "A decaying TLE can give NaN positions without an error, and event detection then fails",
+      ["Satellite 22312 of Orekit’s own test file `SatCode-entry`. The position passes close to the Earth’s centre and then becomes NaN, without an exception.",
+       "With a `NodeDetector`, the outcome depends on the end date. The error says nothing about the TLE."],
+      "Two-line elements propagated beyond the decay of the satellite.",
+      table("TLEPropagator after the element epoch", ["", "Result"],
+            [("19 days", INK), ("64 km from the Earth’s centre", BAD)], [("20 days", INK), ("position NaN", BAD)], [("480 h with a NodeDetector", INK), ("position NaN", BAD)], [("481 h with a NodeDetector", INK), ("OrekitInternalError", BAD)]),
+      [r"day 19: \{P\(-32684\.52\d+, -14378\.21\d+, -52829\.57", r"day 20: \{P\(NaN", r"480\.0 hours ends with position \{\(NaN\)", r"481\.0 hours ends with org\.orekit\.errors\.OrekitInternalError"])
+
+slide("F50", "fail", "Atmosphere", "GPT2, GPT2w and GPT3 fail near the South Pole",
+      "GPT2, GPT2w and GPT3 fail near the South Pole",
+      ["The southernmost points of the 5° grids in Orekit’s tests are at −87.5°. South of them, `getWeatherParameters` throws an exception. Near the North Pole it returns a result."],
+      "Stations south of the last row of the grid.",
+      table("Pressure by GPT3", ["Latitude", "Result"],
+            [("90°", INK), ("669.5 hPa", OK)], [("88°", INK), ("670.8 hPa", OK)], [("−87°", INK), ("669.5 hPa", OK)], [("−88°", INK), ("ArrayIndexOutOfBoundsException", BAD)], [("−90°", INK), ("ArrayIndexOutOfBoundsException", BAD)]),
+      [r"latitude 90\.0: 66953\.", r"latitude 88\.0: 67082\.", r"latitude -87\.0: 66954\.", r"latitude -88\.0: java\.lang\.ArrayIndexOutOfBounds", r"latitude -90\.0: java\.lang\.ArrayIndexOutOfBounds"],
+      (P + "models/earth/weather/Grid.java", 88, 91, [90]))
+
+slide("F16", "fail", "Orbits", "Brouwer-Lyddane near 180° returns NaN",
+      "Brouwer-Lyddane accepts mean orbits close to 180° of inclination and returns NaN",
+      ["Mean elements with e = 0.1 at 179.9° and at 180° are accepted. All positions are then NaN, without an exception."],
+      "Retrograde orbits close to the equator.",
+      table("Position after 1,000 s, e = 0.1", ["Mean inclination", "x, y, z"], [("179.9°", INK), ("NaN, NaN, NaN", BAD)], [("180°", INK), ("NaN, NaN, NaN", BAD)]),
+      [r"i = 179\.9 degrees: position after 1000 s = \{\(NaN\)", r"i = 180\.0 degrees: position after 1000 s = \{\(NaN\)"])
+
+slide("F21", "fail", "Orbits", "Retrograde equatorial CircularOrbit: NaN",
+      "A CircularOrbit given by its elements has a NaN position when it is retrograde and equatorial",
+      ["The elements define the position, and `KeplerianOrbit` returns it. `CircularOrbit` computes it from `getHx` and `getHy`, which are NaN within 10⁻¹⁰ rad of i = π."],
+      "Circular elements with an inclination of 180°.",
+      table("Position for i = π (m)", ["", "x", "y"], [("KeplerianOrbit", INK), ("3,782,116.141", OK), ("−5,890,296.894", OK)], [("CircularOrbit", INK), ("NaN", BAD), ("NaN", BAD)]),
+      [r"i = 3\.141592653589793: KeplerianOrbit at \{3,782,116\.141\d*; -5,890,296\.8936\d*; [^}]*\}, CircularOrbit at \{\(NaN\)"],
+      (P + "orbits/CircularOrbit.java", 557, 563, [559, 560]))
+
+slide("F10", "fail", "Gravity and tides", "ICGEM 2.0: NullPointerException outside all intervals",
+      "Dates outside every interval of an ICGEM 2.0 file end in a NullPointerException",
+      ["The coefficient was asked for five years after its last interval. The exception comes from inside `getRawCnm`, with nothing that points to the date or the file."],
+      "Fields in the ICGEM 2.0 format, at dates they do not cover.",
+      pair("C₂₀ five years after the last interval", ("returned", "NullPointerException", BAD, "“this.val$piece” is null")),
+      [r"C20 five years after the last interval: java\.lang\.NullPointerException.*val\$piece"],
+      (P + "forces/gravity/potential/PiecewiseSphericalHarmonics.java", 124, 130, [130]))
+
+# ---------------------------------------------------------------- small or internal
+
+slide("F55", "small", "Atmosphere", "JB2008: infinite density just above 105 km",
+      "JB2008 gives an infinite density within 0.2 nm above 105 km",
+      ["From 1.5·10⁻¹¹ to 1.7·10⁻¹⁰ m above 105 km, the density is infinite. Below and above that range it is normal."],
+      "Calls with an altitude in this range of 0.16 nm.",
+      pair("Density (kg/m³)", ("at 105 km", "2.18·10⁻⁷", OK, ""), ("up to 0.17 nm above", "∞", BAD, "")),
+      [r"density at 105 km: 2\.1795\d+E-7; infinite from 1\.455\d+E-11 to 1\.746\d+E-10 m above"])
+
+slide("F57", "small", "Gravity and tides", "BLQ site with a typing error left out",
+      "A BLQ site whose coordinates cannot be read is left out without a message",
+      ["The only site of the file has `11.92o4` for its longitude, with the letter o. The file is read without an error, and the list of sites is empty."],
+      "Damaged ocean loading files.",
+      pair("Sites", ("in the file", "1", OK, ""), ("read", "0", BAD, "")),
+      [r"typing error in its longitude: 0"])
+
+slide("F27", "small", "Files", "OEM writes NaN as “null”",
+      "An OEM with a NaN coordinate is written with the text “null”",
+      ["`OemParser` reads `NaN` as a coordinate, but cannot read the `null` that the writer puts in its place. The file cannot be read again."],
+      "Writing states that contain NaN.",
+      pair("The coordinate", ("in memory", "NaN", OK, ""), ("in the written file", "null", BAD, "“unable to parse line 18 of file x”")),
+      [r"as written: .* null .*unable to parse line 18"])
+
+slide("F29", "small", "Files", "STK: announced number of points not checked",
+      "The number of points announced in an STK .e file is not checked",
+      ["A file that announces 1,000 points and holds 3 is read without a message, so a file that was cut short goes unnoticed."],
+      "STK ephemeris files that are incomplete.",
+      pair("Ephemeris points", ("announced", "1,000", OK, ""), ("read, without a message", "3", BAD, "")),
+      [r"announces 1000 points: 3 points read"],
+      (P + "files/stk/STKEphemerisFileParser.java", 412, 418, []))
+
+slide("F37", "small", "Satellite navigation", "Group delay always 0 for Galileo and BeiDou",
+      "ClockCorrectionsProvider gives a group delay of 0 for Galileo and BeiDou",
+      ["These messages have two delays with their own getters. `getTgd()`, which the provider uses, stays 0 whatever the message says."],
+      "Clock corrections for Galileo and BeiDou.",
+      pair("Group delay of a Galileo message (s)", ("E5a/E1 in the message", "2.33·10⁻¹⁰", OK, ""), ("from the provider", "0", BAD, "")),
+      [r"E5a/E1 of 2\.328\d+E-10 s: group delay from ClockCorrectionsProvider 0\.0"],
+      (P + "propagation/analytical/gnss/ClockCorrectionsProvider.java", 113, 113, [113]))
+
+slide("F38", "small", "Files", "Short RINEX header line: raw exception",
+      "A RINEX header line shorter than 60 characters ends in a StringIndexOutOfBoundsException",
+      ["Damaged files normally give an `OrekitException` with the line and the file. Here the exception comes from `String` and names neither."],
+      "Damaged RINEX headers.",
+      pair("Header line of 6 characters", ("returned", "StringIndexOutOf­BoundsException", BAD, "Range [60, 6) out of bounds for length 6")),
+      [r"header line of 6 characters: java\.lang\.StringIndexOutOfBoundsException: Range \[60, 6\) out of bounds for length 6"])
+
+slide("F13", "small", "Gravity and tides", "Tides with order above degree: “no data”",
+      "Asking for ocean tides with an order above the degree says there are no data",
+      ["`getOceanTidesWaves(4, 5)` fails although the file goes to 100×100. The largest order found is 4, which never equals the 5 asked for."],
+      "Requests with an order above the degree.",
+      pair("getOceanTidesWaves(4, 5)", ("in the folder", "data up to 100×100", OK, "fes2004_Cnm-Snm.dat"), ("exception", "“no ocean tide data loaded”", BAD, "")),
+      [r"getOceanTidesWaves\(4, 5\) with fes2004_Cnm-Snm\.dat \(up to 100x100\) present: no ocean tide data loaded"],
+      (P + "forces/gravity/potential/OceanTidesReader.java", 184, 186, [184]))
+
+slide("F14", "small", "Gravity and tides", "Pole tides use the mean pole of 2010",
+      "The pole tides use the mean pole of the 2010 edition of the conventions",
+      ["That mean pole is a line extrapolated since 2010. The IERS web pages say that updated chapters 6 and 7 replace it by a secular pole."],
+      "Solid and ocean pole tides.",
+      line("x of the mean pole used for the pole tide (mas)", [("mean pole", INK, [(2005, 70.6), (2015, 137.7), (2024, 206.2)])], [(2005, "2005"), (2015, "2015"), (2024, "2024")], marks=[(2010, "extrapolated from here")], zero=True),
+      [r"2005: .*x = 70\.6", r"2015: .*x = 137\.7", r"2024: .*x = 206\.2, y = 343\.8"],
+      note="The same pages call these updates working versions, not an approved edition. The size of the difference was not determined. Sources: iers-conventions.obspm.fr/chapter7.php and conventions_versions.php")
+
+slide("F17", "small", "Orbits", "Mean elements: one iteration too many reported",
+      "FixedPointConverter reports one iteration too many when it fails",
+      ["The converter from osculating to mean elements stops after its limit of 200 iterations. The message says 201."],
+      "The text of the exception.",
+      pair("Iterations", ("limit", "200", OK, ""), ("in the message", "201", BAD, "“… mean parameters after 201 iterations”")),
+      [r"200 iterations allowed: .* after 201 iterations"])
+
+slide("F19", "small", "Propagation", "Events depend on earlier use of the propagator",
+      "Events found on an analytical propagator can depend on its earlier use",
+      ["Six elevation detectors on a low orbit, 20 days backward. A propagator that first went forward finds one pass fewer, because `EventState.init` does not clear `earliestTimeConsidered`.",
+       "The missing pass lasts 289 s, less than the check interval of 600 s. It is only found through events of the other detectors."],
+      "Passes shorter than the check interval, when detectors are used again.",
+      table("Rises and sets, 20 days backward", ["Propagator", "Events"], [("new", INK), ("468", OK)], [("first went forward", INK), ("466", BAD)], [("first went forward, new detectors", INK), ("468", OK)]),
+      [r"468 with a new propagator", r"466 with one that first went forward", r"468 with one that first went forward, then with new detectors"])
+
+slide("F5", "small", "Time and frames", "“Without cached tides” adds tides",
+      "getEOPHistoryWithoutCachedTidalCorrection() adds tides to a history built without them",
+      ["For a history with `simpleEOP = true`, which has no tidal corrections, the returned history has them."],
+      "Histories built with simple EOP.",
+      pair("UT1−UTC (s)", ("history without tides", "−0.0033907", OK, ""), ("the one it returns", "−0.0034228", BAD, "")),
+      [r"UT1-UTC = -0\.0033907\d+; .*: -0\.0034227"],
+      (P + "frames/EOPHistory.java", 275, 279, [277]))
+
+slide("F6", "small", "Time and frames", "Non-interpolating transform interpolates UT1",
+      "getNonInterpolatingTransform still interpolates UT1 when tides are on",
+      ["`TIRFProvider.getNonInterpolatingProvider` keeps the original UT1 scale, which uses the hourly cache of tidal corrections."],
+      "Transforms to Earth-fixed frames with tides.",
+      pair("Largest difference from a chain without any cache", ("found", "2.9·10⁻¹⁴ rad", BAD, "on the dates tried")),
+      [r"differs from a chain without any cache by up to 2\.853\d+E-14 rad"],
+      (P + "frames/TIRFProvider.java", 73, 75, [74]))
+
+slide("F22", "small", "Orbits", "Kepler’s equation fails at e = 0.99999",
+      "Kepler’s equation occasionally fails for extremely eccentric circular and equinoctial orbits",
+      ["Orbits with e = 0.99999 were shifted by 1 s from 100,000 places. Some shifts end in “unable to compute eccentric … argument from the mean one after 50 iterations”.",
+       "No failure was seen at e = 0.9999."],
+      "Eccentricities very close to 1.",
+      bars("Failures in 100,000 shifts, e = 0.99999", ("EquinoctialOrbit", 7, BAD, "7"), ("CircularOrbit", 3, BAD, "3"), ("KeplerianOrbit", 0, OK, "0")),
+      [r"e = 0\.99999, .*CircularOrbit throws 3 times, EquinoctialOrbit 7, KeplerianOrbit 0", r"e = 0\.9999, .*CircularOrbit throws 0 times, EquinoctialOrbit 0"])
+
+slide("F42", "small", "Time and frames", "Pole position depends on the kind of date",
+      "The pole from EOPHistory.getPoleCorrection depends on the kind of date",
+      ["The version for `AbsoluteDate` interpolates two days with their rates, the one for `FieldAbsoluteDate` four days without rates."],
+      "Results with and without automatic differentiation.",
+      pair("Largest difference, 1995 to 2026", ("in x of the pole", "0.14 mas", BAD, "about 4 mm on the ground")),
+      [r"differ by up to 6\.685e-10 rad \(0\.1379 mas\)"])
+
+slide("F43", "small", "Time and frames", "ENU and NED fail exactly above a pole",
+      "ENU and NED fail exactly above a pole when the acceleration is known",
+      ["At position (0, 0, 7000 km), Orekit chooses +y as east if the acceleration is unknown. With a known one it throws “cannot normalize a zero norm vector”.",
+       "`LofOffset` behaves the same way: `getAttitudeRotation` works there and `getAttitude` throws."],
+      "Positions with x = y = 0 exactly.",
+      table("Above the pole", ["Call", "Result"],
+            [("ENU, acceleration zero", INK), ("rotation", OK)], [("ENU, acceleration known", INK), ("exception", BAD)], [("getAttitudeRotation, ENU or NED", INK), ("rotation", OK)], [("getAttitude, ENU or NED", INK), ("exception", BAD)]),
+      [r"acceleration \{0; 0; 0\}: 0\.7071", r"acceleration \{0; 0; -8\}: .*cannot normalize a zero norm vector", r"ENU over the pole: getAttitudeRotation gives an angle.*getAttitude: cannot normalize", r"NED over the pole"])
+
+slide("F2", "small", "Math and time", "new TimeOffset(-1e-20) is not normalized",
+      "new TimeOffset(-1e-20) is not normalized",
+      ["It holds −1 s and 10¹⁸ attoseconds, one attosecond more than the largest value allowed. It is worth zero but does not behave like zero."],
+      "Negative values smaller than half an attosecond.",
+      table("new TimeOffset(-1e-20)", ["Call", "Result"], [("toDouble()", INK), ("0.0", OK)], [("isZero()", INK), ("false", BAD)], [("equals(ZERO)", INK), ("false", BAD)], [("compareTo(ZERO)", INK), ("−1", BAD)]),
+      [r"-1 s \+ 1000000000000000000 as; isZero = false, toDouble = 0\.0, equals ZERO = false, compareTo ZERO = -1"],
+      (P + "time/TimeOffset.java", 249, 253, [253]))
+
+slide("F3", "small", "Math and time", "TimeOffset.divide rounds negatives inconsistently",
+      "TimeOffset.divide rounds negative values inconsistently",
+      ["Half an attosecond below zero is rounded away from zero, a third of a second below zero towards zero."],
+      "Divisions of negative offsets, by one attosecond.",
+      table("Division of negative offsets", ["Division", "Result", "Rounded"], [("−1 as ÷ 2", INK), ("−1 as", INK), ("away from zero", BAD)], [("−1 s ÷ 3", INK), ("−0.333333333333333333 s", INK), ("towards zero", BAD)]),
+      [r"\(-1 as\) / 2 = -1 s \+ 999999999999999999 as; \(-1 s\) / 3 = -1 s \+ 666666666666666667 as"])
+
+slide("F48", "small", "Math and time", "Root solver weight starts over after 32 steps",
+      "A weight in BracketingNthOrderBrentSolver starts over after 32 steps",
+      ["The weight is computed with 32-bit integers, so it returns to 0 when one end of the bracket has stayed in place 34 times.",
+       "The solver still converges. The points it tries change, and with them the last digits of event dates. A straight line from −100 to 0 with its root at −10⁻¹³ takes 47 evaluations."],
+      "Roots almost at one end of a bracket more than 2³⁴ times wider than the accuracy.",
+      pair("(1 << p) − 1 for p = 32", ("2³² − 1", "4,294,967,295", OK, ""), ("as an int", "0", BAD, "")),
+      [r"47 evaluations.*\(1 << 32\) - 1 = 0"],
+      (H + "core/org/hipparchus/analysis/solvers/BracketingNthOrderBrentSolver.java", 241, 246, [244]))
+
+slide("F1", "small", "Math and time", "FastMath.rint(-0.5) loses the sign of zero",
+      "FastMath.rint(-0.5) returns 0.0, not −0.0",
+      ["Values between −0.5 and 0 keep their sign. Exactly half way, the sign is lost, unlike in `Math.rint`."],
+      "The sign of a zero.",
+      pair("rint(−0.5)", ("Math", "−0.0", OK, ""), ("FastMath", "0.0", BAD, "")),
+      [r"FastMath\.rint\(-0\.5\) = 0\.0, Math\.rint\(-0\.5\) = -0\.0"],
+      (H + "core/org/hipparchus/util/FastMath.java", 3826, 3828, [3828]))

@@ -1,0 +1,161 @@
+F24   OEM with 2 segments: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 1 covariances] [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
+F24   without the states of the first: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
+F24   cut off within the covariance: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
+F24   cut off before the states: java.lang.NullPointerException: Cannot invoke "org.orekit.files.ccsds.ndm.odm.oem.OemData.validate(double)" because "this.currentBlock" is null
+F25   OEM in XML: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
+F25   without the first X: [4 states, the first at 2020-01-01T00:00:00.000Z x = NaN, 0 covariances]
+F25   without the first EPOCH: [4 states, the first at null x = 7000000.0, 0 covariances]
+F26   INTERPOLATION = HERMITE, degree 1: position between two states {6,971,668.896044999; 629,149.8229675001; 0}
+F26   INTERPOLATION = LAGRANGE, degree 1: position between two states {6,971,668.896044999; 629,149.8229675001; 0}
+F26   INTERPOLATION = LINEAR, degree 1: position between two states {6,971,668.896044999; 629,149.8229675001; 0}
+F27   state with a NaN as written: 2020-01-01T00:00:00.000 7000.0 0.0 null -0.0 7.0 0.0; read again: org.orekit.errors.OrekitException: unable to parse line 18 of file x:
+F28   CPF: 4 positions; second velocity in the file {1,000; 2,000; 3,000}, interpolated at the same date {-629.0554833333; 6,970.6234333333; 0}
+F28   CPF with 1O for 10 in the second position record: 3 positions; second velocity in the file {1,000; 2,000; 3,000}, interpolated at the same date {-1,045.9100166667; 6,920.3593833333; 0}
+F28   CPF with an empty comment: java.lang.ArrayIndexOutOfBoundsException: Index 1 out of bounds for length 0
+F29   STK file that announces 1000 points: 3 points read
+F49   modified Hopfield, wet zenith delay with a water vapour pressure of 0.0 Pa: 0.009752380426583994 m
+F49   modified Hopfield, wet zenith delay with a water vapour pressure of 1000.0 Pa: 0.009752380426583994 m
+F49   modified Hopfield, wet zenith delay with a water vapour pressure of 3000.0 Pa: 0.009752380426583994 m
+F50   GPT3 pressure at latitude 90.0: 66953.12530774597 Pa
+F50   GPT3 pressure at latitude 88.0: 67082.66863930906 Pa
+F50   GPT3 pressure at latitude -87.0: 66954.49901439152 Pa
+F50   GPT3 pressure at latitude -88.0: java.lang.ArrayIndexOutOfBoundsException: Index -1 out of bounds for length 36
+F50   GPT3 pressure at latitude -90.0: java.lang.ArrayIndexOutOfBoundsException: Index -1 out of bounds for length 36
+F51   zenith wet delay (m) at latitude 7.5 by longitude, vmf1-tropospheric-coefficients/VMFG_20181119.H18: 355.0: 0.2719 357.5: 0.2966 358.75: 0.3090 359.9: 0.3204 0.0: 0.2920 1.25: 0.2763 2.5: 0.2606 5.0: 0.2533
+F51   zenith wet delay (m) at latitude 7.5 by longitude, vmf3-5x5-tropospheric-coefficients/VMF3_20181125.H00: 355.0: 0.2729 357.5: 0.2559 358.75: 0.2474 359.9: 0.2396 0.0: 0.2642 1.25: 0.2478 2.5: 0.2314 5.0: 0.1987
+F52   vertical delay of L1 near the pole from IONEX maps: 1.493826517110352 m
+F52   vertical delay of L1 near the pole from IONEX maps with 9999, no value available, there: 162.35621026724357 m
+F53   undulation at 45 degrees north from zonal terms given for a radius of 6378136.46 m: -0.33532037742872406 m
+F53   undulation at 45 degrees north from zonal terms given for a radius of 6384514.59646 m: 1.3757014688676494 m
+F54   Kp at 2003-10-28T23:59:24.000: 3 hours 4.0, 24 hours 3.7625
+F54   Kp at 2003-10-29T00:00:00.000: 3 hours 4.7, 24 hours 7.3125
+F54   Kp at 2003-10-29T05:59:24.000: 3 hours 4.0, 24 hours 7.3125
+F54   Kp at 2003-10-29T06:00:36.000: 3 hours 9.0, 24 hours 7.3125
+F54   Kp at 2003-10-29T09:00:36.000: 3 hours 8.0, 24 hours 7.3125
+F54   Kp at 2003-10-29T12:00:36.000: 3 hours 7.7, 24 hours 7.3125
+F55   JB2008 density at 105 km: 2.179510809810737E-7; infinite from 1.4551915228366852E-11 to 1.7462298274040222E-10 m above; then 2.1795108324725114E-7
+F56   amplitudes read from  .00352 .00123 .00080 .00032 .00187 .00112 .00063 .00003 .00082 .00044 .00037: Q1 3.0E-5, Mf 8.2E-4, Mm 4.4E-4, Ssa 3.7E-4
+F56   amplitudes read from  .00352 .00123 .00080 .00032 .00187 .00112 .00003 .00082 .00044 .00037: Q1 8.2E-4, Mf 4.4E-4, Mm 3.0E-4, Ssa 7.0
+F57   sites read from a file whose only site has a typing error in its longitude: 0
+F11   last daily predicted date 2096-10-01T00:00:00.000, last date in the file 2096-10-01T00:00:00.000
+F11   81-day F10.7 on 2030-06-1: 70.1
+F11   81-day F10.7 on 2030-06-15: 70.1
+F11   81-day F10.7 on 2030-06-30: 70.1
+F11   81-day F10.7 on 2030-07-1: 69.5
+F15   e = 0.002, zonal terms times 1.000: velocity and derivative of position differ by up to 55 m/s in Brouwer-Lyddane, 1e-08 in Eckstein-Hechler
+F15   e = 0.002, zonal terms times 0.001: velocity and derivative of position differ by up to 0.055 m/s in Brouwer-Lyddane, 1e-08 in Eckstein-Hechler
+F15   e = 0.002, distance to numerical integration of the same terms after     0 s: Brouwer-Lyddane 0 m, Eckstein-Hechler 0 m
+F15   e = 0.002, distance to numerical integration of the same terms after   600 s: Brouwer-Lyddane 29266 m, Eckstein-Hechler 61 m
+F15   e = 0.002, distance to numerical integration of the same terms after  3000 s: Brouwer-Lyddane 28861 m, Eckstein-Hechler 80 m
+F15   e = 0.002, distance to numerical integration of the same terms after 20000 s: Brouwer-Lyddane 22024 m, Eckstein-Hechler 60 m
+F15   e = 0.300, zonal terms times 1.000: velocity and derivative of position differ by up to 43 m/s in Brouwer-Lyddane
+F15   e = 0.300, zonal terms times 0.001: velocity and derivative of position differ by up to 0.043 m/s in Brouwer-Lyddane
+F15   e = 0.300, distance to numerical integration of the same terms after     0 s: Brouwer-Lyddane 0 m
+F15   e = 0.300, distance to numerical integration of the same terms after   600 s: Brouwer-Lyddane 19980 m
+F15   e = 0.300, distance to numerical integration of the same terms after  3000 s: Brouwer-Lyddane 20334 m
+F15   e = 0.300, distance to numerical integration of the same terms after 20000 s: Brouwer-Lyddane 16294 m
+F15 F17 200 iterations allowed: unable to compute Brouwer-Lyddane mean parameters after 201 iterations
+F15   no Brouwer-Lyddane mean elements with tolerance 1.0E-13 for 264 of 1000 orbits with e < 0.002
+F15 F17 200 iterations allowed: unable to compute Brouwer-Lyddane mean parameters after 201 iterations
+F15   no Brouwer-Lyddane mean elements with tolerance 1.0E-10 for 262 of 1000 orbits with e < 0.002
+F16   Brouwer-Lyddane from mean elements, e = 0.1, i = 179.9 degrees: position after 1000 s = {(NaN); (NaN); (NaN)}
+F16   Brouwer-Lyddane from mean elements, e = 0.1, i = 180.0 degrees: position after 1000 s = {(NaN); (NaN); (NaN)}
+F18   decaying TLE, day 19: {P(-32684.522897064737, -14378.213165209318, -52829.57558927791), V(1414208.0289860948, -516678.9474207129, -1019227.3873386838), A(0.0, 0.0, 0.0)}
+F18   decaying TLE, day 20: {P(NaN, NaN, NaN), V(NaN, NaN, NaN), A(0.0, 0.0, 0.0)}
+F18   propagation with a NodeDetector for 480.0 hours ends with position {(NaN); (NaN); (NaN)}
+F18   propagation with a NodeDetector for 480.5 hours ends with org.orekit.errors.OrekitInternalError: internal error, please notify development team by creating a new topic at https://forum.orekit.org
+F18   propagation with a NodeDetector for 481.0 hours ends with org.orekit.errors.OrekitInternalError: internal error, please notify development team by creating a new topic at https://forum.orekit.org
+F18   propagation with a NodeDetector for 481.5 hours ends with position {(NaN); (NaN); (NaN)}
+F19   rises and sets over 6 stations, 20 days backward: 468 with a new propagator
+F19   rises and sets over 6 stations, 20 days backward: 466 with one that first went forward
+F19   rises and sets over 6 stations, 20 days backward: 468 with one that first went forward, then with new detectors
+F4    2027-12-02T00:00:00.000 UT1-UTC = -0.273820 s, type PREDICTED (last row with data: 2027-12-03, blank rows follow)
+F4    2027-12-02T12:00:00.000 UT1-UTC = -0.291052 s, type PREDICTED (last row with data: 2027-12-03, blank rows follow)
+F4    2027-12-03T00:00:00.000 UT1-UTC = -0.274026 s, type PREDICTED (last row with data: 2027-12-03, blank rows follow)
+F4    2027-12-03T12:00:00.000 UT1-UTC = -0.137026 s, type PREDICTED (last row with data: 2027-12-03, blank rows follow)
+F4    2027-12-04T00:00:00.000 UT1-UTC = 0.000000 s, type UNKNOWN (last row with data: 2027-12-03, blank rows follow)
+F5    history built without tides: UT1-UTC = -0.003390724187548946; its getEOPHistoryWithoutCachedTidalCorrection(): -0.0034227583459118336
+F6    getNonInterpolatingTransform with tides differs from a chain without any cache by up to 2.853277126512138E-14 rad
+F7    2016-12-31T23:59:59.500 UT1-UTC: double version -0.40870248255717445, field version -0.40870248255717445; UT1-TAI: -36.408702482557175 and -36.408702482557175
+F7    2016-12-31T23:59:60.500 UT1-UTC: double version 0.5912975058142799, field version -0.40870249418572013; UT1-TAI: -36.40870249418572 and -37.40870249418572
+F7    2017-01-01T00:00:00.500 UT1-UTC: double version 0.5912974941633082, field version 0.5912974941633082; UT1-TAI: -36.40870250583669 and -36.40870250583669
+F22   e = 0.99, shifted by 1 s from 100,000 places: CircularOrbit throws 0 times, EquinoctialOrbit 0, KeplerianOrbit 0
+F22   e = 0.9999, shifted by 1 s from 100,000 places: CircularOrbit throws 0 times, EquinoctialOrbit 0, KeplerianOrbit 0
+F22   e = 0.99999, shifted by 1 s from 100,000 places: CircularOrbit throws 3 times, EquinoctialOrbit 7, KeplerianOrbit 0
+F21   i = 3.141592652589793: KeplerianOrbit at {3,782,116.1410769783; -5,890,296.893655276; 0.0058902981}, CircularOrbit at {3,782,116.1410769783; -5,890,296.893655276; 0.0058902981}
+F21   i = 3.141592653589793: KeplerianOrbit at {3,782,116.1410769783; -5,890,296.893655276; 0.0000000007}, CircularOrbit at {(NaN); (NaN); (NaN)}
+F20   tolerance of the MEAN longitude argument for 10 m at perigee, e = 0.7: 1.9230769230769234E-6 rad; from the Jacobian for this angle: 3.4872432205836615E-6
+F20   tolerance of the ECCENTRIC longitude argument for 10 m at perigee, e = 0.7: 1.9230769230769234E-6 rad; from the Jacobian for this angle: 2.0642626487559336E-6
+F20   tolerance of the TRUE longitude argument for 10 m at perigee, e = 0.7: 1.9230769230769234E-6 rad; from the Jacobian for this angle: 1.9230769230769234E-6
+F23   CARTESIAN, tolerance 1.0 m: 608.3 m off after a day
+F23   CARTESIAN, tolerance 0.01 m: 0.6 m off after a day
+F23   CARTESIAN, tolerance 1 m: usual and exact Earth frame lead to positions 1.6e-05 m apart
+F23   EQUINOCTIAL, tolerance 1.0 m: 10180.8 m off after a day
+F23   EQUINOCTIAL, tolerance 0.01 m: 459.1 m off after a day
+F23   EQUINOCTIAL, tolerance 1 m: usual and exact Earth frame lead to positions 5.3e+01 m apart
+F45   forward, started in the middle of a burn: acceleration at the start 0.8 m/s2, 1 ms later 0.8
+F45   forward through a burn, smallest step 1.0E-6 s: 409 evaluations, mass 364.0378382696096
+F45   forward through a burn, smallest step 0.1 s: 409 evaluations, mass 364.0378382696096
+F45   backward, started in the middle of a burn: acceleration at the start 0.0 m/s2, 1 ms later 0.8
+F45   backward through a burn, smallest step 1.0E-6 s: 1189 evaluations, mass 635.9621607462586
+F45   backward through a burn, smallest step 0.1 s: 258 evaluations, minimal step size (1.00E-01) reached, integration needs 7.09E-02
+F46   two impulses of 0.17 kg after 1000 s, propagated to 2000.0 s and then on to 3000 s, 499.6602101051816 kg at 2000.0 s, 499.6602101051816 kg at 3000.0 s
+F46   two impulses of 0.17 kg after 1000 s, propagated to 1000.0 s and then on to 3000 s, 499.8300761784857 kg at 1000.0 s, 499.8300761784857 kg at 3000.0 s
+F43   ENU over the pole: getAttitudeRotation gives an angle of 1.5707963267948963, getAttitude: cannot normalize a zero norm vector
+F43   NED over the pole: getAttitudeRotation gives an angle of 3.141592653589793, getAttitude: cannot normalize a zero norm vector
+F47   ephemeris of 600.0 s, mass at the date of an impulse from 500 to 483.29 kg: 483.2903240145251
+F47   ephemeris of 3600.0 s, mass at the date of an impulse from 500 to 483.29 kg: 500.0
+F47   ephemeris of 15600.0 s, mass at the date of an impulse from 500 to 483.29 kg: 483.2903240145251
+F47   ephemeris of 30600.0 s, mass at the date of an impulse from 500 to 483.29 kg: 500.0
+F48   solver of order 5 on a straight line from -100 to 0 with its root at -1e-13: 47 evaluations, the low end moves each time; (1 << 32) - 1 = 0
+F9    annual term of 1e-10 on C20, a quarter of a year after its start, with the C30 line after it: C20 + 4.8e-4 = 9.999999997989048E-11
+F9    annual term of 1e-10 on C20, a quarter of a year after its start, with the C30 line before it: C20 + 4.8e-4 = 2.9999999993967144E-10
+F10   C20 five years after the last interval: java.lang.NullPointerException: Cannot invoke "org.orekit.forces.gravity.potential.PiecewisePart.computeCnm(int, int, double[], org.hipparchus.util.SinCos[][])" because "this.val$piece" is null
+F12   ocean tide wave with only (2,0) and (3,1) in the file: its part of C30 is NaN; with a line of zeros for (3,0) it is 0.0
+F13   getOceanTidesWaves(4, 5) with fes2004_Cnm-Snm.dat (up to 100x100) present: no ocean tide data loaded
+F14   2005: mean pole used for the pole tide x = 70.6, y = 352.5 mas
+F14   2015: mean pole used for the pole tide x = 137.7, y = 349.5 mas
+F14   2024: mean pole used for the pole tide x = 206.2, y = 343.8 mas
+F30   BeiDou C01 (D2, geostationary), messages with reference times one hour apart,    0 s after the first: positions differ by 703418.1 m, by 0.4 m with the rotations for geostationary satellites
+F30   BeiDou C01 (D2, geostationary), messages with reference times one hour apart, 3600 s after the first: positions differ by 849719.6 m, by 0.3 m with the rotations for geostationary satellites
+F30   BeiDou C06 (D1), messages with reference times one hour apart,    0 s after the first: positions differ by 0.8 m
+F30   BeiDou C06 (D1), messages with reference times one hour apart, 3600 s after the first: positions differ by 0.9 m
+F31   GLONASS messages as read, propagated to the next one within 30 minutes: median distance to it 1.9 m for 1047 pairs; 196 to 439 km for the 23 pairs with midnight in Moscow in between
+F36   GLONASS messages without accelerations, propagated to the next one within 30 minutes: median distance to it 6.4 m for 1047 pairs
+F36   GLONASS messages without accelerations, with the time of day in Moscow as time, propagated to the next one within 30 minutes: median distance to it 1.6 m for 1047 pairs
+F32   RINEX file with one whole message: a = 2.6560527148649856E7, e = 0.01047585485503, i = 0.9833041013284, crc = 252.59375, week 2147
+F32   RINEX file cut after line 11, within its only message: a = 2.6560527148649856E7, e = 0.01047585485503, i = 0.9773843811168246, crc = 0.0, week 2147
+F32   RINEX file cut after line 9, within its only message: a = 2.6E7, e = 1.0E-8, i = 0.9773843811168246, crc = 0.0, week 2147
+F33   GPS message with deltaN0 = 3.794800925833E-9, deltaN0Dot = 0.0; in the propagator from message.factory(...) deltaN0Dot = 3.794800925833E-9
+F33   distance to the propagator made from the message itself after 900 s: 40 km
+F33   distance to the propagator made from the message itself after 3600 s: 646 km
+F33   distance to the propagator made from the message itself after 7200 s: 2592 km
+F34   GLONASSDate.getGMST() on 2000-01-01 minus that of the IERS 2010 conventions at the same Julian date: 0.0000 degrees
+F34   GLONASSDate.getGMST() on 2012-01-01 minus that of the IERS 2010 conventions at the same Julian date: -0.1537 degrees
+F34   GLONASSDate.getGMST() on 2024-01-01 minus that of the IERS 2010 conventions at the same Julian date: -0.3075 degrees
+F35   GPS message dated 1998-07-05, week 965, as read: clock date 2037-10-03T23:59:42.000Z, reference date 2037-10-03T23:59:42.000Z; rollover reference 2028-01-22
+F37   Galileo message with a group delay E5a/E1 of 2.328306436539E-10 s: group delay from ClockCorrectionsProvider 0.0 s
+F38   RINEX file with a header line of 6 characters: java.lang.StringIndexOutOfBoundsException: Range [60, 6) out of bounds for length 6
+F39   getPZ9011(IERS_2010, true), then getPZ9011(IERS_1996, false): same object true; parent of the second: ITRF-2008/CIO/2010-based ITRF simple EOP
+F40   ITRF-2014 to ITRF-93, point fixed in ITRF-2014: velocity {-2.799999882; -2.264545716; -8.3751953314} mm/yr, change of position over one year {-2.7999999002; 2.0645456263; 3.3751952057} mm
+F40   ITRF-2014 to ITRF-93 getRotationRate {-0.11; -0.19; 0.07}, from two rotations {0.1100000004; 0.1899999996; -0.0700000004} mas/yr
+F41   inertial to QSW, e = 0.3, acceleration known: getRotationRate {0; -0; 0.0008940064}, from two rotations {-0; 0; 0.0008940064}
+F41   inertial to QSW, e = 0.3, acceleration zero : getRotationRate {-0; 0; 0.0008940064}, from two rotations {-0; 0; 0.0008940064}
+F41   inertial to TNW, e = 0.3, acceleration known: getRotationRate {-0; -0; 0.0007581309}, from two rotations {0; -0; 0.0007581309}
+F41   inertial to TNW, e = 0.3, acceleration zero : getRotationRate {-0; -0; 0.0008940064}, from two rotations {0; -0; 0.0007581309}
+F41   inertial to VNC, e = 0.3, acceleration known: getRotationRate {0; 0.0007581309; 0}, from two rotations {0; 0.0007581309; 0}
+F41   inertial to VNC, e = 0.3, acceleration zero : getRotationRate {-0; 0.0008940064; 0}, from two rotations {0; 0.0007581309; 0}
+F41   inertial to ENU, e = 0.3, acceleration known: getRotationRate {0.0001758882; 0.0008765334; 0.001327283}, from two rotations {0.0001758882; 0.0008765334; 0.001327283}
+F41   inertial to ENU, e = 0.3, acceleration zero : getRotationRate {0.0001758882; 0.0008765334; 0}, from two rotations {0.0001758882; 0.0008765334; 0.001327283}
+F42   pole x from getPoleCorrection, double and field versions, differ by up to 6.685e-10 rad (0.1379 mas) from 1995 to 2026, at 2005-02-16T16:28:39.500
+F44   2015-06-30T23:00:01.000 UT1-UTC -0.6766 s from the C04 file with values at 12h UTC, -0.6766 s from finals2000A
+F44   2015-07-01T01:00:00.000 UT1-UTC -0.6767 s from the C04 file with values at 12h UTC, 0.3233 s from finals2000A
+F44   2015-07-01T06:00:00.000 UT1-UTC -0.6768 s from the C04 file with values at 12h UTC, 0.3232 s from finals2000A
+F44   2015-07-01T11:54:00.000 UT1-UTC -0.6769 s from the C04 file with values at 12h UTC, 0.3231 s from finals2000A
+F44   2015-07-01T12:06:00.000 UT1-UTC 0.3231 s from the C04 file with values at 12h UTC, 0.3231 s from finals2000A
+F43   inertial to ENU above the pole, acceleration {0; 0; 0}: 0.7071067811865476 (q0)
+F43   inertial to ENU above the pole, acceleration {0; 0; -8}: org.hipparchus.exception.MathRuntimeException: cannot normalize a zero norm vector
+F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward 0.019392274474868576, backward -0.034484882412482154
+F1    FastMath.rint(-0.5) = 0.0, Math.rint(-0.5) = -0.0
+F2    new TimeOffset(-1e-20) = -1 s + 1000000000000000000 as; isZero = false, toDouble = 0.0, equals ZERO = false, compareTo ZERO = -1
+F3    (-1 as) / 2 = -1 s + 999999999999999999 as; (-1 s) / 3 = -1 s + 666666666666666667 as
