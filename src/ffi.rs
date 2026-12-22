@@ -19,6 +19,7 @@ use std::slice;
 mod analytical;
 mod elements;
 mod ephemeris;
+mod events;
 mod frames;
 mod gnss;
 mod maneuvers;

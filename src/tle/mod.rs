@@ -4,4 +4,4 @@ mod elements;
 mod model;
 pub use deep::ResonanceCursor;
 pub use elements::Tle;
-pub use model::{propagate_grid, Sgp4, TooEccentric};
+pub use model::{propagate_grid, Sgp4, TooEccentric, MU};

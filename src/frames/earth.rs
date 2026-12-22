@@ -1,13 +1,13 @@
 //! The tree of Earth frames, with the transform between any two of them.
 use super::conventions::{Conventions, Nutation};
 use super::dual::{Dual, DualRotation};
-use super::equinox::{gcrf_to_eme2000, nutation, precession};
+use super::equinox::{centuries, eme2000_to_teme, gcrf_to_eme2000, gcrf_to_teme, nutation, precession, teme_to_gcrf_static};
 use super::realizations::ItrfVersion;
 use super::tables::PZ90_11;
 use super::{Earth, EopValues, Spin, Transform};
 use crate::math::fast::TWO_PI;
 use crate::math::{Convention, Rotation, Vector3};
-use crate::time::{Epoch, TimeOffset, JULIAN_CENTURY, JULIAN_DAY};
+use crate::time::{Epoch, TimeOffset, JULIAN_DAY};
 use std::cell::OnceCell;
 
 /// A frame of the conventions and corrections held by [`Earth::eop`].
@@ -36,6 +36,9 @@ impl EarthFrame {
         let named = [Gcrf, Eme2000, Mod, Tod, Gtod, ItrfEquinox, Cirf, Tirf, Itrf, Pz9011, Ecliptic, Veis1950];
         named.get(usize::try_from(id).ok()?).copied().or_else(|| if id > 1900 { ItrfVersion::from_year(id).map(Realization) } else { None })
     }
+
+    /// Whether it is reached through the sidereal time.
+    fn turning(self) -> bool { matches!(self, Self::Gtod | Self::ItrfEquinox | Self::Veis1950) }
 
     fn parent(self, earth: &Earth) -> Option<Self> {
         Some(match self {
@@ -129,9 +132,7 @@ fn veis(earth: &Earth, date: Epoch) -> Spin {
 impl Earth {
     /// Exact change of frame, as from `FramesFactory.getNonInterpolatingTransform`.
     pub fn transform(&self, from: EarthFrame, to: EarthFrame, date: Epoch) -> Transform {
-        let inverse = 1.0 / JULIAN_CENTURY;
-        let turning = |f| matches!(f, EarthFrame::Gtod | EarthFrame::ItrfEquinox | EarthFrame::Veis1950);
-        let at = Instant { earth: self, date, sidereal: turning(from) != turning(to), tc: Dual { v: date.since(Epoch::J2000) * inverse, d: inverse }, eop: OnceCell::new(), nutation: OnceCell::new() };
+        let at = self.instant(date, true, from.turning() != to.turning());
         // nearest frame above both
         let (mut a, mut b) = (from, to);
         while a != b {
@@ -141,5 +142,22 @@ impl Earth {
         }
         let down = at.down(a, to);
         if from == a { down } else { at.down(a, from).inverse().then(&down) }
+    }
+
+    /// Change of frame from GCRF or TEME, rounded as Orekit does for positions only, which leaves the rates undefined,
+    /// or else for positions and velocities.
+    pub(crate) fn seen_from(&self, teme: bool, to: EarthFrame, date: Epoch, moving: bool) -> Transform {
+        let at = self.instant(date, moving, to.turning());
+        let mut top = to;
+        while !matches!(top, EarthFrame::Gcrf | EarthFrame::Eme2000) { top = top.parent(self).unwrap_or(EarthFrame::Gcrf); }
+        if !teme { return at.down(EarthFrame::Gcrf, to); }
+        // TEME hangs below EME2000
+        let to_top = if top == EarthFrame::Eme2000 { eme2000_to_teme(date, at.tc).inverse() }
+            else if moving { gcrf_to_teme(date).inverse() } else { Spin { rotation: teme_to_gcrf_static(date), rate: Vector3::ZERO } };
+        Transform::from(to_top).then(&at.down(top, to))
+    }
+
+    fn instant(&self, date: Epoch, moving: bool, sidereal: bool) -> Instant<'_> {
+        Instant { earth: self, date, sidereal, tc: centuries(date, moving), eop: OnceCell::new(), nutation: OnceCell::new() }
     }
 }

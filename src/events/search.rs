@@ -1,0 +1,243 @@
+//! Finding the events of satellites that move by formula. Orekit's analytical propagators go from start to end in a
+//! single step, which the detectors check at intervals.
+use super::live::Live;
+use super::scene::{Fleet, Place, Scene, Sky, View};
+use super::{Change, Detector, Interval, Measure, Response};
+use crate::math::Vector3;
+use crate::propagation::events::{next_check, walk, At, EventState, Lost, Track};
+use crate::propagation::{Action, Event};
+use crate::time::Epoch;
+use crate::tle::ResonanceCursor;
+use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub struct Search<'a> {
+    pub fleet: Fleet<'a>,
+    pub detectors: &'a [Detector],
+    pub scene: Scene<'a>,
+    /// The search runs backward if `to` is before `from`.
+    pub from: Epoch,
+    pub to: Epoch,
+    /// Watch everything during one propagation per satellite, as if all detectors were added to one propagator; else
+    /// use one propagation per satellite and detector. As in Orekit, times then differ within the threshold, and an event
+    /// of one detector can reveal a short excursion of another that its own checks step over.
+    pub together: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Found { pub satellite: usize, pub detector: usize, pub date: Epoch, pub change: Change }
+
+/// A propagation that could not be completed; `detector` is the first one it was for, `date` where it broke down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Failed { pub satellite: usize, pub detector: usize, pub date: Epoch }
+
+/// Dates that propagations have in common: those checked before anything happens. Each part of a sky is computed once, by
+/// the first thread that wants it.
+struct Shared { dates: Vec<Epoch>, skies: Vec<Sky> }
+
+/// Limits the memory for very long searches.
+const MAX_SHARED: usize = 100_000;
+
+impl Interval {
+    /// If it is the same for all satellites.
+    fn constant(&self) -> Option<f64> {
+        match self {
+            Self::Constant(x) => Some(*x),
+            Self::Shortest(all) => all.iter().try_fold(f64::INFINITY, |a, i| Some(a.min(i.constant()?))),
+            _ => None,
+        }
+    }
+}
+
+impl Shared {
+    fn new(search: &Search) -> Self {
+        let mut intervals: Vec<f64> = search.detectors.iter().filter_map(|d| d.interval.constant()).collect();
+        intervals.sort_by(f64::total_cmp);
+        intervals.dedup();
+        let mut dates = vec![search.from, search.to];
+        for max_check in intervals {
+            let next = |&t: &Epoch| next_check(t, search.to, max_check);
+            dates.extend(std::iter::successors(next(&search.from), next).take(MAX_SHARED.saturating_sub(dates.len())));
+        }
+        dates.sort();
+        dates.dedup();
+        Self { skies: dates.iter().map(|&d| Sky::new(d)).collect(), dates }
+    }
+}
+
+/// A satellite at one date; the sky is kept here unless it is shared.
+struct Instant { date: Epoch, shared: Option<usize>, place: Place, sky: Option<Sky> }
+
+/// One satellite as seen by one thread. Remembers its positions at the shared dates and everything at the latest dates.
+struct Satellite<'a> {
+    search: &'a Search<'a>,
+    shared: &'a Shared,
+    index: usize,
+    cursor: ResonanceCursor,
+    places: Vec<Option<Place>>,
+    recent: [Option<Instant>; 4],
+    oldest: usize,
+    /// Where the motion model or a detector stopped working.
+    broken: Cell<Option<Epoch>>,
+}
+
+impl<'a> Satellite<'a> {
+    fn new(search: &'a Search<'a>, shared: &'a Shared) -> Self {
+        Self { search, shared, index: usize::MAX, cursor: ResonanceCursor::default(), places: vec![None; shared.dates.len()],
+            recent: [const { None }; 4], oldest: 0, broken: Cell::new(None) }
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.index == index { return; }
+        self.places.fill(None);
+        (self.index, self.cursor) = (index, ResonanceCursor::default());
+    }
+
+    fn compute(&mut self, date: Epoch) -> Place {
+        self.search.fleet.at(self.index, date, &mut self.cursor).unwrap_or_else(|| {
+            if self.broken.get().is_none() { self.broken.set(Some(date)); }
+            let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+            Place { p: nan, v: nan, orbit: None }
+        })
+    }
+
+    /// The satellite as detectors see it at a date.
+    fn view(&mut self, date: Epoch) -> View<'_> {
+        let known = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date));
+        let k = known.unwrap_or_else(|| {
+            let shared = self.shared.dates.binary_search(&date).ok();
+            let place = shared.and_then(|k| self.places[k]).unwrap_or_else(|| self.compute(date));
+            // failures are met again by the next propagation
+            if let Some(k) = shared.filter(|_| !place.p.x.is_nan()) { self.places[k] = Some(place); }
+            let k = self.oldest;
+            self.recent[k] = Some(Instant { date, shared, place, sky: if shared.is_some() { None } else { Some(Sky::new(date)) } });
+            self.oldest = (k + 1) % self.recent.len();
+            k
+        });
+        let Some(Instant { shared, place, sky, .. }) = &self.recent[k] else { unreachable!() };
+        let sky = sky.as_ref().or_else(|| shared.map(|k| &self.shared.skies[k]));
+        let Some(sky) = sky else { unreachable!() };
+        let fleet = &self.search.fleet;
+        View { scene: &self.search.scene, sky, date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, broken: &self.broken }
+    }
+}
+
+/// One propagation of a satellite.
+struct Flight<'s, 'a> {
+    satellite: &'s mut Satellite<'a>,
+    /// Number of the first detector.
+    first: usize,
+    live: Vec<Live<'a>>,
+    found: &'s mut Vec<Found>,
+}
+
+impl Track for Flight<'_, '_> {
+    type Time = Epoch;
+    /// Positions are found when a function asks for them.
+    type State = ();
+    fn at(&mut self, t: Epoch) -> At<Epoch, ()> { (t, ()) }
+    fn switch(&mut self, event: usize, at: &At<Epoch, ()>) -> f64 { self.live[event].value(&self.satellite.view(at.0)) }
+    fn max_check(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+        let search = self.satellite.search;
+        let interval = &search.detectors[self.first + event].interval;
+        Some(interval.constant().unwrap_or_else(|| interval.at(&self.satellite.view(at.0), search.to >= search.from)))
+    }
+    fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
+        let detector = self.first + event;
+        let (date, increasing) = self.live[event].told(at.0, increasing);
+        self.found.push(Found { satellite: self.satellite.index, detector, date, change: if increasing { Change::Increasing } else { Change::Decreasing } });
+        self.satellite.search.detectors[detector].response.to(increasing)
+    }
+}
+
+impl Response {
+    /// What to do about an event of this direction.
+    pub(crate) fn to(self, increasing: bool) -> Action {
+        let stop = match self { Self::Continue => false, Self::Stop => true, Self::StopIncreasing => increasing, Self::StopDecreasing => !increasing };
+        if stop { Action::Stop } else { Action::Continue }
+    }
+}
+
+impl Search<'_> {
+    /// Finds all events, sorted by satellite and, unless they are searched together, by detector. Within that they are in
+    /// the order of the search. Fails if a detector cannot be used for these satellites.
+    pub fn run(&self, threads: usize) -> Result<(Vec<Found>, Vec<Failed>), &'static str> {
+        let shifts = matches!(self.fleet, Fleet::Tle(_) | Fleet::Kepler { .. });
+        for d in self.detectors { d.measure.check(shifts)?; }
+        let (satellites, detectors, threads) = (self.fleet.len(), self.detectors.len(), threads.max(1));
+        if satellites * detectors == 0 { return Ok((Vec::new(), Vec::new())); }
+        // few satellites are shared out by detector
+        let share = if self.together { detectors } else { (satellites * detectors).div_ceil(4 * threads).clamp(1, detectors) };
+        let parts = detectors.div_ceil(share);
+        let (shared, next) = (Shared::new(self), AtomicUsize::new(0));
+        let work = || {
+            let mut satellite = Satellite::new(self, &shared);
+            let (mut found, mut failed) = (Vec::new(), Vec::new());
+            loop {
+                let task = next.fetch_add(1, Ordering::Relaxed);
+                if task >= satellites * parts { return (found, failed); }
+                satellite.select(task / parts);
+                let first = task % parts * share;
+                let last = detectors.min(first + share);
+                for first in (first..last).step_by(if self.together { detectors } else { 1 }) {
+                    let before = found.len();
+                    if let Err(Lost(date)) = self.follow(&mut satellite, first..if self.together { last } else { first + 1 }, &mut found) {
+                        found.truncate(before);
+                        failed.push(Failed { satellite: satellite.index, detector: first, date });
+                    }
+                }
+            }
+        };
+        let (mut found, mut failed) = std::thread::scope(|s| {
+            let others: Vec<_> = (1..threads.min(satellites * parts)).map(|_| s.spawn(work)).collect();
+            others.into_iter().fold(work(), |mut a, j| { let b = j.join().unwrap(); a.0.extend(b.0); a.1.extend(b.1); a })
+        });
+        found.sort_by_key(|f| (f.satellite, if self.together { 0 } else { f.detector }));
+        failed.sort_by_key(|f| (f.satellite, f.detector));
+        Ok((found, failed))
+    }
+
+    /// One propagation.
+    fn follow<'a>(&'a self, satellite: &mut Satellite<'a>, detectors: std::ops::Range<usize>, found: &mut Vec<Found>) -> Result<(), Lost<Epoch>> {
+        satellite.broken.set(None);
+        satellite.recent = [const { None }; 4];
+        let (forward, first) = (self.to >= self.from, detectors.start);
+        let used = &self.detectors[detectors];
+        let live = used.iter().map(|d| Live::new(&d.measure, forward, &satellite.view(self.from))).collect();
+        let mut states: Vec<_> = used.iter().map(|d| EventState::new(
+            Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue }, forward, self.from)).collect();
+        let (from, to) = ((self.from, ()), (self.to, ()));
+        let mut flight = Flight { satellite, first, live, found };
+        for (i, s) in states.iter_mut().enumerate() { s.begin(i, &from, &mut flight); }
+        let end = walk(&mut states, from, to, &mut flight, &mut Vec::new());
+        let Flight { satellite, found, .. } = flight;
+        if let Some(date) = satellite.broken.get() { return Err(Lost(date)); }
+        if let (Some((_, (date, ()))), Some(&last)) = (end?, found.last()) { found.push(Found { date, change: Change::Stopped, ..last }); }
+        Ok(())
+    }
+}
+
+impl Measure {
+    /// Whether it can be used; `shifts` tells if the motion around a date is Keplerian.
+    pub(crate) fn check(&self, shifts: bool) -> Result<(), &'static str> {
+        match self {
+            Self::Not(m) | Self::Slope { of: m, .. } => m.check(shifts),
+            Self::Enabled { of, when } => of.check(shifts).and(when.check(shifts)),
+            Self::All(m) | Self::Any(m) => m.iter().try_for_each(|m| m.check(shifts)),
+            Self::Shifted { .. } | Self::Angle(_) if !shifts => Err("shifted events and position angles need two-line elements or Keplerian orbits"),
+            Self::Shifted { of, .. } => if of.turns() { Err("events of the attitude cannot be shifted") } else { of.check(shifts) },
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether it depends on the attitude.
+    fn turns(&self) -> bool {
+        match self {
+            Self::InView { .. } => true,
+            Self::Not(m) | Self::Slope { of: m, .. } | Self::Shifted { of: m, .. } => m.turns(),
+            Self::Enabled { of, when } => of.turns() || when.turns(),
+            Self::All(m) | Self::Any(m) => m.iter().any(Self::turns),
+            _ => false,
+        }
+    }
+}

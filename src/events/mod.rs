@@ -1,0 +1,179 @@
+//! Events: the dates at which something a satellite does changes sign, such as its height above a horizon.
+//!
+//! A [`Detector`] says what to measure, how often to check it and how exactly to date a change. [`Search`] looks for the
+//! events of satellites that move by formula, on two-line elements, Keplerian orbits or analytical models; numerical
+//! propagation takes the same detectors ([`crate::propagation::Watching`]). A new kind of event is one more [`Measure`]
+//! with its function in `measures.rs`.
+//!
+//! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
+mod live;
+mod measures;
+mod moon;
+mod scene;
+mod search;
+pub use measures::{Field, Mask, Refraction};
+pub use scene::{Angle, Fleet, Frame, Object, Scene};
+pub use search::{Failed, Found, Search};
+
+use crate::ellipsoid::Ellipsoid;
+use crate::ground::Station;
+use crate::math::Vector3;
+use crate::orbits::Anomaly;
+use crate::time::Epoch;
+
+/// What to watch, and how.
+#[derive(Clone, Debug)]
+pub struct Detector {
+    pub measure: Measure,
+    /// Longest interval between checks: a shorter excursion may be missed.
+    pub interval: Interval,
+    /// Accuracy of the date (s).
+    pub threshold: f64,
+    /// Most evaluations for one event.
+    pub max_calls: u32,
+    pub response: Response,
+}
+
+/// Longest interval between checks (s).
+#[derive(Clone, Debug)]
+pub enum Interval {
+    Constant(f64),
+    /// A share of the period, but at most `limit` (`PeriodBasedAdaptableInterval`).
+    Period { limit: f64, share: f64 },
+    /// Just past the next of these dates, which are in order; `gap` is the shortest time between two of them.
+    Dates { dates: Vec<Epoch>, gap: f64 },
+    /// The shortest of several.
+    Shortest(Vec<Interval>),
+}
+
+/// Whether to go on after an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing }
+
+/// What happened: the measure became positive or negative, or the propagation was stopped by the event before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Change { Decreasing, Increasing, Stopped }
+
+/// A function of the date and state whose sign changes are events.
+///
+/// Angles are in rad and distances in m. Latitudes, longitudes, altitudes and direct views refer to [`Scene::ellipsoid`].
+#[derive(Clone, Debug)]
+pub enum Measure {
+    /// Grows through 0 at perigee (`ApsideDetector`).
+    Apside,
+    /// Height above the xy plane of a frame (`NodeDetector`).
+    Node(Frame),
+    /// Height above a plane through the origin, given its normal (`PlaneCrossingDetector`).
+    Plane(Frame, Vector3),
+    /// Less a limit (`AltitudeDetector`, `LatitudeCrossingDetector`).
+    Altitude(f64), Latitude(f64),
+    /// Less a limit; also changes sign on the opposite meridian, which [`Measure::LongitudeCrossing`] avoids.
+    Longitude(f64),
+    LongitudeCrossing(f64),
+    /// Positive between two limits, which for longitudes exclude the meridian of Greenwich.
+    LatitudeRange(f64, f64), LongitudeRange(f64, f64),
+    /// Time since a date (`SingleDateDetector`).
+    Date(Epoch),
+    /// Time from the closest of several dates, alternately before and after it (`DateDetector`).
+    Dates(Dates),
+    /// Positive between two dates (`TimeIntervalDetector`).
+    Between(Epoch, Epoch),
+    /// Elevation above a minimum (`ElevationDetector`).
+    Elevation { station: Station, minimum: f64, air: Option<Refraction> },
+    /// Elevation above obstacles.
+    Masked { station: Station, mask: Mask, air: Option<Refraction> },
+    /// Rate of the elevation (`ElevationExtremumDetector`).
+    Culmination(Station),
+    /// Positive while the Sun is lower than `dusk` (`GroundAtNightDetector`).
+    Night { station: Station, sun: Object, dusk: f64, air: Option<Refraction> },
+    /// Negative while a body of some radius is hidden, wholly (`umbra`) or at least partly, behind an ellipsoid that is
+    /// fixed in the frame `by` (`EclipseDetector`).
+    Eclipse { light: Object, radius: f64, by: Frame, body: Ellipsoid, umbra: bool, margin: f64 },
+    /// Negative in the shadow of a sphere lit by parallel rays (`CylindricalShadowEclipseDetector`).
+    Cylinder { sun: Object, radius: f64 },
+    /// A limit less the angle between the Sun and the orbital plane (`BetaAngleDetector`).
+    Beta { sun: Object, frame: Frame, limit: f64 },
+    /// Angle in the orbital plane from another object (`AlignmentDetector`).
+    Alignment { with: Object, angle: f64 },
+    /// Angle between the satellite and a beacon seen by an observer, less a limit (`AngularSeparationDetector`).
+    Separation { beacon: Object, observer: Object, angle: f64 },
+    /// Angle between two objects seen from the satellite, less a limit (`AngularSeparationFromSatelliteDetector`).
+    SeparationSeen { objects: [Object; 2], angle: f64 },
+    /// Less a limit (`RelativeDistanceDetector`).
+    Distance(Object, f64),
+    /// Grows through 0 when an object is closest (`ExtremumApproachDetector`).
+    Approach(Object),
+    /// Lowest altitude of the straight line to an object, less a limit (`InterSatDirectViewDetector`).
+    DirectView(Object, f64),
+    /// Negative while an object of some radius is in a field of view of the satellite, `wholly` or at least partly
+    /// (`FieldOfViewDetector`).
+    InView { object: Object, radius: f64, wholly: bool, field: Field },
+    /// Negative while the satellite is in the field of view of a station, or of the Earth's centre
+    /// (`GroundFieldOfViewDetector`).
+    Seen { from: Option<Station>, field: Field },
+    /// Angle along the orbit, less a value (`PositionAngleDetector`).
+    Angle(Turn),
+    /// The opposite (`NegateDetector`).
+    Not(Box<Measure>),
+    /// Positive while all of these are, or any (`BooleanDetector`).
+    All(Vec<Measure>), Any(Vec<Measure>),
+    /// The same events later by these times, or earlier if negative, taking the motion around each date as Keplerian
+    /// (`EventShifter`). Reports the original dates unless `keep_date`.
+    Shifted { of: Box<Measure>, increasing: f64, decreasing: f64, keep_date: bool },
+    /// Only the events that increase, or decrease (`EventSlopeFilter`).
+    Slope { of: Box<Measure>, increasing: bool },
+    /// Only the events that happen while another measure is positive (`EventEnablingPredicateFilter`).
+    Enabled { of: Box<Measure>, when: Box<Measure> },
+}
+
+/// An angle along the orbit to wait for. The accuracy and the number of calls are for following it over full turns.
+#[derive(Clone, Copy, Debug)]
+pub struct Turn { pub angle: Angle, pub kind: Anomaly, pub value: f64, pub threshold: f64, pub max_calls: u32 }
+
+/// Dates in order.
+#[derive(Clone, Debug)]
+pub struct Dates { dates: Vec<Epoch>, /// The one given first, from which the search for the closest one starts and which is crossed increasing.
+    first: usize }
+
+impl Dates {
+    /// As from adding them one after the other to a detector, before or after the earlier ones: `None` if they are closer
+    /// than `gap` seconds or neither before nor after the others.
+    pub fn new(given: &[Epoch], gap: f64) -> Option<Self> {
+        let mut dates: Vec<Epoch> = Vec::new();
+        let mut first = 0;
+        for &d in given {
+            if dates.contains(&d) { continue; }
+            let (Some(&low), Some(&high)) = (dates.first(), dates.last()) else { dates.push(d); continue };
+            if low.since(d) > gap { dates.insert(0, d); first += 1; } else if d.since(high) > gap { dates.push(d); } else { return None; }
+        }
+        Some(Self { dates, first })
+    }
+
+    /// `k` is the closest date found by the previous call.
+    fn value(&self, date: Epoch, k: &mut usize) -> f64 {
+        let Some(&closest) = self.dates.get(*k) else { return -1.0 };
+        let from = date.since(closest);
+        if from < 0.0 {
+            while *k > 0 && date.since(self.dates[*k - 1]) < self.dates[*k].since(date) { *k -= 1; }
+        } else if from > 0.0 {
+            while *k + 1 < self.dates.len() && date.since(self.dates[*k + 1]) > self.dates[*k].since(date) { *k += 1; }
+        }
+        let closest = self.dates[*k];
+        if (*k + self.first).is_multiple_of(2) { date.since(closest) } else { closest.since(date) }
+    }
+}
+
+impl Detector {
+    /// Orekit's usual settings: checks every 600 s, accuracy 1e-6 s.
+    pub fn new(measure: Measure) -> Self {
+        Self { measure, interval: Interval::Constant(600.0), threshold: 1.0e-6, max_calls: 100, response: Response::Continue }
+    }
+
+    /// Several detectors as one, whose measure is made from theirs, with the strictest of their settings.
+    pub fn combine(parts: Vec<Self>, measure: impl FnOnce(Vec<Measure>) -> Measure) -> Self {
+        let (threshold, max_calls) = parts.iter().fold((f64::INFINITY, u32::MAX), |(t, n), d| (t.min(d.threshold), n.min(d.max_calls)));
+        let (measures, intervals) = parts.into_iter().map(|d| (d.measure, d.interval)).unzip();
+        Self { measure: measure(measures), interval: Interval::Shortest(intervals), threshold, max_calls, response: Response::Continue }
+    }
+}

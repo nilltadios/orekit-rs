@@ -8,6 +8,7 @@ pub mod attitude;
 pub mod bodies;
 pub mod ellipsoid;
 pub mod ephemeris;
+pub mod events;
 pub mod ffi;
 pub mod frames;
 pub mod gnss;

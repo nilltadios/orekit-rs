@@ -26,7 +26,7 @@ public final class RustAnalytical implements AutoCloseable {
      * argument (Eckstein-Hechler); the last one is of the given type. */
     public record Mean(Status status, double[] elements, PositionAngleType type) { }
 
-    private final MemorySegment handle;
+    final MemorySegment handle;
     private final Mean[] mean;
 
     /** @param m2 drag coefficient (rad/s²) of every orbit, or null for none */

@@ -1,5 +1,6 @@
 //! Orbital elements and two-body motion.
 mod argument;
+pub(crate) mod cartesian;
 mod circular;
 mod equinoctial;
 mod keplerian_partials;
@@ -177,7 +178,7 @@ pub struct Response {
 }
 
 /// Mean motion (rad/s).
-fn mean_motion(a: f64, mu: f64) -> f64 { let a = a.abs(); (mu / a).sqrt() / a }
+pub(crate) fn mean_motion(a: f64, mu: f64) -> f64 { let a = a.abs(); (mu / a).sqrt() / a }
 
 /// Keplerian elements: semi-major axis (m, negative for a hyperbola), eccentricity, inclination, argument of
 /// perigee, right ascension of the ascending node and anomaly (rad).

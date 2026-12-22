@@ -1,5 +1,5 @@
 //! Circular elements, regular for circular orbits that are not equatorial.
-use super::{argument, mean_motion, Anomaly, Elements, Equinoctial, Response};
+use super::{argument, mean_motion, Anomaly, Elements, Equinoctial, Keplerian, Response};
 use crate::frames::dual::Dual;
 use crate::math::fast::{atan, atan2, sin_cos, tan};
 use crate::math::Vector3;
@@ -22,6 +22,19 @@ impl Circular {
         let t = if (i - PI).abs() < 1.0e-10 { f64::NAN } else { tan(i / 2.0) };
         Equinoctial { a, ex: ex * c - ey * s, ey: ey * c + ex * s, hx: c * t, hy: s * t, longitude: f64::NAN, kind: Anomaly::Eccentric }
     }
+
+    /// The same orbit from equinoctial elements with the true longitude argument, given its inclination.
+    fn from_equinoctial(q: &Equinoctial, i: f64, kind: Anomaly) -> Self {
+        let h = (q.hx * q.hx + q.hy * q.hy).sqrt();
+        let node = atan2(q.hy, q.hx);
+        let (s, c) = if h == 0.0 { sin_cos(node) } else { (q.hy / h, q.hx / h) };
+        let (ex, ey) = (q.ex * c + q.ey * s, q.ey * c - q.ex * s);
+        let latitude = Self::convert(Anomaly::True, q.longitude - node, ex, ey, kind);
+        Self { a: q.a, ex, ey, i, node, latitude, kind }
+    }
+
+    /// The same orbit from Keplerian elements, rounded as in Orekit.
+    pub fn from_keplerian(k: &Keplerian, kind: Anomaly) -> Self { Self::from_equinoctial(&Equinoctial::from_keplerian(k, Anomaly::True), k.i, kind) }
 
     /// Partial derivatives with respect to velocity, with the mean latitude argument.
     fn mean_partials(&self, mu: f64, p: Vector3, vel: Vector3, (sr, cr): (f64, f64)) -> [Vector3; 6] {
@@ -128,13 +141,7 @@ impl Elements for Circular {
     }
 
     fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
-        let q = Equinoctial::from_cartesian_orbit(p, v, mu, Anomaly::True)?;
-        let h = (q.hx * q.hx + q.hy * q.hy).sqrt();
-        let node = atan2(q.hy, q.hx);
-        let (s, c) = if h == 0.0 { sin_cos(node) } else { (q.hy / h, q.hx / h) };
-        let (ex, ey) = (q.ex * c + q.ey * s, q.ey * c - q.ex * s);
-        let latitude = Self::convert(Anomaly::True, q.longitude - node, ex, ey, kind);
-        Some(Self { a: q.a, ex, ey, i: Vector3::PLUS_K.angle(p.cross(v)), node, latitude, kind })
+        Some(Self::from_equinoctial(&Equinoctial::from_cartesian_orbit(p, v, mu, Anomaly::True)?, Vector3::PLUS_K.angle(p.cross(v)), kind))
     }
 
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) {

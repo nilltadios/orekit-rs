@@ -1,5 +1,6 @@
 //! Pressure of sunlight, with the shadow of an ellipsoidal Earth.
 use super::{Action, Event};
+use crate::ellipsoid::Ellipsoid;
 use crate::math::fast::{acos, asin};
 use crate::math::vector::linear_combination;
 use crate::math::Vector3;
@@ -13,7 +14,7 @@ pub struct Sunlight {
     pub radius: f64, pub flattening: f64,
 }
 
-const SUN_RADIUS: f64 = 6.957e8;
+pub(crate) const SUN_RADIUS: f64 = 6.957e8;
 /// Pressure 4.56e-6 N/m^2 at the reference distance.
 const REFERENCE: f64 = 4.56e-6 * 149597870000.0 * 149597870000.0;
 const MARGIN: f64 = 1.0e-10;
@@ -41,16 +42,21 @@ impl Sunlight {
 
     /// Both positions are Earth-fixed.
     pub fn angles(&self, satellite: Vector3, sun: Vector3) -> Angles {
-        let limb = self.limb(satellite, sun);
+        Self::hidden(&Ellipsoid { radius: self.radius, flattening: self.flattening }, SUN_RADIUS, satellite, sun)
+    }
+
+    /// The same for any ellipsoid that may hide a body of some radius; both positions are in the frame of the ellipsoid.
+    pub(crate) fn hidden(by: &Ellipsoid, radius: f64, satellite: Vector3, sun: Vector3) -> Angles {
+        let limb = Self::limb(by, satellite, sun);
         let (to_sun, to_limb) = (satellite - sun, satellite - limb);
-        let radius = asin(SUN_RADIUS / to_sun.norm());
+        let radius = asin(radius / to_sun.norm());
         if radius.is_nan() { return Angles { separation: std::f64::consts::PI, earth: 0.0, sun: 0.0 }; }
         Angles { separation: to_sun.angle(satellite), earth: to_limb.angle(satellite), sun: radius }
     }
 
     /// Point of the Earth's limb seen by `observer` nearest to the direction of `outside`; NaN from inside the Earth.
-    fn limb(&self, observer: Vector3, outside: Vector3) -> Vector3 {
-        let (a, c) = (self.radius, self.radius * (1.0 - self.flattening));
+    fn limb(body: &Ellipsoid, observer: Vector3, outside: Vector3) -> Vector3 {
+        let (a, c) = (body.radius, body.radius * (1.0 - body.flattening));
         let scaled = |p: Vector3| Vector3::new(p.x / a, p.y / a, p.z / c);
         let s = scaled(observer);
         if s.x * s.x + s.y * s.y + s.z * s.z <= 1.0 { return Vector3::new(f64::NAN, f64::NAN, f64::NAN); }

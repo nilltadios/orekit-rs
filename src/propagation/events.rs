@@ -71,7 +71,9 @@ pub(crate) trait Track {
     /// The function of event number `event`.
     fn switch(&mut self, event: usize, at: &At<Self::Time, Self::State>) -> f64;
     /// Longest interval to the next check of event number `event`, if it depends on the time.
-    fn max_check(&self, _event: usize, _t: Self::Time) -> Option<f64> { None }
+    fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
+    /// What to do about an event that occurs, given what it asks for.
+    fn respond(&mut self, _event: usize, _at: &At<Self::Time, Self::State>, _increasing: bool, action: Action) -> Action { action }
 }
 
 /// No root could be found before this time.
@@ -140,16 +142,16 @@ impl<T: Clock> EventState<T> {
         self.pending = None;
         if to.0.since(self.t0).abs() < self.event.threshold { return Ok(false); }
         let mut a = (self.t0, self.g0);
-        let mut t = from.0;
+        let mut last = *from;
         loop {
-            let next = next_check(t, to.0, track.max_check(i, t).unwrap_or(self.event.max_check));
+            let next = next_check(last.0, to.0, track.max_check(i, &last).unwrap_or(self.event.max_check));
             let here = next.map_or(*to, |t| track.at(t));
             let b = (here.0, self.g(i, &here, track));
             if b.1 == 0.0 || self.positive != (b.1 > 0.0) {
                 if self.locate(i, a, b, track)? { return Ok(true); }
             } else { a = b; }
             if next.is_none() { return Ok(false); }
-            t = here.0;
+            last = here;
         }
     }
 
@@ -271,7 +273,7 @@ pub(crate) fn walk<T: Clock, S: Copy>(states: &mut [EventState<T>], mut from: At
             occurred.push(Occurrence { event: current, t: at.0, increasing });
             (s.pending, s.earliest) = (None, Some(pending.after.0));
             ((s.t0, s.g0), s.positive) = (pending.after, pending.increasing);
-            match s.event.action {
+            match track.respond(current, &at, increasing, s.event.action) {
                 Action::Stop => return Ok(Some((Action::Stop, track.at(pending.stop)))),
                 Action::ResetDerivatives => return Ok(Some((Action::ResetDerivatives, at))),
                 Action::ResetWhen { increasing: wanted } if wanted == increasing => return Ok(Some((Action::ResetDerivatives, at))),

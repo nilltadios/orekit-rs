@@ -8,6 +8,8 @@ use std::f64::consts::PI;
 
 pub(super) const XKE: f64 = 0.0743669161331734132;
 const EARTH_RADIUS: f64 = 6378.135;
+/// Gravitational coefficient of the model (m^3/s^2).
+pub const MU: f64 = XKE * XKE * EARTH_RADIUS * EARTH_RADIUS * EARTH_RADIUS * 1e9 / 3600.0;
 const CK2: f64 = 0.5 * 1.082616e-3 * 1.0 * 1.0;
 const CK4: f64 = -0.375 * -1.65597e-6;
 const A3OVK2: f64 = 2.53881e-6 / CK2;

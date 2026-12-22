@@ -693,6 +693,15 @@ pub fn normalize_angle(a: f64, center: f64) -> f64 {
     a - TWO_PI * ((a + PI - center) / TWO_PI).floor()
 }
 
+/// The smaller number, or not a number if either is not; -0 counts as smaller than 0.
+pub fn min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() { f64::NAN } else if a < b || a == b && a.is_sign_negative() { a } else { b }
+}
+/// The larger number, or not a number if either is not.
+pub fn max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() { f64::NAN } else if a > b || a == b && a.is_sign_positive() { a } else { b }
+}
+
 /// Nearest integer, ties to even. Like the reference, -0.5 gives +0.0 rather than -0.0.
 #[inline]
 pub fn rint(x: f64) -> f64 {

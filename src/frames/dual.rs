@@ -1,6 +1,6 @@
 //! Numbers that carry their time derivative, and rotations made of them.
 use super::Spin;
-use crate::math::fast::sin_cos;
+use crate::math::fast::{asin, sin_cos};
 use crate::math::vector::linear_combination;
 use crate::math::{Rotation, Vector3};
 use std::ops::{Add, Mul, Neg, Sub};
@@ -20,6 +20,11 @@ impl Dual {
         let inverse = 1.0 / b.v;
         Self { v: self.v * inverse, d: linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse) }
     }
+    /// A function of this number, given its value and derivative here.
+    fn compose(self, v: f64, d: f64) -> Self { Self { v, d: self.d * d } }
+    pub fn square(self) -> Self { self.compose(self.v * self.v, 2.0 * self.v) }
+    pub fn sqrt(self) -> Self { let s = self.v.sqrt(); self.compose(s, 1.0 / (2.0 * s)) }
+    pub fn asin(self) -> Self { self.compose(asin(self.v), 1.0 / (1.0 - self.v * self.v).sqrt()) }
     pub fn polynomial(c: &[f64], t: Self) -> Self { c.iter().rev().fold(Self::constant(0.0), |p, &a| p * t + Self::constant(a)) }
 }
 

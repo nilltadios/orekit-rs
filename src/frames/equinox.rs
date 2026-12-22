@@ -34,24 +34,28 @@ pub(super) fn nutation(conventions: Conventions, tc: Dual, psi: Dual, epsilon: D
 }
 
 /// TEME to GCRF.
-pub fn teme_to_gcrf(date: Epoch) -> Spin {
-    // Orekit multiplies by the inverse here, which can differ from a division in the last bit
-    let inverse = 1.0 / JULIAN_CENTURY;
-    from_teme(date, Dual { v: date.since(Epoch::J2000) * inverse, d: inverse })
+pub fn teme_to_gcrf(date: Epoch) -> Spin { gcrf_to_teme(date).inverse() }
+
+/// GCRF to TEME.
+pub fn gcrf_to_teme(date: Epoch) -> Spin { eme2000_to_teme(date, centuries(date, true)).after(gcrf_to_eme2000()) }
+
+/// Julian centuries since J2000.0. Orekit multiplies by the inverse for frames that move, which can differ from the
+/// division it uses for positions only in the last bit.
+pub(super) fn centuries(date: Epoch, moving: bool) -> Dual {
+    let (t, inverse) = (date.since(Epoch::J2000), 1.0 / JULIAN_CENTURY);
+    if moving { Dual { v: t * inverse, d: inverse } } else { Dual::constant(t / JULIAN_CENTURY) }
 }
 
-/// TEME to GCRF for positions only (Orekit's static transform). Orekit divides here, so that the last bits can differ
-/// from the rotation in [`teme_to_gcrf`].
-pub fn teme_to_gcrf_static(date: Epoch) -> Rotation {
-    from_teme(date, Dual::constant(date.since(Epoch::J2000) / JULIAN_CENTURY)).rotation
-}
+/// TEME to GCRF for positions only (Orekit's static transform). The last bits can differ from the rotation in
+/// [`teme_to_gcrf`].
+pub fn teme_to_gcrf_static(date: Epoch) -> Rotation { eme2000_to_teme(date, centuries(date, false)).after(gcrf_to_eme2000()).rotation.revert() }
 
-fn from_teme(date: Epoch, tc: Dual) -> Spin {
+pub(super) fn eme2000_to_teme(date: Epoch, tc: Dual) -> Spin {
     const C: Conventions = Conventions::Iers1996;
     let c = Convention::FrameTransform;
     let n = C.nutation(date, tc, true);
     let teme = Rotation::from_axis_angle(Vector3::PLUS_K, C.equation_of_equinoxes(date, &n, 0.0), c);
     let (tod, mean) = (nutation(C, tc, n.psi, n.epsilon).spin(), precession(C, tc).spin());
     let from_mod = Spin { rotation: tod.rotation.compose(teme, c), rate: teme.apply(tod.rate) };
-    mean.then(&from_mod).after(gcrf_to_eme2000()).inverse()
+    mean.then(&from_mod)
 }

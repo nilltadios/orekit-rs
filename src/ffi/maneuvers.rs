@@ -12,7 +12,7 @@ use crate::propagation::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 use crate::time::Epoch;
 use std::slice;
 
-fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<Attitude> {
+pub(super) fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<Attitude> {
     let q = Rotation::new(q[0], q[1], q[2], q[3]);
     Some(match id {
         0 => Attitude::Fixed(q),

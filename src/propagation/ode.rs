@@ -27,7 +27,9 @@ pub trait Problem<const N: usize> {
     /// The function of event number `event`.
     fn switch(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> f64 { f64::NAN }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
-    fn max_check(&self, _event: usize, _t: f64) -> Option<f64> { None }
+    fn max_check(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
+    /// What to do about an event that occurs, given what it asks for.
+    fn respond(&mut self, _event: &Occurrence, _y: &[f64; N], action: Action) -> Action { action }
     /// Time and state to go on from after an event that asks for a restart.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { (event.t, *y) }
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
@@ -58,7 +60,10 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     type State = [f64; N];
     fn at(&mut self, t: f64) -> At<N> { self.step.at(t, self.problem) }
     fn switch(&mut self, event: usize, at: &At<N>) -> f64 { self.problem.switch(event, at.0, &at.1) }
-    fn max_check(&self, event: usize, t: f64) -> Option<f64> { self.problem.max_check(event, t) }
+    fn max_check(&mut self, event: usize, at: &At<N>) -> Option<f64> { self.problem.max_check(event, at.0, &at.1) }
+    fn respond(&mut self, event: usize, at: &At<N>, increasing: bool, action: Action) -> Action {
+        self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1, action)
+    }
 }
 
 impl<const N: usize> Step<N> {
@@ -195,7 +200,8 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] { self.calls += 1; self.problem.slope(t, y) }
     fn events(&self) -> Vec<Event> { self.problem.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.problem.switch(event, t, y) }
-    fn max_check(&self, event: usize, t: f64) -> Option<f64> { self.problem.max_check(event, t) }
+    fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.max_check(event, t, y) }
+    fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
 }

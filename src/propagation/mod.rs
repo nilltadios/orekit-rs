@@ -5,7 +5,7 @@ mod gravity;
 mod icgem;
 mod maneuvers;
 mod ode;
-mod sunlight;
+pub(crate) mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork};
@@ -155,7 +155,7 @@ impl Problem<7> for Motion<'_> {
         let sun = ephemeris.position(Body::Sun, Moment::new(date));
         Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
     }
-    fn max_check(&self, event: usize, t: f64) -> Option<f64> {
+    fn max_check(&mut self, event: usize, t: f64, _y: &State) -> Option<f64> {
         let Some((m, Source::Burn(i))) = self.source(event) else { return None };
         Some(m.burn_check(i, self.start.shifted(t), self.forward))
     }

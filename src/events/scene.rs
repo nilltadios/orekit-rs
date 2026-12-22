@@ -1,0 +1,310 @@
+//! What detectors look at: a satellite at one date, and the frames and bodies around it. Everything is computed when a
+//! detector first asks for it, and what depends on the date alone is shared by satellites at common dates.
+use super::moon;
+use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model, Rejected};
+use crate::attitude::Attitude;
+use crate::bodies::{Body, Ephemeris, Moment};
+use crate::ellipsoid::Ellipsoid;
+use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, TemeGrid, Transform};
+use crate::ground::Station;
+use crate::math::lanes::Lanes;
+use crate::math::{Convention, Rotation, Vector3};
+use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
+use crate::time::Epoch;
+use crate::tle::{self, ResonanceCursor, Sgp4};
+use std::cell::Cell;
+use std::sync::OnceLock;
+
+const NAN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+
+/// Satellites that move by formula. Those on two-line elements move in TEME, the others in GCRF.
+#[derive(Clone, Copy)]
+pub enum Fleet<'a> {
+    Tle(&'a [Sgp4]),
+    /// Two-body motion, each orbit with the date of its elements.
+    Kepler { orbits: &'a [(Epoch, Keplerian)], mu: f64 },
+    BrouwerLyddane { models: &'a [Result<BrouwerLyddane, Rejected>], mu: f64 },
+    EcksteinHechler { models: &'a [Result<EcksteinHechler, Rejected>], mu: f64 },
+}
+
+/// Position, velocity and, if the motion is described by elements, those.
+#[derive(Clone, Copy)]
+pub(crate) struct Place { pub p: Vector3, pub v: Vector3, pub orbit: Option<Keplerian> }
+
+impl<'a> Fleet<'a> {
+    pub const NONE: Fleet<'a> = Fleet::Kepler { orbits: &[], mu: 0.0 };
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Tle(t) => t.len(),
+            Self::Kepler { orbits, .. } => orbits.len(),
+            Self::BrouwerLyddane { models, .. } => models.len(),
+            Self::EcksteinHechler { models, .. } => models.len(),
+        }
+    }
+
+    pub(crate) fn moves_in(&self) -> Frame { if matches!(self, Self::Tle(_)) { Frame::Teme } else { Frame::Gcrf } }
+    /// Gravitational coefficient of the motion.
+    pub(super) fn mu(&self) -> f64 {
+        match self { Self::Tle(_) => tle::MU, Self::Kepler { mu, .. } | Self::BrouwerLyddane { mu, .. } | Self::EcksteinHechler { mu, .. } => *mu }
+    }
+
+    /// `None` where the model stops working. Decaying two-line elements can also give NaN, which Orekit accepts.
+    pub(super) fn at(&self, satellite: usize, date: Epoch, cursor: &mut ResonanceCursor) -> Option<Place> {
+        let formula = |s: [f64; 6]| Place { p: Vector3::new(s[0], s[1], s[2]), v: Vector3::new(s[3], s[4], s[5]), orbit: None };
+        match self {
+            Self::Tle(models) => {
+                let model = &models[satellite];
+                let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
+                Some(Place { p, v, orbit: None })
+            }
+            Self::Kepler { orbits, mu } => {
+                let (start, orbit) = &orbits[satellite];
+                let orbit = orbit.shifted(*mu, date.since(*start));
+                let (p, v) = orbit.position_velocity(*mu);
+                Some(Place { p, v, orbit: Some(orbit) })
+            }
+            Self::BrouwerLyddane { models, .. } => {
+                let model = models[satellite].as_ref().ok()?;
+                let dt = date.since(model.start());
+                let [s] = model.states(Lanes([dt]));
+                (!s[0].is_nan()).then(|| Place { orbit: Some(model.osculating(dt)), ..formula(s) })
+            }
+            Self::EcksteinHechler { models, .. } => {
+                let model = models[satellite].as_ref().ok()?;
+                let [s] = model.states(Lanes([date.since(model.start())]));
+                (!s[0].is_nan()).then(|| formula(s))
+            }
+        }
+    }
+}
+
+/// Frames in which a detector can look at the satellite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Frame {
+    /// The one the satellite moves in.
+    Own,
+    Gcrf, Teme, Itrf,
+    /// Any other frame of the Earth.
+    Earth(EarthFrame),
+    /// Turning with the Moon, whose centre is the origin.
+    Moon,
+}
+
+/// Something else than the satellite itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Object {
+    Body(Body),
+    /// A place on the ground.
+    Station(Station),
+    /// A satellite, by its number in [`Scene::others`].
+    Other(usize),
+}
+
+/// The world in which satellites move.
+pub struct Scene<'a> {
+    pub earth: &'a Earth,
+    /// Speed up the frames; `None` for results bit-identical to Orekit's exact frames.
+    pub grids: Option<&'a (NutationGrid, TemeGrid)>,
+    /// Shape of the Earth.
+    pub ellipsoid: Ellipsoid,
+    /// Needed for celestial bodies.
+    pub ephemeris: Option<&'a Ephemeris>,
+    /// Satellites that detectors compare the watched ones with.
+    pub others: Fleet<'a>,
+    /// How the watched satellites are oriented, for fields of view.
+    pub attitude: Attitude,
+}
+
+/// What depends on the date only.
+pub(crate) struct Sky {
+    date: Epoch,
+    /// TEME to GCRF for positions, and GCRF to TEME with its rate: Orekit rounds the two differently.
+    teme: OnceLock<Rotation>,
+    teme_spin: OnceLock<Spin>,
+    itrf: OnceLock<Spin>,
+    sun: OnceLock<Vector3>,
+    /// Another frame from GCRF or, for frames of the mean equator, from TEME.
+    other: OnceLock<(Frame, Frame, Transform)>,
+}
+
+fn still(rotation: Rotation) -> Transform { Spin { rotation, rate: Vector3::ZERO }.into() }
+/// From the frame of a station's offset to its axes.
+fn topocentric(s: &Station) -> Transform { Transform { translation: s.offset, ..still(s.rotation) } }
+
+impl Sky {
+    pub fn new(date: Epoch) -> Self {
+        Self { date, teme: OnceLock::new(), teme_spin: OnceLock::new(), itrf: OnceLock::new(), sun: OnceLock::new(), other: OnceLock::new() }
+    }
+    fn teme(&self, scene: &Scene) -> Rotation {
+        *self.teme.get_or_init(|| scene.grids.map_or_else(|| teme_to_gcrf_static(self.date), |g| g.1.at(self.date)))
+    }
+    fn teme_spin(&self) -> &Spin { self.teme_spin.get_or_init(|| gcrf_to_teme(self.date)) }
+    pub fn itrf(&self, scene: &Scene) -> &Spin { self.itrf.get_or_init(|| scene.earth.gcrf_to_itrf(self.date, scene.grids.map(|g| &g.0))) }
+
+    /// Position of a body in GCRF.
+    fn body(&self, scene: &Scene, body: Body) -> Vector3 {
+        let Some(e) = scene.ephemeris else { return NAN };
+        if body != Body::Sun { return e.position(body, Moment::new(self.date)); }
+        *self.sun.get_or_init(|| e.position(body, Moment::new(self.date)))
+    }
+
+    /// Change of frame for positions; the rates in the result mean nothing.
+    fn place(&self, scene: &Scene, from: Frame, to: Frame) -> Transform {
+        let turn = still;
+        if from == to { return Transform::IDENTITY; }
+        match (from, to) {
+            (Frame::Gcrf, Frame::Itrf) => turn(self.itrf(scene).rotation),
+            (Frame::Teme, Frame::Gcrf) => turn(self.teme(scene)),
+            (Frame::Gcrf, Frame::Teme) => turn(self.teme(scene).revert()),
+            (Frame::Teme, Frame::Itrf) => turn(self.teme(scene).compose(self.itrf(scene).rotation, Convention::FrameTransform)),
+            _ => {
+                let compute = || match to {
+                    Frame::Earth(f) => scene.earth.seen_from(from == Frame::Teme, f, self.date, false),
+                    Frame::Moon => self.place(scene, from, Frame::Gcrf).then(&moon::fixed(self.body(scene, Body::Moon), self.date)),
+                    _ => Transform::IDENTITY,
+                };
+                let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
+                if (*a, *b) == (from, to) { *t } else { compute() }
+            }
+        }
+    }
+
+    /// Change of frame for positions and velocities.
+    fn motion(&self, scene: &Scene, from: Frame, to: Frame) -> Transform {
+        if from == to { return Transform::IDENTITY; }
+        match (from, to) {
+            (Frame::Gcrf, Frame::Teme) => (*self.teme_spin()).into(),
+            (_, Frame::Earth(f)) => scene.earth.seen_from(from == Frame::Teme, f, self.date, true),
+            (Frame::Teme, _) => {
+                let back = Transform::from(self.teme_spin().inverse());
+                if to == Frame::Gcrf { back } else { back.then(&self.motion(scene, Frame::Gcrf, to)) }
+            }
+            (_, Frame::Itrf) => (*self.itrf(scene)).into(),
+            _ => self.place(scene, from, to),
+        }
+    }
+}
+
+/// A satellite at one date, as a detector sees it.
+#[derive(Clone, Copy)]
+pub(crate) struct View<'a> {
+    pub scene: &'a Scene<'a>,
+    pub sky: &'a Sky,
+    pub date: Epoch,
+    /// Frame of the state, GCRF or TEME.
+    pub own: Frame,
+    pub mu: f64,
+    pub at: Place,
+    /// Set when something could not be computed where Orekit throws an exception.
+    pub broken: &'a Cell<Option<Epoch>>,
+}
+
+impl<'a> View<'a> {
+    fn frame(&self, f: Frame) -> Frame { match f { Frame::Own => self.own, Frame::Earth(EarthFrame::Gcrf) => Frame::Gcrf, Frame::Earth(EarthFrame::Itrf) => Frame::Itrf, f => f } }
+    pub fn fail(&self) -> f64 {
+        if self.broken.get().is_none() { self.broken.set(Some(self.date)); }
+        f64::NAN
+    }
+
+    /// Position of the satellite.
+    pub fn position(&self, frame: Frame) -> Vector3 {
+        let to = self.frame(frame);
+        if to == self.own { self.at.p } else { self.sky.place(self.scene, self.own, to).position(self.at.p) }
+    }
+    pub fn position_velocity(&self, frame: Frame) -> (Vector3, Vector3) {
+        let to = self.frame(frame);
+        if to == self.own { (self.at.p, self.at.v) } else { self.sky.motion(self.scene, self.own, to).position_velocity(self.at.p, self.at.v) }
+    }
+
+    /// The station for positions in the satellite's own frame.
+    pub fn station(&self, s: &Station) -> Station {
+        let s = s.after(self.sky.itrf(self.scene).rotation);
+        if self.own == Frame::Teme { s.after(self.sky.teme(self.scene)) } else { s }
+    }
+    /// The change from the satellite's own frame to a station, for velocities.
+    pub fn station_motion(&self, s: &Station) -> Transform {
+        let s = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(s));
+        if self.own == Frame::Teme { Transform::from(self.sky.teme_spin().inverse()).then(&s) } else { s }
+    }
+
+    fn other(&self, k: usize) -> Place {
+        let others = &self.scene.others;
+        let place = (k < others.len()).then(|| others.at(k, self.date, &mut ResonanceCursor::default())).flatten();
+        place.unwrap_or_else(|| { self.fail(); Place { p: NAN, v: NAN, orbit: None } })
+    }
+
+    pub fn object(&self, object: &Object, frame: Frame) -> Vector3 {
+        let to = self.frame(frame);
+        match object {
+            Object::Body(b) => {
+                let p = self.sky.body(self.scene, *b);
+                if to == Frame::Gcrf { p } else { self.sky.place(self.scene, Frame::Gcrf, to).position(p) }
+            }
+            Object::Station(s) => {
+                if to == Frame::Itrf { return topocentric(s).inverse().position(Vector3::ZERO); }
+                let back = still(self.sky.itrf(self.scene).rotation).then(&topocentric(s)).inverse();
+                back.then(&self.sky.place(self.scene, Frame::Gcrf, to)).position(Vector3::ZERO)
+            }
+            Object::Other(k) => {
+                let from = self.scene.others.moves_in();
+                let p = self.other(*k).p;
+                if to == from { p } else { self.sky.place(self.scene, from, to).position(p) }
+            }
+        }
+    }
+
+    pub fn object_motion(&self, object: &Object, frame: Frame) -> (Vector3, Vector3) {
+        let to = self.frame(frame);
+        let from_gcrf = || self.sky.motion(self.scene, Frame::Gcrf, to);
+        match object {
+            Object::Body(b) => {
+                let Some(e) = self.scene.ephemeris else { return (NAN, NAN) };
+                let (p, v) = e.position_velocity(*b, Moment::new(self.date));
+                from_gcrf().position_velocity(p, v)
+            }
+            Object::Station(s) => {
+                if to == Frame::Itrf { return topocentric(s).inverse().position_velocity(Vector3::ZERO, Vector3::ZERO); }
+                let back = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(s)).inverse();
+                back.then(&from_gcrf()).position_velocity(Vector3::ZERO, Vector3::ZERO)
+            }
+            Object::Other(k) => {
+                let from = self.scene.others.moves_in();
+                let Place { p, v, .. } = self.other(*k);
+                if to == from { (p, v) } else { self.sky.motion(self.scene, from, to).position_velocity(p, v) }
+            }
+        }
+    }
+
+    /// From the satellite's own frame to its axes.
+    pub fn attitude(&self) -> Rotation {
+        self.scene.attitude.rotation(self.at.p, self.at.v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation)
+    }
+
+    /// Semi-major axis (m).
+    pub fn a(&self) -> f64 {
+        self.at.orbit.map_or_else(|| { let r = self.at.p.norm(); r / (2.0 - r * self.at.v.norm_sq() / self.mu) }, |k| k.a)
+    }
+    pub fn period(&self) -> f64 {
+        let a = self.a();
+        if a > 0.0 { 2.0 * std::f64::consts::PI * a * (a / self.mu).sqrt() } else { f64::INFINITY }
+    }
+    pub fn mean_motion(&self) -> f64 { mean_motion(self.a(), self.mu) }
+
+    /// The angle along the orbit; NaN if the elements cannot describe it.
+    pub fn angle(&self, angle: Angle, kind: Anomaly) -> f64 {
+        let (p, v) = (self.at.p, self.at.v);
+        match angle {
+            Angle::Anomaly => match self.at.orbit {
+                Some(k) => Some(k.angle(kind)),
+                None => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+            },
+            Angle::Latitude => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+            Angle::Longitude => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+        }.unwrap_or_else(|| self.fail())
+    }
+}
+
+/// The angles that tell where a satellite is along its orbit: from perigee, from the node or from the x axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Angle { Anomaly, Latitude, Longitude }

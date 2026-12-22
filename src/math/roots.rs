@@ -5,10 +5,24 @@ pub type Point = (f64, f64);
 
 const SIZE: usize = 6;
 
+/// When a root is good enough: width of the bracket, the same relative to the root, and size of the function.
+#[derive(Clone, Copy, Debug)]
+pub struct Accuracy { pub absolute: f64, pub relative: f64, pub value: f64 }
+
+/// The root itself as Hipparchus's solver gives it with its usual relative and function accuracy.
+pub fn solve(f: impl FnMut(f64) -> f64, min: f64, max: f64, absolute: f64, max_calls: u32) -> Option<f64> {
+    let (a, b) = bracket(f, min, max, Accuracy { absolute, relative: 1e-14, value: 1e-15 }, max_calls)?;
+    Some(if a.1.abs() < b.1.abs() { a.0 } else { b.0 })
+}
+
 /// Bracketing Brent solver of order 5, the same steps as Hipparchus's `BracketingNthOrderBrentSolver`. `f` must
 /// change sign between `min` and `max`. Returns the ends of an interval no wider than `accuracy` around the root,
 /// or `None` if there is no sign change or `max_calls` is exceeded.
-pub fn bracket_root(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: f64, max_calls: u32) -> Option<(Point, Point)> {
+pub fn bracket_root(f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: f64, max_calls: u32) -> Option<(Point, Point)> {
+    bracket(f, min, max, Accuracy { absolute: accuracy, relative: 0.0, value: 0.0 }, max_calls)
+}
+
+fn bracket(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: Accuracy, max_calls: u32) -> Option<(Point, Point)> {
     let mut calls = 0;
     let mut f = |x: f64| { calls += 1; (calls <= max_calls).then(|| f(x)) };
     let start = min + 0.5 * (max - min);
@@ -33,7 +47,8 @@ pub fn bracket_root(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy:
     // how many times in a row each end has stayed in place
     let (mut age_a, mut age_b) = (0, 0);
     loop {
-        if b.0 - a.0 <= accuracy || a.0.next_up() >= b.0 { return Some((a, b)); }
+        let width = accuracy.absolute + accuracy.relative * a.0.abs().max(b.0.abs());
+        if b.0 - a.0 <= width || a.1.abs().max(b.1.abs()) < accuracy.value || a.0.next_up() >= b.0 { return Some((a, b)); }
         // aim beyond zero to move an end that has not moved for a while
         let target = if age_a >= 2 {
             let p = age_a - 2;
@@ -57,7 +72,7 @@ pub fn bracket_root(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy:
             a.0 + 0.5 * (b.0 - a.0)
         });
         let value = f(next)?;
-        if value == 0.0 { return Some(((next, value), (next, value))); }
+        if value == 0.0 || value.abs() < accuracy.value { return Some(((next, value), (next, value))); }
         if points > 2 && to - from != points {
             // drop the points that were not used
             points = to - from;

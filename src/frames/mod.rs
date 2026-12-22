@@ -19,7 +19,7 @@ mod transform;
 pub use conventions::Conventions;
 pub use earth::EarthFrame;
 pub use eop::{Eop, EopEntry, EopValues};
-pub use equinox::{gcrf_to_eme2000, teme_to_gcrf, teme_to_gcrf_static};
+pub use equinox::{gcrf_to_eme2000, gcrf_to_teme, teme_to_gcrf, teme_to_gcrf_static};
 pub use grid::{NutationGrid, TemeGrid};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
 pub use transform::Transform;
