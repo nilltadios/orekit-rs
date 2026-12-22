@@ -55,9 +55,11 @@ impl Arguments {
         self
     }
     /// What the ocean tide terms of the Earth orientation need: sidereal time (from TT in place of UT1) and all rates.
-    pub(super) fn tidal(conventions: Conventions, date: Epoch) -> Self {
+    pub(super) fn tidal(conventions: Conventions, date: Epoch) -> Self { Self::sidereal(conventions, date, 32.184) }
+    /// All arguments and their rates, given UT1-TAI in seconds.
+    pub fn sidereal(conventions: Conventions, date: Epoch, ut1_tai: f64) -> Self {
         let mut a = Self::of(conventions.arguments(), date);
-        let (gmst, rate) = conventions.mean_sidereal_time(date, 32.184);
+        let (gmst, rate) = conventions.mean_sidereal_time(date, ut1_tai);
         (a.angle[0], a.rate[0]) = (gmst + PI, rate);
         for (o, c) in a.rate[1..].iter_mut().zip(conventions.arguments()) { *o = polynomial_rate(c, a.tc); }
         a

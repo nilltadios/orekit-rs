@@ -2,11 +2,10 @@
 //! `TopocentricFrame` below the exact Earth-fixed frame.
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Earth, Spin};
-use crate::math::fast::{atan2, normalize_angle, sin_cos, TWO_PI};
+use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::vector::linear_combination;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
-use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Where a station is, seen from some frame: positions are first moved by `offset`, then rotated to the axes east,
 /// north and zenith.
@@ -25,14 +24,9 @@ pub struct Look { pub azimuth: f64, pub elevation: f64, pub range: f64, pub rang
 impl Station {
     /// A station fixed to the Earth, in the Earth-fixed frame.
     pub fn new(earth: &Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
-        let mut p = Geodetic { latitude: normalize_angle(latitude, FRAC_PI_2), longitude: normalize_angle(longitude, 0.0), altitude };
-        if p.latitude > FRAC_PI_2 {
-            // beyond the pole
-            p.latitude = PI - p.latitude;
-            p.longitude = normalize_angle(longitude + PI, 0.0);
-        }
+        let p = Geodetic::normalized(latitude, longitude, altitude);
         let (s, c) = sin_cos(p.longitude);
-        let (east, zenith) = (Vector3::new(-s, c, 0.0), Vector3::from_angles(p.longitude, p.latitude));
+        let (east, zenith) = (Vector3::new(-s, c, 0.0), p.zenith());
         Self { offset: -earth.position(&p), rotation: align([east, zenith], [Vector3::PLUS_I, Vector3::PLUS_K]) }
     }
 

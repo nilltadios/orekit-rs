@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F48
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F57
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -11,6 +11,8 @@ F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is n
 arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
 gives the state after it (F47).
+F49 to F57 are about models of the Earth's environment: the port copies F49 and F51 to F54, gives NaN for F50 and refuses the files of
+F56 and F57; F55 was not compared.
 
 ## Affects results
 
@@ -190,7 +192,41 @@ From ITRF-2014 to ITRF-93, `getRotationRate` gives (-0.11, -0.19, 0.07) mas/yr, 
 transformed velocity is (-2.80, -2.26, -8.38) mm/yr. `HelmertTransformation.getTransform` builds the rotation as
 `VECTOR_OPERATOR` and passes the published rate unchanged. Only transformations with rotation rates are concerned.
 
+**F49. `ModifiedHopfieldModel` does not use the water vapour pressure.** Its wet zenith delay is 0.00975 m at 288.15 K,
+whether the weather it is given has a vapour pressure of 0, 1000 or 3000 Pa.
+
+**F50. `GlobalPressureTemperature2`, `2w` and `3` fail near the South Pole.** With the 5 degree grids of Orekit's tests, whose
+southernmost points are at -87.5 degrees, `getWeatherParameters` throws an `ArrayIndexOutOfBoundsException` at latitudes
+-88 and -90. At 88 and 90 degrees north it returns a result.
+
+**F51. Vienna grids (`ViennaModelCoefficientsLoader`) are not joined at the prime meridian.** Between the last longitude of the
+file and the first, values are extrapolated from one side, so they jump. At latitude 7.5 degrees, the zenith wet delay of
+the VMF1 file in the tests is 0.3204 m at longitude 359.9 degrees and 0.2920 m at 0. With the 5 degree VMF3 file it is 0.2396 and 0.2642 m.
+
+**F52. In IONEX maps, 9999 is used as a measurement.** The files say "9999, if no value available". With 9999 in place of the
+values around the North Pole in `gpsg0150.19i`, `GlobalIonosphereMapModel` gives a vertical delay of 162 m there for L1, instead of 1.5 m.
+
+**F53. The undulation of `Geoid` depends on the reference radius of the gravity field.** The same field, with its zonal terms
+converted to a reference radius 0.1 % larger, gives 1.376 m instead of -0.335 m at 45 degrees north. `getCorrectedCnm` scales
+the terms of the ellipsoid by the ratio of the radii to the power n/2, for degree n. In proportion, the usual difference of
+less than 1 m between the two radii matters by 0.1 to 0.2 mm.
+
+**F54. The Kp values for DTM2000 are not those its interface describes.** `DTM2000InputParameters` asks for the 3-hour index
+with a delay of 3 hours (pole) to 6 hours (equator), and the mean of the last 24 hours. `CssiSpaceWeatherData` returns the
+index of the current 3 hours and the mean of the current calendar day, including the hours still to come. In the storm of
+2003-10-29, the 3-hour value goes from 4.0 to 9.0 at 06:00, and at 00:00 the 24-hour value is already 7.3, while
+that of the day before was 3.8.
+
+**F56. Ocean loading files (BLQ) with a missing column are read with invented values.** If a line has 10 numbers instead of 11,
+the last one is split: with `.00037` at the end, the amplitudes of Mm and Ssa become 0.0003 and 7 m, and the other
+tides after the gap get the values of their neighbours. No error is raised.
+
 ## Small or internal
+
+**F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
+
+**F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`
+for a longitude gives an empty list.
 
 **F27. An OEM with a NaN coordinate is written with the text `null`,** which `OemParser` then cannot read, although it
 reads `NaN`.

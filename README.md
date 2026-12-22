@@ -22,6 +22,11 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
 | Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
 | Ground coordinates, CSSI space weather, Harris-Priester and NRLMSISE-00 density, drag | `src/ellipsoid.rs`, `src/atmosphere` | `AtmosphereParity`, `PropagationParity` |
+| Troposphere: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis and modified Hopfield delays; Niell, global, Chao and Vienna 1 and 3 mapping functions; GPT, GPT2, GPT2w and GPT3 weather; VMF grids | `src/troposphere` | `TroposphereParity` |
+| Ionosphere: Klobuchar, IONEX maps, NeQuick (Galileo and ITU) | `src/ionosphere` | `IonosphereParity` |
+| Magnetic field (IGRF, WMM), undulation of the geoid, refraction of light and radio waves | `src/magnetic.rs`, `src/geoid.rs`, `src/refraction.rs` | `MagneticParity` |
+| Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
+| Displacement of stations by solid tides and ocean loading (IERS 2010); BLQ files | `src/displacement` | `DisplacementParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
 | Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
@@ -46,6 +51,12 @@ there either.
 Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Attitudes are rotations without rates, seen from GCRF, and sequences of laws are missing.
 Keep using Java for those.
 
+Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters, the
+ITU-R P.834 troposphere, SSR ionosphere, MSAFE solar activity files, and post-seismic and tectonic displacement. JB2006, JB2008, DTM2000 and the
+exponential model give densities but cannot be chosen for the drag of a propagation, and stations do not move with
+their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
+below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
+
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
 Earth-fixed frame of CPF and STK files; from any other frame, including the ITRF versions named in an OEM, conversion is refused and
@@ -69,7 +80,8 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustGnss`,
+`RustTroposphere`, `RustIonosphere`, `RustMagneticField`, `RustGeoid`, `RustAirDensity` and `RustDisplacement` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
@@ -111,6 +123,15 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Eckstein-Hechler, 1 thread | 2070 ns/point | 288 ns/point | 7.2 |
 | Keplerian orbits, 1 thread | 401 ns/point | 118 ns/point | 3.4 |
 | NRLMSISE-00 density, 1 thread | 15.7 us | 3.8 us | 4.1 |
+| JB2008 density at 450 km, 1 thread | 24.0 us | 10.2 us | 2.3 |
+| DTM2000 density at 450 km, 1 thread | 2363 ns | 684 ns | 3.5 |
+| GPT3 weather and Vienna coefficients, 1 thread | 3212 ns | 347 ns | 9.3 |
+| Vienna 3 mapping, one station, 1 thread | 2100 ns | 244 ns | 8.6 |
+| Ionosphere maps, one receiver, 1 thread | 1307 ns | 897 ns | 1.5 |
+| NeQuick (Galileo), one signal, 1 thread | 2.03 ms | 1.17 ms | 1.7 |
+| Magnetic field, degree 13, 1 thread | 825 ns | 660 ns | 1.3 |
+| Solid tides at 40 stations, per station and date, 1 thread | 4044 ns | 610 ns | 6.6 |
+| Ocean loading at 8 stations, per station and date, 1 thread | 130 us | 33 us | 4.0 |
 | Lambert's problem, 1 thread | 570 ns | 424 ns | 1.3 |
 | SP3 file of 1.7 MB: reading | 28.7 ms | 4.3 ms | 6.7 |
 | SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
@@ -138,7 +159,8 @@ Java grows its heap while memory is free, so its default figures overstate what 
 
 ## Generated files
 
-`src/math/tables.rs`, `src/frames/series.rs`, `src/frames/tables.rs`, `src/tides/tables.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
+`src/math/tables.rs`, `src/frames/series.rs`, `src/frames/tables.rs`, `src/tides/tables.rs`, `src/displacement/tables.rs`, `src/troposphere/tables.rs`,
+`src/ionosphere/tables.rs`, `src/atmosphere/dtm_tables.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
 last needs the Hipparchus sources: `tools/fetch-hipparchus-sources.sh <folder>`.
 
 Licensed under Apache 2.0, like Orekit and Hipparchus; see `LICENSE.txt` and the `NOTICE` files.

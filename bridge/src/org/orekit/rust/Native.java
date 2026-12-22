@@ -8,7 +8,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Loads liborekit_rs.so and binds its functions (path from -Dorekit.rs.lib). */
 public final class Native {
-    static final int ABI = 21;
+    static final int ABI = 22;
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup LIB =
         SymbolLookup.libraryLookup(Path.of(System.getProperty("orekit.rs.lib")), Arena.global());

@@ -140,6 +140,36 @@ impl Gravity {
             dr * (y / r) + dl * (x / rho2) + dt * (y * z / (rho * r2)),
             dr * (z / r) + dt * (-rho / r2))
     }
+
+    /// Potential of the non-central part of the field (m2/s2), at a position in the Earth-fixed frame.
+    pub fn potential(&self, p: Vector3, w: &mut GravityWork) -> f64 {
+        let r = p.norm();
+        let rho = (p.x * p.x + p.y * p.y).sqrt();
+        let (t, u) = (p.z / r, rho / r);
+        let u2 = u * u;
+        w.prepare(self.degree, self.order, self.ae / r, r, p.x / rho, p.y / rho);
+        let (mut value, mut cs) = (0.0, &self.cs[..]);
+        for row in &self.rows {
+            let first = self.degree + 1 - row.g.len();
+            for (k, (g, h)) in row.g.iter().zip(&row.h).enumerate() {
+                let n = first + k;
+                w.p0[n] = g * t * w.p1[n] - h * u2 * w.p2[n];
+            }
+            if let Some(s) = row.sectorial { w.p0[first] = s; }
+            if row.m <= self.order {
+                let (now, rest) = cs.split_at(row.g.len());
+                cs = rest;
+                let mut sums = [0.0; 2];
+                for ((p, a), k) in w.p0[first..].iter().zip(&w.a_r_n[first..]).zip(now) {
+                    for i in 0..2 { sums[i] += p * a * k[i]; }
+                }
+                value = value * u + w.sin[row.m] * sums[1] + w.cos[row.m] * sums[0];
+            }
+            std::mem::swap(&mut w.p2, &mut w.p1);
+            std::mem::swap(&mut w.p1, &mut w.p0);
+        }
+        self.mu * scalb(value, SCALING) / r
+    }
 }
 
 impl GravityWork {

@@ -1,0 +1,211 @@
+//! Global pressure and temperature: GPT, and GPT2, GPT2w and GPT3 with their grids.
+use super::tables::PRESSURE_TEMPERATURE;
+use super::{bilinear, fields, legendre, number, Weather};
+use crate::ellipsoid::Geodetic;
+use crate::math::fast::{cos, exp, normalize_angle, pow, rint, sin, sin_cos, to_radians, TWO_PI};
+use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_YEAR};
+use std::f64::consts::PI;
+
+/// Pressure (Pa) and temperature (K) by the GPT model; `undulation` is the height of the geoid.
+pub fn pressure_temperature(utc: &Utc, date: Epoch, point: &Geodetic, undulation: f64) -> [f64; 2] {
+    let today = Scale::Utc(utc).to_date_time(date).date;
+    let day = today.j2000_day() - Date { year: today.year - 1, month: 12, day: 31 }.j2000_day();
+    let season = cos(((day + 1 - 28) as f64 / 365.25) * 2.0 * PI);
+    let p = legendre::<10>(sin(point.latitude));
+    let turns: [_; 10] = std::array::from_fn(|m| sin_cos(m as f64 * point.longitude));
+    let height = point.altitude - undulation;
+    let height = if height > 0.0 { height } else { 0.0 };
+    // mean and amplitude of the temperature, then of the pressure
+    let mut sums = [0.0; 4];
+    let orders = (0..10).flat_map(|n| (0..=n).map(move |m| (n, m)));
+    for ((n, m), row) in orders.zip(&PRESSURE_TEMPERATURE) {
+        let (c, s) = (p[n][m] * turns[m].1, p[n][m] * turns[m].0);
+        for (sum, k) in sums.iter_mut().zip(row.as_chunks::<2>().0) { *sum += k[0] * c + k[1] * s; }
+    }
+    let [temperature, pressure] = [sums[0] + sums[1] * season, sums[2] + sums[3] * season];
+    [pressure * pow(1.0 - height * 0.0000226, 5.225) * 100.0, temperature + -6.5e-3 * height + 273.15]
+}
+
+/// Which quantities a grid has; each version adds some.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seasonal { Gpt2, Gpt2w, Gpt3 }
+
+/// Quantities in a grid, in the order they are stored.
+const LABELS: [&[&str]; 12] = [
+    &["p:a0"], &["T:a0"], &["Q:a0"], &["dT:a0"], &["h:a0", "a_h:a0"], &["w:a0", "a_w:a0"], &["lambda:a0"], &["Tm:a0"],
+    &["Gn_h:a0"], &["Ge_h:a0"], &["Gn_w:a0"], &["Ge_w:a0"],
+];
+const P: usize = 0;
+const T: usize = 1;
+const Q: usize = 2;
+const DT: usize = 3;
+const AH: usize = 4;
+const AW: usize = 5;
+const LAMBDA: usize = 6;
+const TM: usize = 7;
+const GRADIENTS: usize = 8;
+
+impl Seasonal { fn count(self) -> usize { match self { Self::Gpt2 => 6, Self::Gpt2w => 8, Self::Gpt3 => 12 } } }
+
+/// What the grids give at one place and date; NaN for what the version does not have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Climate {
+    pub weather: Weather,
+    /// First coefficients of the Vienna mapping functions, hydrostatic and wet.
+    pub a: [f64; 2],
+    /// Gradients: north and east hydrostatic, north and east wet.
+    pub gradients: [f64; 4],
+}
+
+impl Climate {
+    pub const NAN: Self = Self {
+        weather: Weather { altitude: f64::NAN, pressure: f64::NAN, temperature: f64::NAN, vapor: f64::NAN, mean_temperature: f64::NAN, decrease: f64::NAN },
+        a: [f64::NAN; 2], gradients: [f64::NAN; 4],
+    };
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    latitude: f64, longitude: f64, undulation: f64, height: f64,
+    /// Mean, then cosine and sine terms for a year and for half a year.
+    models: [[f64; 5]; LABELS.len()],
+}
+
+/// A regular grid read from a file.
+#[derive(Clone, Debug)]
+pub struct Gpt { version: Seasonal, latitudes: Axis, longitudes: Axis, nodes: Vec<Node> }
+
+#[derive(Clone, Copy, Debug)]
+struct Axis { min: f64, step: f64, n: usize }
+
+impl Axis {
+    /// 1 milliarcsecond.
+    const TOLERANCE: f64 = PI / 180.0 / 3.6e6;
+
+    fn new(values: impl Iterator<Item = f64> + Clone) -> Option<Self> {
+        let min = values.clone().fold(f64::INFINITY, f64::min);
+        let max = values.clone().fold(f64::NEG_INFINITY, f64::max);
+        let step = values.clone().map(|v| v - min).filter(|&d| d > Self::TOLERANCE).fold(f64::INFINITY, f64::min);
+        let axis = Self { min, step, n: 1 + rint((max - min) / step).min(1e6) as usize };
+        let regular = |v: f64| (v - (min + axis.closest(v) as f64 * step)).abs() <= Self::TOLERANCE;
+        (step.is_finite() && values.clone().all(regular)).then_some(axis)
+    }
+
+    fn closest(&self, v: f64) -> usize { rint((v - self.min) / self.step) as usize }
+    fn below(&self, v: f64) -> f64 { ((v - self.min) / self.step).floor() }
+}
+
+impl Gpt {
+    /// Reads a grid. The error is the number of the line that cannot be used, or 0 if the grid is irregular or incomplete.
+    pub fn parse(text: &str, version: Seasonal) -> Result<Self, usize> {
+        let mut lines = text.lines().map(str::trim);
+        let columns = lines.next().and_then(|l| Columns::new(l, version)).ok_or(1usize)?;
+        let mut read = Vec::new();
+        for (i, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) { read.push(columns.node(line).ok_or(i + 2)?); }
+        Self::arrange(read, version).ok_or(0)
+    }
+
+    fn arrange(read: Vec<Node>, version: Seasonal) -> Option<Self> {
+        let latitudes = Axis::new(read.iter().map(|e| e.latitude))?;
+        let longitudes = Axis::new(read.iter().map(|e| e.longitude))?;
+        let size = latitudes.n.checked_mul(longitudes.n).filter(|&s| s <= read.len())?;
+        // the last of several lines for a place counts
+        let mut nodes = vec![None; size];
+        for e in read { let k = latitudes.closest(e.latitude) * longitudes.n + longitudes.closest(e.longitude); nodes[k] = Some(e); }
+        Some(Self { version, latitudes, longitudes, nodes: nodes.into_iter().collect::<Option<_>>()? })
+    }
+
+    /// Seconds since the start of the seasons.
+    fn since_start(&self, utc: &Utc, date: Epoch) -> f64 {
+        if self.version != Seasonal::Gpt3 { return date.since(Epoch::J2000); }
+        let year = Scale::Utc(utc).to_date_time(date).date.year;
+        date.since(Scale::Utc(utc).to_epoch(&DateTime { date: Date { year: year - 1, month: 12, day: 31 }, hour: 0, minute: 0, second: TimeOffset::ZERO }))
+    }
+
+    /// All NaN south of the first line of the grid, where Orekit fails.
+    pub fn at(&self, utc: &Utc, date: Epoch, point: &Geodetic) -> Climate {
+        let longitude = normalize_angle(point.longitude, self.nodes[0].longitude + PI);
+        let south = self.latitudes.below(point.latitude).min((self.latitudes.n - 2) as f64);
+        let west = self.longitudes.below(longitude);
+        if !(south >= 0.0 && west >= 0.0 && west < self.longitudes.n as f64) { return Climate::NAN; }
+        let (south, west) = (south as usize, west as usize);
+        let angle = (self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI;
+        let turns = [sin_cos(angle), sin_cos(2.0 * angle)];
+
+        let node = |i: usize, j: usize| &self.nodes[i * self.longitudes.n + j % self.longitudes.n];
+        // in the order of `bilinear`, where x is the longitude
+        let corners = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| node(south + i, west + j));
+        let x = [0, 1].map(|j| node(south, west + j).longitude + if west + j == self.longitudes.n { TWO_PI } else { 0.0 });
+        let y = [corners[0].latitude, corners[1].latitude];
+        let count = self.version.count();
+        let local = corners.map(|n| Local::new(n, count, turns, point.altitude));
+        let mean = |f: &dyn Fn(&Local) -> f64| bilinear(x, y, [f(&local[0]), f(&local[1]), f(&local[2]), f(&local[3])], longitude, point.latitude);
+        let value = |k: usize| if k < count { mean(&|l| l.values[k]) } else { f64::NAN };
+
+        let pressure = mean(&|l| l.pressure * l.decay);
+        let decrease = value(LAMBDA);
+        let vapor = if decrease.is_nan() {
+            let q = value(Q) * 0.001;
+            q * pressure / (0.622 + 0.378 * q)
+        } else { mean(&Local::vapor) };
+        Climate {
+            weather: Weather { altitude: point.altitude, pressure: pressure * 100.0, temperature: mean(&Local::temperature), vapor: vapor * 100.0,
+                mean_temperature: value(TM), decrease },
+            a: [value(AH) * 0.001, value(AW) * 0.001],
+            gradients: std::array::from_fn(|i| if GRADIENTS < count { mean(&|l| l.values[GRADIENTS + i] * 0.00001) } else { f64::NAN }),
+        }
+    }
+}
+
+/// A node of the grid at one date, for one altitude.
+struct Local {
+    values: [f64; LABELS.len()],
+    /// Height above the node (m).
+    height: f64,
+    /// Pressure at the node (hPa), and how it decays up to the height: exponent and factor.
+    pressure: f64, factor: f64, decay: f64,
+}
+
+impl Local {
+    #[inline]
+    fn new(node: &Node, count: usize, [(s1, c1), (s2, c2)]: [(f64, f64); 2], altitude: f64) -> Self {
+        let mut values = [f64::NAN; LABELS.len()];
+        for (v, m) in values.iter_mut().zip(&node.models).take(count) { *v = m[0] + m[1] * c1 + m[2] * s1 + m[3] * c2 + m[4] * s2; }
+        let height = altitude - node.undulation - node.height;
+        let virtual_temperature = values[T] * (1.0 + 0.6077 * (values[Q] * 0.001));
+        let factor = -height * 9.80665 * 28.965e-3 / (8.3143 * virtual_temperature);
+        Self { values, height, pressure: values[P] * 0.01, factor, decay: exp(factor) }
+    }
+
+    fn temperature(&self) -> f64 { self.values[T] + self.values[DT] * 0.001 * self.height }
+
+    fn vapor(&self) -> f64 {
+        let q = self.values[Q] * 0.001;
+        q * self.pressure / (0.622 + 0.378 * q) * exp(self.factor * (1.0 + self.values[LAMBDA]))
+    }
+}
+
+/// Where the quantities are in a line.
+struct Columns { count: usize, latitude: usize, longitude: usize, undulation: usize, height: usize, models: Vec<usize> }
+
+impl Columns {
+    fn new(header: &str, version: Seasonal) -> Option<Self> {
+        let names: Vec<_> = fields(header.strip_prefix('%')?).collect();
+        let find = |labels: &[&str]| names.iter().position(|n| labels.contains(n));
+        let model = |labels: &&[&str]| find(labels).filter(|&i| names.get(i + 1..i + 5) == Some(&["A1", "B1", "A2", "B2"]));
+        let pair = |a, b| find(&[a]).filter(|i| names.get(i + 1) == Some(&b));
+        let (latitude, undulation) = (pair("lat", "lon")?, pair("undu", "Hs")?);
+        Some(Self {
+            count: names.len(), latitude, longitude: latitude + 1, undulation, height: undulation + 1,
+            models: LABELS[..version.count()].iter().map(model).collect::<Option<_>>()?,
+        })
+    }
+
+    fn node(&self, line: &str) -> Option<Node> {
+        let v = fields(line).map(number).collect::<Option<Vec<_>>>().filter(|v| v.len() == self.count)?;
+        let mut models = [[f64::NAN; 5]; LABELS.len()];
+        for (m, &i) in models.iter_mut().zip(&self.models) { m.copy_from_slice(&v[i..i + 5]); }
+        Some(Node { latitude: to_radians(v[self.latitude]), longitude: to_radians(v[self.longitude]), undulation: v[self.undulation], height: v[self.height], models })
+    }
+}

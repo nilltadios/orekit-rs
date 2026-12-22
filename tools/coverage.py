@@ -31,8 +31,17 @@ forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
 forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3
 forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.4 ConicallyShadowedLightFluxModel=.4
-models/earth/atmosphere: NRLMSISE00=.6 HarrisPriester=.5 AbstractSunInfluencedAtmosphere=.5
-models/earth/atmosphere/data: CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5
+models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction
+models/earth/troposphere: AbstractChaoMappingFunction=.5 AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel=.5 ChaoMappingFunction=.5 GlobalMappingFunctionModel=.5
+  MariniMurray=.5 MendesPavlisModel=.5 ModifiedHopfieldModel=.5 ModifiedSaastamoinenModel=.5 NiellMappingFunctionModel=.5 RevisedChaoMappingFunction=.5 TroposphericDelay=.7
+  TroposphericModelUtils=.6 ViennaACoefficients ViennaModelCoefficientsLoader ViennaModelType ViennaOne=.5 ViennaThree=.5
+models/earth/ionosphere: GlobalIonosphereMapModel=.6 KlobucharIonoModel=.5 SingleLayerModelMappingFunction=.5
+models/earth/ionosphere/nequick: CCIRLoader FourierTimeSeries=.5 ModipGrid=.6 NeQuickGalileo=.5 NeQuickItu=.5 NeQuickModel=.5 NeQuickParameters=.5 Ray=.5 Segment=.5
+models/earth/weather: AbstractGlobalPressureTemperature=.5 CellInterpolator EvaluatedGridEntry GlobalPressureTemperature2=.5 GlobalPressureTemperature2w=.5 GlobalPressureTemperature3=.5
+  GlobalPressureTemperature=.6 GptNParser GridEntry Grid SeasonalModel SeasonalModelType
+models/earth/displacement: OceanLoadingCoefficientsBlqParser OceanLoadingCoefficients OceanLoading TidalDisplacement Tide
+models/earth/atmosphere: NRLMSISE00=.6 HarrisPriester=.5 AbstractSunInfluencedAtmosphere=.5 AbstractJacchiaBowmanModel=.5 DTM2000=.5 JB2006=.5 JB2008=.5 SimpleExponentialAtmosphere=.5
+models/earth/atmosphere/data: DtcDataLoader SOLFSMYDataLoader JB2008SpaceEnvironmentData=.8 CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5
 files/sp3: SP3=.4 SP3Parser=.8 SP3Header=.2 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
 files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.6 OemMetadataKey=.7 OemSegment=.6 OemSatelliteEphemeris=.5
 files/ilrs: CPF=.4 CPFParser=.7 CPFHeader=.2

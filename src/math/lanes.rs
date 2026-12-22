@@ -3,6 +3,7 @@
 //! Every operation works lane by lane with ordinary IEEE arithmetic, so a lane holds exactly the
 //! bits the scalar code in `fast` would give. The code is plain Rust: the width only affects speed.
 use super::fast;
+use super::tables::{EXP_FRAC, EXP_INT, LN_MANT};
 use std::array::from_fn;
 use std::ops::{Add, BitAnd, BitOr, Div, Mul, Neg, Not, Sub};
 
@@ -240,6 +241,73 @@ impl<const W: usize> Lanes<W> {
     #[cold]
     #[inline(never)]
     fn atan2_scalar(self, x: Self) -> Self { Self(from_fn(|i| fast::atan2(self.0[i], x.0[i]))) }
+
+    /// `self` to a power that is not a whole number.
+    #[inline(always)]
+    pub fn pow(self, y: f64) -> Self {
+        // ordinary values only: no zeros, subnormals or results out of range
+        if !(self.gt(Self::splat(1e-20)) & self.lt(Self::splat(1e20))).all() || !(y.abs() > 1e-10 && y.abs() < 10.0) || y.trunc() == y { return self.pow_scalar(y); }
+        let bits = self.0.map(f64::to_bits);
+        let word = |table: &'static [[u64; 2]], i: [usize; W], k: usize| Lanes(from_fn(|j| f64::from_bits(table[i[j]][k])));
+        // logarithm, as a pair
+        let row = bits.map(|b| (b >> 42) as usize & 0x3ff);
+        let (ma, mb) = (word(&LN_MANT, row, 0), word(&LN_MANT, row, 1));
+        let numer = Lanes(bits.map(|b| (b & 0x3ff_ffff_ffff) as i64 as f64));
+        let denom = Lanes(bits.map(|b| f64::from_bits(b & 0x000f_fc00_0000_0000 | 0x4330_0000_0000_0000)));
+        let eps = numer / denom;
+        let xa = split_hi(eps);
+        let xb = eps - xa;
+        let xb = xb + (numer - xa * denom - xb * denom) / denom;
+        let mul = |ya: Self, yb: Self| (ya * xa, ya * xb + yb * xa + yb * xb);
+        let resplit = |a: Self, b: Self| { let y = split_hi(a); (y, a - y + b) };
+        let [last @ .., top] = &fast::LN_HI_PREC;
+        let (mut ya, mut yb) = (Self::splat(top[0]), Self::splat(top[1]));
+        for k in last.iter().rev() {
+            let (a, b) = mul(ya, yb);
+            let (y, z) = resplit(a, b);
+            (ya, yb) = resplit(y + k[0], z + k[1]);
+        }
+        let (a, b) = mul(ya, yb);
+        let (za, zb) = two_sum(a, b);
+        let e = Lanes(bits.map(|b| ((b >> 52) as i32 - 1023) as f64));
+        let (mut la, mut lb) = (0.693147063255310059 * e, Self::splat(0.0));
+        for t in [ma, za, 1.17304635250823482e-7 * e, mb, zb] {
+            let (s, d) = two_sum(la, t);
+            la = s;
+            lb = lb + d;
+        }
+        // times the exponent
+        let hi = split_hi(la);
+        let lb = lb + (la - hi);
+        let y_hi = split_hi(Lanes([y])).0[0];
+        let y_lo = y - y_hi;
+        let (x, e) = two_sum(hi * y_hi, hi * y_lo + lb * y_hi + lb * y_lo);
+        let z = 1.0 / 120.0 * e + 1.0 / 24.0;
+        let z = z * e + 1.0 / 6.0;
+        let z = z * e + 0.5;
+        let extra = (z * e + 1.0) * e;
+        // exponential
+        let int = x.to_i32();
+        let int: [i32; W] = from_fn(|i| int[i] - (x.0[i] < 0.0) as i32);
+        let whole = Lanes(int.map(|i| i as f64));
+        let frac = ((x - whole) * 1024.0).to_i32();
+        let (i, f) = (int.map(|i| (750 + i) as usize), frac.map(|f| f as usize));
+        let ((ia, ib), (fa, fb)) = ((word(&EXP_INT, i, 0), word(&EXP_INT, i, 1)), (word(&EXP_FRAC, f, 0), word(&EXP_FRAC, f, 1)));
+        let eps = x - (whole + Lanes(frac.map(|f| f as f64)) / 1024.0);
+        let z = 0.04168701738764507 * eps + 0.1666666505023083;
+        let z = z * eps + 0.5000000000042687;
+        let z = z * eps + 1.0;
+        let z = z * eps + -3.940510424527919E-20;
+        let ta = ia * fa;
+        let tb = ia * fb + ib * fa + ib * fb;
+        let tc = tb + ta;
+        // an `extra` of zero adds nothing
+        tc * extra * z + tc * extra + tc * z + tb + ta
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn pow_scalar(self, y: f64) -> Self { self.map(|x| fast::pow(x, y)) }
 }
 
 /// Accurate a*x + b*y, the lane version of `vector::linear_combination`.
@@ -259,4 +327,21 @@ pub fn sum_of_products<const W: usize>(a: Lanes<W>, x: impl Into<Lanes<W>>, b: L
     let r = s + ((pl + ql) + ((q - (s - t)) + (p - t)));
     let plain = Mask::<W>::from_bool(|i| r.0[i] == 0.0 || r.0[i].is_nan());
     plain.pick(p + q, r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn powers_match_the_scalar_function() {
+        let mut state = 7u64;
+        let mut next = || { state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (state >> 11) as f64 / (1u64 << 53) as f64 };
+        for i in 0..200_000 {
+            let x: [f64; 4] = from_fn(|j| match (i + j) % 5 { 0 => fast::exp(60.0 * next() - 30.0), 1 => 1.0 + (next() - 0.5) * 1e-6, 2 => (next() * 50.0).floor(), _ => 2000.0 * next() });
+            let y = [2.5, 0.25, -1.7, 1.0 / 3.0][i % 4];
+            let (got, want) = (Lanes(x).pow(y).0, x.map(|x| fast::pow(x, y)));
+            assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits), "{x:?} to the {y}");
+        }
+    }
 }

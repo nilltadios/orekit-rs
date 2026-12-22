@@ -1,0 +1,85 @@
+package org.orekit.rust;
+
+import java.io.IOException;
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import org.orekit.bodies.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/**
+ * Displacement of stations by solid tides and by ocean loading (IERS 2010 conventions), for many stations and dates at a
+ * time. Results are three doubles (m, Earth frame) for every station at the first date, then at the next.
+ */
+public final class RustDisplacement {
+    private static final MethodHandle SOLID = Native.bind("orekit_rs_solid_displacement",
+        FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle NEW = Native.bind("orekit_rs_ocean_loading_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle FREE = Native.bind("orekit_rs_ocean_loading_free", FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle SITE = Native.bind("orekit_rs_ocean_site", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle OCEAN = Native.bind("orekit_rs_ocean_displacement",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+
+    private RustDisplacement() { }
+
+    /** By solid tides. The arguments before the dates are those of Orekit's TidalDisplacement; the ephemeris needs the Sun and the Moon. */
+    public static void solid(RustContext ctx, RustEphemeris ephemeris, double earthRadius, double sunEarthSystemMassRatio, double earthMoonMassRatio, boolean removePermanent,
+            long dates, MemorySegment epochs, long n, MemorySegment points, MemorySegment out, int threads) {
+        RustTroposphere.check(dates, epochs, 2); RustTroposphere.check(n, points, 3); RustTroposphere.check(dates * n, out, 3);
+        try (Arena arena = Arena.ofConfined()) {
+            SOLID.invokeExact(ctx.handle, ephemeris.handle, arena.allocateFrom(JAVA_DOUBLE, earthRadius, sunEarthSystemMassRatio, earthMoonMassRatio), removePermanent ? 1 : 0,
+                dates, epochs, n, points, out, threads);
+        } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+    }
+
+    /** Ocean loading at the sites of a BLQ file. */
+    public static final class Ocean implements AutoCloseable {
+        private final MemorySegment handle;
+        private final int size;
+
+        public Ocean(Path file) throws IOException {
+            byte[] text = Files.readAllBytes(file);
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment count = arena.allocate(8, 8), bad = arena.allocate(8, 8);
+                handle = (MemorySegment) NEW.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, count, bad);
+                if (handle.address() == 0) throw new IllegalArgumentException("cannot read " + file + ", line " + bad.get(JAVA_LONG, 0));
+                size = Math.toIntExact(count.get(JAVA_LONG, 0));
+            } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        }
+
+        /** Number of sites. */
+        public int size() { return size; }
+
+        public GeodeticPoint site(int i) {
+            double[] p = new double[3];
+            read(i, p);
+            return new GeodeticPoint(p[0], p[1], p[2]);
+        }
+
+        public String name(int i) { return read(i, new double[3]); }
+
+        private String read(int i, double[] place) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment p = arena.allocate(24, 8), name = arena.allocate(1000);
+                long length = (long) SITE.invokeExact(handle, (long) i, p, name, 1000L);
+                if (length < 0) throw new IndexOutOfBoundsException(i);
+                MemorySegment.copy(p, JAVA_DOUBLE, 0, place, 0, 3);
+                return new String(name.asSlice(0, Math.min(length, 1000)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
+            } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        }
+
+        /** Displacements of points, each belonging to the site whose number (an int) is in {@code sites}. */
+        public void displacement(RustContext ctx, OneAxisEllipsoid earth, long dates, MemorySegment epochs, long n, MemorySegment points, MemorySegment sites, MemorySegment out, int threads) {
+            RustTroposphere.check(dates, epochs, 2); RustTroposphere.check(n, points, 3); RustTroposphere.check(dates * n, out, 3);
+            if (sites.byteSize() < 4 * n) throw new IllegalArgumentException("segment too small");
+            int rc;
+            try { rc = (int) OCEAN.invokeExact(ctx.handle, handle, earth.getEquatorialRadius(), earth.getFlattening(), dates, epochs, n, points, sites, out, threads); }
+            catch (Throwable t) { throw RustTroposphere.wrap(t); }
+            if (rc != 0) throw new IllegalArgumentException("no such site");
+        }
+
+        @Override public void close() { try { FREE.invokeExact(handle); } catch (Throwable t) { throw RustTroposphere.wrap(t); } }
+    }
+}

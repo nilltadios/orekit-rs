@@ -1,0 +1,115 @@
+package org.orekit.rust;
+
+import java.io.IOException;
+import java.lang.foreign.MemorySegment;
+import java.nio.file.*;
+import java.util.*;
+import org.hipparchus.util.FastMath;
+import org.orekit.bodies.GeodeticPoint;
+import org.orekit.data.*;
+import org.orekit.errors.OrekitException;
+import org.orekit.forces.gravity.potential.*;
+import org.orekit.frames.*;
+import org.orekit.models.*;
+import org.orekit.models.earth.*;
+import org.orekit.time.AbsoluteDate;
+
+/** Compares the magnetic field, the geoid and atmospheric refraction with Orekit, bit for bit; then their speed. */
+public final class MagneticParity {
+    static double[] row(GeoMagneticElements e) {
+        var b = e.getFieldVector();
+        return new double[] {b.getX(), b.getY(), b.getZ(), e.getInclination(), e.getDeclination(), e.getTotalIntensity(), e.getHorizontalIntensity()};
+    }
+
+    interface Source { GeoMagneticField in(double year); }
+
+    public static void main(String[] args) throws Exception {
+        Path data = Setup.orekitData(), earth = Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth");
+        EnvironmentCheck c = new EnvironmentCheck(33);
+        int n = 20_000;
+        GeodeticPoint[] points = c.points(n, -1000, 6e5);
+        MemorySegment p = c.segment(points), out = c.allocate(7L * n);
+
+        DataProvidersManager files = new DataProvidersManager();
+        files.addProvider(new DirectoryCrawler(earth.toFile()));
+        var lazy = new LazyLoadedGeoMagneticFields(files);
+        var original = new GeoMagneticModelParser().parse(new DataSource(earth.resolve("WMM2015.COF").toFile())).get(0);
+        Map<String, Source> sources = new LinkedHashMap<>();
+        sources.put("IGRF.COF", lazy::getIGRF);
+        sources.put("WMM.COF", lazy::getWMM);
+        sources.put("WMM2015.COF", year -> { if (year < original.getEpoch()) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "early"); return original.getEpoch() < year ? original.transformModel(year) : original; });
+        int m = 1500;
+        for (var source : sources.entrySet()) try (var models = new RustMagneticField.Models(earth.resolve(source.getKey()))) {
+            List<Double> years = new ArrayList<>(List.of(1899.99, 1900.0, 1905.0, 1944.999, 1995.0, 1997.5, 2000.0, 2004.9999, 2010.0, 2014.75, 2014.9, 2015.0, 2015.0001, 2017.37, 2019.999, 2020.0, 2020.01, 2035.0));
+            for (int i = 0; i < 20; i++) years.add(c.uniform(1895, 2025));
+            int refused = 0;
+            double[][] want = new double[years.size() * m][];
+            MemorySegment all = c.allocate(7L * want.length);
+            boolean same = true;
+            for (int y = 0; y < years.size(); y++) {
+                GeoMagneticField java = null;
+                RustMagneticField rust = null;
+                try { java = source.getValue().in(years.get(y)); } catch (OrekitException e) { refused++; }
+                try { rust = models.in(years.get(y)); } catch (IllegalArgumentException e) { }
+                if ((java == null) != (rust == null)) { same = false; System.out.println("  " + years.get(y) + (java == null ? " is refused only by Orekit" : " is refused only by Rust")); }
+                if (rust != null) { rust.at(m, p, out, 3); MemorySegment.copy(out, 0, all, 56L * m * y, 56L * m); rust.close(); }
+                for (int i = 0; i < m; i++) {
+                    want[m * y + i] = java == null || rust == null ? new double[7] : row(java.calculateField(points[i].getLatitude(), points[i].getLongitude(), points[i].getAltitude()));
+                }
+            }
+            c.expect(source.getKey() + " refuses the same " + refused + " of " + years.size() + " years", same);
+            c.compare("magnetic field from " + source.getKey(), want.length, all, i -> want[i]);
+        }
+        try (var models = new RustMagneticField.Models(earth.resolve("IGRF.COF")); var rust = models.in(2017.4)) {
+            GeoMagneticField java = lazy.getIGRF(2017.4);
+            EnvironmentCheck.speed("magnetic field, degree 13", n, () -> {
+                double sum = 0;
+                for (GeodeticPoint q : points) sum += java.calculateField(q.getLatitude(), q.getLongitude(), q.getAltitude()).getTotalIntensity();
+                if (sum == 0) throw new IllegalStateException();
+            }, () -> rust.at(n, p, out, 1));
+        }
+
+        Frame itrf = new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF");
+        int[][] sizes = {{0, 0}, {2, 0}, {8, 8}, {20, 5}, {60, 60}, {120, 120}};
+        ReferenceEllipsoid[] references = {ReferenceEllipsoid.getWgs84(itrf), ReferenceEllipsoid.getGrs80(itrf), ReferenceEllipsoid.getIers2010(itrf)};
+        for (int i = 0; i < sizes.length; i++) {
+            int count = i < 4 ? n : 2000;
+            var reference = references[i % 3];
+            var field = GravityFieldFactory.getConstantNormalizedProvider(sizes[i][0], sizes[i][1], AbsoluteDate.J2000_EPOCH);
+            Geoid java = new Geoid(field, reference);
+            try (var rust = new RustGeoid(RustGravity.copy(field, AbsoluteDate.J2000_EPOCH), reference)) {
+                rust.undulation(count, p, out, 3);
+                // at the exact poles, where the longitude is lost, Orekit's result may be NaN
+                c.compare("geoid of degree " + sizes[i][0] + ", order " + sizes[i][1], count, out, k -> new double[] {java.getUndulation(points[k].getLatitude(), points[k].getLongitude(), AbsoluteDate.J2000_EPOCH)});
+                if (sizes[i][0] == 60) EnvironmentCheck.speed("geoid, degree 60", 500, () -> {
+                    double sum = 0;
+                    for (int k = 0; k < 500; k++) sum += java.getUndulation(points[k].getLatitude(), points[k].getLongitude(), AbsoluteDate.J2000_EPOCH);
+                    if (sum == 0) throw new IllegalStateException();
+                }, () -> rust.undulation(500, p, out, 1));
+            }
+        }
+
+        double[] elevations = c.elevations(n);
+        double[] ends = {-2, 89.89, 0, 90, -90, -6, 45, -5.11};
+        for (int i = 0; i < n; i++) if (i % 3 == 0) elevations[i] = i % 9 == 0 ? FastMath.toRadians(ends[c.random.nextInt(ends.length)]) + c.random.nextInt(-1, 2) * 1e-16 : c.uniform(-1.6, 1.6);
+        MemorySegment e = c.rows(n, i -> new double[] {elevations[i]});
+        for (int k = 0; k < 6; k++) {
+            double pressure = k == 0 ? 101000 : c.uniform(5e4, 1.1e5), temperature = k == 0 ? 283 : c.uniform(230, 320);
+            var java = new EarthStandardAtmosphereRefraction(pressure, temperature);
+            RustTroposphere.refraction(pressure, temperature, n, e, out);
+            c.compare("refraction of light", n, out, i -> new double[] {java.getRefraction(elevations[i])});
+        }
+        // the lowest elevation of the radio formula is found by a search, which every altitude takes differently
+        int altitudes = 400, each = 50;
+        double[] h = new double[altitudes];
+        MemorySegment radio = c.allocate((long) altitudes * each);
+        for (int k = 0; k < altitudes; k++) {
+            h[k] = k < 5 ? new double[] {0, 1e-3, 100, 3000, 9000}[k] : c.uniform(-400, 9000);
+            RustTroposphere.radioRefraction(h[k], each, e.asSlice(8L * each * k), radio.asSlice(8L * each * k));
+        }
+        AtmosphericRefractionModel[] models = new AtmosphericRefractionModel[altitudes];
+        for (int k = 0; k < altitudes; k++) models[k] = new ITURP834AtmosphericRefraction(h[k]);
+        c.compare("refraction of radio waves", altitudes * each, radio, i -> new double[] {models[i / each].getRefraction(elevations[i])});
+        c.finish();
+    }
+}

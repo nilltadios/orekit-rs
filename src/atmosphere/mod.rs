@@ -1,16 +1,21 @@
 //! Air density and drag.
+pub mod dtm2000;
+mod dtm_tables;
 mod harris_priester;
+pub mod jacchia_bowman;
 pub mod msis;
+mod solar;
 mod tables;
 mod weather;
 
+pub use solar::SolarIndices;
 pub use weather::{Activity, SpaceWeather};
 
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::{Earth, Spin};
 use crate::math::{fast, Vector3};
-use crate::time::{DateTime, Epoch, Scale, TimeOffset};
+use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 
 #[derive(Clone, Copy)]
 pub enum Atmosphere<'a> {
@@ -58,6 +63,23 @@ impl Atmosphere<'_> {
             }
         }
     }
+}
+
+/// Density by JB2006 or JB2008 at an Earth-fixed position, with that of the Sun; NaN below 90 km.
+pub fn jacchia_bowman(version: jacchia_bowman::Version, utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: Vector3, indices: &jacchia_bowman::Indices) -> f64 {
+    let now = Scale::Utc(utc).to_date_time(date);
+    let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
+    let sun = ellipsoid.geodetic(sun);
+    jacchia_bowman::density(version, now.date.mjd() as f64 + in_day.to_f64() / JULIAN_DAY, (sun.longitude, sun.latitude), &ellipsoid.geodetic(p), indices)
+}
+
+/// Density by DTM2000 at an Earth-fixed position, with that of the Sun; NaN below 120 km. `season` is kept between calls.
+pub fn dtm2000(utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: Vector3, indices: &dtm2000::Indices, season: &mut Option<dtm2000::Season>) -> f64 {
+    let today = Scale::Utc(utc).to_date_time(date).date;
+    let day = today.j2000_day() - Date { year: today.year - 1, month: 12, day: 31 }.j2000_day();
+    let season = match season { Some(s) if s.day() == day => s, _ => season.insert(dtm2000::Season::new(day)) };
+    let hour_angle = std::f64::consts::PI + fast::atan2(sun.x * p.y - sun.y * p.x, sun.x * p.x + sun.y * p.y);
+    dtm2000::density(season, &ellipsoid.geodetic(p), hour_angle, indices)
 }
 
 impl Drag<'_> {
