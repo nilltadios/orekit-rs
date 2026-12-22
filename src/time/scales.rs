@@ -105,16 +105,17 @@ impl Utc {
         self.active(date).map_or(TimeOffset::ZERO, |l| -l.at(date))
     }
 
-    fn offset_to_tai(&self, t: &DateTime) -> TimeOffset {
+    fn offset_to_tai(&self, t: &DateTime, from_utc: i32) -> TimeOffset {
         let mjd = t.date.mjd();
         let in_day = TimeOffset::new(t.hour as i64 * 3600 + t.minute as i64 * 60, 0) + t.second;
-        self.leaps.iter().rev().find(|l| l.mjd <= mjd).map_or(TimeOffset::ZERO, |l| l.at_utc(mjd, in_day))
+        let utc_day = mjd + (t.hour * 60 + t.minute - from_utc).div_euclid(1440);
+        self.leaps.iter().rev().find(|l| l.mjd <= utc_day).map_or(TimeOffset::ZERO, |l| l.at_utc(mjd, in_day))
     }
 
     /// The leap in progress at `date`, if any.
     fn inside_leap(&self, date: Epoch) -> Option<&Leap> { self.active(date).filter(|l| date < l.validity_start) }
 
-    fn minute_duration(&self, date: Epoch) -> i64 {
+    pub(crate) fn minute_duration(&self, date: Epoch) -> i64 {
         let soon = || {
             let next = self.leaps.iter().find(|l| l.date > date)?;
             (next.date.since(date) <= 60.0).then_some(next)
@@ -172,11 +173,14 @@ impl Scale<'_> {
     }
 
     /// Converts a calendar reading in this scale to an instant.
-    pub fn to_epoch(self, t: &DateTime) -> Epoch {
-        let minutes = (t.date.j2000_day() as i64 * 24 + t.hour as i64) * 60 + t.minute as i64 - 720;
+    pub fn to_epoch(self, t: &DateTime) -> Epoch { self.to_epoch_from(t, 0) }
+
+    /// The same for a reading `from_utc` minutes ahead of the scale.
+    pub fn to_epoch_from(self, t: &DateTime, from_utc: i32) -> Epoch {
+        let minutes = (t.date.j2000_day() as i64 * 24 + t.hour as i64) * 60 + t.minute as i64 - from_utc as i64 - 720;
         let naive = Epoch(TimeOffset::new(60 * minutes, 0) + t.second);
         let to_tai = match self {
-            Scale::Utc(utc) => utc.offset_to_tai(t),
+            Scale::Utc(utc) => utc.offset_to_tai(t, from_utc),
             Scale::Tai | Scale::Tt | Scale::Gps | Scale::Beidou => -self.offset_from_tai(naive),
             _ => {
                 let mut offset = TimeOffset::ZERO;

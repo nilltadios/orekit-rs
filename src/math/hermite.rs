@@ -8,7 +8,7 @@ impl<const N: usize, const K: usize> Hermite<N, K> {
     #[inline(always)]
     pub fn new() -> Self { Self { x: [0.0; N], bottom: [[0.0; K]; N], top: [[0.0; K]; N], n: 0 } }
 
-    /// `rows` holds the value at `x`, then its derivative.
+    /// `rows` holds the value at `x`, then its derivative, then half its second derivative.
     #[inline(always)]
     pub fn add(&mut self, x: f64, rows: &[[f64; K]]) {
         for (i, &row) in rows.iter().enumerate() {

@@ -1,4 +1,5 @@
 //! Precise GNSS orbits and clocks from SP3 files (versions a to d).
+use crate::ephemeris::window;
 use crate::math::hermite::Hermite;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::ops::Range;
@@ -106,15 +107,7 @@ impl Sp3 {
         let s = self.satellites.get(satellite)?;
         if samples == 0 || samples > MAX_SAMPLES { return None; }
         let points = s.segments.iter().rev().map(|r| &s.samples[r.clone()]).find(|p| p[0].date <= date)?;
-        let (last, n) = (points.last()?.date, points.len());
-        if date > last || n < samples { return None; }
-        // the points are nearly evenly spaced: guess, then step to the last one not after the date
-        let part = date.since(points[0].date) / last.since(points[0].date);
-        let mut i = ((part * (n - 1) as f64) as usize).min(n - 1);
-        while points[i].date > date { i -= 1; }
-        while i + 1 < n && points[i + 1].date <= date { i += 1; }
-        let end = (i.saturating_sub((samples - 1) / 2) + samples).min(n);
-        let points = &points[end - samples..end];
+        let points = window(points, samples, date, |p| p.date)?;
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             #[target_feature(enable = "avx2")]

@@ -16,7 +16,7 @@ const OMEGA_A: [f64; 4] = [84381.448 * ARCSEC, 0.0, 0.05127 * ARCSEC, -0.007726 
 const CHI_A: [f64; 4] = [0.0, 10.5526 * ARCSEC, -2.38064 * ARCSEC, -0.001125 * ARCSEC];
 
 /// GCRF to EME2000: the constant frame bias.
-fn gcrf_to_eme2000() -> Rotation {
+pub fn gcrf_to_eme2000() -> Rotation {
     const D_PSI: f64 = -0.041775 * ARCSEC;
     const D_EPSILON: f64 = -0.0068192 * ARCSEC;
     const ALPHA: f64 = -0.0146 * ARCSEC;
