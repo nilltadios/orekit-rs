@@ -79,10 +79,10 @@ public final class IonosphereParity {
                 c.compare("Klobuchar along paths", n, out, i -> new double[] {signals[i].delay(java, dates.get(i))});
             }
 
-            // the maps are for 2019-01-15, with exact dates of maps among the others, and dates outside
+            // the maps are for 2019-01-15, with dates of maps and halfway between them among the others, and dates outside
             AbsoluteDate start = new AbsoluteDate(2019, 1, 15, utc);
             List<AbsoluteDate> day = new ArrayList<>();
-            for (int i = 0; i < n; i++) day.add(start.shiftedBy(i % 9 == 0 ? 3600 * c.random.nextInt(-1, 27) : i % 9 == 1 ? c.uniform(-3600, 93600) : c.uniform(0, 86400)));
+            for (int i = 0; i < n; i++) day.add(start.shiftedBy(i % 9 == 0 ? 1800 * c.random.nextInt(-2, 54) : i % 9 == 1 ? c.uniform(-3600, 93600) : c.uniform(0, 86400)));
             MemorySegment inDay = RustTles.epochs(c.arena, day);
             Path[][] sets = {{ionex.resolve("gpsg0150.19i")}, {ionex.resolve("split-1.19i"), ionex.resolve("split-2.19i"), ionex.resolve("split-3.19i")}, {ionex.resolve("gpsg0150.19i"), ionex.resolve("split-2.19i")}};
             for (Path[] files : sets) try (var maps = new RustIonosphere.Maps(context, files)) {
