@@ -40,8 +40,9 @@ public final class RustPartials {
             for (int j = 0; j < 6; j++) m[j] = Arrays.copyOfRange(tangents[i], at(k) + 6 * j, at(k) + 6 * j + 6);
             return new Array2DRowRealMatrix(m, false);
         }
-        /** Derivatives of that state with respect to the parameters, one column for each. */
+        /** Derivatives of that state with respect to the parameters, one column for each; null if there are none. */
         public RealMatrix jacobian(int i, int k) {
+            if (parameters == 0) return null;
             double[][] m = new double[6][parameters];
             for (int p = 0; p < parameters; p++) for (int j = 0; j < 6; j++) m[j][p] = tangents[i][at(k) + 36 + 6 * p + j];
             return new Array2DRowRealMatrix(m, false);

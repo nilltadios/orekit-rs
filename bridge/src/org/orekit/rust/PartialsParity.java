@@ -217,6 +217,109 @@ public final class PartialsParity {
         }
     }
 
+    static final int[] STEPS = {-1, 1};
+
+    /** Derivatives against differences of the plain propagation, to the accuracy that these allow. */
+    static void differences(World w, Case c, int sats, double longest, double accuracy) throws Exception {
+        var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
+        double mu = field.getMu(), worst = 0, raw = 0;
+        SplittableRandom r = new SplittableRandom(c.name.hashCode());
+        List<Parameter> parameters = c.parameters();
+        for (int i = 0; i < sats; i++) {
+            Satellite s = draw(w, c, r, i, mu, longest);
+            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(s.orbit, OrbitParamsType.CARTESIAN);
+            RustPropagation.Job j = s.job;
+            PVCoordinates pv = j.pv();
+            double[] state = {pv.getPosition().getX(), pv.getPosition().getY(), pv.getPosition().getZ(), pv.getVelocity().getX(), pv.getVelocity().getY(), pv.getVelocity().getZ()};
+            RealMatrix matrix = null, columns = null;
+            // large enough to stand out from the errors of the integration, small enough for the second order; the coefficients of
+            // drag and reflection have almost no second order
+            double[] h = {1, 1, 1, 1e-3, 1e-3, 1e-3};
+            double[][] ends = new double[2 * (6 + parameters.size())][];
+            for (int k = -1; k < 6 + parameters.size(); k++) for (int sign : STEPS) {
+                double[] x = state.clone();
+                if (k >= 0 && k < 6) x[k] += sign * h[k];
+                int id = k < 6 ? -1 : parameters.get(k - 6).id();
+                double shift = 1 + sign * 0.1;
+                double newMu = id == 0 ? mu * (1 + sign * 1e-8) : mu;
+                var job = new RustPropagation.Job(j.start(), new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])), 500, tol, j.end(), j.area(),
+                    id == 2 ? j.reflection() * shift : j.reflection(), j.dragArea(), id == 1 ? j.dragCoefficient() * shift : j.dragCoefficient());
+                List<Maneuver> burns = new ArrayList<>(s.maneuvers);
+                // more thrust from the same flow of propellant
+                if (id >= 3) { Maneuver b = burns.get(id - 3); burns.set(id - 3, Maneuver.burn(b.date(), b.duration(), b.thrust() * (1 + sign * 1e-3), b.isp() * (1 + sign * 1e-3), b.vector(), b.law(), b.cost())); }
+                var changed = withMu(field, newMu);
+                try (RustGravity g = c.degree == 0 ? null : new RustGravity(changed, w.date); RustTides tides = tides(w, c, changed)) {
+                    var settings = settings(w, c, g, tides, newMu, 1);
+                    if (k < 0) {
+                        var result = RustPartials.run(w.ctx, settings, List.of(job), List.of(burns), List.of(), parameters);
+                        matrix = result.transition(0, 0);
+                        columns = result.jacobian(0, 0);
+                    } else ends[2 * k + (sign + 1) / 2] = RustManeuvers.run(w.ctx, settings, List.of(job), List.of(burns), List.of()).last()[0];
+                }
+            }
+            for (int k = 0; k < 6 + parameters.size(); k++) {
+                int id = k < 6 ? -1 : parameters.get(k - 6).id();
+                double step = k < 6 ? h[k] : id == 0 ? mu * 1e-8 : id == 1 ? j.dragCoefficient() * 0.1 : id == 2 ? j.reflection() * 0.1 : ((ConstantThrustManeuver) s.burns.get(id - 3)).getThrustMagnitude() * 1e-3;
+                if (step == 0) continue;
+                for (int half = 0; half < 6; half += 3) {
+                    double size = 0, error = 0, changes = 0;
+                    for (int l = half; l < half + 3; l++) {
+                        double got = k < 6 ? matrix.getEntry(l, k) : columns.getEntry(l, k - 6), change = ends[2 * k + 1][l] - ends[2 * k][l];
+                        size = Math.max(size, Math.abs(got));
+                        changes = Math.max(changes, Math.abs(change));
+                        error = Math.max(error, Math.abs(change / (2 * step) - got));
+                    }
+                    raw = Math.max(raw, error / Math.max(size, 1e-300));
+                    // less what rounding and the integration leave: 0.1 mm and 0.1 um/s
+                    double noise = (half == 0 ? 1e-4 : 1e-7) / (2 * step);
+                    worst = Math.max(worst, Math.max(0, error - noise) / Math.max(size, 1e-300));
+                }
+            }
+        }
+        boolean fine = worst < accuracy;
+        if (!fine) failures++;
+        System.out.printf("%-4s %s%s against differences: %d satellites, largest error %.1e of the largest value, %.1e beyond 0.1 mm and 0.1 um/s (at most %.0e)%n", fine ? "PASS" : "FAIL", c.name, c.degree == 0 ? "" : ", gravity " + c.degree + "x" + c.degree, sats, raw, worst, accuracy);
+    }
+
+    static NormalizedSphericalHarmonicsProvider withMu(NormalizedSphericalHarmonicsProvider field, double mu) {
+        return (NormalizedSphericalHarmonicsProvider) java.lang.reflect.Proxy.newProxyInstance(PartialsParity.class.getClassLoader(), new Class<?>[] {NormalizedSphericalHarmonicsProvider.class},
+            (proxy, method, args) -> method.getName().equals("getMu") ? mu : method.invoke(field, args));
+    }
+
+    /** A covariance propagated by Orekit's provider, about each set of variables. */
+    static void propagated(World w, int sats) {
+        SplittableRandom r = new SplittableRandom(77);
+        Case c = new Case("covariance", 8);
+        var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, w.date);
+        double mu = field.getMu();
+        long bad = 0, count = 0;
+        try (RustGravity g = new RustGravity(field, w.date)) {
+            for (int i = 0; i < sats; i++) {
+                Satellite s = draw(w, c, r, i, mu, 40000);
+                double[][] m = new double[6][6];
+                for (int j = 0; j < 36; j++) m[j / 6][j % 6] = (r.nextDouble() - 0.5) * (j % 6 < 3 ? 100 : 0.1);
+                RealMatrix start = new org.hipparchus.linear.Array2DRowRealMatrix(m).multiplyTransposed(new org.hipparchus.linear.Array2DRowRealMatrix(m));
+                OrbitParamsType type = i % 4 == 0 ? OrbitParamsType.CARTESIAN : SETS.get(i % 4 - 1);
+                PositionAngleType angle = PositionAngleType.values()[i % 3];
+                NumericalPropagator p = java(w, c, s, field, mu);
+                MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+                var reference = new StateCovariance(start, s.orbit.getDate(), s.orbit.getFrame(), type, angle);
+                var provider = new org.orekit.propagation.covariance.StateCovarianceMatrixProvider("covariance", "stm", h, reference);
+                p.addAdditionalDataProvider(provider);
+                RealMatrix want = provider.getStateCovariance(p.propagate(s.job.end())).getMatrix();
+                var kind = new RustCovariance.Representation(type, angle);
+                var cartesian = new RustCovariance.Representation(OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+                var result = RustPartials.run(w.ctx, settings(w, c, g, null, mu, 1), List.of(s.job), List.of(), List.of());
+                double[] y = result.states().last()[0];
+                RealMatrix[] first = RustCovariance.convert(List.of(s.job.pv()), mu, kind, cartesian, null, new RealMatrix[] {start});
+                RealMatrix got = RustCovariance.convert(List.of(new PVCoordinates(new Vector3D(y[0], y[1], y[2]), new Vector3D(y[3], y[4], y[5]))), mu, cartesian, kind, new RealMatrix[] {result.transition(0, 0)}, first)[0];
+                for (int j = 0; j < 36; j++) { count++; if (differ(want.getEntry(j / 6, j % 6), got.getEntry(j / 6, j % 6))) bad++; }
+            }
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        failures += bad;
+        System.out.printf("%-4s covariances from StateCovarianceMatrixProvider: %d satellites, %,d of %,d values differ%n", bad == 0 ? "PASS" : "FAIL", sats, bad, count);
+    }
+
     static final List<OrbitParamsType> SETS = List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL);
 
     static List<Case> inElements() {
@@ -291,9 +394,10 @@ public final class PartialsParity {
         String only = args.length > 0 ? args[0] : "";
         int sats = args.length > 1 ? Integer.parseInt(args[1]) : 24;
         try (World w = new World()) {
-            if ("covariances".contains(only)) covariances(200);
+            if ("covariances".contains(only)) { covariances(200); propagated(w, 24); }
             for (Case c : inElements()) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 30 ? 20000 : 50000);
             for (Case c : CASES) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 60 ? 20000 : 50000);
+            for (Case c : CASES) if (("differences " + c.name).contains(only)) differences(w, c, 4, 10000, 1e-4);
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
