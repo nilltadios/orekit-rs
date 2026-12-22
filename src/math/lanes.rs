@@ -1,0 +1,234 @@
+//! Fixed-width groups of doubles that compilers turn into vector instructions on any CPU.
+//!
+//! Every operation works lane by lane with ordinary IEEE arithmetic, so a lane holds exactly the
+//! bits the scalar code in `fast` would give. The code is plain Rust: the width only affects speed.
+use super::fast;
+use std::array::from_fn;
+use std::ops::{Add, BitAnd, BitOr, Div, Mul, Neg, Not, Sub};
+
+#[derive(Clone, Copy, Debug)]
+#[repr(transparent)]
+pub struct Lanes<const W: usize>(pub [f64; W]);
+
+/// One all-ones or all-zeros word per lane.
+#[derive(Clone, Copy, Debug)]
+pub struct Mask<const W: usize>([u64; W]);
+
+macro_rules! op {
+    ($t:ident, $f:ident, $o:tt) => {
+        impl<const W: usize> $t for Lanes<W> {
+            type Output = Self;
+            #[inline(always)] fn $f(self, r: Self) -> Self { Self(from_fn(|i| self.0[i] $o r.0[i])) }
+        }
+        impl<const W: usize> $t<f64> for Lanes<W> {
+            type Output = Self;
+            #[inline(always)] fn $f(self, r: f64) -> Self { Self(from_fn(|i| self.0[i] $o r)) }
+        }
+        impl<const W: usize> $t<Lanes<W>> for f64 {
+            type Output = Lanes<W>;
+            #[inline(always)] fn $f(self, r: Lanes<W>) -> Lanes<W> { Lanes(from_fn(|i| self $o r.0[i])) }
+        }
+    };
+}
+op!(Add, add, +);
+op!(Sub, sub, -);
+op!(Mul, mul, *);
+op!(Div, div, /);
+
+impl<const W: usize> Neg for Lanes<W> {
+    type Output = Self;
+    #[inline(always)] fn neg(self) -> Self { Self(from_fn(|i| -self.0[i])) }
+}
+impl<const W: usize> Not for Mask<W> {
+    type Output = Self;
+    #[inline(always)] fn not(self) -> Self { Self(from_fn(|i| !self.0[i])) }
+}
+impl<const W: usize> BitAnd for Mask<W> {
+    type Output = Self;
+    #[inline(always)] fn bitand(self, r: Self) -> Self { Self(from_fn(|i| self.0[i] & r.0[i])) }
+}
+impl<const W: usize> BitOr for Mask<W> {
+    type Output = Self;
+    #[inline(always)] fn bitor(self, r: Self) -> Self { Self(from_fn(|i| self.0[i] | r.0[i])) }
+}
+
+impl<const W: usize> Mask<W> {
+    #[inline(always)] fn from_bool(f: impl Fn(usize) -> bool) -> Self { Self(from_fn(|i| (f(i) as u64).wrapping_neg())) }
+    #[inline(always)] pub fn all_set() -> Self { Self([!0; W]) }
+    #[inline(always)] pub fn all(self) -> bool { self.0.iter().fold(!0, |a, b| a & b) != 0 }
+    #[inline(always)] pub fn any(self) -> bool { self.0.iter().fold(0, |a, b| a | b) != 0 }
+    #[inline(always)] pub fn pick(self, yes: Lanes<W>, no: Lanes<W>) -> Lanes<W> {
+        Lanes(from_fn(|i| f64::from_bits(self.0[i] & yes.0[i].to_bits() | !self.0[i] & no.0[i].to_bits())))
+    }
+    /// Flips the sign of `x` in the selected lanes.
+    #[inline(always)] fn negate(self, x: Lanes<W>) -> Lanes<W> {
+        Lanes(from_fn(|i| f64::from_bits(x.0[i].to_bits() ^ self.0[i] & (1 << 63))))
+    }
+}
+
+const SPLIT: f64 = 1073741824.0;
+const PIO2_HI: f64 = 1.5707963267948966;
+const PIO2_LO: f64 = 6.123233995736766E-17;
+
+#[inline(always)]
+fn split_hi<const W: usize>(x: Lanes<W>) -> Lanes<W> { let t = x * SPLIT; x + t - t }
+
+#[inline(always)]
+fn two_sum<const W: usize>(a: Lanes<W>, t: Lanes<W>) -> (Lanes<W>, Lanes<W>) { let c = a + t; (c, -(c - a - t)) }
+
+impl<const W: usize> Lanes<W> {
+    #[inline(always)] pub fn splat(v: f64) -> Self { Self([v; W]) }
+    #[inline(always)] pub fn map(self, f: impl Fn(f64) -> f64) -> Self { Self(self.0.map(f)) }
+    #[inline(always)] pub fn abs(self) -> Self { self.map(f64::abs) }
+    #[inline(always)] pub fn sqrt(self) -> Self { self.map(f64::sqrt) }
+    #[inline(always)] pub fn lt(self, r: Self) -> Mask<W> { Mask::from_bool(|i| self.0[i] < r.0[i]) }
+    #[inline(always)] pub fn gt(self, r: Self) -> Mask<W> { Mask::from_bool(|i| self.0[i] > r.0[i]) }
+    #[inline(always)] pub fn le(self, r: Self) -> Mask<W> { Mask::from_bool(|i| self.0[i] <= r.0[i]) }
+
+    /// Truncation of values known to fit an i32.
+    #[inline(always)]
+    fn to_i32(self) -> [i32; W] {
+        // SAFETY: callers pass finite values whose magnitude is below 2^31
+        from_fn(|i| unsafe { self.0[i].to_int_unchecked::<i32>() })
+    }
+
+    #[inline(always)]
+    pub fn normalize_angle(self, center: f64) -> Self {
+        self - fast::TWO_PI * ((self + std::f64::consts::PI - center) / fast::TWO_PI).map(f64::floor)
+    }
+
+    /// Sine of `self + xb`, for `self` in [0, pi/2].
+    #[inline(always)]
+    fn sin_q(self, xb: Self) -> Self {
+        let idx = (self * 8.0 + 0.5).to_i32();
+        let eps = self - Lanes(from_fn(|i| idx[i] as f64)) * 0.125;
+        let t: [_; W] = from_fn(|i| &fast::EIGHTH[idx[i] as usize & 15]);
+        let (sa, sb) = (Lanes(from_fn(|i| t[i].sa)), Lanes(from_fn(|i| t[i].sb)));
+        let (ca, cb) = (Lanes(from_fn(|i| t[i].ca)), Lanes(from_fn(|i| t[i].cb)));
+        let x2 = eps * eps;
+        let p = 2.479773539153719E-5 * x2 + -0.0013888888689039883;
+        let p = p * x2 + 0.041666666666621166;
+        let cos_eb = (p * x2 + -0.49999999999999994) * x2;
+        let p = 2.7553817452272217E-6 * x2 + -1.9841269659586505E-4;
+        let p = p * x2 + 0.008333333333329196;
+        let p = p * x2 + -0.16666666666666666;
+        let sin_ea = split_hi(eps);
+        let sin_eb = p * x2 * eps + (eps - sin_ea);
+        let (a, d) = two_sum(sa, ca * sin_ea);
+        let b = 0.0 + d;
+        let b = b + sa * cos_eb + ca * sin_eb;
+        let b = b + sb + cb * sin_ea + sb * cos_eb + cb * sin_eb;
+        // for xb = 0 this adds signed zeros to a non-zero sum, which changes nothing
+        let v = ((ca + cb) * (1.0 + cos_eb) - (sa + sb) * (sin_ea + sin_eb)) * xb;
+        let (a, d) = two_sum(a, v);
+        a + (b + d)
+    }
+
+    /// (sin, cos) of every lane.
+    #[inline(always)]
+    pub fn sin_cos(self) -> (Self, Self) {
+        let ax = self.abs();
+        if !ax.le(Self::splat(3294198.0)).all() { return self.sin_cos_scalar(); }
+        // Cody-Waite reduction; quadrant 0 falls out as k = 0
+        let k = (ax * 0.6366197723675814).to_i32();
+        let kf = -Lanes(from_fn(|i| k[i] as f64));
+        let (r, e) = two_sum(ax, kf * 1.570796251296997);
+        let a = kf * 7.549789948768648E-8;
+        let r2 = a + r;
+        let e = e + -(r2 - r - a);
+        let a = kf * 6.123233995736766E-17;
+        let xa = a + r2;
+        let xb = e + -(xa - r2 - a);
+        // k was one too large, or the argument is zero: rare, so leave it to the scalar code
+        if !xa.gt(Self::splat(0.0)).all() { return self.sin_cos_scalar(); }
+        let c = PIO2_HI - xa;
+        let cb = -(c - PIO2_HI + xa) + (PIO2_LO - xb);
+        let (s, c) = (xa.sin_q(xb), c.sin_q(cb));
+        let odd = Mask::<W>::from_bool(|i| k[i] & 1 != 0);
+        let upper = Mask::<W>::from_bool(|i| k[i] & 2 != 0);
+        let below = Mask::<W>::from_bool(|i| self.0[i] < 0.0);
+        let sin = odd.pick(c, s);
+        let cos = odd.pick(s, c);
+        (Mask(from_fn(|i| upper.0[i] ^ below.0[i])).negate(sin), Mask(from_fn(|i| upper.0[i] ^ odd.0[i])).negate(cos))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn sin_cos_scalar(self) -> (Self, Self) {
+        let r = self.0.map(fast::sin_cos);
+        (Self(r.map(|v| v.0)), Self(r.map(|v| v.1)))
+    }
+
+    /// Four-quadrant arctangent of `self / x`.
+    #[inline(always)]
+    pub fn atan2(self, x: Self) -> Self {
+        let y = self;
+        let r = y / x;
+        let ar = r.abs();
+        // ordinary ratios only; zeros, infinities, NaN and extreme values take the scalar path
+        let tame = |v: Self| v.abs().gt(Self::splat(1e-280)) & v.abs().lt(Self::splat(1e280));
+        if !(tame(y) & tame(x) & ar.gt(Self::splat(1e-280)) & ar.lt(Self::splat(1e16))).all() { return y.atan2_scalar(x); }
+        let high = |v: Self| Lanes(from_fn(|i| f64::from_bits(v.0[i].to_bits() & 0xFFFF_FFFF_C000_0000)));
+        let ra = high(r);
+        let xa = high(x);
+        let xb = x - xa;
+        let rb = r - ra;
+        let rb = rb + (y - ra * xa - ra * xb - rb * xa - rb * xb) / x;
+        let (ra, rb) = two_sum(ra, rb);
+        let negate = Mask::<W>::from_bool(|i| ra.0[i] < 0.0);
+        let left = Mask::<W>::from_bool(|i| x.0[i] < 0.0);
+        let (xa, xb) = (negate.negate(ra), negate.negate(rb));
+
+        let small = xa.lt(Self::splat(1.0));
+        let inv = small.pick(xa, 1.0 / xa);
+        let g = (-1.7168146928204136 * inv * inv + 8.0) * inv;
+        let idx = small.pick(g + 0.5, -g + 13.07).to_i32();
+        let tta = Lanes(from_fn(|i| fast::TAN_A[idx[i] as usize & 15]));
+        let ttb = Lanes(from_fn(|i| fast::TAN_B[idx[i] as usize & 15]));
+        let ea = xa - tta;
+        let eb = -(ea - xa + tta) + (xb - ttb);
+        let (ea, eb) = two_sum(ea, eb);
+        let ya = split_hi(xa);
+        let xb = xb + (xb + xa - ya);
+        let xa = ya;
+        // gentle slope (first table entry) and general case
+        let first = Mask::<W>::from_bool(|i| idx[i] == 0);
+        let denom = 1.0 / (1.0 + (xa + xb) * (tta + ttb));
+        let (za, zb) = two_sum(Self::splat(1.0), xa * tta);
+        let (za, e) = two_sum(za, xb * tta + xa * ttb);
+        let zb = zb + e + xb * ttb;
+        let ya = ea / za;
+        let yaa = split_hi(ya);
+        let yab = ya - yaa;
+        let zaa = split_hi(za);
+        let zab = za - zaa;
+        let yb = (ea - yaa * zaa - yaa * zab - yab * zaa - yab * zab) / za;
+        let yb = yb + -ea * zb / za / za;
+        let yb = yb + eb / za;
+        let (ea, eb) = (first.pick(ea * denom, ya), first.pick(eb * denom, yb));
+
+        let e2 = ea * ea;
+        let p = 0.07490822288864472 * e2 - 0.09088450866185192;
+        let p = p * e2 + 0.11111095942313305;
+        let p = p * e2 - 0.1428571423679182;
+        let p = p * e2 + 0.19999999999923582;
+        let p = p * e2 - 0.33333333333333287;
+        let (ya, yb) = two_sum(ea, p * e2 * ea);
+        let yb = yb + eb / (1.0 + ea * ea);
+        let (za, zb) = two_sum(Lanes(from_fn(|i| idx[i] as f64)) * 0.125, ya);
+        let (za, e) = two_sum(za, yb);
+        let zb = zb + e;
+        let result = za + zb;
+        // left half-plane: pi - result, in extended precision
+        let rb = -(result - za - zb);
+        let (pia, pib) = (PIO2_HI * 2.0, PIO2_LO * 2.0);
+        let l = pia - result;
+        let lb = -(l - pia + result) + (pib - rb);
+        let result = left.pick(l + lb, result);
+        Mask(from_fn(|i| negate.0[i] ^ left.0[i])).negate(result)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn atan2_scalar(self, x: Self) -> Self { Self(from_fn(|i| fast::atan2(self.0[i], x.0[i]))) }
+}

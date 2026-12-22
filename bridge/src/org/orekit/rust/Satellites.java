@@ -21,6 +21,10 @@ final class Satellites {
     }
 
     static TLE random(int kind, SplittableRandom r, TimeScale utc) {
+        return random(kind, r, utc, new AbsoluteDate(1962 + r.nextInt(90), 1 + r.nextInt(12), 1 + r.nextInt(28), r.nextInt(24), r.nextInt(60), r.nextDouble() * 60, utc));
+    }
+
+    static TLE random(int kind, SplittableRandom r, TimeScale utc, AbsoluteDate epoch) {
         double rev, e, inc = Math.toRadians(r.nextDouble() * 179);
         switch (kind) {
             case 1 -> { rev = 12 + r.nextDouble() * 3.5; e = r.nextDouble() * 0.02; }
@@ -31,7 +35,6 @@ final class Satellites {
             case 6 -> { rev = 0.3 + r.nextDouble() * 6; e = r.nextDouble() * 0.7; }
             default -> { rev = 0.8 + r.nextDouble() * 6; e = r.nextDouble() * 0.3; inc = Math.toRadians(r.nextDouble() * 4); }
         }
-        AbsoluteDate epoch = new AbsoluteDate(1962 + r.nextInt(90), 1 + r.nextInt(12), 1 + r.nextInt(28), r.nextInt(24), r.nextInt(60), r.nextDouble() * 60, utc);
         TLE t = new TLE(1 + r.nextInt(99999), 'U', 2000, 1, "A", 0, 999, epoch, rev * 2 * Math.PI / 86400, 0, 0, e, inc,
             r.nextDouble() * 6.28, r.nextDouble() * 6.28, r.nextDouble() * 6.28, 1, (r.nextDouble() * 2 - 0.5) * 1e-4, utc);
         return new TLE(t.getLine1(), t.getLine2(), utc); // keep only what the text can hold

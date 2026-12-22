@@ -2,7 +2,8 @@
 //! 12-hour and 24-hour orbits.
 use super::model::Common;
 use super::Tle;
-use crate::math::fast::{atan2, normalize_angle, sin, sin_cos, TWO_PI};
+use crate::math::fast::{atan2, normalize_angle, sin_cos, TWO_PI};
+use crate::math::lanes::Lanes;
 use crate::time::{Date, DateTime, TimeOffset};
 use std::f64::consts::PI;
 
@@ -43,7 +44,9 @@ pub(super) struct Deep {
 }
 
 /// Elements while the deep-space corrections are being applied.
-pub(super) struct Elements { pub xll: f64, pub omgadf: f64, pub xnode: f64, pub em: f64, pub xinc: f64, pub xn: f64 }
+pub(super) struct Elements<const W: usize> {
+    pub xll: Lanes<W>, pub omgadf: Lanes<W>, pub xnode: Lanes<W>, pub em: Lanes<W>, pub xinc: Lanes<W>, pub xn: Lanes<W>,
+}
 
 /// Last whole resonance step reached, for reuse at a later time in the same direction.
 #[derive(Clone, Copy, Debug, Default)]
@@ -168,16 +171,21 @@ impl Deep {
             sun, moon, resonance, thgr, xlamo, xfact: bfact - xnq, xnq }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn secular(&self, t: f64, tle: &Tle, c: &Common, cursor: &mut ResonanceCursor, omgadf: f64, xnode: f64, xll: f64) -> Elements {
-        let mut s = Elements { xll: xll + self.ssl * t, omgadf: omgadf + self.ssg * t, xnode: xnode + self.ssh * t,
-            em: tle.e + self.sse * t, xinc: tle.i + self.ssi * t, xn: c.xn0dp };
-        if !matches!(self.resonance, Resonance::None) {
-            let (xli, xni) = self.integrate(t, cursor);
-            s.xn = xni;
+    #[inline(always)]
+    pub fn secular<const W: usize>(&self, t: [f64; W], tle: &Tle, c: &Common, cursor: &mut ResonanceCursor) -> Elements<W> {
+        let resonant = !matches!(self.resonance, Resonance::None);
+        let r = t.map(|t| if resonant { self.integrate(t, cursor) } else { (0.0, c.xn0dp) });
+        let t = Lanes(t);
+        let mut s = Elements {
+            xll: tle.mean_anomaly + c.xmdot * t + self.ssl * t,
+            omgadf: tle.pa + c.omgdot * t + self.ssg * t,
+            xnode: tle.raan + c.xnodot * t + c.xnodcf * (t * t) + self.ssh * t,
+            em: tle.e + self.sse * t, xinc: tle.i + self.ssi * t, xn: Lanes(r.map(|v| v.1)),
+        };
+        if resonant {
             let temp = -s.xnode + self.thgr + t * THDT;
             let last = if matches!(self.resonance, Resonance::Synchronous { .. }) { -s.omgadf } else { temp };
-            s.xll = xli + temp + last;
+            s.xll = Lanes(r.map(|v| v.0)) + temp + last;
         }
         s
     }
@@ -246,12 +254,13 @@ impl Deep {
     }
 
     /// Lunar and solar periodic terms.
-    pub fn periodic(&self, t: f64, s: &mut Elements) {
-        let terms = |zm: f64, ze: f64| {
-            let (sinzf, coszf) = sin_cos(zm + 2.0 * ze * sin(zm));
+    #[inline(always)]
+    pub fn periodic<const W: usize>(&self, t: Lanes<W>, s: &mut Elements<W>) {
+        let terms = |zm: Lanes<W>, ze: f64| {
+            let (sinzf, coszf) = (zm + 2.0 * ze * zm.sin_cos().0).sin_cos();
             (0.5 * sinzf * sinzf - 0.25, -0.5 * sinzf * coszf, sinzf)
         };
-        let effects = |p: &Pull, (f2, f3, sinzf): (f64, f64, f64)| {
+        let effects = |p: &Pull, (f2, f3, sinzf): (Lanes<W>, Lanes<W>, Lanes<W>)| {
             [p.e2 * f2 + p.e3 * f3, p.i2 * f2 + p.i3 * f3, p.l2 * f2 + p.l3 * f3 + p.l4 * sinzf,
              p.gh2 * f2 + p.gh3 * f3 + p.gh4 * sinzf, p.h2 * f2 + p.h3 * f3]
         };
@@ -260,26 +269,28 @@ impl Deep {
         let [pe, pinc, pl, pgh, ph] = std::array::from_fn(|k| a[k] + b[k]);
 
         let xinc = s.xinc + pinc;
-        let (sinis, cosis) = sin_cos(xinc);
-        s.em += pe;
-        s.xll += pl;
-        s.omgadf += pgh;
-        s.xinc = normalize_angle(xinc, 0.0);
-        if s.xinc.abs() >= 0.2 {
-            let v = ph / sinis;
-            s.omgadf -= cosis * v;
-            s.xnode += v;
-        } else {
+        let (sinis, cosis) = xinc.sin_cos();
+        s.em = s.em + pe;
+        s.xll = s.xll + pl;
+        s.omgadf = s.omgadf + pgh;
+        s.xinc = xinc.normalize_angle(0.0);
+        let steep = !s.xinc.abs().lt(Lanes::splat(0.2));
+        let v = ph / sinis;
+        let mut omgadf = s.omgadf - cosis * v;
+        let mut xnode = s.xnode + v;
+        if !steep.all() {
             // near-equatorial orbits: apply the node change in Cartesian form
-            let (sinok, cosok) = sin_cos(s.xnode);
+            let (sinok, cosok) = s.xnode.sin_cos();
             let k = pinc * cosis + sinis;
             let alfdp = ph * cosok + k * sinok;
             let betdp = -ph * sinok + k * cosok;
-            let delta = normalize_angle(atan2(alfdp, betdp) - s.xnode, 0.0);
+            let delta = (alfdp.atan2(betdp) - s.xnode).normalize_angle(0.0);
             let dls = -s.xnode * sinis * pinc;
-            s.omgadf += dls - cosis * delta;
-            s.xnode += delta;
+            omgadf = steep.pick(omgadf, s.omgadf + (dls - cosis * delta));
+            xnode = steep.pick(xnode, s.xnode + delta);
         }
+        s.omgadf = omgadf;
+        s.xnode = xnode;
     }
 }
 
