@@ -8,7 +8,9 @@ import java.util.*;
 import java.util.stream.*;
 import org.orekit.data.DataSource;
 import org.orekit.files.ccsds.ndm.*;
+import org.orekit.files.ccsds.ndm.cdm.*;
 import org.orekit.files.ccsds.ndm.odm.*;
+import org.orekit.files.ccsds.ndm.odm.StateVectorKey;
 import org.orekit.files.ccsds.ndm.odm.omm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.*;
 import org.orekit.files.ccsds.section.*;
@@ -28,7 +30,8 @@ import static java.lang.foreign.ValueLayout.*;
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data");
+    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing",
+        "user-defined parameters in more than one object");
 
     record Input(Kind kind, String name, byte[] text) { }
 
@@ -42,8 +45,9 @@ public final class CcsdsParity {
             sections.add(new Section(name, comments, values));
             twins.add(same);
         }
-        void block(String name, CommentsContainer of, Class<?>... keys) {
-            if (of != null) add(name, of.getComments(), CcsdsKeys.values(of, keys), (a, b) -> CcsdsKeys.twins(of.getClass(), keys, a, b));
+        void block(String name, CommentsContainer of, Class<?>... keys) { if (of != null) block(name, of.getComments(), of, keys); }
+        void block(String name, List<String> comments, Object of, Class<?>... keys) {
+            add(name, comments, CcsdsKeys.values(of, keys), (a, b) -> CcsdsKeys.twins(of.getClass(), keys, a, b));
         }
         void map(String name, Object... keysAndValues) {
             Map<String, String> values = new LinkedHashMap<>();
@@ -73,6 +77,7 @@ public final class CcsdsParity {
         return switch (f.kind) {
             case OPM -> builder.buildOpmParser().parseMessage(source);
             case OMM -> builder.buildOmmParser().parseMessage(source);
+            case CDM -> builder.buildCdmParser().parseMessage(source);
         };
     }
 
@@ -108,6 +113,26 @@ public final class CcsdsParity {
                     e.block("covariance", d.getCovarianceBlock().orElse(null), CartesianCovarianceKey.class);
                     e.user(d.getUserDefinedBlock().orElse(null));
                     e.map("body", "mass", d.getMass(), "mu", field(m, "mu"));
+                }
+            }
+            case Cdm m -> {
+                e.header(m.getHeader());
+                e.sections.getLast().values().putAll(CcsdsKeys.values(m.getHeader(), CdmHeaderKey.class));
+                e.block("relative metadata", m.getRelativeMetadata().getComment(), m.getRelativeMetadata(), CdmRelativeMetadataKey.class);
+                for (var s : m.getSegments()) {
+                    CdmData d = s.getData();
+                    CdmMetadata md = s.getMetadata();
+                    e.block("metadata", md, MetadataKey.class, CdmMetadataKey.class);
+                    md.getGravityModel().ifPresent(g -> e.sections.getLast().values().put("GRAVITY_MODEL", "t:" + g + ": " + md.getGravityDegree().get() + "D " + md.getGravityOrder().get() + "O"));
+                    e.add("data", d.getComments(), Map.of(), (a, b) -> false);
+                    e.block("orbit determination", d.getODParametersBlock().orElse(null), ODParametersKey.class);
+                    e.block("additional parameters", d.getAdditionalParametersBlock().orElse(null), AdditionalParametersKey.class);
+                    e.block("state vector", d.getStateVectorBlock(), org.orekit.files.ccsds.ndm.cdm.StateVectorKey.class);
+                    e.block("RTN covariance", d.getRTNCovarianceBlock(), RTNCovarianceKey.class);
+                    e.block("XYZ covariance", d.getXYZCovarianceBlock().orElse(null), XYZCovarianceKey.class);
+                    e.block("covariance axes", d.getSig3EigVec3CovarianceBlock().orElse(null), SigmaEigenvectorsCovarianceKey.class);
+                    e.block("covariance details", d.getAdditionalCovMetadataBlock().orElse(null), AdditionalCovarianceMetadataKey.class);
+                    e.user(d.getUserDefinedBlock().orElse(null));
                 }
             }
             default -> throw new IllegalStateException();
@@ -198,7 +223,7 @@ public final class CcsdsParity {
     static List<Input> files() throws IOException {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds");
         List<Input> files = new ArrayList<>();
-        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM).entrySet()) {
+        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM).entrySet()) {
             try (var list = Files.walk(resources.resolve(from.getKey()))) {
                 for (Path p : list.filter(Files::isRegularFile).toList()) files.add(new Input(from.getValue(), p.getFileName().toString(), Files.readAllBytes(p)));
             }
@@ -227,7 +252,7 @@ public final class CcsdsParity {
             int shown = 0;
             Map<String, Integer> outcomes = new TreeMap<>();
             for (Input f : files) for (int i = 0; f.kind == kind && i < copies; i++) {
-                Input d = new Input(f.kind, f.name, EphemerisFileParity.damaged(f.text, random));
+                Input d = new Input(f.kind, f.name, EphemerisFileParity.damaged(f.text, random, 400));
                 long before = differ;
                 if (args.length > 1) differ = 0;
                 String outcome = compare(d);

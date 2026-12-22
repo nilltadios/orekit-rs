@@ -28,12 +28,6 @@ impl Comments {
         if !self.closed { self.lines.push(normalized(t.content)); }
         !self.closed
     }
-
-    /// Takes the comments of a section without values that turned out not to be there; says whether it was so.
-    pub fn adopt(&mut self, other: &mut Self) -> bool {
-        if !other.closed && !self.closed { self.lines.append(&mut other.lines); }
-        !other.closed
-    }
 }
 
 /// A state of a parser; those with a number belong to one kind of message.
@@ -64,6 +58,8 @@ pub struct Core<'u> {
 /// A parser of one kind of message, on top of its [`Core`]. The functions return whether they take what they are given.
 pub trait Parser<'u> {
     fn core(&mut self) -> &mut Core<'u>;
+    /// Called at the end of an XML header.
+    fn after_header(&mut self) {}
     fn start_metadata(&mut self) -> Outcome;
     fn end_metadata(&mut self) -> Outcome;
     fn start_data(&mut self) -> Outcome;
@@ -160,7 +156,7 @@ pub trait Parser<'u> {
         match (t.name, t.kind) {
             ("body" | "segment", _) if core.xml => {}
             ("header", Kind::Start) if core.xml => core.next = State::Header,
-            ("header", Kind::Stop) if core.xml => core.check_header()?,
+            ("header", Kind::Stop) if core.xml => { core.check_header()?; self.after_header(); }
             ("metadata", Kind::Start) if core.xml => self.start_metadata()?,
             ("metadata", Kind::Stop) if core.xml => self.end_metadata()?,
             ("data", Kind::Start) if core.xml => self.start_data()?,

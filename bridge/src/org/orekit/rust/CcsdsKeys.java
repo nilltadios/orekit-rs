@@ -11,7 +11,6 @@ import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.linear.RealMatrix;
 import org.orekit.files.ccsds.definitions.*;
-import org.orekit.files.ccsds.section.CommentsContainer;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.units.Unit;
 
@@ -48,18 +47,21 @@ final class CcsdsKeys {
                 Matcher setter = Pattern.compile(object + "\\s*(?:::|\\.)\\s*(set\\w+)").matcher(body), index = Pattern.compile("processAs(?:Doubly)?(?:Indexed|Labeled)\\w*\\((\\d+), (?:(\\d+),)?").matcher(body);
                 if (!setter.find()) continue;
                 boolean indexed = index.find();
-                keys.add(new Key(name, field(container, setter.group(1)), indexed ? Integer.parseInt(index.group(1)) : -1,
-                    indexed && index.group(2) != null ? Integer.parseInt(index.group(2)) : -1));
+                Key written = written(container, setter.group(1));
+                keys.add(new Key(name, written.field, indexed ? Integer.parseInt(index.group(1)) : written.i,
+                    indexed && index.group(2) != null ? Integer.parseInt(index.group(2)) : written.j));
             }
             return keys;
         });
     }
 
-    /** The field that a setter of a class or its parents writes. */
-    private static Field field(Class<?> type, String setter) {
+    /** The field that a setter of a class or its parents writes, with its indices if the setter has them. */
+    private static Key written(Class<?> type, String setter) {
         for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
             Matcher m = Pattern.compile("void " + setter + "\\([^)]*\\)[^{]*\\{(.*?)\\n    }", Pattern.DOTALL).matcher(source(c));
             if (!m.find()) continue;
+            Matcher other = Pattern.compile("(set\\w+)\\((\\d), (\\d), ").matcher(m.group(1));
+            if (other.find()) return new Key(setter, written(type, other.group(1)).field, Integer.parseInt(other.group(2)), Integer.parseInt(other.group(3)));
             Matcher written = Pattern.compile("(?:this\\.)?(\\w+)(?:\\[[^]]*])*\\s*=[^=]|(\\w+)\\.(?:setEntry|addAll|add)\\(").matcher(m.group(1));
             String name = null;
             while (written.find()) name = written.group(1) != null ? written.group(1) : written.group(2);
@@ -67,7 +69,7 @@ final class CcsdsKeys {
                 try {
                     Field f = d.getDeclaredField(name);
                     f.setAccessible(true);
-                    return f;
+                    return new Key(setter, f, -1, -1);
                 } catch (NoSuchFieldException e) { }
             }
             throw new IllegalStateException("no field " + name + " for " + setter + " in " + c);
@@ -97,8 +99,6 @@ final class CcsdsKeys {
         return x != null && y != null && x.field.equals(y.field) && x.i == y.i && x.j == y.j;
     }
 
-    static List<String> comments(CommentsContainer c) { return c.getComments(); }
-
     /** Null for a missing value; a number that is NaN counts as one. */
     static String show(Object v) {
         return switch (v) {
@@ -113,11 +113,15 @@ final class CcsdsKeys {
             case Character c -> "t:" + c;
             case String s -> "t:" + s;
             case AbsoluteDate d -> "d:" + d.getSeconds() + " " + d.getAttoSeconds();
+            case FrameFacade f when f.getName() == null -> null;
             case FrameFacade f -> "f:" + (f.asCelestialBodyFrame().isPresent() ? "C" : f.asOrbitRelativeFrame().isPresent() ? "O" : f.asSpacecraftBodyFrame().isPresent() ? "S" : "-") + f.getName();
             case BodyFacade b -> "c:" + center(b);
+            case PocMethodFacade p -> "m:" + p.getName() + "\n" + (p.getType() == null ? "" : p.getType().name());
+            case org.orekit.files.ccsds.ndm.cdm.Maneuvrable m -> "t:" + m.getValue();
+            case List<?> l when l.isEmpty() -> null;
             case Unit u -> "t:" + u.getName();
             case Enum<?> e -> "t:" + e.name();
-            case List<?> l when !l.isEmpty() && l.getFirst() instanceof BodyFacade -> "C:" + l.stream().map(b -> center((BodyFacade) b)).collect(Collectors.joining("\n"));
+            case List<?> l when l.getFirst() instanceof BodyFacade -> "C:" + l.stream().map(b -> center((BodyFacade) b)).collect(Collectors.joining("\n"));
             case List<?> l -> "T:" + l.stream().map(x -> show(x).substring(2)).collect(Collectors.joining("\n"));
             default -> throw new IllegalStateException("cannot show " + v.getClass());
         };

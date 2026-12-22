@@ -317,12 +317,12 @@ public final class EphemerisFileParity {
     }
 
     /** A copy with one to three random changes of lines, words or characters. */
-    static Input damaged(Input f) { return new Input(f.format, f.name, damaged(f.text, random)); }
+    static Input damaged(Input f) { return new Input(f.format, f.name, damaged(f.text, random, 60)); }
 
-    static byte[] damaged(byte[] text, SplittableRandom random) {
+    static byte[] damaged(byte[] text, SplittableRandom random, int longest) {
         List<String> lines = new ArrayList<>(new String(text, StandardCharsets.UTF_8).lines().toList());
         // long tables are shortened so that the changes also hit the headers
-        while (lines.size() > 60) lines.subList(20 + random.nextInt(lines.size() - 40), lines.size() - 15).clear();
+        while (lines.size() > longest) lines.subList(20 + random.nextInt(lines.size() - 40), lines.size() - 15).clear();
         for (int k = 0; k <= random.nextInt(3) && !lines.isEmpty(); k++) {
             int i = random.nextInt(lines.size()), j = random.nextInt(lines.size());
             String line = lines.get(i);

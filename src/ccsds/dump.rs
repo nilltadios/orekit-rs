@@ -60,6 +60,7 @@ impl Dump {
             Value::Date(v) => self.date(key, *v),
             Value::Texts(v) => self.line(key, 'T', &v.join("\n")),
             Value::Choices(v) => self.line(key, 'T', &v.join("\n")),
+            Value::Method(name, known) => self.line(key, 'm', &format!("{name}\n{}", known.unwrap_or(""))),
             Value::Center(v) => self.line(key, 'c', &center(v)),
             Value::Centers(v) => self.line(key, 'C', &v.iter().map(center).collect::<Vec<_>>().join("\n")),
             Value::Frame(v) => {

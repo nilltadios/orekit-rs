@@ -12,7 +12,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. */
 public final class RustCcsds implements AutoCloseable {
-    public enum Kind { OPM, OMM }
+    public enum Kind { OPM, OMM, CDM }
 
     /**
      * Part of a message, such as "header", "metadata" or "covariance", with its values by key, in SI units and radians.

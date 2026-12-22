@@ -23,6 +23,9 @@ pub enum Type {
     Choice(&'static [&'static str]), Choices(&'static [&'static str]),
     /// YES, NO or N/A.
     Maneuverable,
+    /// Method to find the probability of a collision, and a gravity field such as `EGM-96: 36D 36O`, from the text as it is
+    /// or with single blanks instead of underscores.
+    Method { raw: bool }, Gravity { raw: bool },
     /// Another name of a key.
     Same(&'static str),
 }
@@ -82,6 +85,8 @@ pub enum Value {
     Frame(FrameName),
     Center(Center),
     Centers(Vec<Center>),
+    /// A name, with that of the method if Orekit knows it.
+    Method(String, Option<&'static str>),
 }
 
 /// What dates are given in: the time system and, if it is a count from an event, the date of that event.
@@ -158,6 +163,35 @@ impl Block {
         names.iter().find(missing).map_or(Ok(()), |n| Err(format!("{n} is missing")))
     }
 
+    /// Whether some keys are there, be it with a number that is NaN.
+    pub(super) fn present(&self, names: &[&str]) -> Outcome {
+        names.iter().find(|n| self.get(n).is_none()).map_or(Ok(()), |n| Err(format!("{n} is missing")))
+    }
+
+    /// The same as [`Self::require`] for keys by their places in the table.
+    pub(super) fn require_all(&self, places: std::ops::Range<usize>) -> Outcome {
+        let missing = |i: &usize| !matches!(self.values[*i], Some(Value::Number(v)) if !v.is_nan());
+        places.into_iter().find(missing).map_or(Ok(()), |i| Err(format!("{} is missing", self.table.keys[i].name)))
+    }
+
+    /// A symmetric matrix whose lower half is given by the keys from `first` on; NaN where there is no value.
+    pub(super) fn symmetric<const N: usize>(&self, first: usize) -> [[f64; N]; N] {
+        std::array::from_fn(|i| std::array::from_fn(|j| {
+            let (row, column) = (i.max(j), i.min(j));
+            if let Some(Value::Number(v)) = self.values[first + row * (row + 1) / 2 + column] { v } else { f64::NAN }
+        }))
+    }
+
+    /// Takes the comments of the block before if that turned out to have nothing else. Orekit also does so if it has only
+    /// values after which comments could follow, which are lost then; here that is an error.
+    pub(super) fn adopt(previous: &mut Option<Self>, notes: &mut Comments) -> Outcome {
+        let Some(block) = previous.as_mut().filter(|b| !b.notes.closed) else { return Ok(()) };
+        if block.entries().next().is_some() { return Err(format!("the values of the block {} would be lost", block.table.name)); }
+        if !notes.closed { notes.lines.append(&mut block.notes.lines); }
+        *previous = None;
+        Ok(())
+    }
+
     /// The values of some keys, NaN where there is none.
     pub fn numbers<const N: usize>(&self, names: [&str; N]) -> [f64; N] { names.map(|n| self.number(n).unwrap_or(f64::NAN)) }
 }
@@ -201,8 +235,28 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::Choice(names) => Value::Choice(one(content, names)?),
         Type::Choices(names) => Value::Choices(list(content).map(|w| one(w, names)).collect::<Outcome<_>>()?),
         Type::Maneuverable => Value::Choice(["YES", "NO", "N/A"].into_iter().find(|n| n.eq_ignore_ascii_case(content)).ok_or("neither YES, NO nor N/A")?),
+        Type::Method { raw } => {
+            const METHODS: [&str; 14] = ["AKELLAALFRIEND_2000", "ALFANO_2005", "ALFANO_MAX_PROBABILITY", "ALFANO_PARAL_2007", "ALFANO_TUBES_2007", "ALFANO_VOXELS_2006",
+                "ALFRIEND_1999", "CHAN_1997", "CHAN_2003", "FOSTER_1992", "MCKINLEY_2006", "PATERA_2001", "PATERA_2003", "PATERA_2005"];
+            let name = if raw { content.to_string() } else { normalized(content) };
+            let known = METHODS.into_iter().find(|m| *m == name.replace('-', "_"));
+            Value::Method(name, known)
+        }
+        Type::Gravity { raw } => Value::Text(gravity(&if raw { content.to_string() } else { normalized(content) }).ok_or("wrong gravity field")?),
         Type::Same(_) => return Err("a key stands for another one of the same sort".into()),
     })
+}
+
+/// Name, degree and order of a gravity field, as Orekit writes them.
+fn gravity(text: &str) -> Option<String> {
+    const BLANK: [char; 2] = [' ', '\t'];
+    let (name, rest) = text.split_once(':')?;
+    let (degree, order) = rest.split_once('D')?;
+    let number = |t: &str| t.bytes().all(|c| c.is_ascii_digit()).then(|| t.parse::<i32>().ok())?;
+    let (name, degree) = (name.trim_matches(BLANK), number(degree.trim_start_matches(BLANK))?);
+    let order = number(order.trim_end_matches(BLANK).strip_suffix('O')?.trim_start_matches(BLANK))?;
+    let fits = !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+    fits.then(|| format!("{name}: {degree}D {order}O"))
 }
 
 fn read_integer(text: &str) -> Outcome<i32> { text.parse().map_err(|_| format!("wrong integer {text}")) }

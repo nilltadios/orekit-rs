@@ -90,9 +90,6 @@ pub(super) static COVARIANCE: Table = Table::new("covariance", &[
     number("CZ_DOT_X", "km²/s"), number("CZ_DOT_Y", "km²/s"), number("CZ_DOT_Z", "km²/s"), number("CZ_DOT_X_DOT", "km²/s²"), number("CZ_DOT_Y_DOT", "km²/s²"),
     number("CZ_DOT_Z_DOT", "km²/s²"),
 ]);
-const COVARIANCES: [&str; 21] = ["CX_X", "CY_X", "CY_Y", "CZ_X", "CZ_Y", "CZ_Z", "CX_DOT_X", "CX_DOT_Y", "CX_DOT_Z", "CX_DOT_X_DOT", "CY_DOT_X", "CY_DOT_Y", "CY_DOT_Z",
-    "CY_DOT_X_DOT", "CY_DOT_Y_DOT", "CZ_DOT_X", "CZ_DOT_Y", "CZ_DOT_Z", "CZ_DOT_X_DOT", "CZ_DOT_Y_DOT", "CZ_DOT_Z_DOT"];
-
 static MANEUVER: Table = Table::new("maneuver", &[
     date("MAN_EPOCH_IGNITION").open(), number("MAN_DURATION", "s").open(), number("MAN_DELTA_MASS", "kg").open(),
     Key::new("MAN_REF_FRAME", Type::Frame(&[Celestial, Orbit])).open(),
@@ -186,15 +183,7 @@ impl Segment {
     }
 
     /// Covariance of position (m) and velocity (m/s).
-    pub fn covariance(&self) -> Option<[[f64; 6]; 6]> { self.covariance.as_ref().map(matrix) }
-}
-
-/// A symmetric matrix from its lower half.
-fn matrix(block: &Block) -> [[f64; 6]; 6] {
-    let mut values = block.numbers(COVARIANCES).into_iter();
-    let mut m = [[f64::NAN; 6]; 6];
-    for i in 0..6 { for j in 0..=i { (m[i][j], m[j][i]) = { let v = values.next().unwrap_or(f64::NAN); (v, v) }; } }
-    m
+    pub fn covariance(&self) -> Option<[[f64; 6]; 6]> { self.covariance.as_ref().map(|c| c.symmetric(2)) }
 }
 
 impl<'u> Reader<'u> {
@@ -234,10 +223,7 @@ impl<'u> Reader<'u> {
     /// Comments found where nothing else followed belong to the next block. This does not go for the state vector.
     fn comments_before(&mut self, n: usize) -> Outcome<Comments> {
         let mut moved = Comments::default();
-        if n > 0 && self.parts[n - 1] != "stateVector" && let Some(previous) = &mut self.blocks[n - 1] && moved.adopt(&mut previous.notes) {
-            if self.parts[n - 1] == "maneuverParameters" && previous.entries().next().is_some() { return Err("incomplete manoeuvre".into()); }
-            self.blocks[n - 1] = None;
-        }
+        if n > 0 && self.parts[n - 1] != "stateVector" { Block::adopt(&mut self.blocks[n - 1], &mut moved)?; }
         Ok(moved)
     }
 
@@ -282,7 +268,7 @@ impl<'u> Reader<'u> {
         if let Some(t) = &tle { check_tle(t)?; }
         if let Some(c) = &mut covariance {
             c.set("EPOCH", Value::Date(epoch));
-            c.require(&COVARIANCES)?;
+            c.require_all(2..23)?;
         }
         let mass = spacecraft.as_ref().and_then(|s| s.number("MASS")).unwrap_or(self.defaults.mass);
         let user = self.user.take().filter(|u| !u.values.is_empty());
