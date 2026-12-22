@@ -3,8 +3,8 @@
 //! Follows Orekit's filter, with its handling of satellites that come back (finding Q6). Refused, because Orekit makes up or loses
 //! data there: an epoch without a clock offset after one that has it, an event record followed by an epoch with a clock offset and
 //! fewer than 12 satellites in version 1, a satellite listed twice, and values beyond the last announced type.
-use super::header::{letter, plain};
-use super::rinex::{integer, number, text};
+use super::header::{as_java, letter, plain};
+use super::rinex::{integer, text};
 use super::{line_end, Lines};
 use std::borrow::Cow;
 
@@ -75,7 +75,7 @@ impl<'a> Hatanaka<'a> {
     pub fn new(file: &'a str) -> Result<Self, String> {
         let mut lines = Lines(file);
         let (first, second) = (plain(lines.next().unwrap_or("")), plain(lines.next().unwrap_or("")));
-        let version = number(text(&first, 0, 9)).map_or(0, |v| (100.0 * v).round_ties_even() as i32);
+        let version = as_java(text(&first, 0, 9)).map_or(0, |v| (100.0 * v).round_ties_even() as i32);
         if !matches!(version, 100 | 300) || text(&second, 60, 18) != "CRINEX PROG / DATE" { return Err("not a supported Hatanaka compressed file".into()); }
         Ok(Self { lines, old: version == 100, in_header: true, types: [0; 26], most_satellites: 500, epoch: Vec::new(), list: Vec::new(), clock: None,
             satellites: Vec::new(), current: Vec::new(), given: 0, out: Vec::new(), at: 0, why: "" })
