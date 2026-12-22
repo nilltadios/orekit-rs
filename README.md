@@ -113,6 +113,11 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Same with solid and ocean tides 20x20 | 37 ms | 3.9 ms | 9.5 |
 | Passes of one satellite over 4 stations, 3 days, usual against `fast`, 8 threads | 2.2 ms | 0.49 ms | 4.4 |
 | Eclipses of one satellite, 3 days, usual against `fast`, 8 threads | 1.1 ms | 0.21 ms | 5.2 |
+| Passes of 128 satellites over 10 stations, one day, usual against `fast`, 8 threads | 8.7 ms/satellite | 1.4 ms | 6.1 |
+| Same, usual against `exact` | 8.7 ms/satellite | 3.7 ms | 2.3 |
+| Umbra; nodes, latitude and altitude; square views of 10 stations; same conditions | 1.4; 2.6; 8.4 ms | 0.31; 0.51; 1.5 ms | 4.6; 5.1; 5.7 |
+| All of these together, `fast`; `exact` | 23 ms | 3.7; 9.2 ms | 6.3; 2.5 |
+| Numerical, gravity 36x36, 32 satellites, 10 stations and umbra, `fast`; `exact` | 9.6 ms | 2.8; 14.3 ms | 3.4; 0.7 |
 | Brouwer-Lyddane, 1 thread | 3030 ns/point | 405 ns/point | 7.5 |
 | Eckstein-Hechler, 1 thread | 2070 ns/point | 288 ns/point | 7.2 |
 | Keplerian orbits, 1 thread | 401 ns/point | 118 ns/point | 3.4 |
@@ -122,10 +127,11 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
 | Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
 
-The rows from Keplerian orbits down are printed by the parity tests, the ones above them by `PiecesBench`.
+The rows from Keplerian orbits down are printed by the parity tests, those about 128 and 32 satellites by `EventBench`, the ones above them by `PiecesBench`.
 
-**Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 8.4 against 2.2 ms for passes),
-because it evaluates 1,312 nutation terms at every date. Use `fast` unless matching bits matter.
+**Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 4.5 against 1.9 ms for passes),
+because it evaluates 1,312 nutation terms at every date it needs. Searches for events look for sign changes with interpolated frames and compute exact ones only around
+events and where a sign is in doubt, which gives the same bits. Use `fast` unless matching bits matter.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 

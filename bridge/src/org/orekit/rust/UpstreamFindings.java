@@ -632,7 +632,6 @@ public final class UpstreamFindings {
         spaceWeather();
         analytical();
         events();
-        detectors();
         earth();
         elements();
         tolerances();
@@ -658,5 +657,7 @@ public final class UpstreamFindings {
         worst("exp", 100, FastMath::exp, StrictMath::exp);
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
+        // last, because it leaves a propagation running
+        detectors();
     }
 }
