@@ -105,6 +105,7 @@ fn observations_plain_and_compressed() {
     assert_eq!(first, [("C1C".into(), 20000000.123, 1, 7), ("C2C".into(), 20000001.123, 8, 0)]);
     assert!(plain.values[3].is_nan() && plain.values[10].is_nan());
     let bits = |o: &Observations| o.values.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert!(Observations::parse(&compressed().replacen("DATE\n", "DATE\n\n", 1), &utc()).is_err());
     assert_eq!((bits(&small), &small.flags, &small.starts), (bits(&plain), &plain.flags, &plain.starts));
 }
 

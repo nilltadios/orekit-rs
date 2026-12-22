@@ -1,14 +1,48 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F38
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
-because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
+and Q1 to Q14 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18
+and F20 to F23, because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
 F30 to F38 are about satellite navigation: the port copies F30, F31 and F34 to F37 and avoids F32 and F38; F33 concerns a code
 path it does not have.
+Q1 to Q14 are about observation, clock, antenna and station files: the port copies Q1, Q6, Q10, Q13 and Q14, refuses the files
+of Q2 to Q5, Q7 and Q8, and avoids Q9, Q11 and Q12, where it keeps all entries with their times.
 
 ## Affects results
+
+**Q9. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
+C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201
+for 2016 and C102 for 2030.
+
+**Q11. After a second earthquake, the deformation from the first one is dropped.** `ITRF2020-psd-gnss.snx` lists
+corrections of TSKB for earthquakes in 2008 and 2011. Together they are 15.74 mm one second before the second
+earthquake and 0.00 mm one second after it, because `getPsdTimeSpanMap()` then only has the four of the second one.
+TSK2, SOLO, SIN1 and P101 in the same file also have two earthquakes.
+
+**Q12. Entries of a SINEX station are given at times they are not for, or lost.** With eccentricities for 1988 to 1991 and
+for 1995, those of 1995 are also given in 1993. Of several solutions for a station only the last one is kept: station 7839 has three
+positions in `SLRF2008_150928_2015.09.28.snx`, for 1983 to 1995, 1995 to 1999 and since 1999, and `getPosition()` is the third at all dates.
+
+**Q10. SINEX dates are a second early after a leap second in the middle of a year.** `15:200:00000`, the start of 19 July 2015,
+is read as 2015-07-18T23:59:59 UTC; `15:100:00000`, before the leap second, is right.
+
+**Q14. Combinations of two frequencies include pairs that do not belong together, and some twice.** With L1X, L2X, L5X and the ranges
+C1X, C2X, C5X, the Melbourne-Wubbena combination is given for six sets of signals, three of which mix different pairs, such as
+L2X and L5X with C1X and C2X. With no ambiguities and 10 m of ionospheric delay on G01, the matching ones are 0.00 m, as they should be, and the
+others -0.56, 4.35 and 3.79 m. With ranges on four signals, the pair of the second and third is given in both orders,
+once with a frequency of -30.69 MHz.
+
+**Q4 and Q5. Some scale factors are ignored without a message.** In version 3, 14 observations of 100 stay 100 with a
+`SYS / SCALE FACTOR` of 100 for all 14 types: the factor is lost when the list needs a second line. In version 2, an
+`OBS SCALE FACTOR` for 0 types, which stands for all of them, changes nothing.
+
+**Q6. In Hatanaka files, a satellite that comes back gets the flags it had before.** If G01 has loss of lock 1 and signal
+strength 7, is missing at the next epoch and then starts again without flags, it has 1 and 7 again.
+
+**Q2. Observation files that are cut are read without a message.** A file that ends within its header gives no observations, and one
+cut after the first of two satellites of an epoch gives that satellite only.
 
 **F33. A GNSS propagator made through a message's factory is thousands of kilometres off after two hours.**
 For a GPS message with a mean motion correction deltaN0 = 3.79e-9 rad/s and no rate deltaN0Dot, the propagator from
@@ -148,6 +182,20 @@ matters if the message gives no accelerations, when the Moon and Sun are put in 
 is set to the time of day in Moscow.
 
 ## Small or internal
+
+**Q1. Seven observation types on band 1 are taken as signals on G02 for GPS:** C1M is on G01, but D1M, L1M, S1M, D1P, S1P, D1R and
+S1R in `PredefinedObservationType` are on G02.
+
+**Q3. Observation files with an epoch without satellites or an event record cannot be read** in these cases: in version 2, an epoch with 0
+satellites or an event with 0 lines followed by another epoch; in version 3, an event with 0 lines followed by an epoch,
+or with a header line such as `MARKER NAME`.
+
+**Q7. A Hatanaka file with a blank third line is never finished:** `HatanakaCompressFilter` was still reading after 5 s.
+
+**Q8. A version 2 file of several systems with `PRN / # OF OBS` lines ends in a `NullPointerException`.**
+
+**Q13. Phase centers from SINEX are filed under the number of the space vehicle instead of the PRN.** `ESA0OPSFIN_20241850000_01D_01D_SOL.SNX` says
+that vehicle G061 is PRN 02, and gives a phase center for G061; `getSatellitesPhaseCenters()` has G61, and nothing for G02.
 
 **F27. An OEM with a NaN coordinate is written with the text `null`,** which `OemParser` then cannot read, although it
 reads `NaN`.

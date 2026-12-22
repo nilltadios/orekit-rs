@@ -24,6 +24,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
+| RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
@@ -37,6 +38,12 @@ integrated orbits are limited to those of `src/propagation`. From navigation fil
 orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
 there either. Keep using Java for those.
+
+Of the observation, clock, antenna and station files, these parts are not there: writing them, `.gz` and `.Z` (uncompress in Java first),
+observation types, signals and time systems defined by the user, joining several clock or SINEX files, EOP series made from
+SINEX, changes of the header in event records (skipped, or refused where Orekit fails), and the combinations of phase and range on one frequency.
+Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
+Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
@@ -60,7 +67,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustGnss` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
@@ -77,7 +84,7 @@ eccentricity.
 
 ## Speed
 
-Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast orbits and files (`GnssParity`), the best of 6 to 12 rounds. Timings vary by some tens of percent between runs.
+Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast orbits and files (`GnssParity`, `GnssFilesParity`), the best of 4 to 60 rounds. Timings vary by some tens of percent between runs.
 
 | Task | Orekit | Rust | Ratio |
 |---|---|---|---|
@@ -89,6 +96,13 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Same in GCRF with clocks, Orekit's usual frame against the exact one | 5,010 ns/point | 790 ns/point | 6 |
 | 24 GLONASS satellites, one day in steps of 60 s, 1 thread | 88 ms | 5.2 ms | 17 |
 | RINEX navigation file, 354 kB | 2.7 ms | 1.5 ms | 1.9 |
+| Observations of one day every 30 s, 8.5 MB Hatanaka compressed | 492 ms | 107 ms | 4.6 |
+| The same uncompressed, 29.7 MB | 291 ms | 61 ms | 4.8 |
+| RINEX clock file, 60 satellites every 30 s for a day, 13.8 MB | 125 ms | 31 ms | 4.0 |
+| Clock interpolated through 4 of its lines, 1 thread | 329 ns | 102 ns | 3.2 |
+| ANTEX file, 0.1 MB | 1.6 ms | 0.44 ms | 3.6 |
+| Phase center variation in a direction, with azimuth | 134 ns | 137 ns | 1.0 |
+| SINEX station file, 0.2 MB | 1.5 ms | 0.70 ms | 2.1 |
 | One satellite-day, gravity 36x36, exact frames, 16 threads | 20.3 ms | 4.0 ms | 5.0 |
 | Same, Orekit's usual frame against Rust `fast` | 2.07 ms | 0.51 ms | 4.0 |
 | One satellite-day, gravity 120x120, usual against `fast` | 12.9 ms | 3.6 ms | 3.5 |
@@ -111,6 +125,9 @@ The rows from Keplerian orbits down are printed by the parity tests, the ones ab
 because it evaluates 1,312 nutation terms at every date. Use `fast` unless matching bits matter.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
+
+The observations of that day take 82 MB as Java objects and 18 MB in Rust, the clocks 29 and 8 MB (heap after garbage collection against
+the size of the tables; printed by `GnssFilesParity`).
 
 Whole processes, including start-up and reading data (`tools/bench-process.sh`, 8 threads):
 
