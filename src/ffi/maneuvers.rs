@@ -53,12 +53,17 @@ pub struct Maneuver {
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_propagate_maneuvers(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver) -> i64 {
+    let Some(all) = collect(ctx, set, n, unsafe { slice::from_raw_parts(maneuvers, count) }) else { return -2 };
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, None) }
+}
+
+/// The manoeuvres of each of `n` satellites, or nothing if there are none at all; `None` if one is not understood.
+pub(super) fn collect<'a>(ctx: &'a Context, set: &Settings, n: usize, maneuvers: &[Maneuver]) -> Option<Vec<Maneuvers<'a>>> {
+    if maneuvers.is_empty() { return Some(Vec::new()); }
     let mut all = vec![Maneuvers { burns: Vec::new(), impulses: Vec::new(), earth: &ctx.earth }; n];
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
-    for m in unsafe { slice::from_raw_parts(maneuvers, count) } {
-        if add(&mut all, m, ellipsoid).is_none() { return -2; }
-    }
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, if count == 0 { &[] } else { &all }) }
+    for m in maneuvers { add(&mut all, m, ellipsoid)?; }
+    Some(all)
 }
 
 fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> {

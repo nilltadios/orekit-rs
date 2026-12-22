@@ -1,4 +1,5 @@
 //! Manoeuvres: engines that burn between two dates, and instantaneous changes of velocity.
+use super::partials::Along;
 use super::{Action, Event, Forces, State, Variables, Work};
 use crate::attitude::Attitude;
 use crate::frames::Earth;
@@ -36,9 +37,11 @@ pub struct Burn {
     gap: f64,
     /// Thrust (N) and its direction in the satellite frame.
     thrust: f64, direction: Vector3,
+    /// The same as given, with a direction even for no thrust.
+    pub(super) nominal: f64, pub(super) unit: Vector3,
     /// Rate of change of the mass (kg/s), not positive.
     flow: f64,
-    attitude: Attitude,
+    pub(super) attitude: Attitude,
 }
 
 impl Burn {
@@ -48,9 +51,10 @@ impl Burn {
         let other = date.shifted(duration);
         let (start, stop) = if duration >= 0.0 { (date, other) } else { (other, date) };
         let gap = if start == stop { 1.0e10 } else { stop.since(start).abs().min(start.since(stop).abs()).min(1.0e10) };
-        let vector = direction.normalize().scale(thrust);
+        let unit = direction.normalize();
+        let vector = unit.scale(thrust);
         let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
-        Self { start, stop, gap, thrust: vector.norm(), direction, flow: -cost.of(vector) / (G0 * isp), attitude }
+        Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude }
     }
 
     /// Positive while the engine is on.
@@ -166,12 +170,13 @@ impl Work {
 
 impl Forces<'_> {
     /// Adds the accelerations of the engines that are on.
-    pub(super) fn add_thrust<A: Add<Vector3, Output = A>>(&self, m: &Maneuvers, date: Epoch, y: &State, work: &mut Work, mut a: A) -> A {
+    pub(super) fn add_thrust<A: Add<Vector3, Output = A>>(&self, m: &Maneuvers, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along, mut a: A) -> A {
         for (i, burn) in m.burns.iter().enumerate() {
             if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
-            let q = burn.attitude.rotation(Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]),
-                || self.to_earth_fixed(m.earth, date, work).rotation);
+            let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
+            let q = burn.attitude.rotation(p, v, || self.to_earth_fixed(m.earth, date, work).rotation);
             a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
+            along.thrust(i, burn, [p, v], y[6], q);
         }
         a
     }

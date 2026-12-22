@@ -1,0 +1,220 @@
+package org.orekit.rust;
+
+import java.nio.file.*;
+import java.util.*;
+import java.util.stream.IntStream;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.linear.RealMatrix;
+import org.orekit.attitudes.*;
+import org.orekit.bodies.*;
+import org.orekit.data.DataContext;
+import org.orekit.forces.ForceModel;
+import org.orekit.forces.drag.*;
+import org.orekit.forces.gravity.*;
+import org.orekit.forces.gravity.potential.*;
+import org.orekit.forces.maneuvers.*;
+import org.orekit.forces.radiation.*;
+import org.orekit.frames.LOFType;
+import org.orekit.models.earth.atmosphere.*;
+import org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData;
+import org.orekit.orbits.*;
+import org.orekit.propagation.*;
+import org.orekit.propagation.numerical.NumericalPropagator;
+import org.orekit.rust.RustManeuvers.*;
+import org.orekit.rust.RustManeuvers.Maneuver;
+import org.orekit.rust.RustPartials.Parameter;
+import org.orekit.time.*;
+import org.orekit.utils.*;
+import org.orekit.utils.drivers.ParameterDriver;
+
+/**
+ * Compares state transition matrices and derivatives with respect to parameters with Orekit, bit for bit: for each force
+ * alone and all together, at the end and at dates in between, forward and backward, from circular to eccentric orbits.
+ */
+public final class PartialsParity {
+    static final double RADIUS = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, FLATTENING = Constants.WGS84_EARTH_FLATTENING;
+    static final int SAMPLES = 12;
+    static long failures = 0;
+
+    /** Everything both sides need. */
+    static final class World implements AutoCloseable {
+        final Path data = Setup.orekitData();
+        final RustContext ctx = new RustContext(data);
+        final AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        final TidesParity.Exact exact = new TidesParity.Exact(false);
+        final OneAxisEllipsoid earth = new OneAxisEllipsoid(RADIUS, FLATTENING, exact.itrf);
+        final RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400));
+        final RustWeather weather = new RustWeather(ctx, Setup.weather(data));
+        final Atmosphere harris = new HarrisPriester(CelestialBodyFactory.getSun(), earth);
+        final Atmosphere msis = new NRLMSISE00(new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES), CelestialBodyFactory.getSun(), earth);
+        final byte[] oceanFile = Files.readAllBytes(data.resolve("fes2004_Cnm-Snm.dat"));
+
+        World() throws Exception { }
+
+        @Override public void close() { weather.close(); planets.close(); ctx.close(); }
+    }
+
+    /** Forces, by the words in the name of a case. */
+    record Case(String name, int degree, OrbitParamsType type, PositionAngleType angle) {
+        Case(String name, int degree) { this(name, degree, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE); }
+        boolean has(String word) { return name.contains(word); }
+        List<Parameter> parameters() {
+            List<Parameter> p = new ArrayList<>();
+            if (has("thrust")) { p.add(Parameter.thrust(1)); p.add(Parameter.thrust(0)); }
+            if (has("mu")) p.add(Parameter.CENTRAL_ATTRACTION);
+            if (has("Cd")) p.add(Parameter.DRAG_COEFFICIENT);
+            if (has("Cr")) p.add(Parameter.REFLECTION_COEFFICIENT);
+            return p;
+        }
+    }
+
+    static String name(Parameter p) {
+        return switch (p.id()) { case 0 -> NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT; case 1 -> DragSensitive.DRAG_COEFFICIENT; case 2 -> RadiationSensitive.REFLECTION_COEFFICIENT;
+            default -> "burn " + (p.id() - 3) + "thrust"; };
+    }
+
+    /** One satellite: the same for both sides, and Orekit's answer. */
+    static final class Satellite {
+        CartesianOrbit orbit;
+        RustPropagation.Job job;
+        List<AbsoluteDate> dates;
+        final List<ForceModel> burns = new ArrayList<>();
+        final List<Maneuver> maneuvers = new ArrayList<>();
+        /** At the end and then at the dates: 6 values of the state, 36 of the matrix and 6 for each parameter. */
+        double[][] want;
+    }
+
+    static Satellite draw(World w, Case c, SplittableRandom r, int i, double mu, double longest) {
+        Satellite s = new Satellite();
+        s.orbit = PropagationParity.orbit(r, w.date.shiftedBy(r.nextDouble() * 1e6), mu);
+        double span = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * longest;
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(s.orbit, c.type, c.angle);
+        s.job = new RustPropagation.Job(s.orbit.getDate(), s.orbit.getPVCoordinates(), 500, tol, s.orbit.getDate().shiftedBy(span), c.has("sunlight") ? 1 + 20 * r.nextDouble() : 0, 1.3,
+            c.has("drag") ? 1 + 5 * r.nextDouble() : 0, 2.2);
+        s.dates = r.doubles(SAMPLES).sorted().mapToObj(x -> s.orbit.getDate().shiftedBy(x * span)).toList();
+        if (c.has("thrust")) for (int k = 0; k < 2; k++) {
+            LOFType[] axes = {LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED};
+            AttitudeProvider law = (i + k) % 5 == 0 ? new FrameAlignedProvider(ManeuverParity.GCRF) : ManeuverParity.local(axes[r.nextInt(axes.length)], r);
+            AbsoluteDate from = s.orbit.getDate().shiftedBy(r.nextDouble() * span);
+            double duration = 1000 * r.nextDouble(), thrust = (i + k) % 11 == 0 ? 0 : 20 * r.nextDouble(), isp = 300;
+            Vector3D direction = ManeuverParity.vector(r);
+            s.burns.add(new ConstantThrustManeuver(from, duration, thrust, isp, law, direction, "burn " + k));
+            s.maneuvers.add(Maneuver.burn(from, duration, thrust, isp, direction, Law.of(law), Control3DVectorCostType.TWO_NORM));
+        }
+        return s;
+    }
+
+    static NumericalPropagator java(World w, Case c, Satellite s, NormalizedSphericalHarmonicsProvider field, double mu) throws Exception {
+        RustPropagation.Job j = s.job;
+        List<ForceModel> more = new ArrayList<>();
+        if (c.has("Moon")) more.add(new ThirdBodyAttraction(CelestialBodyFactory.getMoon()));
+        if (c.has("Sun")) more.add(new ThirdBodyAttraction(CelestialBodyFactory.getSun()));
+        if (c.has("relativity")) more.add(new Relativity(mu));
+        if (c.has("sunlight")) more.add(new SolarRadiationPressure(CelestialBodyFactory.getSun(), w.earth, new IsotropicRadiationSingleCoefficient(j.area(), j.reflection())));
+        if (c.has("drag")) more.add(new DragForce(c.has("NRLMSISE") ? w.msis : w.harris, new IsotropicDragBuilder(j.dragArea()).addDragCoeff(j.dragCoefficient()).build()));
+        if (c.has("solid")) more.add(new HolmesFeatherstoneAttractionModel(w.exact.itrf, w.exact.solid(field.getAe(), mu, new RustTides.Solid(true, true))));
+        if (c.has("ocean")) more.add(new HolmesFeatherstoneAttractionModel(w.exact.itrf, w.exact.ocean(field.getAe(), mu, 10, 8, true, DataContext.getDefault().getGravityFields())));
+        more.addAll(s.burns);
+        NumericalPropagator p = PropagationParity.java(s.orbit, j.tolerances(), c.degree == 0 ? null : w.exact.itrf, field, more.toArray(new ForceModel[0]));
+        p.setOrbitParamsType(c.type);
+        p.setPositionAngleType(c.angle);
+        return p;
+    }
+
+    static MatricesHarvester harvester(NumericalPropagator p, List<Parameter> parameters) {
+        Set<String> names = new HashSet<>(parameters.stream().map(PartialsParity::name).toList());
+        for (ForceModel f : p.getAllForceModels()) for (ParameterDriver d : f.getParametersDrivers()) d.setSelected(names.contains(d.getName()));
+        return p.setupMatricesComputation("stm", null, null);
+    }
+
+    static double[] values(MatricesHarvester h, List<Parameter> parameters, SpacecraftState state) {
+        double[] v = new double[42 + 6 * parameters.size()];
+        System.arraycopy(PropagationParity.values(state.getPVCoordinates()), 0, v, 0, 6);
+        RealMatrix m = h.getStateTransitionMatrix(state), columns = h.getParametersJacobian(state);
+        for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) v[6 + 6 * i + j] = m.getEntry(i, j);
+        for (int k = 0; k < parameters.size(); k++) {
+            int column = h.getJacobiansColumnsNames().indexOf(name(parameters.get(k)));
+            for (int i = 0; i < 6; i++) v[42 + 6 * k + i] = columns.getEntry(i, column);
+        }
+        return v;
+    }
+
+    static RustPropagation.Settings settings(World w, Case c, RustGravity g, RustTides tides, double mu, int threads) {
+        Set<RustEphemeris.Body> bodies = EnumSet.noneOf(RustEphemeris.Body.class);
+        if (c.has("Moon")) bodies.add(RustEphemeris.Body.MOON);
+        if (c.has("Sun")) bodies.add(RustEphemeris.Body.SUN);
+        return new RustPropagation.Settings(g, w.planets, bodies, c.has("relativity"), c.has("NRLMSISE") ? w.weather : null, 4, mu, RADIUS, FLATTENING, 0.001, 1000, false, threads, tides)
+            .integrating(c.type, c.angle, false);
+    }
+
+    static RustTides tides(World w, Case c, NormalizedSphericalHarmonicsProvider field) throws Exception {
+        if (!c.has("solid") && !c.has("ocean")) return null;
+        return new RustTides(field.getAe(), field.getMu(), c.has("solid") ? new RustTides.Solid(true, true) : null, c.has("ocean") ? new RustTides.Ocean(w.oceanFile, 10, 8, true) : null);
+    }
+
+    static void compare(World w, Case c, int sats, double longest) throws Exception {
+        var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
+        double mu = field.getMu();
+        SplittableRandom r = new SplittableRandom(c.name.hashCode());
+        List<Satellite> all = new ArrayList<>();
+        for (int i = 0; i < sats; i++) all.add(draw(w, c, r, i, mu, longest));
+        List<Parameter> parameters = c.parameters();
+        all.parallelStream().forEach(s -> {
+            try {
+                NumericalPropagator p = java(w, c, s, field, mu);
+                MatricesHarvester h = harvester(p, parameters);
+                EphemerisGenerator generator = p.getEphemerisGenerator();
+                double[] last = values(h, parameters, p.propagate(s.job.end()));
+                var ephemeris = generator.getGeneratedEphemeris();
+                s.want = new double[SAMPLES + 1][];
+                s.want[0] = last;
+                for (int k = 0; k < SAMPLES; k++) s.want[k + 1] = values(h, parameters, ephemeris.propagate(s.dates.get(k)));
+            } catch (Exception e) { throw new IllegalStateException(e); }
+        });
+        try (RustGravity g = c.degree == 0 ? null : new RustGravity(field, w.date); RustTides tides = tides(w, c, field)) {
+            var settings = settings(w, c, g, tides, mu, 4);
+            var batch = RustPartials.run(w.ctx, settings, all.stream().map(s -> s.job).toList(), all.stream().map(s -> s.maneuvers).toList(), List.of(), parameters);
+            var plain = RustManeuvers.run(w.ctx, settings, all.stream().map(s -> s.job).toList(), all.stream().map(s -> s.maneuvers).toList(), List.of());
+            long[] bad = new long[4], count = new long[4];
+            double[] worst = new double[4];
+            for (int i = 0; i < sats; i++) {
+                Satellite s = all.get(i);
+                var one = RustPartials.run(w.ctx, settings, List.of(s.job), List.of(s.maneuvers), s.dates, parameters);
+                for (int k = 0; k <= SAMPLES; k++) {
+                    double[] state = k == 0 ? one.states().last()[0] : one.states().sampled()[0][k - 1];
+                    int size = 36 + 6 * parameters.size();
+                    for (int j = 0; j < s.want[k].length; j++) {
+                        int kind = j < 6 ? 0 : j < 42 ? 1 : 2;
+                        double want = s.want[k][j], got = kind == 0 ? state[j] : one.tangents()[0][size * k + j - 6];
+                        count[kind]++;
+                        if (want != got) { bad[kind]++; worst[kind] = Math.max(worst[kind], Double.isNaN(got) ? 1e300 : Math.abs(got - want) / Math.max(Math.abs(want), 1e-300)); }
+                    }
+                }
+                // many at once, and the orbit without derivatives
+                for (int j = 0; j < one.tangents()[0].length / (SAMPLES + 1); j++) { count[3]++; if (one.tangents()[0][j] != batch.tangents()[i][j]) bad[3]++; }
+                for (int j = 0; j < 7; j++) { count[3]++; if (plain.last()[i][j] != one.states().last()[0][j]) bad[3]++; }
+            }
+            long sum = Arrays.stream(bad).sum();
+            failures += sum;
+            System.out.printf("%-4s %s%s%s: %d satellites, %,d force evaluations; %,d of %,d state, %,d of %,d matrix and %,d of %,d parameter values differ, %,d of %,d between runs%s%n",
+                sum == 0 ? "PASS" : "FAIL", c.name, c.degree == 0 ? "" : ", gravity " + c.degree + "x" + c.degree, c.type == OrbitParamsType.CARTESIAN ? "" : ", in " + c.type + " " + c.angle, sats, batch.states().evaluations(),
+                bad[0], count[0], bad[1], count[1], bad[2], count[2], bad[3], count[3], sum == 0 ? "" : ", worst relative " + Arrays.toString(worst));
+        }
+    }
+
+    static final List<Case> CASES = List.of(
+        new Case("two-body, mu", 0), new Case("gravity alone, mu", 8), new Case("gravity alone", 36), new Case("Moon", 0), new Case("Moon and Sun", 8), new Case("relativity, mu", 0),
+        new Case("solid tides, mu", 2), new Case("ocean tides, mu", 2), new Case("Harris-Priester drag, Cd", 0), new Case("Harris-Priester drag", 8), new Case("NRLMSISE-00 drag, Cd", 8),
+        new Case("sunlight, Cr", 0), new Case("sunlight", 8), new Case("thrust", 0), new Case("thrust, mu", 8),
+        new Case("Moon, Sun, relativity, sunlight, NRLMSISE-00 drag, solid and ocean tides, thrust, mu, Cd, Cr", 12));
+
+    public static void main(String[] args) throws Exception {
+        String only = args.length > 0 ? args[0] : "";
+        int sats = args.length > 1 ? Integer.parseInt(args[1]) : 24;
+        try (World w = new World()) {
+            for (Case c : CASES) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 60 ? 20000 : 50000);
+        }
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}

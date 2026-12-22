@@ -5,13 +5,15 @@ mod gravity;
 mod icgem;
 mod maneuvers;
 mod ode;
+pub mod partials;
 mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
-pub use gravity::{Gravity, GravityWork};
+pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::GravityFile;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Steps};
+pub use partials::{propagate_with_partials, Parameter, Tangent};
 pub use sunlight::Sunlight;
 pub use variables::Variables;
 
@@ -21,6 +23,7 @@ use crate::frames::{Earth, EopValues, NutationGrid, Spin};
 use crate::math::Vector3;
 use crate::tides::{TideWork, Tides};
 use crate::time::Epoch;
+use partials::Along;
 use std::ops::Add;
 use variables::Rates;
 
@@ -66,37 +69,49 @@ impl Forces<'_> {
     }
 
     /// Adds the accelerations of a GCRF state to `a`, one at a time, leaving out the central attraction.
-    fn add_accelerations<A: Add<Vector3, Output = A>>(&self, date: Epoch, y: &State, work: &mut Work, mut a: A) -> A {
-        let p = Vector3::new(y[0], y[1], y[2]);
+    fn add_accelerations<A: Add<Vector3, Output = A>>(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along, mut a: A) -> A {
+        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         if let Some((gravity, earth)) = self.gravity {
             let q = self.to_earth_fixed(earth, date, work).rotation;
-            a = a + q.apply_inverse(gravity.acceleration(q.apply(p), &mut work.gravity));
+            a = a + along.field(gravity, gravity.coefficients(), q, p, &mut work.gravity);
         }
         if let Some((ephemeris, bodies)) = self.bodies {
             let moment = Moment::new(date);
-            for &(body, gm) in bodies { a = a + third_body(p, ephemeris.position(body, moment), gm); }
+            for &(body, gm) in bodies {
+                let body = ephemeris.position(body, moment);
+                a = a + third_body(p, body, gm);
+                along.third_body(p, body, gm);
+            }
         }
-        if self.relativity { a = a + relativity(p, Vector3::new(y[3], y[4], y[5]), self.mu); }
+        if self.relativity {
+            a = a + relativity(p, v, self.mu);
+            along.relativity(p, v, self.mu);
+        }
         if let Some((light, ephemeris, earth)) = &self.sunlight {
             let sun = ephemeris.position(Body::Sun, Moment::new(date));
             let q = self.to_earth_fixed(earth, date, work).rotation;
             a = a + light.acceleration(p, sun, &light.angles(q.apply(p), q.apply(sun)), y[6]);
+            along.sunlight(light, p, sun, q, y[6]);
         }
         if let Some(drag) = &self.drag {
             let spin = self.to_earth_fixed(drag.earth, date, work);
-            a = a + drag.acceleration(date, p, Vector3::new(y[3], y[4], y[5]), y[6], &spin, &mut work.seasons);
+            a = a + along.drag(drag, date, [p, v], y[6], &spin, &mut work.seasons);
         }
         if let Some(tides) = &self.tides {
             let (e, spin) = self.orientation(tides.earth, date, work);
-            for f in tides.accelerations(date, p, &e, spin.rotation, &mut work.tides, &mut work.gravity) { a = a + f; }
+            tides.update(date, &e, spin.rotation, &mut work.tides);
+            for (field, cs) in tides.fields(&work.tides) { a = a + along.field(field, cs, spin.rotation, p, &mut work.gravity); }
         }
-        if let Some(m) = self.maneuvers { a = self.add_thrust(m, date, y, work, a); }
+        if let Some(m) = self.maneuvers { a = self.add_thrust(m, date, y, work, along, a); }
         a
     }
 
     /// Time derivative of a GCRF state.
-    pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State {
-        let a = self.add_accelerations(date, y, work, Vector3::ZERO);
+    pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State { self.derivative_along(date, y, work, &mut ()) }
+
+    fn derivative_along(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along) -> State {
+        let a = self.add_accelerations(date, y, work, along, Vector3::ZERO);
+        along.central(Vector3::new(y[0], y[1], y[2]), self.mu);
         let r2 = Vector3::new(y[0], y[1], y[2]).norm_sq();
         let k = -self.mu / (r2 * r2.sqrt());
         let a = a + Vector3::new(k * y[0], k * y[1], k * y[2]);
@@ -111,9 +126,11 @@ fn third_body(p: Vector3, body: Vector3, gm: f64) -> Vector3 {
     Vector3::combine([gm / (r2 * r2.sqrt()), -gm / (r2_earth * r2_earth.sqrt())], [to_body, body])
 }
 
+/// Square of the speed of light.
+const C2: f64 = 299792458.0 * 299792458.0;
+
 /// Schwarzschild correction (IERS 2010 conventions, equation 10.12, first term).
 fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
-    const C2: f64 = 299792458.0 * 299792458.0;
     let r2 = p.norm_sq();
     let r = r2.sqrt();
     Vector3::combine([4.0 * gm / r - v.norm_sq(), 4.0 * p.dot(v)], [p, v]).scale(gm / (r2 * r * C2))
@@ -124,19 +141,24 @@ struct Motion<'a> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, 
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
     left_range: bool }
 
-impl Problem<7> for Motion<'_> {
-    fn slope(&mut self, t: f64, y: &State) -> State {
+impl Motion<'_> {
+    fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
         let date = self.start.shifted(t);
         if self.forces.maneuvers.is_some() && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
-        if self.variables == Variables::Cartesian { return self.forces.derivative(date, y, &mut self.work); }
+        if self.variables == Variables::Cartesian { return self.forces.derivative_along(date, y, &mut self.work, along); }
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
         let rates = Rates { partials: &at.partials, sum: [0.0; 6] };
-        let [a, b, c, d, e, f] = self.forces.add_accelerations(date, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, rates).sum;
+        let [a, b, c, d, e, f] = self.forces.add_accelerations(date, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, along, rates).sum;
+        along.central(p, self.forces.mu);
         let rates = [a, b, c, d, e, f + at.rate, self.forces.mass_rate(date, &self.work)];
         self.left_range |= rates.iter().any(|r| r.is_nan());
         rates
     }
+}
+
+impl Problem<7> for Motion<'_> {
+    fn slope(&mut self, t: f64, y: &State) -> State { self.slope_along(t, y, &mut ()) }
     /// In Orekit's order, which decides between events at the same time.
     fn events(&self) -> Vec<Event> {
         let m = self.forces.maneuvers;

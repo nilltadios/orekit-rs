@@ -84,13 +84,19 @@ public final class RustManeuvers {
      * @param maneuvers those of each job
      */
     public static RustPropagation.Result run(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<Maneuver>> maneuvers, List<AbsoluteDate> dates) {
+        return run(c, set, jobs, maneuvers, dates, null, null);
+    }
+
+    /** The same with derivatives, as in {@link RustPropagation}. */
+    static RustPropagation.Result run(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<Maneuver>> maneuvers, List<AbsoluteDate> dates,
+        int[] parameters, double[][] tangents) {
         if (maneuvers.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres per job");
         int count = maneuvers.stream().mapToInt(List::size).sum();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment all = arena.allocate((long) SIZE * count, 8);
             int k = 0;
             for (int i = 0; i < jobs.size(); i++) for (Maneuver m : maneuvers.get(i)) write(all.asSlice((long) SIZE * k++, SIZE), i, m);
-            return RustPropagation.run(c, set, jobs, dates, count, all);
+            return RustPropagation.run(c, set, jobs, dates, count, all, parameters, tangents);
         }
     }
 

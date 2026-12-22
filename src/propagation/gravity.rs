@@ -1,4 +1,7 @@
 //! Gravity field in normalized spherical harmonics, by the Holmes-Featherstone recursion.
+mod hessian;
+pub use hessian::HessianWork;
+
 use crate::math::fast::scalb;
 use crate::math::Vector3;
 
@@ -66,6 +69,9 @@ impl Gravity {
         let degree = self.degree;
         (0..=self.order.min(degree)).rev().flat_map(move |m| (m.max(2)..=degree).map(move |n| (n, m)))
     }
+
+    /// C and S coefficients, in the order of [`Gravity::terms`].
+    pub fn coefficients(&self) -> &[[f64; 2]] { &self.cs }
 
     /// Acceleration due to the non-central part of the field, at a position in the Earth-fixed frame.
     pub fn acceleration(&self, p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_with(&self.cs, p, w) }

@@ -48,6 +48,11 @@ impl Lof {
         Rotation::new(q0, q1, q2, q3)
     }
 
+    /// Quaternion of [`Lof::rotation`], for numbers of any kind.
+    pub(crate) fn quaternion<T: Number>(self, p: [T; 3], v: [T; 3]) -> [T; 4] {
+        quaternion(self.axes, Axis(p), Axis(v), p[0].value() == 0.0 && p[1].value() == 0.0)
+    }
+
     /// Change of frame from the inertial frame of `p` and `v` to this one, centered on the satellite.
     ///
     /// A zero acceleration `a` counts as unknown. The angular velocity is then that of the position, whatever the axes, as
