@@ -60,11 +60,11 @@ for month in range(12):
     values = [float(x) for x in (assets / f"nequick/ccir{month + 11}.asc").read_text().split()]
     assert len(values) == 2858
     # in the files: low then high solar activity, each with 76 (49) terms of 13 (9) coefficients
-    f2 += [[values[s * 988 + t * 13 + k] for k in range(13) for s in range(2)] for t in range(76)]
-    m3 += [[values[1976 + s * 441 + t * 9 + k] for k in range(9) for s in range(2)] for t in range(49)]
+    f2 += [[values[s * 988 + t * 13 + k] for t in range(76)] for k in range(13) for s in range(2)]
+    m3 += [[values[1976 + s * 441 + t * 9 + k] for t in range(49)] for k in range(9) for s in range(2)]
 write("ionosphere/tables.rs", "Coefficients of the F2 layer and modified dip latitudes for NeQuick.", [
-    static("CCIR_F2", f2, "Critical frequency: 76 terms for each month; for each harmonic of the time of day, the value at low and at high solar activity."),
-    static("CCIR_M3", m3, "Transmission factor M(3000)F2: 49 terms for each month, in the same way."),
+    static("CCIR_F2", f2, "Critical frequency, 76 terms. For each month and each harmonic of the time of day: the values at low, then at high solar activity."),
+    static("CCIR_M3", m3, "Transmission factor M(3000)F2, 49 terms, in the same way."),
     grid("MODIP_ITU", "modip.asc", 181, 181, "Modified dip latitude (0.01 degrees) by latitude, 1 degree apart, and longitude, 2 degrees apart."),
     grid("MODIP_GALILEO", "modipNeQG_wrapped.asc", 39, 39, "The same for the Galileo version, 5 by 10 degrees apart, with one more row and column on every side.")])
 

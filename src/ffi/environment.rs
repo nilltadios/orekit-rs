@@ -1,8 +1,9 @@
-//! Troposphere for the C interface. Angles are in rad; a point is latitude (from -pi/2 to pi/2), longitude (from -pi to
+//! Troposphere and ionosphere for the C interface. Angles are in rad; a point is latitude (from -pi/2 to pi/2), longitude (from -pi to
 //! pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
 //! decrease factor.
 use super::Context;
-use crate::ellipsoid::Geodetic;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, Version};
 use crate::time::Epoch;
 use crate::troposphere::{day_of_year, pressure_temperature, slant, Climate, Delay, Gpt, Humidity, Mapping, Model, Seasonal, Site, ViennaGrid, Weather};
 use std::slice;
@@ -173,4 +174,119 @@ pub unsafe extern "C" fn orekit_rs_vienna_free(grid: *mut ViennaGrid) { drop(uns
 pub unsafe extern "C" fn orekit_rs_vienna(grid: &ViennaGrid, n: usize, points: *const Geodetic, out: *mut [f64; 4]) {
     let p = unsafe { slice::from_raw_parts(points, n) };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| grid.at(p[i].latitude, p[i].longitude));
+}
+
+/// Reads the eight coefficients of Klobuchar's model from a navigation file. Returns 0, else the number of the bad
+/// line, or -1 if coefficients are missing.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_klobuchar_parse(text: *const u8, len: usize, out: &mut Klobuchar) -> i64 {
+    match Klobuchar::parse(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) })) {
+        Ok(k) => { *out = k; 0 }
+        Err(line) => if line == 0 { -1 } else { line as i64 },
+    }
+}
+
+/// Klobuchar's delays (m) at some frequency (Hz) for points and sights (azimuth, elevation).
+/// # Safety
+/// Each pointer must point to `n` items: a date, a point, a pair and a double.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_klobuchar(model: &Klobuchar, frequency: f64, n: usize, epochs: *const Epoch, points: *const Geodetic, sights: *const [f64; 2], out: *mut f64, threads: i32) {
+    let (d, p, s) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(points, n), slice::from_raw_parts(sights, n)) };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| model.delay(d[i], &p[i], s[i][0], s[i][1], frequency));
+}
+
+/// The same for paths: a point, and two positions seen from it (m; east, north, up).
+/// # Safety
+/// Each pointer must point to `n` items: a date, 9 doubles and a double.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_klobuchar_path(model: &Klobuchar, frequency: f64, n: usize, epochs: *const Epoch, paths: *const Path, out: *mut f64, threads: i32) {
+    let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| model.path_delay(d[i], &p[i], frequency));
+}
+
+/// Ionosphere maps without any map yet.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ionex_new() -> *mut Ionex { Box::into_raw(Box::default()) }
+
+/// # Safety
+/// `maps` must come from `orekit_rs_ionex_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ionex_free(maps: *mut Ionex) { drop(unsafe { Box::from_raw(maps) }); }
+
+/// Adds the maps of an IONEX file. Returns 0, else the number of the bad line, or -1 for the file as a whole; nothing is
+/// added then.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ionex_add(ctx: &Context, maps: &mut Ionex, text: *const u8, len: usize) -> i64 {
+    match maps.add(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc) {
+        Ok(()) => 0,
+        Err(line) => if line == 0 { -1 } else { line as i64 },
+    }
+}
+
+/// Delays (m) from maps, using the nearest map (0), linear interpolation (1) or maps turned with the Sun (2); NaN
+/// outside the dates of the maps. Paths as for [`orekit_rs_klobuchar_path`].
+/// # Safety
+/// Each pointer must point to `n` items: a date, 9 doubles and a double.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ionex(maps: &Ionex, radius: f64, flattening: f64, how: i32, frequency: f64, n: usize, epochs: *const Epoch, paths: *const Path, out: *mut f64, threads: i32) -> i32 {
+    let how = match how { 0 => Interpolation::Nearest, 1 => Interpolation::Linear, 2 => Interpolation::Rotated, _ => return 1 };
+    let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
+    let earth = Ellipsoid { radius, flattening };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| maps.path_delay(&earth, how, d[i], &p[i], frequency));
+    0
+}
+
+/// NeQuick for Galileo (0, with three coefficients) or as published by ITU (1, with the solar flux).
+fn nequick(version: i32, parameters: &[f64; 3]) -> Option<NeQuick> {
+    match version { 0 => Some(NeQuick(Version::Galileo(*parameters))), 1 => Some(NeQuick(Version::Itu(parameters[0]))), _ => None }
+}
+
+/// Fills `out` with a function of the date and the item; runs of the same date share what depends on it.
+fn nequick_fill(ctx: &Context, model: NeQuick, dates: &[Epoch], out: &mut [f64], threads: i32, f: impl Fn(&Day, usize) -> f64 + Sync) {
+    fill_with(out, threads, || None::<Day>, |day, i| {
+        let day = match day {
+            Some(d) if d.date() == dates[i] => d,
+            _ => day.insert(model.day(&ctx.earth.utc, dates[i])),
+        };
+        f(day, i)
+    });
+}
+
+/// Electron content (TECU) between pairs of points.
+/// # Safety
+/// Each pointer must point to `n` items: a date, two points and a double.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_nequick_content(ctx: &Context, version: i32, parameters: &[f64; 3], n: usize, epochs: *const Epoch, rays: *const [Geodetic; 2], out: *mut f64, threads: i32) -> i32 {
+    let Some(model) = nequick(version, parameters) else { return 1 };
+    let (d, r) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(rays, n)) };
+    nequick_fill(ctx, model, d, unsafe { slice::from_raw_parts_mut(out, n) }, threads, |day, i| model.content(day, &r[i][0], &r[i][1]));
+    0
+}
+
+/// Electron density (per m3) at points, at given ionization levels.
+/// # Safety
+/// Each pointer must point to `n` items: a date, a double, a point and a double.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_nequick_density(ctx: &Context, version: i32, n: usize, epochs: *const Epoch, levels: *const f64, points: *const Geodetic, out: *mut f64, threads: i32) -> i32 {
+    let Some(model) = nequick(version, &[0.0; 3]) else { return 1 };
+    let (d, l, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(levels, n), slice::from_raw_parts(points, n)) };
+    nequick_fill(ctx, model, d, unsafe { slice::from_raw_parts_mut(out, n) }, threads, |day, i| model.density_at_level(day, l[i], &p[i]));
+    0
+}
+
+/// Delays (m) at some frequency (Hz). Paths as for [`orekit_rs_klobuchar_path`].
+/// # Safety
+/// Each pointer must point to `n` items: a date, 9 doubles and a double.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_nequick_path(ctx: &Context, version: i32, parameters: &[f64; 3], radius: f64, flattening: f64, frequency: f64, n: usize, epochs: *const Epoch,
+        paths: *const Path, out: *mut f64, threads: i32) -> i32 {
+    let Some(model) = nequick(version, parameters) else { return 1 };
+    let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
+    let earth = Ellipsoid { radius, flattening };
+    nequick_fill(ctx, model, d, unsafe { slice::from_raw_parts_mut(out, n) }, threads, |day, i| model.path_delay(&earth, day, &p[i], frequency));
+    0
 }

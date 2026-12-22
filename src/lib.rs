@@ -10,6 +10,7 @@ pub mod ephemeris;
 pub mod ffi;
 pub mod frames;
 pub mod ground;
+pub mod ionosphere;
 pub mod lambert;
 pub mod math;
 pub mod orbits;

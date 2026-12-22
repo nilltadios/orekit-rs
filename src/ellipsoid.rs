@@ -1,7 +1,7 @@
 //! The Earth's ellipsoid: latitude, longitude and altitude.
-use crate::math::fast::{atan, atan2, hypot, scalb, sin_cos};
+use crate::math::fast::{atan, atan2, hypot, normalize_angle, scalb, sin_cos};
 use crate::math::Vector3;
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ellipsoid { pub radius: f64, pub flattening: f64 }
@@ -10,6 +10,19 @@ pub struct Ellipsoid { pub radius: f64, pub flattening: f64 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Geodetic { pub latitude: f64, pub longitude: f64, pub altitude: f64 }
+
+impl Geodetic {
+    /// Any angles, brought to the usual ranges.
+    pub fn normalized(latitude: f64, longitude: f64, altitude: f64) -> Self {
+        let p = Self { latitude: normalize_angle(latitude, FRAC_PI_2), longitude: normalize_angle(longitude, 0.0), altitude };
+        if p.latitude <= FRAC_PI_2 { return p; }
+        // beyond the pole
+        Self { latitude: PI - p.latitude, longitude: normalize_angle(longitude + PI, 0.0), altitude }
+    }
+
+    /// The local vertical, in the Earth-fixed frame.
+    pub fn zenith(&self) -> Vector3 { Vector3::from_angles(self.longitude, self.latitude) }
+}
 
 impl Ellipsoid {
     pub const WGS84: Self = Self { radius: 6378137.0, flattening: 1.0 / 298.257223563 };
