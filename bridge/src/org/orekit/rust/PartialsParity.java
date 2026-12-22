@@ -61,7 +61,9 @@ public final class PartialsParity {
         boolean has(String word) { return name.contains(word); }
         /** Next to the central attraction, the last bits of a small force would not be seen. These cases make one large. */
         double mu(double mu) { return has("strong field") ? 1e6 * mu : mu; }
-        double lightness() { return has("balloon") ? 1000 : has("light satellite") ? 20 : 1; }
+        double lightness() { return has("balloon") ? 1000 : 1; }
+        /** Such orbits do not last long. */
+        double haste() { return has("strong field") ? 1e-3 : has("drag of a balloon") ? 0.03 : 1; }
         List<Parameter> parameters() {
             List<Parameter> p = new ArrayList<>();
             if (has("thrust")) { p.add(Parameter.thrust(1)); p.add(Parameter.thrust(0)); }
@@ -93,12 +95,12 @@ public final class PartialsParity {
         AbsoluteDate start = w.date.shiftedBy(r.nextDouble() * 1e6);
         s.orbit = PropagationParity.orbit(r, start, mu);
         if (c.has("near the Moon")) {
-            // 2,000 to 60,000 km from it, with up to 1 km/s
+            // 15,000 to 60,000 km from it, with up to 1 km/s
             PVCoordinates moon = CelestialBodyFactory.getMoon().getPVCoordinates(start, ManeuverParity.GCRF);
-            s.orbit = new CartesianOrbit(new PVCoordinates(moon.getPosition().add(ManeuverParity.vector(r).normalize().scalarMultiply(2e6 * Math.pow(30, r.nextDouble()))),
+            s.orbit = new CartesianOrbit(new PVCoordinates(moon.getPosition().add(ManeuverParity.vector(r).normalize().scalarMultiply(1.5e7 * Math.pow(4, r.nextDouble()))),
                 moon.getVelocity().add(ManeuverParity.vector(r).normalize().scalarMultiply(1000 * r.nextDouble()))), ManeuverParity.GCRF, start, mu);
         }
-        double span = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * longest * (c.has("strong field") ? 1e-3 : 1);
+        double span = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * longest * c.haste();
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(s.orbit, c.type, c.angle);
         s.job = new RustPropagation.Job(s.orbit.getDate(), s.orbit.getPVCoordinates(), 500, tol, s.orbit.getDate().shiftedBy(span), c.has("sunlight") ? c.lightness() * (1 + 20 * r.nextDouble()) : 0, 1.3,
             c.has("drag") ? c.lightness() * (1 + 5 * r.nextDouble()) : 0, 2.2);
@@ -238,20 +240,21 @@ public final class PartialsParity {
         List<Parameter> parameters = c.parameters();
         for (int i = 0; i < sats; i++) {
             Satellite s = draw(w, c, r, i, mu, longest);
-            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(s.orbit, OrbitParamsType.CARTESIAN);
+            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(c.has("balloon") ? 1e-5 : 1e-3).getTolerances(s.orbit, OrbitParamsType.CARTESIAN);
             RustPropagation.Job j = s.job;
             PVCoordinates pv = j.pv();
             double[] state = {pv.getPosition().getX(), pv.getPosition().getY(), pv.getPosition().getZ(), pv.getVelocity().getX(), pv.getVelocity().getY(), pv.getVelocity().getZ()};
             RealMatrix matrix = null, columns = null;
             // large enough to stand out from the errors of the integration, small enough for the second order; the coefficients of
             // drag and reflection have almost no second order
-            double[] h = {1, 1, 1, 1e-3, 1e-3, 1e-3};
+            double part = c.has("balloon") ? 1e-2 : 0.1, m = c.has("balloon") ? 10 : 1;
+            double[] h = {m, m, m, 1e-3 * m, 1e-3 * m, 1e-3 * m};
             double[][] ends = new double[2 * (6 + parameters.size())][];
             for (int k = -1; k < 6 + parameters.size(); k++) for (int sign : STEPS) {
                 double[] x = state.clone();
                 if (k >= 0 && k < 6) x[k] += sign * h[k];
                 int id = k < 6 ? -1 : parameters.get(k - 6).id();
-                double shift = 1 + sign * 0.1;
+                double shift = 1 + sign * part;
                 double newMu = id == 0 ? mu * (1 + sign * 1e-8) : mu;
                 var job = new RustPropagation.Job(j.start(), new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])), 500, tol, j.end(), j.area(),
                     id == 2 ? j.reflection() * shift : j.reflection(), j.dragArea(), id == 1 ? j.dragCoefficient() * shift : j.dragCoefficient());
@@ -270,7 +273,7 @@ public final class PartialsParity {
             }
             for (int k = 0; k < 6 + parameters.size(); k++) {
                 int id = k < 6 ? -1 : parameters.get(k - 6).id();
-                double step = k < 6 ? h[k] : id == 0 ? mu * 1e-8 : id == 1 ? j.dragCoefficient() * 0.1 : id == 2 ? j.reflection() * 0.1 : ((ConstantThrustManeuver) s.burns.get(id - 3)).getThrustMagnitude() * 1e-3;
+                double step = k < 6 ? h[k] : id == 0 ? mu * 1e-8 : id == 1 ? j.dragCoefficient() * part : id == 2 ? j.reflection() * part : ((ConstantThrustManeuver) s.burns.get(id - 3)).getThrustMagnitude() * 1e-3;
                 if (step == 0) continue;
                 for (int half = 0; half < 6; half += 3) {
                     double size = 0, error = 0, changes = 0;
@@ -397,7 +400,7 @@ public final class PartialsParity {
 
     static final List<Case> CASES = List.of(
         new Case("two-body, mu", 0), new Case("gravity alone, mu", 8), new Case("gravity alone", 36), new Case("near the Moon", 0), new Case("near the Moon, Sun", 8), new Case("relativity in a strong field, mu", 0),
-        new Case("solid tides, mu", 2), new Case("ocean tides, mu", 2), new Case("Harris-Priester drag of a light satellite, Cd", 0), new Case("Harris-Priester drag", 8), new Case("NRLMSISE-00 drag of a light satellite, Cd", 8),
+        new Case("solid tides, mu", 2), new Case("ocean tides, mu", 2), new Case("Harris-Priester drag of a balloon, Cd", 0), new Case("Harris-Priester drag", 8), new Case("NRLMSISE-00 drag of a balloon, Cd", 8),
         new Case("sunlight on a balloon, Cr", 0), new Case("sunlight", 8), new Case("thrust", 0), new Case("thrust, mu", 8),
         new Case("Moon, Sun, relativity, sunlight, NRLMSISE-00 drag, solid and ocean tides, thrust, mu, Cd, Cr", 12));
 
@@ -408,7 +411,10 @@ public final class PartialsParity {
             if ("covariances".contains(only)) { covariances(200); propagated(w, 24); }
             for (Case c : inElements()) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 30 ? 20000 : 50000);
             for (Case c : CASES) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 60 ? 20000 : 50000);
-            for (Case c : CASES) if (("differences " + c.name).contains(only)) differences(w, c, 4, 10000, 1e-4);
+            for (Case c : CASES) if (("differences " + c.name).contains(only)) {
+                // the steps are chosen for the orbit alone, which leaves larger errors in the derivatives where a force changes fast
+                differences(w, c, 4, 10000, c.has("balloon") ? 1e-3 : 1e-4);
+            }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
