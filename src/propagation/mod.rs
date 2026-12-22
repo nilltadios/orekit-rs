@@ -2,10 +2,12 @@
 mod dp853;
 mod events;
 mod gravity;
+mod icgem;
 mod ode;
 mod sunlight;
 pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork};
+pub use icgem::GravityFile;
 pub use ode::{integrate, Failure, Outcome, Problem, Steps};
 pub use sunlight::Sunlight;
 

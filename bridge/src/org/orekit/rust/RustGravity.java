@@ -14,21 +14,41 @@ public final class RustGravity implements AutoCloseable {
     private static final MethodHandle FREE = Native.bind("orekit_rs_gravity_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle ACCELERATION = Native.bind("orekit_rs_gravity_acceleration",
         FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle READ = Native.bind("orekit_rs_gravity_read",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     final MemorySegment handle;
 
-    /** Copies the coefficients as they are at the given date. */
-    public RustGravity(NormalizedSphericalHarmonicsProvider field, AbsoluteDate date) {
-        int degree = field.getMaxDegree(), order = field.getMaxOrder();
-        var harmonics = field.onDate(date);
+    /** Fully normalized coefficients: C and S alternate, by order and then degree from max(2, order). */
+    public record Coefficients(int degree, int order, double ae, double mu, double[] cs) { }
+
+    /** Reads an ICGEM file up to a degree and order, with time-varying terms taken at the given date. */
+    public static Coefficients read(byte[] file, int degree, int order, AbsoluteDate date) {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment cs = arena.allocate(JAVA_DOUBLE, 2L * (order + 1) * (degree + 1));
-            long i = 0;
-            for (int m = 0; m <= order; m++) for (int n = Math.max(2, m); n <= degree; n++) {
-                cs.setAtIndex(JAVA_DOUBLE, i++, harmonics.getNormalizedCnm(n, m));
-                cs.setAtIndex(JAVA_DOUBLE, i++, harmonics.getNormalizedSnm(n, m));
-            }
-            handle = (MemorySegment) NEW.invokeExact((long) degree, (long) order, field.getAe(), field.getMu(), cs);
+            MemorySegment size = arena.allocateFrom(JAVA_LONG, degree, order), constants = arena.allocate(JAVA_DOUBLE, 2), cs = arena.allocate(JAVA_DOUBLE, 2L * (order + 1) * (degree + 1));
+            int status = (int) READ.invokeExact(arena.allocateFrom(JAVA_BYTE, file), (long) file.length, RustTles.epochs(arena, java.util.List.of(date)), size, constants, cs);
+            if (status != 0) throw new IllegalArgumentException(status == 1 ? "cannot read this gravity field file" : "the gravity field file does not cover this date");
+            return new Coefficients((int) size.getAtIndex(JAVA_LONG, 0), (int) size.getAtIndex(JAVA_LONG, 1), constants.getAtIndex(JAVA_DOUBLE, 0), constants.getAtIndex(JAVA_DOUBLE, 1), cs.toArray(JAVA_DOUBLE));
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    public RustGravity(Coefficients k) {
+        try (Arena arena = Arena.ofConfined()) {
+            handle = (MemorySegment) NEW.invokeExact((long) k.degree, (long) k.order, k.ae, k.mu, arena.allocateFrom(JAVA_DOUBLE, k.cs));
         } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Copies the coefficients as they are at the given date. */
+    public RustGravity(NormalizedSphericalHarmonicsProvider field, AbsoluteDate date) { this(copy(field, date)); }
+
+    static Coefficients copy(NormalizedSphericalHarmonicsProvider field, AbsoluteDate date) {
+        int degree = field.getMaxDegree(), order = field.getMaxOrder(), i = 0;
+        var harmonics = field.onDate(date);
+        double[] cs = new double[2 * (order + 1) * (degree + 1)];
+        for (int m = 0; m <= order; m++) for (int n = Math.max(2, m); n <= degree; n++) {
+            cs[i++] = harmonics.getNormalizedCnm(n, m);
+            cs[i++] = harmonics.getNormalizedSnm(n, m);
+        }
+        return new Coefficients(degree, order, field.getAe(), field.getMu(), cs);
     }
 
     public void acceleration(long n, MemorySegment positions, MemorySegment out) {

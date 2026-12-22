@@ -5,13 +5,13 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
-use crate::propagation::{propagate, Forces, Gravity, GravityWork, Steps, Sunlight};
+use crate::propagation::{propagate, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 8;
+pub const ABI_VERSION: i32 = 9;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -368,4 +368,23 @@ pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements:
     let (elements, starts, dates) = unsafe { (slice::from_raw_parts(elements, n), slice::from_raw_parts(starts, n), slice::from_raw_parts(dates, m)) };
     let orbits: Vec<(Epoch, Keplerian)> = starts.iter().zip(elements).map(|(&d, &e)| (d, Keplerian::new(e, Anomaly::Mean))).collect();
     propagate_kepler(&orbits, mu, dates, unsafe { slice::from_raw_parts_mut(out, n * m) }, threads.max(1) as usize);
+}
+
+/// Reads an ICGEM gravity field file. `size` holds the wanted degree and order and gets those found; `constants` gets
+/// the reference radius and mu; `cs` gets (C, S) at `date`, by order and then degree from max(2, order), and must have
+/// room for the wanted size. Returns 0, 1 if the file cannot be read or 2 if it does not cover the date.
+/// # Safety
+/// `text` must point to `len` bytes, `size` to 2 integers, `constants` to 2 doubles and `cs` to
+/// `2 * (degree + 1) * (order + 1)` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gravity_read(text: *const u8, len: usize, date: &Epoch, size: *mut i64, constants: *mut f64, cs: *mut f64) -> i32 {
+    let (text, size, constants) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts_mut(size, 2), slice::from_raw_parts_mut(constants, 2)) };
+    let cs = unsafe { slice::from_raw_parts_mut(cs, 2 * (size[0] as usize + 1) * (size[1] as usize + 1)) };
+    let Ok(file) = GravityFile::parse(text, size[0] as usize, size[1] as usize) else { return 1 };
+    let Ok(at) = file.at(*date) else { return 2 };
+    size.copy_from_slice(&[file.degree as i64, file.order as i64]);
+    constants.copy_from_slice(&[file.radius, file.mu]);
+    let terms = (0..=file.order).flat_map(|m| (m.max(2)..=file.degree).map(move |n| (n, m)));
+    for (o, (n, m)) in cs.chunks_exact_mut(2).zip(terms) { o.copy_from_slice(&at(n, m)); }
+    0
 }

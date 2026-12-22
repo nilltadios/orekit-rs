@@ -12,11 +12,14 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
 | Two-line elements, SGP4 and SDP4 (TEME output) | `src/tle` | `TleParity` |
 | Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional; TEME | `src/frames` | `FrameParity` |
-| Gravity field (Holmes-Featherstone), Dormand-Prince 8(5,3) propagation in Cartesian GCRF | `src/propagation` | `PropagationParity` |
+| Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
+| Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
+| Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
+| Dormand-Prince 8(5,3) in Cartesian GCRF, events, output at chosen dates | `src/propagation` | `PropagationParity` |
+| ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
-Everything else in Orekit is **not** ported: orbit element types, other forces (drag, third bodies,
-radiation pressure, tides), events, dense output, estimation, attitude, file formats. Keep using Java for those.
-The gravity coefficients come from Orekit through the bridge; there is no Rust reader for gravity files yet.
+Everything else in Orekit is **not** ported: circular and equinoctial elements, drag, tides, manoeuvres, attitude,
+estimation, most file formats and event types. Keep using Java for those.
 
 ## Running it
 
@@ -31,7 +34,8 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
-From Java, use `RustContext`, `RustTles`, `RustFrames` and `RustGravity` in `bridge/`, next to normal Orekit code.
+From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
+`RustPropagation` and `RustKepler` in `bridge/`, next to normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
 ## Exact and fast

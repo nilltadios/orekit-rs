@@ -6,9 +6,10 @@ import org.hipparchus.geometry.euclidean.threed.Rotation;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.hipparchus.util.*;
+import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
 import org.orekit.time.*;
-import org.orekit.utils.IERSConventions;
+import org.orekit.utils.*;
 
 /** Reproduces, with Java code only, the upstream issues listed in docs/UPSTREAM-FINDINGS.md. */
 public final class UpstreamFindings {
@@ -31,6 +32,28 @@ public final class UpstreamFindings {
             public double[] computeDerivatives(double t, double[] y) { times.add(t); return new double[] {1 + 1e4 * t * t}; }
         }, new ODEState(0, new double[] {1}), end);
         return times.get(2) / ((12 - 2 * Math.sqrt(6)) / 135);
+    }
+
+    /** Gravity field files in ICGEM 2.0 format, whose terms are valid between dates. */
+    static void gravityFile() throws Exception {
+        String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.3986004415E+15\nradius 0.6378136460E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
+        String c20 = "gfct 2 0 -4.8e-4 0 20000101.0000 20100101.0000\n", c30 = "gfct 3 0 9e-7 0 20030101.0000 20050101.0000\n";
+        String annual = "asin 2 0 1e-10 0 20000101.0000 20100101.0000 1.0\n";
+        AbsoluteDate quarter = new AbsoluteDate(2000, 1, 1, TimeScalesFactory.getTT()).shiftedBy(0.25 * Constants.JULIAN_YEAR);
+        for (String body : new String[] {c20 + annual + c30, c20 + c30 + annual}) {
+            var field = gravity(head + body);
+            System.out.println("F9    annual term of 1e-10 on C20, a quarter of a year after its start, with the C30 line " + (body.endsWith(annual) ? "before" : "after")
+                + " it: C20 + 4.8e-4 = " + (field.onDate(quarter).getRawCnm(2, 0) + 4.8e-4));
+        }
+        try {
+            System.out.println("F10   C20 five years after the last interval: " + gravity(head + c20).onDate(quarter.shiftedBy(15 * Constants.JULIAN_YEAR)).getRawCnm(2, 0));
+        } catch (RuntimeException e) { System.out.println("F10   C20 five years after the last interval: " + e); }
+    }
+
+    static RawSphericalHarmonicsProvider gravity(String text) throws Exception {
+        ICGEMFormatReader reader = new ICGEMFormatReader("x", true);
+        reader.loadData(new java.io.ByteArrayInputStream(text.getBytes()), "x");
+        return reader.getProvider(true, 3, 0);
     }
 
     static void earth() throws Exception {
@@ -64,6 +87,7 @@ public final class UpstreamFindings {
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         earth();
+        gravityFile();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

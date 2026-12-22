@@ -1,8 +1,9 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F8
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F10
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4 and F8, because it
-aims to match; F5 to F7 concern code paths it does not have.
+aims to match; F5 to F7 concern code paths it does
+not have, and the Rust gravity file reader avoids F9 and F10.
 
 ## Affects results
 
@@ -22,6 +23,15 @@ For y' = 1 + 10000 t^2, whose backward solution mirrors the forward one, the fir
 0.0345 backward. In `AdaptiveStepsizeIntegrator.initializeStep`, the second-derivative estimate is divided by the signed
 step, so it is negative when going backward and then loses the `max` that follows. Error control still applies, so this
 costs rejected steps rather than accuracy.
+
+**F9. In ICGEM 2.0 gravity files, periodic terms can be counted several times, depending on line order.**
+With C20 valid from 2000 to 2010 and C30 from 2003 to 2005, an annual C20 term of 1.0e-10 gives 1.0e-10 if its line
+comes before the C30 line, and 3.0e-10 if it comes after. `ICGEMFormatReader.copyContainer` splits the time span but
+both parts keep the same `TimeDependentHarmonic` objects, and the term is then added once per part. EIGEN-6S, the file
+in orekit-data, is in the older 1.0 format and is not affected.
+
+**F10. Dates outside every interval of an ICGEM 2.0 file end in a `NullPointerException`** from
+`PiecewiseSphericalHarmonics.onDate(...).getRawCnm`, with nothing that points to the date or the file.
 
 ## Small or internal
 

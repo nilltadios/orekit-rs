@@ -1,0 +1,195 @@
+//! Gravity field files in ICGEM format, versions 1.0 and 2.0, with fully normalised coefficients.
+use super::Gravity;
+use crate::math::fast::{sin_cos, TWO_PI};
+use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
+
+/// Contents of a file, up to a chosen degree and order.
+pub struct GravityFile {
+    pub mu: f64,
+    /// Reference radius (m).
+    pub radius: f64,
+    pub degree: usize,
+    pub order: usize,
+    /// (C, S) by `index`, NaN where the file has none.
+    constant: Vec<[f64; 2]>,
+    varying: Vec<(usize, Varying)>,
+}
+
+/// The time-varying part of one coefficient: base + drift + annual and other periodic terms.
+#[derive(Default)]
+struct Varying { base: Vec<Term>, trend: Vec<Term>, cos: Vec<Term>, sin: Vec<Term> }
+
+/// Contribution (C, S), valid from `from` up to but not including `to`; `rate` is the angular rate of periodic terms.
+struct Term { cs: [f64; 2], reference: Option<Epoch>, span: Option<(Epoch, Epoch)>, rate: f64 }
+
+impl Term {
+    fn holds(&self, date: Epoch) -> bool { self.span.is_none_or(|(a, b)| a <= date && date < b) }
+}
+
+fn index(n: usize, m: usize) -> usize { n * (n + 1) / 2 + m }
+
+fn number(s: &str) -> Option<f64> { s.replace(['D', 'd'], "E").parse().ok() }
+
+/// yyyymmdd (meaning noon) or yyyymmdd.hhmm, in terrestrial time.
+fn date(s: &str) -> Option<Epoch> {
+    let int = |a: usize, b: usize| s.get(a..b)?.parse::<i32>().ok();
+    let day = Date::new(int(0, 4)?, int(4, 6)?, int(6, 8)?)?;
+    let (hour, minute) = if s.len() > 8 { (int(9, 11)?, int(11, 13)?) } else { (12, 0) };
+    Some(Scale::Tt.to_epoch(&DateTime { date: day, hour, minute, second: TimeOffset::ZERO }))
+}
+
+impl GravityFile {
+    /// Reads coefficients up to `degree` and `order`, or as many as the file has.
+    pub fn parse(text: &[u8], degree: usize, order: usize) -> Result<Self, String> {
+        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Vec::new() };
+        let (mut version, mut sigmas, mut in_header) = (1.0, None, true);
+        // which entry of `varying` holds a coefficient
+        let mut slots = Vec::new();
+        let mut rates: Vec<f64> = Vec::new();
+        for (i, line) in text.split(|&b| b == b'\n').enumerate() {
+            // headers may hold names in any encoding
+            let line = String::from_utf8_lossy(line);
+            let tab: Vec<&str> = line.split_whitespace().collect();
+            let Some(&key) = tab.first() else { continue };
+            let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, &mut slots) } else {
+                match key {
+                    "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut slots, &mut rates),
+                    _ => Some(()),
+                }
+            };
+            ok.ok_or_else(|| format!("cannot read line {}: {}", i + 1, line.trim_end()))?;
+        }
+        if in_header || sigmas.is_none() || file.constant.is_empty() || file.mu.is_nan() || file.radius.is_nan() {
+            return Err("not a complete ICGEM gravity field file".into());
+        }
+        for n in 2..=file.degree {
+            for m in 0..=n.min(file.order) {
+                if file.constant[index(n, m)][0].is_nan() && slots[index(n, m)] == usize::MAX { return Err(format!("coefficient {n}, {m} is missing")); }
+            }
+        }
+        Ok(file)
+    }
+
+    fn header(&mut self, tab: &[&str], version: &mut f64, sigmas: &mut Option<usize>, in_header: &mut bool, slots: &mut Vec<usize>) -> Option<()> {
+        if tab[0] == "end_of_head" { *in_header = false; }
+        let Some(&value) = tab.get(1) else { return Some(()) };
+        match tab[0] {
+            "format" => {
+                *version = value.strip_prefix("icgem")?.parse().ok()?;
+                if *version > 2.0 { return None; }
+            }
+            "product_type" if value != "gravity_field" => return None,
+            "norm" if value != "fully_normalized" => return None,
+            "radius" => self.radius = number(value)?,
+            "max_degree" => {
+                self.degree = self.degree.min(value.parse().ok()?);
+                self.order = self.order.min(self.degree);
+                self.constant = vec![[f64::NAN; 2]; index(self.degree + 1, 0)];
+                *slots = vec![usize::MAX; self.constant.len()];
+            }
+            "errors" => *sigmas = Some(match value.to_lowercase().as_str() {
+                "no" => 0, "calibrated" | "formal" => 2, "calibrated_and_formal" => 4, _ => return None,
+            }),
+            k if k.ends_with("gravity_constant") => self.mu = number(value)?,
+            _ => {}
+        }
+        Some(())
+    }
+
+    fn coefficient(&mut self, tab: &[&str], version: f64, sigmas: usize, slots: &mut [usize], rates: &mut Vec<f64>) -> Option<()> {
+        let (n, m): (usize, usize) = (tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?);
+        if n > self.degree || m > self.order { return Some(()); }
+        if m > n || slots.is_empty() { return None; }
+        let i = index(n, m);
+        let cs = [number(tab.get(3)?)?, number(tab.get(4)?)?];
+        if tab[0] == "gfc" {
+            if !self.constant[i][0].is_nan() && self.constant[i] != [0.0; 2] { return None; }
+            self.constant[i] = cs;
+            return Some(());
+        }
+        let extra = &tab[(5 + sigmas).min(tab.len())..];
+        let span = if version < 2.0 { None } else { Some((date(extra.first()?)?, date(extra.get(1)?)?)) };
+        let start = span.map(|s| s.0);
+        if tab[0] == "gfct" {
+            if slots[i] == usize::MAX {
+                slots[i] = self.varying.len();
+                self.varying.push((i, Varying::default()));
+                self.constant[i] = [0.0; 2];
+            }
+            let v = &mut self.varying[slots[i]].1;
+            // one value at a time
+            let overlaps = |t: &Term| match (t.span, span) { (Some(a), Some(b)) => a.0 < b.1 && b.0 < a.1, _ => true };
+            if v.base.iter().any(overlaps) { return None; }
+            let reference = start.or(date(extra.first()?));
+            v.base.push(Term { cs, reference, span, rate: 0.0 });
+            return Some(());
+        }
+        let v = &mut self.varying.get_mut(slots[i])?.1;
+        if tab[0] == "trnd" || tab[0] == "dot" {
+            v.trend.push(Term { cs: cs.map(|x| x / JULIAN_YEAR), reference: None, span, rate: 0.0 });
+            return Some(());
+        }
+        let period = number(extra.get(if version < 2.0 { 0 } else { 2 })?)? * JULIAN_YEAR;
+        let rate = TWO_PI / period;
+        // periods that agree to the last bit but one count as the same
+        let rate = rates.iter().copied().find(|r| r.to_bits().abs_diff(rate.to_bits()) <= 1).unwrap_or_else(|| { rates.push(rate); rate });
+        let term = Term { cs, reference: start, span, rate };
+        if tab[0] == "acos" { v.cos.push(term) } else { v.sin.push(term) }
+        Some(())
+    }
+
+    /// (C, S) by degree and order as they are at `date`, or an error if the file does not cover it.
+    pub fn at(&self, date: Epoch) -> Result<impl Fn(usize, usize) -> [f64; 2] + use<>, String> {
+        let mut now = self.constant.clone();
+        for (i, v) in &self.varying {
+            let base = v.base.iter().find(|t| t.holds(date)).ok_or("the gravity field file does not cover this date")?;
+            let since = |t: &Term| date.since(t.reference.or(base.reference).unwrap());
+            let mut cs = base.cs;
+            // a later trend replaces an earlier one
+            if let Some(t) = v.trend.iter().rev().find(|t| t.holds(date)) {
+                for k in 0..2 { cs[k] += since(base) * t.cs[k]; }
+            }
+            for (terms, pick) in [(&v.cos, 1), (&v.sin, 0)] {
+                for t in terms.iter().filter(|t| t.holds(date)) {
+                    let wave = <[f64; 2]>::from(sin_cos(since(t) * t.rate))[pick];
+                    for k in 0..2 { cs[k] += t.cs[k] * wave; }
+                }
+            }
+            for k in 0..2 { now[*i][k] += cs[k]; }
+        }
+        Ok(move |n, m| now[index(n, m)])
+    }
+
+    /// The field as it is at `date`.
+    pub fn gravity(&self, date: Epoch) -> Result<Gravity, String> {
+        Ok(Gravity::new(self.degree, self.order, self.radius, self.mu, self.at(date)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.3986004415E+15\nradius 0.6378136460E+07\n\
+        max_degree 2\nerrors no\nnorm fully_normalized\nend_of_head\ngfc 2 1 0.0 0.0\ngfc 2 2 2.4D-06 -1.4e-06\n";
+
+    #[test]
+    fn terms_apply_only_within_their_dates() {
+        let text = format!("{HEAD}gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 2 0 -4.9e-4 0 20050101.0000 20100101.0000\n\
+            trnd 2 0 1e-11 0 20000101.0000 20050101.0000\nasin 2 0 1e-10 0 20000101.0000 20100101.0000 1.0\n");
+        let file = GravityFile::parse(text.as_bytes(), 99, 99).unwrap();
+        let start = date("20000101.0000").unwrap();
+        let c20 = |years: f64| file.at(start.shifted(years * JULIAN_YEAR)).map(|f| f(2, 0)[0]);
+        assert!((c20(0.25).unwrap() - (-4.8e-4 + 0.25e-11 + 1e-10)).abs() < 1e-18);
+        assert!((c20(6.25).unwrap() - (-4.9e-4 + 1e-10)).abs() < 1e-18);
+        assert!(c20(11.0).is_err() && c20(-1.0).is_err());
+        assert_eq!(file.at(start).unwrap()(2, 2), [2.4e-6, -1.4e-6]);
+    }
+
+    #[test]
+    fn missing_and_malformed_lines_are_errors() {
+        assert!(GravityFile::parse(HEAD.as_bytes(), 9, 9).is_err());
+        assert!(GravityFile::parse(format!("{HEAD}gfc 2 0 x 0\n").as_bytes(), 9, 9).is_err());
+        assert!(GravityFile::parse(b"hello", 9, 9).is_err());
+    }
+}
