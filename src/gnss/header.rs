@@ -276,7 +276,7 @@ pub(super) fn quick_real(field: &[u8]) -> Option<f64> {
         if digits > 15 { return None; }
     }
     if digits == 0 { return None; }
-    let power = exponent - (digits - point.unwrap_or(digits)) as i32;
+    let power = exponent - digits + point.unwrap_or(digits);
     let ten = *TENS.get(power.unsigned_abs() as usize)?;
     let value = if power < 0 { value as f64 / ten } else { value as f64 * ten };
     Some(if negative { -value } else { value })
