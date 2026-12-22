@@ -14,19 +14,21 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional; TEME | `src/frames` | `FrameParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
+| Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
 | Brouwer-Lyddane (with drag parameter M2) and Eckstein-Hechler models: mean elements, positions, velocities | `src/analytical` | `AnalyticalParity` |
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
 | Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
 | Ground coordinates, CSSI space weather, Harris-Priester and NRLMSISE-00 density, drag | `src/ellipsoid.rs`, `src/atmosphere` | `AtmosphereParity`, `PropagationParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
-| Dormand-Prince 8(5,3) in Cartesian GCRF, events, output at chosen dates | `src/propagation` | `PropagationParity` |
+| Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
+| The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
-Everything else in Orekit is **not** ported: circular and equinoctial elements, accelerations, derivatives and resets on
-the way in the analytical models, manoeuvres, attitude, tides of other bodies or conventions, estimation, most file
+Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
+resets on the way in the analytical models, manoeuvres, attitude, tides of other bodies or conventions, estimation, most file
 formats and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
 integrated orbits are limited to those of `src/propagation`. Keep using Java for those.
 
@@ -44,7 +46,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustKepler`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

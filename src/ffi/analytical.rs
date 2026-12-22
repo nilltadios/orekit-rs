@@ -1,6 +1,6 @@
 //! Analytical orbit models.
 use crate::analytical::{propagate, spread, BrouwerLyddane, Circular, EcksteinHechler, Rejected, Search, Zonal};
-use crate::orbits::{Anomaly, Keplerian};
+use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::time::Epoch;
 use std::slice;
 

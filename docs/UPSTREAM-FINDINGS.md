@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F19
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8 and F11 to F18,
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F22
+without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F22,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 
 ## Affects results
@@ -67,6 +67,16 @@ Earth's centre 19 days after the element epoch, and NaN after 20 days, without a
 `NodeDetector` for 480 hours returns the NaN state. For 481 hours it ends in `OrekitInternalError`, "internal error,
 please notify development team", from the bracketing check in `EventState.findRoot`, with nothing that points to the TLE.
 
+**F20. The default tolerance provider ignores the kind of angle.**
+`ToleranceProvider.getDefaultToleranceProvider(dP).getTolerances(orbit, type, positionAngleType)` always uses the
+Jacobian for the true angle. At the perigee of an equinoctial orbit with e = 0.7 and dP = 10 m, it gives 1.92e-6 rad
+for the longitude argument whatever its kind, while the Jacobian gives 3.49e-6 rad for the mean and 2.06e-6 rad for the
+eccentric argument. Tolerances only guide the step size, so this changes the steps, not the equations.
+
+**F21. A `CircularOrbit` given by its elements has a NaN position when it is retrograde and equatorial.**
+With i = pi, `getPosition()` returns NaN without an exception, although the elements define the position and
+`KeplerianOrbit` returns it. `getHx` and `getHy` are NaN within 1e-10 rad of pi, and the position is computed from them.
+
 ## Small or internal
 
 **F13. Asking for ocean tides with an order above the degree says there are no data.** `getOceanTidesWaves(4, 5)` ends in
@@ -92,6 +102,11 @@ For a `simpleEOP = true` history, UT1-UTC changes from -0.0033907 to -0.0034228 
 **F6. `FramesFactory.getNonInterpolatingTransform` still interpolates UT1 when tides are on.**
 `TIRFProvider.getNonInterpolatingProvider` keeps the original UT1 scale, which uses the hourly cache of tidal
 corrections. The effect is at most 2.9e-14 rad on the dates tried.
+
+**F22. Kepler's equation occasionally fails for extremely eccentric circular and equinoctial orbits.**
+With e = 0.99999, shifting by 1 s from 100,000 places along the orbit throws 3 times for `CircularOrbit` and 7 times for
+`EquinoctialOrbit` ("unable to compute eccentric ... argument from the mean one after 50 iterations"), and never for
+`KeplerianOrbit`. No failure was seen at e = 0.9999.
 
 **F2. `new TimeOffset(-1e-20)` is not normalized.** It holds -1 s + 10^18 as, so `toDouble()` is 0 but `isZero()` is
 false and it compares as less than zero.

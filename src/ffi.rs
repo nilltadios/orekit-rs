@@ -7,20 +7,22 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
+use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
-use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
-use crate::propagation::{propagate, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight};
+use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
+use crate::propagation::{propagate, Failure, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight, Variables};
 use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 mod analytical;
+mod elements;
 mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 15;
+pub const ABI_VERSION: i32 = 16;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -35,7 +37,7 @@ pub unsafe extern "C" fn orekit_rs_math1(op: i32, n: usize, x: *const f64, out: 
         6 => fast::exp, 7 => fast::log, 8 => fast::log10, 9 => fast::cbrt, 10 => fast::to_radians,
         11 => fast::to_degrees, 12 => |x| fast::sin_cos(x).0, 13 => |x| fast::sin_cos(x).1,
         14 => fast::rint, 15 => f64::floor, 16 => f64::ceil,
-        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh,
+        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh,
         _ => return 1,
     };
     let (x, out) = unsafe { (slice::from_raw_parts(x, n), slice::from_raw_parts_mut(out, n)) };
@@ -57,12 +59,12 @@ pub unsafe extern "C" fn orekit_rs_math2(op: i32, n: usize, x: *const f64, y: *c
     0
 }
 
-/// Vector/rotation self-check: from 6 doubles (u, v) and an angle, writes 22 derived values.
+/// Vector/rotation self-check: from 6 doubles (u, v) and an angle, writes 23 derived values.
 /// # Safety
-/// `input` must point to 7 doubles and `out` to 22.
+/// `input` must point to 7 doubles and `out` to 23.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_geometry_probe(input: *const f64, out: *mut f64) {
-    let (i, o) = unsafe { (slice::from_raw_parts(input, 7), slice::from_raw_parts_mut(out, 22)) };
+    let (i, o) = unsafe { (slice::from_raw_parts(input, 7), slice::from_raw_parts_mut(out, 23)) };
     let (u, v) = (Vector3::new(i[0], i[1], i[2]), Vector3::new(i[3], i[4], i[5]));
     let r = Rotation::from_axis_angle(u, i[6], Convention::VectorOperator);
     let s = Rotation::between(u, v);
@@ -71,7 +73,9 @@ pub unsafe extern "C" fn orekit_rs_geometry_probe(input: *const f64, out: *mut f
     let (x, a, b) = (u.cross(v), c.apply(v), d.apply_inverse(u));
     let l = Vector3::combine([i[6], 2.5, -1.25], [u, v, x]);
     o.copy_from_slice(&[u.dot(v), u.angle(v), u.alpha(), u.delta(), x.x, x.y, x.z, a.x, a.y, a.z, b.x, b.y, b.z,
-        l.x, l.y, l.z, c.angle(), c.q0, c.q1, c.q2, c.q3, d.axis(Convention::VectorOperator).x]);
+        l.x, l.y, l.z, c.angle(), c.q0, c.q1, c.q2, c.q3, d.axis(Convention::VectorOperator).x,
+        // a long sum that nearly cancels, so that its rounding shows
+        linear_combination([u.x, u.y, u.z, -u.z, -u.x, -u.y], [v.x, v.y, v.z, v.z, v.x, v.y * (1.0 + 1e-15)])]);
 }
 
 /// Data shared by the functions below; created once and then only read, so it can be used from many threads.
@@ -297,6 +301,10 @@ pub struct Settings<'a> {
     threads: i32,
     /// Null for no tides; solid tides need an ephemeris with the Sun and the Moon.
     tides: Option<&'a TideModels>,
+    /// What to integrate, and the kind of angle in it: see `Variables::from_ids`. The tolerances apply to these.
+    variables: i32, angle: i32,
+    /// The states given and returned are these variables too, instead of Cartesian.
+    elements: i32,
 }
 
 fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephemeris>, exponent: f64) -> Option<Atmosphere<'a>> {
@@ -305,13 +313,14 @@ fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephem
 
 /// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. With `dates` > 0, `out` gets the 7 state values of
 /// each satellite at each of these dates, which must go from the start towards the end of every job; dates beyond a
-/// job's span are NaN. States that fail become NaN too. Returns the number of failures; `calls`, if not null, gets
-/// the total number of force evaluations.
+/// job's span are NaN. States that fail become NaN too. Returns the number of failures, or -1 for unknown variables;
+/// `calls`, if not null, gets the total number of force evaluations.
 /// # Safety
 /// `jobs` must point to `n` jobs, `epochs` to `dates` dates and `out` to `n * dates` states.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64) -> i64 {
+    let Some(variables) = Variables::from_ids(set.variables, set.angle) else { return -1 };
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
@@ -344,8 +353,13 @@ pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: u
                     Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
                 tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)) };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-            match propagate(&forces, job.start, &job.state, job.end, &steps, wanted, |i, y| row[i] = *y) {
-                Ok(o) => { job.state = o.y; total += o.calls as i64; }
+            let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu) };
+            let back = |y: &[f64; 7]| if set.elements != 0 { *y } else { variables.to_cartesian(y, set.mu).unwrap_or([f64::NAN; 7]) };
+            let result = first.ok_or(Failure::Singular)
+                .and_then(|y| propagate(&forces, variables, job.start, &y, job.end, &steps, wanted, |i, y| row[i] = back(y)));
+            match result {
+                _ if job.start == job.end => {}
+                Ok(o) => { job.state = back(&o.y); total += o.calls as i64; }
                 Err(_) => { job.state = [f64::NAN; 7]; row.fill([f64::NAN; 7]); failed += 1; }
             }
         }
@@ -382,7 +396,7 @@ pub unsafe extern "C" fn orekit_rs_kepler_convert(to_states: i32, kind: i32, mu:
             let (p, v) = Keplerian::new(*x, kind).position_velocity(mu);
             [p.x, p.y, p.z, v.x, v.y, v.z]
         } else {
-            Keplerian::from_state(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5]), mu, kind).elements()
+            Keplerian::from_state(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5]), mu, kind).map_or([f64::NAN; 6], |k| k.elements())
         };
     }
     0

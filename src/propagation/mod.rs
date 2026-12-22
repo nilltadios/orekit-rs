@@ -1,15 +1,17 @@
-//! Numerical orbit propagation in Cartesian coordinates.
+//! Numerical orbit propagation in Cartesian coordinates or orbital elements.
 mod dp853;
 pub(crate) mod events;
 mod gravity;
 mod icgem;
 mod ode;
 mod sunlight;
+mod variables;
 pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork};
 pub use icgem::GravityFile;
 pub use ode::{integrate, Failure, Outcome, Problem, Steps};
 pub use sunlight::Sunlight;
+pub use variables::Variables;
 
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::bodies::{Body, Ephemeris, Moment};
@@ -17,6 +19,8 @@ use crate::frames::{Earth, EopValues, NutationGrid, Spin};
 use crate::math::Vector3;
 use crate::tides::{TideWork, Tides};
 use crate::time::Epoch;
+use std::ops::Add;
+use variables::Rates;
 
 /// Forces on the satellite, besides the central attraction. They are added in the order of the fields,
 /// with the central attraction last.
@@ -56,10 +60,9 @@ impl Forces<'_> {
         (e, spin)
     }
 
-    /// Time derivative of a GCRF state.
-    pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State {
+    /// Adds the accelerations of a GCRF state to `a`, one at a time, leaving out the central attraction.
+    fn add_accelerations<A: Add<Vector3, Output = A>>(&self, date: Epoch, y: &State, work: &mut Work, mut a: A) -> A {
         let p = Vector3::new(y[0], y[1], y[2]);
-        let mut a = Vector3::ZERO;
         if let Some((gravity, earth)) = self.gravity {
             let q = self.to_earth_fixed(earth, date, work).rotation;
             a = a + q.apply_inverse(gravity.acceleration(q.apply(p), &mut work.gravity));
@@ -82,9 +85,15 @@ impl Forces<'_> {
             let (e, spin) = self.orientation(tides.earth, date, work);
             for f in tides.accelerations(date, p, &e, spin.rotation, &mut work.tides, &mut work.gravity) { a = a + f; }
         }
-        let r2 = p.norm_sq();
+        a
+    }
+
+    /// Time derivative of a GCRF state.
+    pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State {
+        let a = self.add_accelerations(date, y, work, Vector3::ZERO);
+        let r2 = Vector3::new(y[0], y[1], y[2]).norm_sq();
         let k = -self.mu / (r2 * r2.sqrt());
-        a = a + Vector3::new(k * y[0], k * y[1], k * y[2]);
+        let a = a + Vector3::new(k * y[0], k * y[1], k * y[2]);
         [y[3], y[4], y[5], a.x, a.y, a.z, 0.0]
     }
 }
@@ -105,13 +114,26 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
 }
 
 /// One propagation, with times in seconds from its start.
-struct Motion<'a> { forces: &'a Forces<'a>, start: Epoch, work: Work }
+struct Motion<'a> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, work: Work,
+    /// Set when the elements stopped describing an orbit, or became singular.
+    left_range: bool }
 
 impl Problem<7> for Motion<'_> {
-    fn slope(&mut self, t: f64, y: &State) -> State { self.forces.derivative(self.start.shifted(t), y, &mut self.work) }
+    fn slope(&mut self, t: f64, y: &State) -> State {
+        let date = self.start.shifted(t);
+        if self.variables == Variables::Cartesian { return self.forces.derivative(date, y, &mut self.work); }
+        let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
+        let (p, v) = (at.position, at.velocity);
+        let rates = Rates { partials: &at.partials, sum: [0.0; 6] };
+        let [a, b, c, d, e, f] = self.forces.add_accelerations(date, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, rates).sum;
+        let rates = [a, b, c, d, e, f + at.rate, 0.0];
+        self.left_range |= rates.iter().any(|r| r.is_nan());
+        rates
+    }
     fn events(&self) -> Vec<Event> { self.forces.sunlight.iter().flat_map(|_| Sunlight::EVENTS).collect() }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
         let Some((light, ephemeris, earth)) = &self.forces.sunlight else { return f64::NAN };
+        let Some(y) = self.variables.to_cartesian(y, self.forces.mu) else { self.left_range = true; return f64::NAN };
         let date = self.start.shifted(t);
         let q = self.forces.to_earth_fixed(earth, date, &mut self.work).rotation;
         let sun = ephemeris.position(Body::Sun, Moment::new(date));
@@ -120,9 +142,12 @@ impl Problem<7> for Motion<'_> {
 }
 
 /// Propagates `state` from `start` to `end`. `output` receives the index and state for each date in `wanted`,
-/// which must go from `start` towards `end`.
-pub fn propagate(forces: &Forces, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+/// which must go from `start` towards `end`. All states are in `variables`. In elements, Orekit may fail where this does
+/// not: it also evaluates forces at points that this integrator can leave out, and refuses elements out of range there.
+pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
-    integrate(&mut Motion { forces, start, work: Work::default() }, state, end.since(start), steps, &wanted, output)
+    let mut motion = Motion { forces, variables, start, work: Work::default(), left_range: false };
+    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
+    if motion.left_range { Err(Failure::Singular) } else { outcome }
 }

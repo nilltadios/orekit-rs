@@ -831,6 +831,23 @@ pub fn sinh(x: f64) -> f64 {
     if x < 0.0 { -r } else { r }
 }
 
+pub fn cosh(x: f64) -> f64 {
+    if x.is_nan() { return x; }
+    let v = x.abs();
+    if v > 20.0 { return if v >= 709.782712893384 { let t = exp(0.5 * v); 0.5 * t * t } else { 0.5 * exp(v) }; }
+    let (y, yb) = exp_pair(v);
+    let ya = split_hi(y);
+    let yab = y - ya;
+    let recip = 1.0 / y;
+    let ra = split_hi(recip);
+    let mut rb = recip - ra;
+    rb += (1.0 - ya * ra - ya * rb - yab * ra - yab * rb) * recip;
+    rb += -yb * recip * recip;
+    let (s, d) = two_sum(y, ra);
+    let (s, e) = two_sum(s, rb);
+    (s + (yb + d + e)) * 0.5
+}
+
 pub fn tanh(x: f64) -> f64 {
     if x.is_nan() || x == 0.0 { return x; }
     let v = x.abs();

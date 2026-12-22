@@ -115,8 +115,9 @@ public final class TidesParity {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, exact.itrf);
         RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400));
         RustTides.Solid solid = new RustTides.Solid(true, true);
-        for (String name : new String[] {"solid tides", "ocean tides 12x12", "ocean tides 50x20", "solid and ocean tides 20x20, Moon, Sun, relativity", "solid and ocean tides 8x8, drag"}) {
+        for (String name : new String[] {"solid tides", "ocean tides 12x12", "ocean tides 50x20", "solid and ocean tides 20x20, Moon, Sun, relativity", "solid and ocean tides 8x8, drag", "solid and ocean tides 8x8, integrating equinoctial elements"}) {
             boolean more = name.contains("Moon"), drag = name.contains("drag"), hasSolid = name.contains("solid");
+            OrbitParamsType set = name.contains("equinoctial") ? OrbitParamsType.EQUINOCTIAL : OrbitParamsType.CARTESIAN;
             int[] size = name.contains("ocean") ? Arrays.stream(name.replaceAll(".*tides (\\d+x\\d+).*", "$1").split("x")).mapToInt(Integer::parseInt).toArray() : null;
             var javaSolid = hasSolid ? exact.solid(ae, mu, solid) : null;
             var javaOcean = size == null ? null : exact.ocean(ae, mu, size[0], size[1], true, DataContext.getDefault().getGravityFields());
@@ -126,7 +127,7 @@ public final class TidesParity {
             List<List<AbsoluteDate>> dates = new ArrayList<>();
             for (int i = 0; i < sats; i++) {
                 CartesianOrbit o = PropagationParity.orbit(r, date.shiftedBy(r.nextDouble() * 1e6), mu);
-                double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(o, OrbitParamsType.CARTESIAN);
+                double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(o, set, PositionAngleType.ECCENTRIC);
                 double span = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * 86400;
                 orbits.add(o);
                 jobs.add(new RustPropagation.Job(o.getDate(), o.getPVCoordinates(), 500, tol, o.getDate().shiftedBy(span), 0, 0, drag ? 1 + 5 * r.nextDouble() : 0, 2.2));
@@ -136,6 +137,8 @@ public final class TidesParity {
             IntStream.range(0, sats).parallel().forEach(i -> {
                 RustPropagation.Job j = jobs.get(i);
                 NumericalPropagator p = PropagationParity.java(orbits.get(i), j.tolerances(), exact.itrf, main, more ? PropagationParity.extra(mu) : new ForceModel[0]);
+                p.setOrbitParamsType(set);
+                p.setPositionAngleType(PositionAngleType.ECCENTRIC);
                 if (drag) p.addForceModel(new DragForce(new HarrisPriester(CelestialBodyFactory.getSun(), earth), new IsotropicDragBuilder(j.dragArea()).addDragCoeff(j.dragCoefficient()).build()));
                 if (javaSolid != null) p.addForceModel(new HolmesFeatherstoneAttractionModel(exact.itrf, javaSolid));
                 if (javaOcean != null) p.addForceModel(new HolmesFeatherstoneAttractionModel(exact.itrf, javaOcean));
@@ -149,9 +152,9 @@ public final class TidesParity {
             double effect = 0;
             try (RustGravity g = new RustGravity(main, date);
                  RustTides tides = new RustTides(ae, mu, hasSolid ? solid : null, size == null ? null : new RustTides.Ocean(file, size[0], size[1], true))) {
-                RustPropagation.Settings settings = settings(g, planets, more, mu, tides);
+                RustPropagation.Settings settings = settings(g, planets, more, mu, tides).integrating(set, PositionAngleType.ECCENTRIC, false);
                 var batch = RustPropagation.run(ctx, settings, jobs, List.of());
-                var without = RustPropagation.run(ctx, settings(g, planets, more, mu, null), jobs, List.of());
+                var without = RustPropagation.run(ctx, settings(g, planets, more, mu, null).integrating(set, PositionAngleType.ECCENTRIC, false), jobs, List.of());
                 for (int i = 0; i < sats; i++) {
                     var one = RustPropagation.run(ctx, settings, List.of(jobs.get(i)), dates.get(i));
                     for (int j = 0; j < 6; j++) {

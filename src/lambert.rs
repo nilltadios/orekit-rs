@@ -178,7 +178,7 @@ impl Lambert {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orbits::{Anomaly, Keplerian};
+    use crate::orbits::{Anomaly, Elements, Keplerian};
 
     #[test]
     fn finds_the_orbit_it_came_from() {

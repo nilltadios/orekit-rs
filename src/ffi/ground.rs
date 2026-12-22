@@ -3,7 +3,7 @@ use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
 use crate::ground::{look, Look, Source, Station};
-use crate::orbits::{Anomaly, Keplerian};
+use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::passes::{Fleet, Plane, Search, Target, Watch};
 use crate::time::Epoch;
 use crate::tle::Sgp4;

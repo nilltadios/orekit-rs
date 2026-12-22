@@ -6,7 +6,7 @@ use super::{inclination_vector, mean_elements, true_to_eccentric, Model, Rejecte
 use crate::math::fast::{acos, atan, cbrt, cos, exp, powi, sin, sin_cos, TWO_PI};
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
-use crate::orbits::{Anomaly, Keplerian};
+use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::time::Epoch;
 use std::f64::consts::PI;
 
@@ -118,7 +118,7 @@ impl BrouwerLyddane {
         let (si2, ci_2) = sin_cos(0.5 * mean.i);
         let mixed = ci * (2.0 - 5.0 * ci);
         Ok(Self {
-            start, mu: field.mu, mean, mean_anomaly: mean.anomaly(Anomaly::Mean), m2, n0,
+            start, mu: field.mu, mean, mean_anomaly: mean.angle(Anomaly::Mean), m2, n0,
             rates: [1.0 + l_rate, g_rate, h_rate],
             drag: [coef * mean.a, coef * e * n2],
             eta: [n, n2, n3, t8],
@@ -154,7 +154,7 @@ impl BrouwerLyddane {
         };
         let mean = mean_elements(orbit, equinoctial(&orbit), field.radius, search, theory, |x| {
             let (p, v) = state(x, orbit_mu);
-            Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric)
+            Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric).expect("Keplerian elements describe any orbit")
         })?;
         Self::from_mean(start, mean, field, m2)
     }
@@ -250,14 +250,14 @@ impl Model for BrouwerLyddane {
 fn check(k: &Keplerian) -> Result<(), Rejected> {
     if k.a * (1.0 - k.e) < 0.0 { return Err(Rejected::ConicMismatch); }
     if k.e < 0.0 { return Err(Rejected::NegativeEccentricity); }
-    if k.a <= 0.0 && 1.0 + k.e * cos(k.anomaly(Anomaly::True)) <= 0.0 { return Err(Rejected::AnomalyOutOfRange); }
+    if k.a <= 0.0 && 1.0 + k.e * cos(k.angle(Anomaly::True)) <= 0.0 { return Err(Rejected::AnomalyOutOfRange); }
     Ok(())
 }
 
 fn equinoctial(k: &Keplerian) -> [f64; 6] {
     let perigee = k.perigee + k.node;
     let [hx, hy] = inclination_vector(k.i, k.node);
-    [k.a, k.e * cos(perigee), k.e * sin(perigee), hx, hy, perigee + k.anomaly(Anomaly::True)]
+    [k.a, k.e * cos(perigee), k.e * sin(perigee), hx, hy, perigee + k.angle(Anomaly::True)]
 }
 
 /// Position and velocity for equinoctial elements with true longitude argument.

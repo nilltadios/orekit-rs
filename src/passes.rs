@@ -8,7 +8,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::frames::{teme_to_gcrf_static, Earth};
 use crate::ground::Station;
 use crate::math::{Convention, Rotation, Vector3};
-use crate::orbits::Keplerian;
+use crate::orbits::{Elements, Keplerian};
 use crate::propagation::events::{next_check, walk, At, EventState, Lost, Track};
 use crate::propagation::{Action, Event, Occurrence, Sunlight};
 use crate::time::Epoch;

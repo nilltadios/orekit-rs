@@ -1,0 +1,97 @@
+//! Equinoctial elements, regular for circular and equatorial orbits (except retrograde equatorial ones).
+use super::{argument, mean_motion, Anomaly, Elements, Response};
+use crate::math::fast::{atan2, sin_cos};
+use crate::math::Vector3;
+
+/// Semi-major axis (m), eccentricity vector (ex, ey), inclination vector (hx, hy) and longitude argument (rad),
+/// for elliptic orbits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Equinoctial { pub a: f64, pub ex: f64, pub ey: f64, pub hx: f64, pub hy: f64, pub longitude: f64, pub kind: Anomaly }
+
+impl Equinoctial {
+    /// Converts a longitude argument.
+    pub fn convert(from: Anomaly, x: f64, ex: f64, ey: f64, to: Anomaly) -> f64 {
+        argument::convert(from, x, ex, ey, to, |x, ex_sin, ey_cos| x - ex_sin + ey_cos)
+    }
+
+    /// Position and velocity where the eccentric longitude argument has this sine and cosine.
+    fn place(&self, mu: f64, (s, c): (f64, f64)) -> (Vector3, Vector3) {
+        let Self { a, ex, ey, hx, hy, .. } = *self;
+        let (hx2, hy2) = (hx * hx, hy * hy);
+        let h = 1.0 / (1.0 + hx2 + hy2);
+        let u = Vector3::new((1.0 + hx2 - hy2) * h, 2.0 * hx * hy * h, -2.0 * hy * h);
+        let v = Vector3::new(u.y, (1.0 - hx2 + hy2) * h, 2.0 * hx * h);
+        let (exey, ex2, ey2) = (ex * ey, ex * ex, ey * ey);
+        let beta = 1.0 / (1.0 + (1.0 - (ex2 + ey2)).sqrt());
+        let e_cos = ex * c + ey * s;
+        let x = a * ((1.0 - beta * ey2) * c + beta * exey * s - ex);
+        let y = a * ((1.0 - beta * ex2) * s + beta * exey * c - ey);
+        let factor = (mu / a).sqrt() / (1.0 - e_cos);
+        let dx = factor * (-s + beta * ey * e_cos);
+        let dy = factor * (c - beta * ex * e_cos);
+        (u.scale(x) + v.scale(y), u.scale(dx) + v.scale(dy))
+    }
+
+    /// Partial derivatives with respect to velocity, with the mean longitude argument.
+    fn mean_partials(&self, mu: f64, p: Vector3, v: Vector3) -> [Vector3; 6] {
+        let Self { a, ex, ey, hx, hy, .. } = *self;
+        let sqrt_mu_a = (a * mu).sqrt();
+        let epsilon = (1.0 - (ex * ex + ey * ey)).sqrt();
+        let beta = 1.0 / (1.0 + epsilon);
+        let (hx2, hy2, hxhy) = (hx * hx, hy * hy, hx * hy);
+        // equinoctial frame
+        let f = Vector3::new(1.0 - hy2 + hx2, 2.0 * hxhy, -2.0 * hy).normalize();
+        let g = Vector3::new(2.0 * hxhy, 1.0 + hy2 - hx2, 2.0 * hx).normalize();
+        let w = p.cross(v).normalize();
+        let (x, y, dx, dy) = (p.dot(f), p.dot(g), v.dot(f), v.dot(g));
+        let d = (hx * y - hy * x) / sqrt_mu_a;
+        let ex_v = Vector3::combine([(2.0 * x * dy - dx * y) / mu, -y * dy / mu, -ey * d / epsilon], [g, f, w]);
+        let ey_v = Vector3::combine([(2.0 * dx * y - x * dy) / mu, -x * dx / mu, ex * d / epsilon], [f, g, w]);
+        let h = (1.0 + hx2 + hy2) / (2.0 * sqrt_mu_a * epsilon);
+        let longitude = Vector3::combine([-2.0 / sqrt_mu_a, ex * beta, -ey * beta, d], [p, ey_v, ex_v, w]);
+        [v.scale(2.0 * (a * a) / mu), ex_v, ey_v, w.scale(h * x), w.scale(h * y), longitude]
+    }
+}
+
+impl Elements for Equinoctial {
+    fn new([a, ex, ey, hx, hy, longitude]: [f64; 6], kind: Anomaly) -> Self { Self { a, ex, ey, hx, hy, longitude, kind } }
+    fn elements(&self) -> [f64; 6] { [self.a, self.ex, self.ey, self.hx, self.hy, self.longitude] }
+    fn refused(&self) -> bool { self.ex * self.ex + self.ey * self.ey >= 1.0 }
+    fn angle(&self, kind: Anomaly) -> f64 { Self::convert(self.kind, self.longitude, self.ex, self.ey, kind) }
+
+    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
+        let r = p.norm();
+        let energy = r * v.norm_sq() / mu;
+        let a = r / (2.0 - energy);
+        if a <= 0.0 { return None; }
+        let w = p.cross(v).normalize();
+        let d = 1.0 / (1.0 + w.z);
+        let (c, s) = ((p.x - d * p.z * w.x) / r, (p.y - d * p.z * w.y) / r);
+        let (e_sin, e_cos) = (p.dot(v) / (mu * a).sqrt(), energy - 1.0);
+        let e2 = e_cos * e_cos + e_sin * e_sin;
+        let (f, g) = (e_cos - e2, (1.0 - e2).sqrt() * e_sin);
+        let k = Self { a, ex: a * (f * c + g * s) / r, ey: a * (f * s - g * c) / r, hx: -d * w.y, hy: d * w.x, longitude: atan2(s, c), kind: Anomaly::True };
+        Some(Self { longitude: k.angle(kind), kind, ..k })
+    }
+
+    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
+        let w = p.cross(v).normalize();
+        let (hx, hy) = if w.x * w.x + w.y * w.y == 0.0 && w.z < 0.0 { (f64::NAN, f64::NAN) } else { (-w.y / (1.0 + w.z), w.x / (1.0 + w.z)) };
+        Some(Self { hx, hy, ..Self::from_state(p, v, mu, kind)? })
+    }
+
+    fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) { self.place(mu, sin_cos(self.angle(Anomaly::Eccentric))) }
+
+    fn shifted(&self, mu: f64, dt: f64) -> Self {
+        if dt == 0.0 { return *self; }
+        Self { longitude: self.angle(Anomaly::Mean) + dt * mean_motion(self.a, mu), kind: Anomaly::Mean, ..*self }
+    }
+
+    fn response(&self, mu: f64) -> Response {
+        let (_, at, rate) = argument::locate(self.kind, self.longitude, self.ex, self.ey, (mu / self.a).sqrt() / self.a);
+        let (position, velocity) = self.place(mu, at);
+        let mut partials = self.mean_partials(mu, position, velocity);
+        partials[5] = argument::partials(self.kind, self.ex, self.ey, at, [partials[1], partials[2], partials[5]]);
+        Response { position, velocity, partials, rate }
+    }
+}

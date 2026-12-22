@@ -133,7 +133,7 @@ fn true_to_eccentric(ex: f64, ey: f64, l: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orbits::{Anomaly, Keplerian};
+    use crate::orbits::{Anomaly, Elements, Keplerian};
 
     const EARTH: Zonal = Zonal { radius: 6378136.46, mu: 3.986004415e14, c: [-1.08262631303e-3, 2.53248017972e-6, 1.61994537014e-6, 2.27888264414e-7, -5.40618601332e-7] };
 

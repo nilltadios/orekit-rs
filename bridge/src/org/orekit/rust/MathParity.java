@@ -6,6 +6,7 @@ import java.util.SplittableRandom;
 import java.util.function.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
+import org.hipparchus.util.MathArrays;
 import org.hipparchus.util.MathUtils;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -79,7 +80,7 @@ public final class MathParity {
 
     static void geometry(int n) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = arena.allocate(JAVA_DOUBLE, 7), out = arena.allocate(JAVA_DOUBLE, 22);
+            MemorySegment in = arena.allocate(JAVA_DOUBLE, 7), out = arena.allocate(JAVA_DOUBLE, 23);
             SplittableRandom r = new SplittableRandom(7);
             long bad = 0;
             String first = "";
@@ -95,13 +96,14 @@ public final class MathParity {
                 Vector3D x = u.crossProduct(v), e = c.applyTo(v), f = d.applyInverseTo(u), l = new Vector3D(p[6], u, 2.5, v, -1.25, x);
                 double[] want = {u.dotProduct(v), Vector3D.angle(u, v), u.getAlpha(), u.getDelta(), x.getX(), x.getY(), x.getZ(),
                     e.getX(), e.getY(), e.getZ(), f.getX(), f.getY(), f.getZ(), l.getX(), l.getY(), l.getZ(), c.getAngle(),
-                    c.getQ0(), c.getQ1(), c.getQ2(), c.getQ3(), d.getAxis(RotationConvention.VECTOR_OPERATOR).getX()};
+                    c.getQ0(), c.getQ1(), c.getQ2(), c.getQ3(), d.getAxis(RotationConvention.VECTOR_OPERATOR).getX(),
+                    MathArrays.linearCombination(new double[] {p[0], p[1], p[2], -p[2], -p[0], -p[1]}, new double[] {p[3], p[4], p[5], p[5], p[3], p[4] * (1 + 1e-15)})};
                 for (int i = 0; i < want.length; i++) {
                     double got = out.getAtIndex(JAVA_DOUBLE, i);
                     if (!same(want[i], got) && bad++ == 0) first = "first: value " + i + " java=" + want[i] + " rust=" + got;
                 }
             }
-            report("geometry", bad, n * 22, first);
+            report("geometry", bad, n * 23, first);
         }
     }
 
@@ -127,6 +129,7 @@ public final class MathParity {
         one("sinh", 17, n, 30, FastMath::sinh);
         one("tanh", 18, n, 30, FastMath::tanh);
         one("asinh", 19, n, 1e5, FastMath::asinh);
+        one("cosh", 20, n, 30, FastMath::cosh);
         two("atan2", 0, n, 1e7, 1e7, FastMath::atan2);
         two("pow", 1, n, 100, 30, FastMath::pow);
         two("hypot", 2, n, 1e7, 1e7, FastMath::hypot);

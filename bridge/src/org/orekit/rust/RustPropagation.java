@@ -3,16 +3,18 @@ package org.orekit.rust;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.orbits.*;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** Numerical propagation of many satellites (Dormand-Prince 8(5,3), Cartesian coordinates in GCRF). */
+/** Numerical propagation of many satellites (Dormand-Prince 8(5,3), in GCRF). */
 public final class RustPropagation {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4 + 8;
+    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4;
 
     /**
      * What all satellites have in common.
@@ -24,18 +26,34 @@ public final class RustPropagation {
      * @param bulge exponent of the Harris-Priester day-night bulge
      * @param radius Earth radius (m), for its shadow and for drag
      * @param flattening Earth flattening, likewise
-     * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
      * @param tides solid and ocean tides, or null; solid tides need an ephemeris with the Sun
+     * @param variables what to integrate, to which the tolerances of the jobs apply; Orekit's default is EQUINOCTIAL
+     * @param angle the angle in it; Orekit's default is ECCENTRIC
+     * @param elements the jobs and results hold these variables instead of Cartesian states; see {@link #pack}
+     * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
      */
     public record Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
-        double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides) {
+        double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides,
+        OrbitParamsType variables, PositionAngleType angle, boolean elements) {
         public Settings {
             if (tides != null && tides.solid && ephemeris == null) throw new IllegalArgumentException("solid tides need an ephemeris");
         }
-        /** Without tides. */
+
+        /** Cartesian integration. */
+        public Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
+            double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides) {
+            this(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, false);
+        }
+
+        /** Cartesian integration without tides. */
         public Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
             double radius, double flattening, double minStep, double maxStep, boolean fast, int threads) {
             this(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, null);
+        }
+
+        /** The same forces, integrating other variables. */
+        public Settings integrating(OrbitParamsType variables, PositionAngleType angle, boolean elements) {
+            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements);
         }
         /** Gravity field only. */
         public static Settings of(RustGravity gravity, double mu, boolean fast, int threads) {
@@ -54,11 +72,14 @@ public final class RustPropagation {
     }
 
     /**
-     * States as x, y, z, vx, vy, vz, mass, NaN where a propagation failed.
+     * States as x, y, z, vx, vy, vz (or elements), mass, NaN where a propagation failed.
      * @param last state of each satellite at its end
      * @param sampled states by satellite and date, NaN outside a satellite's span
      */
     public record Result(double[][] last, double[][][] sampled, long evaluations) { }
+
+    /** Six elements, in the order of OrbitParamsType.mapOrbitToArray, in the place of a job's position and velocity. */
+    public static PVCoordinates pack(double[] e) { return new PVCoordinates(new Vector3D(e[0], e[1], e[2]), new Vector3D(e[3], e[4], e[5])); }
 
     /** @param dates where to give intermediate states, going from the start towards the end of the jobs; may be empty */
     public static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates) {
@@ -88,8 +109,11 @@ public final class RustPropagation {
             int[] flags = {RustEphemeris.bits(set.bodies), set.relativity ? 1 : 0, set.fast ? 1 : 0, set.threads};
             MemorySegment.copy(flags, 0, t, JAVA_INT, 72, 4);
             t.set(ADDRESS, 88, set.tides == null ? MemorySegment.NULL : set.tides.handle);
+            int[] integrated = {RustElements.id(set.variables), RustElements.id(set.angle), set.elements ? 1 : 0};
+            MemorySegment.copy(integrated, 0, t, JAVA_INT, 96, 3);
             MemorySegment epochs = RustTles.epochs(arena, dates);
             long failed = (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls);
+            if (failed < 0) throw new IllegalArgumentException("unknown variables");
             double[][] last = new double[n][];
             double[][][] sampled = new double[n][m][];
             for (int i = 0; i < n; i++) {
