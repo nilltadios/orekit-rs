@@ -7,6 +7,7 @@ pub mod bodies;
 pub mod ellipsoid;
 pub mod ffi;
 pub mod frames;
+pub mod lambert;
 pub mod math;
 pub mod orbits;
 pub mod propagation;

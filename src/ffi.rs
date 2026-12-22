@@ -5,6 +5,7 @@ use crate::atmosphere::{msis::Seasons, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
+use crate::lambert::Lambert;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
 use crate::propagation::{propagate, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight};
@@ -13,7 +14,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 10;
+pub const ABI_VERSION: i32 = 11;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -454,4 +455,34 @@ pub unsafe extern "C" fn orekit_rs_geodetic(radius: f64, flattening: f64, back: 
             [g.latitude, g.longitude, g.altitude]
         };
     }
+}
+
+/// Solves `n` Lambert problems. Each is x1, y1, z1, x2, y2, z2 (m) and the time of flight (s). Each gets
+/// `2 * revolutions + 1` slots of start and end velocity: the direct transfer, then the low and high path for every
+/// number of full revolutions. Slots without a solution are NaN. Returns the number of solutions.
+/// # Safety
+/// `problems` must point to `n` problems and `out` to `n * (2 * revolutions + 1)` slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_lambert(mu: f64, posigrade: i32, revolutions: u32, n: usize, problems: *const [f64; 7], out: *mut [f64; 6], threads: i32) -> i64 {
+    let slots = 2 * revolutions as usize + 1;
+    let (problems, out) = unsafe { (slice::from_raw_parts(problems, n), slice::from_raw_parts_mut(out, n * slots)) };
+    let run = |problems: &[[f64; 7]], out: &mut [[f64; 6]]| {
+        out.fill([f64::NAN; 6]);
+        let mut found = 0;
+        for (p, out) in problems.iter().zip(out.chunks_exact_mut(slots)) {
+            let Some(l) = Lambert::new(mu, posigrade != 0, Vector3::new(p[0], p[1], p[2]), Vector3::new(p[3], p[4], p[5]), p[6]) else { continue };
+            let more = (1..=revolutions.min(l.max_revolutions())).flat_map(|k| l.with_revolutions(k));
+            for (o, t) in out.iter_mut().zip(std::iter::once(l.direct()).chain(more)) {
+                let Some(t) = t else { continue };
+                *o = [t.start.x, t.start.y, t.start.z, t.end.x, t.end.y, t.end.z];
+                found += 1;
+            }
+        }
+        found
+    };
+    let size = n.div_ceil(threads.max(1) as usize).max(1);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = problems.chunks(size).zip(out.chunks_mut(size * slots)).map(|(p, o)| scope.spawn(move || run(p, o))).collect();
+        parts.into_iter().map(|part| part.join().unwrap()).sum()
+    })
 }
