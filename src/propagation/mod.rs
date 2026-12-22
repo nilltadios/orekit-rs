@@ -162,8 +162,8 @@ impl Problem<7> for Motion<'_> {
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
         match self.source(event.event) {
-            Some((m, Source::Impulse(i))) => {
-                let y = self.forces.after_impulse(m, i, self.forward, date, self.variables, y, &mut self.work);
+            Some((_, Source::Impulse(i))) => {
+                let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, &mut self.work);
                 self.left_range |= y.is_none();
                 // Orekit goes on from the date
                 return (date.since(self.start), y.unwrap_or([f64::NAN; 7]));

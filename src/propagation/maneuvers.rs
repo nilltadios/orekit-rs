@@ -183,7 +183,8 @@ impl Forces<'_> {
     }
 
     /// State right after impulse `i`; `None` if the variables cannot describe it.
-    pub(super) fn after_impulse(&self, m: &Maneuvers, i: usize, forward: bool, date: Epoch, variables: Variables, y: &State, work: &mut Work) -> Option<State> {
+    pub(super) fn after_impulse(&self, i: usize, forward: bool, date: Epoch, variables: Variables, y: &State, work: &mut Work) -> Option<State> {
+        let m = self.maneuvers?;
         let impulse = &m.impulses[i];
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
