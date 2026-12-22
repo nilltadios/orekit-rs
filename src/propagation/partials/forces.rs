@@ -70,7 +70,7 @@ impl Along for Partials<'_> {
     fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
         let (a, jacobian) = field.acceleration_and_jacobian(cs, q.apply(p), work, &mut self.work);
         let a = q.apply_inverse(a);
-        let r = matrix(q);
+        let r = q.matrix();
         let half: [[f64; 3]; 3] = from_fn(|i| from_fn(|j| r[0][i] * jacobian[0][j] + r[1][i] * jacobian[1][j] + r[2][i] * jacobian[2][j]));
         for (row, half) in self.factor.iter_mut().zip(&half) {
             for j in 0..3 { row[j] += half[0] * r[0][j] + half[1] * r[1][j] + half[2] * r[2][j]; }
@@ -156,12 +156,4 @@ impl Along for Partials<'_> {
         let r2 = p.norm_sq();
         self.add::<3, 4>(p.scale(-((r2.sqrt() * r2).inverse() * Gradient::variable(3, mu))), Parameter::CentralAttraction);
     }
-}
-
-/// Matrix of a change of frame.
-fn matrix(q: Rotation) -> [[f64; 3]; 3] {
-    let Rotation { q0, q1, q2, q3 } = q;
-    [[2.0 * (q0 * q0 + q1 * q1) - 1.0, 2.0 * (q1 * q2 + q0 * q3), 2.0 * (q1 * q3 - q0 * q2)],
-     [2.0 * (q1 * q2 - q0 * q3), 2.0 * (q0 * q0 + q2 * q2) - 1.0, 2.0 * (q2 * q3 + q0 * q1)],
-     [2.0 * (q1 * q3 + q0 * q2), 2.0 * (q2 * q3 - q0 * q1), 2.0 * (q0 * q0 + q3 * q3) - 1.0]]
 }
