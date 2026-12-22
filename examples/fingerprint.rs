@@ -1,17 +1,21 @@
 //! Prints one hash per part of the library, over the exact bits of its results on fixed inputs, to compare machines:
-//! `fingerprint <orekit-data folder> <TLE file> <SP3 file> [threads]`. Used by tools/check-machine.sh.
+//! `fingerprint <orekit-data folder> <folder with tles, orbits.sp3, navigation/ and oem/> [threads]`. Used by tools/check-machine.sh.
 //! Times go to standard error.
 use orekit_rs::analytical::{self, BrouwerLyddane, Circular, EcksteinHechler, Search as Mean, Zonal};
 use orekit_rs::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use orekit_rs::bodies::{Body, Ephemeris, Moment};
+use orekit_rs::attitude::Attitude;
 use orekit_rs::ellipsoid::Ellipsoid;
-use orekit_rs::frames::{map_dates, teme_to_gcrf, Earth, Eop, NutationGrid, Spin};
+use orekit_rs::ephemeris::Oem;
+use orekit_rs::frames::{map_dates, teme_to_gcrf, Conventions, Earth, EarthFrame, Eop, NutationGrid, Spin};
+use orekit_rs::gnss::{self, glonass, Messages};
 use orekit_rs::ground::Station;
 use orekit_rs::lambert::Lambert;
-use orekit_rs::math::{fast, Rotation, Vector3};
+use orekit_rs::lof::{Axes, Lof};
+use orekit_rs::math::{fast, Convention, Rotation, Vector3};
 use orekit_rs::orbits::{propagate_kepler, Anomaly, Elements, Equinoctial, Keplerian};
 use orekit_rs::passes::{Fleet, Plane, Search, Target, Watch};
-use orekit_rs::propagation::{propagate, Forces, GravityFile, Steps, Sunlight, Variables};
+use orekit_rs::propagation::{self, propagate, Burn, Cost, Forces, GravityFile, Impulse, Maneuvers, Steps, Sunlight, Trigger, Variables};
 use orekit_rs::sp3::Sp3;
 use orekit_rs::tides::{OceanTides, SolidTides, Tides, Waves};
 use orekit_rs::time::{DateTime, Epoch, Scale, Utc};
@@ -52,6 +56,14 @@ impl Hash {
     }
     fn all(&mut self, x: &[f64]) { for &x in x { self.add(x); } }
     fn vector(&mut self, v: Vector3) { self.all(&[v.x, v.y, v.z]); }
+    fn spin(&mut self, s: &Spin) { self.all(&[s.rotation.q0, s.rotation.q1, s.rotation.q2, s.rotation.q3]); self.vector(s.rate); }
+}
+
+/// The files of a folder, in the order of their names.
+fn files(folder: &Path) -> Vec<Vec<u8>> {
+    let mut all: Vec<_> = fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).collect();
+    all.sort();
+    all.iter().map(|f| fs::read(f).unwrap()).collect()
 }
 
 impl Drop for Hash {
@@ -85,15 +97,16 @@ fn functions(r: &mut Random) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let threads: usize = args.get(3).map_or(4, |t| t.parse().unwrap());
+    let threads: usize = args.get(2).map_or(4, |t| t.parse().unwrap());
     let path = |f: &str| Path::new(&args[0]).join(f);
+    let input = |f: &str| Path::new(&args[1]).join(f);
     let read = |f: &str| fs::read_to_string(path(f)).unwrap();
     let mut r = Random(1);
     functions(&mut r);
 
     let utc = Utc::parse_tai_utc_dat(&read("tai-utc.dat")).unwrap();
     let finals = read("Earth-Orientation-Parameters/IAU-2000/finals2000A.all");
-    let sp3 = Sp3::parse(&fs::read_to_string(&args[2]).unwrap(), &utc).unwrap();
+    let sp3 = Sp3::parse(&fs::read_to_string(input("orbits.sp3")).unwrap(), &utc).unwrap();
     let weather = SpaceWeather::parse(&read("CSSI-Space-Weather-Data/SpaceWeather-All-v1.2.txt"), &utc).unwrap();
     let start = Scale::Tt.to_epoch(&DateTime::new(2024, 3, 1, 0, 0, 0.0).unwrap());
     let planets = Ephemeris::parse(&fs::read(path("DE-440-ephemerides/lnxp1990.440")).unwrap(), &Body::ALL, Some((start.shifted(-4e7), start.shifted(4e7)))).unwrap();
@@ -101,7 +114,7 @@ fn main() {
     let solid = SolidTides::new(RADIUS, MU, true, true);
     let gravity = GravityFile::parse(&fs::read(path("Potential/eigen-6s.gfc")).unwrap(), 36, 36).unwrap().gravity(start).unwrap();
     let tles: Vec<Tle> = {
-        let text = fs::read_to_string(&args[1]).unwrap();
+        let text = fs::read_to_string(input("tles")).unwrap();
         let lines: Vec<&str> = text.lines().filter(|l| l.is_ascii() && l.len() >= 69).map(|l| &l[..69]).collect();
         lines.windows(2).filter(|l| l[0].starts_with("1 ") && l[1].starts_with("2 ")).map(|l| Tle::parse(l[0], l[1], &utc).unwrap()).collect()
     };
@@ -113,12 +126,12 @@ fn main() {
         let dates: Vec<Epoch> = (0..2000).map(|_| start.shifted(r.between(-1.5e9, 6e8))).collect();
         let mut spins = vec![Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO }; dates.len()];
         map_dates(&dates, &mut spins, threads, |d| teme_to_gcrf(d).then(&earth.gcrf_to_itrf(d, None)));
-        for s in &spins { h.all(&[s.rotation.q0, s.rotation.q1, s.rotation.q2, s.rotation.q3]); h.vector(s.rate); }
+        for s in &spins { h.spin(s); }
     }
     {
         let mut h = Hash::new("Earth rotation, fast");
         let grid = NutationGrid::new(start, start.shifted(1e6));
-        for _ in 0..2000 { let s = earth.gcrf_to_itrf(start.shifted(r.between(0.0, 1e6)), Some(&grid)); h.all(&[s.rotation.q0, s.rotation.q1, s.rotation.q2, s.rotation.q3]); h.vector(s.rate); }
+        for _ in 0..2000 { h.spin(&earth.gcrf_to_itrf(start.shifted(r.between(0.0, 1e6)), Some(&grid))); }
     }
     {
         let mut h = Hash::new("Sun, Moon and planets");
@@ -227,6 +240,86 @@ fn main() {
             match propagate(&forces, variables, start, &y, start.shifted(span), &steps, &wanted, |_, y| h.all(y)) {
                 Ok(o) => { h.all(&o.y); h.add(o.calls as f64); }
                 Err(_) => h.add(f64::NAN),
+            }
+        }
+    }
+    // new parts go here, so that the random inputs of the others stay the same
+    for (name, conventions) in [("Earth frames, 1996", Conventions::Iers1996), ("Earth frames, 2003", Conventions::Iers2003), ("Earth frames, 2010", Conventions::Iers2010)] {
+        let mut h = Hash::new(name);
+        let mut eop = earths[1].eop.clone();
+        eop.conventions = conventions;
+        let earth = Earth { eop, utc: utc.clone() };
+        for id in (0..12).chain([1993, 2014, 2020]) {
+            let frame = EarthFrame::from_id(id).unwrap();
+            for _ in 0..100 {
+                let t = earth.transform(EarthFrame::Gcrf, frame, start.shifted(r.between(-7e8, 5e7)));
+                h.vector(t.translation); h.vector(t.velocity); h.spin(&t.spin);
+            }
+        }
+    }
+    let all_axes = [Axes::Tnw, Axes::Qsw, Axes::LvlhCcsds, Axes::Vnc, Axes::Eqw, Axes::Ntw, Axes::Enu, Axes::Ned];
+    {
+        let mut h = Hash::new("local orbital frames");
+        for _ in 0..2000 {
+            let (p, v) = r.orbit(0.7).position_velocity(MU);
+            let a = p.scale(-MU / (p.norm_sq() * p.norm()));
+            for axes in all_axes { for a in [a, Vector3::ZERO] { h.spin(&Lof { axes, inertial: false }.transform(p, v, a).spin); } }
+        }
+    }
+    {
+        let mut h = Hash::new("manoeuvres");
+        for i in 0..8 {
+            let (p, v) = r.orbit(0.2).position_velocity(MU);
+            let span = if i % 2 == 0 { 4e4 } else { -4e4 };
+            let watch = propagation::Watch { max_check: 300.0, threshold: 1e-6, max_calls: 100, increasing: Some(true) };
+            let offset = Rotation::from_axis_angle(Vector3::new(1.0, 2.0, 3.0), 0.3, Convention::VectorOperator);
+            let local = |k: usize| Attitude::Local(Lof { axes: all_axes[k % 8], inertial: false }, offset);
+            let push = Vector3::new(0.1, 0.02, -0.03);
+            let impulse = |trigger, attitude| Impulse { trigger, delta_v: push, isp: 300.0, cost: Cost::Norm, attitude };
+            let maneuvers = Maneuvers { earth,
+                burns: vec![Burn::new(start.shifted(0.2 * span), 900.0, 2.0, 250.0, push, Cost::SumOfComponents, local(i)), Burn::new(start.shifted(0.6 * span), 1500.0, 1.0, 250.0, push, Cost::Norm, Attitude::Nadir(ellipsoid))],
+                impulses: vec![impulse(Trigger::Date(start.shifted(0.4 * span)), Attitude::Centre(ellipsoid)), impulse(Trigger::Node(watch), local(i + 1)), impulse(Trigger::Apside(watch), Attitude::Fixed(offset))] };
+            let steps = Steps { min: 1e-6, max: 1000.0, absolute: [1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6], relative: [1e-14; 7] };
+            let wanted: Vec<Epoch> = (0..50).map(|k| start.shifted(span * k as f64 / 50.0)).collect();
+            match propagate(&Forces { maneuvers: Some(&maneuvers), ..full() }, Variables::Cartesian, start, &[p.x, p.y, p.z, v.x, v.y, v.z, 500.0], start.shifted(span), &steps, &wanted, |_, y| h.all(y)) {
+                Ok(o) => { h.all(&o.y); h.add(o.calls as f64); }
+                Err(_) => h.add(f64::NAN),
+            }
+        }
+    }
+    let navigation: Vec<Messages> = files(&input("navigation")).iter().filter_map(|f| Messages::rinex(&String::from_utf8_lossy(f), &utc, None).ok()).collect();
+    {
+        let mut h = Hash::new("broadcast orbits and clocks");
+        for b in navigation.iter().flat_map(|m| &m.broadcasts) {
+            let dates: Vec<Epoch> = (0..20).map(|i| b.toe.date.shifted(400.0 * i as f64)).collect();
+            let (mut states, mut clocks) = ([[0.0; 6]; 20], [[0.0; 3]; 20]);
+            gnss::propagate(&[*b], &dates, None, &mut states, 1);
+            gnss::clocks(&[*b], &dates, &states, &mut clocks, 1);
+            h.all(b.elements.as_slice()); h.all(b.harmonics.as_flattened()); h.all(states.as_flattened()); h.all(clocks.as_flattened());
+        }
+        for s in navigation.iter().flat_map(|m| &m.sbas) {
+            let mut state = [[0.0; 6]];
+            gnss::propagate(&[*s], &[s.date.shifted(100.0)], None, &mut state, 1);
+            h.all(&state[0]);
+        }
+    }
+    {
+        let mut h = Hash::new("GLONASS orbits");
+        let settings = glonass::Settings { step: 60.0, moon: planets.gm(Body::Moon), sun: planets.gm(Body::Sun) };
+        for s in navigation.iter().flat_map(|m| &m.glonass).step_by(5) {
+            let dates: Vec<Epoch> = (0..10).map(|i| s.date.shifted(500.0 * i as f64)).collect();
+            let mut states = [[0.0; 6]; 10];
+            glonass::propagate(&[*s], &utc, settings, &dates, &mut states, 1);
+            h.all(states.as_flattened());
+        }
+    }
+    {
+        let mut h = Hash::new("ephemeris messages");
+        for f in files(&input("oem")) {
+            let Ok(oem) = Oem::parse(&f, &utc, 1) else { h.add(-1.0); continue };
+            for s in &oem.file.segments {
+                h.all(s.points.iter().flat_map(|p| p.state).collect::<Vec<_>>().as_flattened());
+                for _ in 0..50 { h.add(s.state(s.start.shifted(r.between(0.0, s.stop.since(s.start)))).map_or(-1.0, |s| s.as_flattened().iter().sum())); }
             }
         }
     }
