@@ -5,7 +5,18 @@ without any Rust code. Nothing has been reported upstream. The port copies the b
 aims to match; F5 to F7 concern code paths it does
 not have, and the Rust gravity file reader avoids F9 and F10.
 
+A1 to A3, about the analytical propagators, are in the same program; the port copies all three.
+
 ## Affects results
+
+**A1. Brouwer-Lyddane positions are tens of kilometres off, and mean elements are often not found.**
+Started from osculating elements at 7,200 km perigee, 97 degrees inclination and e = 0.002, the propagator is 29 km from
+a numerical integration of the same zonal terms after 600 s; `EcksteinHechlerPropagator` is 61 m from it. With e = 0.3 it
+is 20 km off. Its velocity differs from the derivative of its position by up to 55 m/s, and this shrinks 1000 times when
+the zonal terms do: the error is of first order in J2, the order the theory is meant to cover. The conversion from
+osculating to mean elements fails after the default 200 iterations for 264 of 1,000 random orbits with e below 0.002, and
+a tolerance 1000 times larger does not help (262). The present form of these formulas dates from commit `adf66daf2`
+(2024-09-23).
 
 **F7. UT1 is one second off during a leap second in the field (automatic differentiation) version.**
 At 2016-12-31T23:59:60.5, `UT1Scale.offsetFromTAI` gives -36.4087 s for an `AbsoluteDate` but -37.4087 s for a
@@ -33,7 +44,12 @@ in orekit-data, is in the older 1.0 format and is not affected.
 **F10. Dates outside every interval of an ICGEM 2.0 file end in a `NullPointerException`** from
 `PiecewiseSphericalHarmonics.onDate(...).getRawCnm`, with nothing that points to the date or the file.
 
+**A2. Brouwer-Lyddane accepts mean orbits close to 180 degrees of inclination and returns NaN.** At 179.9 and
+180 degrees with e = 0.1, positions are NaN without any exception.
+
 ## Small or internal
+
+**A3. `FixedPointConverter` reports one iteration too many when it fails:** "after 201 iterations" with a limit of 200.
 
 **F5. `EOPHistory.getEOPHistoryWithoutCachedTidalCorrection()` adds tides to a history built without them.**
 For a `simpleEOP = true` history, UT1-UTC changes from -0.0033907 to -0.0034228 s.
