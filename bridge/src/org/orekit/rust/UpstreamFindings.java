@@ -3,8 +3,10 @@ package org.orekit.rust;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
+import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
@@ -21,6 +23,7 @@ import org.orekit.files.stk.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.maneuvers.*;
+import org.orekit.forces.radiation.*;
 import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
@@ -650,9 +653,70 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Derivative of the lighting ratio along the orbit (1/m) next to the edges of the shadow, and the matrix with sunlight. */
+    static void shadow() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH;
+        CelestialBody sunBody = CelestialBodyFactory.getSun();
+        double radius = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, mu = Constants.EIGEN5C_EARTH_MU;
+        var earth = new OneAxisEllipsoid(radius, 0, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var craft = new IsotropicRadiationSingleCoefficient(5, 1.3);
+        var classic = new SolarRadiationPressure(sunBody, earth, craft);
+        var newer = new ConicallyShadowedLightFluxModel(Constants.SUN_RADIUS, sunBody, radius);
+        Vector3D sun = sunBody.getPosition(t0, gcrf).normalize(), side = sun.orthogonal();
+        // on a circle of 7000 km through the shadow, by the distance along it (m)
+        java.util.function.DoubleFunction<Vector3D> at = x -> new Vector3D(-7e6 * Math.cos(x / 7e6), sun, 7e6 * Math.sin(x / 7e6), side);
+        java.util.function.DoubleFunction<SpacecraftState> state = x -> new SpacecraftState(new CartesianOrbit(new PVCoordinates(at.apply(x), new Vector3D(7.5e3, side)), gcrf, t0, mu));
+        double[] edges = new double[2];
+        for (int k = 0; k < 2; k++) {
+            double low = 5e6, high = 9e6;
+            while (Math.nextUp(low) < high && high - low > 1e-8) {
+                double x = (low + high) / 2;
+                if (k == 0 ? classic.getLightingRatio(state.apply(x)) == 0 : classic.getLightingRatio(state.apply(x)) < 1) low = x; else high = x;
+            }
+            edges[k] = high;
+        }
+        GradientField one = GradientField.getField(1);
+        for (int k = 0; k < 2; k++) for (double away : new double[] {100, 1, 1e-2, 1e-3, 1e-4, 1e-5}) {
+            double x = edges[k] + (k == 0 ? away : -away);
+            Gradient angle = Gradient.variable(1, 0, x).divide(7e6);
+            var p = new FieldVector3D<>(angle.cos().multiply(-7e6), sun).add(new FieldVector3D<>(angle.sin().multiply(7e6), side));
+            var pv = new FieldPVCoordinates<>(p, new FieldVector3D<>(one, new Vector3D(7.5e3, side)));
+            var s = new FieldSpacecraftState<>(new FieldCartesianOrbit<>(pv, gcrf, new FieldAbsoluteDate<>(one, t0), one.getZero().newInstance(mu)));
+            newer.init(state.apply(x), t0);
+            // it grows with the square root of the distance: from differences where rounding does not disturb them, at 100 m
+            double middle = edges[k] + (k == 0 ? 100 : -100);
+            double expected = (classic.getLightingRatio(state.apply(middle + 10)) - classic.getLightingRatio(state.apply(middle - 10))) / 20 * Math.sqrt(away / 100);
+            System.out.printf("P3    %.0e m inside the penumbra from the edge of the %s (%.0f km wide): derivative of the lighting ratio %.3e /m by SolarRadiationPressure, %.3e /m by ConicallyShadowedLightFluxModel, expected %.3e /m%n",
+                away, k == 0 ? "umbra" : "light", (edges[1] - edges[0]) / 1e3, classic.getLightingRatio(s).getPartialDerivative(0), newer.getLightingRatio(s).getPartialDerivative(0), expected);
+        }
+        for (String kind : new String[] {"no sunlight", "SolarRadiationPressure", "ConicallyShadowedLightFluxModel"}) for (double tolerance : new double[] {1, 1e-3, 1e-5}) {
+            RealMatrix[] m = new RealMatrix[2];
+            java.util.function.IntFunction<NumericalPropagator> make = k -> {
+                var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6 + 1e-4 * k, 0, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, t0, mu);
+                double[][] t = ToleranceProvider.getDefaultToleranceProvider(tolerance).getTolerances(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+                NumericalPropagator p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1000, t[0], t[1]));
+                p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+                p.setInitialState(new SpacecraftState(orbit).withMass(500));
+                if (kind.startsWith("Solar")) p.addForceModel(new SolarRadiationPressure(sunBody, earth, craft));
+                if (kind.startsWith("Con")) p.addForceModel(new RadiationPressureModel(new ConicallyShadowedLightFluxModel(Constants.SUN_RADIUS, sunBody, radius), craft));
+                return p;
+            };
+            for (int k = 0; k < 2; k++) {
+                NumericalPropagator p = make.apply(k);
+                MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+                m[k] = h.getStateTransitionMatrix(p.propagate(t0.shiftedBy(86400)));
+            }
+            double size = 0, change = 0;
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { size = Math.max(size, Math.abs(m[0].getEntry(i, j))); change = Math.max(change, Math.abs(m[0].getEntry(i, j) - m[1].getEntry(i, j))); }
+            System.out.printf("P3    %s, tolerance %.0e m: starting 0.1 mm away changes the matrix after a day by %.1e of its largest value (position by position); it is off by %.1e from differences%n", kind, tolerance, change / size, matrixError(() -> make.apply(0), 86400)[0]);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
+        shadow();
         ephemerisFiles();
         spaceWeather();
         analytical();
