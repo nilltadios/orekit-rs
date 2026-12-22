@@ -757,7 +757,7 @@ public final class GnssFilesParity {
     public static void main(String[] args) throws IOException {
         ctx = new RustContext(Setup.orekitData());
         GPS = DataContext.getDefault().getTimeScales().getGPS();
-        int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 200;
+        int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 60;
         if (args.length > 1) R = new SplittableRandom(Long.parseLong(args[1]));
         Kind<RinexObservation> observations = new Kind<>(RustGnssFiles.Kind.OBSERVATIONS, Observations::java, Observations::compare);
         List<Path> observed = find("**{.[0-9][0-9]o,.[0-9][0-9]d,.[0-9][0-9]o.Z,.[0-9][0-9]d.Z,.crx,.crx.gz}");

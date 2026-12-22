@@ -7,7 +7,7 @@
 //!
 //! An antenna is found by its time of validity. Orekit instead gives the last antenna added after some date, also when that is not valid any
 //! more, and a wrong one if the file is not in the order of time (finding Q9).
-use super::header::{letter, FileScale, Row};
+use super::header::{as_java, letter, FileScale, Row};
 use super::{Lines, Records, SatId};
 use crate::math::fast::{normalize_angle, to_radians};
 use crate::math::Vector3;
@@ -130,10 +130,8 @@ struct Frequency { signal: String, center: Option<[f64; 3]>, columns: usize, val
 #[derive(Default)]
 struct Reader { antennas: Vec<Antenna>, antenna: Option<Draft>, /** Why a file was refused, if Orekit reads it. */ why: &'static str }
 
-/// Also reads numbers that end in D, which mean nothing else here.
-fn number(s: &str) -> Option<f64> { super::rinex::number(s.strip_suffix('D').filter(|s| s.ends_with(|c: char| c.is_ascii_digit() || c == '.')).unwrap_or(s)) }
 /// Fields must not be blank here.
-fn real(row: &Row, start: usize, width: usize) -> Option<f64> { number(row.text(start, width)) }
+fn real(row: &Row, start: usize, width: usize) -> Option<f64> { as_java(row.text(start, width)) }
 fn integer(row: &Row, start: usize, width: usize) -> Option<i32> { row.text(start, width).parse().ok() }
 
 /// Rounds halves up, as Java does.
@@ -232,13 +230,13 @@ impl Draft {
         if words().count() != f.columns + 1 { return Err(SAME); }
         let first = words().next().ok_or(SAME)?;
         let rows = f.missing.len();
-        if first == "NOAZI" && f.by_azimuth { return if words().skip(1).all(|w| number(w).is_some()) { Ok(()) } else { Err(SAME) }; }
+        if first == "NOAZI" && f.by_azimuth { return if words().skip(1).all(|w| as_java(w).is_some()) { Ok(()) } else { Err(SAME) }; }
         let k = if first == "NOAZI" { 0 } else {
-            let azimuth = number(first).filter(|_| f.by_azimuth).ok_or(SAME)?;
+            let azimuth = as_java(first).filter(|_| f.by_azimuth).ok_or(SAME)?;
             let k = round(to_radians((if azimuth <= 90.0 { 90.0 } else { 450.0 }) - azimuth) / self.azimuth_step);
             usize::try_from(k).ok().filter(|&k| k < rows).ok_or(SAME)?
         };
-        for (v, word) in f.values[k * f.columns..].iter_mut().zip(words().skip(1)) { *v = number(word).ok_or(SAME)? * MM; }
+        for (v, word) in f.values[k * f.columns..].iter_mut().zip(words().skip(1)) { *v = as_java(word).ok_or(SAME)? * MM; }
         f.missing[k] = false;
         if k == 0 && f.by_azimuth { f.values.copy_within(..f.columns, (rows - 1) * f.columns); f.missing[rows - 1] = false; }
         Ok(())

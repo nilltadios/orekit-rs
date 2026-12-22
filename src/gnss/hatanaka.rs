@@ -5,7 +5,7 @@
 //! fewer than 12 satellites in version 1, a satellite listed twice, and values beyond the last announced type.
 use super::header::{letter, plain};
 use super::rinex::{integer, number, text};
-use super::Lines;
+use super::{line_end, Lines};
 use std::borrow::Cow;
 
 /// A number transmitted as differences of up to ninth order.
@@ -95,7 +95,7 @@ impl<'a> Hatanaka<'a> {
             }
         }
         let rest = &self.out[self.at..];
-        let end = rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+        let end = line_end(rest);
         self.at += end + 1;
         let line = &rest[..end];
         let line = &line[..line.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1)];

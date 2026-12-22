@@ -291,6 +291,12 @@ pub(super) fn field_real(field: &[u8]) -> Option<f64> {
     })
 }
 
+/// A number as `Double.parseDouble` reads it, except hexadecimal ones: a D may be at the end, but not before an exponent.
+pub(super) fn as_java(s: &str) -> Option<f64> {
+    if let Some(x) = quick_real(s.as_bytes()).filter(|_| !s.contains('D')) { return Some(x); }
+    number(s.strip_suffix('D').filter(|s| s.ends_with(|c: char| c.is_ascii_digit() || c == '.')).unwrap_or(s))
+}
+
 /// A list of named fields as text, for programs that cannot see the Rust structures: one record per line, its name and fields
 /// separated by tabs. Dates are given as seconds and attoseconds since 2000-01-01T12:00:00 TAI.
 #[derive(Default)]

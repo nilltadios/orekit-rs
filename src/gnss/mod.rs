@@ -113,11 +113,19 @@ impl<'a> Iterator for Lines<'a> {
     type Item = &'a str;
     fn next(&mut self) -> Option<&'a str> {
         if self.0.is_empty() { return None; }
-        let end = self.0.bytes().position(|b| b == b'\n' || b == b'\r').unwrap_or(self.0.len());
+        let end = line_end(self.0.as_bytes());
         let (line, rest) = self.0.split_at(end);
         self.0 = rest.strip_prefix("\r\n").or_else(|| rest.get(1..)).unwrap_or("");
         Some(line)
     }
+}
+
+/// Place of the first LF or CR, or the length of the text.
+fn line_end(text: &[u8]) -> usize {
+    let ends = |b: u8| (b == b'\n') as u8 | (b == b'\r') as u8;
+    // blocks are compared all at once
+    let whole = 32 * text.chunks_exact(32).take_while(|block| block.iter().fold(0, |any, &b| any | ends(b)) == 0).count();
+    text[whole..].iter().position(|&b| ends(b) != 0).map_or(text.len(), |i| whole + i)
 }
 
 /// Brings a value into a range; NaN stays.

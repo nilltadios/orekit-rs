@@ -8,8 +8,7 @@
 //! These files are refused, although Orekit reads them, because data would be lost or made up without a message: those that end within a
 //! block or without a last line, positions, velocities and other groups of values that are not complete, values that mix stations, times
 //! that end before they start, blocks named with special characters, and units other than metres and those needed for angles and time.
-use super::header::{letter, FileScale, Row};
-use super::rinex::number;
+use super::header::{as_java, letter, FileScale, Row};
 use super::{Lines, Records, SatId};
 use crate::math::fast::to_radians;
 use crate::time::{Date, DateTime, Epoch, TimeOffset, Utc};
@@ -131,9 +130,7 @@ const INCOMPLETE: &str = "values that are not complete";
 fn text<'a>(row: &'a Row, start: usize, width: usize) -> Outcome<&'a str> { if row.plain.len() < start { Err(SAME) } else { Ok(row.text(start, width)) } }
 fn words(row: &Row, start: usize, width: usize) -> Outcome<String> { text(row, start, width)?; Ok(row.words(start, width)) }
 fn real(row: &Row, start: usize, width: usize) -> Outcome<f64> {
-    let s = text(row, start, width)?;
-    let s = s.strip_suffix('D').filter(|s| s.ends_with(|c: char| c.is_ascii_digit() || c == '.')).unwrap_or(s);
-    number(s).ok_or(SAME)
+    as_java(text(row, start, width)?).ok_or(SAME)
 }
 fn integer(row: &Row, start: usize, width: usize) -> Outcome<i32> { text(row, start, width)?.parse().map_err(|_| SAME) }
 /// Three numbers of six or eight digits, one column apart.
