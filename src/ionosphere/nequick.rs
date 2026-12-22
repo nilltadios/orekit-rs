@@ -58,10 +58,11 @@ fn join(a: f64, b: f64, steepness: f64, x: f64) -> f64 {
     (a * e + b) / (e + 1.0)
 }
 
-/// Epstein layer of amplitude `a`, at height `h`.
-fn epstein(a: f64, peak: f64, thickness: f64, h: f64) -> f64 {
+/// Density at height `h` of an Epstein layer, as a function of its amplitude.
+fn epstein(peak: f64, thickness: f64, h: f64) -> impl Fn(f64) -> f64 {
     let e = clip_exp((h - peak) / thickness);
-    a * e / ((1.0 + e) * (1.0 + e))
+    let square = (1.0 + e) * (1.0 + e);
+    move |amplitude| amplitude * e / square
 }
 
 /// Interpolates each term of a table between solar activities and sums its harmonics of the time of day.
@@ -187,14 +188,15 @@ impl Profile {
     /// Amplitudes of the F2, F1 and E layers such that their sum has the wanted peaks.
     fn layer_amplitudes(&self, nm_e: f64, nm_f1: f64, fo_f1: f64) -> [f64; 3] {
         let f2 = 4.0 * self.nm_f2;
-        let f2_at_e = epstein(f2, self.hm_f2, self.b2, HM_E);
+        let f2_at_e = epstein(self.hm_f2, self.b2, HM_E)(f2);
         if fo_f1 < 0.5 { return [f2, 0.0, 4.0 * (nm_e - f2_at_e)]; }
-        let f2_at_f1 = epstein(f2, self.hm_f2, self.b2, self.hm_f1);
+        let f2_at_f1 = epstein(self.hm_f2, self.b2, self.hm_f1)(f2);
+        let (e_at_f1, f1_at_e) = (epstein(HM_E, self.be_top, self.hm_f1), epstein(self.hm_f1, self.b1_bottom, HM_E));
         let (mut f1, mut e) = (0.0, 4.0 * nm_e);
         for _ in 0..5 {
-            f1 = 4.0 * (nm_f1 - f2_at_f1 - epstein(e, HM_E, self.be_top, self.hm_f1));
+            f1 = 4.0 * (nm_f1 - f2_at_f1 - e_at_f1(e));
             f1 = join(f1, 0.8 * nm_f1, 1.0, f1 - 0.8 * nm_f1);
-            e = 4.0 * (nm_e - epstein(f1, self.hm_f1, self.b1_bottom, HM_E) - f2_at_e);
+            e = 4.0 * (nm_e - f1_at_e(f1) - f2_at_e);
         }
         [f2, f1, join(e, 0.05, 60.0, e - 0.005)]
     }
