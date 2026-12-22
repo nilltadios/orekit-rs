@@ -8,6 +8,7 @@ pub struct Ellipsoid { pub radius: f64, pub flattening: f64 }
 
 /// Geodetic coordinates (rad, m).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Geodetic { pub latitude: f64, pub longitude: f64, pub altitude: f64 }
 
 impl Ellipsoid {

@@ -1,0 +1,107 @@
+//! Pressure, temperature and humidity.
+use super::interval;
+use crate::math::fast::{exp, pow};
+use std::sync::LazyLock;
+
+/// Weather at some altitude (SI units).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Weather {
+    pub altitude: f64, pub pressure: f64, pub temperature: f64,
+    /// Partial pressure of water vapour (Pa).
+    pub vapor: f64,
+    /// Mean temperature weighted with water vapour (K) and decrease factor of water vapour; NaN if unknown.
+    pub mean_temperature: f64, pub decrease: f64,
+}
+
+/// Formulas for the pressure of saturated water vapour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Humidity { Cipm2007, Wang1988, NbsNrc }
+
+const CELSIUS: f64 = 273.15;
+
+/// Steam table (Pa), degree by degree from 0, except that the first value is for 0.01 degrees Celsius.
+#[rustfmt::skip]
+static STEAM: [f64; 100] = [
+    611.73, 657.16, 706.05, 758.13, 813.59, 872.60, 935.37, 1002.09, 1072.97, 1148.25,
+    1228.10, 1312.90, 1402.70, 1497.90, 1598.80, 1705.60, 1818.50, 1938.00, 2064.40, 2197.90,
+    2338.80, 2487.70, 2644.70, 2810.40, 2985.00, 3169.10, 3362.90, 3567.00, 3781.80, 4007.80,
+    4245.50, 4495.30, 4757.80, 5033.50, 5322.90, 5626.70, 5945.40, 6279.50, 6629.80, 6996.90,
+    7381.40, 7784.00, 8205.40, 8646.40, 9107.60, 9589.80, 10093.80, 10620.50, 11170.60, 11744.90,
+    12344.00, 12970.00, 13623.00, 14303.00, 15012.00, 15752.00, 16522.00, 17324.00, 18159.00, 19028.00,
+    19932.00, 20873.00, 21851.00, 22868.00, 23925.00, 25022.00, 26163.00, 27347.00, 28576.00, 29852.00,
+    31176.00, 32549.00, 33972.00, 35448.00, 36978.00, 38563.00, 40205.00, 41905.00, 43665.00, 45487.00,
+    47373.00, 49324.00, 51342.00, 53428.00, 55585.00, 57815.00, 60119.00, 62499.00, 64958.00, 67496.00,
+    70117.00, 72823.00, 75614.00, 78495.00, 81465.00, 84529.00, 87688.00, 90945.00, 94301.00, 97759.00,
+];
+
+impl Weather {
+    /// 20 degrees Celsius, 1013.25 hPa, half of saturation, at sea level.
+    pub fn standard() -> Self {
+        let (p, t) = (1013.25 * 100.0, CELSIUS + 20.0);
+        Self { altitude: 0.0, pressure: p, temperature: t, vapor: Humidity::Cipm2007.vapor(p, t, 0.5), mean_temperature: f64::NAN, decrease: f64::NAN }
+    }
+
+    /// The same weather brought to another altitude.
+    pub fn at_altitude(&self, h: f64, humidity: Humidity) -> Self {
+        let rh = self.vapor / humidity.vapor(self.pressure, self.temperature, 1.0);
+        let dh = h - self.altitude;
+        let p = self.pressure * pow(1.0 - 2.26e-5 * dh, 5.225);
+        let t = self.temperature - 6.5e-3 * dh;
+        Self { altitude: h, pressure: p, temperature: t, vapor: humidity.vapor(p, t, rh * exp(-6.396e-4 * dh)), ..*self }
+    }
+
+    /// Zenith delays, hydrostatic and wet, by Askne and Nordius; needs the last two fields.
+    pub fn zenith_delay(&self) -> [f64; 2] {
+        [2.2768e-5 * self.pressure,
+         1.0e-6 * (16.5203 + 377600.0 / self.mean_temperature) * 287.0464 * self.vapor / (9.80665 * (self.decrease + 1.0))]
+    }
+}
+
+impl Humidity {
+    /// Pressure of water vapour (Pa) at pressure `p`, temperature `t` and relative humidity `rh`, from 0 to 1. The steam
+    /// table gives NaN above 99 degrees Celsius.
+    pub fn vapor(self, p: f64, t: f64, rh: f64) -> f64 {
+        match self {
+            Self::Cipm2007 => {
+                let saturated = exp(t * (t * 1.2378847e-5 + -1.9121316e-2) + 33.93711047 + -6343.1645 / t);
+                let c = t - CELSIUS;
+                rh * (p / 100.0 * 3.14e-6 + c * c * 5.6e-7 + 1.00062) * saturated
+            }
+            Self::Wang1988 => rh * exp(t * (t * -0.000256908 + 0.213166) + -37.2465) * 100.0,
+            Self::NbsNrc => steam(if t > STEAM_START { t } else { STEAM_START }) * rh,
+        }
+    }
+}
+
+const STEAM_START: f64 = CELSIUS + 0.01;
+
+fn steam(t: f64) -> f64 {
+    static SPLINE: LazyLock<([f64; 100], [[f64; 4]; 99])> = LazyLock::new(|| {
+        let x = std::array::from_fn(|i| if i == 0 { STEAM_START } else { CELSIUS + i as f64 });
+        (x, spline(&x, &STEAM))
+    });
+    let (x, pieces) = &*SPLINE;
+    if t > x[99] { return f64::NAN; }
+    let i = interval(x, t);
+    let (dt, [a, b, c, d]) = (t - x[i], pieces[i]);
+    dt * (dt * (dt * d + c) + b) + a
+}
+
+/// Natural cubic spline: the coefficients of each piece, constant first.
+fn spline<const N: usize, const M: usize>(x: &[f64; N], y: &[f64; N]) -> [[f64; 4]; M] {
+    let h: [f64; M] = std::array::from_fn(|i| x[i + 1] - x[i]);
+    let (mut mu, mut z) = ([0.0; N], [0.0; N]);
+    for i in 1..M {
+        let g = 2.0 * (x[i + 1] - x[i - 1]) - h[i - 1] * mu[i - 1];
+        mu[i] = h[i] / g;
+        z[i] = (3.0 * (y[i + 1] * h[i - 1] - y[i] * (x[i + 1] - x[i - 1]) + y[i - 1] * h[i]) / (h[i - 1] * h[i]) - h[i - 1] * z[i - 1]) / g;
+    }
+    let (mut pieces, mut next) = ([[0.0; 4]; M], 0.0);
+    for j in (0..M).rev() {
+        let c = z[j] - mu[j] * next;
+        pieces[j] = [y[j], (y[j + 1] - y[j]) / h[j] - h[j] * (next + 2.0 * c) / 3.0, c, (next - c) / (3.0 * h[j])];
+        next = c;
+    }
+    pieces
+}
