@@ -1,6 +1,8 @@
-//! Earth orientation parameters read from IERS `finals2000A` files.
+//! Earth orientation parameters read from IERS files.
+use super::conventions::Conventions;
+use super::dual::Dual;
 use super::poisson::Arguments;
-use super::series::TIDES;
+use super::realizations::{ItrfVersion, ItrfVersions};
 use crate::math::fast::TWO_PI;
 use crate::math::hermite::Hermite;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
@@ -15,22 +17,40 @@ pub struct EopEntry {
     pub x: f64, pub y: f64, pub x_rate: f64, pub y_rate: f64,
     /// Celestial pole offsets for the CIO-based transformation.
     pub dx: f64, pub dy: f64,
+    /// The same for the equinox-based transformation: corrections of the nutation in longitude and obliquity.
+    pub dd_psi: f64, pub dd_epsilon: f64,
+    pub itrf: ItrfVersion,
 }
 
 /// Earth orientation history with cubic interpolation, optionally corrected for ocean tides.
 #[derive(Clone, Debug)]
-pub struct Eop { entries: Vec<EopEntry>, pub tides: bool }
+pub struct Eop {
+    entries: Vec<EopEntry>,
+    pub conventions: Conventions,
+    pub tides: bool,
+    /// False for Orekit's frames "without EOP corrections", which differ from those with an empty history in 1996.
+    pub corrected: bool,
+}
 
 /// Everything the Earth-fixed transform needs at one date.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EopValues { pub ut1_utc: f64, pub lod: f64, pub x: f64, pub y: f64, pub dx: f64, pub dy: f64 }
 
 impl Eop {
-    pub const EMPTY: Self = Self { entries: Vec::new(), tides: false };
+    pub const EMPTY: Self = Self { entries: Vec::new(), conventions: Conventions::Iers2010, tides: false, corrected: true };
 
-    /// Reads the fixed-column IERS format. Bulletin B values win over Bulletin A.
-    /// Like Orekit, blank fields after the end of the predictions are read as zero.
+    /// No Earth orientation corrections at all: UT1 is UTC and the pole does not move.
+    pub const fn uncorrected(conventions: Conventions) -> Self { Self { entries: Vec::new(), conventions, tides: false, corrected: false } }
+
+    /// Reads `finals2000A` for the 2010 conventions.
     pub fn parse_finals2000a(text: &str, utc: &Utc, tides: bool) -> Result<Self, String> {
+        Self::parse_finals(text, utc, Conventions::Iers2010, tides, "finals2000A.all", &ItrfVersions::default())
+    }
+
+    /// Reads the fixed-column IERS format: `finals.all` for the 1996 conventions, `finals2000A.all` for the others.
+    /// Bulletin B values win over Bulletin A. Like Orekit, blank fields after the end of the predictions are read as zero.
+    pub fn parse_finals(text: &str, utc: &Utc, conventions: Conventions, tides: bool, name: &str, versions: &ItrfVersions) -> Result<Self, String> {
+        let mut itrf = versions.of_file(name);
         let mas = 1.0e-3 * ARC_SECOND;
         let mut entries: Vec<EopEntry> = Vec::new();
         for (n, line) in text.lines().enumerate() {
@@ -45,20 +65,30 @@ impl Eop {
             let date = Date::from_mjd(num(part(7, 15))? as i32);
             let time = DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
             let lod = part(79, 86);
+            let epoch = Scale::Utc(utc).to_epoch(&time);
+            // the two files differ in the meaning of these columns only
+            let offsets = [pick((165, 175), (97, 106), mas)?, pick((175, 185), (116, 125), mas)?];
+            let blank = part(165, 185).is_empty() && part(95, 134).is_empty();
+            let ([dx, dy], [dd_psi, dd_epsilon]) = if blank { (offsets, offsets) }
+                else if conventions == Conventions::Iers1996 { (conventions.to_pole_offsets(epoch, offsets), offsets) }
+                else { (offsets, conventions.to_nutation_offsets(epoch, offsets)) };
             entries.push(EopEntry {
-                date: Scale::Utc(utc).to_epoch(&time),
+                date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon,
                 x: pick((134, 144), (17, 27), ARC_SECOND)?,
                 y: pick((144, 154), (36, 46), ARC_SECOND)?,
                 ut1_utc: pick((154, 165), (58, 68), 1.0)?,
                 lod: if lod.is_empty() { f64::NAN } else { 1.0e-3 * num(lod)? },
-                dx: pick((165, 175), (97, 106), mas)?,
-                dy: pick((175, 185), (116, 125), mas)?,
                 x_rate: f64::NAN, y_rate: f64::NAN,
             });
         }
-        if entries.windows(2).any(|w| w[0].date >= w[1].date) { return Err("finals2000A: dates are not increasing".into()); }
-        if !entries.is_empty() && entries.len() < 4 { return Err("finals2000A: fewer than four days".into()); }
-        let mut eop = Self { entries, tides };
+        Self::new(entries, conventions, tides)
+    }
+
+    /// From one entry per day in order of time. A missing (NaN) length of day or pole rate comes from the days around.
+    pub fn new(entries: Vec<EopEntry>, conventions: Conventions, tides: bool) -> Result<Self, String> {
+        if entries.windows(2).any(|w| w[0].date >= w[1].date) { return Err("Earth orientation: dates are not increasing".into()); }
+        if !entries.is_empty() && entries.len() < 4 { return Err("Earth orientation: fewer than four days".into()); }
+        let mut eop = Self { entries, conventions, tides, corrected: true };
         let rates: Vec<[f64; 3]> = eop.entries.iter().map(|e| {
             let mut h = Hermite::<4, 3>::new();
             for f in eop.neighbors::<4>(e.date) { h.add(f.date.since(e.date), &[[f.ut1_utc, f.x, f.y]]); }
@@ -66,8 +96,8 @@ impl Eop {
         }).collect();
         for (e, [ut1, x, y]) in eop.entries.iter_mut().zip(rates) {
             if e.lod.is_nan() { e.lod = -JULIAN_DAY * ut1; }
-            e.x_rate = x;
-            e.y_rate = y;
+            if e.x_rate.is_nan() { e.x_rate = x; }
+            if e.y_rate.is_nan() { e.y_rate = y; }
         }
         Ok(eop)
     }
@@ -87,6 +117,20 @@ impl Eop {
         while i + 1 < e.len() && e[i + 1].date <= date { i += 1; }
         let end = e.len().min(i.saturating_sub((N - 1) / 2) + N);
         e[end - N..end].try_into().unwrap()
+    }
+
+    /// Realization of the ITRF the data refer to.
+    pub fn itrf_version(&self, date: Epoch) -> ItrfVersion {
+        if self.covers(date) { self.neighbors::<1>(date)[0].itrf } else { ItrfVersion::I2014 }
+    }
+
+    /// Corrections of the nutation in longitude and in obliquity.
+    pub(super) fn nutation_offsets(&self, date: Epoch) -> [Dual; 2] {
+        if !self.covers(date) { return [Dual::constant(0.0); 2]; }
+        let mut h = Hermite::<4, 2>::new();
+        for e in self.neighbors::<4>(date) { h.add(e.date.since(date), &[[e.dd_psi, e.dd_epsilon]]); }
+        let [v, d] = h.dual_at_zero();
+        std::array::from_fn(|k| Dual { v: v[k], d: d[k] })
     }
 
     /// UT1-UTC, length-of-day excess, pole coordinates and celestial pole offsets.
@@ -113,12 +157,13 @@ impl Eop {
             v = EopValues { ut1_utc: if before_leap { dut } else { dut + 1.0 }, lod, x, y, dx, dy };
         }
         if self.tides {
-            let a = Arguments::new(date).with_tides(date);
-            let [x, y, ut1] = TIDES.value(&a);
+            let series = self.conventions.ocean_tides();
+            let a = Arguments::tidal(self.conventions, date);
+            let [x, y, ut1] = series.value(&a);
             v.x += x;
             v.y += y;
             v.ut1_utc += ut1;
-            v.lod += TIDES.constant_rate(2, &a) * -JULIAN_DAY;
+            v.lod += series.constant_rate(2, &a) * -JULIAN_DAY;
         }
         v
     }

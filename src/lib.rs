@@ -12,6 +12,7 @@ pub mod frames;
 pub mod gnss;
 pub mod ground;
 pub mod lambert;
+pub mod lof;
 pub mod math;
 pub mod orbits;
 pub mod passes;

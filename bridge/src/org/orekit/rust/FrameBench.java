@@ -26,6 +26,8 @@ public final class FrameBench {
             for (int i = 0; i < n; i++) if (sink[i] != out.getAtIndex(JAVA_DOUBLE, 7L * i)) throw new IllegalStateException("results differ at " + i);
             System.out.printf("GCRF->ITRF exact  1 thread: Java %.1f, Rust %.1f us/date (%.1fx) | %d threads: Java %.2f, Rust %.2f us/date (%.1fx)%n",
                 j1 / n * 1e6, r1 / n * 1e6, j1 / r1, cores, jn / n * 1e6, rn / n * 1e6, jn / rn);
+            double teme = TleBench.seconds(() -> RustFrames.transforms(ctx, RustFrames.Change.TEME_TO_GCRF, n, e, out, 1));
+            System.out.printf("TEME->GCRF exact  1 thread: Rust %.2f us/date%n", teme / n * 1e6);
         }
     }
 }

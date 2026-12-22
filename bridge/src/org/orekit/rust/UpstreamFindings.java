@@ -473,6 +473,56 @@ public final class UpstreamFindings {
         catch (RuntimeException e) { System.out.println("F38   RINEX file with a header line of 6 characters: " + e); }
     }
 
+    /** The angular velocity of a change of frame against the rotation half a step before and after. */
+    static String rates(java.util.function.DoubleFunction<Transform> at, double step) {
+        Rotation before = at.apply(-step / 2).getRotation(), after = at.apply(step / 2).getRotation();
+        return "getRotationRate " + at.apply(0).getRotationRate() + ", from two rotations " + AngularCoordinates.estimateRate(before, after, step);
+    }
+
+    static void frames() throws Exception {
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate d = new AbsoluteDate(2015, 1, 1, utc);
+        Frame first = FramesFactory.getPZ9011(IERSConventions.IERS_2010, true), second = FramesFactory.getPZ9011(IERSConventions.IERS_1996, false);
+        System.out.println("F39   getPZ9011(IERS_2010, true), then getPZ9011(IERS_1996, false): same object " + (first == second) + "; parent of the second: " + second.getParent());
+        ITRFVersion.Converter c = ITRFVersion.getConverter(ITRFVersion.ITRF_2014, ITRFVersion.ITRF_1993);
+        Vector3D station = new Vector3D(6378137, 0, 0);
+        double year = Constants.JULIAN_YEAR;
+        Vector3D moved = c.getTransform(d.shiftedBy(year / 2)).transformPosition(station).subtract(c.getTransform(d.shiftedBy(-year / 2)).transformPosition(station));
+        System.out.println("F40   ITRF-2014 to ITRF-93, point fixed in ITRF-2014: velocity " + c.getTransform(d).transformPVCoordinates(new PVCoordinates(station)).getVelocity().scalarMultiply(1000 * year)
+            + " mm/yr, change of position over one year " + moved.scalarMultiply(1000) + " mm");
+        Vector3D rate = c.getTransform(d).getRotationRate(), seen = AngularCoordinates.estimateRate(c.getTransform(d.shiftedBy(-year / 2)).getRotation(), c.getTransform(d.shiftedBy(year / 2)).getRotation(), year);
+        double mas = year / Constants.ARC_SECONDS_TO_RADIANS * 1000;
+        System.out.println("F40   ITRF-2014 to ITRF-93 getRotationRate " + rate.scalarMultiply(mas) + ", from two rotations " + seen.scalarMultiply(mas) + " mas/yr");
+        KeplerianOrbit orbit = new KeplerianOrbit(1e7, 0.3, 1, 0.5, 0.2, 1.2, PositionAngleType.TRUE, FramesFactory.getEME2000(), d, Constants.EIGEN5C_EARTH_MU);
+        for (LOFType type : new LOFType[] {LOFType.QSW, LOFType.TNW, LOFType.VNC, LOFType.ENU}) for (boolean known : new boolean[] {true, false})
+            System.out.println("F41   inertial to " + type + ", e = 0.3, acceleration " + (known ? "known" : "zero ") + ": " + rates(dt -> {
+                PVCoordinates pv = orbit.shiftedBy(dt).getPVCoordinates();
+                return type.transformFromInertial(d.shiftedBy(dt), known ? pv : new PVCoordinates(pv.getPosition(), pv.getVelocity()));
+            }, 0.1));
+        EOPHistory eop = FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true);
+        double worst = 0;
+        AbsoluteDate at = d;
+        for (int i = 0; i < 100000; i++) {
+            AbsoluteDate t = new AbsoluteDate(1995, 1, 1, utc).shiftedBy(9876.5 * i);
+            double gap = Math.abs(eop.getPoleCorrection(t).getXp() - eop.getPoleCorrection(new FieldAbsoluteDate<>(Binary64Field.getInstance(), t)).getXp().getReal());
+            if (gap > worst) { worst = gap; at = t; }
+        }
+        System.out.printf("F42   pole x from getPoleCorrection, double and field versions, differ by up to %.3e rad (%.4f mas) from 1995 to 2026, at %s%n", worst, worst / Constants.ARC_SECONDS_TO_RADIANS * 1000, at.toString(utc));
+        TimeScales ts = org.orekit.data.DataContext.getDefault().getTimeScales();
+        var noon = EopHistoryLoader.Parser.newEopC04Parser(IERSConventions.IERS_2010, ts).parse(new org.orekit.data.DataSource(new java.io.File(System.getProperty("orekit.repo"), "src/test/resources/eopc04/eopc04.15")));
+        EOPHistory fromNoon = new EOPHistory(IERSConventions.IERS_2010, 3, noon, true, ts);
+        for (double hour : new double[] {-1, 1, 6, 11.9, 12.1}) {
+            AbsoluteDate t = new AbsoluteDate(2015, 7, 1, utc).shiftedBy(hour * 3600);
+            System.out.printf("F44   %s UT1-UTC %.4f s from the C04 file with values at 12h UTC, %.4f s from finals2000A%n", t.toString(utc), fromNoon.getUT1MinusUTC(t), eop.getUT1MinusUTC(t));
+        }
+        for (Vector3D a : new Vector3D[] {Vector3D.ZERO, new Vector3D(0, 0, -8)}) {
+            PVCoordinates overPole = new PVCoordinates(new Vector3D(0, 0, 7e6), new Vector3D(7500, 0, 0), a);
+            String result;
+            try { result = LOFType.ENU.transformFromInertial(d, overPole).getRotation().getQ0() + " (q0)"; } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("F43   inertial to ENU above the pole, acceleration " + a + ": " + result);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         ephemerisFiles();
@@ -485,6 +535,7 @@ public final class UpstreamFindings {
         gravityFile();
         tides();
         gnss();
+        frames();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

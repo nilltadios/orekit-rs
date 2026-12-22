@@ -1,24 +1,32 @@
-//! Celestial and Earth-fixed frames, IERS 2010 conventions, and TEME (IERS 1996).
+//! Celestial and Earth-fixed frames of the IERS 1996, 2003 and 2010 conventions, and TEME.
 //!
 //! Orekit's ready-made frames interpolate between cached points, so their last digits depend on which
 //! dates were asked before. This module always computes the exact transform, which is what Orekit's
 //! `FramesFactory.getNonInterpolatingTransform` returns. Passing a [`NutationGrid`] trades the last bits
 //! (at most 3.3e-16 rad, see `examples/frames.rs`) for speed.
+mod conventions;
 pub(crate) mod dual;
+mod earth;
 mod eop;
+mod eop_c04;
 mod equinox;
 mod grid;
 pub(crate) mod poisson;
+mod realizations;
 mod series;
+mod tables;
+mod transform;
+pub use conventions::Conventions;
+pub use earth::EarthFrame;
 pub use eop::{Eop, EopEntry, EopValues};
 pub use equinox::{gcrf_to_eme2000, teme_to_gcrf, teme_to_gcrf_static};
 pub use grid::{NutationGrid, TemeGrid};
+pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
+pub use transform::Transform;
 
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::{Epoch, Utc, JULIAN_CENTURY, JULIAN_DAY};
-use poisson::Arguments;
-use series::XYS;
 
 /// Rotation from one frame to another, with the angular velocity of the second relative to the first
 /// (expressed in the second).
@@ -26,6 +34,7 @@ use series::XYS;
 pub struct Spin { pub rotation: Rotation, pub rate: Vector3 }
 
 impl Spin {
+    pub const IDENTITY: Self = Self { rotation: Rotation::IDENTITY, rate: Vector3::ZERO };
     pub fn position(&self, p: Vector3) -> Vector3 { self.rotation.apply(p) }
     pub fn position_velocity(&self, p: Vector3, v: Vector3) -> (Vector3, Vector3) {
         let p = self.rotation.apply(p);
@@ -56,13 +65,14 @@ fn era_from_ut1(date: Epoch, ut1_tai: f64) -> f64 {
     TWO_PI * 0.7790572732640 + ERA_1A * rest + ERA_1B * (whole + rest)
 }
 
-/// Earth orientation: leap seconds plus the IERS history.
+/// Earth orientation: leap seconds plus the IERS history, which also says which conventions apply.
 pub struct Earth { pub utc: Utc, pub eop: Eop }
 
 impl Earth {
-    /// GCRF to CIRF: precession, nutation and frame bias.
+    /// GCRF to CIRF: precession, nutation and frame bias. A grid only serves the 2010 conventions.
     pub fn gcrf_to_cirf(&self, date: Epoch, e: &EopValues, grid: Option<&NutationGrid>) -> Rotation {
-        let [x, y, s] = grid.and_then(|g| g.at(date)).unwrap_or_else(|| XYS.value(&Arguments::new(date)));
+        let grid = grid.filter(|_| self.eop.conventions == Conventions::Iers2010);
+        let [x, y, s] = grid.and_then(|g| g.at(date)).unwrap_or_else(|| self.eop.conventions.pole(date));
         let (x, y) = (x + e.dx, y + e.dy);
         let s = s - x * y / 2.0;
         let r2 = x * x + y * y;
@@ -81,9 +91,13 @@ impl Earth {
 
     /// CIRF to TIRF: rotation about the pole.
     pub fn cirf_to_tirf(&self, date: Epoch, e: &EopValues) -> Spin {
-        let ut1_tai = self.ut1_tai(date, e);
+        self.turning(era_from_ut1(date, self.ut1_tai(date, e)), e)
+    }
+
+    /// Rotation by `angle` about the pole, at the rate of the Earth.
+    fn turning(&self, angle: f64, e: &EopValues) -> Spin {
         let rate = 7.292115146706979e-5 * (1.0 - e.lod / JULIAN_DAY);
-        Spin { rotation: Rotation::from_axis_angle(Vector3::PLUS_K, era_from_ut1(date, ut1_tai), Convention::FrameTransform),
+        Spin { rotation: Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::FrameTransform),
             rate: Vector3::new(rate * 0.0, rate * 0.0, rate) }
     }
 

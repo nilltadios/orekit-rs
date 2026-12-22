@@ -1,12 +1,14 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F38
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F44
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
 F30 to F38 are about satellite navigation: the port copies F30, F31 and F34 to F37 and avoids F32 and F38; F33 concerns a code
 path it does not have.
+F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is not a number) and F44; F39 and F42 do not
+arise in it.
 
 ## Affects results
 
@@ -147,6 +149,27 @@ matters if the message gives no accelerations, when the Moon and Sun are put in 
 `brdc0130.22g` set to zero, the median distance to the next message, 30 minutes later, is 6.4 m, and 1.6 m if the time
 is set to the time of day in Moscow.
 
+**F44. With C04 files sampled at 12h UTC, UT1 is one second off for twelve hours after a leap second.**
+With `eopc04.15` from Orekit's tests, UT1-UTC at 2015-07-01T06:00 is -0.6768 s, while `finals2000A.all` gives 0.3232 s;
+both agree before the leap second and after noon. `EOPHistory.DUT1Interpolator` compares the date with one second before
+the entry that follows the leap second, which is right only if that entry is at 0h UTC.
+
+**F41. Local orbital frames built without acceleration have the wrong angular velocity for several types.**
+`LOF.transformFromInertial` treats a zero acceleration as unknown and then uses the angular velocity of the position for
+every type. On an orbit with e = 0.3 at 1.2 rad of true anomaly, TNW and VNC get 8.940e-4 rad/s, while two rotations 0.1 s
+apart, and the version with acceleration, give 7.581e-4. For ENU the component along the vertical is 0 instead of
+1.327e-3 rad/s. QSW is right. Rotations are not affected, velocities in the local frame are.
+
+**F39. `getPZ9011` ignores its arguments after the first call.**
+`getPZ9011(IERS_1996, false)` called after `getPZ9011(IERS_2010, true)` returns the same object, whose parent is ITRF-2008
+with IERS 2010 and simple EOP. `AbstractFrames.getPZ9011` stores the frame under one key for all conventions.
+
+**F40. The angular velocity between ITRF realizations has the wrong sign.**
+From ITRF-2014 to ITRF-93, `getRotationRate` gives (-0.11, -0.19, 0.07) mas/yr, while two rotations one year apart give
+(0.11, 0.19, -0.07). A point fixed on the equator of ITRF-2014 moves by (-2.80, 2.06, 3.38) mm in a year, but its
+transformed velocity is (-2.80, -2.26, -8.38) mm/yr. `HelmertTransformation.getTransform` builds the rotation as
+`VECTOR_OPERATOR` and passes the published rate unchanged. Only transformations with rotation rates are concerned.
+
 ## Small or internal
 
 **F27. An OEM with a NaN coordinate is written with the text `null`,** which `OemParser` then cannot read, although it
@@ -189,6 +212,15 @@ corrections. The effect is at most 2.9e-14 rad on the dates tried.
 With e = 0.99999, shifting by 1 s from 100,000 places along the orbit throws 3 times for `CircularOrbit` and 7 times for
 `EquinoctialOrbit` ("unable to compute eccentric ... argument from the mean one after 50 iterations"), and never for
 `KeplerianOrbit`. No failure was seen at e = 0.9999.
+
+**F42. The pole from `EOPHistory.getPoleCorrection` depends on the kind of date.** The version for `AbsoluteDate`
+interpolates two days with their rates, the one for `FieldAbsoluteDate` four days without rates. They differ by up to
+0.14 mas from 1995 to 2026, about 4 mm on the ground.
+
+**F43. ENU and NED fail exactly above a pole when the acceleration is known.** With position (0, 0, 7000 km), velocity
+along x and an acceleration, `LOFType.ENU.transformFromInertial` throws "cannot normalize a zero norm vector"; without
+acceleration it returns a frame with +y as east. `LOFType.east` uses `isZero`, which is false for a zero with a
+derivative.
 
 **F2. `new TimeOffset(-1e-20)` is not normalized.** It holds -1 s + 10^18 as, so `toDouble()` is 0 but `isZero()` is
 false and it compares as less than zero.

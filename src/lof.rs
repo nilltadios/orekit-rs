@@ -1,0 +1,188 @@
+//! Local orbital frames, whose axes follow the position and velocity of a satellite.
+use crate::frames::dual::{Dual, DualRotation};
+use crate::frames::{Spin, Transform};
+use crate::math::vector::linear_combination;
+use crate::math::{Convention, Rotation, Vector3};
+use std::ops::{Add, Mul, Neg, Sub};
+
+/// Axes of a local orbital frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axes {
+    /// X along the velocity, Z along the momentum.
+    Tnw,
+    /// X along the position, Z along the momentum: two names for the same axes.
+    Qsw, Lvlh,
+    /// Z towards the Earth, Y opposite to the momentum: also two names.
+    LvlhCcsds, Vvlh,
+    /// X along the velocity, Y along the momentum.
+    Vnc,
+    /// X towards the ascending node, Z along the momentum.
+    Eqw,
+    /// Y along the velocity, Z along the momentum.
+    Ntw,
+    /// East, north, up, and north, east, down, from the direction of the satellite as seen from the center.
+    Enu, Ned,
+}
+
+/// A local orbital frame. An inertial one follows the satellite but is taken as not rotating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lof { pub axes: Axes, pub inertial: bool }
+
+impl Lof {
+    /// By name, as in Orekit's `LOFType`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let (axes, inertial) = name.strip_suffix("_INERTIAL").map_or((name, false), |n| (n, true));
+        let axes = match axes {
+            "TNW" => Axes::Tnw, "QSW" => Axes::Qsw, "LVLH" => Axes::Lvlh, "LVLH_CCSDS" => Axes::LvlhCcsds, "VVLH" => Axes::Vvlh,
+            "VNC" => Axes::Vnc, "NTW" => Axes::Ntw,
+            "EQW" if !inertial => return Some(Self { axes: Axes::Eqw, inertial: true }),
+            "ENU" if !inertial => Axes::Enu, "NED" if !inertial => Axes::Ned,
+            _ => return None,
+        };
+        Some(Self { axes, inertial })
+    }
+
+    /// Rotation from the inertial frame of `p` and `v`. The result is not a number if they do not define the axes.
+    pub fn rotation(self, p: Vector3, v: Vector3) -> Rotation {
+        let [q0, q1, q2, q3] = quaternion(self.axes, p.into(), v.into(), p.x == 0.0 && p.y == 0.0);
+        Rotation::new(q0, q1, q2, q3)
+    }
+
+    /// Change of frame from the inertial frame of `p` and `v` to this one, centered on the satellite.
+    ///
+    /// A zero acceleration `a` counts as unknown. The angular velocity is then that of the position, whatever the axes, as
+    /// in Orekit; it does not fit axes along the velocity unless the orbit is circular, nor [`Axes::Enu`] and [`Axes::Ned`].
+    pub fn transform(self, p: Vector3, v: Vector3, a: Vector3) -> Transform {
+        if self.inertial {
+            return Transform { translation: -p, velocity: Vector3::ZERO, spin: Spin { rotation: self.rotation(p, v), rate: Vector3::ZERO } };
+        }
+        let spin = if a == Vector3::ZERO {
+            let rotation = self.rotation(p, v);
+            Spin { rotation, rate: rotation.apply(p.cross(v)).scale(1.0 / p.norm_sq()) }
+        } else {
+            let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+            let moving = |x: Vector3, d: Vector3| Axis([Dual { v: x.x, d: d.x }, Dual { v: x.y, d: d.y }, Dual { v: x.z, d: d.z }]);
+            DualRotation(quaternion(self.axes, moving(p, v), moving(v, a), at_pole)).spin()
+        };
+        Transform { translation: -p, velocity: -v, spin }
+    }
+
+    /// Change of frame between two local orbital frames of one satellite.
+    pub fn to(self, other: Self, p: Vector3, v: Vector3, a: Vector3) -> Transform {
+        if self == other { Transform::IDENTITY } else { self.transform(p, v, a).inverse().then(&other.transform(p, v, a)) }
+    }
+
+    /// Rotation between two local orbital frames of one satellite.
+    pub fn rotation_to(self, other: Self, p: Vector3, v: Vector3) -> Rotation {
+        if self == other { Rotation::IDENTITY } else { self.rotation(p, v).revert().compose(other.rotation(p, v), Convention::FrameTransform) }
+    }
+}
+
+/// Plain numbers and numbers with their time derivative.
+trait Number: Copy + Add<Output = Self> + Sub<Output = Self> + Neg<Output = Self> + Mul<Output = Self> + Mul<f64, Output = Self> {
+    const ZERO: Self;
+    const ONE: Self;
+    fn value(self) -> f64;
+    /// a[0] * b[0] + a[1] * b[1], compensated.
+    fn combine(a: [Self; 2], b: [Self; 2]) -> Self;
+    fn square(self) -> Self;
+    fn sqrt(self) -> Self;
+    fn inverse(self) -> Self;
+}
+
+impl Number for f64 {
+    const ZERO: Self = 0.0;
+    const ONE: Self = 1.0;
+    fn value(self) -> f64 { self }
+    fn combine(a: [Self; 2], b: [Self; 2]) -> Self { linear_combination(a, b) }
+    fn square(self) -> Self { self * self }
+    fn sqrt(self) -> Self { self.sqrt() }
+    fn inverse(self) -> Self { 1.0 / self }
+}
+
+impl Number for Dual {
+    const ZERO: Self = Self::constant(0.0);
+    const ONE: Self = Self::constant(1.0);
+    fn value(self) -> f64 { self.v }
+    fn combine([a, b]: [Self; 2], [x, y]: [Self; 2]) -> Self {
+        Self { v: linear_combination([a.v, b.v], [x.v, y.v]), d: linear_combination([a.v, a.d, b.v, b.d], [x.d, x.v, y.d, y.v]) }
+    }
+    fn square(self) -> Self { Self { v: self.v * self.v, d: 2.0 * self.v * self.d } }
+    fn sqrt(self) -> Self {
+        let v = self.v.sqrt();
+        Self { v, d: self.d / (2.0 * v) }
+    }
+    fn inverse(self) -> Self {
+        let v = 1.0 / self.v;
+        Self { v, d: -self.d * (v * v) }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Axis<T>([T; 3]);
+
+impl From<Vector3> for Axis<f64> { fn from(v: Vector3) -> Self { Self([v.x, v.y, v.z]) } }
+
+impl<T: Number> Axis<T> {
+    fn cross(self, b: Self) -> Self {
+        let (Self([ax, ay, az]), Self([bx, by, bz])) = (self, b);
+        Self([T::combine([ay, -az], [bz, by]), T::combine([az, -ax], [bx, bz]), T::combine([ax, -ay], [by, bx])])
+    }
+    fn normalize(self) -> Self {
+        let [x, y, z] = self.0;
+        let k = (x.square() + y.square() + z.square()).sqrt().inverse();
+        Self(self.0.map(|c| c * k))
+    }
+    fn opposite(self) -> Self { Self(self.0.map(|c| -c)) }
+}
+
+/// Quaternion from the inertial frame to the local one; `at_pole` if east is undefined.
+fn quaternion<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> [T; 4] {
+    // `first` is kept, `second` is made orthogonal to it
+    let (first, second) = match axes {
+        Axes::Tnw | Axes::Vnc | Axes::Ntw => (v, p.cross(v)),
+        Axes::Qsw | Axes::Lvlh | Axes::LvlhCcsds | Axes::Vvlh => (p, p.cross(v)),
+        Axes::Eqw => {
+            let m = p.cross(v);
+            (Axis([-m.0[1], m.0[0], T::ZERO]), m)
+        }
+        Axes::Enu | Axes::Ned => (p, Axis(if at_pole { [T::ZERO, T::ONE, T::ZERO] } else { [-p.0[1], p.0[0], T::ZERO] })),
+    };
+    let third = first.cross(second).normalize();
+    let (first, second) = (first.normalize(), third.cross(first).normalize());
+    let [x, y, z] = match axes {
+        Axes::Tnw | Axes::Qsw | Axes::Lvlh | Axes::Eqw => [first, third.opposite(), second],
+        Axes::LvlhCcsds | Axes::Vvlh => [third.opposite(), second.opposite(), first.opposite()],
+        Axes::Vnc => [first, second, third],
+        Axes::Ntw => [third, first, second],
+        Axes::Enu => [second, third, first],
+        Axes::Ned => [third, second, first.opposite()],
+    };
+    from_axes([x.0, y.0, z.0])
+}
+
+/// Quaternion of the change to a frame with the given axes.
+fn from_axes<T: Number>([x, y, z]: [[T; 3]; 3]) -> [T; 4] {
+    // the largest component is found first, so that nothing is divided by a small number
+    let large = |s: T| {
+        let q = (s + T::ONE).sqrt() * 0.5;
+        (q, q.inverse() * 0.25)
+    };
+    let s = x[0] + y[1] + z[2];
+    if s.value() > -0.19 {
+        let (q, k) = large(s);
+        return [q, k * (y[2] - z[1]), k * (z[0] - x[2]), k * (x[1] - y[0])];
+    }
+    let s = x[0] - y[1] - z[2];
+    if s.value() > -0.19 {
+        let (q, k) = large(s);
+        return [k * (y[2] - z[1]), q, k * (x[1] + y[0]), k * (x[2] + z[0])];
+    }
+    let s = y[1] - x[0] - z[2];
+    if s.value() > -0.19 {
+        let (q, k) = large(s);
+        return [k * (z[0] - x[2]), k * (x[1] + y[0]), q, k * (z[1] + y[2])];
+    }
+    let (q, k) = large(z[2] - x[0] - y[1]);
+    [k * (x[1] - y[0]), k * (x[2] + z[0]), k * (z[1] + y[2]), q]
+}
