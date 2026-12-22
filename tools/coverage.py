@@ -30,6 +30,10 @@ forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=
 models/earth/atmosphere: NRLMSISE00=.6 HarrisPriester=.5 AbstractSunInfluencedAtmosphere=.5
 models/earth/atmosphere/data: CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5
 files/sp3: SP3=.4 SP3Parser=.8 SP3Header=.2 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
+files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.6 OemMetadataKey=.7 OemSegment=.6 OemSatelliteEphemeris=.5
+files/ilrs: CPF=.4 CPFParser=.7 CPFHeader=.2
+files/stk: STKEphemerisFile=.5 STKEphemerisFileParser=.8
+files/general: EphemerisSegmentPropagator=.5
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
 """
 
