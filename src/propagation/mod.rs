@@ -13,8 +13,9 @@ pub use sunlight::Sunlight;
 
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::bodies::{Body, Ephemeris, Moment};
-use crate::frames::{Earth, NutationGrid, Spin};
+use crate::frames::{Earth, EopValues, NutationGrid, Spin};
 use crate::math::Vector3;
+use crate::tides::{TideWork, Tides};
 use crate::time::Epoch;
 
 /// Forces on the satellite, besides the central attraction. They are added in the order of the fields,
@@ -33,23 +34,26 @@ pub struct Forces<'a> {
     /// Pressure of sunlight; needs an ephemeris with the Sun and the Earth's orientation.
     pub sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>,
     pub drag: Option<Drag<'a>>,
+    pub tides: Option<Tides<'a>>,
 }
 
-/// Work space for one propagation, remembering the last Earth rotation: the last two stages of a step share a date.
+/// Work space for one propagation, remembering the last Earth rotation and tides: the last two stages of a step share a date.
 #[derive(Default)]
-pub struct Work { gravity: GravityWork, last: Option<(Epoch, Spin)>, seasons: Seasons }
+pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, seasons: Seasons, tides: TideWork }
 
 /// Position (m), velocity (m/s) and mass (kg). Mass takes part in the step size control, as in Orekit.
 pub type State = [f64; 7];
 
 impl Forces<'_> {
-    fn to_earth_fixed(&self, earth: &Earth, date: Epoch, work: &mut Work) -> Spin {
-        let spin = match work.last {
-            Some((d, spin)) if d == date => spin,
-            _ => earth.gcrf_to_itrf(date, self.grid),
-        };
-        work.last = Some((date, spin));
-        spin
+    fn to_earth_fixed(&self, earth: &Earth, date: Epoch, work: &mut Work) -> Spin { self.orientation(earth, date, work).1 }
+
+    /// Earth orientation parameters and the change from GCRF to Earth-fixed.
+    fn orientation(&self, earth: &Earth, date: Epoch, work: &mut Work) -> (EopValues, Spin) {
+        if let Some((d, e, spin)) = work.last && d == date { return (e, spin); }
+        let e = earth.eop.at(date);
+        let spin = earth.gcrf_to_itrf_with(date, &e, self.grid);
+        work.last = Some((date, e, spin));
+        (e, spin)
     }
 
     /// Time derivative of a GCRF state.
@@ -73,6 +77,10 @@ impl Forces<'_> {
         if let Some(drag) = &self.drag {
             let spin = self.to_earth_fixed(drag.earth, date, work);
             a = a + drag.acceleration(date, p, Vector3::new(y[3], y[4], y[5]), y[6], &spin, &mut work.seasons);
+        }
+        if let Some(tides) = &self.tides {
+            let (e, spin) = self.orientation(tides.earth, date, work);
+            for f in tides.accelerations(date, p, &e, spin.rotation, &mut work.tides, &mut work.gravity) { a = a + f; }
         }
         let r2 = p.norm_sq();
         let k = -self.mu / (r2 * r2.sqrt());

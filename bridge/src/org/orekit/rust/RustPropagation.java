@@ -12,7 +12,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustPropagation {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4;
+    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4 + 8;
 
     /**
      * What all satellites have in common.
@@ -25,9 +25,18 @@ public final class RustPropagation {
      * @param radius Earth radius (m), for its shadow and for drag
      * @param flattening Earth flattening, likewise
      * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
+     * @param tides solid and ocean tides, or null; solid tides need an ephemeris with the Sun
      */
     public record Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
-        double radius, double flattening, double minStep, double maxStep, boolean fast, int threads) {
+        double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides) {
+        public Settings {
+            if (tides != null && tides.solid && ephemeris == null) throw new IllegalArgumentException("solid tides need an ephemeris");
+        }
+        /** Without tides. */
+        public Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
+            double radius, double flattening, double minStep, double maxStep, boolean fast, int threads) {
+            this(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, null);
+        }
         /** Gravity field only. */
         public static Settings of(RustGravity gravity, double mu, boolean fast, int threads) {
             return new Settings(gravity, null, Set.of(), false, null, 4, mu, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 1000, fast, threads);
@@ -78,6 +87,7 @@ public final class RustPropagation {
             MemorySegment.copy(numbers, 0, t, JAVA_DOUBLE, 24, 6);
             int[] flags = {RustEphemeris.bits(set.bodies), set.relativity ? 1 : 0, set.fast ? 1 : 0, set.threads};
             MemorySegment.copy(flags, 0, t, JAVA_INT, 72, 4);
+            t.set(ADDRESS, 88, set.tides == null ? MemorySegment.NULL : set.tides.handle);
             MemorySegment epochs = RustTles.epochs(arena, dates);
             long failed = (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls);
             double[][] last = new double[n][];

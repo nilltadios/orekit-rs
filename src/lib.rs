@@ -10,5 +10,6 @@ pub mod frames;
 pub mod math;
 pub mod orbits;
 pub mod propagation;
+pub mod tides;
 pub mod time;
 pub mod tle;

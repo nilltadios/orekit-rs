@@ -12,6 +12,9 @@ use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
+mod tides;
+use tides::TideModels;
+
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
 pub const ABI_VERSION: i32 = 10;
 
@@ -288,6 +291,8 @@ pub struct Settings<'a> {
     /// Interpolate precession-nutation instead of matching Orekit bit for bit.
     fast: i32,
     threads: i32,
+    /// Null for no tides; solid tides need an ephemeris with the Sun and the Moon.
+    tides: Option<&'a TideModels>,
 }
 
 fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephemeris>, exponent: f64) -> Option<Atmosphere<'a>> {
@@ -312,7 +317,7 @@ pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: u
     let atmosphere = atmosphere(set.weather, set.ephemeris, set.bulge).filter(|_| jobs.iter().any(|j| j.drag_area != 0.0));
     // the first step size trial may look a little outside the span; that falls back to the exact series
     let span = jobs.iter().flat_map(|j| [j.start, j.end]).fold(None, |s: Option<(Epoch, Epoch)>, d| Some(s.map_or((d, d), |(a, b)| (a.min(d), b.max(d)))));
-    let grid = span.filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some())).map(|(a, b)| NutationGrid::new(a, b));
+    let grid = span.filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some())).map(|(a, b)| NutationGrid::new(a, b));
     let bodies: Vec<(Body, f64)> = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
     let rows: Vec<&mut [[f64; 7]]> = if dates == 0 { jobs.iter().map(|_| &mut [][..]).collect() } else { out.chunks_mut(dates).collect() };
     let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows));
@@ -327,7 +332,8 @@ pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: u
                 sunlight: light.filter(|_| job.area != 0.0).map(|e|
                     (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
                 drag: atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
-                    Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }) };
+                    Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
+                tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)) };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
             match propagate(&forces, job.start, &job.state, job.end, &steps, wanted, |i, y| row[i] = *y) {
                 Ok(o) => { job.state = o.y; total += o.calls as i64; }
