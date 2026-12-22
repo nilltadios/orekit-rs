@@ -1,7 +1,7 @@
 //! RINEX clock files, versions 2.00 to 3.04: clocks of satellites and stations, and their interpolation.
 //!
 //! Follows Orekit's reader in what it accepts and in every value. These files are refused, although Orekit reads them, because data
-//! would be lost or made up without a message: those that end within the header or a clock, those with a negative number of values
+//! would be lost or made up without a message: those that end within the header or a clock, those with a negative number of values,
 //! none or more than six, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
 use super::header::{letter, FileScale, Row};
 use super::observation::{applied, Applied, Join};
