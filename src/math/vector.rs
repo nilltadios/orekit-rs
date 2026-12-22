@@ -24,7 +24,7 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
     (s, (b - (s - p)) + (a - p))
 }
 
-/// Accurate sum of products a[0]*b[0] + a[1]*b[1] + ... for 2 to 4 terms.
+/// Accurate sum of products a[0]*b[0] + a[1]*b[1] + ... for 2 terms or more.
 #[inline(always)]
 pub fn linear_combination<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
     let (mut hi, mut low) = two_prod(a[0], b[0]);
@@ -34,8 +34,9 @@ pub fn linear_combination<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
         low += l;
         (hi, errs[i]) = two_sum(hi, p);
     }
-    // product errors first, then sum errors in order: the grouping decides the last bit
-    for e in &errs[1..] { low += e; }
+    // the grouping decides the last bit: product errors first, then sum errors in order; beyond 4 terms the reference
+    // sums the latter apart
+    if N > 4 { low += errs[1..].iter().fold(0.0, |sum, e| sum + e); } else { for e in &errs[1..] { low += e; } }
     let r = hi + low;
     if r.is_nan() || r == 0.0 {
         let mut s = a[0] * b[0];

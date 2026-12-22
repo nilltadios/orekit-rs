@@ -5,6 +5,7 @@ use crate::atmosphere::{msis::Seasons, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
+use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Keplerian};
 use crate::propagation::{propagate, Forces, Gravity, GravityFile, GravityWork, Steps, Sunlight};
@@ -28,7 +29,7 @@ pub unsafe extern "C" fn orekit_rs_math1(op: i32, n: usize, x: *const f64, out: 
         6 => fast::exp, 7 => fast::log, 8 => fast::log10, 9 => fast::cbrt, 10 => fast::to_radians,
         11 => fast::to_degrees, 12 => |x| fast::sin_cos(x).0, 13 => |x| fast::sin_cos(x).1,
         14 => fast::rint, 15 => f64::floor, 16 => f64::ceil,
-        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh,
+        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh,
         _ => return 1,
     };
     let (x, out) = unsafe { (slice::from_raw_parts(x, n), slice::from_raw_parts_mut(out, n)) };
@@ -50,12 +51,12 @@ pub unsafe extern "C" fn orekit_rs_math2(op: i32, n: usize, x: *const f64, y: *c
     0
 }
 
-/// Vector/rotation self-check: from 6 doubles (u, v) and an angle, writes 22 derived values.
+/// Vector/rotation self-check: from 6 doubles (u, v) and an angle, writes 23 derived values.
 /// # Safety
-/// `input` must point to 7 doubles and `out` to 22.
+/// `input` must point to 7 doubles and `out` to 23.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_geometry_probe(input: *const f64, out: *mut f64) {
-    let (i, o) = unsafe { (slice::from_raw_parts(input, 7), slice::from_raw_parts_mut(out, 22)) };
+    let (i, o) = unsafe { (slice::from_raw_parts(input, 7), slice::from_raw_parts_mut(out, 23)) };
     let (u, v) = (Vector3::new(i[0], i[1], i[2]), Vector3::new(i[3], i[4], i[5]));
     let r = Rotation::from_axis_angle(u, i[6], Convention::VectorOperator);
     let s = Rotation::between(u, v);
@@ -64,7 +65,9 @@ pub unsafe extern "C" fn orekit_rs_geometry_probe(input: *const f64, out: *mut f
     let (x, a, b) = (u.cross(v), c.apply(v), d.apply_inverse(u));
     let l = Vector3::combine([i[6], 2.5, -1.25], [u, v, x]);
     o.copy_from_slice(&[u.dot(v), u.angle(v), u.alpha(), u.delta(), x.x, x.y, x.z, a.x, a.y, a.z, b.x, b.y, b.z,
-        l.x, l.y, l.z, c.angle(), c.q0, c.q1, c.q2, c.q3, d.axis(Convention::VectorOperator).x]);
+        l.x, l.y, l.z, c.angle(), c.q0, c.q1, c.q2, c.q3, d.axis(Convention::VectorOperator).x,
+        // a long sum that nearly cancels, so that its rounding shows
+        linear_combination([u.x, u.y, u.z, -u.z, -u.x, -u.y], [v.x, v.y, v.z, v.z, v.x, v.y * (1.0 + 1e-15)])]);
 }
 
 /// Data shared by the functions below; created once and then only read, so it can be used from many threads.
