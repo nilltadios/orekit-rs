@@ -32,7 +32,7 @@ impl GnssDate {
 
     /// Week numbers below one cycle are taken as broadcast ones, and moved by whole cycles until the date is at most half a cycle
     /// before `reference` (days since 2000-01-01), even if they were meant literally. `None` for absurd numbers, or if a reference
-    /// is needed and missing.
+    /// is needed and missing. Moving dates that were meant literally is finding N6.
     pub fn new(week: i32, seconds: f64, calendar: Calendar, reference: Option<i32>) -> Option<Self> {
         let time = TimeOffset::from_f64(seconds);
         if week.unsigned_abs() > 1_000_000 || time.seconds.unsigned_abs() > 1_000_000_000_000 { return None; }

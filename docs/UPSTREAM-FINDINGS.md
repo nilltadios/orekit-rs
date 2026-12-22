@@ -1,10 +1,36 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F22
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F22,
-because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
+and N1 to N9 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to
+F18, F20 to F22, N1, N2 and N5 to N8, because it aims to match; F5 to F7 and N4 concern code paths it does not have, and the
+Rust code avoids F9, F10, F19, N3 and N9.
 
 ## Affects results
+
+**N4. A GNSS propagator made through a message's factory is thousands of kilometres off after two hours.**
+For a GPS message with a mean motion correction deltaN0 = 3.79e-9 rad/s and no rate deltaN0Dot, the propagator from
+`new GNSSPropagator<>(message.factory(inertial, bodyFixed))` has deltaN0Dot = 3.79e-9 rad/s^2. It is 40 km from the one made
+from the message itself after 15 minutes, 646 km after an hour and 2,592 km after two. `GNSSOrbitalElements.factory` calls
+`reset(factory.getDeltaN0DotDriver(), deltaN0)`. Anything that starts from this factory gets the same elements.
+
+**N1. Positions of geostationary BeiDou satellites are hundreds of kilometres off.**
+Two messages of C01 in `Example_Beidou_Rinex400.n`, with reference times one hour apart, give positions that differ by 703 km
+at the first reference time and 850 km at the second; for C06, not geostationary, it is 0.8 m. Orekit uses the same
+equations for all BeiDou satellites, and nothing in it treats the geostationary ones (D2 messages) differently. The BeiDou
+interface document has other equations for them, with a rotation of 5 degrees; with these rotations the two messages of
+C01 agree to 0.4 m. They are written here as remembered, not checked against the document; the agreement supports them.
+
+**N2. GLONASS positions jump by up to 440 km at midnight in Moscow.**
+Each message of `brdc0130.22g` propagated to the next one of the same satellite, 30 minutes later or less, is 1.9 m from it
+(median of 1,047 pairs), but 196 to 439 km from it for the 23 pairs with midnight, 21:00 UTC, in between.
+`GLONASSNumericalPropagator.getPVInPZ90` adds the sidereal time at the start of the day of the result to the Earth's rotation
+since the start of the day of the message, so the rotation over one day, 360.99 degrees, is counted twice per midnight.
+
+**N3. A navigation file that ends within a message gives a message with invented values.**
+When `Example_GPS_Rinex304.n` is cut after the second line of its first message, the parser returns without an error a message
+with a = 26,000 km, e = 1e-8 and i = 0.977 rad, which are the defaults of the factory. Cut two lines later, a and e are
+those of the satellite, but the inclination is not. `YUMAParser` drops an unfinished last entry without
+an error (this last point was seen in the source and in the comparison with Rust, not in `UpstreamFindings`).
 
 **F15. Brouwer-Lyddane positions are tens of kilometres off, and mean elements are often not found.**
 Started from osculating elements at 7,200 km perigee, 97 degrees inclination and e = 0.002, the propagator is 29 km from
@@ -77,7 +103,30 @@ eccentric argument. Tolerances only guide the step size, so this changes the ste
 With i = pi, `getPosition()` returns NaN without an exception, although the elements define the position and
 `KeplerianOrbit` returns it. `getHx` and `getHy` are NaN within 1e-10 rad of pi, and the position is computed from them.
 
+**N6. RINEX messages from before 22 August 1999 are moved by 19.6 years or more.**
+A GPS message dated 1998-07-05 in week 965 is read with clock and reference dates in October 2037, given Earth orientation
+data to January 2028. The file states the year in full, but `GNSSDate` takes every week number below 1024 for a truncated
+one and adds multiples of 1024 weeks. The result also depends on the last date in the Earth orientation data.
+
+**N5. `GLONASSDate.getGMST()` loses the precession since 2000,** so it is right at the start of 2000, but 0.15 degrees too small in 2012 and
+0.31 in 2024, against the sidereal time of the IERS 2010 conventions. `computeGMST` divides a number of days by
+`Constants.JULIAN_CENTURY`, which is in seconds. `GLONASSNumericalPropagator` turns by this angle and back, so positions only
+change through the direction of the Moon and Sun. `GLONASSDateTest` allows a difference of 3e-3 rad.
+
+**N7. The reference time of day of GLONASS messages from RINEX files is not the one the propagator assumes.**
+`GLONASSNumericalPropagator` subtracts 3 hours from `getTime()`, so it expects the time of day in Moscow. For RINEX 2 files
+the time is never read and stays 0, and for later versions it is the time of the message frame in UTC. This only
+matters if the message gives no accelerations, when the Moon and Sun are put in the wrong direction. With the accelerations of
+`brdc0130.22g` set to zero, the median distance to the next message, 30 minutes later, is 6.4 m, and 1.6 m if the time
+is set to the time of day in Moscow.
+
 ## Small or internal
+
+**N8. `ClockCorrectionsProvider` gives a group delay of 0 for Galileo and BeiDou,** whatever the message says: 0 for a Galileo
+message with 2.3e-10 s for E5a/E1. These messages have two delays with their own getters, and `getTgd()` stays 0.
+
+**N9. A RINEX header line shorter than 60 characters ends in a `StringIndexOutOfBoundsException`** rather than an
+`OrekitException` with the line and the file.
 
 **F13. Asking for ocean tides with an order above the degree says there are no data.** `getOceanTidesWaves(4, 5)` ends in
 "no ocean tide data loaded" although the file goes to 100x100: the order found, 4, never equals the one asked for.

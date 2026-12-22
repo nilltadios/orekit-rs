@@ -5,6 +5,7 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.gnss.SatelliteSystem;
 import org.orekit.orbits.KeplerianOrbit;
 import org.orekit.propagation.analytical.gnss.data.*;
@@ -14,7 +15,8 @@ import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Broadcast orbits and clocks computed in Rust, with the results of {@code GNSSPropagator}, {@code SBASPropagator} and
- * {@code ClockCorrectionsProvider}; and RINEX navigation files read in Rust, with the results of {@code RinexNavigationParser}.
+ * {@code ClockCorrectionsProvider}; GLONASS orbits as from {@code GLONASSNumericalPropagator}; and files read in Rust, with the
+ * results of {@code RinexNavigationParser}, {@code YUMAParser} and {@code SEMParser}.
  */
 public final class RustGnss implements AutoCloseable {
     /** Bytes per message with Keplerian elements, and per GLONASS or SBAS message; the layouts are those of the Rust side. */
@@ -24,29 +26,35 @@ public final class RustGnss implements AutoCloseable {
     /** Message types; Galileo and BeiDou messages from RINEX before version 4 have none. */
     static final List<String> TYPES = List.of("", "LNAV", "CNAV", "CNV1", "CNV2", "CNV3", "INAV", "FNAV", "D1", "D2", "L1NV");
 
-    private static final MethodHandle NEW = Native.bind("orekit_rs_rinex_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG));
-    private static final MethodHandle FREE = Native.bind("orekit_rs_rinex_free", FunctionDescriptor.ofVoid(ADDRESS));
-    private static final MethodHandle MESSAGES = Native.bind("orekit_rs_rinex_messages", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS));
+    private static final MethodHandle READ = Native.bind("orekit_rs_gnss_read",
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG));
+    private static final MethodHandle FREE = Native.bind("orekit_rs_gnss_free", FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle MESSAGES = Native.bind("orekit_rs_gnss_messages", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_gnss_states",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle CLOCKS = Native.bind("orekit_rs_gnss_clocks",
         FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
 
+    private static final MethodHandle GLONASS = Native.bind("orekit_rs_glonass_states",
+        FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
+
+    /** Kinds of files, in the order of the Rust side; the last two are almanacs. */
+    public enum Format { RINEX, YUMA, SEM }
+
     private final Arena arena = Arena.ofShared();
     /** Messages in the order of the file: with Keplerian elements, from GLONASS, and from SBAS. */
     public final MemorySegment broadcasts, glonass, sbas;
 
-    /** Reads a file. Week numbers below one cycle are read as Orekit does with the same Earth orientation data. */
-    public RustGnss(RustContext context, byte[] file) throws IOException { this(context, file, null); }
+    /** Reads a RINEX navigation file. Week numbers below one cycle are read as Orekit does with the same Earth orientation data. */
+    public RustGnss(RustContext context, byte[] file) throws IOException { this(context, Format.RINEX, file, null); }
 
-    /** Same, with an explicit counterpart of {@link GNSSDate#setRolloverReference}. */
-    public RustGnss(RustContext context, byte[] file, DateComponents rollover) throws IOException {
+    /** Reads a file; {@code rollover} is the counterpart of {@link GNSSDate#setRolloverReference}, or null for the same as Orekit. */
+    public RustGnss(RustContext context, Format format, byte[] file, DateComponents rollover) throws IOException {
         MemorySegment[] kinds = new MemorySegment[3];
         String reason = null;
         try (Arena local = Arena.ofConfined()) {
             MemorySegment text = local.allocate(400);
-            MemorySegment handle = (MemorySegment) NEW.invokeExact(context.handle, local.allocateFrom(JAVA_BYTE, file), (long) file.length,
+            MemorySegment handle = (MemorySegment) READ.invokeExact(context.handle, format.ordinal(), local.allocateFrom(JAVA_BYTE, file), (long) file.length,
                 rollover == null ? Integer.MIN_VALUE : rollover.getJ2000Day(), text, text.byteSize());
             if (handle.address() == 0) reason = text.getString(0, StandardCharsets.UTF_8);
             else {
@@ -85,6 +93,7 @@ public final class RustGnss implements AutoCloseable {
             case BeidouLegacyNavigationMessage b -> { issue = b.getAODE(); accuracy = b.getSvAccuracy(); health = b.getSatH1(); delay1 = b.getTGD1(); delay2 = b.getTGD2(); }
             case BeidouCivilianNavigationMessage b -> { issue = b.getIODE(); health = b.getHealth(); delay1 = b.getTgdB1Cp(); delay2 = b.getTgdB2ap(); }
             case NavICL1NvNavigationMessage n -> health = n.getL1SpsHealth();
+            case GPSAlmanac a -> health = a.getHealth();
             default -> { }
         }
         double[] v = {o.getA(), o.getE(), o.getI(), o.getPeriapsisArgument(), o.getRightAscensionOfAscendingNode(), o.getMeanAnomaly(),
@@ -138,5 +147,19 @@ public final class RustGnss implements AutoCloseable {
         int rc;
         try { rc = (int) CLOCKS.invokeExact(n, messages, dates, epochs, states, out, threads); } catch (Throwable t) { throw new IllegalStateException(t); }
         if (rc != 0) throw new IllegalArgumentException("not a broadcast message");
+    }
+
+    /**
+     * Earth-fixed states (frame PZ-90.11) of GLONASS satellites by numerical integration, each from its message through the dates,
+     * which should be in order; the same as from one {@code GLONASSNumericalPropagator} asked for one date after the other.
+     * @param step integration step (s)
+     */
+    public static void glonass(RustContext context, MemorySegment messages, double step, long dates, MemorySegment epochs, MemorySegment out, int threads) {
+        long n = messages.byteSize() / STATE;
+        if (epochs.byteSize() < 16 * dates || out.byteSize() < 48 * n * dates) throw new IllegalArgumentException("buffer too small");
+        try (Arena local = Arena.ofConfined()) {
+            MemorySegment settings = local.allocateFrom(JAVA_DOUBLE, step, CelestialBodyFactory.getMoon().getGM(), CelestialBodyFactory.getSun().getGM());
+            GLONASS.invokeExact(context.handle, n, messages, settings, dates, epochs, out, threads);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 }

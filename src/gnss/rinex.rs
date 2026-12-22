@@ -1,34 +1,24 @@
 //! RINEX navigation files, versions 2 to 4.
 //!
 //! Follows Orekit's reader in what it accepts, except that
-//! - a file that stops in the middle of a message is an error (Orekit returns the message with zeros for what is missing, finding N3),
+//! - a file that stops in the middle of a message is an error (Orekit returns the message with default values for what is missing, finding N3),
 //!   as are a version 2 clock date without seconds and week numbers or times beyond all reason;
 //! - header lines are checked but not kept, except that the date of the program run is not checked;
 //! - version 4 records that carry no orbit (time offsets, Earth orientation, ionosphere) are recognized, but their contents are not
 //!   checked or kept.
-use super::{Broadcast, Calendar, GnssDate, Message, StateMessage, System};
+use super::{limited, limited_elements, Broadcast, Calendar, GnssDate, Lines, Message, Messages, StateMessage, System, WEEK};
 use crate::math::fast::rint;
 use crate::time::{Date, DateTime, Epoch, Scale, Utc};
-use std::f64::consts::PI;
 
 const VERSIONS: [f64; 12] = [2.0, 2.01, 2.10, 2.11, 3.01, 3.02, 3.03, 3.04, 3.05, 4.00, 4.01, 4.02];
 /// NavIC user range accuracy (m) by index.
 const NAVIC_ACCURACY: [f64; 16] = [2.40, 3.40, 4.85, 6.85, 9.65, 13.65, 24.00, 48.00, 96.00, 192.00, 384.00, 768.00, 1536.00, 3072.00, 6144.00, f64::NAN];
 
-/// The messages of a file, in file order.
-#[derive(Clone, Debug, Default)]
-pub struct Rinex {
-    pub version: f64,
-    pub broadcasts: Vec<Broadcast>,
-    pub glonass: Vec<StateMessage>,
-    pub sbas: Vec<StateMessage>,
-}
-
-impl Rinex {
-    /// Reads a file. `rollover` (days since 2000-01-01, Orekit takes the last day of its Earth orientation data) says how to read
+impl Messages {
+    /// Reads a RINEX navigation file. `rollover` (days since 2000-01-01, Orekit takes the last day of its Earth orientation data) says how to read
     /// week numbers below one cycle, see [`GnssDate::new`].
-    pub fn parse(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> {
-        let mut reader = Reader { utc, rollover, file: Self::default(), system: None, ran: false, leap: 0, state: State::Version };
+    pub fn rinex(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> {
+        let mut reader = Reader { utc, rollover, version: 0.0, file: Self::default(), system: None, ran: false, leap: 0, state: State::Version };
         for (i, line) in Lines(text).enumerate() {
             let plain;
             let line = if line.is_ascii() { line } else {
@@ -48,24 +38,11 @@ impl Rinex {
     }
 }
 
-/// Lines ending in LF, CR or both.
-struct Lines<'a>(&'a str);
-
-impl<'a> Iterator for Lines<'a> {
-    type Item = &'a str;
-    fn next(&mut self) -> Option<&'a str> {
-        if self.0.is_empty() { return None; }
-        let end = self.0.bytes().position(|b| b == b'\n' || b == b'\r').unwrap_or(self.0.len());
-        let (line, rest) = self.0.split_at(end);
-        self.0 = rest.strip_prefix("\r\n").or_else(|| rest.get(1..)).unwrap_or("");
-        Some(line)
-    }
-}
-
 struct Reader<'a> {
     utc: &'a Utc,
     rollover: Option<i32>,
-    file: Rinex,
+    version: f64,
+    file: Messages,
     /// Named in the header; needed for version 2 only.
     system: Option<Family>,
     /// Whether the header names who ran the program.
@@ -103,21 +80,25 @@ fn text(line: &str, start: usize, width: usize) -> &str {
     line.get(start..line.len().min(start + width)).unwrap_or("").trim_matches(|c: char| c <= ' ')
 }
 
-/// A number, NaN if blank. `None` if it is not one, with the rules of Java's `Double.parseDouble` for decimal numbers.
+/// A number, NaN if blank. `None` if it is not one.
 fn real(line: &str, start: usize, width: usize) -> Option<f64> {
     let s = text(line, start, width);
     if s.is_empty() { return Some(f64::NAN); }
+    let mut buffer = [0; 24];
+    let digits = buffer.get_mut(..s.len())?;
+    digits.copy_from_slice(s.as_bytes());
+    for b in &mut *digits { if *b == b'D' { *b = b'E'; } }
+    number(std::str::from_utf8(digits).ok()?)
+}
+
+/// A number as Java's `Double.parseDouble` reads it, except hexadecimal ones and those that end in D.
+pub(super) fn number(s: &str) -> Option<f64> {
     match s.strip_prefix(['+', '-']).unwrap_or(s) {
         "NaN" => return Some(f64::NAN),
         "Infinity" => return Some(if s.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY }),
         _ => {}
     }
-    let mut buffer = [0; 24];
-    let digits = buffer.get_mut(..s.len())?;
-    digits.copy_from_slice(s.as_bytes());
-    for b in &mut *digits { if *b == b'D' { *b = b'E'; } }
-    let digits = std::str::from_utf8(digits).ok()?;
-    let digits = digits.strip_suffix(['d', 'f', 'F']).unwrap_or(digits);
+    let digits = s.strip_suffix(['d', 'f', 'F']).unwrap_or(s);
     if digits.bytes().any(|b| b.is_ascii_alphabetic() && !matches!(b, b'e' | b'E')) { return None; }
     digits.parse().ok()
 }
@@ -137,9 +118,6 @@ impl Fields<'_> {
     fn all(self) -> Option<[f64; 4]> { Some([self.real(1)?, self.real(2)?, self.real(3)?, self.real(4)?]) }
 }
 
-/// Brings a value into a range; NaN stays.
-fn limited(x: f64, low: f64, high: f64) -> f64 { if x <= low { low } else if x >= high { high } else { x } }
-
 impl Reader<'_> {
     fn line(&mut self, line: &str) -> Option<()> {
         self.state = match std::mem::replace(&mut self.state, State::Between) {
@@ -158,7 +136,7 @@ impl Reader<'_> {
         if text(line.get(60..)?, 0, line.len()) != "RINEX VERSION / TYPE" { return None; }
         let version = real(line, 0, 9)?;
         if !VERSIONS.iter().any(|v| (version - v).abs() < 1.0e-4) || !matches!(line.as_bytes()[20], b'N' | b'G') { return None; }
-        self.file.version = version;
+        self.version = version;
         if version >= 3.0 {
             if !line.as_bytes()[40].is_ascii_uppercase() { return None; }
         } else {
@@ -175,7 +153,7 @@ impl Reader<'_> {
     fn header(&mut self, line: &str) -> Option<State> {
         let reals = |start: usize, width, n| (0..n).all(|i| real(line, start + i * width, width).is_some());
         let integers = |columns: &[(usize, usize)]| columns.iter().all(|&(start, width)| integer(line, start, width).is_some());
-        let ok = match (text(line.get(60..)?, 0, line.len()), self.file.version as i32) {
+        let ok = match (text(line.get(60..)?, 0, line.len()), self.version as i32) {
             ("PGM / RUN BY / DATE", _) => { self.ran = true; true }
             ("END OF HEADER", v) => return (self.ran && (v < 4 || self.leap >= 0)).then_some(State::Between),
             ("LEAP SECONDS", _) => { self.leap = integer(line, 0, 6)?; integers(&[(6, 6), (12, 6), (18, 6)]) }
@@ -194,11 +172,11 @@ impl Reader<'_> {
 
     /// A line that starts a record.
     fn start(&mut self, line: &str) -> Option<State> {
-        if self.file.version < 3.0 {
+        if self.version < 3.0 {
             integer(line, 0, 2)?;
             return self.first(line, Kind::Orbit(self.system?, None));
         }
-        if self.file.version < 4.0 {
+        if self.version < 4.0 {
             integer(line, 2, 2)?;
             return self.first(line, Kind::Orbit(family(*line.as_bytes().first()?)?, None));
         }
@@ -238,7 +216,7 @@ impl Reader<'_> {
             }
             Kind::Orbit(family, message) => (family, message),
         };
-        let old = self.file.version < 3.0;
+        let old = self.version < 3.0;
         if !old && !b"GRECIJS".contains(line.as_bytes().first()?) { return None; }
         let fields = Fields { line, indent: if old { 3 } else { 4 } };
         // for version 2 Orekit reads only GPS and GLONASS in the columns of that version
@@ -254,7 +232,7 @@ impl Reader<'_> {
         let scale = match family {
             Family::Kepler(System::Beidou) => Scale::Beidou,
             Family::Glonass => Scale::Utc(self.utc),
-            Family::Sbas if (self.file.version - 3.01).abs() < 0.005 => Scale::Utc(self.utc),
+            Family::Sbas if (self.version - 3.01).abs() < 0.005 => Scale::Utc(self.utc),
             _ => Scale::Gps,
         };
         let date = DateTime::new(integer(line, 4, 4)?, part(9)?, part(12)?, part(15)?, part(18)?, part(21)? as f64)?;
@@ -269,7 +247,7 @@ impl Reader<'_> {
             Family::Sbas => Record::Sbas(state([a0, a1], a2)),
             Family::Kepler(system) => {
                 let read = GnssDate::from_epoch(date, calendar(system));
-                let toe = GnssDate::new(read.week.try_into().ok()?, limited(read.seconds, 0.0, 604800.0), calendar(system), self.rollover)?;
+                let toe = GnssDate::new(read.week.try_into().ok()?, limited(read.seconds, 0.0, WEEK), calendar(system), self.rollover)?;
                 let message = message.unwrap_or(if matches!(system, System::Galileo | System::Beidou) { Message::Unnamed } else { Message::Lnav });
                 Record::Kepler(Broadcast { system, message, prn, issue: 0, toe, toc: toe, sent: GnssDate::NONE, elements: [0.0; 6], rates: [0.0; 3],
                     motion: [0.0; 2], harmonics: [[0.0; 2]; 3], clock, tgd: 0.0, delays: [0.0; 2], accuracy: f64::NAN, health: 0.0 })
@@ -279,7 +257,7 @@ impl Reader<'_> {
 
     /// Line `n` after the first one of a record.
     fn next(&mut self, line: &str, record: Record, n: u8) -> Option<State> {
-        let f = Fields { line, indent: if self.file.version < 3.0 { 3 } else { 4 } };
+        let f = Fields { line, indent: if self.version < 3.0 { 3 } else { 4 } };
         let (record, done) = match record {
             Record::Other(count) => (record, n == count),
             Record::Kepler(mut b) => {
@@ -290,7 +268,7 @@ impl Reader<'_> {
             Record::Glonass(mut m) => {
                 if n < 4 { coordinates(&mut m, f, n)?; } else { f.all()?; }
                 match n { 1 => m.health = f.real(4)?, 2 => m.channel = f.real(4)? as i32, _ => {} }
-                let done = n == 4 || n == 3 && self.file.version < 3.045;
+                let done = n == 4 || n == 3 && self.version < 3.045;
                 if done { self.file.glonass.push(m); }
                 (Record::Glonass(m), done)
             }
@@ -322,18 +300,16 @@ impl Reader<'_> {
             2 => {
                 let root;
                 [b.harmonics[0][0], b.elements[1], b.harmonics[0][1], root] = f.all()?;
-                if b.elements[1] >= 1.0 { return None; }
-                b.elements[1] = limited(b.elements[1], 0.0, 1.0);
-                b.elements[0] = limited(root * root, 6378137.0, f64::INFINITY);
+                b.elements[0] = root * root;
             }
             3 => {
                 let seconds;
                 [seconds, b.harmonics[2][0], b.elements[4], b.harmonics[2][1]] = f.all()?;
-                b.toe = date(b.toe.week as i32, limited(seconds, 0.0, 604800.0))?;
+                b.toe = date(b.toe.week as i32, limited(seconds, 0.0, WEEK))?;
             }
             4 => {
                 [b.elements[2], b.harmonics[1][0], b.elements[3], b.rates[2]] = f.all()?;
-                b.elements[2] = limited(b.elements[2], 0.0, PI);
+                b.elements = limited_elements(b.elements)?;
             }
             5 => {
                 b.rates[1] = f.real(1)?;
@@ -345,7 +321,7 @@ impl Reader<'_> {
                     b.motion[1] = f.real(2)?;
                     if message != L1nv { f.real(3)?; }
                     let last = f.real(4)?;
-                    if civil_beidou { b.toe = date(b.toe.week as i32, limited(last, 0.0, 604800.0))?; }
+                    if civil_beidou { b.toe = date(b.toe.week as i32, limited(last, 0.0, WEEK))?; }
                 }
             }
             6 => {
@@ -384,7 +360,7 @@ fn real_unless(skip: bool, line: &str, start: usize) -> Option<f64> { if skip { 
 
 fn coordinates(m: &mut StateMessage, f: Fields, n: u8) -> Option<()> {
     let k = n as usize - 1;
-    for i in 0..3 { m.state[i][k] = f.real(i + 1)? * 1000.0; }
+    for (i, row) in m.state.iter_mut().enumerate() { row[k] = f.real(i + 1)? * 1000.0; }
     Some(())
 }
 
@@ -435,9 +411,9 @@ G01 2021 03 05 23 59 44 7.477793842554E-04-8.412825991400E-12 0.000000000000E+00
      5.112180000000E+05 4.000000000000E+00
 ";
 
-    fn read(text: &str) -> Result<Rinex, String> { 
+    fn read(text: &str) -> Result<Messages, String> { 
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
-        Rinex::parse(text, &utc, Some(8000))
+        Messages::rinex(text, &utc, Some(8000))
     }
 
     #[test]

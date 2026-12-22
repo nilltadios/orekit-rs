@@ -1,19 +1,21 @@
 //! Navigation satellites from the messages they broadcast: orbits, clocks, and RINEX navigation files.
 //!
 //! GPS, Galileo, BeiDou, QZSS and NavIC send Keplerian elements with corrections ([`Broadcast`]); SBAS and GLONASS send a
-//! position with its derivatives ([`StateMessage`]). Positions are Earth-fixed. Like Orekit, this takes the Earth-fixed frame of
+//! position with its derivatives ([`StateMessage`]). Almanacs give the same as the first kind, without corrections. Positions are Earth-fixed. Like Orekit, this takes the Earth-fixed frame of
 //! each system as ITRF and treats geostationary BeiDou satellites like all others (finding N1).
+mod almanac;
 mod date;
+pub mod glonass;
 mod orbit;
 mod rinex;
 pub use date::{Calendar, GnssDate};
-pub use rinex::Rinex;
 
 use crate::analytical::{one_orbit, spread, Model};
 use crate::frames::Spin;
 use crate::math::Vector3;
 use crate::time::Epoch;
 
+const WEEK: f64 = 604800.0;
 const SPEED_OF_LIGHT: f64 = 299792458.0;
 
 /// In the order of the numbers used by the bridge.
@@ -30,7 +32,7 @@ impl System {
     /// Earth rotation rate (rad/s) to use with the elements.
     fn earth_rate(self) -> f64 { if self == Self::Beidou { 7.2921150e-5 } else { 7.2921151467e-5 } }
     /// Seconds after which week numbers repeat.
-    fn cycle(self) -> f64 { 604800.0 * match self { Self::Galileo => 4096.0, Self::Beidou => 8192.0, _ => 1024.0 } }
+    fn cycle(self) -> f64 { WEEK * match self { Self::Galileo => 4096.0, Self::Beidou => 8192.0, _ => 1024.0 } }
 }
 
 /// Which message; the same satellite can send several. `Unnamed` is what RINEX before version 4 gives for Galileo and BeiDou.
@@ -86,9 +88,40 @@ pub struct StateMessage {
     pub health: f64,
 }
 
+/// The messages of a file, in file order.
+#[derive(Clone, Debug, Default)]
+pub struct Messages {
+    pub broadcasts: Vec<Broadcast>,
+    pub glonass: Vec<StateMessage>,
+    pub sbas: Vec<StateMessage>,
+}
+
+/// Lines ending in LF, CR or both.
+struct Lines<'a>(&'a str);
+
+impl<'a> Iterator for Lines<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        if self.0.is_empty() { return None; }
+        let end = self.0.bytes().position(|b| b == b'\n' || b == b'\r').unwrap_or(self.0.len());
+        let (line, rest) = self.0.split_at(end);
+        self.0 = rest.strip_prefix("\r\n").or_else(|| rest.get(1..)).unwrap_or("");
+        Some(line)
+    }
+}
+
+/// Brings a value into a range; NaN stays.
+fn limited(x: f64, low: f64, high: f64) -> f64 { if x <= low { low } else if x >= high { high } else { x } }
+
+/// Orbital elements, brought into the ranges that Orekit imposes. `None` if the orbit is not closed.
+fn limited_elements([a, e, i, perigee, node, anomaly]: [f64; 6]) -> Option<[f64; 6]> {
+    if e >= 1.0 { return None; }
+    Some([limited(a, 6378137.0, f64::INFINITY), limited(e, 0.0, 1.0), limited(i, 0.0, std::f64::consts::PI), perigee, node, anomaly])
+}
+
 impl Model for StateMessage {
     fn start(&self) -> Epoch { self.date }
-    /// SBAS motion: constant acceleration. GLONASS satellites need a numerical integration instead.
+    /// SBAS motion: constant acceleration. GLONASS satellites need [`glonass::propagate`] instead.
     #[inline(always)]
     fn states<const W: usize>(&self, dt: crate::math::lanes::Lanes<W>) -> [[f64; 6]; W] {
         let [p, v, a] = self.state;

@@ -11,7 +11,7 @@ import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.data.*;
 import org.orekit.files.rinex.navigation.*;
 import org.orekit.frames.*;
-import org.orekit.gnss.SatelliteSystem;
+import org.orekit.gnss.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
@@ -230,9 +230,9 @@ public final class GnssParity {
         return out;
     }
 
-    /** Whether a message has no date, or a week number or time in the week beyond all reason, which only Orekit accepts. */
+    /** Whether a message has an eccentricity of 1, no date, or a week number or time in the week beyond all reason, which only Orekit accepts. */
     static boolean absurd(Messages messages) {
-        return messages.glonass.stream().anyMatch(m -> m.getDate().getAttoSeconds() == 1_000_000_000_000_000_000L - 255 || m.getDate().getAttoSeconds() < 0) || messages.broadcasts.stream().map(RustGnss::fields).anyMatch(w -> IntStream.of(2, 6, 10).anyMatch(k -> Math.abs(w[k]) > 900_000 || Math.abs(Double.longBitsToDouble(w[k + 1])) > 1e12));
+        return messages.broadcasts.stream().anyMatch(m -> m.getOrbit().getE() == 1) || messages.glonass.stream().anyMatch(m -> m.getDate().getAttoSeconds() == 1_000_000_000_000_000_000L - 255 || m.getDate().getAttoSeconds() < 0) || messages.broadcasts.stream().map(RustGnss::fields).anyMatch(w -> IntStream.of(2, 6, 10).anyMatch(k -> Math.abs(w[k]) > 900_000 || Math.abs(Double.longBitsToDouble(w[k + 1])) > 1e12));
     }
 
     /** Damages files at random places: both sides must refuse the same ones, and read the same from the others. */
@@ -306,11 +306,141 @@ public final class GnssParity {
             GNSSDate.setRolloverReference(reference);
             for (Path file : files) {
                 byte[] text = Files.readAllBytes(file);
-                try (RustGnss rust = new RustGnss(ctx, text, reference)) { compare(java(new String(text, StandardCharsets.UTF_8)), rust); }
+                try (RustGnss rust = new RustGnss(ctx, RustGnss.Format.RINEX, text, reference)) { compare(java(new String(text, StandardCharsets.UTF_8)), rust); }
             }
         }
         GNSSDate.setRolloverReference(before);
         report("files with other references for the week number");
+    }
+
+    /** Almanacs: the files of Orekit's tests, and the same with lines swapped, removed or damaged. */
+    static void almanacs(Path folder, int rounds) throws IOException {
+        int accepted = 0, refused = 0;
+        for (String name : List.of("yuma.txt", "q2019034.alm", "20160331.alm", "wrong_yuma.txt", "current.al3", "wrong_sem.txt")) {
+            String original = Files.readString(folder.resolve(name));
+            boolean sem = name.contains("al3") || name.contains("sem");
+            int before = accepted;
+            for (int round = 0; round < rounds; round++) {
+                List<String> lines = new ArrayList<>(original.lines().limit(round == 0 ? 100_000 : 45).toList());
+                if (round > 0) {
+                    if (sem) lines.set(0, "3 X");
+                    // the first two rounds are not damaged
+                    int at = R.nextInt(lines.size()), kind = round == 1 ? 9 : R.nextInt(6);
+                    String line = lines.get(at);
+                    int column = line.isEmpty() ? 0 : R.nextInt(line.length());
+                    if (kind == 0) lines.remove(at);
+                    else if (kind == 1) Collections.swap(lines, at, Math.min(lines.size() - 1, at + 1 + R.nextInt(11)));
+                    else if (kind == 2) lines.set(at, line.substring(0, column));
+                    else if (kind < 6 && !line.isEmpty()) lines.set(at, line.substring(0, column) + ": 9-x.\t".charAt(R.nextInt(7)) + line.substring(column + 1));
+                }
+                byte[] text = String.join("\n", lines).getBytes(StandardCharsets.UTF_8);
+                List<GPSAlmanac> java = null;
+                String why = "", damage = "";
+                for (int i = 0; i < lines.size() && round > 0; i++) if (!original.contains(lines.get(i))) damage += "[" + lines.get(i) + "]";
+                try {
+                    var context = DataContext.getDefault();
+                    if (sem) { SEMParser p = new SEMParser(null, context.getDataProvidersManager(), context.getTimeScales(), GCRF, itrf); p.loadData(new ByteArrayInputStream(text), "x"); java = p.getAlmanacs(); }
+                    else { YUMAParser p = new YUMAParser(null, context.getDataProvidersManager(), context.getTimeScales(), GCRF, itrf); p.loadData(new ByteArrayInputStream(text), "x"); java = p.getAlmanacs(); }
+                    if (java.isEmpty()) java = null;
+                } catch (RuntimeException | IOException | java.text.ParseException e) { why = e.toString(); }
+                try (RustGnss rust = new RustGnss(ctx, sem ? RustGnss.Format.SEM : RustGnss.Format.YUMA, text, null)) {
+                    accepted++;
+                    if (java == null) { differ++; compared++; System.out.println("     only Orekit refuses " + name + ": " + why); continue; }
+                    compare(new Messages(new ArrayList<>(java), List.of(), List.of()), rust);
+                    if (round == 0) orbits(new ArrayList<>(java), dates(java.getFirst().getDate(), 20, 2));
+                } catch (IOException e) {
+                    refused++; compared++;
+                    // deliberate differences
+                    if (java != null && !absurd(new Messages(new ArrayList<>(java), List.of(), List.of())) && !e.getMessage().contains("within an entry")) { differ++; System.out.println("     only Rust refuses " + name + ": " + e.getMessage() + " " + damage); }
+                }
+            }
+            if (name.startsWith("wrong") != (accepted == before)) { differ++; System.out.println("     " + name + ": " + (accepted - before) + " read"); }
+        }
+        report("almanacs, whole and damaged, " + accepted + " read and " + refused + " refused");
+    }
+
+    /** Orekit's data, but the frame of GLONASS results stands in for the inertial one, so that they come out as they are. */
+    static DataContext glonassContext() {
+        DataContext usual = DataContext.getDefault();
+        Frames frames = (Frames) java.lang.reflect.Proxy.newProxyInstance(Frames.class.getClassLoader(), new Class<?>[] {Frames.class},
+            (proxy, method, a) -> method.getName().equals("getPZ9011") ? FramesFactory.getEME2000() : method.invoke(usual.getFrames(), a));
+        return new DataContext() {
+            public TimeScales getTimeScales() { return usual.getTimeScales(); }
+            public Frames getFrames() { return frames; }
+            public org.orekit.bodies.CelestialBodies getCelestialBodies() { return usual.getCelestialBodies(); }
+            public org.orekit.forces.gravity.potential.GravityFields getGravityFields() { return usual.getGravityFields(); }
+            public org.orekit.models.earth.GeoMagneticFields getGeoMagneticFields() { return usual.getGeoMagneticFields(); }
+        };
+    }
+
+    static MemorySegment messages(Arena a, List<GLONASSFdmaNavigationMessage> java) {
+        MemorySegment out = a.allocate(RustGnss.STATE * java.size(), 8);
+        for (int i = 0; i < java.size(); i++) {
+            var m = java.get(i);
+            out.asSlice(RustGnss.STATE * i, RustGnss.STATE).copyFrom(MemorySegment.ofArray(state(m, m.getFrequencyNumber(), m.getTime(), -m.getTN(), m.getGammaN())));
+        }
+        return out;
+    }
+
+    /** GLONASS satellites from files, with the accelerations they send and without, through dates on both sides of the message. */
+    static void glonass(List<Path> files, int rounds) throws IOException {
+        List<Messages> all = new ArrayList<>();
+        for (Path file : files) { Messages m = java(Files.readString(file)); if (m.glonass.size() > 0) all.add(m); }
+        DataContext context = glonassContext();
+        int runs = 0;
+        try (Arena a = Arena.ofConfined()) {
+            Frame inertial = context.getFrames().getPZ9011(IERSConventions.IERS_2010, true);
+            for (int round = 0; round < rounds; round++) {
+                List<GLONASSFdmaNavigationMessage> group = new ArrayList<>();
+                AbsoluteDate near = null;
+                for (int k = 0; k < 4; k++) {
+                    var m = all.get(R.nextInt(all.size())).glonass;
+                    var one = UpstreamFindings.copy(m.get(R.nextInt(m.size())));
+                    if (near == null) near = one.getDate();
+                    one.setDate(near.shiftedBy(R.nextInt(5) * 900.0));
+                    if (R.nextBoolean()) one.setTime(R.nextInt(96) * 900.0);
+                    if (R.nextBoolean()) { one.setXDotDot(0); one.setYDotDot(0); one.setZDotDot(0); }
+                    group.add(one);
+                }
+                double step = new double[] {60, 30, 450, 77.7}[round % 4];
+                // forward or backward over some hours, sometimes across midnight, and back past the message
+                List<AbsoluteDate> dates = new ArrayList<>();
+                double t = 0, sign = R.nextBoolean() ? 1 : -1;
+                for (int j = 0; j < 12; j++) { dates.add(near.shiftedBy(t)); t += j == 8 ? -3 * t : sign * (R.nextInt(3) == 0 ? step * R.nextInt(20) : 7200 * R.nextDouble()); }
+                int m = dates.size();
+                MemorySegment epochs = RustTles.epochs(a, dates), out = a.allocate(48L * 4 * m, 8);
+                RustGnss.glonass(ctx, messages(a, group), step, m, epochs, out, 1 + round % 3);
+                for (int k = 0; k < 4; k++) {
+                    var p = group.get(k).getPropagator(step, context, FrameAlignedProvider.of(inertial), inertial, 1000);
+                    for (int j = 0; j < m; j++) {
+                        PVCoordinates pv = p.propagate(dates.get(j)).getPVCoordinates();
+                        for (int i = 0; i < 3; i++) {
+                            check(pv.getPosition().toArray()[i], out.getAtIndex(JAVA_DOUBLE, 6L * (k * m + j) + i));
+                            check(pv.getVelocity().toArray()[i], out.getAtIndex(JAVA_DOUBLE, 6L * (k * m + j) + 3 + i));
+                        }
+                    }
+                    runs++;
+                }
+            }
+            report("GLONASS integration, " + runs + " satellites");
+            // speed: one day, one state per 5 minutes
+            List<GLONASSFdmaNavigationMessage> some = java(Files.readString(files.getFirst().resolveSibling("brdc0130.22g"))).glonass.subList(0, 24);
+            List<AbsoluteDate> dates = IntStream.range(0, 288).mapToObj(j -> some.getFirst().getDate().shiftedBy(300.0 * (j + 1))).toList();
+            MemorySegment epochs = RustTles.epochs(a, dates), out = a.allocate(48L * 24 * 288, 8), messages = messages(a, some);
+            double[] best = {1e18, 1e18, 1e18};
+            for (int round = 0; round < 6; round++) {
+                long t0 = System.nanoTime();
+                for (var one : some) { var p = one.getPropagator(60, context, FrameAlignedProvider.of(inertial), inertial, 1000); for (var d : dates) p.propagate(d); }
+                long t1 = System.nanoTime();
+                RustGnss.glonass(ctx, messages, 60, 288, epochs, out, 1);
+                long t2 = System.nanoTime();
+                RustGnss.glonass(ctx, messages, 60, 288, epochs, out, 4);
+                long t3 = System.nanoTime();
+                best[0] = Math.min(best[0], t1 - t0); best[1] = Math.min(best[1], t2 - t1); best[2] = Math.min(best[2], t3 - t2);
+            }
+            System.out.printf("24 GLONASS satellites over a day in steps of 60 s: Orekit %.1f ms, Rust %.2f ms (%.0fx), with 4 threads %.2f ms (%.0fx)%n",
+                best[0] / 1e6, best[1] / 1e6, best[0] / best[1], best[2] / 1e6, best[0] / best[2]);
+        }
     }
 
     static void speed(Path file) throws IOException {
@@ -386,6 +516,8 @@ public final class GnssParity {
         rollover(good);
         truncated(good);
         damaged(good, 60 * size);
+        almanacs(folder.getParent(), 150 * size);
+        glonass(good, 30 * size);
         speed(folder.resolve("brdc0130.22g"));
 
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED");
