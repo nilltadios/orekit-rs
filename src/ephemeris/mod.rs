@@ -6,10 +6,9 @@ mod cpf;
 mod oem;
 mod oem_writer;
 mod stk;
-mod units;
-mod xml;
 pub use cpf::{Cpf, CpfHeader};
-pub use oem::{Covariance, Header, Metadata, Oem};
+pub use crate::ccsds::Header;
+pub use oem::{Covariance, Metadata, Oem};
 pub use stk::Stk;
 
 use crate::frames::{gcrf_to_eme2000, teme_to_gcrf, Earth, Spin};
@@ -213,7 +212,7 @@ impl<'a> Track<'a> {
 }
 
 /// Reads a number as Java does: "NaN" and "Infinity" in this spelling only, and an optional type suffix.
-fn number(text: &str) -> Option<f64> {
+pub(crate) fn number(text: &str) -> Option<f64> {
     let text = text.trim_matches(|c| c <= ' ');
     match text.trim_start_matches(['+', '-']) {
         "NaN" | "Infinity" => text.parse().ok(),
@@ -223,7 +222,7 @@ fn number(text: &str) -> Option<f64> {
 }
 
 /// Appends a number as Java writes it: the fewest digits that identify it, with an exponent below 1e-3 and from 1e7 on.
-fn push_number(out: &mut String, value: f64) {
+pub(crate) fn push_number(out: &mut String, value: f64) {
     if value.is_nan() { return out.push_str("NaN"); }
     if value.is_infinite() { return out.push_str(if value > 0.0 { "Infinity" } else { "-Infinity" }); }
     let start = out.len();
