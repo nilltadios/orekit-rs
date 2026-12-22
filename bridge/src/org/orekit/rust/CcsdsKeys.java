@@ -115,6 +115,8 @@ final class CcsdsKeys {
             case AbsoluteDate d -> "d:" + d.getSeconds() + " " + d.getAttoSeconds();
             case FrameFacade f when f.getName() == null -> null;
             case FrameFacade f -> "f:" + (f.asCelestialBodyFrame().isPresent() ? "C" : f.asOrbitRelativeFrame().isPresent() ? "O" : f.asSpacecraftBodyFrame().isPresent() ? "S" : "-") + f.getName();
+            case SpacecraftBodyFrame f -> "f:S" + f;
+            case OdMethodFacade m -> "t:" + m.getName() + (m.getTool() == null ? "" : ": " + m.getTool());
             case BodyFacade b -> "c:" + center(b);
             case PocMethodFacade p -> "m:" + p.getName() + "\n" + (p.getType() == null ? "" : p.getType().name());
             case org.orekit.files.ccsds.ndm.cdm.Maneuvrable m -> "t:" + m.getValue();

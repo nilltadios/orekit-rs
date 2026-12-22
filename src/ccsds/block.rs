@@ -11,13 +11,15 @@ pub enum Type {
     /// Text with single blanks instead of underscores and runs of blanks, the same in upper case, and text as it is.
     Text, Upper, Free,
     /// Lists separated by commas.
-    UpperList, FreeList,
+    TextList, UpperList, FreeList,
     Integer,
     /// Integers separated by commas or blanks.
     Integers(char),
     Character, Flag, Date, TimeSystem,
     /// A number with its unit, or several separated by blanks.
     Number(&'static str), Numbers(&'static str),
+    /// Three numbers.
+    Vector,
     Frame(&'static [FrameKind]),
     Center, Centers, RotationOrder, Units,
     Choice(&'static [&'static str]), Choices(&'static [&'static str]),
@@ -26,6 +28,8 @@ pub enum Type {
     /// Method to find the probability of a collision, and a gravity field such as `EGM-96: 36D 36O`, from the text as it is
     /// or with single blanks instead of underscores.
     Method { raw: bool }, Gravity { raw: bool },
+    /// Method of an orbit determination, with a tool behind a colon.
+    OrbitMethod,
     /// One of some texts, taken as they are, with the names they stand for.
     Named(&'static [(&'static str, &'static str)]),
     /// Whether the text in upper case, with single blanks, has some property; None is an error.
@@ -38,14 +42,16 @@ pub enum Type {
 pub struct Key {
     pub name: &'static str,
     pub kind: Type,
-    /// Whether comments can follow this key.
-    open: bool,
+    /// Whether comments can follow this key, unlike the others of the table, or the other way around.
+    exception: bool,
 }
 
 impl Key {
-    pub const fn new(name: &'static str, kind: Type) -> Self { Self { name, kind, open: false } }
+    pub const fn new(name: &'static str, kind: Type) -> Self { Self { name, kind, exception: false } }
     /// Comments can still follow after this key.
-    pub const fn open(self) -> Self { Self { open: true, ..self } }
+    pub const fn open(self) -> Self { Self { exception: true, ..self } }
+    /// No comments follow after this key, in a table of [`Table::open`].
+    pub const fn closing(self) -> Self { Self { exception: true, ..self } }
 }
 
 pub const fn number(name: &'static str, unit: &'static str) -> Key { Key::new(name, Type::Number(unit)) }
@@ -57,10 +63,12 @@ pub const fn date(name: &'static str) -> Key { Key::new(name, Type::Date) }
 pub const fn choice(name: &'static str, names: &'static [&'static str]) -> Key { Key::new(name, Type::Choice(names)) }
 pub const fn same(name: &'static str, of: &'static str) -> Key { Key::new(name, Type::Same(of)) }
 
-pub struct Table { pub name: &'static str, pub keys: &'static [Key], units: OnceLock<Vec<Unit>> }
+pub struct Table { pub name: &'static str, pub keys: &'static [Key], open: bool, units: OnceLock<Vec<Unit>> }
 
 impl Table {
-    pub const fn new(name: &'static str, keys: &'static [Key]) -> Self { Self { name, keys, units: OnceLock::new() } }
+    pub const fn new(name: &'static str, keys: &'static [Key]) -> Self { Self { name, keys, open: false, units: OnceLock::new() } }
+    /// A table where comments can follow any key.
+    pub const fn open(name: &'static str, keys: &'static [Key]) -> Self { Self { name, keys, open: true, units: OnceLock::new() } }
 
     /// Standard unit of a key.
     pub fn unit(&self, i: usize) -> Unit {
@@ -137,7 +145,7 @@ impl Block {
         let slot = if let Type::Same(other) = keys[i].kind { self.table.position(other).unwrap_or(i) } else { i };
         let value = read(t, keys[slot].kind, || self.table.unit(slot), context).map_err(|e| if e.contains(t.name) { e } else { format!("{e} for {}", t.name) })?;
         self.values[slot] = Some(value);
-        self.notes.closed |= !keys[i].open;
+        self.notes.closed |= keys[i].exception == self.table.open;
         Ok(true)
     }
 
@@ -213,6 +221,7 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::Text => Value::Text(normalized(content)),
         Type::Upper => Value::Text(uppercase(content)),
         Type::Free => Value::Text(content.to_string()),
+        Type::TextList => Value::Texts(list(&normalized(content)).map(str::to_string).collect()),
         Type::UpperList => Value::Texts(list(&uppercase(content)).map(str::to_string).collect()),
         Type::FreeList => Value::Texts(list(content).map(str::to_string).collect()),
         Type::Integer => Value::Integer(read_integer(content)?),
@@ -224,6 +233,11 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::TimeSystem => Value::Choice(read_time_system(&uppercase(content))?),
         Type::Number(_) => Value::Number(read_value(t, unit())?),
         Type::Numbers(_) => Value::Numbers(words(content).map(|w| read_value(&Token { content: w, ..*t }, unit())).collect::<Outcome<_>>()?),
+        Type::Vector => {
+            let numbers: Vec<f64> = words(content).map(|w| read_value(&Token { content: w, ..*t }, Unit::ONE)).collect::<Outcome<_>>()?;
+            if numbers.len() != 3 { return Err("not a vector".into()); }
+            Value::Numbers(numbers)
+        }
         Type::Frame(allowed) => Value::Frame(FrameName::read(frame_text(content), allowed)),
         Type::Center => Value::Center(Center::new(&uppercase(content))),
         Type::Centers => Value::Centers(list(&uppercase(content)).map(Center::new).collect()),
@@ -235,7 +249,7 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::Units => {
             let text = normalized(content);
             let inside = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).ok_or("units without brackets")?.trim_matches(|c| c <= ' ').to_string();
-            for unit in list(&inside) { read_unit(unit).and_then(|u| u.map(|_| ()).ok_or_else(|| "unit n/a is not supported".into()))?; }
+            for unit in list(&inside) { read_unit(unit)?; }
             Value::Texts(list(&inside).map(str::to_string).collect())
         }
         Type::Choice(names) => Value::Choice(one(content, names)?),
@@ -249,10 +263,22 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
             Value::Method(name, known)
         }
         Type::Gravity { raw } => Value::Text(gravity(&if raw { content.to_string() } else { normalized(content) }).ok_or("wrong gravity field")?),
+        Type::OrbitMethod => Value::Text(orbit_method(content)),
         Type::Named(names) => Value::Choice(names.iter().find(|n| n.0 == content).ok_or_else(|| format!("unknown value {content}"))?.1),
         Type::Test(test) => Value::Flag(test(&uppercase(content)).ok_or("empty value")?),
         Type::Same(_) => return Err("a key stands for another one of the same sort".into()),
     })
+}
+
+/// A method and its tool, as Orekit writes them; any other text stays as it is.
+fn orbit_method(text: &str) -> String {
+    let mut parts: Vec<&str> = text.split(':').collect();
+    let last = parts.len() - 1;
+    for (i, p) in parts.iter_mut().enumerate() {
+        if i > 0 { *p = p.trim_start_matches([' ', '\t']); }
+        if i < last { *p = p.trim_end_matches([' ', '\t']); }
+    }
+    match without_end(parts).collect::<Vec<_>>()[..] { [method, tool] => format!("{method}: {tool}"), _ => text.to_string() }
 }
 
 /// Name, degree and order of a gravity field, as Orekit writes them.

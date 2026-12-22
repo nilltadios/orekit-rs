@@ -5,6 +5,7 @@ import java.lang.foreign.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.orekit.attitudes.*;
@@ -18,6 +19,7 @@ import org.orekit.files.ccsds.ndm.cdm.*;
 import org.orekit.files.ccsds.ndm.odm.*;
 import org.orekit.files.ccsds.ndm.tdm.*;
 import org.orekit.files.ccsds.ndm.odm.StateVectorKey;
+import org.orekit.files.ccsds.ndm.odm.ocm.*;
 import org.orekit.files.ccsds.ndm.odm.omm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.Maneuver;
@@ -90,6 +92,7 @@ public final class CcsdsParity {
             case CDM -> builder.buildCdmParser().parseMessage(source);
             case TDM -> builder.buildTdmParser().parseMessage(source);
             case APM -> builder.buildApmParser().parseMessage(source);
+            case OCM -> builder.buildOcmParser().parseMessage(source);
             case AEM -> builder.buildAemParser().parseMessage(source);
         };
     }
@@ -176,6 +179,26 @@ public final class CcsdsParity {
                     d.getInertiaBlock().ifPresent(b -> e.block("inertia", b, InertiaKey.class));
                     for (var man : d.getManeuvers()) e.block("maneuver", man, org.orekit.files.ccsds.ndm.adm.apm.ManeuverKey.class);
                 }
+            }
+            case Ocm m -> {
+                e.header(m.getHeader());
+                OcmData d = m.getData();
+                e.block("metadata", m.getMetadata(), MetadataKey.class, OdmMetadataKey.class, OcmMetadataKey.class);
+                for (var b : d.getTrajectoryBlocks()) e.block("trajectory", b.getMetadata(), TrajectoryStateHistoryMetadataKey.class);
+                for (var b : d.getCovarianceBlocks()) e.block("covariances", b.getMetadata(), OrbitCovarianceHistoryMetadataKey.class);
+                for (var b : d.getManeuverBlocks()) {
+                    e.block("maneuvers", b.getMetadata(), OrbitManeuverHistoryMetadataKey.class);
+                    if (b.getMetadata().getManComposition().contains(ManeuverFieldType.DEPLOY_ID))
+                        e.sections.getLast().values().put("DEPLOY_ID", CcsdsKeys.show(b.getManeuvers().stream().map(OrbitManeuver::getDeployId).toList()));
+                }
+                e.block("physical properties", d.getPhysicBlock().orElse(null), OrbitPhysicalPropertiesKey.class);
+                d.getPerturbationsBlock().ifPresent(p -> {
+                    e.block("perturbations", p, PerturbationsKey.class);
+                    p.getGravityModel().ifPresent(g -> e.sections.getLast().values().put("GRAVITY_MODEL", "t:" + g + ": " + p.getGravityDegree().get() + "D " + p.getGravityOrder().get() + "O"));
+                });
+                e.block("orbit determination", d.getOrbitDeterminationBlock().orElse(null), OrbitDeterminationKey.class);
+                e.user(d.getUserDefinedBlock().orElse(null));
+                e.map("body", "mu", field(m, "mu"));
             }
             default -> throw new IllegalStateException();
         }
@@ -267,6 +290,75 @@ public final class CcsdsParity {
         };
     }
 
+    static void tables(Ocm m, RustCcsds rust) {
+        OcmData d = m.getData();
+        int i = 0;
+        for (var b : d.getTrajectoryBlocks()) {
+            RustCcsds.Table table = rust.table(i);
+            same("number of states", (long) b.getTrajectoryStates().size(), table.rows());
+            double[][] states = rust.states(i++);
+            for (int k = 0; k < states.length; k++) {
+                var state = b.getTrajectoryStates().get(k);
+                same("date of state", state.getDate(), table.date(k));
+                same("number of elements", (long) state.getElements().length, (long) table.width());
+                for (int j = 0; j < table.width(); j++) same("element " + j, state.getElements()[j], table.value(k, j));
+                if (state.getType() == OrbitElementsType.GEODETIC) continue;
+                double[] want = new double[9];
+                try {
+                    PVCoordinates pv = state.toCartesian(null, (double) field(b, "mu"));
+                    want = Stream.of(pv.getPosition(), pv.getVelocity(), pv.getAcceleration()).flatMapToDouble(v -> Arrays.stream(v.toArray())).toArray();
+                } catch (RuntimeException e) { Arrays.fill(want, Double.NaN); }
+                for (int j = 0; j < 9; j++) same("coordinate " + j + " of state of type " + state.getType().name(), want[j], states[k][j]);
+            }
+        }
+        for (var b : d.getCovarianceBlocks()) {
+            RustCcsds.Table table = rust.table(i++);
+            same("number of covariances", (long) b.getCovariances().size(), table.rows());
+            for (int k = 0; k < table.rows(); k++) {
+                var c = b.getCovariances().get(k);
+                same("date of covariance", c.getDate(), table.date(k));
+                int n = c.getMatrix().getRowDimension();
+                same("size of covariance", (long) n * (n + 1) / 2, (long) table.width());
+                for (int r = 0; r < n; r++) for (int s = 0; s < n; s++) same("covariance", c.getMatrix().getEntry(r, s), table.value(k, Math.max(r, s) * (Math.max(r, s) + 1) / 2 + Math.min(r, s)));
+            }
+        }
+        for (var b : d.getManeuverBlocks()) {
+            RustCcsds.Table table = rust.table(i++);
+            same("number of manoeuvres", (long) b.getManeuvers().size(), table.rows());
+            for (int k = 0; k < table.rows(); k++) {
+                OrbitManeuver man = b.getManeuvers().get(k);
+                same("date of manoeuvre", man.getDate(), table.date(k));
+                int column = 0;
+                Set<ManeuverFieldType> seen = EnumSet.noneOf(ManeuverFieldType.class);
+                for (ManeuverFieldType type : b.getMetadata().getManComposition()) {
+                    if (type.name().startsWith("TIME_") || type == ManeuverFieldType.DEPLOY_ID || !seen.add(type)) continue;
+                    same("manoeuvre " + type, value(man, type), table.value(k, column++));
+                }
+                same("columns of manoeuvre", (long) column, (long) table.width());
+            }
+        }
+    }
+
+    static double value(OrbitManeuver m, ManeuverFieldType type) {
+        return switch (type) {
+            case MAN_DURA -> m.getDuration();
+            case DELTA_MASS -> m.getDeltaMass();
+            case ACC_X -> m.getAcceleration().getX(); case ACC_Y -> m.getAcceleration().getY(); case ACC_Z -> m.getAcceleration().getZ();
+            case ACC_INTERP -> m.getAccelerationInterpolation() == OnOff.ON ? 1 : 0;
+            case ACC_MAG_SIGMA -> m.getAccelerationMagnitudeSigma(); case ACC_DIR_SIGMA -> m.getAccelerationDirectionSigma();
+            case DV_X -> m.getDv().getX(); case DV_Y -> m.getDv().getY(); case DV_Z -> m.getDv().getZ();
+            case DV_MAG_SIGMA -> m.getDvMagSigma(); case DV_DIR_SIGMA -> m.getDvDirSigma();
+            case THR_X -> m.getThrust().getX(); case THR_Y -> m.getThrust().getY(); case THR_Z -> m.getThrust().getZ();
+            case THR_EFFIC -> m.getThrustEfficiency();
+            case THR_INTERP -> m.getThrustInterpolation() == OnOff.ON ? 1 : 0;
+            case THR_ISP -> m.getThrustIsp(); case THR_MAG_SIGMA -> m.getThrustMagnitudeSigma(); case THR_DIR_SIGMA -> m.getThrustDirectionSigma();
+            case DEPLOY_DV_X -> m.getDeployDv().getX(); case DEPLOY_DV_Y -> m.getDeployDv().getY(); case DEPLOY_DV_Z -> m.getDeployDv().getZ();
+            case DEPLOY_MASS -> m.getDeployMass(); case DEPLOY_DV_SIGMA -> m.getDeployDvSigma(); case DEPLOY_DIR_SIGMA -> m.getDeployDirSigma();
+            case DEPLOY_DV_RATIO -> m.getDeployDvRatio(); case DEPLOY_DV_CDA -> m.getDeployDvCda();
+            default -> throw new IllegalStateException();
+        };
+    }
+
     /** Lets an outer frame that Orekit cannot use alone be another one; that does not change the orientation. */
     static void simplify(AttitudeEndpoints ends) {
         FrameFacade frame = new FrameFacade(org.orekit.frames.FramesFactory.getEME2000(), CelestialBodyFrame.EME2000, null, null, "EME2000");
@@ -350,6 +442,7 @@ public final class CcsdsParity {
             if (java instanceof Omm m) sgp4(m, rust);
             if (java instanceof Aem m) attitudes(m, rust);
             if (java instanceof Apm m) attitudes(m, rust);
+            if (java instanceof Ocm m) tables(m, rust);
             if (java instanceof Tdm m) for (int i = 0; i < m.getSegments().size(); i++) observations(m.getSegments().get(i).getData(), rust.table(i));
             return "read by both";
         } catch (IOException e) {
@@ -362,7 +455,7 @@ public final class CcsdsParity {
     static List<Input> files() throws IOException {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds");
         List<Input> files = new ArrayList<>();
-        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM, "tdm", Kind.TDM, "adm/aem", Kind.AEM, "adm/apm", Kind.APM).entrySet()) {
+        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM, "tdm", Kind.TDM, "adm/aem", Kind.AEM, "adm/apm", Kind.APM, "odm/ocm", Kind.OCM).entrySet()) {
             try (var list = Files.walk(resources.resolve(from.getKey()))) {
                 for (Path p : list.filter(Files::isRegularFile).toList()) files.add(new Input(from.getValue(), p.getFileName().toString(), Files.readAllBytes(p)));
             }
@@ -403,6 +496,42 @@ public final class CcsdsParity {
         return new Input(Kind.AEM, "made-up", s.append("DATA_STOP\n").toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    /** A trajectory with elements of some type and covariances of the same type. */
+    static Input orbits(OrbitElementsType type) {
+        int n = type.getUnits().size();
+        StringBuilder s = new StringBuilder("CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nTIME_SYSTEM = " + one(List.of("UTC", "TAI", "TDB"))
+            + "\nEPOCH_TZERO = 2016-12-31T23:59:50.25\nMETA_STOP\nTRAJ_START\nTRAJ_REF_FRAME = TOD\nTRAJ_TYPE = " + type.name() + "\n");
+        for (int i = 0; i < 20; i++) {
+            s.append(random.nextBoolean() ? String.valueOf(random.nextDouble(-1e3, 1e3)) : "2016-12-31T23:59:" + random.nextDouble(10, 60));
+            double e = random.nextDouble(0, 1.3);
+            for (int j = 0; j < n; j++) {
+                double v = switch (type.getUnits().get(j).getName()) {
+                    case "km" -> j == 0 && e > 1 && type.name().startsWith("KEP") ? -random.nextDouble(7000, 42000) : random.nextDouble(7000, 42000);
+                    case "n/a" -> j == 1 && type.name().startsWith("KEP") ? e : j == 6 ? random.nextInt(5) == 0 ? -1 : 1 : random.nextDouble(-0.75, 0.75);
+                    case "km/s" -> random.nextDouble(-8, 8);
+                    default -> random.nextDouble(-200, 200);
+                };
+                s.append(' ').append(v);
+            }
+            s.append('\n');
+        }
+        for (Ordering ordering : Ordering.values()) {
+            s.append(ordering == Ordering.LTM ? "TRAJ_STOP\n" : "").append("COV_START\nCOV_TYPE = " + type.name() + "\nCOV_ORDERING = " + ordering + "\n");
+            int values = ordering == Ordering.LTM || ordering == Ordering.UTM ? n * (n + 1) / 2 : n * n;
+            for (int i = 0; i < 3; i++) s.append(10 * i).append(random.doubles(values, -1, 1).mapToObj(v -> " " + v).collect(Collectors.joining())).append('\n');
+            s.append("COV_STOP\n");
+        }
+        return new Input(Kind.OCM, "made-up", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    static int madeUp(String what, int n, Supplier<Input> input) {
+        compared = differ = 0;
+        Map<String, Integer> outcomes = new TreeMap<>();
+        for (int i = 0; i < n; i++) outcomes.merge(compare(input.get()).replaceAll("line \\d+: ", ""), 1, Integer::sum);
+        System.out.printf("%s made-up %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", what, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
+        return differ == 0 ? 0 : 1;
+    }
+
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData();
         int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60;
@@ -418,13 +547,9 @@ public final class CcsdsParity {
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
-        for (String type : args.length > 2 && !args[2].equals("AEM") ? new String[0] : TYPES) {
-            compared = differ = 0;
-            Map<String, Integer> outcomes = new TreeMap<>();
-            for (int i = 0; i < 5 * copies; i++) outcomes.merge(compare(attitudes(type)).replaceAll("line \\d+: ", ""), 1, Integer::sum);
-            if (differ > 0) failed++;
-            System.out.printf("%s made-up attitudes of type %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", type, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
-        }
+        String only = args.length > 2 ? args[2] : "";
+        if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
+        if (only.isEmpty() || only.equals("OCM")) for (OrbitElementsType type : OrbitElementsType.values()) failed += madeUp("orbits of type " + type.name(), copies, () -> orbits(type));
         for (Kind kind : Kind.values()) {
             compared = differ = 0;
             int shown = 0;

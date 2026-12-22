@@ -1,21 +1,21 @@
 //! CCSDS messages other than OEM.
 use super::Context;
-use crate::ccsds::{Aem, Apm, Cdm, Defaults, Dump, Message, Motion, Omm, Opm, Tdm};
+use crate::ccsds::{Aem, Apm, Cdm, Defaults, Dump, Message, Motion, Ocm, Omm, Opm, Tdm};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
-pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm), Aem(Aem), Apm(Apm) }
+pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm), Aem(Aem), Apm(Apm), Ocm(Ocm) }
 
 impl File {
-    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m, Self::Aem(m) => m, Self::Apm(m) => m } }
+    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m, Self::Aem(m) => m, Self::Apm(m) => m, Self::Ocm(m) => m } }
 }
 
 /// Text or an error message on its way to the caller, who asks for its length first.
 pub type Text = Result<String, String>;
 
-/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM or 5: APM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
+/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM, 5: APM or 6: OCM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
 /// Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
@@ -30,6 +30,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
         3 => Tdm::parse(bytes, utc).map(File::Tdm),
         4 => Aem::parse(bytes, utc).map(File::Aem),
         5 => Apm::parse(bytes, utc).map(File::Apm),
+        6 => Ocm::parse(bytes, utc, defaults.mu).map(File::Ocm),
         _ => Err("unknown kind of message".into()),
     };
     match read {
@@ -112,5 +113,18 @@ pub unsafe extern "C" fn orekit_rs_ccsds_attitude(file: &File, name: *const u8, 
         let Ok(found) = aem.attitude(name, date) else { return 1 };
         *o = found.map_or([f64::NAN; 10], Motion::to_array);
     }
+    0
+}
+
+/// Positions (m), velocities and accelerations of the trajectory number `i` of an OCM, 9 numbers for each of its lines, NaN
+/// where Orekit refuses the elements. Returns 1 if there is no such trajectory.
+/// # Safety
+/// `out` must have room for as many lines as the table has.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_states(file: &File, i: usize, out: *mut [f64; 9]) -> i32 {
+    let File::Ocm(ocm) = file else { return 1 };
+    let Some(trajectory) = ocm.trajectories.get(i) else { return 1 };
+    let out = unsafe { slice::from_raw_parts_mut(out, trajectory.epochs.len()) };
+    for (line, o) in out.iter_mut().enumerate() { *o = ocm.state(trajectory, line).unwrap_or([f64::NAN; 9]); }
     0
 }

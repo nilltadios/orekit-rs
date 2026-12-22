@@ -12,7 +12,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. */
 public final class RustCcsds implements AutoCloseable {
-    public enum Kind { OPM, OMM, CDM, TDM, AEM, APM }
+    public enum Kind { OPM, OMM, CDM, TDM, AEM, APM, OCM }
 
     /**
      * Part of a message, such as "header", "metadata" or "covariance", with its values by key, in SI units and radians.
@@ -69,6 +69,7 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_ccsds_table", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_ccsds_attitude", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle STATES = Native.bind("orekit_rs_ccsds_states", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle SGP4 = Native.bind("orekit_rs_ccsds_sgp4", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
     private final RustContext context;
@@ -130,7 +131,7 @@ public final class RustCcsds implements AutoCloseable {
         public double value(long row, int column) { return values.getAtIndex(JAVA_DOUBLE, row * width + column); }
     }
 
-    /** The observations or attitudes of the segments of a TDM, AEM or APM; null if there are not so many tables. */
+    /** The observations or attitudes of the segments of a TDM, AEM or APM, or the trajectories, covariances and manoeuvres of an OCM; null if there are not so many tables. */
     public Table table(int i) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(40, 8);
@@ -169,6 +170,18 @@ public final class RustCcsds implements AutoCloseable {
             error = (int) ATTITUDE.invokeExact(handle, arena.allocateFrom(JAVA_BYTE, name), (long) name.length, n, epochs, out);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != 0) throw new IllegalArgumentException("no attitudes for " + satellite);
+    }
+
+    /** Positions, velocities and accelerations (SI) of trajectory number {@code i} of an OCM, NaN where Orekit refuses the elements. */
+    public double[][] states(int i) {
+        try (Arena arena = Arena.ofConfined()) {
+            int rows = (int) table(i).rows();
+            MemorySegment out = arena.allocate(72L * rows, 8);
+            if ((int) STATES.invokeExact(handle, (long) i, out) != 0) throw new IllegalArgumentException("no trajectory " + i);
+            double[][] states = new double[rows][9];
+            for (int k = 0; k < rows; k++) MemorySegment.copy(out, JAVA_DOUBLE, 72L * k, states[k], 0, 9);
+            return states;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     @Override public void close() {
