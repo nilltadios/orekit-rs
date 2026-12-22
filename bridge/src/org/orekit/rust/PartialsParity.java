@@ -94,7 +94,12 @@ public final class PartialsParity {
         s.dates = r.doubles(SAMPLES).sorted().mapToObj(x -> s.orbit.getDate().shiftedBy(x * span)).toList();
         if (c.has("thrust")) for (int k = 0; k < 2; k++) {
             LOFType[] axes = {LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED};
-            AttitudeProvider law = (i + k) % 5 == 0 ? new FrameAlignedProvider(ManeuverParity.GCRF) : ManeuverParity.local(axes[r.nextInt(axes.length)], r);
+            AttitudeProvider law = switch ((i + k) % 5) {
+                case 0 -> new FrameAlignedProvider(ManeuverParity.GCRF);
+                case 1 -> new NadirPointing(ManeuverParity.GCRF, w.earth);
+                case 2 -> new BodyCenterPointing(ManeuverParity.GCRF, w.earth);
+                default -> ManeuverParity.local(axes[r.nextInt(axes.length)], r);
+            };
             AbsoluteDate from = s.orbit.getDate().shiftedBy(r.nextDouble() * span);
             double duration = 1000 * r.nextDouble(), thrust = (i + k) % 11 == 0 ? 0 : 20 * r.nextDouble(), isp = 300;
             Vector3D direction = ManeuverParity.vector(r);

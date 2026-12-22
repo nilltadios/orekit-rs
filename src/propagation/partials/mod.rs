@@ -2,6 +2,7 @@
 //!
 //! They follow the steps chosen for the orbit alone, as in Orekit, so asking for them does not change the orbit.
 mod forces;
+mod pointing;
 pub(super) use forces::Along;
 use forces::Partials;
 

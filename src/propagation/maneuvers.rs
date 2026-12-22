@@ -4,7 +4,7 @@ use super::{Action, Event, Forces, State, Variables, Work};
 use crate::attitude::Attitude;
 use crate::frames::Earth;
 use crate::math::fast::{exp, normalize_angle};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian};
 use crate::time::Epoch;
 use std::ops::Add;
@@ -174,9 +174,10 @@ impl Forces<'_> {
         for (i, burn) in m.burns.iter().enumerate() {
             if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
             let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-            let q = burn.attitude.rotation(p, v, || self.to_earth_fixed(m.earth, date, work).rotation);
+            let mut to_earth = Rotation::IDENTITY;
+            let q = burn.attitude.rotation(p, v, || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth });
             a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
-            along.thrust(i, burn, [p, v], y[6], q);
+            along.thrust(i, burn, [p, v], y[6], to_earth);
         }
         a
     }

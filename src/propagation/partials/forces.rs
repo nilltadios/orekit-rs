@@ -4,7 +4,7 @@ use super::super::gravity::{Gravity, GravityWork, HessianWork};
 use super::super::maneuvers::Burn;
 use super::super::sunlight::Sunlight;
 use super::super::C2;
-use super::Parameter;
+use super::{pointing, Parameter};
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::attitude::Attitude;
 use crate::frames::Spin;
@@ -27,8 +27,8 @@ pub(crate) trait Along {
     fn third_body(&mut self, _p: Vector3, _body: Vector3, _gm: f64) {}
     fn relativity(&mut self, _p: Vector3, _v: Vector3, _gm: f64) {}
     fn sunlight(&mut self, _light: &Sunlight, _p: Vector3, _sun: Vector3, _q: Rotation, _mass: f64) {}
-    /// Thrust of burn number `i`, with attitude `q`.
-    fn thrust(&mut self, _i: usize, _burn: &Burn, _state: [Vector3; 2], _mass: f64, _q: Rotation) {}
+    /// Thrust of burn number `i`; `to_earth` leads to the Earth-fixed frame, if its attitude depends on that.
+    fn thrust(&mut self, _i: usize, _burn: &Burn, _state: [Vector3; 2], _mass: f64, _to_earth: Rotation) {}
     /// Attraction of the central body.
     fn central(&mut self, _p: Vector3, _mu: f64) {}
 }
@@ -130,7 +130,7 @@ impl Along for Partials<'_> {
         self.add::<3, 4>(a, Parameter::ReflectionCoefficient);
     }
 
-    fn thrust(&mut self, i: usize, burn: &Burn, [p, v]: [Vector3; 2], mass: f64, q: Rotation) {
+    fn thrust(&mut self, i: usize, burn: &Burn, [p, v]: [Vector3; 2], mass: f64, to_earth: Rotation) {
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
         let rotation = match &burn.attitude {
@@ -142,7 +142,9 @@ impl Along for Partials<'_> {
                 let part = |of: fn(&Rotation) -> f64| Gradient { v: of(&value), d: from_fn(|i| of(&d[i])) };
                 [part(|q| q.q0), part(|q| q.q1), part(|q| q.q2), part(|q| q.q3)]
             }
-            _ => [q.q0, q.q1, q.q2, q.q3].map(Gradient::constant),
+            Attitude::Fixed(q) => [q.q0, q.q1, q.q2, q.q3].map(Gradient::constant),
+            Attitude::Nadir(earth) => pointing::quaternion(earth, true, p, v, to_earth),
+            Attitude::Centre(earth) => pointing::quaternion(earth, false, p, v, to_earth),
         };
         let a = if norm.v == 0.0 { vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation) }
             else { vector.normalize().rotate_back(rotation).scale(norm / Gradient::constant(mass)) };
