@@ -2,13 +2,19 @@ package org.orekit.rust;
 
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
-import org.hipparchus.geometry.euclidean.threed.Rotation;
+import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.hipparchus.util.*;
 import org.orekit.models.earth.atmosphere.data.*;
+import org.orekit.attitudes.FrameAlignedProvider;
+import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
+import org.orekit.orbits.*;
+import org.orekit.propagation.*;
+import org.orekit.propagation.analytical.*;
+import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
@@ -129,9 +135,70 @@ public final class UpstreamFindings {
         System.out.println("F11   81-day F10.7 on 2030-07-1: " + data.getAverageFlux(new AbsoluteDate(2030, 7, 1, utc)));
     }
 
+    static final double RE = Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, MU = Constants.EIGEN5C_EARTH_MU;
+    static final double[] C = {0, 0, Constants.EIGEN5C_EARTH_C20, Constants.EIGEN5C_EARTH_C30, Constants.EIGEN5C_EARTH_C40, Constants.EIGEN5C_EARTH_C50, 0};
+
+    static KeplerianOrbit orbit(double e, double i, double node, double anomaly) {
+        return new KeplerianOrbit(7.2e6 / (1 - e), e, i, 0.5, node, anomaly, PositionAngleType.MEAN, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, MU);
+    }
+
+    /** With zonal terms multiplied by a factor. */
+    static BrouwerLyddanePropagator brouwer(Orbit o, PropagationType type, double k, double tolerance) {
+        return new BrouwerLyddanePropagator(o, new FrameAlignedProvider(o.getFrame()), 1000, RE, MU, k * C[2], k * C[3], k * C[4], k * C[5], type, 0, tolerance, 200);
+    }
+
+    static EcksteinHechlerPropagator eckstein(Orbit o, PropagationType type, double k) {
+        return new EcksteinHechlerPropagator(o, new FrameAlignedProvider(o.getFrame()), 1000, RE, MU, k * C[2], k * C[3], k * C[4], k * C[5], 0, type);
+    }
+
+    /** Largest difference between velocity and the derivative of position over 100 dates. */
+    static double velocityError(AbstractAnalyticalPropagator p) {
+        double worst = 0;
+        for (int j = 0; j < 100; j++) {
+            AbsoluteDate d = AbsoluteDate.J2000_EPOCH.shiftedBy(97.0 * j);
+            Vector3D[] x = new Vector3D[4];
+            for (int k = 0; k < 4; k++) x[k] = p.propagateOrbit(d.shiftedBy(new double[] {-2, -1, 1, 2}[k])).getPosition();
+            worst = Math.max(worst, new Vector3D(8 / 12.0, x[2].subtract(x[1]), -1 / 12.0, x[3].subtract(x[0])).distance(p.propagateOrbit(d).getVelocity()));
+        }
+        return worst;
+    }
+
+    static void analytical() {
+        for (double e : new double[] {0.002, 0.3}) {
+            KeplerianOrbit o = orbit(e, 1.7, 1, 0.7);
+            boolean low = e < 0.1;
+            for (double k : new double[] {1, 1e-3}) System.out.printf("F15   e = %.3f, zonal terms times %.3f: velocity and derivative of position differ by up to %.2g m/s in Brouwer-Lyddane%s%n", e, k,
+                velocityError(brouwer(o, PropagationType.MEAN, k, 1e-10)), low ? String.format(", %.1g in Eckstein-Hechler", velocityError(eckstein(o, PropagationType.MEAN, k))) : "");
+            BrouwerLyddanePropagator bl = brouwer(o, PropagationType.OSCULATING, 1, 1e-10);
+            NumericalPropagator num = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 100, 1e-6, 1e-9));
+            num.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            num.addForceModel(new HolmesFeatherstoneAttractionModel(o.getFrame(), GravityFieldFactory.getNormalizedProvider(GravityFieldFactory.getUnnormalizedProvider(RE, MU,
+                TideSystem.UNKNOWN, new double[][] {{0}, {0}, {C[2]}, {C[3]}, {C[4]}, {C[5]}}, new double[6][1]))));
+            num.setInitialState(new SpacecraftState(o));
+            for (double t : new double[] {0, 600, 3000, 20000}) {
+                AbsoluteDate d = o.getDate().shiftedBy(t);
+                Vector3D x = num.propagate(d).getPosition();
+                System.out.printf("F15   e = %.3f, distance to numerical integration of the same terms after %5.0f s: Brouwer-Lyddane %.0f m%s%n", e, t, x.distance(bl.propagateOrbit(d).getPosition()),
+                    low ? String.format(", Eckstein-Hechler %.0f m", x.distance(eckstein(o, PropagationType.OSCULATING, 1).propagateOrbit(d).getPosition())) : "");
+            }
+        }
+        for (double tolerance : new double[] {1e-13, 1e-10}) {
+            SplittableRandom r = new SplittableRandom(1);
+            int failed = 0;
+            for (int i = 0; i < 1000; i++) {
+                try { brouwer(orbit(2e-3 * r.nextDouble(), 0.2 + 2.7 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble()), PropagationType.OSCULATING, 1, tolerance); }
+                catch (RuntimeException e) { if (failed++ == 0) System.out.println("F15 F17 200 iterations allowed: " + e.getMessage()); }
+            }
+            System.out.println("F15   no Brouwer-Lyddane mean elements with tolerance " + tolerance + " for " + failed + " of 1000 orbits with e < 0.002");
+        }
+        for (double degrees : new double[] {179.9, 180}) System.out.println("F16   Brouwer-Lyddane from mean elements, e = 0.1, i = " + degrees + " degrees: position after 1000 s = "
+            + brouwer(orbit(0.1, Math.toRadians(degrees), 1, 0.7), PropagationType.MEAN, 1, 1e-13).propagateOrbit(AbsoluteDate.J2000_EPOCH.shiftedBy(1000)).getPosition());
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         spaceWeather();
+        analytical();
         earth();
         gravityFile();
         tides();

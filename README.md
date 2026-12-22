@@ -14,13 +14,18 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Earth orientation (`finals2000A`), GCRF, CIRF, TIRF, ITRF with IERS 2010, ocean tides optional; TEME | `src/frames` | `FrameParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
+| Brouwer-Lyddane (with drag parameter M2) and Eckstein-Hechler models: mean elements, positions, velocities | `src/analytical` | `AnalyticalParity` |
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
 | Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
+| Ground coordinates, CSSI space weather, Harris-Priester and NRLMSISE-00 density, drag | `src/ellipsoid.rs`, `src/atmosphere` | `AtmosphereParity`, `PropagationParity` |
+| Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
+| SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
 | Dormand-Prince 8(5,3) in Cartesian GCRF, events, output at chosen dates | `src/propagation` | `PropagationParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
-Everything else in Orekit is **not** ported: circular and equinoctial elements, drag, manoeuvres, attitude,
-tides of other bodies or conventions, estimation, most file formats and event types. Keep using Java for those.
+Everything else in Orekit is **not** ported: circular and equinoctial elements, accelerations, derivatives and resets on
+the way in the analytical models, manoeuvres, attitude, tides of other bodies or conventions, estimation, most file
+formats and event types. Keep using Java for those.
 
 ## Running it
 
@@ -36,7 +41,8 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation` and `RustKepler` in `bridge/`, next to normal Orekit code.
+`RustTides`, `RustPropagation`, `RustKepler`, `RustAnalytical`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
+normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
 ## Exact and fast
