@@ -1,9 +1,8 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F10
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4 and F8, because it
-aims to match; F5 to F7 concern code paths it does
-not have, and the Rust gravity file reader avoids F9 and F10.
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F11
+without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8 and F11, because
+it aims to match; F5 to F7 concern code paths it does not have, and the Rust gravity file reader avoids F9 and F10.
 
 ## Affects results
 
@@ -32,6 +31,13 @@ in orekit-data, is in the older 1.0 format and is not affected.
 
 **F10. Dates outside every interval of an ICGEM 2.0 file end in a `NullPointerException`** from
 `PiecewiseSphericalHarmonics.onDate(...).getRawCnm`, with nothing that points to the date or the file.
+
+**F11. Monthly space weather predictions are held constant instead of interpolated.**
+`CssiSpaceWeatherData` interpolates after the "last daily predicted date", since only monthly values exist there. The
+loader sets that date at the line `BEGIN MONTHLY_FIT`, which in `SpaceWeather-All-v1.2.txt` comes after the monthly
+predictions, so it is 2096-10-01, the last date of the file, and not 2027-01-15, the last daily value. The 81-day F10.7
+therefore stays at 70.1 through June 2030 and jumps to 69.5 on July 1. Only dates in the long-term predictions are
+affected.
 
 ## Small or internal
 

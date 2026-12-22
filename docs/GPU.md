@@ -7,6 +7,7 @@ Nothing here has been run on a GPU; these are judgements from the CPU work, for 
 | SGP4/SDP4 for many satellites and dates | Best | Points are independent, little data in, 6 numbers out. Low orbits need no tables beyond sine and cosine. 12-hour and 24-hour orbits step through resonance, so sort them into their own batch. |
 | Gravity field for many satellites at once | Good at high degree | One set of coefficients shared by all; cost grows with degree squared. The sums must run in a fixed order to match bits, which is natural when each GPU lane is one satellite. |
 | Numerical propagation of large sets | Good with the above | Satellites choose different step sizes, so lanes go idle. Grouping similar orbits helps. |
+| Air density (NRLMSISE-00) for many satellites | Good | Several microseconds of plain arithmetic per point from about 2,000 constants and four inputs, always the same path above 450 km. Time, Earth orientation and space weather stay on the CPU, per date. |
 | Conjunction screening (all pairs) | Good | Not ported; follows from batch SGP4. |
 | Precession-nutation series | Poor | 1,312 terms, but one table every three hours serves every satellite, so the CPU cost is already gone in `fast` mode. |
 | One satellite, one orbit | Poor | Steps depend on each other; the CPU wins. |

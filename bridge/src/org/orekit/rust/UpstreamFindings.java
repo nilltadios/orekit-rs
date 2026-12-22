@@ -6,6 +6,7 @@ import org.hipparchus.geometry.euclidean.threed.Rotation;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.hipparchus.util.*;
+import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
 import org.orekit.time.*;
@@ -84,8 +85,21 @@ public final class UpstreamFindings {
         }
     }
 
+    /** The loader takes the date before "BEGIN MONTHLY_FIT", not "BEGIN MONTHLY_PREDICTED", as the end of the daily values. */
+    static void spaceWeather() throws Exception {
+        CssiSpaceWeatherData data = new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
+        UTCScale utc = TimeScalesFactory.getUTC();
+        var loader = new CssiSpaceWeatherDataLoader(utc);
+        try (var in = java.nio.file.Files.newInputStream(Setup.weather(Setup.orekitData()))) { loader.loadData(in, "weather"); }
+        System.out.println("F11   last daily predicted date " + loader.getLastDailyPredictedDate().toString(utc) + ", last date in the file " + loader.getMaxDate().toString(utc));
+        for (int day : new int[] {1, 15, 30})
+            System.out.println("F11   81-day F10.7 on 2030-06-" + day + ": " + data.getAverageFlux(new AbsoluteDate(2030, 6, day, utc)));
+        System.out.println("F11   81-day F10.7 on 2030-07-1: " + data.getAverageFlux(new AbsoluteDate(2030, 7, 1, utc)));
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
+        spaceWeather();
         earth();
         gravityFile();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
