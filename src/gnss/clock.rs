@@ -2,7 +2,7 @@
 //!
 //! Follows Orekit's reader in what it accepts and in every value. These files are refused, although Orekit reads them, because data
 //! would be lost or made up without a message: those that end within the header or a clock, those with a negative number of values
-//! or none at all, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
+//! none or more than six, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
 use super::header::{letter, FileScale, Row};
 use super::observation::{applied, Applied, Join};
 use super::rinex::{integer, number, text};
@@ -383,7 +383,7 @@ impl<'a> Reader<'a> {
         }
         let n = integer(line, start + 27, 2)?;
         if n < 1 { return self.refuse("a clock without values"); }
-        if n > 6 { return None; }
+        if n > 6 { return self.refuse("a clock with more than six values"); }
         let clock = self.clock(row, width);
         let first = self.file.values.len().try_into().ok()?;
         self.file.lines.push(ClockLine { date: self.previous.1, start: first, clock, kind, values: n as u8 });

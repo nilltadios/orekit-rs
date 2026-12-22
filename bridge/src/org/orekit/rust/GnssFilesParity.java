@@ -589,7 +589,7 @@ public final class GnssFilesParity {
             "missing directions", "without phase center", "without type", "without frequencies",
             // SINEX
             "ends within a block", "special characters", "unfinished block", "not complete", "not supported", "that does not give it", "calendar date", "unknown axes", "more phase centers",
-            "no phase center for", "after dates", "both a satellite", "minus sign", "from the same date", "without a name"}) if (reason.contains(s)) return true;
+            "no phase center for", "after dates", "both a satellite", "more than six values", "minus sign", "from the same date", "without a name"}) if (reason.contains(s)) return true;
         return reason.contains("ends within") || reason.contains("a negative count") || reason.contains("without lines") || reason.contains("does not apply")
             || reason.contains("an unfinished list") || reason.contains("without seconds") || reason.contains("beyond the last type") || reason.contains("after numbers of")
             || reason.contains("no observation types") || reason.contains("listed twice") || reason.contains("missing clock offset") || reason.contains("after an event record");
