@@ -8,6 +8,8 @@ import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.hipparchus.util.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
+import org.orekit.orbits.*;
+import org.orekit.propagation.ToleranceProvider;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
@@ -56,6 +58,35 @@ public final class UpstreamFindings {
         return reader.getProvider(true, 3, 0);
     }
 
+    static void elements() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        for (double e : new double[] {0.99, 0.9999, 0.99999}) {
+            int[] thrown = new int[3];
+            for (int i = 0; i < 100_000; i++) {
+                double ex = e * Math.cos(0.7), ey = e * Math.sin(0.7), angle = -Math.PI + 2 * Math.PI * (i + 0.5) / 100_000, a = 7e6 / (1 - e);
+                Orbit[] orbits = {new CircularOrbit(a, ex, ey, 1, 0, angle, PositionAngleType.TRUE, gcrf, date, mu),
+                    new EquinoctialOrbit(a, ex, ey, 0.5, 0, angle, PositionAngleType.TRUE, gcrf, date, mu), new KeplerianOrbit(a, e, 1, 0.7, 0, angle, PositionAngleType.TRUE, gcrf, date, mu)};
+                for (int k = 0; k < 3; k++) try { orbits[k].shiftedBy(1.0).getPosition(); } catch (RuntimeException x) { thrown[k]++; }
+            }
+            System.out.println("E3    e = " + e + ", shifted by 1 s from 100,000 places: CircularOrbit throws " + thrown[0] + " times, EquinoctialOrbit " + thrown[1] + ", KeplerianOrbit " + thrown[2]);
+        }
+        for (double i : new double[] {Math.PI - 1e-9, Math.PI})
+            System.out.println("E2    i = " + i + ": KeplerianOrbit at " + new KeplerianOrbit(7e6, 0, i, 0, 0, 1, PositionAngleType.TRUE, gcrf, date, mu).getPosition()
+                + ", CircularOrbit at " + new CircularOrbit(7e6, 0, 0, i, 0, 1, PositionAngleType.TRUE, gcrf, date, mu).getPosition());
+        Orbit o = new EquinoctialOrbit(2.6e7, 0.7, 0, 0.5, 0, 0, PositionAngleType.TRUE, gcrf, date, mu);
+        for (PositionAngleType type : PositionAngleType.values()) {
+            double[] pv = {10, 10, 10, 10 * mu / (o.getVelocity().getNorm() * o.getPosition().getNorm2Sq())};
+            double[][] jacobian = new double[6][6];
+            o.getJacobianWrtCartesian(type, jacobian);
+            double want = 0;
+            for (int j = 0; j < 6; j++) want += Math.abs(jacobian[5][j]) * pv[Math.min(j, 3)];
+            System.out.println("E1    tolerance of the " + type + " longitude argument for 10 m at perigee, e = 0.7: "
+                + ToleranceProvider.getDefaultToleranceProvider(10).getTolerances(o, OrbitParamsType.EQUINOCTIAL, type)[0][5] + " rad; from the Jacobian for this angle: " + want);
+        }
+    }
+
     static void earth() throws Exception {
         UTCScale utc = TimeScalesFactory.getUTC();
         EOPHistory plain = FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true);
@@ -87,6 +118,7 @@ public final class UpstreamFindings {
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         earth();
+        elements();
         gravityFile();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

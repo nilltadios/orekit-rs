@@ -1,8 +1,8 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F10
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4 and F8, because it
-aims to match; F5 to F7 concern code paths it does
+and E1 to E3 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8,
+E2 and E3 (NaN instead of an exception), because it aims to match; tolerances (E1) come from Java; F5 to F7 concern code paths it does
 not have, and the Rust gravity file reader avoids F9 and F10.
 
 ## Affects results
@@ -33,6 +33,16 @@ in orekit-data, is in the older 1.0 format and is not affected.
 **F10. Dates outside every interval of an ICGEM 2.0 file end in a `NullPointerException`** from
 `PiecewiseSphericalHarmonics.onDate(...).getRawCnm`, with nothing that points to the date or the file.
 
+**E1. The default tolerance provider ignores the kind of angle.**
+`ToleranceProvider.getDefaultToleranceProvider(dP).getTolerances(orbit, type, positionAngleType)` always uses the
+Jacobian for the true angle. At the perigee of an equinoctial orbit with e = 0.7 and dP = 10 m, it gives 1.92e-6 rad
+for the longitude argument whatever its kind, while the Jacobian gives 3.49e-6 rad for the mean and 2.06e-6 rad for the
+eccentric argument. Tolerances only guide the step size, so this changes the steps, not the equations.
+
+**E2. A `CircularOrbit` given by its elements has a NaN position when it is retrograde and equatorial.**
+With i = pi, `getPosition()` returns NaN without an exception, although the elements define the position and
+`KeplerianOrbit` returns it. `getHx` and `getHy` are NaN within 1e-10 rad of pi, and the position is computed from them.
+
 ## Small or internal
 
 **F5. `EOPHistory.getEOPHistoryWithoutCachedTidalCorrection()` adds tides to a history built without them.**
@@ -41,6 +51,11 @@ For a `simpleEOP = true` history, UT1-UTC changes from -0.0033907 to -0.0034228 
 **F6. `FramesFactory.getNonInterpolatingTransform` still interpolates UT1 when tides are on.**
 `TIRFProvider.getNonInterpolatingProvider` keeps the original UT1 scale, which uses the hourly cache of tidal
 corrections. The effect is at most 2.9e-14 rad on the dates tried.
+
+**E3. Kepler's equation occasionally fails for extremely eccentric circular and equinoctial orbits.**
+With e = 0.99999, shifting by 1 s from 100,000 places along the orbit throws 3 times for `CircularOrbit` and 7 times for
+`EquinoctialOrbit` ("unable to compute eccentric ... argument from the mean one after 50 iterations"), and never for
+`KeplerianOrbit`. No failure was seen at e = 0.9999.
 
 **F2. `new TimeOffset(-1e-20)` is not normalized.** It holds -1 s + 10^18 as, so `toDouble()` is 0 but `isZero()` is
 false and it compares as less than zero.
