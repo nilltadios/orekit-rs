@@ -81,6 +81,14 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22. Timings vary 
 | Eclipses of one satellite, 3 days, usual against `fast`, 8 threads | 1.1 ms | 0.21 ms | 5.2 |
 | Brouwer-Lyddane, 1 thread | 3030 ns/point | 405 ns/point | 7.5 |
 | Eckstein-Hechler, 1 thread | 2070 ns/point | 288 ns/point | 7.2 |
+| Keplerian orbits, 1 thread | 401 ns/point | 118 ns/point | 3.4 |
+| NRLMSISE-00 density, 1 thread | 15.7 us | 3.8 us | 4.1 |
+| Lambert's problem, 1 thread | 570 ns | 424 ns | 1.3 |
+| SP3 file of 1.7 MB: reading | 28.7 ms | 4.3 ms | 6.7 |
+| SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
+| Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
+
+The rows from Keplerian orbits down are printed by the parity tests, the ones above them by `PiecesBench`.
 
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 8.4 against 2.2 ms for passes),
 because it evaluates 1,312 nutation terms at every date. Use `fast` unless matching bits matter.
