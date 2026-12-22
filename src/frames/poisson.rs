@@ -92,6 +92,21 @@ fn plain_sums<const K: usize, const N: usize>(sums: &[Sum; K], tc: f64, sin: &[f
     std::array::from_fn(|k| high[k] + (low[k] + polynomial(sums[k].polynomial, tc)))
 }
 
+/// The values of [`dual_sums`] at a fixed date, where all derivatives are zero.
+#[inline(always)]
+fn fixed_sums<const K: usize, const N: usize>(sums: &[Sum; K], tc: f64, sin: &[f64; N], cos: &[f64; N]) -> [Dual; K] {
+    std::array::from_fn(|k| {
+        let sum = &sums[k];
+        let mut row = [0.0; N];
+        for (row, &(j, s, c)) in row.iter_mut().zip(sum.terms) { *row = s * sin[j as usize % N] + c * cos[j as usize % N]; }
+        for &(i, s, c) in sum.high {
+            let j = sum.terms[i as usize].0 as usize;
+            row[i as usize] = polynomial(s, tc) * sin[j] + polynomial(c, tc) * cos[j];
+        }
+        Dual::constant(row[..sum.terms.len()].iter().fold(0.0, |v, x| v + x) + polynomial(sum.polynomial, tc))
+    })
+}
+
 /// Sums with their time derivatives. They are not compensated, as in Orekit's version for differentiated numbers, so
 /// values may differ from [`plain_sums`] in the last bits.
 #[inline(always)]
@@ -189,10 +204,13 @@ impl<const K: usize> Series<K> {
         for (i, a) in a.iter().enumerate() { (x.angle[i + 1], x.rate[i + 1]) = (a.v, a.d); }
         let (mut sin, mut cos, mut rate) = ([0.0; N], [0.0; N], [0.0; N]);
         self.sin_cos(&x, &mut sin, &mut cos);
-        for (g, m) in self.multipliers.iter().enumerate() {
-            rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &x.rate, (g + 1) * W > self.near).0);
-        }
-        let duals = dual_sums(self.sums[..D].try_into().unwrap(), tc, &sin, &cos, &rate);
+        let sums = self.sums[..D].try_into().unwrap();
+        let duals = if tc.d == 0.0 { fixed_sums(sums, tc.v, &sin, &cos) } else {
+            for (g, m) in self.multipliers.iter().enumerate() {
+                rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &x.rate, (g + 1) * W > self.near).0);
+            }
+            dual_sums(sums, tc, &sin, &cos, &rate)
+        };
         let Some(plain) = plain else { return (duals, [0.0; V]) };
         if plain.tc != x.tc || plain.angle[1..] != x.angle[1..] { self.sin_cos(plain, &mut sin, &mut cos); }
         (duals, plain_sums(self.sums[from..from + V].try_into().unwrap(), plain.tc, &sin, &cos))
