@@ -3,6 +3,7 @@ package org.orekit.rust;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
+import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
@@ -19,6 +20,7 @@ import org.orekit.files.rinex.navigation.*;
 import org.orekit.files.stk.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
+import org.orekit.forces.maneuvers.*;
 import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
@@ -523,6 +525,64 @@ public final class UpstreamFindings {
         }
     }
 
+    /** A propagator of 500 kg around the Earth at J2000; {@code direction} is -1 to mirror the motion in time. */
+    static NumericalPropagator ship(DormandPrince853Integrator integrator, double direction) {
+        Frame gcrf = FramesFactory.getGCRF();
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5e3 * direction, 5.6e3 * direction)), gcrf, AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
+        double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(0.001).getTolerances(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        integrator.setStepSizeControl(integrator.getMinStep(), integrator.getMaxStep(), tolerances[0], tolerances[1]);
+        NumericalPropagator p = new NumericalPropagator(integrator, new FrameAlignedProvider(gcrf));
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit).withMass(500));
+        return p;
+    }
+
+    static void maneuvers() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH;
+        AttitudeProvider fixed = new FrameAlignedProvider(gcrf);
+        for (int direction : new int[] {1, -1}) {
+            String way = direction > 0 ? "forward" : "backward";
+            var inside = new ConstantThrustManeuver(t0.shiftedBy(-500), 1000, 400, 300, fixed, Vector3D.PLUS_I);
+            SpacecraftState s = ship(new DormandPrince853Integrator(1e-6, 1000, 1, 1), direction).getInitialState();
+            inside.init(s, t0.shiftedBy(direction * 4000));
+            System.out.println("F45   " + way + ", started in the middle of a burn: acceleration at the start " + inside.acceleration(s, inside.getParameters()).getNorm()
+                + " m/s2, 1 ms later " + inside.acceleration(new SpacecraftState(s.getOrbit().shiftedBy(direction * 1e-3)).withMass(500), inside.getParameters()).getNorm());
+            for (double minStep : new double[] {1e-6, 0.1}) {
+                var integrator = new DormandPrince853Integrator(minStep, 1000, 1, 1);
+                NumericalPropagator p = ship(integrator, direction);
+                p.addForceModel(new ConstantThrustManeuver(t0.shiftedBy(direction * 2000 - 500), 1000, 400, 300, fixed, Vector3D.PLUS_I));
+                String end;
+                try { end = "mass " + p.propagate(t0.shiftedBy(direction * 4000)).getMass(); } catch (RuntimeException e) { end = e.getMessage(); }
+                System.out.println("F45   " + way + " through a burn, smallest step " + minStep + " s: " + integrator.getEvaluations() + " evaluations, " + end);
+            }
+        }
+        for (double end : new double[] {2000, 1000}) {
+            NumericalPropagator p = ship(new DormandPrince853Integrator(1e-6, 1000, 1, 1), 1);
+            for (int k = 0; k < 2; k++) p.addEventDetector(new ImpulseManeuver(new DateDetector(t0.shiftedBy(1000)), Vector3D.PLUS_I, 300));
+            StringBuilder masses = new StringBuilder();
+            for (double t : new double[] {end, 3000}) masses.append(", ").append(p.propagate(t0.shiftedBy(t)).getMass()).append(" kg at ").append(t).append(" s");
+            System.out.println("F46   two impulses of 0.17 kg after 1000 s, propagated to " + end + " s and then on to 3000 s" + masses);
+        }
+        for (LOFType type : new LOFType[] {LOFType.ENU, LOFType.NED}) {
+            var above = new CartesianOrbit(new PVCoordinates(new Vector3D(0, 0, 7e6), new Vector3D(7.5e3, 0, 0)), gcrf, t0, Constants.EIGEN5C_EARTH_MU);
+            var law = new LofOffset(gcrf, type);
+            String full;
+            try { full = "" + law.getAttitude(above, t0, gcrf).getSpin(); } catch (RuntimeException e) { full = e.getMessage(); }
+            System.out.println("F43   " + type + " over the pole: getAttitudeRotation gives an angle of " + law.getAttitudeRotation(above, t0, gcrf).getAngle() + ", getAttitude: " + full);
+        }
+        for (double length : new double[] {600, 3600, 15600, 30600}) {
+            NumericalPropagator p = ship(new DormandPrince853Integrator(1e-6, 1000, 1, 1), 1);
+            p.addEventDetector(new ImpulseManeuver(new DateDetector(t0.shiftedBy(500)), new Vector3D(100, 0, 0), 300));
+            EphemerisGenerator generator = p.getEphemerisGenerator();
+            p.propagate(t0.shiftedBy(length));
+            System.out.println("F47   ephemeris of " + length + " s, mass at the date of an impulse from 500 to 483.29 kg: " + generator.getGeneratedEphemeris().propagate(t0.shiftedBy(500)).getMass());
+        }
+        List<Double> asked = new ArrayList<>();
+        new BracketingNthOrderBrentSolver(0, 1e-11, 0, 5).solveInterval(200, x -> { asked.add(x); return -5e7 * (x + 1e-13); }, -100, 0);
+        System.out.println("F48   solver of order 5 on a straight line from -100 to 0 with its root at -1e-13: " + asked.size() + " evaluations, the low end moves each time; (1 << 32) - 1 = " + ((1 << 32) - 1));
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         ephemerisFiles();
@@ -532,6 +592,7 @@ public final class UpstreamFindings {
         earth();
         elements();
         tolerances();
+        maneuvers();
         gravityFile();
         tides();
         gnss();

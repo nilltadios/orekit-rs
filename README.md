@@ -31,16 +31,20 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
+| Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
+| Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
-resets on the way in the analytical models, manoeuvres, attitude, other frames (topocentric, of other
+resets on the way in the analytical models, other frames (topocentric, of other
 bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, estimation, most file
 formats (among them the other CCSDS messages, OEM written as XML, and CPF and STK written at all) and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
 integrated orbits are limited to those of `src/propagation`. From navigation files, ionosphere models, time offsets, Earth
 orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
-there either. Keep using Java for those.
+there either.
+Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Attitudes are rotations without rates, seen from GCRF, and sequences of laws are missing.
+Keep using Java for those.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
@@ -60,12 +64,12 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
-| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `PiecesBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

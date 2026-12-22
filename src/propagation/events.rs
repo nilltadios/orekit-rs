@@ -10,6 +10,8 @@ pub enum Action {
     Stop,
     /// Restart from the event, because the forces change there.
     ResetDerivatives,
+    /// The same, only if the function increases with time, or only if it decreases.
+    ResetWhen { increasing: bool },
 }
 
 /// How to watch a function for sign changes.
@@ -68,6 +70,8 @@ pub(crate) trait Track {
     fn at(&mut self, t: Self::Time) -> At<Self::Time, Self::State>;
     /// The function of event number `event`.
     fn switch(&mut self, event: usize, at: &At<Self::Time, Self::State>) -> f64;
+    /// Longest interval to the next check of event number `event`, if it depends on the time.
+    fn max_check(&self, _event: usize, _t: Self::Time) -> Option<f64> { None }
 }
 
 /// No root could be found before this time.
@@ -138,7 +142,7 @@ impl<T: Clock> EventState<T> {
         let mut a = (self.t0, self.g0);
         let mut t = from.0;
         loop {
-            let next = next_check(t, to.0, self.event.max_check);
+            let next = next_check(t, to.0, track.max_check(i, t).unwrap_or(self.event.max_check));
             let here = next.map_or(*to, |t| track.at(t));
             let b = (here.0, self.g(i, &here, track));
             if b.1 == 0.0 || self.positive != (b.1 > 0.0) {
@@ -208,39 +212,75 @@ impl<T: Clock> EventState<T> {
     }
 }
 
+// The events to come form a binary heap, the first one at the root. Java's PriorityQueue moves them in the same way,
+// which decides between events at the same time.
+
+fn sooner<T: Clock>(a: usize, b: usize, states: &[EventState<T>]) -> bool {
+    states[a].pending.zip(states[b].pending).is_some_and(|(p, q)| states[a].before(p.t, q.t))
+}
+
+fn push<T: Clock>(heap: &mut Vec<usize>, event: usize, states: &[EventState<T>]) {
+    heap.push(event);
+    let last = heap.len() - 1;
+    rise(heap, last, states);
+}
+
+fn rise<T: Clock>(heap: &mut [usize], mut k: usize, states: &[EventState<T>]) {
+    while k > 0 && sooner(heap[k], heap[(k - 1) / 2], states) {
+        heap.swap(k, (k - 1) / 2);
+        k = (k - 1) / 2;
+    }
+}
+
+/// Removes the event at place `k`; the last one takes its place and sinks or rises.
+fn take<T: Clock>(heap: &mut Vec<usize>, k: usize, states: &[EventState<T>]) -> usize {
+    let event = heap.swap_remove(k);
+    let mut at = k;
+    while 2 * at + 1 < heap.len() {
+        let (left, right) = (2 * at + 1, 2 * at + 2);
+        let child = if right < heap.len() && sooner(heap[right], heap[left], states) { right } else { left };
+        if !sooner(heap[child], heap[at], states) { break; }
+        heap.swap(at, child);
+        at = child;
+    }
+    if at == k && k < heap.len() { rise(heap, k, states); }
+    event
+}
+
 /// Handles all events within a step, in order of time. Returns the state to go on from if one of them interrupts it.
 #[allow(clippy::type_complexity)]
 pub(crate) fn walk<T: Clock, S: Copy>(states: &mut [EventState<T>], mut from: At<T, S>, to: At<T, S>, track: &mut impl Track<Time = T, State = S>,
     occurred: &mut Vec<Occurrence<T>>) -> Result<Option<(Action, At<T, S>)>, Lost<T>> {
     let mut queue = Vec::new();
-    for (i, s) in states.iter_mut().enumerate() { if s.search(i, &from, &to, track)? { queue.push(i); } }
+    for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }
     loop {
         'events: while !queue.is_empty() {
-            let sooner = |a: usize, b: usize| states[a].pending.zip(states[b].pending).is_some_and(|(p, q)| states[a].before(p.t, q.t));
-            let first = (1..queue.len()).fold(0, |best, k| if sooner(queue[k], queue[best]) { k } else { best });
-            let current = queue.remove(first);
+            let current = take(&mut queue, 0, states);
             let pending = states[current].pending.unwrap();
             let at = track.at(pending.t);
             for i in 0..states.len() {
                 if i != current && states[i].advance(i, &at, track)? {
-                    queue.retain(|&q| q != i);
-                    queue.extend([i, current]);
+                    if let Some(k) = queue.iter().position(|&q| q == i) { take(&mut queue, k, states); }
+                    push(&mut queue, i, states);
+                    push(&mut queue, current, states);
                     continue 'events;
                 }
             }
             let s = &mut states[current];
-            occurred.push(Occurrence { event: current, t: at.0, increasing: pending.increasing == s.forward });
+            let increasing = pending.increasing == s.forward;
+            occurred.push(Occurrence { event: current, t: at.0, increasing });
             (s.pending, s.earliest) = (None, Some(pending.after.0));
             ((s.t0, s.g0), s.positive) = (pending.after, pending.increasing);
             match s.event.action {
                 Action::Stop => return Ok(Some((Action::Stop, track.at(pending.stop)))),
                 Action::ResetDerivatives => return Ok(Some((Action::ResetDerivatives, at))),
-                Action::Continue => {}
+                Action::ResetWhen { increasing: wanted } if wanted == increasing => return Ok(Some((Action::ResetDerivatives, at))),
+                Action::Continue | Action::ResetWhen { .. } => {}
             }
             from = at;
-            if states[current].search(current, &from, &to, track)? { queue.push(current); }
+            if states[current].search(current, &from, &to, track)? { push(&mut queue, current, states); }
         }
-        for (i, s) in states.iter_mut().enumerate() { if s.advance(i, &to, track)? { queue.push(i); } }
+        for i in 0..states.len() { if states[i].advance(i, &to, track)? { push(&mut queue, i, states); } }
         if queue.is_empty() { return Ok(None); }
     }
 }

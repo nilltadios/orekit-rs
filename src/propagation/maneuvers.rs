@@ -1,0 +1,217 @@
+//! Manoeuvres: engines that burn between two dates, and instantaneous changes of velocity.
+use super::{Action, Event, Forces, State, Variables, Work};
+use crate::attitude::Attitude;
+use crate::frames::Earth;
+use crate::math::fast::{exp, normalize_angle};
+use crate::math::Vector3;
+use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian};
+use crate::time::Epoch;
+use std::ops::Add;
+
+/// Standard gravity (m/s^2), which relates specific impulse and exhaust speed.
+const G0: f64 = 9.80665;
+
+/// Which size of a thrust or velocity change sets the propellant used: the usual one is `Norm`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cost { Nothing, SumOfComponents, #[default] Norm, LargestComponent }
+
+impl Cost {
+    pub const ALL: [Self; 4] = [Self::Nothing, Self::SumOfComponents, Self::Norm, Self::LargestComponent];
+
+    fn of(self, v: Vector3) -> f64 {
+        match self {
+            Self::Nothing => 0.0,
+            Self::SumOfComponents => v.x.abs() + v.y.abs() + v.z.abs(),
+            Self::Norm => v.norm(),
+            Self::LargestComponent => v.x.abs().max(v.y.abs().max(v.z.abs())),
+        }
+    }
+}
+
+/// Constant thrust between two dates.
+#[derive(Clone, Copy, Debug)]
+pub struct Burn {
+    start: Epoch, stop: Epoch,
+    /// Smallest distance between different dates among the two (s), or a large value.
+    gap: f64,
+    /// Thrust (N) and its direction in the satellite frame.
+    thrust: f64, direction: Vector3,
+    /// Rate of change of the mass (kg/s), not positive.
+    flow: f64,
+    attitude: Attitude,
+}
+
+impl Burn {
+    /// Burns for `duration` seconds from `date`, or up to `date` if `duration` is negative. `thrust` is in N, the
+    /// specific impulse `isp` in s and `direction` in the satellite frame.
+    pub fn new(date: Epoch, duration: f64, thrust: f64, isp: f64, direction: Vector3, cost: Cost, attitude: Attitude) -> Self {
+        let other = date.shifted(duration);
+        let (start, stop) = if duration >= 0.0 { (date, other) } else { (other, date) };
+        let gap = if start == stop { 1.0e10 } else { stop.since(start).abs().min(start.since(stop).abs()).min(1.0e10) };
+        let vector = direction.normalize().scale(thrust);
+        let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
+        Self { start, stop, gap, thrust: vector.norm(), direction, flow: -cost.of(vector) / (G0 * isp), attitude }
+    }
+
+    /// Positive while the engine is on.
+    fn inside(&self, date: Epoch) -> f64 { date.since(self.start).min(-date.since(self.stop)) }
+
+    /// How long to go without checking for a start or stop.
+    fn max_check(&self, date: Epoch, forward: bool) -> f64 {
+        let next = if forward {
+            [self.start, self.stop].into_iter().find(|&d| date < d).map(|d| d.since(date))
+        } else {
+            [self.stop, self.start].into_iter().find(|&d| date > d).map(|d| date.since(d))
+        };
+        next.unwrap_or(f64::INFINITY).abs() + self.gap / 2.0
+    }
+}
+
+/// When an engine was found to be on. Changes hold after their date when going forward and before it when going
+/// backward, so that going backward the state at the date itself still counts as before the change, as in Orekit.
+pub(super) struct Firing { forward: bool, changes: Vec<(Epoch, bool)> }
+
+impl Firing {
+    fn new(burn: &Burn, start: Epoch, forward: bool) -> Self {
+        let mut inside = burn.inside(start);
+        if inside == 0.0 { inside = burn.inside(start.shifted(if forward { 2.0 } else { -2.0 } * THRESHOLD)); }
+        Self { forward, changes: if inside > 0.0 { vec![(start, true)] } else { Vec::new() } }
+    }
+
+    fn on(&self, date: Epoch) -> bool {
+        self.changes.iter().rev().find(|c| if self.forward { c.0 <= date } else { date < c.0 }).is_some_and(|c| c.1)
+    }
+}
+
+/// Accuracy of dates (s).
+const THRESHOLD: f64 = 1.0e-10;
+
+/// What sets off an impulse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Trigger {
+    Date(Epoch),
+    /// Crossing of the XY plane of the inertial frame, upwards for an ascending node.
+    Node(Watch),
+    /// Closest or farthest point of the orbit; the distance starts to grow at the closest one.
+    Apside(Watch),
+}
+
+/// How to look for a crossing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Watch {
+    /// Longest interval between checks (s), accuracy (s) and most evaluations per search.
+    pub max_check: f64, pub threshold: f64, pub max_calls: u32,
+    /// Only ascending nodes and closest points (true), only the others (false), or all.
+    pub increasing: Option<bool>,
+}
+
+/// Instantaneous change of velocity.
+#[derive(Clone, Copy, Debug)]
+pub struct Impulse {
+    pub trigger: Trigger,
+    /// Change of velocity (m/s) in the satellite frame; it is undone when going backward.
+    pub delta_v: Vector3,
+    /// Specific impulse (s).
+    pub isp: f64,
+    pub cost: Cost,
+    pub attitude: Attitude,
+}
+
+impl Impulse {
+    fn event(&self) -> Event {
+        match self.trigger {
+            Trigger::Date(_) => Event { max_check: 1.0e10, threshold: THRESHOLD, max_calls: 100, action: Action::ResetDerivatives },
+            Trigger::Node(w) | Trigger::Apside(w) => Event { max_check: w.max_check, threshold: w.threshold, max_calls: w.max_calls,
+                action: w.increasing.map_or(Action::ResetDerivatives, |increasing| Action::ResetWhen { increasing }) },
+        }
+    }
+}
+
+/// The manoeuvres of one satellite.
+#[derive(Clone)]
+pub struct Maneuvers<'a> {
+    /// Their accelerations are added in this order, after all other forces but the central attraction.
+    pub burns: Vec<Burn>,
+    pub impulses: Vec<Impulse>,
+    /// Orientation of the Earth, for attitudes that look at it.
+    pub earth: &'a Earth,
+}
+
+impl Maneuvers<'_> {
+    pub(super) fn firing(&self, start: Epoch, forward: bool) -> Vec<Firing> { self.burns.iter().map(|b| Firing::new(b, start, forward)).collect() }
+    pub(super) fn impulse_events(&self) -> impl Iterator<Item = Event> { self.impulses.iter().map(Impulse::event) }
+    pub(super) fn burn_events(&self) -> impl Iterator<Item = Event> {
+        self.burns.iter().map(|_| Event { max_check: 1.0e10, threshold: THRESHOLD, max_calls: 100, action: Action::ResetDerivatives })
+    }
+    pub(super) fn burn_switch(&self, i: usize, date: Epoch) -> f64 { self.burns[i].inside(date) }
+    pub(super) fn burn_check(&self, i: usize, date: Epoch, forward: bool) -> f64 { self.burns[i].max_check(date, forward) }
+
+    /// Zero when impulse `i` is due; `y` is Cartesian.
+    pub(super) fn impulse_switch(&self, i: usize, date: Epoch, y: &State) -> f64 {
+        match self.impulses[i].trigger {
+            Trigger::Date(d) => date.since(d),
+            Trigger::Node(_) => y[2],
+            Trigger::Apside(_) => Vector3::new(y[0], y[1], y[2]).dot(Vector3::new(y[3], y[4], y[5])),
+        }
+    }
+}
+
+impl Work {
+    /// Notes that engine `i` was found to start or stop.
+    pub(super) fn switched(&mut self, i: usize, date: Epoch, increasing: bool) {
+        let firing = &mut self.firing[i];
+        firing.changes.push((date, increasing == firing.forward));
+    }
+}
+
+impl Forces<'_> {
+    /// Adds the accelerations of the engines that are on.
+    pub(super) fn add_thrust<A: Add<Vector3, Output = A>>(&self, m: &Maneuvers, date: Epoch, y: &State, work: &mut Work, mut a: A) -> A {
+        for (i, burn) in m.burns.iter().enumerate() {
+            if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
+            let q = burn.attitude.rotation(Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]),
+                || self.to_earth_fixed(m.earth, date, work).rotation);
+            a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
+        }
+        a
+    }
+
+    /// Rate of change of the mass (kg/s).
+    pub(super) fn mass_rate(&self, date: Epoch, work: &Work) -> f64 {
+        let Some(m) = self.maneuvers else { return 0.0 };
+        m.burns.iter().zip(&work.firing).filter(|(_, f)| f.on(date)).fold(0.0, |sum, (b, _)| sum + b.flow)
+    }
+
+    /// State right after impulse `i`; `None` if the variables cannot describe it.
+    pub(super) fn after_impulse(&self, i: usize, forward: bool, date: Epoch, variables: Variables, y: &State, work: &mut Work) -> Option<State> {
+        let m = self.maneuvers?;
+        let impulse = &m.impulses[i];
+        let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
+        let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
+        let q = impulse.attitude.rotation(p, v, || self.to_earth_fixed(m.earth, date, work).rotation);
+        let (delta_v, sign) = if forward { (impulse.delta_v, 1.0) } else { (-impulse.delta_v, -1.0) };
+        let v = v + q.apply_inverse(delta_v);
+        let mass = mass * exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp));
+        let [a, b, c, d, e, f] = match variables {
+            Variables::Cartesian => [p.x, p.y, p.z, v.x, v.y, v.z],
+            Variables::Keplerian(kind) => near::<Keplerian>(y, kind, Anomaly::Eccentric, &[3, 4], p, v, self.mu)?,
+            Variables::Circular(kind) => near::<Circular>(y, kind, Anomaly::True, &[4], p, v, self.mu)?,
+            Variables::Equinoctial(kind) => near::<Equinoctial>(y, kind, Anomaly::True, &[], p, v, self.mu)?,
+        };
+        Some([a, b, c, d, e, f, mass])
+    }
+}
+
+/// Elements of the orbit through `p` and `v`, with their angles within half a turn of those in `y`. The angles with
+/// numbers `angles` are compared as they are, the last one as an angle of kind `compared`. That also happens to the
+/// anomaly of a hyperbola, though it is not periodic, as in Orekit.
+fn near<E: Elements>(y: &State, kind: Anomaly, compared: Anomaly, angles: &[usize], p: Vector3, v: Vector3, mu: f64) -> Option<[f64; 6]> {
+    let old = E::new([y[0], y[1], y[2], y[3], y[4], y[5]], kind);
+    let mut new = E::from_cartesian_orbit(p, v, mu, compared)?.elements();
+    for &i in angles { new[i] = normalize_angle(new[i], old.elements()[i]); }
+    new[5] = normalize_angle(new[5], old.angle(compared));
+    let new = E::new(new, compared);
+    if new.refused() { return None; }
+    let [a, b, c, d, e, _] = new.elements();
+    Some([a, b, c, d, e, new.angle(kind)])
+}

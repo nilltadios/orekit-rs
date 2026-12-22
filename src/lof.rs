@@ -79,7 +79,7 @@ impl Lof {
 }
 
 /// Plain numbers and numbers with their time derivative.
-trait Number: Copy + Add<Output = Self> + Sub<Output = Self> + Neg<Output = Self> + Mul<Output = Self> + Mul<f64, Output = Self> {
+pub(crate) trait Number: Copy + Add<Output = Self> + Sub<Output = Self> + Neg<Output = Self> + Mul<Output = Self> + Mul<f64, Output = Self> {
     const ZERO: Self;
     const ONE: Self;
     fn value(self) -> f64;
@@ -162,7 +162,7 @@ fn quaternion<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> [
 }
 
 /// Quaternion of the change to a frame with the given axes.
-fn from_axes<T: Number>([x, y, z]: [[T; 3]; 3]) -> [T; 4] {
+pub(crate) fn from_axes<T: Number>([x, y, z]: [[T; 3]; 3]) -> [T; 4] {
     // the largest component is found first, so that nothing is divided by a small number
     let large = |s: T| {
         let q = (s + T::ONE).sqrt() * 0.5;
@@ -185,4 +185,24 @@ fn from_axes<T: Number>([x, y, z]: [[T; 3]; 3]) -> [T; 4] {
     }
     let (q, k) = large(z[2] - x[0] - y[1]);
     [k * (x[1] - y[0]), k * (x[2] + z[0]), k * (z[1] + y[2]), q]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_axes_point_where_they_say() {
+        let (p, v) = (Vector3::new(5e6, 4e6, 3e6), Vector3::new(-4e3, 1e3, 6e3));
+        let (up, along, out) = (p.normalize(), v.normalize(), p.cross(v).normalize());
+        let east = Vector3::new(-p.y, p.x, 0.0).normalize();
+        let node = Vector3::PLUS_K.cross(out).normalize();
+        let (x, y, z) = (Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K);
+        for (axes, first, second) in [(Axes::Tnw, (along, x), (out, z)), (Axes::Qsw, (up, x), (out, z)),
+            (Axes::LvlhCcsds, (up, -z), (out, -y)), (Axes::Vnc, (along, x), (out, y)), (Axes::Eqw, (node, x), (out, z)),
+            (Axes::Ntw, (along, y), (out, z)), (Axes::Enu, (up, z), (east, x)), (Axes::Ned, (up, -z), (east, y))] {
+            let q = Lof { axes, inertial: false }.rotation(p, v);
+            for (from, to) in [first, second] { assert!((q.apply(from) - to).norm() < 1e-14, "{axes:?}"); }
+        }
+    }
 }

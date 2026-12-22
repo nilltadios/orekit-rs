@@ -14,6 +14,8 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustPropagation {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle PROPAGATE_MANEUVERS = Native.bind("orekit_rs_propagate_maneuvers", FunctionDescriptor.of(JAVA_LONG,
+        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4;
 
     /**
@@ -82,7 +84,10 @@ public final class RustPropagation {
     public static PVCoordinates pack(double[] e) { return new PVCoordinates(new Vector3D(e[0], e[1], e[2]), new Vector3D(e[3], e[4], e[5])); }
 
     /** @param dates where to give intermediate states, going from the start towards the end of the jobs; may be empty */
-    public static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates) {
+    public static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates) { return run(c, set, jobs, dates, 0, MemorySegment.NULL); }
+
+    /** The same with manoeuvres, as {@link RustManeuvers} writes them. */
+    static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates, long count, MemorySegment maneuvers) {
         int n = jobs.size(), m = dates.size();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment s = arena.allocate((long) JOB * n, 8), calls = arena.allocate(JAVA_LONG), out = arena.allocate(56L * n * m, 8), t = arena.allocate(SETTINGS, 8);
@@ -112,8 +117,9 @@ public final class RustPropagation {
             int[] integrated = {RustElements.id(set.variables), RustElements.id(set.angle), set.elements ? 1 : 0};
             MemorySegment.copy(integrated, 0, t, JAVA_INT, 96, 3);
             MemorySegment epochs = RustTles.epochs(arena, dates);
-            long failed = (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls);
-            if (failed < 0) throw new IllegalArgumentException("unknown variables");
+            long failed = count == 0 ? (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls)
+                : (long) PROPAGATE_MANEUVERS.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls, count, maneuvers);
+            if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : "unknown manoeuvre");
             double[][] last = new double[n][];
             double[][][] sampled = new double[n][m][];
             for (int i = 0; i < n; i++) {

@@ -28,6 +28,8 @@ pub fn bracket_root(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy:
         (points, change) = (3, 2);
     }
     let (mut a, mut b) = ((x[change - 1], y[change - 1]), (x[change], y[change]));
+    // the reference computes this weight with 32 bits, which start over after 32 steps
+    let weight = |p: u32| 1i32.wrapping_shl(p).wrapping_sub(1) as f64;
     // how many times in a row each end has stayed in place
     let (mut age_a, mut age_b) = (0, 0);
     loop {
@@ -35,11 +37,11 @@ pub fn bracket_root(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy:
         // aim beyond zero to move an end that has not moved for a while
         let target = if age_a >= 2 {
             let p = age_a - 2;
-            let (wa, wb) = (((1i64 << p) - 1) as f64, (p + 1) as f64);
+            let (wa, wb) = (weight(p), (p + 1) as f64);
             (wa * a.1 - wb * (1.0 / 16.0) * b.1) / (wa + wb)
         } else if age_b >= 2 {
             let p = age_b - 2;
-            let (wa, wb) = ((p + 1) as f64, ((1i64 << p) - 1) as f64);
+            let (wa, wb) = ((p + 1) as f64, weight(p));
             (wb * b.1 - wa * (1.0 / 16.0) * a.1) / (wa + wb)
         } else { 0.0 };
         // inverse interpolation through as many points as give a guess inside the bracket

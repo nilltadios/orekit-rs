@@ -4,6 +4,7 @@
 //! `bridge/` holds the Java side, which calls this crate in-process and checks that claim.
 pub mod analytical;
 pub mod atmosphere;
+pub mod attitude;
 pub mod bodies;
 pub mod ellipsoid;
 pub mod ephemeris;

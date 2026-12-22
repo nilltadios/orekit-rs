@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F44
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F48
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -9,6 +9,8 @@ F30 to F38 are about satellite navigation: the port copies F30, F31 and F34 to F
 path it does not have.
 F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is not a number) and F44; F39 and F42 do not
 arise in it.
+F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
+gives the state after it (F47).
 
 ## Affects results
 
@@ -55,6 +57,24 @@ and from 19,980 to 7 m (e = 0.3), and the conversion to mean elements succeeds f
 At 2016-12-31T23:59:60.5, `UT1Scale.offsetFromTAI` gives -36.4087 s for an `AbsoluteDate` but -37.4087 s for a
 `FieldAbsoluteDate`. `EOPHistory.DUT1Interpolator` compares `neighbor.getDate().shiftedBy(-1)` with the date, while
 `FieldDUT1Interpolator` compares `neighbor.getDate()`. One second of UT1 is about 460 m at the equator.
+
+**F45. A burn propagated backward has no thrust at the first evaluation after it starts, and the propagation can fail.**
+Started backward in the middle of a 0.8 m/s2 burn, `ConstantThrustManeuver` gives an acceleration of 0 at the initial
+date and 0.8 one millisecond away; forward it gives 0.8 for both. The same happens where a backward propagation enters
+a burn, and where it leaves one the thrust is still there. `AbstractManeuverTriggers` and `IntervalEventTrigger` record
+the change in a `TimeSpanMap` as valid strictly before the date, but the integrator restarts at the date itself. The first
+of the stages of a step then disagrees with the others, however short the step is. Mirrored in time, a propagation
+through a burn takes 1,189 evaluations backward against 409 forward, and with a smallest step of 0.1 s it stops with
+"minimal step size (1.00E-01) reached, integration needs 7.09E-02".
+
+**F46. Of two impulses at the final date, only the first is done.**
+Two `ImpulseManeuver` with the same `DateDetector` date are both done when the propagation goes on after the date. When it
+ends at the date only the first is done, and the second is also missing if the same propagator then goes on.
+
+**F47. The ephemeris at the date of an impulse is the state before or after it, depending on the length of the ephemeris.**
+With an impulse after 500 s, the mass at that date is the one after the impulse in ephemerides of 600 and 15,600 s, and the
+one before it for 3,600 and 30,600 s. `DenseOutputModel.getInterpolatedState` returns the first step it meets that
+contains the date, and its search depends on the number of steps.
 
 **F4. Blank rows at the end of `finals2000A.all` are read as zeros.**
 IERS files list future dates whose values are still blank. `RapidDataAndPredictionColumnsLoader` turns those into
@@ -220,13 +240,19 @@ interpolates two days with their rates, the one for `FieldAbsoluteDate` four day
 **F43. ENU and NED fail exactly above a pole when the acceleration is known.** With position (0, 0, 7000 km), velocity
 along x and an acceleration, `LOFType.ENU.transformFromInertial` throws "cannot normalize a zero norm vector"; without
 acceleration it returns a frame with +y as east. `LOFType.east` uses `isZero`, which is false for a zero with a
-derivative.
+derivative. For the same reason `LofOffset.getAttitude` with ENU or NED throws there, although `getAttitudeRotation` works.
 
 **F2. `new TimeOffset(-1e-20)` is not normalized.** It holds -1 s + 10^18 as, so `toDouble()` is 0 but `isZero()` is
 false and it compares as less than zero.
 
 **F3. `TimeOffset.divide` rounds negative values inconsistently.** (-1 as)/2 gives -1 as (away from zero), while
 (-1 s)/3 gives -0.333333333333333333 s (towards zero).
+
+**F48. A weight in `BracketingNthOrderBrentSolver` starts over after 32 steps.**
+`(1 << p) - 1` is computed with 32-bit integers, so it returns to 0 when one end of the bracket has stayed in place 34 times.
+The solver still converges; only the points it tries, and so the last digits of event dates, depend on it. This happens
+when the root lies almost at one end of a bracket more than 2^34 times wider than the accuracy: a straight line from -100
+to 0 with its root at -1e-13 takes 47 evaluations. The port met it with impulses that set off the next ones.
 
 **F1. `FastMath.rint(-0.5)` returns 0.0,** where `Math.rint` returns -0.0.
 
