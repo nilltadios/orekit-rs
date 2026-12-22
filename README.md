@@ -21,6 +21,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Ground coordinates, CSSI space weather, Harris-Priester and NRLMSISE-00 density, drag | `src/ellipsoid.rs`, `src/atmosphere` | `AtmosphereParity`, `PropagationParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
+| Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
@@ -29,8 +30,15 @@ with Hipparchus 5.0. Orekit itself is not modified.
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, manoeuvres, attitude, tides of other bodies or conventions, estimation, most file
-formats and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
+formats (among them the other CCSDS messages, OEM written as XML, and CPF and STK written at all) and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
 integrated orbits are limited to those of `src/propagation`. Keep using Java for those.
+
+Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
+km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
+Earth-fixed frame of CPF and STK files; from any other frame, including the ITRF versions named in an OEM, conversion is refused and
+states are given in the frame of the file only. Files where Orekit skips or invents data without a message are
+refused too: OEM segments without states, incomplete covariances and state vectors, CPF lines that are unknown or in the
+wrong place, STK files whose number of points is not the announced one.
 
 ## Running it
 
@@ -46,7 +54,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3` and `RustEphemerisFile` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

@@ -9,6 +9,11 @@ import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.hipparchus.util.*;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.bodies.*;
+import org.orekit.files.ccsds.ndm.*;
+import org.orekit.files.ccsds.ndm.odm.oem.*;
+import org.orekit.files.ccsds.utils.generation.KvnGenerator;
+import org.orekit.files.ilrs.*;
+import org.orekit.files.stk.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
@@ -265,8 +270,89 @@ public final class UpstreamFindings {
         }
     }
 
+    static org.orekit.data.DataSource text(String text) { return new org.orekit.data.DataSource("x", () -> new java.io.ByteArrayInputStream(text.getBytes())); }
+
+    static Oem oem(String text) { return new ParserBuilder().withMu(Constants.EIGEN5C_EARTH_MU).buildOemParser().parse(text(text)); }
+
+    /** What reading an orbit ephemeris message gives, one item per segment. */
+    static String segments(String text) {
+        try {
+            StringBuilder b = new StringBuilder();
+            for (OemSegment s : oem(text).getSegments()) {
+                PVCoordinates first = s.getCoordinates().get(0);
+                b.append(" [").append(s.getCoordinates().size()).append(" states, the first at ").append(s.getCoordinates().get(0).getDate()).append(" x = ").append(first.getPosition().getX())
+                    .append(", ").append(s.getCovarianceMatrices().size()).append(" covariances]");
+            }
+            return b.toString();
+        } catch (RuntimeException e) { return " " + e; }
+    }
+
+    /** Orbit files that are damaged or not fully used. */
+    static void ephemerisFiles() throws Exception {
+        String head = "CCSDS_OEM_VERS = 2.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = TEST\n";
+        String meta = "META_START\nOBJECT_NAME = SAT\nOBJECT_ID = 2020-001A\nCENTER_NAME = EARTH\nREF_FRAME = GCRF\nTIME_SYSTEM = UTC\n"
+            + "START_TIME = 2020-01-01T00:00:00\nSTOP_TIME = 2020-01-01T00:03:00\nINTERPOLATION = HERMITE\nINTERPOLATION_DEGREE = 1\nMETA_STOP\n";
+        StringBuilder states = new StringBuilder();
+        for (int i = 0; i < 4; i++) states.append(String.format(Locale.US, "2020-01-01T00:0%d:00 %.6f %.6f 0 %.9f %.9f 0%n", i, 7000 * Math.cos(0.06 * i), 7000 * Math.sin(0.06 * i), -7 * Math.sin(0.06 * i), 7 * Math.cos(0.06 * i)));
+        String covariance = "COVARIANCE_START\nEPOCH = 2020-01-01T00:00:00\n1\n0 1\n0 0 1\n0 0 0 1\n0 0 0 0 1\n0 0 0 0 0 1\nCOVARIANCE_STOP\n";
+        System.out.println("P1    OEM with 2 segments:" + segments(head + meta + states + covariance + meta + states));
+        System.out.println("P1    without the states of the first:" + segments(head + meta + meta + states));
+        System.out.println("P1    cut off within the covariance:" + segments(head + meta + states + covariance.substring(0, covariance.indexOf("0 0 0 1"))));
+        System.out.println("P1    cut off before the states:" + segments(head + meta));
+
+        String[] keys = {"X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"};
+        StringBuilder xml = new StringBuilder("<?xml version=\"1.0\"?>\n<oem id=\"CCSDS_OEM_VERS\" version=\"2.0\"><header><CREATION_DATE>2020-01-01T00:00:00</CREATION_DATE><ORIGINATOR>TEST</ORIGINATOR></header><body><segment><metadata>");
+        for (String line : meta.split("\n")) if (line.contains("=")) xml.append(line.replaceAll("(\\w+) = (.*)", "<$1>$2</$1>"));
+        xml.append("</metadata><data>");
+        for (String line : states.toString().lines().toList()) {
+            String[] f = line.split(" ");
+            xml.append("<stateVector><EPOCH>").append(f[0]).append("</EPOCH>");
+            for (int k = 0; k < 6; k++) xml.append('<').append(keys[k]).append('>').append(f[k + 1]).append("</").append(keys[k]).append('>');
+            xml.append("</stateVector>");
+        }
+        xml.append("</data></segment></body></oem>");
+        System.out.println("P2    OEM in XML:" + segments(xml.toString()));
+        System.out.println("P2    without the first X:" + segments(xml.toString().replaceFirst("<X>[^<]*</X>", "")));
+        System.out.println("P2    without the first EPOCH:" + segments(xml.toString().replaceFirst("<EPOCH>[^<]*</EPOCH>", "")));
+
+        AbsoluteDate middle = new AbsoluteDate(2020, 1, 1, 0, 1, 30, TimeScalesFactory.getUTC());
+        for (String method : new String[] {"HERMITE", "LAGRANGE", "LINEAR"}) {
+            OemSegment s = oem(head + meta.replace("HERMITE", method) + states).getSegments().get(0);
+            System.out.println("P3    INTERPOLATION = " + method + ", degree 1: position between two states " + s.getPropagator().getPosition(middle, s.getInertialFrame()));
+        }
+
+        StringBuilder written = new StringBuilder();
+        new WriterBuilder().buildOemWriter().writeMessage(new KvnGenerator(written, 20, "x", 0, 0), oem(head + meta + states.toString().replaceFirst(" 0 ", " NaN ")));
+        System.out.println("P4    state with a NaN as written: " + written.toString().lines().filter(l -> l.contains("null")).findFirst().orElse("") + "; read again:" + segments(written.toString()));
+
+        String cpf = "H1 CPF  1  TST 2020  1  1  1  0011 sat\nH2  1234567 1234    12345 2020  1  1  0  0  0 2020  1  1  0  3  0    60 1 1  0 0 0\nH9\n";
+        StringBuilder records = new StringBuilder();
+        for (int i = 0; i < 4; i++) records.append(String.format(Locale.US, "10 0 58849 %d.0 0 %.3f %.3f 0.000%n20 0 1000.0 2000.0 3000.0%n", 60 * i, 7e6 * Math.cos(0.06 * i), 7e6 * Math.sin(0.06 * i)));
+        for (boolean typo : new boolean[] {false, true}) {
+            CPF file = new CPFParser(Constants.EIGEN5C_EARTH_MU, 2, IERSConventions.IERS_2010, TimeScalesFactory.getUTC(), org.orekit.data.DataContext.getDefault().getFrames())
+                .parse(text(cpf + (typo ? records.toString().replace("10 0 58849 60.0", "1O 0 58849 60.0") : records) + "99\n"));
+            var segment = file.getSatellites().get("1234567").getSegments().get(0);
+            var point = segment.getCoordinates().get(1);
+            System.out.println("P5    CPF" + (typo ? " with 1O for 10 in the second position record: " : ": ") + segment.getCoordinates().size() + " positions; second velocity in the file " + point.getVelocity()
+                + ", interpolated at the same date " + segment.getPropagator().getPVCoordinates(point.getDate(), segment.getFrame()).getVelocity());
+        }
+
+        try {
+            new CPFParser().parse(text(cpf + "00\n" + records + "99\n"));
+            System.out.println("P5    CPF with an empty comment: read");
+        } catch (RuntimeException e) { System.out.println("P5    CPF with an empty comment: " + e); }
+
+        Map<STKEphemerisFile.STKCoordinateSystem, Frame> frames = new EnumMap<>(STKEphemerisFile.STKCoordinateSystem.class);
+        frames.put(STKEphemerisFile.STKCoordinateSystem.ICRF, FramesFactory.getGCRF());
+        String stk = "stk.v.12.0\nBEGIN Ephemeris\nNumberOfEphemerisPoints 1000\nScenarioEpoch 01 Jan 2020 00:00:00.000\nInterpolationSamplesM1 1\nCoordinateSystem ICRF\nEphemerisTimePos\n"
+            + "0 7e6 0 0\n60 7e6 4e5 0\n120 7e6 8e5 0\nEND Ephemeris\n";
+        System.out.println("P6    STK file that announces 1000 points: " + new STKEphemerisFileParser("sat", Constants.EIGEN5C_EARTH_MU, TimeScalesFactory.getUTC(), frames).parse(text(stk))
+            .getSatellites().get("sat").getSegments().get(0).getCoordinates().size() + " points read");
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
+        ephemerisFiles();
         spaceWeather();
         analytical();
         events();
