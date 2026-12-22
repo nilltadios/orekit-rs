@@ -31,11 +31,11 @@ impl Path {
     }
 }
 
-/// From positions around a station to the Earth-fixed frame.
-struct ToEarth(Station);
+/// From positions around a base to the Earth-fixed frame; the same for all signals of a receiver.
+pub struct ToEarth(Station);
 
 impl ToEarth {
-    fn new(earth: &Ellipsoid, base: &Geodetic) -> Self {
+    pub fn new(earth: &Ellipsoid, base: &Geodetic) -> Self {
         let s = Station::new(earth, base.latitude, base.longitude, base.altitude);
         Self(Station { offset: -s.rotation.apply(s.offset), rotation: s.rotation.revert() })
     }

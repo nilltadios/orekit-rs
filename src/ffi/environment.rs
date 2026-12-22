@@ -6,7 +6,7 @@ use crate::atmosphere::{dtm2000, jacchia_bowman, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::geoid::{Geoid, Reference};
-use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, Version};
+use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth, Version};
 use crate::magnetic::{Elements, Field, FieldWork, MagneticModels};
 use crate::math::{fast, Vector3};
 use crate::propagation::GravityWork;
@@ -234,6 +234,12 @@ pub unsafe extern "C" fn orekit_rs_ionex_add(ctx: &Context, maps: &mut Ionex, te
     }
 }
 
+/// The frame at the base of a path; paths with the same base in a row share it.
+fn at_base<'a>(last: &'a mut Option<(Geodetic, ToEarth)>, earth: &Ellipsoid, path: &Path) -> &'a ToEarth {
+    if last.as_ref().is_none_or(|(base, _)| *base != path.base) { *last = None; }
+    &last.get_or_insert_with(|| (path.base, ToEarth::new(earth, &path.base))).1
+}
+
 /// Delays (m) from maps, using the nearest map (0), linear interpolation (1) or maps turned with the Sun (2); NaN
 /// outside the dates of the maps. Paths as for [`orekit_rs_klobuchar_path`].
 /// # Safety
@@ -243,7 +249,7 @@ pub unsafe extern "C" fn orekit_rs_ionex(maps: &Ionex, radius: f64, flattening: 
     let how = match how { 0 => Interpolation::Nearest, 1 => Interpolation::Linear, 2 => Interpolation::Rotated, _ => return 1 };
     let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
     let earth = Ellipsoid { radius, flattening };
-    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| maps.path_delay(&earth, how, d[i], &p[i], frequency));
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || None, |base, i| maps.path_delay(&earth, at_base(base, &earth, &p[i]), how, d[i], &p[i], frequency));
     0
 }
 
@@ -294,7 +300,7 @@ pub unsafe extern "C" fn orekit_rs_nequick_path(ctx: &Context, version: i32, par
     let Some(model) = nequick(version, parameters) else { return 1 };
     let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
     let earth = Ellipsoid { radius, flattening };
-    nequick_fill(ctx, model, d, unsafe { slice::from_raw_parts_mut(out, n) }, threads, |day, i| model.path_delay(&earth, day, &p[i], frequency));
+    nequick_fill(ctx, model, d, unsafe { slice::from_raw_parts_mut(out, n) }, threads, |day, i| model.path_delay(&earth, &ToEarth::new(&earth, &p[i].base), day, &p[i], frequency));
     0
 }
 

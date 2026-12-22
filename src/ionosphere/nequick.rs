@@ -367,8 +367,7 @@ impl NeQuick {
     }
 
     /// Delay (m) of a signal of some frequency (Hz).
-    pub fn path_delay(&self, earth: &Ellipsoid, day: &Day, path: &Path, frequency: f64) -> f64 {
-        let to_earth = ToEarth::new(earth, &path.base);
+    pub fn path_delay(&self, earth: &Ellipsoid, to_earth: &ToEarth, day: &Day, path: &Path, frequency: f64) -> f64 {
         path.delay(|p, _| 40.3e16 / (frequency * frequency) * self.content(day, &path.base, &earth.geodetic(to_earth.position(p))))
     }
 }

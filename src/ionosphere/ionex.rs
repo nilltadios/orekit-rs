@@ -54,8 +54,7 @@ impl Ionex {
     }
 
     /// Delay (m) of a signal of some frequency (Hz), or NaN outside the dates of the maps.
-    pub fn path_delay(&self, earth: &Ellipsoid, how: Interpolation, date: Epoch, path: &Path, frequency: f64) -> f64 {
-        let to_earth = ToEarth::new(earth, &path.base);
+    pub fn path_delay(&self, earth: &Ellipsoid, to_earth: &ToEarth, how: Interpolation, date: Epoch, path: &Path, frequency: f64) -> f64 {
         path.delay(|p, elevation| {
             let Some((file, before)) = self.find(date) else { return f64::NAN };
             let receiver = to_earth.position(Vector3::ZERO);

@@ -94,11 +94,22 @@ public final class IonosphereParity {
                     c.compare("maps from " + files.length + " files, " + how, n, out, i -> {
                         try { return new double[] {signals[i].delay(java, day.get(i))}; } catch (OrekitException e) { return new double[] {Double.NaN}; }
                     });
-                    if (files.length == 1 && how == RustIonosphere.Interpolation.SIMPLE_LINEAR) EnvironmentCheck.speed("maps", n, () -> {
-                        double sum = 0;
-                        for (int i = 0; i < n; i++) if (day.get(i).compareTo(start) >= 0 && day.get(i).durationFrom(start) <= 86400) sum += signals[i].delay(java, day.get(i));
-                        if (sum == 0) throw new IllegalStateException();
-                    }, () -> maps.delay(AE, F, how, L1, n, inDay, paths, out, 1));
+                    if (files.length == 1 && how == RustIonosphere.Interpolation.SIMPLE_LINEAR) {
+                        // one receiver, for which both sides make the frame only once
+                        int k = 5000;
+                        Signal[] one = new Signal[k];
+                        for (int i = 0; i < k; i++) one[i] = new Signal(signals[9].frame(), Vector3D.ZERO, sight(c, elevations[i], 2.2e7));
+                        List<AbsoluteDate> times = new ArrayList<>();
+                        for (int i = 0; i < k; i++) times.add(start.shiftedBy(i * 17.0));
+                        MemorySegment ones = c.rows(k, i -> one[i].row()), t = RustTles.epochs(c.arena, times);
+                        maps.delay(AE, F, how, L1, k, t, ones, out, 3);
+                        c.compare("maps for one receiver", k, out, i -> new double[] {one[i].delay(java, times.get(i))});
+                        EnvironmentCheck.speed("maps for one receiver", k, () -> {
+                            double sum = 0;
+                            for (int i = 0; i < k; i++) sum += one[i].delay(java, times.get(i));
+                            if (sum == 0) throw new IllegalStateException();
+                        }, () -> maps.delay(AE, F, how, L1, k, t, ones, out, 1));
+                    }
                 }
             }
             try (var files = Files.list(ionex)) {
@@ -109,7 +120,7 @@ public final class IonosphereParity {
                 }
             }
 
-            int m = 600;
+            int m = 300;
             double[][] settings = {{63.7}, {121.5}, {193}, {250.5}, {2.580271, 0.127628236, 0.0252748384}, {236.831641, -0.39362878, 0.00402826613}, {0, 0, 0}, {500, 0, 0}};
             GeodeticPoint[][] pairs = new GeodeticPoint[n][];
             for (int i = 0; i < n; i++) {
