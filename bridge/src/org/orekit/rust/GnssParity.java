@@ -281,28 +281,32 @@ public final class GnssParity {
         if (accepted == 0 || refused == 0) failures++;
     }
 
-    /** Files where every zero on the lines of a message is another small number, so that no field can be missed or taken for its neighbour. */
+    /** Files where every zero, or every whole number below 10, on the lines of a message is another small number, so that no field can be missed or taken for its neighbour. */
     static void filled(List<Path> files, int rounds) throws IOException {
+        int read = 0, refused = 0;
         for (Path file : files) for (int round = 0; round < rounds; round++) {
             List<String> lines = new ArrayList<>(Files.readAllLines(file).stream().limit(200).toList());
             // a message of the longest file must not be cut
             while (lines.size() == 200 && !lines.removeLast().matches(" ?\\d+ 22 .*")) { }
             int from = 0;
             while (!lines.get(from++).contains("END OF HEADER")) { }
+            String small = round % 2 == 0 ? " *-?0?\\.0+[DEde][+-]00" : " *-?\\d?\\.0+[DEde][+-]00";
             int indent = lines.getFirst().trim().startsWith("2") ? 3 : 4;
             for (int i = from; i < lines.size(); i++) {
                 StringBuilder line = new StringBuilder(lines.get(i));
                 for (int at = indent; line.toString().startsWith("   ") && at + 19 <= line.length(); at += 19)
-                    if (line.substring(at, at + 19).matches(" *-?0?\\.0+[DEde][+-]00")) line.replace(at, at + 19, String.format("%19d", 1 + R.nextInt(18)));
+                    if (line.substring(at, at + 19).matches(small)) line.replace(at, at + 19, String.format("%19d", 1 + R.nextInt(18)));
                 lines.set(i, line.toString());
             }
             String text = String.join("\n", lines) + "\n";
-            Messages java;
-            try { java = java(text); } catch (RuntimeException e) { continue; }
-            try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) { compare(java, rust); }
-            catch (IOException e) { compared++; differ++; System.out.println("     " + file.getFileName() + ": " + e.getMessage()); }
+            Messages java = null;
+            try { java = java(text); } catch (RuntimeException e) { refused++; }
+            try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
+                compare(java == null ? new Messages(List.of(), List.of(), List.of()) : java, rust);
+                if (java == null) differ++; else read++;
+            } catch (IOException e) { compared++; if (java != null) differ++; if (java != null) System.out.println("     " + file.getFileName() + ": " + e.getMessage()); }
         }
-        report("files without zeros");
+        report("files with other small numbers, " + read + " read and " + refused + " refused by both");
     }
 
     /** Files that stop early: only whole messages may be taken. */
