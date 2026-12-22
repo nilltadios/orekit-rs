@@ -27,7 +27,7 @@ impl Era {
 impl Date {
     /// Validates the date against the calendar in force at that time.
     pub fn new(year: i32, month: i32, day: i32) -> Option<Self> {
-        if !(1..=12).contains(&month) { return None; }
+        if !(1..=12).contains(&month) || !(1..=31).contains(&day) { return None; }
         let d = Self { year, month, day };
         (Self::from_j2000_day(d.j2000_day()) == d).then_some(d)
     }

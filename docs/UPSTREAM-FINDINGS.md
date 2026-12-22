@@ -1,8 +1,10 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F23
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F29
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
+F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
+F25 and F29 and those with unknown lines in F28.
 
 ## Affects results
 
@@ -84,7 +86,30 @@ equinoctial elements, the default. With 1 cm it is 0.6 m and 0.5 km. The step se
 rounding: replacing the Earth frame by one that differs by about 1e-16 rad moved one result by 53 m in equinoctial
 elements, against 0.02 mm in Cartesian coordinates.
 
+**F24. Damaged OEM files are read without a message, with part of the data missing.** In a file of two segments, if the
+states of the first are missing, one segment is returned. If the file ends within a covariance matrix, after a complete
+row, the states are returned with no covariance. If it ends right after `META_STOP`, the parser throws a
+`NullPointerException`.
+
+**F25. OEM state vectors in XML may lack mandatory elements.** Without `X`, the position gets x = NaN; without `EPOCH`, the
+state gets a null date. No error is raised in either case.
+
+**F26. The `INTERPOLATION` method of an OEM has no effect on its propagator.** `HERMITE`, `LAGRANGE` and `LINEAR` give the
+same position between two states, that of a Hermite interpolation which also uses the velocities.
+
+**F28. CPF files: velocities are not used, and unknown lines are skipped without a message.** Velocity records (`20`) are stored
+with the points, but the propagator differentiates the positions instead: with records of (1000, 2000, 3000) m/s it returns
+(-629.06, 6970.62, 0) at the date of a record. With `1O` typed for `10` in one position record, the file is read with one
+position fewer, and interpolation goes across the hole. An empty comment, a line with `00` alone, throws an
+`ArrayIndexOutOfBoundsException`.
+
 ## Small or internal
+
+**F27. An OEM with a NaN coordinate is written with the text `null`,** which `OemParser` then cannot read, although it
+reads `NaN`.
+
+**F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
+read without a message.
 
 **F13. Asking for ocean tides with an order above the degree says there are no data.** `getOceanTidesWaves(4, 5)` ends in
 "no ocean tide data loaded" although the file goes to 100x100: the order found, 4, never equals the one asked for.
