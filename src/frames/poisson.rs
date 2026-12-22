@@ -52,11 +52,12 @@ impl Arguments {
         self
     }
     /// Adds what the ocean tide terms of the Earth orientation need: sidereal time (from TT in place of UT1) and all rates.
-    pub fn with_tides(self, date: Epoch) -> Self {
-        let mut a = self.with_sidereal_time(date, 32.184);
-        a.rate[0] = ERA_RATE + polynomial_rate(GMST_MINUS_ERA, a.tc);
-        for (o, c) in a.rate[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial_rate(c, a.tc); }
-        a
+    pub fn with_tides(self, date: Epoch) -> Self { self.with_sidereal_time(date, 32.184).with_rates() }
+    /// Adds all rates.
+    pub fn with_rates(mut self) -> Self {
+        self.rate[0] = ERA_RATE + polynomial_rate(GMST_MINUS_ERA, self.tc);
+        for (o, c) in self.rate[1..].iter_mut().zip(&ARGUMENTS) { *o = polynomial_rate(c, self.tc); }
+        self
     }
 }
 

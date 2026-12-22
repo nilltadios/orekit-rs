@@ -5,6 +5,7 @@
 pub mod analytical;
 pub mod atmosphere;
 pub mod bodies;
+pub mod displacement;
 pub mod ellipsoid;
 pub mod ephemeris;
 pub mod ffi;

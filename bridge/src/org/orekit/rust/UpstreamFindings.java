@@ -17,7 +17,13 @@ import org.orekit.files.stk.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
+import org.orekit.models.earth.*;
+import org.orekit.models.earth.atmosphere.JB2008;
 import org.orekit.models.earth.atmosphere.data.*;
+import org.orekit.models.earth.displacement.*;
+import org.orekit.models.earth.ionosphere.GlobalIonosphereMapModel;
+import org.orekit.models.earth.troposphere.*;
+import org.orekit.models.earth.weather.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.ToleranceProvider;
@@ -372,9 +378,86 @@ public final class UpstreamFindings {
             .getSatellites().get("sat").getSegments().get(0).getCoordinates().size() + " points read");
     }
 
+    /** Troposphere, ionosphere, geoid, activity indices, air density and ocean loading. */
+    static void environment() throws Exception {
+        var resources = java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate date = new AbsoluteDate(2019, 1, 15, utc);
+        for (double vapour : new double[] {0, 1000, 3000}) {
+            var weather = new PressureTemperatureHumidity(0, 101325, 288.15, vapour, 280, 3);
+            System.out.println("M1    modified Hopfield, wet zenith delay with a water vapour pressure of " + vapour + " Pa: "
+                + new ModifiedHopfieldModel(new ConstantPressureTemperatureHumidityProvider(weather)).pathDelay(new TrackingCoordinates(0, 1, 1e6), new GeodeticPoint(0.8, 0, 0), null, date).getZw() + " m");
+        }
+
+        var gpt = new GlobalPressureTemperature3(new org.orekit.data.DataSource(resources.resolve("gpt-grid/gpt3_5.grd").toFile()), utc);
+        for (double latitude : new double[] {90, 88, -87, -88, -90}) {
+            String result;
+            try { result = gpt.getWeatherParameters(new GeodeticPoint(FastMath.toRadians(latitude), 0, 3000), date).getPressure() + " Pa"; } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("M2    GPT3 pressure at latitude " + latitude + ": " + result);
+        }
+
+        for (String name : new String[] {"vmf1-tropospheric-coefficients/VMFG_20181119.H18", "vmf3-5x5-tropospheric-coefficients/VMF3_20181125.H00"}) {
+            StringBuilder s = new StringBuilder();
+            for (double longitude : new double[] {355, 357.5, 358.75, 359.9, 0, 1.25, 2.5, 5}) s.append(String.format(Locale.US, " %s: %.4f", longitude, wetDelay(resources.resolve(name), 7.5, longitude)));
+            System.out.println("M3    zenith wet delay (m) at latitude 7.5 by longitude, " + name + ":" + s);
+        }
+
+        String ionex = java.nio.file.Files.readString(resources.resolve("ionex/gpsg0150.19i"));
+        Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        OneAxisEllipsoid earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        TopocentricFrame pole = new TopocentricFrame(earth, new GeodeticPoint(FastMath.toRadians(87.5), 0, 0), "north");
+        for (boolean missing : new boolean[] {false, true}) {
+            String text = missing ? ionex.replaceAll("(?m)^(   92){16}$", " 9999".repeat(16)) : ionex;
+            var model = new GlobalIonosphereMapModel(earth, utc, new org.orekit.data.DataSource("maps", () -> new java.io.StringReader(text)));
+            System.out.println("M4    vertical delay of L1 near the pole from IONEX maps" + (missing ? " with 9999, no value available, there: " : ": ")
+                + model.pathDelay(Vector3D.ZERO, new Vector3D(0, 0, 2e7), pole, date.shiftedBy(60), 1575.42e6, new double[0]) + " m");
+        }
+
+        var field = GravityFieldFactory.getUnnormalizedProvider(8, 0);
+        for (double k : new double[] {1, 1.001}) {
+            double[][] c = new double[9][], s = new double[9][];
+            var on = field.onDate(date);
+            for (int n = 0; n < 9; n++) { c[n] = new double[1]; s[n] = new double[1]; c[n][0] = on.getUnnormalizedCnm(n, 0) * Math.pow(k, -n); }
+            var same = GravityFieldFactory.getNormalizedProvider(GravityFieldFactory.getUnnormalizedProvider(field.getAe() * k, field.getMu(), field.getTideSystem(), c, s));
+            System.out.println("M5    undulation at 45 degrees north from zonal terms given for a radius of " + field.getAe() * k + " m: "
+                + new Geoid(same, ReferenceEllipsoid.getWgs84(itrf)).getUndulation(FastMath.PI / 4, 0, date) + " m");
+        }
+
+        CssiSpaceWeatherData activity = new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
+        for (double hour : new double[] {-0.01, 0, 5.99, 6.01, 9.01, 12.01}) {
+            AbsoluteDate d = new AbsoluteDate(2003, 10, 29, utc).shiftedBy(3600 * hour);
+            System.out.println("M6    Kp at " + d.toString(utc) + ": 3 hours " + activity.getThreeHourlyKP(d) + ", 24 hours " + activity.get24HoursKp(d));
+        }
+
+        JB2008 jb = new JB2008(null, CelestialBodyFactory.getSun(), earth, utc);
+        DoubleUnaryOperator density = h -> jb.getDensity(54000.3, 1, 0.2, 0.3, 0.4, h, 80, 80, 80, 80, 80, 80, 80, 80, 0);
+        double h = 105000;
+        while (!Double.isInfinite(density.applyAsDouble(h)) && h < 105000 + 1e-9) h = Math.nextUp(h);
+        double low = h;
+        while (Double.isInfinite(density.applyAsDouble(h))) h = Math.nextUp(h);
+        System.out.println("M7    JB2008 density at 105 km: " + density.applyAsDouble(105000) + "; infinite from " + (low - 105000) + " to " + (Math.nextDown(h) - 105000) + " m above; then " + density.applyAsDouble(h));
+
+        String site = "$$ A,  lon/lat:  11.9264  57.3958  0.00\n", row = "  .00352 .00123 .00080 .00032 .00187 .00112 .00063 .00003 .00082 .00044 .00037\n";
+        for (String first : new String[] {row, row.replace(" .00063", "")}) {
+            var read = new OceanLoadingCoefficientsBlqParser().parse(new org.orekit.data.DataSource("blq", () -> new java.io.StringReader(site + first + row.repeat(5)))).get(0);
+            System.out.println("M8    amplitudes read from" + first.stripTrailing() + ": Q1 " + read.getZenithAmplitude(1, 0) + ", Mf " + read.getZenithAmplitude(0, 2) + ", Mm " + read.getZenithAmplitude(0, 1) + ", Ssa " + read.getZenithAmplitude(0, 0));
+        }
+        System.out.println("M9    sites read from a file whose only site has a typing error in its longitude: "
+            + new OceanLoadingCoefficientsBlqParser().parse(new org.orekit.data.DataSource("blq", () -> new java.io.StringReader(site.replace("11.9264", "11.92o4") + row.repeat(6)))).size());
+    }
+
+    /** From a grid of Vienna mapping functions, at a place in degrees. */
+    static double wetDelay(java.nio.file.Path file, double latitude, double longitude) throws Exception {
+        var loader = new ViennaModelCoefficientsLoader(".*", FastMath.toRadians(latitude), FastMath.toRadians(longitude),
+            file.toString().contains("vmf1") ? ViennaModelType.VIENNA_ONE : ViennaModelType.VIENNA_THREE);
+        try (var in = java.nio.file.Files.newInputStream(file)) { loader.loadData(in, "grid"); }
+        return loader.getZenithDelay()[1];
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         ephemerisFiles();
+        environment();
         spaceWeather();
         analytical();
         events();

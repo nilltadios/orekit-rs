@@ -1,9 +1,10 @@
-//! Troposphere, ionosphere, refraction, magnetic field, geoid and air density for the C interface. Angles are in rad;
+//! Troposphere, ionosphere, refraction, magnetic field, geoid, air density and station displacement for the C interface. Angles are in rad;
 //! a point is latitude (from -pi/2 to pi/2), longitude (from -pi to pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
 //! decrease factor.
 use super::Context;
 use crate::atmosphere::{dtm2000, jacchia_bowman, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
+use crate::displacement::{Loading, OceanMoment, SolidMoment, SolidTide};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::geoid::{Geoid, Reference};
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth, Version};
@@ -450,4 +451,69 @@ pub unsafe extern "C" fn orekit_rs_exponential_density(radius: f64, flattening: 
     let positions = unsafe { slice::from_raw_parts(positions, n) };
     let ellipsoid = Ellipsoid { radius, flattening };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| density * fast::exp((altitude - ellipsoid.geodetic(positions[i]).altitude) / scale));
+}
+
+/// Displacements (m) by solid tides of points in the Earth frame, every point at the first date, then at the next.
+/// `constants` are the radius of the Earth (m) and the mass ratios of the Sun to the Earth and the Moon, and of the Earth
+/// to the Moon. NaN where the ephemeris lacks the Sun or the Moon.
+/// # Safety
+/// `epochs` must point to `dates` dates, `points` to `n` triples and `out` to `dates * n` triples.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_solid_displacement(ctx: &Context, ephemeris: &Ephemeris, constants: &[f64; 3], remove_permanent: i32, dates: usize, epochs: *const Epoch,
+        n: usize, points: *const Vector3, out: *mut Vector3, threads: i32) {
+    let model = SolidTide::new(constants[0], constants[1], constants[2], remove_permanent != 0);
+    let (d, p) = unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts(points, n)) };
+    fill_with(unsafe { slice::from_raw_parts_mut(out, dates * n) }, threads, || None::<(usize, SolidMoment)>, |last, i| {
+        at_date(last, i / n, |k| model.at(&ctx.earth, ephemeris, d[k])).displacement(p[i % n])
+    });
+}
+
+/// What was computed for date `k`, once for all points in a row.
+fn at_date<T>(last: &mut Option<(usize, T)>, k: usize, new: impl FnOnce(usize) -> T) -> &T {
+    if last.as_ref().is_none_or(|(at, _)| *at != k) { *last = None; }
+    &last.get_or_insert_with(|| (k, new(k))).1
+}
+
+/// Reads the sites of an ocean loading file (BLQ).
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ocean_loading_new(text: *const u8, len: usize, count: &mut usize, bad: &mut i64) -> *mut Vec<Loading> {
+    let sites = Loading::parse(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }));
+    *count = sites.as_ref().map_or(0, Vec::len);
+    boxed(sites, bad)
+}
+
+/// # Safety
+/// `sites` must come from `orekit_rs_ocean_loading_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ocean_loading_free(sites: *mut Vec<Loading>) { drop(unsafe { Box::from_raw(sites) }); }
+
+/// Place of a site as given in the file, and its name (UTF-8), of which at most `len` bytes are copied. Returns the
+/// length of the name, or -1 if there is no such site.
+/// # Safety
+/// `name` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ocean_site(sites: &Vec<Loading>, i: usize, place: &mut Geodetic, name: *mut u8, len: usize) -> i64 {
+    let Some(site) = sites.get(i) else { return -1 };
+    *place = site.site;
+    unsafe { std::ptr::copy_nonoverlapping(site.name.as_ptr(), name, len.min(site.name.len())) };
+    site.name.len() as i64
+}
+
+/// Displacements (m) by ocean loading of points in the Earth frame, every point at the first date, then at the next.
+/// `which` holds the site of each point. Returns 1 if there is no such site.
+/// # Safety
+/// `epochs` must point to `dates` dates, `points` to `n` triples, `which` to `n` numbers and `out` to `dates * n` triples.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ocean_displacement(ctx: &Context, sites: &Vec<Loading>, radius: f64, flattening: f64, dates: usize, epochs: *const Epoch,
+        n: usize, points: *const Vector3, which: *const i32, out: *mut Vector3, threads: i32) -> i32 {
+    let (d, p, which) = unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts(points, n), slice::from_raw_parts(which, n)) };
+    if which.iter().any(|&w| usize::try_from(w).map_or(true, |w| w >= sites.len())) { return 1; }
+    let earth = Ellipsoid { radius, flattening };
+    let places: Vec<Geodetic> = p.iter().map(|&p| earth.geodetic(p)).collect();
+    fill_with(unsafe { slice::from_raw_parts_mut(out, dates * n) }, threads, || None::<(usize, OceanMoment)>, |last, i| {
+        sites[which[i % n] as usize].displacement(at_date(last, i / n, |k| OceanMoment::at(&ctx.earth, d[k])), &places[i % n])
+    });
+    0
 }

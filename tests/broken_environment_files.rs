@@ -1,6 +1,7 @@
-//! Files of the Earth environment models that are cut short or damaged give an error: never a panic, nor only a part
+//! Files of the Earth environment and station displacement models that are cut short or damaged give an error: never a panic, nor only a part
 //! of the data without a word.
 use orekit_rs::atmosphere::{SolarIndices, SpaceWeather};
+use orekit_rs::displacement::Loading;
 use orekit_rs::ellipsoid::Geodetic;
 use orekit_rs::ionosphere::{Ionex, Klobuchar};
 use orekit_rs::magnetic::MagneticModels;
@@ -123,4 +124,18 @@ fn activity_files() {
 
 fn utc_date(utc: &Utc, day: i32, hour: i32) -> Epoch {
     orekit_rs::time::Scale::Utc(utc).to_epoch(&orekit_rs::time::DateTime::new(1997, 1, day, hour, 0, 0.0).unwrap())
+}
+
+#[test]
+fn ocean_loading() {
+    let mut site = String::from("$$ A model\n$$ Onsala,       RADI TANG  lon/lat:   11.9264   57.3958    0.00\n");
+    for i in 0..6 { site += &if i < 3 { "  .00352".repeat(11) } else { "   -64.7  -152.0  -96.2".to_string() + &"  105.4".repeat(8) }; site += "\n"; }
+    let two = format!("  ONSALA\n{site}  AGAIN\n{site}");
+    let numbers = |l: &str| if l.contains("lon/lat") { Some(4..7) } else { l.contains('.').then_some(0..11) };
+    // a file that ends after its first site is a good file
+    check("BLQ", &two, numbers, |t| Loading::parse(t).is_ok_and(|s| s.len() == 2));
+    // columns may touch, but a missing one is not made up from the digits of the others
+    assert!(Loading::parse(&site.replace("  -96.2", "-96.2")).is_ok());
+    assert!(Loading::parse(&site.replacen("  .00352", "", 1)).is_err());
+    assert!(Loading::parse(&site.replace("11.9264", "11.92o4")).is_err());
 }
