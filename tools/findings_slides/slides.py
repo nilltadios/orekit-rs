@@ -41,7 +41,7 @@ slide("F30", "wrong", "Satellite navigation", "Geostationary BeiDou positions: 7
            ("C01, geostationary, as computed", 703418.1, BAD, "703 km"), ("the same, one hour later", 849719.6, BAD, "850 km"),
            ("C01 with the 5° rotations", 0.4, OK, "0.4 m"), ("C06, not geostationary", 0.8, INK, "0.8 m"), log=True),
       [r"C01.*0 s after the first: positions differ by 703418\.1 m, by 0\.4 m", r"differ by 849719\.6 m", r"C06.*differ by 0\.8 m"],
-      (P + "propagation/analytical/gnss/GNSSPropagator.java", 330, 334, [330]),
+      (P + "propagation/analytical/gnss/GNSSPropagator.java", 332, 334, [333]),
       note="The geostationary equations used for the 0.4 m were written from memory, not checked against the BeiDou document. The agreement between the two messages supports them.")
 
 slide("F31", "wrong", "Satellite navigation", "GLONASS: up to 439 km jump at midnight in Moscow",

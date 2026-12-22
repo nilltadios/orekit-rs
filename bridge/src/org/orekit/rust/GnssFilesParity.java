@@ -1,0 +1,799 @@
+package org.orekit.rust;
+
+import java.io.*;
+import java.lang.foreign.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.*;
+import java.util.stream.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.data.*;
+import org.orekit.estimation.measurements.gnss.*;
+import org.orekit.files.rinex.*;
+import org.orekit.files.rinex.observation.*;
+import org.orekit.files.rinex.clock.*;
+import org.orekit.files.sinex.*;
+import org.orekit.frames.*;
+import org.orekit.gnss.*;
+import org.orekit.gnss.antenna.*;
+import org.orekit.models.earth.displacement.PsdCorrection;
+import org.orekit.time.*;
+import org.orekit.time.clocks.*;
+import org.orekit.utils.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** Compares GNSS observation files and what goes with them with Orekit, bit for bit; then the speed. */
+public final class GnssFilesParity {
+    static SplittableRandom R = new SplittableRandom(23);
+    static RustContext ctx;
+    static TimeScale GPS;
+    static long compared, differ, failures;
+    /** What is being compared, and the first few differences, one for each such thing. */
+    static String context = "";
+    static final Map<String, String> found = new LinkedHashMap<>();
+
+    static void fail(String what) { differ++; if (found.size() < 15) found.putIfAbsent(context, what); }
+
+    static void report(String what) {
+        if (differ != 0 || compared == 0) failures++;
+        System.out.printf("%s %s: %,d values, %,d differ%n", differ == 0 && compared > 0 ? "PASS" : "FAIL", what, compared, differ);
+        found.forEach((where, difference) -> System.out.println("     " + where + ": " + difference));
+        found.clear();
+        compared = differ = 0;
+    }
+
+    /** All NaN are alike. */
+    static boolean same(double a, double b) { return Double.doubleToLongBits(a) == Double.doubleToLongBits(b); }
+
+    /** What a file should have besides its tables, in the form of {@link RustGnssFiles#records}. */
+    static final class Records {
+        final List<List<Object>> all = new ArrayList<>();
+        /** Absent if the first field is null. */
+        void add(String name, Object... fields) {
+            if (fields[0] == null) return;
+            List<Object> r = new ArrayList<>(List.of(name));
+            for (Object f : fields) {
+                if (f instanceof AbsoluteDate d) { r.add(Long.toString(d.getSeconds())); r.add(Long.toString(d.getAttoSeconds())); }
+                else if (f instanceof Vector3D v) { r.add(v.getX()); r.add(v.getY()); r.add(v.getZ()); }
+                else if (f instanceof SatelliteSystem s) r.add("" + s.getKey());
+                else if (f instanceof SatInSystem s) r.add(name(s));
+                else if (f instanceof List<?> list) r.add(list.stream().map(x -> (x instanceof SatInSystem s ? name(s) : String.valueOf(x).replaceAll("[^\\t -~]", "?")) + ",").collect(Collectors.joining()));
+                else r.add(f instanceof Double ? f : String.valueOf(f));
+            }
+            all.add(r);
+        }
+        void program(String name, String run, DateTimeComponents calendar, String zone, AbsoluteDate date) {
+            if (name == null) return;
+            if (date == null) add("program", name, run, zone);
+            else add("program", name, run, zone, String.format("%sT%02d:%02d:%02d", calendar.getDate(), calendar.getTime().getHour(), calendar.getTime().getMinute(), (int) calendar.getTime().getSecond()), date);
+        }
+    }
+
+    static String name(SatInSystem s) { return "" + s.getSystem().getKey() + s.getPRN(); }
+
+    /** Records whose order means nothing in Orekit are sorted by this many fields. */
+    static final Map<String, Integer> UNORDERED = Map.of("types", 2, "scale factor", 2, "count", 3, "clock", 2);
+
+    static void compare(Records want, List<List<String>> got) {
+        Function<List<?>, String> key = r -> r.stream().limit(UNORDERED.getOrDefault(r.getFirst(), 1)).map(String::valueOf).collect(Collectors.joining("\t"));
+        List<List<Object>> a = new ArrayList<>(want.all);
+        List<List<String>> b = new ArrayList<>(got);
+        a.sort(Comparator.comparing(key)); b.sort(Comparator.comparing(key));
+        compared++;
+        if (a.size() != b.size()) fail(a.size() + " records and " + b.size() + ": " + a + " and " + b);
+        for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
+            List<Object> x = a.get(i);
+            List<String> y = b.get(i);
+            compared += x.size();
+            boolean ok = x.size() == y.size();
+            for (int k = 0; ok && k < x.size(); k++) ok = x.get(k) instanceof Double d ? same(d, Double.parseDouble(y.get(k))) : x.get(k).equals(y.get(k));
+            if (!ok) { fail(x + " and " + y); return; }
+        }
+    }
+
+    static DataSource source(String name, String text) { return new DataSource(name, () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))); }
+
+    /** The text of a file, after undoing general compression. */
+    static String text(Path file) throws IOException {
+        DataSource s = new UnixCompressFilter().filter(new GzipFilter().filter(new DataSource(file.toFile())));
+        try (InputStream in = s.getOpener().openStreamOnce()) { return new String(in.readAllBytes(), StandardCharsets.UTF_8); }
+    }
+
+    static boolean compact(String text) { return text.lines().findFirst().orElse("").contains("CRINEX VERS"); }
+
+    /** A name by which Orekit's filter knows the format. */
+    static String compactName(String text) { return text.startsWith(" ") && text.contains("3.0  ") && text.indexOf("3.0") < 9 || text.startsWith("3.0") ? "AAAA00AAA_R_20190320000_15M_30S_MO.crx" : "aaaa0010.01d"; }
+
+    static final class Observations {
+        static RinexObservation java(String text) {
+            DataSource s = compact(text) ? new HatanakaCompressFilter().filter(source(compactName(text), text)) : source("x", text);
+            return new RinexObservationParser().parse(s);
+        }
+
+        static Records records(RinexObservation file) {
+            Records r = new Records();
+            RinexObservationHeader h = file.getHeader();
+            r.add("version", h.getFormatVersion(), h.getSatelliteSystem());
+            r.program(h.getProgramName(), h.getRunByName(), h.getCreationDateComponents(), h.getCreationTimeZone(), h.getCreationDate());
+            r.add("marker name", h.getMarkerName());
+            r.add("marker number", h.getMarkerNumber());
+            r.add("marker type", h.getMarkerType());
+            r.add("doi", h.getDoi());
+            r.add("license", h.getLicense());
+            r.add("station information", h.getStationInformation());
+            r.add("strength unit", h.getSignalStrengthUnit());
+            r.add("observer", h.getObserverName(), h.getAgencyName());
+            r.add("receiver", h.getReceiverNumber(), h.getReceiverType(), h.getReceiverVersion());
+            r.add("antenna", h.getAntennaNumber(), h.getAntennaType());
+            r.add("position", h.getApproxPos());
+            r.add("reference point", h.getAntennaReferencePoint());
+            r.add("bore sight", h.getAntennaBSight());
+            r.add("zero direction", h.getAntennaZeroDirection());
+            r.add("center of mass", h.getCenterMass());
+            r.add("antenna height", h.getAntennaHeight(), h.getEccentricities().getX(), h.getEccentricities().getY());
+            r.add("phase center", h.getPhaseCenterSystem(), h.getObservationCode(), h.getAntennaPhaseCenter());
+            r.add("zero azimuth", h.getAntennaAzimuth());
+            r.add("interval", h.getInterval());
+            r.add("first", h.getTFirstObs());
+            r.add("last", h.getTLastObs() == AbsoluteDate.FUTURE_INFINITY ? null : h.getTLastObs());
+            r.add("clock applied", h.getClockOffsetApplied() ? 1 : 0);
+            h.getListAppliedDCBS().forEach(d -> r.add("code bias", d.getSatelliteSystem(), d.getProgDCBS(), d.getSourceDCBS()));
+            h.getListAppliedPCVS().forEach(d -> r.add("phase variation", d.getSatelliteSystem(), d.getProgPCVS(), d.getSourcePCVS()));
+            for (SatelliteSystem s : SatelliteSystem.values()) h.getScaleFactorCorrections(s).forEach(c -> r.add("scale factor", s, c.getCorrection(), c.getTypesObsScaled()));
+            h.getPhaseShiftCorrections().forEach(c -> r.add("phase shift", c.getSatelliteSystem(), c.getTypeObs() == null ? "" : c.getTypeObs().getName(), c.getCorrection(), c.getSatsCorrected()));
+            h.getGlonassChannels().forEach(c -> r.add("channel", c.getSatellite(), c.getK()));
+            r.add("glonass biases", h.getC1cCodePhaseBias(), h.getC1pCodePhaseBias(), h.getC2cCodePhaseBias(), h.getC2pCodePhaseBias());
+            r.add("leap seconds", h.getLeapSecondsGNSS(), h.getLeapSecondsFuture(), h.getLeapSecondsWeekNum(), h.getLeapSecondsDayNum());
+            r.add("satellites", h.getNbSat() == -1 ? null : h.getNbSat());
+            h.getNbObsPerSat().forEach((s, map) -> map.forEach((type, n) -> r.add("count", s, type, n)));
+            h.getTypeObs().forEach((s, types) -> r.add("types", s, types));
+            file.getComments().forEach(c -> r.add("comment", c.getLineNumber(), c.getText()));
+            return r;
+        }
+
+        static void compare(RinexObservation java, RustGnssFiles rust) {
+            List<List<String>> records = rust.records();
+            GnssFilesParity.compare(records(java), records);
+            boolean old = java.getHeader().getFormatVersion() < 3;
+            Map<String, String[]> types = new HashMap<>();
+            for (List<String> r : records) if (r.getFirst().equals("types")) types.put(r.get(1), r.get(2).split(","));
+            MemorySegment epochs = rust.table(RustGnssFiles.Observations.EPOCHS), satellites = rust.table(RustGnssFiles.Observations.SATELLITES),
+                starts = rust.table(RustGnssFiles.Observations.STARTS), values = rust.table(RustGnssFiles.Observations.VALUES), flags = rust.table(RustGnssFiles.Observations.FLAGS);
+            List<ObservationDataSet> sets = java.getObservationDataSets();
+            compared++;
+            if (satellites.byteSize() != 4L * sets.size() || starts.byteSize() != 4L * sets.size() + 4) { fail(sets.size() + " rows and " + satellites.byteSize() / 4); return; }
+            long epoch = -1, count = epochs.byteSize() / 32;
+            for (int i = 0; i < sets.size(); i++) {
+                ObservationDataSet set = sets.get(i);
+                if (epoch + 1 < count && epochs.get(JAVA_INT, 32 * (epoch + 1) + 24) == i) epoch++;
+                char system = (char) satellites.get(JAVA_BYTE, 4L * i);
+                long at = starts.get(JAVA_INT, 4L * i), end = starts.get(JAVA_INT, 4L * i + 4);
+                List<ObservationData> data = set.getObservationData();
+                compared += 6;
+                if (set.getDate().getSeconds() != epochs.get(JAVA_LONG, 32 * epoch) || set.getDate().getAttoSeconds() != epochs.get(JAVA_LONG, 32 * epoch + 8)
+                    || !same(set.getRcvrClkOffset(), epochs.get(JAVA_DOUBLE, 32 * epoch + 16)) || set.getEventFlag() != epochs.get(JAVA_BYTE, 32 * epoch + 28)
+                    || set.getSatellite().getSystem().getKey() != system || set.getSatellite().getPRN() != satellites.get(JAVA_SHORT, 4L * i + 2) || end - at != data.size()) {
+                    fail("row " + i + ", " + set.getSatellite() + " " + set.getDate() + " and " + system + satellites.get(JAVA_SHORT, 4L * i + 2)); return;
+                }
+                String[] names = types.get(old ? "" + java.getHeader().getSatelliteSystem().getKey() : "" + system);
+                for (int k = 0; k < data.size(); k++) {
+                    ObservationData o = data.get(k);
+                    compared += 4;
+                    if (!same(o.getValue(), values.get(JAVA_DOUBLE, 8 * (at + k))) || o.getLossOfLockIndicator() << 4 != (flags.get(JAVA_BYTE, at + k) & 0xF0)
+                        || o.getSignalStrength() != (flags.get(JAVA_BYTE, at + k) & 0xF) || !o.getObservationType().getName().equals(names[k]))
+                        fail("row " + i + " value " + k + ", " + o.getValue() + " and " + values.get(JAVA_DOUBLE, 8 * (at + k)));
+                }
+            }
+            compared++;
+            if (epoch + 1 != count) fail("epochs " + (epoch + 1) + " and " + count);
+        }
+
+        /** All combinations of a file. */
+        static void combinations(Path file) throws IOException {
+            String text = text(file);
+            RinexObservation java;
+            try { java = java(text); } catch (RuntimeException e) { return; }
+            context = file.getFileName().toString();
+            List<ObservationDataSet> sets = java.getObservationDataSets();
+            if (sets.isEmpty()) return;
+            try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8)); Arena arena = Arena.ofConfined()) {
+                for (RustGnssFiles.Combination kind : RustGnssFiles.Combination.values()) {
+                    MemorySegment all = rust.combine(kind, 0, sets.size(), arena);
+                    long at = 0;
+                    for (int row = 0; row < sets.size(); row++) {
+                        ObservationDataSet set = sets.get(row);
+                        SatelliteSystem system = set.getSatellite().getSystem();
+                        MeasurementCombination combination = switch (kind) {
+                            case GEOMETRY_FREE -> MeasurementCombinationFactory.getGeometryFreeCombination(system);
+                            case IONOSPHERE_FREE -> MeasurementCombinationFactory.getIonosphereFreeCombination(system);
+                            case NARROW_LANE -> MeasurementCombinationFactory.getNarrowLaneCombination(system);
+                            case WIDE_LANE -> MeasurementCombinationFactory.getWideLaneCombination(system);
+                            case MELBOURNE_WUBBENA -> MeasurementCombinationFactory.getMelbourneWubbenaCombination(system);
+                        };
+                        List<CombinedObservationData> want = null;
+                        try { want = combination.combine(set).getObservationData(); } catch (NullPointerException e) { unknown++; }
+                        long end = at;
+                        while (end < all.byteSize() && all.get(JAVA_INT, end + 16) == row) end += 24;
+                        if (want != null) {
+                            compared++;
+                            if (want.size() != (end - at) / 24) { fail(kind + " row " + row + ", " + want.size() + " and " + (end - at) / 24); return; }
+                            for (int i = 0; i < want.size(); i++) {
+                                CombinedObservationData c = want.get(i);
+                                long r = at + 24L * i;
+                                compared += 2 + c.getUsedObservationData().size();
+                                boolean ok = same(c.getValue(), all.get(JAVA_DOUBLE, r)) && same(c.getCombinedFrequency(), all.get(JAVA_DOUBLE, r + 8));
+                                for (int k = 0; k < c.getUsedObservationData().size(); k++) ok &= set.getObservationData().get(all.get(JAVA_BYTE, r + 20 + k)) == c.getUsedObservationData().get(k);
+                                if (!ok) fail(kind + " row " + row + " number " + i + ", " + c.getValue() + " and " + all.get(JAVA_DOUBLE, r));
+                            }
+                        }
+                        at = end;
+                    }
+                }
+            }
+        }
+
+        /** Rows where Orekit fails because a type has no signal in the system. */
+        static int unknown;
+
+        /** The text after undoing Hatanaka compression, as Orekit's filter gives it. */
+        static String plain(String text) throws IOException {
+            try (Reader reader = new HatanakaCompressFilter().filter(source(compactName(text), text)).getOpener().openReaderOnce()) {
+                StringWriter out = new StringWriter();
+                reader.transferTo(out);
+                return out.toString();
+            }
+        }
+    }
+
+    static final class Clocks {
+        static RinexClock java(String text) {
+            return new RinexClockParser().parse(source("x", text));
+        }
+
+        static Records records(RinexClock file) {
+            Records r = new Records();
+            RinexClockHeader h = file.getHeader();
+            r.add("version", h.getFormatVersion(), h.getSatelliteSystem() == null ? "" : h.getSatelliteSystem());
+            r.program(h.getProgramName(), h.getRunByName(), h.getCreationDateComponents(), h.getCreationTimeZone(), h.getCreationDate());
+            h.getSystemObservationTypes().forEach((s, types) -> r.add("types", s, types));
+            r.add("time system", h.getTimeSystem().getKey() == null ? "" : h.getTimeSystem().getKey());
+            r.add("leap seconds", h.getLeapSecondsTAI(), h.getLeapSecondsGNSS());
+            h.getListAppliedDCBS().forEach(d -> r.add("code bias", d.getSatelliteSystem() == null ? " " : d.getSatelliteSystem(), d.getProgDCBS(), d.getSourceDCBS()));
+            h.getListAppliedPCVS().forEach(d -> r.add("phase variation", d.getSatelliteSystem() == null ? " " : d.getSatelliteSystem(), d.getProgPCVS(), d.getSourcePCVS()));
+            r.add("kinds", h.getClockDataTypes().stream().map(Enum::name).collect(Collectors.joining(",")));
+            r.add("station", h.getStationName(), h.getStationIdentifier());
+            r.add("external reference", h.getExternalClockReference());
+            r.add("center", h.getAnalysisCenterID(), h.getAnalysisCenterName());
+            if (h.getReferenceClocks().getSpansNumber() > 1 || h.getReferenceClocks().getFirstSpan().getData() != null) {
+                for (TimeSpanMap.Span<List<ReferenceClock>> s = h.getReferenceClocks().getFirstSpan(); s != null; s = s.next()) {
+                    r.add("references", s.getStart(), s.getData() == null ? 0 : s.getData().size());
+                    if (s.getData() != null) for (ReferenceClock c : s.getData()) r.add("reference", c.getReferenceName(), c.getClockID(), c.getClockConstraint());
+                }
+            }
+            r.add("frame", h.getFrameName());
+            h.getReceivers().forEach(s -> r.add("position", s.getDesignator(), s.getReceiverIdentifier(), s.getX(), s.getY(), s.getZ()));
+            r.add("satellites", h.getSatellites());
+            file.getComments().forEach(c -> r.add("comment", c.getLineNumber(), c.getText()));
+            file.getClockData().forEach((name, lines) -> r.add("clock", name, lines.size()));
+            return r;
+        }
+
+        static void compare(RinexClock java, RustGnssFiles rust) {
+            List<List<String>> records = rust.records();
+            GnssFilesParity.compare(records(java), records);
+            List<String> names = records.stream().filter(r -> r.getFirst().equals("clock")).map(r -> r.get(1)).toList();
+            MemorySegment lines = rust.table(RustGnssFiles.Clocks.LINES), values = rust.table(RustGnssFiles.Clocks.VALUES);
+            int[] next = new int[names.size()];
+            compared++;
+            if (lines.byteSize() / 32 != java.getTotalNumberOfDataLines()) { fail("lines " + java.getTotalNumberOfDataLines() + " and " + lines.byteSize() / 32); return; }
+            for (long at = 0; at < lines.byteSize(); at += 32) {
+                int clock = lines.get(JAVA_INT, at + 20), n = lines.get(JAVA_BYTE, at + 25);
+                ClockDataLine c = java.getClockData().get(names.get(clock)).get(next[clock]++);
+                long v = lines.get(JAVA_INT, at + 16);
+                double[] want = {c.getClockBias(), c.getClockBiasSigma(), c.getClockRate(), c.getClockRateSigma(), c.getClockAcceleration(), c.getClockAccelerationSigma()};
+                compared += 4 + n;
+                boolean ok = c.getDate().getSeconds() == lines.get(JAVA_LONG, at) && c.getDate().getAttoSeconds() == lines.get(JAVA_LONG, at + 8)
+                    && c.getDataType().ordinal() == lines.get(JAVA_BYTE, at + 24) && c.getNumberOfValues() == n;
+                for (int k = 0; ok && k < n; k++) ok = same(want[k], values.getAtIndex(JAVA_DOUBLE, v + k));
+                if (!ok) { fail("line " + at / 32 + ", " + names.get(clock) + " " + c.getDate()); return; }
+            }
+            // at the dates of lines, between them, and outside
+            for (int clock = 0; clock < Math.min(names.size(), 60); clock++) {
+                List<ClockDataLine> all = java.getClockData().get(names.get(clock));
+                List<AbsoluteDate> dates = new ArrayList<>();
+                for (int k = 0; k < 6; k++) {
+                    AbsoluteDate d = all.get(R.nextInt(all.size())).getDate();
+                    dates.add(d);
+                    dates.add(d.shiftedBy(R.nextDouble(-400, 400)));
+                }
+                for (int samples : new int[] {1, 2, 3, 6, 11}) {
+                    double[] got = rust.clockOffsets(clock, samples, dates);
+                    SampledClockModel model = null;
+                    try { model = java.extractClockModel(names.get(clock), samples); } catch (RuntimeException e) { }
+                    for (int i = 0; i < dates.size(); i++) {
+                        double[] want = {Double.NaN, Double.NaN, Double.NaN};
+                        try { if (model != null) { ClockOffset o = model.getOffset(dates.get(i)); want = new double[] {o.getBias(), o.getRate(), o.getAcceleration()}; } } catch (RuntimeException e) { }
+                        for (int k = 0; k < 3; k++) {
+                            compared++;
+                            if (!same(want[k], got[3 * i + k])) fail(names.get(clock) + " at " + dates.get(i) + " with " + samples + " samples, " + want[k] + " and " + got[3 * i + k]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static final class Antennas {
+        /** Antennas that Orekit gives for a date when they are not valid, and dates looked at. */
+        static int invalid, looked;
+
+        static AntexLoader java(String text) { return new AntexLoader(source("x", text), GPS); }
+
+        static void add(Records r, List<FrequencyPattern> patterns, Antenna a) {
+            for (RadioWave w : a.getRadioWaves().stream().sorted(Comparator.comparing(Object::toString)).toList()) {
+                r.add("pattern", w.toString(), a.getEccentricities(w));
+                patterns.add(a.getPattern(w));
+            }
+        }
+
+        /** Both sides are brought into the same order: satellites, then receivers, with the frequencies of each by name. */
+        static void compare(AntexLoader java, RustGnssFiles rust) {
+            Records want = new Records();
+            List<FrequencyPattern> patterns = new ArrayList<>();
+            List<List<String>> got = rust.records(), owners = got.stream().filter(r -> !r.getFirst().equals("pattern")).toList();
+            List<SatelliteAntenna> satellites = new ArrayList<>();
+            for (TimeSpanMap<SatelliteAntenna> map : java.getSatellitesAntennas()) map.forEach(satellites::add);
+            Function<SatelliteAntenna, String> key = a -> a.getSatInSystem().getSystem().getKey() + "" + a.getSatInSystem().getPRN() + "\t" + a.getValidFrom().getSeconds() + "\t" + a.getValidFrom().getAttoSeconds();
+            Map<String, SatelliteAntenna> byKey = new HashMap<>();
+            for (SatelliteAntenna a : satellites) byKey.put(key.apply(a), a);
+            Iterator<ReceiverAntenna> receivers = java.getReceiversAntennas().iterator();
+            // follow the order of the file, which Orekit does not keep for satellites
+            for (List<String> o : owners) {
+                if (o.getFirst().equals("receiver") && receivers.hasNext()) {
+                    ReceiverAntenna a = receivers.next();
+                    want.add("receiver", a.getType(), a.getSinexCode() == null ? "" : a.getSinexCode(), a.getSerialNumber());
+                    add(want, patterns, a);
+                } else if (o.getFirst().equals("satellite")) {
+                    SatelliteAntenna a = byKey.remove(o.get(3) + "\t" + o.get(6) + "\t" + o.get(7));
+                    if (a == null) { fail("Orekit does not have " + o); return; }
+                    want.add("satellite", a.getType(), a.getSinexCode() == null ? "" : a.getSinexCode(), a.getSatInSystem(), a.getSatelliteCode(), a.getCosparID(), a.getValidFrom(), a.getValidUntil());
+                    add(want, patterns, a);
+                }
+            }
+            compared++;
+            if (!byKey.isEmpty() || receivers.hasNext()) { fail("Rust does not have " + byKey.keySet()); return; }
+            // frequencies by name within each antenna
+            List<List<String>> sorted = new ArrayList<>();
+            List<Integer> index = new ArrayList<>();
+            int n = 0;
+            for (int i = 0; i < got.size(); ) {
+                sorted.add(got.get(i++));
+                int first = n, from = i;
+                while (i < got.size() && got.get(i).getFirst().equals("pattern")) { i++; n++; }
+                List<List<String>> own = got.subList(from, i);
+                IntStream.range(0, own.size()).boxed().sorted(Comparator.comparing(k -> own.get(k).get(1))).forEach(k -> { sorted.add(own.get(k)); index.add(first + k); });
+            }
+            GnssFilesParity.compare(want, sorted);
+            if (index.size() != patterns.size()) { fail("patterns"); return; }
+            for (int p = 0; p < index.size(); p++) {
+                List<Vector3D> directions = new ArrayList<>(List.of(Vector3D.PLUS_K, Vector3D.MINUS_K, Vector3D.PLUS_I, Vector3D.MINUS_I, Vector3D.MINUS_J));
+                for (int i = 0; i < 40; i++) {
+                    double azimuth = i % 2 == 0 ? Math.toRadians(5 * R.nextInt(-72, 72)) : R.nextDouble(-7, 7), polar = i % 3 == 0 ? Math.toRadians(R.nextInt(0, 91)) : R.nextDouble(0, 1.7);
+                    directions.add(new Vector3D(R.nextDouble(0.1, 1e7), new Vector3D(azimuth, Math.PI / 2 - polar)));
+                }
+                double[] v = rust.variations(index.get(p), directions);
+                for (int i = 0; i < v.length; i++) {
+                    double w = Double.NaN;
+                    try { w = patterns.get(p).getPhaseCenterVariation(directions.get(i)); } catch (RuntimeException e) { }
+                    compared++;
+                    if (!same(w, v[i])) fail("pattern " + p + " towards " + directions.get(i) + ", " + w + " and " + v[i]);
+                }
+            }
+            // wherever Orekit gives an antenna that is valid at the date, Rust must give the same
+            for (TimeSpanMap<SatelliteAntenna> map : java.getSatellitesAntennas()) {
+                SatInSystem satellite = map.getFirstSpan().getData().getSatInSystem();
+                for (int i = 0; i < 20; i++) {
+                    AbsoluteDate date = new AbsoluteDate(1990, 1, 1, GPS).shiftedBy(R.nextDouble(0, 1.2e9));
+                    SatelliteAntenna a = map.get(date);
+                    int found = rust.findAntenna(satellite, date);
+                    compared++;
+                    looked++;
+                    boolean valid = !date.isBefore(a.getValidFrom()) && !date.isAfter(a.getValidUntil());
+                    if (!valid) invalid++;
+                    // where several are valid, Rust gives the one that starts last
+                    else if (found < 0 || Long.parseLong(owners.get(found).get(6)) < a.getValidFrom().getSeconds()) fail("antenna of " + satellite + " at " + date);
+                }
+            }
+        }
+    }
+
+    /** Records that belong together: one with this name, and those after it. */
+    static List<List<List<String>>> groups(List<List<String>> records, String name) {
+        List<List<List<String>>> all = new ArrayList<>();
+        for (List<String> r : records) {
+            if (r.getFirst().equals(name)) all.add(new ArrayList<>());
+            if (!all.isEmpty()) all.getLast().add(r);
+        }
+        return all;
+    }
+
+    static List<List<String>> named(List<List<String>> records, String name) { return records.stream().filter(r -> r.getFirst().equals(name)).toList(); }
+    static AbsoluteDate date(List<String> r, int at) {
+        if (r.get(at).equals("" + Long.MAX_VALUE)) return AbsoluteDate.FUTURE_INFINITY;
+        return new AbsoluteDate(new TimeOffset(Long.parseLong(r.get(at)), Long.parseLong(r.get(at + 1))));
+    }
+
+    static void check(String what, Object want, Object got) {
+        compared++;
+        boolean ok = want instanceof Double a && got instanceof Double b ? same(a, b) : want instanceof AbsoluteDate a && got instanceof AbsoluteDate b
+            ? a.getSeconds() == b.getSeconds() && a.getAttoSeconds() == b.getAttoSeconds() : Objects.equals(want, got);
+        if (!ok) fail(what + ", " + want + " and " + got);
+    }
+
+    static void check(String what, Vector3D want, List<String> got, int at) {
+        for (int k = 0; k < 3; k++) check(what, want.toArray()[k], got == null ? 0.0 : (Object) Double.parseDouble(got.get(at + k)));
+    }
+
+    static void header(AbstractSinex java, List<List<String>> records) {
+        check("version", java.getVersion(), Double.parseDouble(records.getFirst().get(1)));
+        check("creation", java.getCreationDate(), date(records.getFirst(), 2));
+        List<List<String>> start = named(records, "start"), end = named(records, "end");
+        check("start", java.getFileEpochStartTime(), start.isEmpty() ? null : date(start.getFirst(), 1));
+        check("end", java.getFileEpochEndTime(), end.isEmpty() ? null : date(end.getFirst(), 1));
+    }
+
+    static final class Stations {
+        /** Dates looked at, those for which Orekit gives something that is not valid then, and those for which it does not give what is valid. */
+        static int looked, invalid, missing;
+
+        static Sinex java(String text) { return new SinexParser(DataContext.getDefault().getTimeScales()).parse(source("x", text)); }
+
+        /** Whether the entries follow each other, which Orekit needs to keep them apart. */
+        static boolean ordered(List<List<String>> entries, int from) {
+            for (int i = 1; i < entries.size(); i++) if (date(entries.get(i), from).isBefore(date(entries.get(i - 1), from + 2))) return false;
+            return true;
+        }
+
+        static <T> void overTime(String what, List<List<String>> entries, int from, TimeSpanMap<T> java, ToIntFunction<AbsoluteDate> find, BiConsumer<T, List<String>> compare) {
+            boolean ordered = ordered(entries, from);
+            for (int i = 0; i < 12; i++) {
+                AbsoluteDate d = i < 2 || entries.isEmpty() ? new AbsoluteDate(1975, 1, 1, GPS).shiftedBy(R.nextDouble(0, 1.6e9)) : date(entries.get(R.nextInt(entries.size())), from + (i & 2)).shiftedBy(R.nextDouble(-1e6, 1e6));
+                if (d.isInfinite()) continue;
+                int found = find.applyAsInt(d);
+                T value = java.get(d);
+                looked++;
+                boolean last = found >= 0 && !date(entries.get(found), from + 2).isAfter(d);
+                if (last) continue; // Orekit ends at the start of this second
+                if (found >= 0 && ordered) {
+                    if (value == null) fail(what + " at " + d + " is missing in Orekit"); else compare.accept(value, entries.get(found));
+                } else if (found < 0 && value != null) invalid++; else if (found >= 0 && value == null) missing++;
+                if (found >= 0 && !date(entries.get(found), from).isBeforeOrEqualTo(d)) fail(what + " at " + d + " is not valid");
+            }
+        }
+
+        static void compare(Sinex java, RustGnssFiles rust) {
+            List<List<String>> records = rust.records();
+            header(java, records);
+            Map<SatInSystem, Map<GnssSignal, Vector3D>> centers = java.getSatellitesPhaseCenters();
+            List<List<String>> satellites = named(records, "satellite center");
+            check("satellites", centers.values().stream().mapToInt(Map::size).sum(), satellites.size());
+            for (List<String> r : satellites)
+                check(r.toString(), centers.get(satellite(r.get(1))).get(PredefinedGnssSignal.valueOf(r.get(2))), r, 3);
+            List<List<List<String>>> stations = groups(records.stream().filter(r -> !r.getFirst().equals("satellite center") && !r.getFirst().equals("orientation")).toList(), "station");
+            check("stations", java.getStations().size(), stations.size());
+            for (int i = 0; i < stations.size(); i++) {
+                int index = i;
+                List<List<String>> r = stations.get(i);
+                String code = r.getFirst().get(1);
+                Station s = java.getStations().get(code);
+                if (s == null) { fail("Orekit does not have " + code); return; }
+                check(code + " domes", s.getDomes(), named(r, "point").getFirst().get(2));
+                List<List<String>> positions = named(r, "position"), velocities = named(r, "velocity"), epochs = named(r, "epochs"), eccentricities = named(r, "eccentricity");
+                check(code + " position", s.getPosition(), positions.isEmpty() ? null : positions.getLast(), 1);
+                check(code + " velocity", s.getVelocity(), velocities.isEmpty() ? null : velocities.getLast(), 1);
+                AbsoluteDate epoch = null;
+                for (int k = 1; k < r.size(); k++) if (r.get(k).getFirst().equals("position")) epoch = date(r.get(k - 1), 3);
+                check(code + " epoch", s.getEpoch(), epoch);
+                check(code + " start", s.getValidFrom(), epochs.isEmpty() ? null : date(epochs.getLast(), 3));
+                check(code + " end", s.getValidUntil(), epochs.isEmpty() ? null : date(epochs.getLast(), 5));
+                check(code + " axes", s.getEccRefSystem() == null ? null : s.getEccRefSystem().getName(), eccentricities.isEmpty() ? null : eccentricities.getLast().get(1));
+                overTime(code + " eccentricity", eccentricities, 5, s.getEccentricitiesTimeSpanMap(), d -> rust.findEccentricity(index, d), (v, e) -> check(code + " eccentricity", v, e, 2));
+                List<List<List<String>>> antennas = groups(r.stream().filter(x -> x.getFirst().equals("antenna") || x.getFirst().equals("center")).toList(), "antenna");
+                List<List<String>> keys = antennas.stream().map(List::getFirst).toList();
+                overTime(code + " antenna", keys, 4, s.getAntennaKeyTimeSpanMap(), d -> rust.findStationAntenna(index, d), (v, e) -> check(code + " antenna", List.of(v.getName(), v.getRadomeCode(), v.getSerialNumber()), e.subList(1, 4)));
+                overTime(code + " phase centers", keys, 4, s.getPhaseCentersMap(), d -> rust.findStationAntenna(index, d), (v, e) -> {
+                    List<List<String>> own = antennas.get(keys.indexOf(e));
+                    check(code + " signals", v.size(), own.size() - 1);
+                    for (List<String> c : own.subList(1, own.size())) check(code + " phase center", v.get(PredefinedGnssSignal.valueOf(c.get(1))), c, 2);
+                });
+                List<PsdCorrection> corrections = new ArrayList<>();
+                s.getPsdTimeSpanMap().forEach(corrections::addAll);
+                List<List<String>> motions = named(r, "post seismic").stream().sorted(Comparator.comparing(m -> date(m, 3))).toList();
+                check(code + " corrections", corrections.size(), motions.size());
+                for (int k = 0; k < Math.min(motions.size(), corrections.size()); k++) {
+                    PsdCorrection c = corrections.get(k);
+                    List<String> m = motions.get(k);
+                    check(code + " axis", c.getAxis().ordinal() + " " + c.getEvolution().ordinal(), m.get(1) + " " + m.get(2));
+                    check(code + " earthquake", c.getEarthquakeDate(), date(m, 3));
+                    check(code + " amplitude", c.getAmplitude(), Double.parseDouble(m.get(5)));
+                    check(code + " relaxation", c.getRelaxationTime(), Double.parseDouble(m.get(6)));
+                }
+            }
+            orientation(java, named(records, "orientation"));
+        }
+
+        static SatInSystem satellite(String name) { return new SatInSystem(SatelliteSystem.parseSatelliteSystem(name.substring(0, 1)), Integer.parseInt(name.substring(1))); }
+
+        /** Orekit gives zero for what is missing. */
+        static void orientation(Sinex java, List<List<String>> records) {
+            if (records.isEmpty() || java.getFileEpochStartTime() == null || java.getFileEpochEndTime() == null) return;
+            TreeSet<EOPEntry> history = new TreeSet<>(new ChronologicalComparator());
+            java.getEopLoader(ITRFVersion.ITRF_2020).fillHistory(IERSConventions.IERS_2010.getNutationCorrectionConverter(DataContext.getDefault().getTimeScales()), history);
+            Map<AbsoluteDate, EOPEntry> byDate = new HashMap<>();
+            history.forEach(e -> byDate.put(e.getDate(), e));
+            for (List<String> r : records) {
+                EOPEntry e = byDate.get(date(r, 1));
+                double[] v = r.subList(3, 11).stream().mapToDouble(Double::parseDouble).map(x -> Double.isNaN(x) ? 0.0 : x).toArray();
+                if (e == null) { fail("orientation " + r); return; }
+                double[] want = {e.getX(), e.getY(), e.getLOD(), e.getUT1MinusUTC()};
+                for (int k = 0; k < 4; k++) check("orientation " + k, want[k], v[k]);
+                if (v[4] != 0 && v[5] != 0) { check("nutation", e.getDdPsi(), v[4]); check("nutation", e.getDdEps(), v[5]); }
+                if (v[6] != 0 && v[7] != 0) { check("nutation", e.getDx(), v[6]); check("nutation", e.getDy(), v[7]); }
+            }
+        }
+    }
+
+    static final class Biases {
+        static SinexBias java(String text) { return new SinexBiasParser(DataContext.getDefault().getTimeScales()).parse(source("x", text)); }
+
+        static void compare(SinexBias java, RustGnssFiles rust) {
+            List<List<String>> records = rust.records();
+            header(java, records);
+            BiasDescription d = java.getDescription();
+            Function<String, String> only = name -> named(records, name).stream().map(r -> r.get(1)).findFirst().orElse(null);
+            check("sampling", d.getObservationSampling() == -1 ? null : "" + d.getObservationSampling(), only.apply("sampling"));
+            check("spacing", d.getParameterSpacing() == -1 ? null : "" + d.getParameterSpacing(), only.apply("spacing"));
+            check("method", d.getDeterminationMethod(), only.apply("method"));
+            check("mode", d.getBiasMode(), only.apply("mode"));
+            check("time system", d.getTimeSystem() == null ? null : d.getTimeSystem().getOneLetterCode() == null ? d.getTimeSystem().getKey() : d.getTimeSystem().getOneLetterCode(), only.apply("time system"));
+            List<List<List<String>>> series = groups(records, "series");
+            int all = 0;
+            for (SatelliteDifferentialSignalBias b : java.getSatellitesDsb().values()) all += b.getDsb().getAvailableObservationPairs().size();
+            for (SatelliteObservableSpecificSignalBias b : java.getSatellitesOsb().values()) all += b.getOsb().getAvailableObservations().size();
+            for (StationDifferentialSignalBias b : java.getStationsDsb().values()) for (SatelliteSystem s : b.getAvailableSatelliteSystems()) all += b.getDsb(s).getAvailableObservationPairs().size();
+            for (StationObservableSpecificSignalBias b : java.getStationsOsb().values()) for (SatelliteSystem s : b.getAvailableSatelliteSystems()) all += b.getOsb(s).getAvailableObservations().size();
+            check("series", all, series.size());
+            for (int i = 0; i < series.size(); i++) {
+                List<String> r = series.get(i).getFirst();
+                SatInSystem satellite = Stations.satellite(r.get(2));
+                TimeSpanMap<Double> map;
+                if (r.get(1).equals("DSB")) map = (r.get(3).isEmpty() ? java.getSatellitesDsb().get(satellite).getDsb() : java.getStationsDsb().get(r.get(3)).getDsb(satellite.getSystem())).getTimeSpanMap(r.get(4), r.get(5));
+                else map = (r.get(3).isEmpty() ? java.getSatellitesOsb().get(satellite).getOsb() : java.getStationsOsb().get(r.get(3)).getOsb(satellite.getSystem())).getTimeSpanMap(r.get(4));
+                if (map == null) { fail("Orekit does not have " + r); return; }
+                List<List<String>> biases = series.get(i).subList(1, series.get(i).size());
+                for (int k = 0; k < 10; k++) {
+                    AbsoluteDate at = date(biases.get(R.nextInt(biases.size())), 2 + (k & 2)).shiftedBy(k < 4 ? 0 : R.nextDouble(-1e5, 1e5));
+                    if (at.isInfinite()) continue;
+                    int found = rust.findBias(i, at);
+                    check(r + " at " + at, map.get(at), found < 0 ? null : Double.parseDouble(biases.get(found).get(1)));
+                }
+            }
+        }
+    }
+
+    /** Whether a file that only Rust refuses is one where Orekit loses or makes up data. */
+    static boolean deliberate(String reason, String text) {
+        for (String s : new String[] {"a clock without values", "ends before it starts", "an unfinished", "outside a", "two types", "lost frequencies", "without a list", "given twice",
+            "missing directions", "without phase center", "without type", "without frequencies",
+            // SINEX
+            "ends within a block", "special characters", "unfinished block", "not complete", "not supported", "that does not give it", "calendar date", "unknown axes", "more phase centers",
+            "no phase center for", "after dates", "both a satellite", "more than six values", "minus sign", "from the same date", "without a name"}) if (reason.contains(s)) return true;
+        return reason.contains("ends within") || reason.contains("a negative count") || reason.contains("without lines") || reason.contains("does not apply")
+            || reason.contains("an unfinished list") || reason.contains("without seconds") || reason.contains("beyond the last type") || reason.contains("after numbers of")
+            || reason.contains("no observation types") || reason.contains("listed twice") || reason.contains("missing clock offset") || reason.contains("after an event record");
+    }
+
+    record Kind<T>(RustGnssFiles.Kind kind, Function<String, T> java, BiConsumer<T, RustGnssFiles> compare) { }
+
+    /** Reads a text on both sides; returns 1 if both read it, 0 if both refuse it, 2 if Rust refuses it on purpose. */
+    static <T> int both(Kind<T> kind, String name, String text, boolean show) {
+        T java = null;
+        String why = "";
+        context = name;
+        try { java = kind.java.apply(text); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); }
+        try (RustGnssFiles rust = new RustGnssFiles(ctx, kind.kind, text.getBytes(StandardCharsets.UTF_8))) {
+            compared++;
+            if (java == null) { fail("only Orekit refuses it: " + why); return 0; }
+            kind.compare.accept(java, rust);
+            return 1;
+        } catch (IOException e) {
+            compared++;
+            if (java != null && deliberate(e.getMessage(), text)) { if (show) System.out.println("     only Rust refuses " + name + ": " + e.getMessage()); return 2; }
+            if (java != null) fail("only Rust refuses it: " + e.getMessage());
+            else if (show) System.out.println("     both refuse " + name + ": " + why.lines().findFirst().orElse(""));
+            return 0;
+        }
+    }
+
+    static <T> void files(Kind<T> kind, String what, List<Path> files) throws IOException {
+        int[] outcome = new int[3];
+        for (Path file : files) outcome[both(kind, file.getFileName().toString(), text(file), true)]++;
+        report(what + ", " + outcome[1] + " files read, " + outcome[0] + " refused by both, " + outcome[2] + " by Rust only");
+        if (outcome[1] == 0) failures++;
+    }
+
+    static final String[] SYMBOLS = {" ", " ", "0", "9", "1", "-", ".", "D", "E", "x", "\t", "\u00e9", "G", "R", "+", "N", "d", ">", "&", "M", "L", "/"};
+
+    /** The start of a file, as long as allowed, that both sides read; null if there is none. */
+    static <T> List<String> start(Kind<T> kind, Path file, int most) throws IOException {
+        List<String> lines = text(file).lines().toList();
+        for (int n = Math.min(lines.size(), most); n > 0; n--) {
+            try (RustGnssFiles rust = new RustGnssFiles(ctx, kind.kind, (String.join("\n", lines.subList(0, n)) + "\n").getBytes(StandardCharsets.UTF_8))) { return lines.subList(0, n); }
+            catch (IOException e) { if (n < most / 3) return null; }
+        }
+        return null;
+    }
+
+    /** Damages files at random places: both sides must refuse the same ones, and read the same from the others. */
+    static <T> void damaged(Kind<T> kind, String what, List<Path> files, int rounds, int most) throws IOException {
+        int[] outcome = new int[3];
+        for (Path file : files) {
+            List<String> original = start(kind, file, most);
+            if (original == null) continue;
+            for (int round = 0; round < rounds; round++) {
+                List<String> lines = new ArrayList<>(original);
+                int at = R.nextInt(lines.size()), other = R.nextInt(lines.size());
+                String line = lines.get(at);
+                int column = line.isEmpty() ? 0 : R.nextInt(line.length());
+                switch (R.nextInt(12)) {
+                    case 0 -> lines.remove(at);
+                    case 1 -> lines.add(at, line);
+                    case 2 -> lines.set(at, line.substring(0, column));
+                    case 3 -> lines.set(at, line.substring(0, column) + " " + line.substring(column));
+                    case 4 -> lines.set(at, line.isEmpty() ? " " : line.substring(0, column) + line.substring(column + 1));
+                    case 5 -> lines.add(at, lines.get(other));
+                    case 6 -> lines.set(at, "");
+                    default -> { if (!line.isEmpty()) lines.set(at, line.substring(0, column) + SYMBOLS[R.nextInt(SYMBOLS.length)] + line.substring(column + 1)); }
+                }
+                // Orekit never returns from a compressed file with a blank third line (finding F64)
+                if (compact(lines.getFirst()) && lines.size() > 2 && lines.get(2).isBlank()) continue;
+                String text = String.join(R.nextInt(3) == 0 ? "\r\n" : "\n", lines) + "\n";
+                String now = at < lines.size() ? lines.get(at) : "";
+                outcome[both(kind, file.getFileName() + ", line " + (at + 1) + " [" + line + "] -> [" + now + "]", text, false)]++;
+            }
+        }
+        report(what + ", damaged, " + outcome[1] + " read, " + outcome[0] + " refused by both, " + outcome[2] + " by Rust only");
+        if (outcome[0] == 0 || outcome[1] == 0) failures++;
+    }
+
+    static List<Path> find(String pattern) throws IOException {
+        PathMatcher m = FileSystems.getDefault().getPathMatcher("glob:" + pattern);
+        Path root = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        try (Stream<Path> all = Files.walk(root)) { return all.filter(p -> m.matches(root.relativize(p)) && Files.isRegularFile(p)).sorted().toList(); }
+    }
+
+    static long heap() {
+        for (int i = 0; i < 4; i++) System.gc();
+        return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+    }
+
+    /** Best time of some rounds (ms), and what the results take in memory (MB): Java objects after a collection, or the tables in Rust. */
+    static void speed(String what, String text, int rounds, Function<String, ?> java, RustGnssFiles.Kind kind, Enum<?>[] tables) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        double[] best = {1e99, 1e99};
+        double size = 0, own = 0;
+        for (int round = 0; round < rounds; round++) {
+            long before = round == 0 ? heap() : 0, t = System.nanoTime();
+            Object file = java.apply(text);
+            best[0] = Math.min(best[0], System.nanoTime() - t);
+            if (round == 0) size = (heap() - before) / 1e6;
+            Objects.requireNonNull(file);
+            t = System.nanoTime();
+            try (RustGnssFiles rust = new RustGnssFiles(ctx, kind, bytes)) {
+                best[1] = Math.min(best[1], System.nanoTime() - t);
+                own = 0;
+                for (Enum<?> table : tables) own += rust.table(table).byteSize() / 1e6;
+            }
+        }
+        System.out.printf("%s, %.1f MB: Orekit %.1f ms, Rust %.2f ms (%.1fx)%s%n", what, bytes.length / 1e6, best[0] / 1e6, best[1] / 1e6, best[0] / best[1],
+            own == 0 ? "" : String.format("; in memory Orekit %.1f MB, Rust %.1f MB (%.1fx)", size, own, size / own));
+    }
+
+    static void speed() throws IOException {
+        Path day = find("rinex/DJIG*").getFirst();
+        String text = text(day);
+        speed("one day of observations, Hatanaka compressed", text, 4, Observations::java, RustGnssFiles.Kind.OBSERVATIONS, RustGnssFiles.Observations.values());
+        speed("the same uncompressed", Observations.plain(text), 4, Observations::java, RustGnssFiles.Kind.OBSERVATIONS, RustGnssFiles.Observations.values());
+
+        // a day of clocks, 30 s apart, with the header of a real file
+        String part = text(find("gnss/clock/part-1.clk").getFirst()), header = part.substring(0, part.indexOf("END OF HEADER") + 13);
+        StringBuilder clocks = new StringBuilder(header).append('\n');
+        for (int i = 0; i < 2880; i++) for (int k = 1; k <= 60; k++)
+            clocks.append(String.format("AS G%02d  2020 09 01 %02d %02d %9.6f  2   %19.12e %19.12e%n", k, i / 120, i / 2 % 60, 30.0 * (i % 2), R.nextDouble(-1e-3, 1e-3), 1e-10));
+        speed("one day of clocks", clocks.toString(), 4, Clocks::java, RustGnssFiles.Kind.CLOCKS, RustGnssFiles.Clocks.values());
+        RinexClock java = Clocks.java(clocks.toString());
+        SampledClockModel model = java.extractClockModel("G07", 4);
+        AbsoluteDate start = java.getEarliestEpoch();
+        List<AbsoluteDate> dates = IntStream.range(0, 100_000).mapToObj(i -> start.shiftedBy(R.nextDouble(0, 86000))).toList();
+        AntexLoader antennas = Antennas.java(text(find("antex/igs20-small.atx").getFirst()));
+        FrequencyPattern pattern = antennas.getSatellitesAntennas().stream().flatMap(m -> IntStream.range(0, m.getSpansNumber()).mapToObj(m::get)).filter(a -> a.getType().equals("QZSS-2A")).findFirst().orElseThrow().getPattern(PredefinedGnssSignal.J01);
+        List<Vector3D> directions = dates.stream().map(d -> new Vector3D(R.nextDouble(-7, 7), R.nextDouble(1.3, 1.57))).toList();
+        double[] best = {1e99, 1e99, 1e99, 1e99};
+        double sum = 0;
+        try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.CLOCKS, clocks.toString().getBytes(StandardCharsets.UTF_8));
+             RustGnssFiles atx = new RustGnssFiles(ctx, RustGnssFiles.Kind.ANTENNAS, text(find("antex/igs20-small.atx").getFirst()).getBytes(StandardCharsets.UTF_8))) {
+            List<List<String>> records = atx.records();
+            int number = -1;
+            boolean found = false;
+            for (List<String> r : records) {
+                if (r.getFirst().equals("satellite")) found = r.get(1).equals("QZSS-2A");
+                if (r.getFirst().equals("pattern")) { number++; if (found && r.get(1).equals("J01")) break; }
+            }
+            for (int round = 0; round < 8; round++) {
+                long t = System.nanoTime();
+                for (AbsoluteDate d : dates) sum += model.getOffset(d).getBias();
+                best[0] = Math.min(best[0], System.nanoTime() - t);
+                t = System.nanoTime();
+                sum += rust.clockOffsets(6, 4, dates)[0];
+                best[1] = Math.min(best[1], System.nanoTime() - t);
+                t = System.nanoTime();
+                for (Vector3D d : directions) sum += pattern.getPhaseCenterVariation(d);
+                best[2] = Math.min(best[2], System.nanoTime() - t);
+                t = System.nanoTime();
+                sum += atx.variations(number, directions)[0];
+                best[3] = Math.min(best[3], System.nanoTime() - t);
+            }
+        }
+        for (int i = 0; i < 4; i++) best[i] /= dates.size();
+        System.out.printf("ns per value, 1 thread: clock interpolated through 4 lines Orekit %.0f, Rust %.0f (%.1fx); phase center variation by azimuth Orekit %.0f, Rust %.0f (%.1fx)%s%n",
+            best[0], best[1], best[0] / best[1], best[2], best[3], best[2] / best[3], sum == 0 ? "!" : "");
+        speed("antennas", text(find("antex/igs20-small.atx").getFirst()), 60, Antennas::java, RustGnssFiles.Kind.ANTENNAS, new Enum<?>[0]);
+        speed("stations", text(find("sinex/ESA0OPS*").getFirst()), 60, Stations::java, RustGnssFiles.Kind.STATIONS, new Enum<?>[0]);
+        speed("biases", text(find("sinex/code.bia").getFirst()), 60, Biases::java, RustGnssFiles.Kind.BIASES, new Enum<?>[0]);
+    }
+
+    public static void main(String[] args) throws IOException {
+        ctx = new RustContext(Setup.orekitData());
+        GPS = DataContext.getDefault().getTimeScales().getGPS();
+        int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 60;
+        if (args.length > 1) R = new SplittableRandom(Long.parseLong(args[1]));
+        Kind<RinexObservation> observations = new Kind<>(RustGnssFiles.Kind.OBSERVATIONS, Observations::java, Observations::compare);
+        List<Path> observed = find("**{.[0-9][0-9]o,.[0-9][0-9]d,.[0-9][0-9]o.Z,.[0-9][0-9]d.Z,.crx,.crx.gz}");
+        files(observations, "observation files", observed);
+        for (Path file : observed) {
+            String text = text(file);
+            if (!compact(text)) continue;
+            byte[] want = null, got = null;
+            try { want = Observations.plain(text).getBytes(StandardCharsets.UTF_8); } catch (RuntimeException e) { }
+            try { got = RustGnssFiles.uncompress(text.getBytes(StandardCharsets.UTF_8)); } catch (IOException e) { }
+            compared += want == null ? 1 : want.length;
+            if (!Arrays.equals(want, got)) { context = file.getFileName().toString(); fail("uncompressed text"); };
+        }
+        report("Hatanaka compressed files as text");
+        for (Path file : observed) if (Files.size(file) < 2_000_000) Observations.combinations(file);
+        report("combinations of observations");
+        if (Observations.unknown > 0) System.out.println("     rows that Orekit cannot combine: " + Observations.unknown);
+        damaged(observations, "observation files", observed, rounds, 120);
+        Kind<RinexClock> clocks = new Kind<>(RustGnssFiles.Kind.CLOCKS, Clocks::java, Clocks::compare);
+        files(clocks, "clock files", find("gnss/clock/*"));
+        damaged(clocks, "clock files", find("gnss/clock/*"), 4 * rounds, 90);
+        Kind<AntexLoader> antennas = new Kind<>(RustGnssFiles.Kind.ANTENNAS, Antennas::java, Antennas::compare);
+        files(antennas, "antenna files", find("antex/*"));
+        System.out.printf("     Orekit gave an antenna that is not valid at %d of %d dates%n", Antennas.invalid, Antennas.looked);
+        damaged(antennas, "antenna files", find("antex/*"), 4 * rounds, 900);
+        Kind<Sinex> stations = new Kind<>(RustGnssFiles.Kind.STATIONS, Stations::java, Stations::compare);
+        List<Path> sinex = Stream.of("sinex/*.{snx,SNX}", "orbit-determination/**.snx").flatMap(p -> { try { return find(p).stream(); } catch (IOException e) { throw new UncheckedIOException(e); } }).toList();
+        files(stations, "station files", sinex);
+        System.out.printf("     at %,d dates, Orekit gave an eccentricity or antenna that is not valid at %d, and none though there is one at %d%n", Stations.looked, Stations.invalid, Stations.missing);
+        damaged(stations, "station files", sinex, 2 * rounds, 400);
+        Kind<SinexBias> biases = new Kind<>(RustGnssFiles.Kind.BIASES, Biases::java, Biases::compare);
+        List<Path> biased = find("sinex/*.{bia,BSX}");
+        files(biases, "bias files", biased);
+        damaged(biases, "bias files", biased, 4 * rounds, 400);
+        speed();
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}

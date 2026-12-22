@@ -189,7 +189,7 @@ def main(repo, output, page):
         fig = s["fig"]
         code = excerpt(s["code"], repo, kept) if s["code"] else ""
         rows = "\n".join(java[s["id"]])
-        if not code and len(rows) < 1100:
+        if not code and len(rows) < 800:
             code = f'<figure class="code out"><figcaption>Java output</figcaption>{"".join(f"<p>{esc(l)}</p>" for l in java[s["id"]])}</figure>'
         sections.append(f'''<section class="slide" id="{s["id"]}" data-group="{s["group"]}" aria-label="{s["id"]}: {esc(s["title"])}">
 <header><b class="id">{s["id"]}</b><span>{esc(s["area"])}</span><span class="group">{esc(names[s["group"]])}</span></header>
