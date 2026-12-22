@@ -433,7 +433,7 @@ public final class UpstreamFindings {
             }
             Collections.sort(same); Collections.sort(next);
             String[] names = {"as read", "without accelerations", "without accelerations, with the time of day in Moscow as time"};
-            System.out.printf("N%s   GLONASS messages %s, propagated to the next one within 30 minutes: median distance to it %.1f m for %d pairs", mode == 0 ? "2 " : "7 ", names[mode], same.get(same.size() / 2), same.size());
+            System.out.printf("F%s   GLONASS messages %s, propagated to the next one within 30 minutes: median distance to it %.1f m for %d pairs", mode == 0 ? "31" : "36", names[mode], same.get(same.size() / 2), same.size());
             System.out.println(mode == 0 ? String.format("; %.0f to %.0f km for the %d pairs with midnight in Moscow in between", next.getFirst() / 1e3, next.getLast() / 1e3, next.size()) : "");
         }
 
