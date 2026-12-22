@@ -1,0 +1,64 @@
+"""How much of Orekit the port covers: `uv run python tools/coverage.py [orekit checkout]`.
+
+Counts Java code lines (no comments, blanks or imports) of the classes whose results the port reproduces. A number after
+a class is an estimate, by hand, of the share of it that is ported; the rest counts in full. Update when merging a piece.
+"""
+import collections, pathlib, re, sys
+
+PORTED = """
+time: AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
+  UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel
+frames: CIRFProvider TIRFProvider ITRFProvider=.7 TEMEProvider TODProvider=.4 MODProvider EME2000Provider=.7 EOPHistory=.6 EOPEntry PoleCorrection
+  RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.4 KinematicTransform=.4 Transform=.3 TopocentricFrame=.4 TopocentricTransformProvider
+utils: IERSConventions=.3 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
+data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
+bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.3 GeodeticPoint=.3
+orbits: CartesianOrbit=.4 KeplerianOrbit=.6 CircularOrbit=.6 EquinoctialOrbit=.6 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
+  CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility
+propagation/integration: AbstractIntegratedPropagator=.3
+propagation/numerical: NumericalPropagator=.4 NumericalTimeDerivativesEquations
+propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
+propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
+propagation/events: EventState ElevationDetector=.5 EclipseDetector NodeDetector
+forces: ForceModel=.3
+forces/gravity: HolmesFeatherstoneAttractionModel=.4 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 SolidTides SolidTidesField
+  OceanTides OceanTidesField
+forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
+  OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
+forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3
+forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.4 ConicallyShadowedLightFluxModel=.4
+models/earth/atmosphere: NRLMSISE00=.6 HarrisPriester=.5 AbstractSunInfluencedAtmosphere=.5
+models/earth/atmosphere/data: CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5
+files/sp3: SP3=.4 SP3Parser=.8 SP3Header=.2 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
+control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
+"""
+
+root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path.home() / "Documents/orekit") / "src/main/java/org/orekit"
+
+
+def code(path):
+    text = re.sub(r"/\*.*?\*/", "", path.read_text(errors="replace"), flags=re.S)
+    return sum(1 for l in map(str.strip, text.splitlines()) if l and not l.startswith(("//", "import ", "package ")))
+
+
+size = {str(p.relative_to(root))[:-5]: code(p) for p in root.rglob("*.java")}
+done = {}
+for package, classes in re.findall(r"^(\S+):((?:.|\n(?!\S+:))*)", PORTED, flags=re.M):
+    for item in classes.split():
+        name, _, share = item.partition("=")
+        key = f"{package}/{name}"
+        if key not in size: sys.exit(f"no such class: {key}")
+        done[key] = size[key] * float(share or 1)
+
+total, ported = collections.Counter(), collections.Counter()
+for key, n in size.items():
+    if "/" not in key: continue
+    kind = "/".join(key.split("/")[:-1][:2])
+    total[kind] += n
+    ported[kind] += done.get(key, 0)
+for kind, n in sorted(total.items(), key=lambda x: -ported[x[0]]):
+    if ported[kind]: print(f"{ported[kind]:8.0f} of {n:6} lines  {ported[kind] / n:4.0%}  {kind}")
+field = sum(n for k, n in size.items() if k.split("/")[-1].startswith("Field"))
+everything, have = sum(size.values()), sum(done.values())
+print(f"\n{have:.0f} of {everything} lines of Orekit: {have / everything:.1%}")
+print(f"without the {field} lines of Field* classes, which repeat the others with derivatives: {have / (everything - field):.1%}")
