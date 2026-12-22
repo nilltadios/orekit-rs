@@ -60,10 +60,19 @@ const START_C7: Epoch = Epoch(crate::time::TimeOffset { seconds: -89_726_370, at
 
 /// TEME to GCRF.
 pub fn teme_to_gcrf(date: Epoch) -> Spin {
-    let c = Convention::FrameTransform;
     // Orekit multiplies by the inverse here, which can differ from a division in the last bit
     let inverse = 1.0 / JULIAN_CENTURY;
-    let tc = Dual { v: date.since(Epoch::J2000) * inverse, d: inverse };
+    from_teme(date, Dual { v: date.since(Epoch::J2000) * inverse, d: inverse })
+}
+
+/// TEME to GCRF for positions only (Orekit's static transform). Orekit divides here, so that the last bits can differ
+/// from the rotation in [`teme_to_gcrf`].
+pub fn teme_to_gcrf_static(date: Epoch) -> Rotation {
+    from_teme(date, Dual::constant(date.since(Epoch::J2000) / JULIAN_CENTURY)).rotation
+}
+
+fn from_teme(date: Epoch, tc: Dual) -> Spin {
+    let c = Convention::FrameTransform;
     let teme = Rotation::from_axis_angle(Vector3::PLUS_K, equation_of_equinoxes(date), c);
     let (tod, mean) = (nutation(tc).spin(), precession(tc).spin());
     let from_mod = Spin { rotation: tod.rotation.compose(teme, c), rate: teme.apply(tod.rate) };

@@ -1,6 +1,6 @@
 //! Numerical orbit propagation in Cartesian coordinates.
 mod dp853;
-mod events;
+pub(crate) mod events;
 mod gravity;
 mod icgem;
 mod ode;

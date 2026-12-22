@@ -4,16 +4,21 @@ import java.util.*;
 import java.util.function.DoubleUnaryOperator;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.ode.*;
+import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.hipparchus.util.*;
-import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.attitudes.FrameAlignedProvider;
+import org.orekit.bodies.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.frames.*;
+import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
+import org.orekit.propagation.analytical.tle.*;
+import org.orekit.propagation.events.*;
+import org.orekit.propagation.events.handlers.ContinueOnEvent;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.time.*;
 import org.orekit.utils.*;
@@ -195,10 +200,46 @@ public final class UpstreamFindings {
             + brouwer(orbit(0.1, Math.toRadians(degrees), 1, 0.7), PropagationType.MEAN, 1, 1e-13).propagateOrbit(AbsoluteDate.J2000_EPOCH.shiftedBy(1000)).getPosition());
     }
 
+    static void events() throws Exception {
+        UTCScale utc = TimeScalesFactory.getUTC();
+        // in Orekit's own test resources (SatCode-entry)
+        TLE decaying = new TLE("1 22312U 93002D   06094.46235912  .99999999  81888-5  49949-3 0  3953", "2 22312  62.1486  77.4698 0308723 267.9229  88.7392 15.95744531 98783", utc);
+        AbsoluteDate epoch = decaying.getDate();
+        for (int day : new int[] {19, 20}) System.out.println("F18   decaying TLE, day " + day + ": " + TLEPropagator.selectExtrapolator(decaying).getPVCoordinates(epoch.shiftedBy(day * 86400.0)));
+        for (double hours : new double[] {480, 480.5, 481, 481.5}) {
+            TLEPropagator p = TLEPropagator.selectExtrapolator(decaying);
+            p.addEventDetector(new NodeDetector(p.getFrame()).withHandler(new ContinueOnEvent()));
+            String end;
+            try { end = "position " + p.propagate(epoch, epoch.shiftedBy(hours * 3600)).getPosition(); } catch (RuntimeException e) { end = e.toString(); }
+            System.out.println("F18   propagation with a NodeDetector for " + hours + " hours ends with " + end);
+        }
+
+        TLE low = new TLE("1 49077U 00001A   23076.00000000  .00000000  00000-0  10978-3 0  9994", "2 49077  87.9002 120.8989 0139687 172.7716 258.1274 15.10985291    18", utc);
+        OneAxisEllipsoid earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        AbsoluteDate from = low.getDate(), to = from.shiftedBy(20 * 86400.0);
+        double[][] places = {{48, 11}, {50, 5}, {45, 15}, {52, 13}, {40, -3}, {55, 12}};
+        List<AbsoluteDate> log = new ArrayList<>();
+        java.util.function.Consumer<TLEPropagator> watch = q -> {
+            for (double[] at : places) q.addEventDetector(new ElevationDetector(new TopocentricFrame(earth, new GeodeticPoint(Math.toRadians(at[0]), Math.toRadians(at[1]), 0), "station"))
+                .withConstantElevation(Math.toRadians(20)).withHandler((x, d, increasing) -> { log.add(x.getDate()); return Action.CONTINUE; }));
+        };
+        String[] names = {"a new propagator", "one that first went forward", "one that first went forward, then with new detectors"};
+        for (int i = 0; i < 3; i++) {
+            TLEPropagator q = TLEPropagator.selectExtrapolator(low);
+            watch.accept(q);
+            if (i > 0) q.propagate(from, to);
+            if (i > 1) { q.clearEventsDetectors(); watch.accept(q); }
+            log.clear();
+            q.propagate(to, from);
+            System.out.println("F19   rises and sets over 6 stations, 20 days backward: " + log.size() + " with " + names[i]);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         spaceWeather();
         analytical();
+        events();
         earth();
         gravityFile();
         tides();

@@ -1,8 +1,8 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F17
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8 and F11 to F17,
-because it aims to match; F5 to F7 concern code paths it does not have, and the Rust gravity file reader avoids F9 and F10.
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F19
+without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8 and F11 to F18,
+because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 
 ## Affects results
 
@@ -61,6 +61,12 @@ file of orekit-data has no such gaps.
 **F16. Brouwer-Lyddane accepts mean orbits close to 180 degrees of inclination and returns NaN.** At 179.9 and
 180 degrees with e = 0.1, positions are NaN without any exception.
 
+**F18. A decaying TLE can give NaN positions without an error, and event detection then ends in an internal error.**
+For satellite 22312 in Orekit's own test resources (`SatCode-entry`), `TLEPropagator` gives a position 64 km from the
+Earth's centre 19 days after the element epoch, and NaN after 20 days, without an exception. Propagating with a
+`NodeDetector` for 480 hours returns the NaN state. For 481 hours it ends in `OrekitInternalError`, "internal error,
+please notify development team", from the bracketing check in `EventState.findRoot`, with nothing that points to the TLE.
+
 ## Small or internal
 
 **F13. Asking for ocean tides with an order above the degree says there are no data.** `getOceanTidesWaves(4, 5)` ends in
@@ -73,6 +79,12 @@ versions, not an approved edition. The new formula was not checked here, so the 
 Sources: https://iers-conventions.obspm.fr/chapter7.php and https://iers-conventions.obspm.fr/conventions_versions.php
 
 **F17. `FixedPointConverter` reports one iteration too many when it fails:** "after 201 iterations" with a limit of 200.
+
+**F19. Events found on an analytical propagator can depend on its earlier use.** With six elevation detectors and a low
+orbit, 20 days backward give 468 rises and sets on a new propagator, but 466 on one that first went forward; 468 again
+if it gets new detectors in between. `EventState.init` does not clear `earliestTimeConsidered`. The missing pair is a
+pass of 289 s, shorter than the check interval of 600 s, which the new propagator only finds through events of the
+other detectors. The Rust search always starts afresh.
 
 **F5. `EOPHistory.getEOPHistoryWithoutCachedTidalCorrection()` adds tides to a history built without them.**
 For a `simpleEOP = true` history, UT1-UTC changes from -0.0033907 to -0.0034228 s.

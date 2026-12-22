@@ -23,7 +23,8 @@ pub fn bracket_root(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy:
     if y[0] * y[1] < 0.0 { (points, change) = (2, 1); } else {
         y[2] = f(x[2])?;
         if y[2] == 0.0 { return Some(((x[2], y[2]), (x[2], y[2]))); }
-        if y[1] * y[2] >= 0.0 { return None; }
+        // also refuses a function that is not a number
+        if !matches!((y[1] * y[2]).partial_cmp(&0.0), Some(std::cmp::Ordering::Less)) { return None; }
         (points, change) = (3, 2);
     }
     let (mut a, mut b) = ((x[change - 1], y[change - 1]), (x[change], y[change]));

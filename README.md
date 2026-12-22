@@ -21,11 +21,14 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
 | Dormand-Prince 8(5,3) in Cartesian GCRF, events, output at chosen dates | `src/propagation` | `PropagationParity` |
+| Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
+| Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: circular and equinoctial elements, accelerations, derivatives and resets on
 the way in the analytical models, manoeuvres, attitude, tides of other bodies or conventions, estimation, most file
-formats and event types. Keep using Java for those.
+formats and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
+integrated orbits are limited to those of `src/propagation`. Keep using Java for those.
 
 ## Running it
 
@@ -41,7 +44,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustKepler`, `RustAnalytical`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustKepler`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert` and `RustSp3` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

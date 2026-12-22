@@ -1,7 +1,8 @@
-//! Locating sign changes of functions of the state during integration, following Hipparchus's
-//! `DetectorBasedEventState` so that events fall on the same instants.
-use super::ode::{At, Failure, Problem, Step};
+//! Locating sign changes of functions of the state, following Hipparchus's `DetectorBasedEventState` for integration
+//! steps and Orekit's `EventState` for analytical motion, so that events fall on the same instants. Both follow the
+//! same steps and differ only in how they count time, which is what [`Clock`] describes.
 use crate::math::roots::bracket_root;
+use crate::time::Epoch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -23,103 +24,149 @@ pub struct Event {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Occurrence { pub event: usize, pub t: f64, pub increasing: bool }
+pub struct Occurrence<T = f64> { pub event: usize, pub t: T, pub increasing: bool }
 
-/// Where one event function stands.
-pub(super) struct EventState {
-    event: Event,
-    forward: bool,
-    last: At1,
-    /// Time and value already dealt with.
-    t0: f64, g0: f64, positive: bool,
-    pending: Option<Pending>,
-    /// No event before this time, which is just after the previous one.
-    earliest: f64,
+/// A time as the search sees it: seconds from the start of an integration, or a date.
+pub(crate) trait Clock: Copy + PartialOrd {
+    fn since(self, other: Self) -> f64;
+    fn shifted(self, dt: f64) -> Self;
+    /// The next time that counts as different.
+    fn next(self, forward: bool) -> Self;
+    /// The interval given to the root finder for a search from `a` to `b`, whichever is the earlier.
+    fn interval(a: Self, b: Self) -> (f64, f64);
+    /// The time that stands for `x` in that interval.
+    fn inside(a: Self, b: Self, x: f64) -> Self;
 }
 
-type At1 = (f64, f64);
+impl Clock for f64 {
+    fn since(self, other: Self) -> f64 { self - other }
+    fn shifted(self, dt: f64) -> Self { self + dt }
+    fn next(self, forward: bool) -> Self { if forward { self.next_up() } else { self.next_down() } }
+    fn interval(a: Self, b: Self) -> (f64, f64) { (a.min(b), a.max(b)) }
+    fn inside(_: Self, _: Self, x: f64) -> Self { x }
+}
+
+impl Clock for Epoch {
+    fn since(self, other: Self) -> f64 { Epoch::since(self, other) }
+    fn shifted(self, dt: f64) -> Self { Epoch::shifted(self, dt) }
+    fn next(self, forward: bool) -> Self { Epoch::shifted(self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
+    fn interval(a: Self, b: Self) -> (f64, f64) { let d = b.since(a); (d.min(0.0), d.max(0.0)) }
+    /// Counted from the nearer end, so that both ends are reproduced exactly.
+    fn inside(a: Self, b: Self, x: f64) -> Self {
+        let d = b.since(a);
+        if (d >= 0.0) == (x <= 0.5 * d) { a.shifted(x) } else { b.shifted(x - d) }
+    }
+}
+
+/// A time and the state there.
+pub(crate) type At<T, S> = (T, S);
+
+/// The motion during a step, with the functions whose sign changes are wanted.
+pub(crate) trait Track {
+    type Time: Clock;
+    type State: Copy;
+    fn at(&mut self, t: Self::Time) -> At<Self::Time, Self::State>;
+    /// The function of event number `event`.
+    fn switch(&mut self, event: usize, at: &At<Self::Time, Self::State>) -> f64;
+}
+
+/// No root could be found before this time.
+pub(crate) struct Lost<T>(pub T);
+
+/// The next time to check on the way from `t` to `end`, or `None` if it is `end` itself.
+pub(crate) fn next_check<T: Clock>(t: T, end: T, max_check: f64) -> Option<T> {
+    let left = end.since(t);
+    let n = ((left.abs() / max_check).ceil() as i32).max(1);
+    (n > 1).then(|| t.shifted(left / n as f64))
+}
+
+/// Where one event function stands.
+pub(crate) struct EventState<T> {
+    event: Event,
+    forward: bool,
+    last: Option<(T, f64)>,
+    /// Time and value already dealt with.
+    t0: T, g0: f64, positive: bool,
+    pending: Option<Pending<T>>,
+    /// No event before this time, which is just after the previous one.
+    earliest: Option<T>,
+}
 
 #[derive(Clone, Copy)]
-struct Pending { t: f64, stop: f64, after: At1, increasing: bool }
+struct Pending<T> { t: T, stop: T, after: (T, f64), increasing: bool }
 
-impl EventState {
-    pub fn new(event: Event, forward: bool) -> Self {
-        Self { event, forward, last: (f64::NAN, f64::NAN), t0: f64::NAN, g0: f64::NAN, positive: true, pending: None, earliest: f64::NAN }
+impl<T: Clock> EventState<T> {
+    pub fn new(event: Event, forward: bool, start: T) -> Self {
+        Self { event, forward, last: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
     }
 
-    fn g<const N: usize>(&mut self, i: usize, at: &At<N>, problem: &mut impl Problem<N>) -> f64 {
-        if at.0 != self.last.0 { self.last = (at.0, problem.switch(i, at.0, &at.1)); }
-        self.last.1
-    }
-    fn g_at<const N: usize>(&mut self, i: usize, t: f64, step: &mut Step<N>, problem: &mut impl Problem<N>) -> f64 {
-        let at = step.at(t, problem);
-        self.g(i, &at, problem)
-    }
-    fn before(&self, a: f64, b: f64) -> bool { if self.forward { a < b } else { b < a } }
-    fn earlier(&self, a: f64, b: f64) -> f64 { if self.forward { a.min(b) } else { a.max(b) } }
-    fn next_after(&self, t: f64) -> f64 { if self.forward { t.next_up() } else { t.next_down() } }
-    /// Shifts by the accuracy, never by more.
-    fn nudge(&self, t: f64) -> f64 {
-        let d = self.event.threshold;
-        if self.forward {
-            let r = t + d;
-            if r - t > d { r.next_down() } else { r }
-        } else {
-            let r = t - d;
-            if t - r > d { r.next_up() } else { r }
+    fn g<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
+        match self.last {
+            Some((t, g)) if t == at.0 => g,
+            _ => { let g = track.switch(i, at); self.last = Some((at.0, g)); g }
         }
     }
+    fn g_at(&mut self, i: usize, t: T, track: &mut impl Track<Time = T>) -> f64 {
+        let at = track.at(t);
+        self.g(i, &at, track)
+    }
+    fn before(&self, a: T, b: T) -> bool { if self.forward { a < b } else { b < a } }
+    fn earlier(&self, a: T, b: T) -> T { if self.before(b, a) { b } else { a } }
+    /// Shifts by the accuracy, never by more.
+    fn nudge(&self, t: T) -> T {
+        let d = self.event.threshold;
+        let r = t.shifted(if self.forward { d } else { -d });
+        if r.since(t).abs() > d { r.next(!self.forward) } else { r }
+    }
 
-    /// Finds the sign at the start of the integration.
-    pub fn begin<const N: usize>(&mut self, i: usize, step: &mut Step<N>, problem: &mut impl Problem<N>) {
-        self.t0 = step.t0;
-        self.g0 = self.g(i, &(step.t0, step.y0), problem);
+    /// Finds the sign at the start of the motion.
+    pub fn begin<S: Copy>(&mut self, i: usize, start: &At<T, S>, track: &mut impl Track<Time = T, State = S>) {
+        self.t0 = start.0;
+        self.g0 = self.g(i, start, track);
         while self.g0 == 0.0 {
-            let half = if self.forward { 0.5 } else { -0.5 } * self.event.threshold;
-            self.t0 = if self.t0 + half == self.t0 { self.next_after(self.t0) } else { self.t0 + half };
-            self.g0 = self.g_at(i, self.t0, step, problem);
+            let half = self.t0.shifted(if self.forward { 0.5 } else { -0.5 } * self.event.threshold);
+            self.t0 = if half == self.t0 { half.next(self.forward) } else { half };
+            self.g0 = self.g_at(i, self.t0, track);
         }
         self.positive = self.g0 > 0.0;
     }
 
     /// Looks for the first event between two states.
-    fn search<const N: usize>(&mut self, i: usize, from: &At<N>, to: &At<N>, step: &mut Step<N>, problem: &mut impl Problem<N>) -> Result<bool, Failure> {
+    fn search<S: Copy>(&mut self, i: usize, from: &At<T, S>, to: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         self.pending = None;
-        if (to.0 - self.t0).abs() < self.event.threshold { return Ok(false); }
+        if to.0.since(self.t0).abs() < self.event.threshold { return Ok(false); }
         let mut a = (self.t0, self.g0);
         let mut t = from.0;
         loop {
-            let left = to.0 - t;
-            let n = ((left.abs() / self.event.max_check).ceil() as i32).max(1);
-            let here = if n == 1 { *to } else { step.at(t + left / n as f64, problem) };
-            let b = (here.0, self.g(i, &here, problem));
+            let next = next_check(t, to.0, self.event.max_check);
+            let here = next.map_or(*to, |t| track.at(t));
+            let b = (here.0, self.g(i, &here, track));
             if b.1 == 0.0 || self.positive != (b.1 > 0.0) {
-                if self.locate(i, a, b, step, problem)? { return Ok(true); }
+                if self.locate(i, a, b, track)? { return Ok(true); }
             } else { a = b; }
-            if n == 1 { return Ok(false); }
+            if next.is_none() { return Ok(false); }
             t = here.0;
         }
     }
 
     /// Locates a crossing between `a` and `b`; false if the function only touches zero.
-    fn locate<const N: usize>(&mut self, i: usize, a: At1, b: At1, step: &mut Step<N>, problem: &mut impl Problem<N>) -> Result<bool, Failure> {
-        let mut at = a;
-        let mut before = (f64::NAN, f64::NAN);
-        let mut after = (a.0, 0.0);
+    fn locate(&mut self, i: usize, a: (T, f64), b: (T, f64), track: &mut impl Track<Time = T>) -> Result<bool, Lost<T>> {
+        // the reference gives up as well if the function is not a number here
+        if !(a.1 == 0.0 || b.1 == 0.0 || a.1 > 0.0 && b.1 < 0.0 || a.1 < 0.0 && b.1 > 0.0) { return Err(Lost(b.0)); }
+        let (mut at, mut before, mut after) = (a, a, (a.0, 0.0));
         if a.0 == b.0 {
-            before = a;
             after.0 = self.nudge(a.0);
-            after.1 = self.g_at(i, after.0, step, problem);
+            after.1 = self.g_at(i, after.0, track);
         } else if a.1 != 0.0 && b.1 == 0.0 {
             before = b;
             after.0 = self.nudge(b.0);
-            after.1 = self.g_at(i, after.0, step, problem);
+            after.1 = self.g_at(i, after.0, track);
         } else if a.1 != 0.0 {
             // the function may differ slightly from the value seen before a restart
-            let again = self.g_at(i, a.0, step, problem);
+            let again = self.g_at(i, a.0, track);
             if (a.1 > 0.0) != (again > 0.0) {
                 let t = self.earlier(self.nudge(a.0), b.0);
-                let next = (t, self.g_at(i, t, step, problem));
+                let next = (t, self.g_at(i, t, track));
                 if (next.1 > 0.0) == self.positive { at = next; } else { (before, after) = ((a.0, again), next); }
             }
         }
@@ -127,17 +174,17 @@ impl EventState {
             if at.1 == 0.0 {
                 before = at;
                 after.0 = self.earlier(self.nudge(at.0), b.0);
-                after.1 = self.g_at(i, after.0, step, problem);
+                after.1 = self.g_at(i, after.0, track);
             } else {
-                let (low, high) = if self.forward { (at.0, b.0) } else { (b.0, at.0) };
+                let (low, high) = T::interval(at.0, b.0);
                 let (accuracy, calls) = (self.event.threshold, self.event.max_calls);
-                let (left, right) = bracket_root(|t| self.g_at(i, t, step, problem), low, high, accuracy, calls)
-                    .ok_or(Failure::Event(b.0))?;
+                let (left, right) = bracket_root(|x| self.g_at(i, T::inside(at.0, b.0, x), track), low, high, accuracy, calls).ok_or(Lost(b.0))?;
+                let [left, right] = [left, right].map(|(x, g)| (T::inside(at.0, b.0, x), g));
                 (before, after) = if self.forward { (left, right) } else { (right, left) };
             }
             if before.0 == after.0 {
-                after.0 = self.next_after(after.0);
-                after.1 = self.g_at(i, after.0, step, problem);
+                after.0 = after.0.next(self.forward);
+                after.1 = self.g_at(i, after.0, track);
             }
             at = after;
         }
@@ -147,13 +194,13 @@ impl EventState {
     }
 
     /// Moves past a state reached by another event; true if this event turns out to come first.
-    fn advance<const N: usize>(&mut self, i: usize, at: &At<N>, step: &mut Step<N>, problem: &mut impl Problem<N>) -> Result<bool, Failure> {
+    fn advance<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         let mut first = false;
-        if !self.before(at.0, self.earliest) {
-            let g = self.g(i, at, problem);
+        if !self.earliest.is_some_and(|e| self.before(at.0, e)) {
+            let g = self.g(i, at, track);
             if (g > 0.0) == self.positive { self.g0 = g; } else {
                 let old = self.pending.map(|p| p.t);
-                first = self.locate(i, (self.t0, self.g0), (at.0, g), step, problem)? && old != self.pending.map(|p| p.t);
+                first = self.locate(i, (self.t0, self.g0), (at.0, g), track)? && old != self.pending.map(|p| p.t);
             }
         }
         if !first { self.t0 = at.0; }
@@ -162,21 +209,20 @@ impl EventState {
 }
 
 /// Handles all events within a step, in order of time. Returns the state to go on from if one of them interrupts it.
-pub(super) fn walk<const N: usize>(states: &mut [EventState], step: &mut Step<N>, problem: &mut impl Problem<N>, occurred: &mut Vec<Occurrence>)
-    -> Result<Option<(Action, At<N>)>, Failure> {
-    let mut from = (step.t0, step.y0);
-    let to = (step.t1, step.y1);
+#[allow(clippy::type_complexity)]
+pub(crate) fn walk<T: Clock, S: Copy>(states: &mut [EventState<T>], mut from: At<T, S>, to: At<T, S>, track: &mut impl Track<Time = T, State = S>,
+    occurred: &mut Vec<Occurrence<T>>) -> Result<Option<(Action, At<T, S>)>, Lost<T>> {
     let mut queue = Vec::new();
-    for (i, s) in states.iter_mut().enumerate() { if s.search(i, &from, &to, step, problem)? { queue.push(i); } }
+    for (i, s) in states.iter_mut().enumerate() { if s.search(i, &from, &to, track)? { queue.push(i); } }
     loop {
         'events: while !queue.is_empty() {
-            let time = |i: usize| states[i].pending.map_or(f64::INFINITY, |p| if states[i].forward { p.t } else { -p.t });
-            let first = (0..queue.len()).min_by(|&a, &b| time(queue[a]).total_cmp(&time(queue[b]))).unwrap();
+            let sooner = |a: usize, b: usize| states[a].pending.zip(states[b].pending).is_some_and(|(p, q)| states[a].before(p.t, q.t));
+            let first = (1..queue.len()).fold(0, |best, k| if sooner(queue[k], queue[best]) { k } else { best });
             let current = queue.remove(first);
             let pending = states[current].pending.unwrap();
-            let at = step.at(pending.t, problem);
+            let at = track.at(pending.t);
             for i in 0..states.len() {
-                if i != current && states[i].advance(i, &at, step, problem)? {
+                if i != current && states[i].advance(i, &at, track)? {
                     queue.retain(|&q| q != i);
                     queue.extend([i, current]);
                     continue 'events;
@@ -184,17 +230,17 @@ pub(super) fn walk<const N: usize>(states: &mut [EventState], step: &mut Step<N>
             }
             let s = &mut states[current];
             occurred.push(Occurrence { event: current, t: at.0, increasing: pending.increasing == s.forward });
-            (s.pending, s.earliest) = (None, pending.after.0);
+            (s.pending, s.earliest) = (None, Some(pending.after.0));
             ((s.t0, s.g0), s.positive) = (pending.after, pending.increasing);
             match s.event.action {
-                Action::Stop => return Ok(Some((Action::Stop, step.at(pending.stop, problem)))),
+                Action::Stop => return Ok(Some((Action::Stop, track.at(pending.stop)))),
                 Action::ResetDerivatives => return Ok(Some((Action::ResetDerivatives, at))),
                 Action::Continue => {}
             }
             from = at;
-            if states[current].search(current, &from, &to, step, problem)? { queue.push(current); }
+            if states[current].search(current, &from, &to, track)? { queue.push(current); }
         }
-        for (i, s) in states.iter_mut().enumerate() { if s.advance(i, &to, step, problem)? { queue.push(i); } }
+        for (i, s) in states.iter_mut().enumerate() { if s.advance(i, &to, track)? { queue.push(i); } }
         if queue.is_empty() { return Ok(None); }
     }
 }

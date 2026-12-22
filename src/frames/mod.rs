@@ -11,7 +11,7 @@ mod grid;
 pub(crate) mod poisson;
 mod series;
 pub use eop::{Eop, EopEntry, EopValues};
-pub use equinox::teme_to_gcrf;
+pub use equinox::{teme_to_gcrf, teme_to_gcrf_static};
 pub use grid::NutationGrid;
 
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
