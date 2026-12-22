@@ -76,12 +76,12 @@ enum Kind {
 enum Record { Kepler(Broadcast), Glonass(StateMessage), Sbas(StateMessage), Other(u8) }
 
 /// Text in fixed columns, without the blanks around it; empty beyond the end of the line.
-fn text(line: &str, start: usize, width: usize) -> &str {
+pub(super) fn text(line: &str, start: usize, width: usize) -> &str {
     line.get(start..line.len().min(start + width)).unwrap_or("").trim_matches(|c: char| c <= ' ')
 }
 
 /// A number, NaN if blank. `None` if it is not one.
-fn real(line: &str, start: usize, width: usize) -> Option<f64> {
+pub(super) fn real(line: &str, start: usize, width: usize) -> Option<f64> {
     let s = text(line, start, width);
     if s.is_empty() { return Some(f64::NAN); }
     let mut buffer = [0; 24];
@@ -103,7 +103,7 @@ pub(super) fn number(s: &str) -> Option<f64> {
     digits.parse().ok()
 }
 
-fn integer(line: &str, start: usize, width: usize) -> Option<i32> {
+pub(super) fn integer(line: &str, start: usize, width: usize) -> Option<i32> {
     let s = text(line, start, width);
     if s.is_empty() { Some(0) } else { s.parse().ok() }
 }

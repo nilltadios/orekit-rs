@@ -20,6 +20,7 @@ mod analytical;
 mod elements;
 mod ephemeris;
 mod gnss;
+mod gnss_files;
 mod tides;
 use tides::TideModels;
 

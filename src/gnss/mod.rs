@@ -6,9 +6,13 @@
 mod almanac;
 mod date;
 pub mod glonass;
+mod hatanaka;
+mod header;
+pub mod observation;
 mod orbit;
 mod rinex;
 pub use date::{Calendar, GnssDate};
+pub use header::{Field, ObsType, Program, Records, SatId};
 
 use crate::analytical::{one_orbit, spread, Model};
 use crate::frames::Spin;
