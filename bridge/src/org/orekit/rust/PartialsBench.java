@@ -17,7 +17,7 @@ import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
-/** Arguments: [0, 1 or 2 for one of the three sets of forces]. Times one-day propagations with the state transition matrix (and derivatives for mu, Cd and Cr) of low orbits, and counts what Orekit allocates. */
+/** Arguments: [0, 1 or 2 for one of the three sets of forces, or plain]. Times one-day propagations with the state transition matrix (and derivatives for mu, Cd and Cr) of low orbits, and counts what Orekit allocates. */
 public final class PartialsBench {
     static final int THREADS = 8;
     static final double RADIUS = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, FLATTENING = Constants.WGS84_EARTH_FLATTENING;
@@ -36,7 +36,41 @@ public final class PartialsBench {
         return PropagationParity.java(o, tol, body, field, more.toArray(new ForceModel[0]));
     }
 
+    /**
+     * Rust without derivatives, on one thread: the best of many runs, to compare two builds. Put the other library in
+     * target/other/release and set OREKIT_RS_CPU=other for tools/java.sh.
+     */
+    static void plain() throws Throwable {
+        var data = Setup.orekitData();
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var field = GravityFieldFactory.getConstantNormalizedProvider(36, 36, date);
+        double mu = field.getMu();
+        StringBuilder line = new StringBuilder("ms per satellite-day:");
+        try (RustContext ctx = new RustContext(data); RustGravity g = new RustGravity(field, date);
+             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), date.shiftedBy(-5 * 86400), date.shiftedBy(9 * 86400))) {
+            for (OrbitParamsType type : new OrbitParamsType[] {OrbitParamsType.CARTESIAN, OrbitParamsType.EQUINOCTIAL, OrbitParamsType.CIRCULAR, OrbitParamsType.KEPLERIAN}) for (int kind = 0; kind < 3; kind++) {
+                double area = kind == 2 ? 5 : 0;
+                List<RustPropagation.Job> jobs = new ArrayList<>();
+                for (int i = 0; i < 4; i++) {
+                    var o = new KeplerianOrbit(6.9e6 + 1e5 * i, 0.01, 1 + 0.3 * i, i, 1, 2, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, mu);
+                    jobs.add(new RustPropagation.Job(date, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, type, PositionAngleType.TRUE), date.shiftedBy(86400), area, 1.3, area, 2.2));
+                }
+                Set<RustEphemeris.Body> bodies = kind == 2 ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : EnumSet.noneOf(RustEphemeris.Body.class);
+                var settings = new RustPropagation.Settings(kind == 0 ? null : g, planets, bodies, kind == 2, null, 4, mu, RADIUS, FLATTENING, 0.001, 1000, true, 1, null).integrating(type, PositionAngleType.TRUE, false);
+                double best = 1e9;
+                for (long begin = System.nanoTime(); System.nanoTime() - begin < 700_000_000L;) {
+                    long s = System.nanoTime();
+                    RustPropagation.run(ctx, settings, jobs, List.of());
+                    best = Math.min(best, (System.nanoTime() - s) * 1e-6 / jobs.size());
+                }
+                line.append(String.format(" %s %s %.4f;", type.name().substring(0, 4).toLowerCase(), kind == 0 ? "two-body" : kind == 1 ? "36x36" : "all", best));
+            }
+        }
+        System.out.println(line);
+    }
+
     public static void main(String[] args) throws Throwable {
+        if (args.length > 0 && args[0].equals("plain")) { plain(); System.exit(0); }
         System.setProperty("java.util.concurrent.ForkJoinPool.common.parallelism", String.valueOf(THREADS - 1));
         int sats = 16;
         var data = Setup.orekitData();
