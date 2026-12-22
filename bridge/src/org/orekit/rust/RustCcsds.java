@@ -12,7 +12,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. */
 public final class RustCcsds implements AutoCloseable {
-    public enum Kind { OPM, OMM, CDM, TDM }
+    public enum Kind { OPM, OMM, CDM, TDM, AEM }
 
     /**
      * Part of a message, such as "header", "metadata" or "covariance", with its values by key, in SI units and radians.
@@ -68,6 +68,7 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle LENGTH = Native.bind("orekit_rs_ccsds_text_length", FunctionDescriptor.of(JAVA_LONG, ADDRESS));
     private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_ccsds_table", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_ccsds_attitude", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle SGP4 = Native.bind("orekit_rs_ccsds_sgp4", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
     private final RustContext context;
@@ -129,7 +130,7 @@ public final class RustCcsds implements AutoCloseable {
         public double value(long row, int column) { return values.getAtIndex(JAVA_DOUBLE, row * width + column); }
     }
 
-    /** The observations of the segments of a TDM; null if there are not so many tables. */
+    /** The observations or attitudes of the segments of a TDM or AEM; null if there are not so many tables. */
     public Table table(int i) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(40, 8);
@@ -152,6 +153,22 @@ public final class RustCcsds implements AutoCloseable {
         int error;
         try { error = (int) SGP4.invokeExact(context.handle, handle, n, epochs, out); } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != 0) throw new IllegalArgumentException("the message has no elements for SGP4");
+    }
+
+    /**
+     * Attitudes of a satellite of an AEM, interpolated as Orekit does.
+     * @param satellite its OBJECT_ID, or OBJECT_NAME if that is "UNKNOWN"
+     * @param out 10 values per date: quaternion with the scalar part first, rotation rate (rad/s) and acceleration, NaN
+     *            where the message has no data
+     */
+    public void attitudes(String satellite, long n, MemorySegment epochs, MemorySegment out) {
+        if (epochs.byteSize() < 16 * n || out.byteSize() < 80 * n) throw new IllegalArgumentException("buffer too small");
+        int error;
+        try (Arena arena = Arena.ofConfined()) {
+            byte[] name = satellite.getBytes(StandardCharsets.UTF_8);
+            error = (int) ATTITUDE.invokeExact(handle, arena.allocateFrom(JAVA_BYTE, name), (long) name.length, n, epochs, out);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+        if (error != 0) throw new IllegalArgumentException("no attitudes for " + satellite);
     }
 
     @Override public void close() {

@@ -1,21 +1,21 @@
 //! CCSDS messages other than OEM.
 use super::Context;
-use crate::ccsds::{Cdm, Defaults, Dump, Message, Omm, Opm, Tdm};
+use crate::ccsds::{Aem, Cdm, Defaults, Dump, Message, Motion, Omm, Opm, Tdm};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
-pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm) }
+pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm), Aem(Aem) }
 
 impl File {
-    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m } }
+    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m, Self::Aem(m) => m } }
 }
 
 /// Text or an error message on its way to the caller, who asks for its length first.
 pub type Text = Result<String, String>;
 
-/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM or 3: TDM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
+/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM or 4: AEM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
 /// Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
@@ -28,6 +28,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
         1 => Omm::parse(bytes, utc, defaults).map(File::Omm),
         2 => Cdm::parse(bytes, utc).map(File::Cdm),
         3 => Tdm::parse(bytes, utc).map(File::Tdm),
+        4 => Aem::parse(bytes, utc).map(File::Aem),
         _ => Err("unknown kind of message".into()),
     };
     match read {
@@ -94,6 +95,21 @@ pub unsafe extern "C" fn orekit_rs_ccsds_sgp4(ctx: &Context, file: &File, n: usi
     for (o, &date) in out.iter_mut().zip(epochs) {
         let (p, v) = model.at(date).unwrap_or((Vector3::new(f64::NAN, f64::NAN, f64::NAN), Vector3::new(f64::NAN, f64::NAN, f64::NAN)));
         *o = [p.x, p.y, p.z, v.x, v.y, v.z];
+    }
+    0
+}
+
+/// Attitudes of a satellite of an AEM at `n` dates: quaternion with the scalar first, rate (rad/s) and acceleration, NaN
+/// outside of the message. Returns 1 if the message does not have that satellite or too few attitudes.
+/// # Safety
+/// `name` must point to `len` bytes, `epochs` to `n` dates and `out` to `n` times 10 numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_attitude(file: &File, name: *const u8, len: usize, n: usize, epochs: *const Epoch, out: *mut [f64; 10]) -> i32 {
+    let (name, epochs, out) = unsafe { (slice::from_raw_parts(name, len), slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
+    let (File::Aem(aem), Ok(name)) = (file, std::str::from_utf8(name)) else { return 1 };
+    for (o, &date) in out.iter_mut().zip(epochs) {
+        let Ok(found) = aem.attitude(name, date) else { return 1 };
+        *o = found.map_or([f64::NAN; 10], Motion::to_array);
     }
     0
 }

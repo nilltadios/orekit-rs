@@ -120,11 +120,7 @@ pub trait Parser<'u> {
     }
 
     /// Name of the key that an XML element stands for.
-    fn element<'a>(&self, name: &'a str, attributes: &[(&str, String)]) -> Cow<'a, str> {
-        if name != USER_DEFINED { return name.into(); }
-        let parameter = attributes.iter().find(|a| a.0 == "parameter").map_or("null", |a| &a.1);
-        format!("{USER_DEFINED}_{parameter}").into()
-    }
+    fn element<'a>(&self, name: &'a str, attributes: &[(&str, String)]) -> Cow<'a, str> { user_element(name, attributes) }
 
     fn process(&mut self, t: &Token) -> Outcome {
         if t.kind == Kind::Entry && t.content.is_empty() {
@@ -173,6 +169,13 @@ pub trait Parser<'u> {
         }
         Ok(true)
     }
+}
+
+/// The name of an element, or that of the parameter which it gives if this is not part of the standard.
+pub fn user_element<'a>(name: &'a str, attributes: &[(&str, String)]) -> Cow<'a, str> {
+    if name != USER_DEFINED { return name.into(); }
+    let parameter = attributes.iter().find(|a| a.0 == "parameter").map_or("null", |a| &a.1);
+    format!("{USER_DEFINED}_{parameter}").into()
 }
 
 const USER_DEFINED: &str = "USER_DEFINED";

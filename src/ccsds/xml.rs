@@ -23,9 +23,14 @@ impl<'a> Reader<'a> {
         let end = text.find("?>").ok_or("unfinished XML declaration")?;
         let mut header = Self { text: &text[..end], at: 5, open: Vec::new(), started: false, closed: false };
         let attributes = header.attributes()?;
-        if header.at != end || attributes.first().is_none_or(|a| a.0 != "version") { return Err("wrong XML declaration".into()); }
-        let encoding = attributes.iter().find(|a| a.0 == "encoding").map(|a| a.1.to_ascii_uppercase());
-        if encoding.as_ref().is_some_and(|e| e != "UTF-8") && !text.is_ascii() { return Err("only UTF-8 is supported".into()); }
+        let mut names = attributes.iter().map(|a| a.0).peekable();
+        let version = names.next() == Some("version");
+        names.next_if_eq(&"encoding");
+        names.next_if_eq(&"standalone");
+        if header.at != end || !version || names.next().is_some() { return Err("wrong XML declaration".into()); }
+        let encoding = attributes.iter().find(|a| a.0 == "encoding").map_or("UTF-8".into(), |a| a.1.to_ascii_uppercase());
+        let known = matches!(&*encoding, "UTF-8" | "UTF8") || text.is_ascii() && matches!(&*encoding, "US-ASCII" | "ASCII" | "ISO-8859-1" | "WINDOWS-1252");
+        if !known { return Err(format!("the encoding {encoding} is not supported")); }
         Ok(Self { text, at: end + 2, ..header })
     }
 

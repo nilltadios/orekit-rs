@@ -20,7 +20,7 @@ const PREFIXES: [(&str, f64); 21] = [("Y", 1.0e24), ("Z", 1.0e21), ("E", 1.0e18)
     ("a", 1.0e-18), ("z", 1.0e-21), ("y", 1.0e-24)];
 
 const DAY: f64 = 86400.0;
-const DEGREE: f64 = 0.017453292519943295;
+pub(super) const DEGREE: f64 = 0.017453292519943295;
 const MINUTE_OF_ARC: f64 = 1.0 / 60.0 * DEGREE;
 const SECOND_OF_ARC: f64 = 1.0 / 60.0 * MINUTE_OF_ARC;
 

@@ -6,8 +6,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.stream.*;
+import org.hipparchus.CalculusFieldElement;
+import org.orekit.attitudes.*;
 import org.orekit.data.DataSource;
 import org.orekit.files.ccsds.ndm.*;
+import org.orekit.files.ccsds.ndm.adm.*;
+import org.orekit.files.ccsds.ndm.adm.aem.*;
 import org.orekit.files.ccsds.ndm.cdm.*;
 import org.orekit.files.ccsds.ndm.odm.*;
 import org.orekit.files.ccsds.ndm.tdm.*;
@@ -15,6 +19,7 @@ import org.orekit.files.ccsds.ndm.odm.StateVectorKey;
 import org.orekit.files.ccsds.ndm.odm.omm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.*;
 import org.orekit.files.ccsds.section.*;
+import org.orekit.frames.Frame;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
 import org.orekit.rust.RustCcsds.Kind;
 import org.orekit.rust.RustCcsds.Section;
@@ -31,7 +36,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata",
+    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata", "segment without attitudes", "attitude without EPOCH", "incomplete attitude", "end of data without start",
         "user-defined parameters in more than one object");
 
     record Input(Kind kind, String name, byte[] text) { }
@@ -80,6 +85,7 @@ public final class CcsdsParity {
             case OMM -> builder.buildOmmParser().parseMessage(source);
             case CDM -> builder.buildCdmParser().parseMessage(source);
             case TDM -> builder.buildTdmParser().parseMessage(source);
+            case AEM -> builder.buildAemParser().parseMessage(source);
         };
     }
 
@@ -144,9 +150,24 @@ public final class CcsdsParity {
                     e.add("data", s.getData().getComments(), Map.of(), (a, b) -> false);
                 }
             }
+            case Aem m -> {
+                e.header(m.getHeader());
+                for (var s : m.getSegments()) {
+                    e.block("metadata", s.getMetadata(), MetadataKey.class, AdmMetadataKey.class, AdmCommonMetadataKey.class, AemMetadataKey.class);
+                    endpoints(e, s.getMetadata().getEndpoints(), "ATTITUDE_DIR");
+                    e.add("data", s.getData().getComments(), Map.of(), (a, b) -> false);
+                }
+            }
             default -> throw new IllegalStateException();
         }
         return e;
+    }
+
+    static void endpoints(Expected e, AttitudeEndpoints ends, String direction) {
+        var values = e.sections.getLast().values();
+        values.put("REF_FRAME_A", CcsdsKeys.show(ends.getFrameA()));
+        values.put("REF_FRAME_B", CcsdsKeys.show(ends.getFrameB()));
+        if (field(ends, "a2b") != null) values.put(direction, CcsdsKeys.show(field(ends, "a2b")));
     }
 
     static Object field(Object of, String name) {
@@ -220,6 +241,62 @@ public final class CcsdsParity {
         }
     }
 
+    static double[] motion(AngularCoordinates a) {
+        return new double[] {
+            a.getRotation().getQ0(), a.getRotation().getQ1(), a.getRotation().getQ2(), a.getRotation().getQ3(), a.getRotationRate().getX(), a.getRotationRate().getY(),
+            a.getRotationRate().getZ(), a.getRotationAcceleration().getX(), a.getRotationAcceleration().getY(), a.getRotationAcceleration().getZ()
+        };
+    }
+
+    static void attitudes(Aem m, RustCcsds rust) {
+        for (int i = 0; i < m.getSegments().size(); i++) {
+            List<TimeStampedAngularCoordinates> list = m.getSegments().get(i).getAngularCoordinates();
+            RustCcsds.Table table = rust.table(i);
+            same("number of attitudes", (long) list.size(), table.rows());
+            for (int k = 0; k < list.size(); k++) {
+                same("date of attitude", list.get(k).getDate(), table.date(k));
+                double[] want = motion(list.get(k));
+                for (int j = 0; j < 10; j++) same("attitude in the file, value " + j, want[j], j < table.width() ? table.value(k, j) : 0.0);
+            }
+        }
+        for (var satellite : m.getSatellites().entrySet()) {
+            List<AbsoluteDate> dates = new ArrayList<>();
+            for (AemSegment s : satellite.getValue().getSegments()) {
+                List<TimeStampedAngularCoordinates> list = s.getAngularCoordinates();
+                double span = list.getLast().getDate().durationFrom(list.getFirst().getDate());
+                for (int k = -1; k <= 12; k++) dates.add(list.getFirst().getDate().shiftedBy(span * k / 11.0));
+                dates.add(s.getStart());
+            }
+            List<double[]> want = null;
+            try {
+                List<BoundedAttitudeProvider> providers = new ArrayList<>();
+                // as AemSegment does, but without the change from the outer frame to one that Orekit knows
+                for (AemSegment s : satellite.getValue().getSegments()) providers.add(new TabulatedProvider(s.getAngularCoordinates(), s.getInterpolationSamples(),
+                    s.getAvailableDerivatives(), s.getStart(), s.getStop(), new Raw(s.getMetadata().getEndpoints())));
+                BoundedAttitudeProvider provider = new AggregateBoundedAttitudeProvider(providers);
+                want = dates.stream().map(d -> { try { return motion(provider.getAttitude(null, d, Frame.getRoot()).getOrientation()); } catch (RuntimeException e) { double[] nan = new double[10]; Arrays.fill(nan, Double.NaN); return nan; } }).toList();
+            } catch (RuntimeException e) { }
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(80L * dates.size(), 8);
+                boolean usable = true;
+                try { rust.attitudes(satellite.getKey(), dates.size(), RustTles.epochs(arena, dates), out); } catch (IllegalArgumentException e) { usable = false; }
+                same("attitudes can be interpolated", want != null, usable);
+                for (int i = 0; usable && want != null && i < dates.size(); i++) for (int j = 0; j < 10; j++)
+                    same("interpolated attitude, value " + j, want.get(i)[j], out.getAtIndex(JAVA_DOUBLE, 10L * i + j));
+            }
+        }
+    }
+
+    /** Attitudes with respect to the outer frame, whichever that is, inverted where {@link AttitudeEndpoints} does so. */
+    record Raw(AttitudeEndpoints ends) implements AttitudeBuilder {
+        @Override public Attitude build(Frame frame, PVCoordinatesProvider p, TimeStampedAngularCoordinates raw) {
+            return new Attitude(frame, ends.isExternal2SpacecraftBody() ? raw : raw.revert());
+        }
+        @Override public <T extends CalculusFieldElement<T>> FieldAttitude<T> build(Frame frame, FieldPVCoordinatesProvider<T> p, TimeStampedFieldAngularCoordinates<T> raw) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     /** Compares one file; returns what happened to it. */
     static String compare(Input f) {
         Object java = null;
@@ -232,6 +309,7 @@ public final class CcsdsParity {
             }
             sections(expected(java), rust.sections());
             if (java instanceof Omm m) sgp4(m, rust);
+            if (java instanceof Aem m) attitudes(m, rust);
             if (java instanceof Tdm m) for (int i = 0; i < m.getSegments().size(); i++) observations(m.getSegments().get(i).getData(), rust.table(i));
             return "read by both";
         } catch (IOException e) {
@@ -244,7 +322,7 @@ public final class CcsdsParity {
     static List<Input> files() throws IOException {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds");
         List<Input> files = new ArrayList<>();
-        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM, "tdm", Kind.TDM).entrySet()) {
+        for (var from : Map.of("odm/opm", Kind.OPM, "odm/omm", Kind.OMM, "cdm", Kind.CDM, "tdm", Kind.TDM, "adm/aem", Kind.AEM).entrySet()) {
             try (var list = Files.walk(resources.resolve(from.getKey()))) {
                 for (Path p : list.filter(Files::isRegularFile).toList()) files.add(new Input(from.getValue(), p.getFileName().toString(), Files.readAllBytes(p)));
             }

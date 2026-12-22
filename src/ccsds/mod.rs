@@ -3,18 +3,22 @@ pub(crate) mod names;
 pub(crate) mod token;
 pub(crate) mod units;
 pub(crate) mod write;
+mod aem;
 mod block;
 mod cdm;
 mod dump;
 mod odm;
 mod tdm;
+mod turn;
 mod xml;
+pub use aem::{Aem, Attitudes};
 pub use block::{Block, Value};
 pub use cdm::{Cdm, Object};
 pub use dump::{Columns, Dump, Message};
 pub use names::{Center, FrameKind, FrameName};
 pub use odm::{Defaults, Omm, Opm, Segment, User};
 pub use tdm::{Tdm, Track, KINDS};
+pub use turn::Motion;
 
 use crate::time::Epoch;
 

@@ -26,6 +26,10 @@ pub enum Type {
     /// Method to find the probability of a collision, and a gravity field such as `EGM-96: 36D 36O`, from the text as it is
     /// or with single blanks instead of underscores.
     Method { raw: bool }, Gravity { raw: bool },
+    /// One of some texts, taken as they are, with the names they stand for.
+    Named(&'static [(&'static str, &'static str)]),
+    /// Whether the text in upper case, with single blanks, has some property; None is an error.
+    Test(fn(&str) -> Option<bool>),
     /// Another name of a key.
     Same(&'static str),
 }
@@ -158,6 +162,8 @@ impl Block {
     }
     pub fn frame(&self, name: &str) -> Option<&FrameName> { if let Some(Value::Frame(f)) = self.get(name) { Some(f) } else { None } }
 
+    pub fn flag(&self, name: &str) -> Option<bool> { if let Some(Value::Flag(v)) = self.get(name) { Some(*v) } else { None } }
+
     pub(super) fn require(&self, names: &[&str]) -> Outcome {
         let missing = |n: &&&str| match self.get(n) { None => true, Some(Value::Number(v)) => v.is_nan(), _ => false };
         names.iter().find(missing).map_or(Ok(()), |n| Err(format!("{n} is missing")))
@@ -243,6 +249,8 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
             Value::Method(name, known)
         }
         Type::Gravity { raw } => Value::Text(gravity(&if raw { content.to_string() } else { normalized(content) }).ok_or("wrong gravity field")?),
+        Type::Named(names) => Value::Choice(names.iter().find(|n| n.0 == content).ok_or_else(|| format!("unknown value {content}"))?.1),
+        Type::Test(test) => Value::Flag(test(&uppercase(content)).ok_or("empty value")?),
         Type::Same(_) => return Err("a key stands for another one of the same sort".into()),
     })
 }
