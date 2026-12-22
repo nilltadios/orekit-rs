@@ -46,5 +46,5 @@ impl ToEarth {
 /// Fields of a line, separated by blanks.
 fn fields(line: &str) -> impl Iterator<Item = &str> { line.split(|c: char| c == '\x0b' || c.is_ascii_whitespace()).filter(|f| !f.is_empty()) }
 
-/// A plain number, unlike `parse`, which also takes "inf" and "nan".
-fn number(s: &str) -> Option<f64> { s.parse().ok().filter(|_| s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'))) }
+/// A finite number.
+fn number(s: &str) -> Option<f64> { s.parse().ok().filter(|v: &f64| v.is_finite()) }

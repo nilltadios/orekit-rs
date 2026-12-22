@@ -30,8 +30,8 @@ pub fn day_of_year(utc: &Utc, date: Epoch) -> f64 {
 /// Fields of a line, separated by blanks.
 fn fields(line: &str) -> impl Iterator<Item = &str> { line.split(|c: char| c == '\x0b' || c.is_ascii_whitespace()).filter(|f| !f.is_empty()) }
 
-/// A plain number, unlike `parse`, which also takes "inf" and "nan".
-fn number(s: &str) -> Option<f64> { s.parse().ok().filter(|_| s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'))) }
+/// A finite number.
+fn number(s: &str) -> Option<f64> { s.parse().ok().filter(|v: &f64| v.is_finite()) }
 
 /// Line `k` from `x[i]` to `x[i + 1]`; the first and last go on outside.
 fn interval(x: &[f64], v: f64) -> usize { x.partition_point(|&k| k <= v).clamp(1, x.len() - 1) - 1 }
