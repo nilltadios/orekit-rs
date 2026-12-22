@@ -8,11 +8,12 @@ cd "$(dirname "$0")/.."
 host=$1 threads=${2:-4} there=.cache/orekit-rs-check here=target/machines
 remote() { ssh -o BatchMode=yes "$host" "$@"; }
 resources=$OREKIT_REPO/src/test/resources
-mkdir -p "$here"/inputs/{navigation,oem}
+mkdir -p "$here"/inputs/{navigation,oem,earth}
 gzip -dc "$resources/sp3/gbm18432.sp3.Z" > "$here/inputs/orbits.sp3"
 cp "$resources/tle/extrapolationTest-data/SatCode-entry" "$here/inputs/tles"
 cp "$resources"/gnss/navigation/*.n "$resources/gnss/navigation/brdc0130.22g" "$here/inputs/navigation/"
 cp "$resources"/ccsds/odm/oem/* "$here/inputs/oem/"
+cp "$resources"/{earth/IGRF.COF,gpt-grid/gpt3_5.grd,ionex/gpsg0150.19i,oso-blq/complete-format.blq} "$here/inputs/earth/"
 data=(tai-utc.dat fes2004_Cnm-Snm.dat Earth-Orientation-Parameters/IAU-2000/finals2000A.all CSSI-Space-Weather-Data/SpaceWeather-All-v1.2.txt
   DE-440-ephemerides/lnxp1990.440 Potential/eigen-6s.gfc)
 remote "mkdir -p $there/source $there/data"

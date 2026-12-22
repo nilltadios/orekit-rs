@@ -1,17 +1,22 @@
 //! Prints one hash per part of the library, over the exact bits of its results on fixed inputs, to compare machines:
-//! `fingerprint <orekit-data folder> <folder with tles, orbits.sp3, navigation/ and oem/> [threads]`. Used by tools/check-machine.sh.
+//! `fingerprint <orekit-data folder> <folder with tles, orbits.sp3, navigation/, oem/ and earth/> [threads]`. Used by tools/check-machine.sh.
 //! Times go to standard error.
 use orekit_rs::analytical::{self, BrouwerLyddane, Circular, EcksteinHechler, Search as Mean, Zonal};
-use orekit_rs::atmosphere::{Atmosphere, Drag, SpaceWeather};
+use orekit_rs::atmosphere::jacchia_bowman::{Indices, Version as Jacchia};
+use orekit_rs::atmosphere::{dtm2000, jacchia_bowman, Atmosphere, Drag, SpaceWeather};
 use orekit_rs::bodies::{Body, Ephemeris, Moment};
 use orekit_rs::attitude::Attitude;
-use orekit_rs::ellipsoid::Ellipsoid;
+use orekit_rs::displacement::{Loading, OceanMoment, SolidTide};
+use orekit_rs::ellipsoid::{Ellipsoid, Geodetic};
 use orekit_rs::ephemeris::Oem;
 use orekit_rs::frames::{map_dates, teme_to_gcrf, Conventions, Earth, EarthFrame, Eop, NutationGrid, Spin};
+use orekit_rs::geoid::{Geoid, Reference};
 use orekit_rs::gnss::{self, glonass, Messages};
 use orekit_rs::ground::Station;
+use orekit_rs::ionosphere::{Interpolation, Ionex, Klobuchar, NeQuick, Path as Signal, ToEarth, Version};
 use orekit_rs::lambert::Lambert;
 use orekit_rs::lof::{Axes, Lof};
+use orekit_rs::magnetic::MagneticModels;
 use orekit_rs::math::{fast, Convention, Rotation, Vector3};
 use orekit_rs::orbits::{propagate_kepler, Anomaly, Elements, Equinoctial, Keplerian};
 use orekit_rs::passes::{Fleet, Plane, Search, Target, Watch};
@@ -20,6 +25,7 @@ use orekit_rs::sp3::Sp3;
 use orekit_rs::tides::{OceanTides, SolidTides, Tides, Waves};
 use orekit_rs::time::{DateTime, Epoch, Scale, Utc};
 use orekit_rs::tle::{propagate_grid, Sgp4, Tle};
+use orekit_rs::troposphere::{day_of_year, Gpt, Humidity, Mapping, Model, Seasonal, Site, Weather};
 use std::{fs, path::Path, time::Instant};
 
 const MU: f64 = 3.986004415e14;
@@ -321,6 +327,71 @@ fn main() {
                 h.all(s.points.iter().flat_map(|p| p.state).collect::<Vec<_>>().as_flattened());
                 for _ in 0..50 { h.add(s.state(s.start.shifted(r.between(0.0, s.stop.since(s.start)))).map_or(-1.0, |s| s.as_flattened().iter().sum())); }
             }
+        }
+    }
+    let place = |r: &mut Random, h: f64| Geodetic { latitude: r.between(-1.5, 1.5), longitude: r.between(-3.1, 3.1), altitude: r.between(0.0, h) };
+    let grids = |f: &str| fs::read_to_string(input("earth").join(f)).unwrap();
+    {
+        let mut h = Hash::new("troposphere");
+        let gpt = Gpt::parse(&grids("gpt3_5.grd"), Seasonal::Gpt3).unwrap();
+        for _ in 0..2000 {
+            let (date, point, elevation) = (start.shifted(r.between(-3e7, 3e7)), place(&mut r, 3e3), r.between(0.05, 1.5));
+            let w = Weather::standard().at_altitude(point.altitude, Humidity::Cipm2007);
+            for m in [Model::CanonicalSaastamoinen, Model::ModifiedSaastamoinen, Model::marini_murray(0.532), Model::mendes_pavlis(0.532), Model::ModifiedHopfield] {
+                let d = m.delay(elevation, &point, &w);
+                h.all(&d.zenith); h.all(&d.slant);
+            }
+            let c = gpt.at(&utc, date, &point);
+            h.all(&[c.weather.pressure, c.weather.temperature, c.weather.vapor]); h.all(&c.a); h.all(&c.gradients);
+            for m in [Mapping::Niell, Mapping::Global, Mapping::Chao, Mapping::RevisedChao, Mapping::ViennaOne, Mapping::ViennaThree] {
+                h.all(&Site::new(m, point).factors(elevation, day_of_year(&utc, date), [1.2e-3, 5e-4]));
+            }
+        }
+    }
+    {
+        let mut h = Hash::new("ionosphere");
+        let mut maps = Ionex::default();
+        maps.add(&grids("gpsg0150.19i"), &utc).unwrap();
+        let noon = Scale::Utc(&utc).to_epoch(&DateTime::new(2019, 1, 15, 12, 0, 0.0).unwrap());
+        for i in 0..200 {
+            let (date, base) = (noon.shifted(r.between(-3e4, 3e4)), place(&mut r, 1e3));
+            let path = Signal { base, ends: [Vector3::ZERO, Vector3::from_angles(r.between(-3.0, 3.0), r.between(0.1, 1.5)).scale(2.2e7)] };
+            let to_earth = ToEarth::new(&ellipsoid, &base);
+            h.add(Klobuchar { alpha: [1.1e-8, 0.0, -6e-8, 0.0], beta: [9e4, 0.0, -2e5, 0.0] }.path_delay(date, &path, 1.57542e9));
+            h.add(maps.path_delay(&ellipsoid, &to_earth, Interpolation::Linear, date, &path, 1.57542e9));
+            if i % 4 == 0 { for m in [NeQuick(Version::Galileo([236.831641, -0.39362878, 0.00402826613])), NeQuick(Version::Itu(120.0))] { h.add(m.path_delay(&ellipsoid, &to_earth, &m.day(&utc, date), &path, 1.57542e9)); } }
+        }
+    }
+    {
+        let mut h = Hash::new("magnetic field and geoid");
+        let field = MagneticModels::parse(&grids("IGRF.COF")).unwrap().at(2014.3).unwrap();
+        let geoid = Geoid::new(Reference { shape: ellipsoid, mu: 3.986004418e14, spin: 7.292115e-5 }, 6, 6, RADIUS, MU, |n, m| [1e-6 / (n * n + m) as f64, -2e-6 / (n * n + 2 * m + 1) as f64]);
+        let (mut a, mut b) = (Default::default(), Default::default());
+        for _ in 0..5000 {
+            let at = place(&mut r, 6e5);
+            let e = field.at(&at, &mut a);
+            h.vector(e.field); h.all(&[e.inclination, e.declination, e.total, e.horizontal, geoid.undulation(at.latitude, at.longitude, &mut b)]);
+        }
+    }
+    {
+        let mut h = Hash::new("air density models");
+        for _ in 0..5000 {
+            let date = start.shifted(r.between(-3e7, 3e7));
+            let (p, sun) = (ellipsoid.position(&Geodetic { altitude: r.between(1.3e5, 1.2e6), ..place(&mut r, 1.0) }), Vector3::from_angles(r.between(0.0, 6.2), r.between(-0.4, 0.4)).scale(1.496e11));
+            let indices = Indices { f10: 150.0, f10b: 140.0, s10: 130.0, s10b: 135.0, m10: 120.0, m10b: 125.0, y10: 110.0, y10b: 115.0, storm: 30.0 };
+            for v in [Jacchia::Jb2006, Jacchia::Jb2008] { h.add(jacchia_bowman(v, &utc, &ellipsoid, date, p, sun, &indices)); }
+            h.add(dtm2000(&utc, &ellipsoid, date, p, sun, &weather.for_dtm2000(date, &utc).unwrap(), &mut None));
+        }
+    }
+    {
+        let mut h = Hash::new("station displacement");
+        let tide = SolidTide::new(RADIUS, 332946.048, 81.30056, true);
+        let sites = Loading::parse(&grids("complete-format.blq")).unwrap();
+        for _ in 0..300 {
+            let (date, at) = (start.shifted(r.between(-3e7, 3e7)), place(&mut r, 1e3));
+            let (solid, ocean) = (tide.at(earth, &planets, date), OceanMoment::at(earth, date));
+            h.vector(solid.displacement(ellipsoid.position(&at)));
+            for s in &sites { h.vector(s.displacement(&ocean, &at)); }
         }
     }
 }

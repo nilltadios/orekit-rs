@@ -8,7 +8,7 @@ and the AVX2 copy is chosen at run time; elsewhere the portable copy is used.
 |---|---|
 | x86-64 (v1), v2, v3 | Every comparison with Java passes, 2026-12-22 (`tools/check-arch.sh`). v1 and v2 are built without the AVX2 copies, so the portable path is covered |
 | x86-64-v4 (AVX-512) | Not tested; the development machine has none |
-| Apple M1 (ARM64, macOS) | Same bits as x86-64 in all 48 parts of `examples/fingerprint.rs`, 2026-12-22 (`tools/check-machine.sh`): functions, frames, every orbit model, passes, numerical propagation. The Java bridge was not run there: the Mac has Java 11, the bridge needs 22 or later |
+| Apple M1 (ARM64, macOS) | Same bits as x86-64 in all 53 parts of `examples/fingerprint.rs`, 2026-12-22 (`tools/check-machine.sh`): functions, frames, every orbit model, passes, numerical propagation. The Java bridge was not run there: the Mac has Java 11, the bridge needs 22 or later |
 | Apple M2 to M6, ARM64 Linux | Not tested. They run the same instructions as the M1, so the same bits are expected |
 | NVIDIA, AMD, Apple GPU | No code; see `GPU.md` |
 
