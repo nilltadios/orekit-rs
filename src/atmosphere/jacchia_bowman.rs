@@ -1,6 +1,7 @@
 //! Density by the models of Jacchia and Bowman, JB2006 and JB2008.
 use crate::ellipsoid::Geodetic;
-use crate::math::fast::{atan, cos, exp, log, log10, pow, sin, sin_cos, to_degrees};
+use crate::math::fast::{cos, exp, log, log10, pow, sin, sin_cos, to_degrees};
+use crate::math::lanes::Lanes;
 use crate::math::vector::linear_combination;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::LazyLock;
@@ -26,7 +27,21 @@ const LN_10: f64 = std::f64::consts::LN_10;
 
 /// Density (kg/m3) at a point, with the Sun over some longitude and latitude (rad); NaN below 90 km. `mjd` is the
 /// modified Julian day in UTC with its fraction.
-pub fn density(version: Version, mjd: f64, (sun_lon, sun_lat): (f64, f64), at: &Geodetic, i: &Indices) -> f64 {
+pub fn density(version: Version, mjd: f64, sun: (f64, f64), at: &Geodetic, i: &Indices) -> f64 {
+    #[cfg(target_arch = "x86_64")]
+    if crate::math::lanes::has_avx2() {
+        // SAFETY: the processor has AVX2
+        return unsafe { density_avx2(version, mjd, sun, at, i) };
+    }
+    density_impl(version, mjd, sun, at, i)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn density_avx2(version: Version, mjd: f64, sun: (f64, f64), at: &Geodetic, i: &Indices) -> f64 { density_impl(version, mjd, sun, at, i) }
+
+#[inline(always)]
+fn density_impl(version: Version, mjd: f64, (sun_lon, sun_lat): (f64, f64), at: &Geodetic, i: &Indices) -> f64 {
     if !(at.altitude >= 90000.0) { return f64::NAN; }
     let km = at.altitude / 1000.0;
     let hour_angle = at.longitude - sun_lon;
@@ -36,12 +51,12 @@ pub fn density(version: Version, mjd: f64, (sun_lon, sun_lat): (f64, f64), at: &
     let heat = Heat::new(top);
 
     // densities at the turbopause, or below it
+    let (mean_90, heat_90) = (mean_mass(90.0), heat.low(rise(90.0)));
     let low;
     let lowest = if km >= 105.0 { &*LOWEST } else { low = Stage::new(90.0, km, 0.010, true); &low };
-    let (sum, t2, mut z) = lowest.integrate(&heat, Node::new(90.0, true).weight / heat.at(&Node::new(90.0, true)));
+    let (sum, t2, mut z) = lowest.integrate(&heat, mean_90 * gravity(90.0) / heat_90);
     let mean = mean_mass(z);
-    let mean_90 = mean_mass(90.0);
-    let rho = 3.46e-6 * mean * heat.at(&Node::new(90.0, true)) / exp(sum / GAS) / (mean_90 * t2);
+    let rho = 3.46e-6 * mean * heat_90 / exp(sum / GAS) / (mean_90 * t2);
     let all = AVOGADRO * rho;
     let n = all / mean;
     let dry = all / 28.960;
@@ -154,27 +169,41 @@ impl Heat {
         Self { t, slope, rest, rate: slope / rest }
     }
 
+    fn low(&self, rise: f64) -> f64 { rise * self.slope + self.t }
+
     #[inline(always)]
-    fn at(&self, n: &Node) -> f64 {
-        if n.above { self.t + self.rest * atan(self.rate * n.height * n.bend) } else { n.height * self.slope + self.t }
+    fn at(&self, n: &Nodes) -> Lanes<4> {
+        let low = n.height * self.slope + self.t;
+        if n.above == [false; 4] { return low; }
+        let high = self.t + self.rest * (self.rate * n.height * n.bend).atan2(Lanes::splat(1.0));
+        Lanes(std::array::from_fn(|i| if n.above[i] { high.0[i] } else { low.0[i] }))
     }
 }
 
-/// What the integrals need at a height that does not depend on temperature.
-#[derive(Clone, Copy)]
-struct Node { above: bool, height: f64, bend: f64, weight: f64 }
+/// The cubic of the temperature up to 125 km.
+fn rise(z: f64) -> f64 {
+    let dz = z - 125.0;
+    ((-9.8204695e-6 * dz - 7.3039742e-4) * dz * dz + 1.0) * dz
+}
 
-impl Node {
-    fn new(z: f64, mixed: bool) -> Self {
-        let dz = z - 125.0;
-        let weight = if mixed { mean_mass(z) * gravity(z) } else { gravity(z) };
-        if dz <= 0.0 { Self { above: false, height: ((-9.8204695e-6 * dz - 7.3039742e-4) * dz * dz + 1.0) * dz, bend: 1.0, weight } }
-        else { Self { above: true, height: dz, bend: 1.0 + 4.5e-6 * pow(dz, 2.5), weight } }
+/// What the integrals need at four heights that does not depend on temperature.
+#[derive(Clone, Copy)]
+struct Nodes { above: [bool; 4], height: Lanes<4>, bend: Lanes<4>, weight: Lanes<4> }
+
+impl Nodes {
+    #[inline(always)]
+    fn new(z: [f64; 4], mixed: bool) -> Self {
+        let weight = Lanes(z.map(|z| if mixed { mean_mass(z) * gravity(z) } else { gravity(z) }));
+        let above = z.map(|z| z - 125.0 > 0.0);
+        if above == [false; 4] { return Self { above, height: Lanes(z.map(rise)), bend: Lanes::splat(1.0), weight }; }
+        let height = Lanes(std::array::from_fn(|i| if above[i] { z[i] - 125.0 } else { rise(z[i]) }));
+        let bend = 1.0 + 4.5e-6 * Lanes(std::array::from_fn(|i| if above[i] { height.0[i] } else { 1.0 })).pow(2.5);
+        Self { above, height, bend, weight }
     }
 }
 
 /// Heights at which an integral of gravity over temperature takes its values, in steps of a constant ratio.
-struct Stage { steps: Steps, table: Vec<(f64, [Node; 4])>, last: f64, end: f64 }
+struct Stage { steps: Steps, table: Vec<(f64, Nodes)>, last: f64, end: f64 }
 
 #[derive(Clone, Copy)]
 struct Steps { z: f64, ratio: f64, n: usize, mixed: bool }
@@ -184,7 +213,7 @@ static LOWEST: LazyLock<Stage> = LazyLock::new(|| Stage::new(90.0, 105.0, 0.010,
 static MIDDLE: LazyLock<Stage> = LazyLock::new(|| Stage::after(&LOWEST, 500.0, 0.025).tabulated());
 
 impl Iterator for Steps {
-    type Item = (f64, [Node; 4]);
+    type Item = (f64, Nodes);
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
@@ -192,7 +221,7 @@ impl Iterator for Steps {
         let mut z = self.z;
         self.z *= self.ratio;
         let dz = 0.25 * (self.z - z);
-        Some((dz, std::array::from_fn(|_| { z += dz; Node::new(z, self.mixed) })))
+        Some((dz, Nodes::new(std::array::from_fn(|_| { z += dz; z }), self.mixed)))
     }
 }
 
@@ -220,21 +249,21 @@ impl Stage {
     fn tabulated(mut self) -> Self { self.table = self.steps.collect(); self }
 
     /// The integral, given the first value, and temperature and height where it ends.
+    #[inline(always)]
     fn integrate(&self, heat: &Heat, first: f64) -> (f64, f64, f64) {
         if self.table.is_empty() { self.sum(self.steps, heat, first) } else { self.sum(self.table.iter().copied(), heat, first) }
     }
 
     #[inline(always)]
-    fn sum(&self, steps: impl Iterator<Item = (f64, [Node; 4])>, heat: &Heat, first: f64) -> (f64, f64, f64) {
+    fn sum(&self, steps: impl Iterator<Item = (f64, Nodes)>, heat: &Heat, first: f64) -> (f64, f64, f64) {
         const WEIGHTS: [f64; 4] = [1.422222222222222, 0.533333333333333, 1.422222222222222, 0.311111111111111];
         let (mut total, mut value, mut t) = (0.0, first, 0.0);
         for (dz, nodes) in steps {
             let mut sum = 0.311111111111111 * value;
-            for (n, w) in nodes.iter().zip(WEIGHTS) {
-                t = heat.at(n);
-                value = n.weight / t;
-                sum += w * value;
-            }
+            let ts = heat.at(&nodes);
+            let values = nodes.weight / ts;
+            for (v, w) in values.0.iter().zip(WEIGHTS) { sum += w * v; }
+            (value, t) = (values.0[3], ts.0[3]);
             total += dz * sum;
         }
         (total, t, self.last)

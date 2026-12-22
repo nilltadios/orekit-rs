@@ -15,7 +15,7 @@ import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.time.*;
-import org.orekit.utils.Constants;
+import org.orekit.utils.*;
 
 /** Compares JB2006, JB2008, DTM2000 and exponential air density with Orekit, bit for bit; then their speed. */
 public final class AirDensityParity {
@@ -39,6 +39,17 @@ public final class AirDensityParity {
         @Override public double getMeanFlux(AbsoluteDate d) { return x.get(d)[1]; }
         @Override public double getThreeHourlyKP(AbsoluteDate d) { return x.get(d)[2]; }
         @Override public double get24HoursKp(AbsoluteDate d) { return x.get(d)[3]; }
+    }
+
+    // the models without the positions of Earth and Sun
+    static final class Open2006 extends JB2006 {
+        Open2006(JB2006InputParameters x, ExtendedPositionProvider sun, BodyShape earth, TimeScale utc) { super(x, sun, earth, utc); }
+        double at(AbsoluteDate d, GeodeticPoint s, GeodeticPoint p) { return computeDensity(d, s.getLongitude(), s.getLatitude(), p.getLongitude(), p.getLatitude(), p.getAltitude()); }
+    }
+
+    static final class Open2008 extends JB2008 {
+        Open2008(JB2008InputParameters x, ExtendedPositionProvider sun, BodyShape earth, TimeScale utc) { super(x, sun, earth, utc); }
+        double at(AbsoluteDate d, GeodeticPoint s, GeodeticPoint p) { return computeDensity(d, s.getLongitude(), s.getLatitude(), p.getLongitude(), p.getLatitude(), p.getAltitude()); }
     }
 
     static double[] orNaN(int n, Supplier<double[]> s) {
@@ -97,16 +108,22 @@ public final class AirDensityParity {
                 c.compare("density by " + model, n, out, i -> want[i]);
                 System.out.printf("     %d of them too low for the model%n", Arrays.stream(want).filter(w -> Double.isNaN(w[0])).count());
 
-                // a map at one date, so that the position of the Sun does not count
+                // the models by themselves, at one date: Orekit gets the angles, Rust also finds them from positions
                 int k = 2000;
                 AbsoluteDate date = dates.get(7);
-                Vector3D[] q = new Vector3D[k];
-                for (int i = 0; i < k; i++) q[i] = earth.transform(new GeodeticPoint(points[i].getLatitude(), points[i].getLongitude(), 4.5e5));
+                GeodeticPoint noon = earth.transform(sun.getPosition(date, body), body, date);
+                GeodeticPoint[] g = new GeodeticPoint[k];
+                for (int i = 0; i < k; i++) g[i] = new GeodeticPoint(points[i].getLatitude(), points[i].getLongitude(), 4.5e5);
                 double[] now = model == RustAirDensity.Model.DTM2000 ? y[7] : x[7];
-                MemorySegment same = RustTles.epochs(c.arena, Collections.nCopies(k, date)), at = c.rows(k, i -> q[i].toArray()), indices = c.rows(k, i -> now);
-                EnvironmentCheck.speed(model + " at 450 km and one date", k, () -> {
+                MemorySegment same = RustTles.epochs(c.arena, Collections.nCopies(k, date)), at = c.rows(k, i -> earth.transform(g[i]).toArray()), indices = c.rows(k, i -> now);
+                ToDoubleFunction<GeodeticPoint> alone = switch (model) {
+                    case JB2006 -> { var m = new Open2006(new Given(jacchia), sun, earth, utc); yield q -> m.at(date, noon, q); }
+                    case JB2008 -> { var m = new Open2008(new Given(jacchia), sun, earth, utc); yield q -> m.at(date, noon, q); }
+                    case DTM2000 -> q -> ((DTM2000) java).getDensity(date.getComponents(utc).getDate().getDayOfYear(), q.getAltitude(), q.getLongitude(), q.getLatitude(), FastMath.PI + q.getLongitude() - noon.getLongitude(), now[0], now[1], now[2], now[3]);
+                };
+                EnvironmentCheck.speed(model + " at 450 km", k, () -> {
                     double sum = 0;
-                    for (int i = 0; i < k; i++) sum += java.getDensity(date, q[i], body);
+                    for (GeodeticPoint q : g) sum += alone.applyAsDouble(q);
                     if (sum == 0) throw new IllegalStateException();
                 }, () -> RustAirDensity.density(context, bodies, model, AE, F, k, same, at, indices, out, 1));
             }
