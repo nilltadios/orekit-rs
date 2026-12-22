@@ -117,7 +117,9 @@ impl<'a> Live<'a> {
         Self { measure, forward, memory, parts }
     }
 
+    /// If the view is rough, NaN means that the sign is not certain, and nothing is remembered then.
     pub fn value(&mut self, s: &View) -> f64 {
+        let unsure = |g: f64| s.rough && g.is_nan();
         let mut part = |k: usize, s: &View| self.parts.get_mut(k).map_or(f64::NAN, |p| p.value(s));
         match (self.measure, &mut self.memory) {
             (Measure::Not(_), _) => -part(0, s),
@@ -130,18 +132,22 @@ impl<'a> Live<'a> {
             }
             (Measure::Slope { increasing, .. }, Memory::Slope(history)) => {
                 let g = part(0, s);
+                if unsure(g) { return g; }
                 history.apply(s.date, g, |shape| shape.for_slope(g, *increasing, self.forward))
             }
             (Measure::Enabled { .. }, Memory::Enabled(history, before)) => {
                 let g = part(0, s);
-                let enabled = part(1, s) > 0.0;
-                filtered(history, before, s.date, g, enabled)
+                let when = part(1, s);
+                if unsure(g) || unsure(when) { return f64::NAN; }
+                filtered(history, before, s.date, g, when > 0.0)
             }
             (Measure::LongitudeCrossing(longitude), Memory::Enabled(history, before)) => {
-                let g = Measure::Longitude(*longitude).plain(s);
+                let g = Measure::Longitude(*longitude).at(s);
+                if unsure(g) || s.rough && (g.abs() - 0.5 * PI).abs() < Measure::DOUBT { return f64::NAN; }
                 filtered(history, before, s.date, g, g.abs() < 0.5 * PI)
             }
             (Measure::Dates(dates), Memory::Dates(k)) => dates.value(s.date, k),
+            (Measure::Angle(_), _) if s.rough => f64::NAN,
             (Measure::Angle(turn), Memory::Angle(spans)) => {
                 let raw = s.angle(turn.angle, turn.kind);
                 let known = spans.iter().rev().find(|p| p.0.is_none_or(|t| if self.forward { t <= s.date } else { s.date < t }));
@@ -156,7 +162,7 @@ impl<'a> Live<'a> {
                 }
                 delta
             }
-            (measure, _) => measure.plain(s),
+            (measure, _) => measure.at(s),
         }
     }
 

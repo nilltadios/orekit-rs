@@ -162,6 +162,11 @@ impl Problem<7> for Motion<'_, '_> {
         let sun = ephemeris.position(Body::Sun, Moment::new(date));
         Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
     }
+    fn sign(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
+        let k = self.watched(event).ok()?;
+        let (w, y, a) = self.seen(y)?;
+        w.sign(k, t, &y, a)
+    }
     fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
         let event = match self.watched(event) {
             Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a)),

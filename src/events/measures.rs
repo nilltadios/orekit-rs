@@ -1,7 +1,7 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
 use super::geodetic::{dual, latitude};
 use super::polygon::Polygon;
-use super::scene::{Frame, View};
+use super::scene::{Frame, Object, View};
 use super::Measure;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::ground::Station;
@@ -99,6 +99,33 @@ fn elevation_rate(p: Vector3, v: Vector3) -> f64 {
 }
 
 impl Measure {
+    /// Interpolated frames turn by less than 1e-15 rad from the exact ones. Values this far from zero, in rad or as a share of the
+    /// distance from the Earth's centre, keep their sign with room to spare.
+    pub(super) const DOUBT: f64 = 1.0e-6;
+
+    pub(super) fn at(&self, s: &View) -> f64 { if s.rough { self.sign(s) } else { self.plain(s) } }
+
+    /// A value with the same sign as from exact frames; NaN if that is not certain or exact frames cost little.
+    fn sign(&self, s: &View) -> f64 {
+        let r = s.at.p.norm();
+        let doubt = match self {
+            Self::Apside | Self::Date(_) | Self::Between(..) => 0.0,
+            Self::Node(Frame::Itrf | Frame::Own | Frame::Gcrf | Frame::Teme) | Self::Plane(Frame::Itrf | Frame::Own | Frame::Gcrf | Frame::Teme, _) => Self::DOUBT * r,
+            // geodetic coordinates are ill-defined around the centre
+            Self::Altitude(_) if r > 1.0e6 => Self::DOUBT * r,
+            Self::Latitude(_) if r > 1.0e6 => Self::DOUBT,
+            Self::Longitude(_) | Self::Elevation { air: None, .. } | Self::Masked { air: None, .. } | Self::Night { air: None, .. } | Self::Eclipse { by: Frame::Itrf, .. }
+                | Self::Seen { .. } | Self::InView { object: Object::Station(_), .. } => Self::DOUBT,
+            // refraction starts and ends with a jump
+            Self::Elevation { station, .. } if [-2.0, 89.89].iter().all(|x| (s.station(station).elevation(s.at.p) - to_radians(*x)).abs() > Self::DOUBT) => Self::DOUBT,
+            Self::Culmination(_) => Self::DOUBT * s.at.v.norm() / r,
+            _ => return f64::NAN,
+        };
+        let g = self.plain(s);
+        // a longitude jumps on the opposite meridian
+        if g.abs() > doubt && !(matches!(self, Self::Longitude(_)) && PI - g.abs() < doubt) { g } else { f64::NAN }
+    }
+
     /// The value for measures that need no memory of earlier ones; NaN for the others.
     pub(super) fn plain(&self, s: &View) -> f64 {
         let geodetic = || s.scene.ellipsoid.geodetic(s.position(Frame::Itrf));
@@ -135,7 +162,9 @@ impl Measure {
             Self::Night { station, sun, dusk, air } => dusk - seen(s.station(station).elevation(s.object(sun, Frame::Own)), air),
             Self::Eclipse { light, radius, by, body, umbra, margin } => {
                 let a = Sunlight::hidden(body, *radius, s.position(*by), s.object(light, *by));
-                (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin
+                // Orekit refuses points inside the body
+                let g = (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin;
+                if g.is_nan() { s.fail() } else { g }
             }
             Self::Cylinder { sun, radius } => {
                 let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.at.p);

@@ -201,6 +201,8 @@ pub(crate) struct View<'a> {
     pub at: Place,
     /// Take the attitude without its rate, which Orekit rounds differently.
     pub frozen: bool,
+    /// Only signs are wanted, from frames that are interpolated: see [`Measure::sign`](super::Measure).
+    pub rough: bool,
     /// Set when something could not be computed where Orekit throws an exception.
     pub broken: &'a Cell<Option<Epoch>>,
 }

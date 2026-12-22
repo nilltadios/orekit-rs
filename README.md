@@ -31,6 +31,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
+| Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
+| The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
 | Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
 | Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
@@ -38,8 +40,11 @@ with Hipparchus 5.0. Orekit itself is not modified.
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
 bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, estimation, most file
-formats (among them the other CCSDS messages, OEM written as XML, and CPF and STK written at all) and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
-integrated orbits are limited to those of `src/propagation`. From navigation files, ionosphere models, time offsets, Earth
+formats (among them the other CCSDS messages, OEM written as XML, and CPF and STK written at all), geographic zones and footprints, magnetic field
+events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
+than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
+stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
+differ from Orekit's in the last digits. From navigation files, ionosphere models, time offsets, Earth
 orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
 there either.
@@ -62,14 +67,15 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/build.sh` | builds the library and the bridge |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
+| `tools/check-event-tests.sh` | the same for event detectors |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
-| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PiecesBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `EventBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

@@ -219,12 +219,12 @@ pub unsafe extern "C" fn orekit_rs_events_find(ctx: &Context, watcher: &Watcher,
 }
 
 /// Detectors that watch a batch of numerical propagations.
-pub(super) struct Watched<'a> { detectors: Vec<Detector>, scene: Scene<'a>, rows: Mutex<Vec<EventRow>> }
+pub(super) struct Watched<'a> { detectors: Vec<Detector>, scene: Scene<'a>, rough: Option<Scene<'a>>, rows: Mutex<Vec<EventRow>> }
 
 impl Watched<'_> {
     /// Runs the propagation of one satellite and keeps its events.
     pub fn follow<'b>(&'b self, satellite: usize, start: Epoch, run: impl FnOnce(Option<&mut Watching<'b>>) -> Result<Outcome<7>, Failure>) -> Result<Outcome<7>, Failure> {
-        let mut watching = Watching::new(&self.scene, &self.detectors).map_err(|_| Failure::Singular)?;
+        let mut watching = Watching::new(&self.scene, self.rough.as_ref(), &self.detectors).map_err(|_| Failure::Singular)?;
         let outcome = run(Some(&mut watching));
         let row = |detector, date, change| EventRow { satellite: satellite as i64, detector, date, change };
         let mut rows = self.rows.lock().unwrap();
@@ -245,8 +245,12 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
     let span = super::span(unsafe { slice::from_raw_parts(jobs, n) });
     let (orbits, grids) = (unsafe { watcher.others.orbits() }, span.and_then(|(a, b)| grids(set.fast != 0, a, b)));
     let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
-    if Watching::new(&scene, &detectors).is_err() { return std::ptr::null_mut(); }
-    let watch = Watched { detectors, scene, rows: Mutex::new(Vec::new()) };
+    if Watching::new(&scene, None, &detectors).is_err() { return std::ptr::null_mut(); }
+    // usually hundreds of dates are checked for each satellite and day
+    let quick = span.filter(|&(a, b)| scene.grids.is_none() && Search::quick(&ctx.earth, 100 * n, b.since(a)));
+    let tables = quick.and_then(|(a, b)| self::grids(true, a, b));
+    let rough = tables.as_ref().map(|g| Scene { grids: Some(g), ..scene });
+    let watch = Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) };
     if unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, Some(&watch)) } < 0 { return std::ptr::null_mut(); }
     let mut rows = watch.rows.into_inner().unwrap();
     rows.sort_by_key(|r| r.satellite);

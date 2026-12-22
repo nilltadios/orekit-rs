@@ -70,6 +70,9 @@ pub(crate) trait Track {
     fn at(&mut self, t: Self::Time) -> At<Self::Time, Self::State>;
     /// The function of event number `event`.
     fn switch(&mut self, event: usize, at: &At<Self::Time, Self::State>) -> f64;
+    /// The same, or another value of which only the sign is right, if that is quicker to find. The search needs true values
+    /// only around events.
+    fn sign(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// What to do about an event that occurs, given what it asks for.
@@ -91,6 +94,7 @@ pub(crate) struct EventState<T> {
     event: Event,
     forward: bool,
     last: Option<(T, f64)>,
+    last_sign: Option<(T, f64)>,
     /// Time and value already dealt with.
     t0: T, g0: f64, positive: bool,
     pending: Option<Pending<T>>,
@@ -103,7 +107,7 @@ struct Pending<T> { t: T, stop: T, after: (T, f64), increasing: bool }
 
 impl<T: Clock> EventState<T> {
     pub fn new(event: Event, forward: bool, start: T) -> Self {
-        Self { event, forward, last: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
+        Self { event, forward, last: None, last_sign: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
     }
 
     fn g<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
@@ -111,6 +115,13 @@ impl<T: Clock> EventState<T> {
             Some((t, g)) if t == at.0 => g,
             _ => { let g = track.switch(i, at); self.last = Some((at.0, g)); g }
         }
+    }
+    /// A value with the right sign.
+    fn sign<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
+        if let Some((_, g)) = [self.last, self.last_sign].into_iter().flatten().find(|l| l.0 == at.0) { return g; }
+        let Some(g) = track.sign(i, at) else { return self.g(i, at, track) };
+        self.last_sign = Some((at.0, g));
+        g
     }
     fn g_at(&mut self, i: usize, t: T, track: &mut impl Track<Time = T>) -> f64 {
         let at = track.at(t);
@@ -151,7 +162,7 @@ impl<T: Clock> EventState<T> {
         loop {
             let next = next_check(last.0, to.0, track.max_check(i, &last).unwrap_or(self.event.max_check));
             let here = next.map_or(*to, |t| track.at(t));
-            let b = (here.0, self.g(i, &here, track));
+            let b = (here.0, self.sign(i, &here, track));
             if b.1 == 0.0 || self.positive != (b.1 > 0.0) {
                 if self.locate(i, a, b, track)? { return Ok(true); }
             } else { a = b; }
@@ -160,7 +171,7 @@ impl<T: Clock> EventState<T> {
         }
     }
 
-    /// Locates a crossing between `a` and `b`; false if the function only touches zero.
+    /// Locates a crossing between `a` and `b`, of whose values only the signs count; false if the function only touches zero.
     fn locate(&mut self, i: usize, a: (T, f64), b: (T, f64), track: &mut impl Track<Time = T>) -> Result<bool, Lost<T>> {
         // the reference gives up as well if the function is not a number here
         if !(a.1 == 0.0 || b.1 == 0.0 || a.1 > 0.0 && b.1 < 0.0 || a.1 < 0.0 && b.1 > 0.0) { return Err(Lost(b.0)); }
@@ -208,7 +219,7 @@ impl<T: Clock> EventState<T> {
     fn advance<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         let mut first = false;
         if !self.earliest.is_some_and(|e| self.before(at.0, e)) {
-            let g = self.g(i, at, track);
+            let g = self.sign(i, at, track);
             if (g > 0.0) == self.positive { self.g0 = g; } else {
                 let old = self.pending.map(|p| p.t);
                 first = self.locate(i, (self.t0, self.g0), (at.0, g), track)? && old != self.pending.map(|p| p.t);

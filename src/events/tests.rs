@@ -1,6 +1,6 @@
 use super::*;
 use crate::attitude::Attitude;
-use crate::frames::{Conventions, Earth, Eop};
+use crate::frames::{Conventions, Earth, Eop, NutationGrid, TemeGrid};
 use crate::math::Rotation;
 use crate::orbits::{Elements, Keplerian};
 use crate::propagation::{integrate, propagate_watching, Action, Event, Failure, Forces, Problem, Steps, Variables};
@@ -107,6 +107,27 @@ fn odd_input_does_not_panic() {
 }
 
 #[test]
+fn interpolated_frames_only_spare_work() {
+    let (earth, from, to) = (earth(), START, START.shifted(period() * 6.0));
+    let tables = (NutationGrid::new(from, to), TemeGrid::new(from, to));
+    let scene = scene(&earth);
+    let rough = Scene { grids: Some(&tables), ..scene };
+    let forces = Forces { mu: MU, ..Forces::default() };
+    let (p, v) = orbit(0.1).position_velocity(MU);
+    let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-4, 1e-4, 1e-4, 1e-7, 1e-7, 1e-7, 1e-6], relative: [1e-12; 7] };
+    let detectors: Vec<Detector> = [Measure::Node(Frame::Itrf), Measure::Latitude(0.5), Measure::Altitude(6.3e5), Measure::LongitudeCrossing(1.0), Measure::Longitude(-2.0),
+        Measure::Slope { of: Box::new(Measure::Latitude(0.2)), increasing: false },
+        Measure::Enabled { of: Box::new(Measure::Latitude(0.3)), when: Box::new(Measure::Longitude(0.0)) }].map(Detector::new).into();
+    let [with, without] = [Some(&rough), None].map(|rough| {
+        let mut watching = Watching::new(&scene, rough, &detectors).unwrap();
+        propagate_watching(&forces, Variables::Cartesian, START, &[p.x, p.y, p.z, v.x, v.y, v.z, 100.0], to, &steps, &[], |_, _| {}, Some(&mut watching)).unwrap();
+        watching.found
+    });
+    assert!(with.len() > 40);
+    assert_eq!(with, without);
+}
+
+#[test]
 fn a_function_that_is_always_zero_is_given_up() {
     struct Still;
     impl Problem<1> for Still {
@@ -138,7 +159,7 @@ fn numerical_propagation_finds_the_same_events_and_stops() {
     let expected = times(&find(&[Detector::new(perigee())], 1, 3.0, 1).0);
     for stop in [false, true] {
         let detectors = [Detector { response: if stop { Response::StopIncreasing } else { Response::Continue }, ..Detector::new(perigee()) }];
-        let mut watching = Watching::new(&scene, &detectors).unwrap();
+        let mut watching = Watching::new(&scene, None, &detectors).unwrap();
         let end = START.shifted(3.0 * period());
         let last = propagate_watching(&forces, Variables::Cartesian, START, &state, end, &steps, &[], |_, _| {}, Some(&mut watching)).unwrap();
         assert_eq!(watching.found.len(), if stop { 3 } else { 6 });
@@ -146,5 +167,5 @@ fn numerical_propagation_finds_the_same_events_and_stops() {
         if stop { assert!((last.t - expected[1]).abs() < 1e-3); }
     }
     let shifted = [Detector::new(Measure::Shifted { of: Box::new(perigee()), increasing: 1.0, decreasing: 1.0, keep_date: true })];
-    assert!(Watching::new(&scene, &shifted).is_err());
+    assert!(Watching::new(&scene, None, &shifted).is_err());
 }

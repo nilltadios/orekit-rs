@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F48
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
+and E1 to E3 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
@@ -11,6 +11,8 @@ F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is n
 arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
 gives the state after it (F47).
+E1 to E3 are about event detectors: the port gives an attitude where Orekit throws (E1), forgets what filters hold as Orekit does but
+leaves counting to the caller (E2), and reports the propagation as failed instead of not ending (E3).
 
 ## Affects results
 
@@ -241,6 +243,20 @@ interpolates two days with their rates, the one for `FieldAbsoluteDate` four day
 along x and an acceleration, `LOFType.ENU.transformFromInertial` throws "cannot normalize a zero norm vector"; without
 acceleration it returns a frame with +y as east. `LOFType.east` uses `isZero`, which is false for a zero with a
 derivative. For the same reason `LofOffset.getAttitude` with ENU or NED throws there, although `getAttitudeRotation` works.
+
+**E1. Attitudes that point to the ground sometimes fail far from the Earth.** `NadirPointing.getAttitude` throws "0 is larger than the
+maximum (0)" at 10 of 2,000 places on an orbit with a semi-major axis of 10^9 m; `getAttitudeRotation` works at all of them. The message
+comes from `AngularCoordinates.inverseCrossProducts`. A propagator computes the full attitude for every state it hands out, so one such
+place ends the propagation, even if nothing uses the attitude.
+
+**E2. The handler of a `BooleanDetector` starts over after every change of the state.** `BooleanDetector.reset` calls `super.init`, which
+initializes the handler again. After an impulse, `RecallLastOccurrence` on a `BooleanDetector` returns the infinite past instead of the event
+100 s before; on a plain detector it keeps the event.
+
+**E3. A propagation does not end if a filtered detector is not a number at the start.** `EventSlopeFilter` returns 0 for a function that
+is NaN, and `EventState.reinitializeBegin` moves the start by half the threshold until the function is not 0. A `FieldOfViewDetector`
+whose target has a larger radius than its distance is NaN: alone, the propagation ends without an event; in an `EventSlopeFilter` it is
+still running after 5 s.
 
 **F2. `new TimeOffset(-1e-20)` is not normalized.** It holds -1 s + 10^18 as, so `toDouble()` is 0 but `isZero()` is
 false and it compares as less than zero.

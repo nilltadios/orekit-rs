@@ -299,6 +299,49 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Event detectors and the attitudes they look at. */
+    static void detectors() throws Exception {
+        Frame gcrf = FramesFactory.getGCRF();
+        OneAxisEllipsoid earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        AbsoluteDate t0 = new AbsoluteDate(2023, 3, 17, TimeScalesFactory.getUTC());
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        AttitudeProvider nadir = new NadirPointing(gcrf, earth);
+        int bad = 0;
+        String why = "";
+        for (int i = 0; i < 2000; i++) {
+            Orbit far = new KeplerianOrbit(1e9, 0.1, 0.5, 0.3, 0.5, i * 0.00314, PositionAngleType.MEAN, gcrf, t0.shiftedBy(i * 10), mu);
+            nadir.getAttitudeRotation(far, far.getDate(), gcrf);
+            try { nadir.getAttitude(far, far.getDate(), gcrf); } catch (RuntimeException e) { bad++; why = e.getMessage(); }
+        }
+        System.out.println("E1    NadirPointing on an orbit with a = 1e9 m: getAttitude fails at " + bad + " of 2000 places (" + why + "), getAttitudeRotation at none");
+
+        Orbit low = new KeplerianOrbit(7e6, 0.001, 0.9, 0, 0, 0, PositionAngleType.MEAN, gcrf, t0, mu);
+        for (boolean combined : new boolean[] {false, true}) {
+            NumericalPropagator p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 100, 1e-3, 1e-9));
+            p.setInitialState(new SpacecraftState(low).withMass(500));
+            var latest = new org.orekit.propagation.events.handlers.RecallLastOccurrence(new ContinueOnEvent());
+            EventDetector d = new DateDetector(t0.shiftedBy(100));
+            p.addEventDetector(combined ? BooleanDetector.andCombine(d, new DateDetector(t0.shiftedBy(50))).withHandler(latest) : new DateDetector(t0.shiftedBy(100)).withHandler(latest));
+            p.addEventDetector(new ImpulseManeuver(new DateDetector(t0.shiftedBy(200)), new Vector3D(1, 0, 0), 300));
+            p.propagate(t0.shiftedBy(300));
+            System.out.println("E2    event at 100 s, impulse at 200 s, latest event according to the handler of " + (combined ? "a BooleanDetector: " : "a DateDetector: ") + latest.getLastOccurrence());
+        }
+
+        var view = new org.orekit.geometry.fov.CircularFieldOfView(Vector3D.PLUS_K, 1, 0);
+        var station = new TopocentricFrame(earth, new GeodeticPoint(0, 0, 0), "station");
+        // the target is wider than its distance, so the function is not a number
+        EventDetector wide = new FieldOfViewDetector(station, 2e7, org.orekit.propagation.events.VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV, view).withHandler(new ContinueOnEvent());
+        for (boolean filtered : new boolean[] {false, true}) {
+            KeplerianPropagator p = new KeplerianPropagator(low);
+            p.addEventDetector(filtered ? new EventSlopeFilter<>(wide, FilterType.TRIGGER_ONLY_INCREASING_EVENTS) : wide);
+            Thread run = new Thread(() -> p.propagate(t0.shiftedBy(600)));
+            run.setDaemon(true);
+            run.start();
+            run.join(5000);
+            System.out.println("E3    600 s with a detector that is not a number" + (filtered ? ", in an EventSlopeFilter: " : ": ") + (run.isAlive() ? "still running after 5 s" : "finished"));
+        }
+    }
+
     static org.orekit.data.DataSource text(String text) { return new org.orekit.data.DataSource("x", () -> new java.io.ByteArrayInputStream(text.getBytes())); }
 
     static Oem oem(String text) { return new ParserBuilder().withMu(Constants.EIGEN5C_EARTH_MU).buildOemParser().parse(text(text)); }
@@ -589,6 +632,7 @@ public final class UpstreamFindings {
         spaceWeather();
         analytical();
         events();
+        detectors();
         earth();
         elements();
         tolerances();

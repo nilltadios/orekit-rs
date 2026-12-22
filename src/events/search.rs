@@ -3,6 +3,7 @@
 use super::live::Live;
 use super::scene::{Fleet, Place, Scene, Sky, View};
 use super::{Change, Detector, Interval, Measure, Response};
+use crate::frames::{Conventions, Earth, NutationGrid, TemeGrid};
 use crate::math::Vector3;
 use crate::propagation::events::{next_check, walk, At, EventState, Lost, Track};
 use crate::propagation::{Action, Event};
@@ -33,7 +34,8 @@ pub struct Failed { pub satellite: usize, pub detector: usize, pub date: Epoch }
 
 /// Dates that propagations have in common: those checked before anything happens. Each part of a sky is computed once, by
 /// the first thread that wants it.
-struct Shared { dates: Vec<Epoch>, skies: Vec<Sky> }
+struct Shared { dates: Vec<Epoch>, skies: Vec<Sky>, /// With interpolated frames, empty if they are not used.
+    rough: Vec<Sky> }
 
 /// Limits the memory for very long searches.
 const MAX_SHARED: usize = 100_000;
@@ -61,17 +63,19 @@ impl Shared {
         }
         dates.sort();
         dates.dedup();
-        Self { skies: dates.iter().map(|&d| Sky::new(d)).collect(), dates }
+        Self { skies: dates.iter().map(|&d| Sky::new(d)).collect(), rough: Vec::new(), dates }
     }
 }
 
 /// A satellite at one date; the sky is kept here unless it is shared.
-struct Instant { date: Epoch, shared: Option<usize>, place: Place, sky: Option<Sky> }
+struct Instant { date: Epoch, shared: Option<usize>, place: Place, sky: Option<[Sky; 2]> }
 
 /// One satellite as seen by one thread. Remembers its positions at the shared dates and everything at the latest dates.
 struct Satellite<'a> {
     search: &'a Search<'a>,
     shared: &'a Shared,
+    /// With interpolated frames, for finding signs quickly.
+    rough: Option<&'a Scene<'a>>,
     index: usize,
     cursor: ResonanceCursor,
     places: Vec<Option<Place>>,
@@ -79,12 +83,14 @@ struct Satellite<'a> {
     oldest: usize,
     /// Where the motion model or a detector stopped working.
     broken: Cell<Option<Epoch>>,
+    /// The same while looking for signs, which is of no consequence.
+    ignored: Cell<Option<Epoch>>,
 }
 
 impl<'a> Satellite<'a> {
-    fn new(search: &'a Search<'a>, shared: &'a Shared) -> Self {
-        Self { search, shared, index: usize::MAX, cursor: ResonanceCursor::default(), places: vec![None; shared.dates.len()],
-            recent: [const { None }; 4], oldest: 0, broken: Cell::new(None) }
+    fn new(search: &'a Search<'a>, shared: &'a Shared, rough: Option<&'a Scene<'a>>) -> Self {
+        Self { search, shared, rough, index: usize::MAX, cursor: ResonanceCursor::default(), places: vec![None; shared.dates.len()],
+            recent: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None) }
     }
 
     fn select(&mut self, index: usize) {
@@ -103,22 +109,39 @@ impl<'a> Satellite<'a> {
 
     /// The satellite as detectors see it at a date.
     fn view(&mut self, date: Epoch) -> View<'_> {
+        let k = self.instant(date);
+        self.look(k, false)
+    }
+    /// The same with interpolated frames, if they are used.
+    fn rough(&mut self, date: Epoch) -> Option<View<'_>> {
+        self.rough?;
+        let k = self.instant(date);
+        Some(self.look(k, true))
+    }
+
+    /// Finds a date among the latest ones, or puts it there.
+    fn instant(&mut self, date: Epoch) -> usize {
         let known = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date));
-        let k = known.unwrap_or_else(|| {
+        known.unwrap_or_else(|| {
             let shared = self.shared.dates.binary_search(&date).ok();
             let place = shared.and_then(|k| self.places[k]).unwrap_or_else(|| self.compute(date));
             // failures are met again by the next propagation
             if let Some(k) = shared.filter(|_| !place.p.x.is_nan()) { self.places[k] = Some(place); }
             let k = self.oldest;
-            self.recent[k] = Some(Instant { date, shared, place, sky: if shared.is_some() { None } else { Some(Sky::new(date)) } });
+            self.recent[k] = Some(Instant { date, shared, place, sky: if shared.is_some() { None } else { Some([Sky::new(date), Sky::new(date)]) } });
             self.oldest = (k + 1) % self.recent.len();
             k
-        });
-        let Some(Instant { shared, place, sky, .. }) = &self.recent[k] else { unreachable!() };
-        let sky = sky.as_ref().or_else(|| shared.map(|k| &self.shared.skies[k]));
+        })
+    }
+
+    fn look(&self, k: usize, rough: bool) -> View<'_> {
+        let Some(Instant { date, shared, place, sky }) = &self.recent[k] else { unreachable!() };
+        let skies = if rough { &self.shared.rough } else { &self.shared.skies };
+        let sky = sky.as_ref().map(|s| &s[rough as usize]).or_else(|| shared.map(|k| &skies[k]));
         let Some(sky) = sky else { unreachable!() };
         let fleet = &self.search.fleet;
-        View { scene: &self.search.scene, sky, date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, frozen: false, broken: &self.broken }
+        let (scene, broken) = match self.rough.filter(|_| rough) { Some(scene) => (scene, &self.ignored), None => (&self.search.scene, &self.broken) };
+        View { scene, sky, date: *date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, frozen: false, rough, broken }
     }
 }
 
@@ -137,6 +160,11 @@ impl Track for Flight<'_, '_> {
     type State = ();
     fn at(&mut self, t: Epoch) -> At<Epoch, ()> { (t, ()) }
     fn switch(&mut self, event: usize, at: &At<Epoch, ()>) -> f64 { self.live[event].value(&self.satellite.view(at.0)) }
+    fn sign(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+        self.satellite.ignored.set(None);
+        let g = self.live[event].value(&self.satellite.rough(at.0)?);
+        (g.abs() > 0.0 && self.satellite.ignored.get().is_none()).then_some(g)
+    }
     fn max_check(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
         let search = self.satellite.search;
         let interval = &search.detectors[self.first + event].interval;
@@ -169,9 +197,15 @@ impl Search<'_> {
         // few satellites are shared out by detector
         let share = if self.together { detectors } else { (satellites * detectors).div_ceil(4 * threads).clamp(1, detectors) };
         let parts = detectors.div_ceil(share);
-        let (shared, next) = (Shared::new(self), AtomicUsize::new(0));
+        let (mut shared, next) = (Shared::new(self), AtomicUsize::new(0));
+        let scene = &self.scene;
+        let worthwhile = scene.grids.is_none() && Self::quick(scene.earth, shared.dates.len(), self.to.since(self.from));
+        let grids = worthwhile.then(|| (NutationGrid::new(self.from, self.to), TemeGrid::new(self.from, self.to)));
+        let rough = grids.as_ref().map(|g| Scene { grids: Some(g), ..*scene });
+        if worthwhile { shared.rough = shared.dates.iter().map(|&d| Sky::new(d)).collect(); }
+        let (shared, rough) = (&shared, rough.as_ref());
         let work = || {
-            let mut satellite = Satellite::new(self, &shared);
+            let mut satellite = Satellite::new(self, shared, rough);
             let (mut found, mut failed) = (Vec::new(), Vec::new());
             loop {
                 let task = next.fetch_add(1, Ordering::Relaxed);
@@ -195,6 +229,11 @@ impl Search<'_> {
         found.sort_by_key(|f| (f.satellite, if self.together { 0 } else { f.detector }));
         failed.sort_by_key(|f| (f.satellite, f.detector));
         Ok((found, failed))
+    }
+
+    /// Whether tables of the frames, ten dates and then one for every three hours, save more than they cost.
+    pub(crate) fn quick(earth: &Earth, dates: usize, span: f64) -> bool {
+        earth.eop.conventions == Conventions::Iers2010 && dates as f64 > 30.0 + span.abs() / 5000.0
     }
 
     /// One propagation.
