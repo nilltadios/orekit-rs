@@ -405,7 +405,7 @@ try EarthModels $m "[parabola(0, 0), parabola(1, 0)" "[parabola(0, 0), parabola(
 try EarthModels $m "x[1..4].iter().filter(|&&k| k <= v)" "x[1..4].iter().filter(|&&k| k < v)"
 m=src/ionosphere/vtec.rs
 try EarthModels $m "n.min(self.order)" "n.min(self.order - 1)"
-try EarthModels $m "let content = if content > 0.0 { content } else { 0.0 };" ""
+try EarthModels $m "let content = if content <= 0.0 { 0.0 } else { content };" ""
 try EarthModels $m "RADIUS: f64 = 6370000.0" "RADIUS: f64 = 6371000.0"
 try EarthModels $m "r < 0.0 && -across > tan(FRAC_PI_2 + r)" "false"
 try EarthModels src/troposphere/mod.rs "2.631308369336913E35" "2.6313083693369E35"
