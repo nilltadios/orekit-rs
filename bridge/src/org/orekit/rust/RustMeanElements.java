@@ -37,7 +37,7 @@ public final class RustMeanElements {
             return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
         }
 
-        private MemorySegment write(Arena arena) {
+        MemorySegment write(Arena arena) {
             MemorySegment s = arena.allocate(112, 8);
             s.set(JAVA_DOUBLE, 0, mu);
             UnnormalizedSphericalHarmonicsProvider[] fields = {zonal, tesseral, j2Squared};
@@ -114,7 +114,7 @@ public final class RustMeanElements {
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    private static MemorySegment writeJobs(Arena arena, List<Job> jobs) {
+    static MemorySegment writeJobs(Arena arena, List<Job> jobs) {
         MemorySegment all = arena.allocate((long) JOB * jobs.size(), 8);
         for (int i = 0; i < jobs.size(); i++) {
             Job j = jobs.get(i);

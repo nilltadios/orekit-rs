@@ -63,6 +63,42 @@ public final class MeanElementsParity {
         }
     }
 
+    /** What the forces depend on. */
+    record World(AbsoluteDate date, Frame body, OneAxisEllipsoid earth, RustEphemeris planets, RustWeather weather, Atmosphere harris, Atmosphere msis) {
+        static boolean has(String name, String part) { return name.startsWith("all") || name.startsWith(part); }
+
+        static UnnormalizedSphericalHarmonicsProvider field(String name, AbsoluteDate date) {
+            int degree = name.matches("(zonal|tesseral|all) .*") ? Integer.parseInt(name.replaceAll("\\D*(\\d+).*", "$1")) : 2;
+            return GravityFieldFactory.getConstantUnnormalizedProvider(degree, has(name, "tesseral") ? degree : 0, date);
+        }
+
+        static Set<RustEphemeris.Body> bodies(String name) {
+            var bodies = EnumSet.noneOf(RustEphemeris.Body.class);
+            if (has(name, "Moon")) bodies.add(RustEphemeris.Body.MOON);
+            if (has(name, "Sun")) bodies.add(RustEphemeris.Body.SUN);
+            return bodies;
+        }
+
+        List<DSSTForceModel> models(String name, Job job) {
+            var field = field(name, date);
+            var bodies = bodies(name);
+            List<DSSTForceModel> list = new ArrayList<>();
+            if (has(name, "zonal")) list.add(new DSSTZonal(body, field));
+            if (has(name, "tesseral")) list.add(new DSSTTesseral(body, RATE, field));
+            if (has(name, "J2")) list.add(new DSSTJ2SquaredClosedForm(new ZeisModel(), field));
+            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(b == RustEphemeris.Body.SUN ? CelestialBodyFactory.getSun() : CelestialBodyFactory.getMoon(), MU));
+            if (job.area() != 0) list.add(new DSSTSolarRadiationPressure(job.reflection(), job.area(), CelestialBodyFactory.getSun(), earth, MU));
+            if (job.dragArea() != 0) list.add(new DSSTAtmosphericDrag(name.startsWith("NRL") ? msis : harris, job.dragCoefficient(), job.dragArea(), MU));
+            return list;
+        }
+
+        Settings settings(String name) {
+            var field = field(name, date);
+            return new Settings(MU, has(name, "zonal") ? field : null, has(name, "tesseral") ? field : null, has(name, "J2") ? field : null, date, RATE, planets, bodies(name), name.startsWith("NRL") ? weather : null, 4,
+                Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 100, 86400 * 5, PropagationType.MEAN, PropagationType.MEAN);
+        }
+    }
+
     static Job job(SplittableRandom r, Mean m, double span, double[][] tolerances, String name) {
         boolean all = name.startsWith("all"), light = all || name.equals("sunlight"), drag = all || name.contains("drag");
         return new Job(m, m.date().shiftedBy(span), tolerances, light ? 1 + 20 * r.nextDouble() : 0, 1.3, drag ? 1 + 5 * r.nextDouble() : 0, 2.2);
@@ -147,24 +183,9 @@ public final class MeanElementsParity {
             Atmosphere harris = new HarrisPriester(CelestialBodyFactory.getSun(), earth);
             Atmosphere msis = new NRLMSISE00(new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES), CelestialBodyFactory.getSun(), earth);
             for (String name : List.of("zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20", "sunlight", "Harris-Priester drag", "NRLMSISE-00 drag", "all 8x8")) {
-                int degree = name.matches("(zonal|tesseral|all) .*") ? Integer.parseInt(name.replaceAll("\\D*(\\d+).*", "$1")) : 2;
-                boolean all = name.startsWith("all"), zonal = all || name.startsWith("zonal"), tesseral = all || name.startsWith("tesseral"), j2 = all || name.startsWith("J2");
-                var field = GravityFieldFactory.getConstantUnnormalizedProvider(degree, tesseral ? degree : 0, date);
-                var bodies = EnumSet.noneOf(RustEphemeris.Body.class);
-                if (all || name.equals("Moon")) bodies.add(RustEphemeris.Body.MOON);
-                if (all || name.equals("Sun")) bodies.add(RustEphemeris.Body.SUN);
-                Function<Job, List<DSSTForceModel>> models = job -> {
-                    List<DSSTForceModel> list = new ArrayList<>();
-                    if (zonal) list.add(new DSSTZonal(body, field));
-                    if (tesseral) list.add(new DSSTTesseral(body, RATE, field));
-                    if (j2) list.add(new DSSTJ2SquaredClosedForm(new ZeisModel(), field));
-                    for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(b == RustEphemeris.Body.SUN ? CelestialBodyFactory.getSun() : CelestialBodyFactory.getMoon(), MU));
-                    if (job.area() != 0) list.add(new DSSTSolarRadiationPressure(job.reflection(), job.area(), CelestialBodyFactory.getSun(), earth, MU));
-                    if (job.dragArea() != 0) list.add(new DSSTAtmosphericDrag(name.startsWith("NRL") ? msis : harris, job.dragCoefficient(), job.dragArea(), MU));
-                    return list;
-                };
-                Settings set = new Settings(MU, zonal ? field : null, tesseral ? field : null, j2 ? field : null, date, RATE, planets, bodies, name.startsWith("NRL") ? weather : null, 4,
-                    Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 100, 86400 * 5, PropagationType.MEAN, PropagationType.MEAN);
+                var world = new World(date, body, earth, planets, weather, harris, msis);
+                Function<Job, List<DSSTForceModel>> models = job -> world.models(name, job);
+                Settings set = world.settings(name);
 
                 SplittableRandom r = new SplittableRandom(name.hashCode());
                 List<Job> jobs = new ArrayList<>();

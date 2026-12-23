@@ -27,21 +27,32 @@ impl Spread {
     fn others(&self) -> f64 { 1.0 / (2.0 * self.factor) }
 
     /// Points with this mean and covariance. `None` if the covariance is negative.
-    fn points(&self, mean: &[f64], covariance: &Matrix) -> Option<Matrix> {
+    pub(super) fn points(&self, mean: &[f64], covariance: &Matrix) -> Option<Matrix> {
         let columns = transposed(&root(covariance, self.factor)?);
         let moved = |sign: f64| columns.iter().map(move |c| mean.iter().zip(c).map(|(m, x)| m + sign * x).collect());
         Some([mean.to_vec()].into_iter().chain(moved(1.0)).chain(moved(-1.0)).collect())
     }
 
-    fn mean(&self, points: &Matrix) -> Vec<f64> {
+    pub(super) fn mean(&self, points: &Matrix) -> Vec<f64> {
         (0..points[0].len()).map(|j| points.iter().enumerate().fold(0.0, |sum, (i, p)| sum + p[j] * if i == 0 { self.middle } else { self.others() })).collect()
     }
 
     /// Covariance between two sets of points with these means.
-    fn covariance(&self, (a, mean_a): (&Matrix, &[f64]), (b, mean_b): (&Matrix, &[f64])) -> Matrix {
+    pub(super) fn covariance(&self, (a, mean_a): (&Matrix, &[f64]), (b, mean_b): (&Matrix, &[f64])) -> Matrix {
         let weight = |i: usize| if i == 0 { self.middle_covariance } else { self.others() };
         (0..mean_a.len()).map(|j| (0..mean_b.len()).map(|k| a.iter().zip(b).enumerate()
             .fold(0.0, |sum, (i, (a, b))| sum + (a[j] - mean_a[j]) * (b[k] - mean_b[k]) * weight(i))).collect()).collect()
+    }
+
+    /// Corrects a prediction, given `points` around it, what each should give, with the mean and the covariance of these, and how far the measurement is from that.
+    pub(super) fn correct(&self, points: &Matrix, (mean, covariance): (&mut [f64], &mut Matrix), (estimates, expected, difference): (&Matrix, &[f64], &Matrix), innovation: &[f64]) -> Result<(), Unfit> {
+        let mut gain = transposed(&self.covariance((points, mean), (estimates, expected)));
+        if !solve(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        let gain = transposed(&gain);
+        for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_by_four(row, innovation); }
+        let known_better = by_transposed(&product(&gain, difference), &gain, dot_by_four);
+        for (row, better) in covariance.iter_mut().zip(known_better) { for (c, b) in row.iter_mut().zip(better) { *c -= b; } }
+        Ok(())
     }
 }
 
@@ -97,7 +108,8 @@ impl Filter<'_> {
         let model = self.model;
         let mut mean = spread.mean(points);
         let mut covariance = spread.covariance((points, &mean), (points, &mean));
-        for (row, noise) in covariance.iter_mut().zip(&self.noise) { for (c, n) in row.iter_mut().zip(noise) { *c += n; } }
+        let state = self.values(&mut mean.clone(), known).0;
+        self.add_noise(&mut covariance, o.date, &state, &[0.0; 7]);
         let before = match self.steps { None => None, _ => Some(Predicted::new(&mean, &covariance, transposed(&spread.covariance((prior, &spread.mean(prior)), (points, &mean))))?) };
 
         let points = spread.points(&mean, &covariance).ok_or(Unfit::Negative)?;
@@ -117,13 +129,8 @@ impl Filter<'_> {
         let deviations: Vec<f64> = (0..width).map(|j| difference[j][j].sqrt()).collect();
         let left_out = o.is_outlier(&last, self.count + 1, None) || o.is_outlier(&predicted, self.count + 1, Some(&deviations));
         if !left_out {
-            let mut gain = transposed(&spread.covariance((&points, &mean), (&estimates, &expected)));
-            if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
-            let gain = transposed(&gain);
             let innovation: Vec<f64> = (0..width).map(|j| (o.value[j] - predicted[j]) / o.sigma[j]).collect();
-            for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_by_four(row, &innovation); }
-            let known_better = by_transposed(&product(&gain, &difference), &gain, dot_by_four);
-            for (row, better) in covariance.iter_mut().zip(known_better) { for (c, b) in row.iter_mut().zip(better) { *c -= b; } }
+            spread.correct(&points, (&mut mean, &mut covariance), (&estimates, &expected, &difference), &innovation)?;
         }
 
         let (state, parameters) = self.values(&mut mean, known);

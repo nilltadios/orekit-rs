@@ -130,7 +130,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let earth = Earth { utc, eop: Eop::EMPTY };
         let state = [7e6, 0.0, 3e5, 100.0, 5e3, 5.5e3];
-        let at = |s: [f64; 6]| Satellite { date: Epoch::J2000, position: Vector3::new(s[0], s[1], s[2]), velocity: Vector3::new(s[3], s[4], s[5]), acceleration: Vector3::ZERO, mu: 3.986004415e14, clock: Clock::PERFECT };
+        let at = |s: [f64; 6]| Satellite { date: Epoch::J2000, position: Vector3::new(s[0], s[1], s[2]), velocity: Vector3::new(s[3], s[4], s[5]), acceleration: Vector3::ZERO, mu: 3.986004415e14, clock: Clock::PERFECT, elements: None };
         let below = Ellipsoid::WGS84.geodetic(earth.gcrf_to_itrf(Epoch::J2000, None).rotation.apply(at(state).position));
         for (away, model) in [(0.05, Model::ModifiedSaastamoinen), (0.15, Model::ModifiedSaastamoinen), (0.1, Model::marini_murray(0.532)), (-0.2, Model::mendes_pavlis(1.064))] {
             let observer = Observer::new(Ellipsoid::WGS84, below.latitude + away, below.longitude, 300.0);

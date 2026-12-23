@@ -12,7 +12,7 @@ use std::f64::consts::PI;
 
 /// Mean elements whose longitude is mean or true, which decides how the other longitudes are rounded.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Orbit(Equinoctial);
+pub(crate) struct Orbit(Equinoctial);
 
 impl Orbit {
     pub fn mean(&[a, ex, ey, hx, hy, longitude, _]: &State) -> Self { Self(Equinoctial { a, ex, ey, hx, hy, longitude, kind: Anomaly::Mean }) }
@@ -68,8 +68,14 @@ impl<'a> ShortPeriods<'a> {
     pub(super) fn none(earth: &'a Earth) -> Self { Self { earth, dates: Vec::new(), terms: Vec::new() } }
 
     /// Osculating elements for mean ones.
-    pub(super) fn add_to(&self, date: Epoch, orbit: &Orbit, mass: f64) -> State {
-        let mut state = orbit.state(mass);
+    pub(super) fn add_to(&self, date: Epoch, orbit: &Orbit, mass: f64) -> State { self.sum(date, orbit, orbit.state(mass)) }
+
+    /// How much larger the osculating elements are than the mean ones.
+    pub(crate) fn differences(&self, date: Epoch, orbit: &Orbit) -> Elements { let [a, k, h, q, p, l, _] = self.sum(date, orbit, [0.0; 7]); [a, k, h, q, p, l] }
+
+    /// Adds the terms of one force after the other to `sum`.
+    fn sum(&self, date: Epoch, orbit: &Orbit, mut all: State) -> State {
+        let state = orbit.state(0.0);
         let (mean, eccentric, true_) = (state[5], orbit.longitude(Anomaly::Eccentric), orbit.longitude(Anomaly::True));
         let x = Auxiliary::of(&state);
         let since: Vec<f64> = self.dates.iter().map(|d| d.since(date)).collect();
@@ -112,9 +118,9 @@ impl<'a> ShortPeriods<'a> {
                     }
                 }
             }
-            for (s, x) in state.iter_mut().zip(sum) { *s += x; }
+            for (s, x) in all.iter_mut().zip(sum) { *s += x; }
         }
-        state
+        all
     }
 }
 

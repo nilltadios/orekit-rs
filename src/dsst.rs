@@ -20,7 +20,7 @@ use crate::math::fast::{atan, normalize_angle, sin_cos};
 use crate::math::Vector3;
 use crate::propagation::{self, integrate, Failure, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
-use osculating::Orbit;
+pub(crate) use osculating::Orbit;
 use std::cell::RefCell;
 use std::f64::consts::PI;
 use surface::Surface;
@@ -130,17 +130,72 @@ impl Problem<7> for Motion<'_, '_> {
     }
 }
 
-/// Integrates mean elements (Dormand-Prince 8(5,3)). The state holds elements of the first kind; the result, and those `output` gets at the dates `wanted`, which go from the
-/// start towards the end, are of the second.
-#[allow(clippy::too_many_arguments)]
-pub fn propagate(forces: Forces, [given, kind]: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
-    let short = kind == Kind::Osculating;
+/// Gives that date after rounding, and the mean elements then with their slope.
+pub(crate) type Interpolate<'s> = dyn FnMut(Epoch) -> (Epoch, State, State) + 's;
+
+/// A mean orbit that can be followed step by step.
+pub(crate) struct Mean<'a> { motion: Motion<'a, 'a>, state: State }
+
+struct Walk<'a, F> { motion: Motion<'a, 'a>, see: F, stopped: bool }
+
+impl<F: FnMut(Epoch, &ShortPeriods, &mut Interpolate) -> bool> Problem<7> for Walk<'_, F> {
+    fn slope(&mut self, t: f64, y: &State) -> State { if self.stopped { [f64::NAN; 7] } else { self.motion.slope(t, y) } }
+    fn every_point(&self) -> bool { self.motion.every_point() }
+    fn accepted(&mut self, step: &mut Step<7>) {
+        let Self { motion, see, stopped } = self;
+        if *stopped { return; }
+        let start = motion.start;
+        let end = start.shifted(step.t1);
+        let short = motion.averaged.short_periods(&[(end, Orbit::mean(&step.y1), step.y1[6])]);
+        *stopped = !see(end, &short, &mut |date| {
+            let t = date.since(start);
+            let y = step.at(t, motion).1;
+            (start.shifted(t), y, step.rates(t))
+        });
+    }
+}
+
+impl<'a> Mean<'a> {
+    pub fn new(forces: Forces<'a>, given: Kind, date: Epoch, state: &State) -> Result<Self, Failure> {
+        let (first, averaged) = begin(forces, given, date, state, false)?;
+        Ok(Self { motion: Motion { averaged, start: date, short: None }, state: first.state(state[6]) })
+    }
+
+    pub fn state(&self) -> &State { &self.state }
+
+    /// Goes to another date.
+    pub fn advance(&mut self, date: Epoch, steps: &Steps<7>) -> Result<(), Failure> {
+        let duration = date.since(self.motion.start);
+        self.state = integrate(&mut self.motion, &self.state, duration, steps, &[], |_, _, _| ())?.y;
+        self.motion.start = date;
+        Ok(())
+    }
+
+    /// Shows each step up to `end`: the date at which it ends, the short-period terms there, and the elements inside. Stops when `see` returns false.
+    pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(Epoch, &ShortPeriods, &mut Interpolate) -> bool) -> Result<(), Failure> {
+        let Motion { averaged, start, .. } = self.motion;
+        let averaged = averaged.again(start, &self.state, true).ok_or(Failure::Singular)?;
+        let mut walk = Walk { motion: Motion { averaged, start, short: None }, see, stopped: false };
+        match integrate(&mut walk, &self.state, end.since(start), steps, &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
+    }
+}
+
+/// The mean orbit at the start and the averaged equations, with short-period terms if they are wanted.
+fn begin<'a>(forces: Forces<'a>, given: Kind, start: Epoch, state: &State, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
     let (first, averaged) = if given == Kind::Osculating {
         let (orbit, averaged) = osculating::converted(forces, start, state).ok_or(Failure::Singular)?;
         let averaged = averaged.again(start, &orbit.state(state[6]), short);
         (orbit, averaged)
     } else { (Orbit::mean(state), Averaged::new(forces, start, state, short)) };
-    let mut averaged = averaged.ok_or(Failure::Singular)?;
+    Ok((first, averaged.ok_or(Failure::Singular)?))
+}
+
+/// Integrates mean elements (Dormand-Prince 8(5,3)). The state holds elements of the first kind; the result, and those `output` gets at the dates `wanted`, which go from the
+/// start towards the end, are of the second.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate(forces: Forces, [given, kind]: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
+    let short = kind == Kind::Osculating;
+    let (first, mut averaged) = begin(forces, given, start, state, short)?;
     let at_start = if short { averaged.short_periods(&[(start, first, state[6])]) } else { ShortPeriods::none(forces.earth) };
     let near = RefCell::new(at_start.clone());
     let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();

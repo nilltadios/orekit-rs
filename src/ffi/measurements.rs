@@ -83,7 +83,7 @@ fn observer(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3]) -> Obse
 
 fn satellite(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock) -> Satellite {
     let part = |j: usize| Vector3::new(s[j], s[j + 1], s[j + 2]);
-    Satellite { date, position: part(0), velocity: part(3), acceleration: part(6), mu, clock }
+    Satellite { date, position: part(0), velocity: part(3), acceleration: part(6), mu, clock, elements: None }
 }
 
 impl Measurement {
