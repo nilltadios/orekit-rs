@@ -5,9 +5,10 @@
 //! (F102), and the probabilities of bootstrapping are those of the inverse covariance (F103). A covariance that is not positive definite is
 //! refused, where Orekit gives numbers without meaning or never returns (F104).
 use crate::math::fast::{pow, powi, rint};
-use crate::math::matrix::{decompose, identity, solve as solve_linear};
+use crate::math::matrix::{decompose, identity, least_squares, solve as solve_linear};
 use crate::math::special::erf;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Method {
@@ -48,16 +49,65 @@ pub enum Failure {
 }
 
 /// The integers to fix ambiguities at, if the squared distance of the best candidate is at most `ratio` times that of the second. The covariance
-/// is that of the ambiguities alone; with other parameters in it Orekit fails (F105).
+/// is that of the ambiguities alone; see [`corrections`] for other parameters.
 pub fn fix(method: Method, ratio: f64, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Option<Vec<i64>>, Failure> {
-    let mut found = candidates(method, 2, estimates, &covariance).ok_or(Failure::NoCandidates)?;
     // not the same as larger, if both are zero
-    if found.len() < 2 || !(found[0].distance / found[1].distance <= ratio) { return Ok(None); }
-    let n = estimates.len();
-    let mut columns: Vec<Vec<f64>> = (0..n).map(|j| (0..n).map(|i| covariance(i.max(j), i.min(j))).collect()).collect();
-    if !decompose(&mut columns, &mut vec![0.0; n], SINGULAR) { return Err(Failure::Singular); }
-    Ok(Some(found.swap_remove(0).integers))
+    fix_by(method, 2, |found| (found[0].distance / found[1].distance <= ratio).then_some(0), estimates, covariance)
 }
+
+/// The same with another test, which gets `count` candidates and may choose one of them.
+pub fn fix_by(method: Method, count: usize, choose: impl FnOnce(&[Candidate]) -> Option<usize>, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Option<Vec<i64>>, Failure> {
+    let mut found = candidates(method, count, estimates, &covariance).ok_or(Failure::NoCandidates)?;
+    if found.len() < count { return Ok(None); }
+    let Some(chosen) = choose(&found) else { return Ok(None) };
+    if !decompose(&mut columns(estimates.len(), covariance), &mut vec![0.0; estimates.len()], SINGULAR) { return Err(Failure::Singular); }
+    Ok(Some(found.swap_remove(chosen).integers))
+}
+
+fn columns(n: usize, covariance: impl Fn(usize, usize) -> f64) -> Vec<Vec<f64>> { (0..n).map(|j| (0..n).map(|i| covariance(i.max(j), i.min(j))).collect()).collect() }
+
+/// What to subtract from `others` more parameters of the same estimation after ambiguities were fixed at integers. `cross(i, k)` is the covariance of the
+/// further parameter `i` and the ambiguity `k`. `None` if the covariance of the ambiguities is singular. Orekit has the same in mind, but fails (F105).
+pub fn corrections(estimates: &[f64], integers: &[i64], covariance: impl Fn(usize, usize) -> f64, others: usize, cross: impl Fn(usize, usize) -> f64) -> Option<Vec<f64>> {
+    let n = estimates.len();
+    let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - z as f64).collect();
+    let mut x = vec![0.0; n];
+    if !least_squares(&mut columns(n, covariance), &mut gaps, &mut x, SINGULAR) { return None; }
+    Some((0..others).map(|i| (0..n).fold(0.0, |sum, k| sum + cross(i, k) * x[k])).collect())
+}
+
+/// An ambiguity of a signal on its way from an emitter to a receiver, as Orekit's `AmbiguityDriver`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ambiguity { pub emitter: String, pub receiver: String, pub wavelength: f64, pub value: f64 }
+
+impl Ambiguity {
+    /// The name that Orekit gives to the parameter: it ends with the frequency in units of 10.23 MHz.
+    pub fn name(&self) -> String {
+        let f = crate::measurements::C / (self.wavelength * F0);
+        // halves of the shortest digits are rounded up
+        let digits = f.to_string();
+        let half = digits.split_once('.').is_some_and(|(_, d)| d.len() == 3 && d.ends_with('5'));
+        format!("ambiguity-{}-{}-{:.2}", self.emitter, self.receiver, if half { f + f64::copysign(1e-3, f) } else { f })
+    }
+}
+
+/// All ambiguities of some measurements, each of them once, as Orekit's `AmbiguityCache`: those of wavelengths that differ in the last digit are not the same.
+#[derive(Clone, Debug, Default)]
+pub struct Ambiguities { pub all: Vec<Ambiguity>, places: HashMap<(String, String, u64), usize> }
+
+impl Ambiguities {
+    /// The place of an ambiguity in `all`, where it is added with a value of 0 if it is new.
+    pub fn place(&mut self, emitter: &str, receiver: &str, wavelength: f64) -> usize {
+        let key = (emitter.to_string(), receiver.to_string(), wavelength.to_bits());
+        *self.places.entry(key).or_insert_with(|| {
+            self.all.push(Ambiguity { emitter: emitter.to_string(), receiver: receiver.to_string(), wavelength, value: 0.0 });
+            self.all.len() - 1
+        })
+    }
+}
+
+/// Base frequency of navigation satellites (Hz).
+const F0: f64 = 1.023e7;
 
 const SINGULAR: f64 = 1.0e-10;
 

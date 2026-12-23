@@ -164,9 +164,9 @@ files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 Si
   StationObservableSpecificSignalBias SinexEopEntry=.7
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType AbstractSingleFrequencyCombination PhaseMinusCodeCombination GRAPHICCombination
-  AbstractLambdaMethod=.9 LambdaMethod ModifiedLambdaMethod IntegerBootstrapping AlternatingSampler IntegerLeastSquareSolution AmbiguitySolver=.5 SimpleRatioAmbiguityAcceptance
+  AbstractLambdaMethod=.9 LambdaMethod ModifiedLambdaMethod IntegerBootstrapping AlternatingSampler IntegerLeastSquareSolution AmbiguitySolver=.9 SimpleRatioAmbiguityAcceptance AmbiguityDriver AmbiguityCache
   AbstractCycleSlipDetector CycleSlipDetectorResults GeometryFreeCycleSlipDetector PhaseMinusCodeCycleSlipDetector
-estimation/measurements/filtering: HatchFilter=.8 SingleFrequencyHatchFilter=.9 DualFrequencyHatchFilter=.8 SingleFrequencySmoother=.9 DualFrequencySmoother=.9 SmoothedObservationDataSet
+estimation/measurements/filtering: HatchFilter=.8 SingleFrequencyHatchFilter=.9 DualFrequencyHatchFilter=.8 SingleFrequencySmoother=.9 DualFrequencySmoother=.9 SmoothedObservationDataSet ElevationFilter ResidualFilter
 gnss/attitude: AbstractGNSSAttitudeProvider=.6 BeidouGeo=.6 BeidouIGSO=.6 BeidouMeo=.6 GenericGNSS=.6 Glonass=.6 GNSSAttitudeContext=.9 GNSSAttitudeProvider GPSBlockIIA=.6 GPSBlockIIF=.6
   GPSBlockIIR=.6 Galileo=.6 TurnSpan
 gnss/metric/parser: DataType RtcmDataField IgsSsrDataField Units RtcmMessageType=.9 IgsSsrMessageType=.9 RtcmMessagesParser=.5 IgsSsrMessagesParser=.5 AbstractEncodedMessage ByteArrayEncodedMessage

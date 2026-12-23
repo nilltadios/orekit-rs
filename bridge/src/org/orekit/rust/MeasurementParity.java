@@ -36,6 +36,57 @@ public final class MeasurementParity {
         return bad;
     }
 
+    /** What {@code ElevationFilter} and {@code ResidualFilter} keep, also right at the limits. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static long filters(RustContext ctx, OneAxisEllipsoid earth, String name, List<Measurement> all, List<ObservedMeasurement<?>> same, List<SpacecraftState> states, SplittableRandom r) {
+        int n = all.size();
+        double[][] values = RustMeasurements.values(ctx, earth, MU, all), observed = new double[n][2], limits = new double[n][2];
+        double threshold = r.nextDouble() * 5, elevation = r.nextDouble() - 0.5;
+        double[] own = new double[n];
+        int[] wantAbove = new int[n], wantClose = new int[n];
+        List<Measurement> changed = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Measurement m = all.get(i);
+            int width = same.get(i).getDimension();
+            double[] sigma = {0.1 + r.nextDouble(), 0.1 + r.nextDouble()};
+            for (int j = 0; j < width; j++) observed[i][j] = values[i][j] + (r.nextInt(8) == 0 ? 0 : r.nextInt(5) == 0 ? threshold * sigma[j] : (r.nextDouble() - 0.5) * 3 * threshold * sigma[j]);
+            boolean scaling = r.nextBoolean();
+            for (int j = 0; j < 2; j++) limits[i][j] = scaling ? threshold * sigma[j] : threshold;
+            var station = new GroundStation(new TopocentricFrame(earth, m.station(), "station"));
+            for (ParameterDriver d : station.getParametersDrivers()) d.setReferenceDate(m.stateDate());
+            ObservableSatellite satellite = new ObservableSatellite(0);
+            for (ParameterDriver d : satellite.getParametersDrivers()) d.setReferenceDate(m.stateDate());
+            double[] one = {1, 1};
+            ObservedMeasurement o = switch (m.kind()) {
+                case RANGE -> new Range(station, m.twoWay(), m.date(), observed[i][0], sigma[0], 1, satellite);
+                case RANGE_RATE -> new RangeRate(station, m.date(), observed[i][0], sigma[0], 1, m.twoWay(), satellite);
+                case AZIMUTH_ELEVATION -> new AngularAzEl(station, m.date(), observed[i], sigma, one, satellite);
+                case RA_DEC -> new AngularRaDec(station, ((AngularRaDec) same.get(i)).getReferenceFrame(), m.date(), observed[i], sigma, one, satellite);
+            };
+            // angles are given near the observed one
+            changed.add(new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), m.kind().ordinal() < 2 ? m.near() : observed[i][0], m.axes()));
+            try { new org.orekit.estimation.measurements.filtering.ResidualFilter(threshold, scaling).filter(o, states.get(i)); wantClose[i] = o.isEnabled() ? 1 : 0; } catch (RuntimeException e) { wantClose[i] = -1; }
+            o.setEnabled(true);
+            // every eighth is right at the limit
+            own[i] = i % 8 == 0 ? earthElevation(station, states.get(i)) : elevation;
+            new org.orekit.estimation.measurements.filtering.ElevationFilter(station, own[i]).filter(o, states.get(i));
+            wantAbove[i] = o.isEnabled() ? 1 : 0;
+        }
+        int[] close = RustMeasurements.close(ctx, earth, MU, changed, observed, limits), above = RustMeasurements.above(ctx, earth, MU, changed, elevation);
+        long bad = 0, kept = 0, high = 0;
+        for (int i = 0; i < n; i++) {
+            if (own[i] != elevation) above[i] = RustMeasurements.above(ctx, earth, MU, List.of(changed.get(i)), own[i])[0];
+            if (close[i] != wantClose[i]) bad++;
+            if (above[i] != wantAbove[i]) bad++;
+            kept += close[i] == 1 ? 1 : 0;
+            high += above[i];
+        }
+        System.out.printf("%-4s %s, filters: %,d of %,d near the expected values, %,d above the elevation, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, kept, n, high, bad);
+        return bad;
+    }
+
+    static double earthElevation(GroundStation station, SpacecraftState s) { return s.getPosition(station.getBaseFrame()).getDelta(); }
+
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 10_000;
         Path data = Setup.orekitData();
@@ -91,6 +142,7 @@ public final class MeasurementParity {
                     }
                     return row;
                 });
+                failures += filters(ctx, earth, name, all.subList(0, n / 2), same, states, r);
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

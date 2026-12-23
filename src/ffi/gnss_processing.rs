@@ -2,7 +2,7 @@
 use super::gnss_files::GnssFile;
 use crate::ellipsoid::Ellipsoid;
 use crate::events::Mask;
-use crate::gnss::ambiguity::{candidates, fix, Failure, Method};
+use crate::gnss::ambiguity::{candidates, corrections, fix, Ambiguities, Failure, Method};
 use crate::gnss::dop::Dop;
 use crate::gnss::slips::{Detector, Series};
 use crate::gnss::smoothing::{Aid, Smoothed, Smoother};
@@ -41,6 +41,37 @@ pub unsafe extern "C" fn orekit_rs_fix_ambiguities(id: i32, least: f64, ratio: f
         Err(Failure::NoCandidates) => -1,
         Err(Failure::Singular) => -2,
     }
+}
+
+/// What to subtract from `m` other parameters after `n` ambiguities were fixed at `integers`. `cross` (`m` x `n`) has their covariances with the ambiguities by rows.
+/// Returns 0, or 1 if the covariance is singular.
+/// # Safety
+/// `estimates` and `integers` must point to `n` numbers, `covariance` to `n * n`, `cross` to `m * n` and `out` to `m`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ambiguity_corrections(n: usize, estimates: *const f64, integers: *const i64, covariance: *const f64, m: usize, cross: *const f64, out: *mut f64) -> i32 {
+    let (estimates, integers) = unsafe { (slice::from_raw_parts(estimates, n), slice::from_raw_parts(integers, n)) };
+    let (covariance, cross) = unsafe { (slice::from_raw_parts(covariance, n * n), slice::from_raw_parts(cross, m * n)) };
+    let Some(all) = corrections(estimates, integers, |i, j| covariance[i * n + j], m, |i, k| cross[i * n + k]) else { return 1 };
+    unsafe { slice::from_raw_parts_mut(out, m) }.copy_from_slice(&all);
+    0
+}
+
+/// Places of `n` ambiguities in a list that has each of them once. `text` (`length` bytes) has a line for the emitter and one for the receiver of each. The names of the
+/// parameters go to `names`, a line for each different one, if there is `room` for them. Returns the number of bytes of all names, or -1 for a text that is too short or not UTF-8.
+/// # Safety
+/// `text` must point to `length` bytes, `wavelengths` and `places` to `n` numbers and `names` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ambiguity_places(n: usize, text: *const u8, length: usize, wavelengths: *const f64, places: *mut i64, names: *mut u8, room: usize) -> i64 {
+    let (wavelengths, places) = unsafe { (slice::from_raw_parts(wavelengths, n), slice::from_raw_parts_mut(places, n)) };
+    let Ok(text) = std::str::from_utf8(unsafe { slice::from_raw_parts(text, length) }) else { return -1 };
+    let (mut lines, mut all) = (text.lines(), Ambiguities::default());
+    for (place, &wavelength) in places.iter_mut().zip(wavelengths) {
+        let (Some(emitter), Some(receiver)) = (lines.next(), lines.next()) else { return -1 };
+        *place = all.place(emitter, receiver, wavelength) as i64;
+    }
+    let text: String = all.all.iter().map(|a| a.name() + "\n").collect();
+    if text.len() <= room { unsafe { slice::from_raw_parts_mut(names, text.len()) }.copy_from_slice(text.as_bytes()); }
+    text.len() as i64
 }
 
 /// The begin (`what` 0) or end (1) of the observations of a signal, or a slip (2).

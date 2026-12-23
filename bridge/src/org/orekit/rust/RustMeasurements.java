@@ -14,6 +14,8 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter_measurements",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS));
     private static final int SIZE = 176;
 
     private RustMeasurements() { }
@@ -35,6 +37,29 @@ public final class RustMeasurements {
 
     /** The same two values, each followed by its derivatives with respect to the position and velocity of the satellite; rounded differently, as in Orekit. */
     public static double[][] valuesWithDerivatives(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, true); }
+
+    /** Whether {@code ElevationFilter} keeps each measurement: 1 or 0. It looks at the satellite at the date of its state. */
+    public static int[] above(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, double elevation) { return filter(c, earth, mu, all, elevation, null, null); }
+
+    /**
+     * Whether {@code ResidualFilter} keeps each measurement: 1 or 0, or -1 if there is no orbit.
+     * @param observed two values for each, the second one zero for ranges and their rates
+     * @param limits how much they may differ from the expected ones
+     */
+    public static int[] close(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, double[][] observed, double[][] limits) { return filter(c, earth, mu, all, 0, observed, limits); }
+
+    private static int[] filter(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, double elevation, double[][] observed, double[][] limits) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment keep = arena.allocate(JAVA_INT, all.size());
+            if ((int) FILTER.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) all.size(), write(arena, all), elevation, pairs(arena, observed), pairs(arena, limits), keep) != 0)
+                throw new IllegalArgumentException("unknown measurement");
+            return keep.toArray(JAVA_INT);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    private static MemorySegment pairs(Arena arena, double[][] values) {
+        return values == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(values).flatMapToDouble(v -> Arrays.stream(v, 0, 2)).toArray());
+    }
 
     static MemorySegment write(Arena arena, List<Measurement> all) {
         int n = all.size();

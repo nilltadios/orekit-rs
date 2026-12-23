@@ -78,6 +78,11 @@ try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a
 try Measurement $m "let there = orbit.at(date.later(-signal.from(emission, true)?))?;" "let there = orbit.shifted(-signal.from(emission, true)?)?;"
 try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))" "self.position.scale(self.mu / r / r / r)"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
+f=src/measurements/filtering.rs
+try Measurement $f "- threshold < 0.0" "- threshold <= 0.0"
+try Measurement $f "earth.gcrf_to_itrf(s.date, None)" "earth.gcrf_to_itrf(s.date.shifted(1.0), None)"
+try Measurement $f ".abs() > limits[i]" ".abs() >= limits[i]"
+try Measurement $f "(0..2).any" "(0..1).any"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
 m=src/estimation/batch.rs
 try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
@@ -208,6 +213,12 @@ try GnssProcessing $m "radius = distance;" "radius = found[found.len().min(count
 try GnssProcessing $m "if seen >= count { found.pop(); }" "if seen > count { found.pop(); }"
 try GnssProcessing $m "1.0 / (2.0 * d[0]) - 1.0)" "1.0 / (2.0 * d[0])) - 1.0"
 try GnssProcessing $m ".distance <= ratio)" ".distance < ratio)"
+try GnssProcessing $m "if found.len() < count { return Ok(None); }" "if found.len() < 2 { return Ok(None); }"
+try GnssProcessing $m "swap_remove(chosen)" "swap_remove(0)"
+try GnssProcessing $m "let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - z as f64)" "let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - (z as f64 + 1e-15))"
+try GnssProcessing $m "sum + cross(i, k) * x[k]" "sum + cross(i, k) * (x[k] * (1.0 + f64::EPSILON))"
+try GnssProcessing $m "d.len() == 3 && d.ends_with('5')" "false"
+try GnssProcessing $m "wavelength.to_bits());" "(wavelength as f32 as f64).to_bits());"
 m=src/gnss/slips.rs
 try GnssProcessing $m "track.last = (track.last + 1) % self.count;" "track.last = track.last % self.count;"
 try GnssProcessing $m ".abs() > self.gap" ".abs() >= self.gap"

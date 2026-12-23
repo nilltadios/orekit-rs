@@ -39,6 +39,7 @@ F142 to F149 are about writing RINEX files: the port copies them, but gives an e
 F150 to F152 are about models of the Earth's environment: the port copies F150, refuses the tables of F151, and never has the mean of F152.
 F153 and F154 are about ways of a chaser around its target: the port gives only the position and velocity of F153, and copies F154.
 F155 to F162 are about optimal control: the port copies them except F155.
+NEW-1 is about ambiguities: the port copies it.
 
 ## Affects results
 
@@ -579,6 +580,9 @@ number of elevations. Without the last value for 1500 m in `tropospheric-delay.t
 **F152. Whether there is a mean solar flux at one date depends on earlier calls.** `MarshallSolarActivityFutureEstimation.getAverageFlux`
 interpolates between two midnights, and needs months up to 40 days after both. At the last midnight that has them, a new object throws
 "unable to generate new data"; after a call for an hour earlier, it returns a value.
+
+**NEW-1. `AmbiguityCache` never finds an ambiguity for a wavelength that differs in the last digit.** Its keys count wavelengths within 1 ulp as equal, but their hash codes come from all bits of the
+wavelength, so the map does not compare them. For 1000 wavelengths and their neighbours, the cache gives two ambiguities each time, both with the same name.
 
 **F146. Some numbers cannot be written.** `FastScientificFormatter` with a width of 19 gives 20 characters for negative numbers whose digits round up to 10, such as -10.000000000000e-09 for -9.9999999999999e-9, which `RinexNavigationWriter`
 then refuses as too long. For numbers from 1e308 it throws an `ArrayIndexOutOfBoundsException`.
