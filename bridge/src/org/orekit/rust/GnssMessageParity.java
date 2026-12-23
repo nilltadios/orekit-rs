@@ -245,6 +245,11 @@ public final class GnssMessageParity {
                 put(bytes, 73, 64, r.nextInt(50) == 0 ? r.nextLong() : few(r, 64, 14));
                 put(bytes, 137, 32, few(r, 32, 5));
             }
+            if (number == 1019 && r.nextInt(3) == 0) {
+                // weeks for which the time decides about the cycle of 1024 weeks
+                int day = GNSSDate.getRolloverReference().getJ2000Day() - DateComponents.GPS_EPOCH.getJ2000Day();
+                put(bytes, 18, 10, Math.floorMod(day / 7 + 512 + r.nextInt(-2, 3), 1024));
+            }
             compare(igs, r.nextInt(10) == 0 ? Arrays.copyOf(bytes, r.nextInt(bytes.length)) : bytes);
         }
         report(what);

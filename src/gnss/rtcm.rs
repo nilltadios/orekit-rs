@@ -339,10 +339,10 @@ fn glonass(b: &mut Bits, utc: &Utc) -> Result<Glonass, Failure> {
     let first = Date { year: 1996, month: 1, day: 1 }.j2000_day();
     let date = Date::from_j2000_day(first + 1461 * (n4 - 1) + nt - 1);
     let minutes = time as i32 / 60;
-    // the end of a day is allowed, as in a leap second
-    let last = (minutes == 1440) as i32;
-    let time_of_day = DateTime { date, hour: (minutes - last) / 60, minute: (minutes - last) % 60, second: TimeOffset::new(60 * last as i64, 0) };
-    let date = if minutes <= 1440 { Scale::Utc(utc).to_epoch_from(&time_of_day, 180) } else { Epoch(TimeOffset::NAN) };
+    // also the end of a day
+    let date = if minutes <= 1440 {
+        Scale::Utc(utc).to_epoch_from(&DateTime { date, hour: minutes / 60, minute: minutes % 60, second: TimeOffset::ZERO }, 180)
+    } else { Epoch(TimeOffset::NAN) };
     let state = StateMessage { prn, channel, date, time, state, clock: [-tau, drift], health };
     Ok(Glonass { state, health_available, p1, tk, bn, p2, p3, p, ln: [ln3, ln5], delta_tau, en, p4, ft, accuracy: GLONASS_ACCURACY[ft as usize], nt, m, additional, na, tau_c, n4, tau_gps })
 }
