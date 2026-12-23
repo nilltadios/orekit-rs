@@ -132,6 +132,15 @@ public final class TessellationParity {
     /** An aiming on both sides. */
     record Both(String name, TileAiming orekit, Aiming rust) { }
 
+    /** Directions that change from place to place, with none at some points. */
+    record Swirl(double azimuth, double byLongitude, double byLatitude, List<GeodeticPoint> singular) implements TileAiming {
+        @Override public List<GeodeticPoint> getSingularPoints() { return singular; }
+        @Override public Vector3D alongTileDirection(Vector3D p, GeodeticPoint g) {
+            double a = azimuth + byLongitude * Math.sin(g.getLongitude()) + byLatitude * p.getZ() / 6.4e6;
+            return new Vector3D(Math.cos(a), g.getNorth(), Math.sin(a), g.getEast());
+        }
+    }
+
     static KeplerianOrbit orbit(SplittableRandom r, AbsoluteDate date) {
         double e = r.nextInt(3) == 0 ? 0.6 * r.nextDouble() : 1e-3 * r.nextDouble();
         return new KeplerianOrbit((6.8e6 + 3e6 * r.nextDouble()) / (1 - e), e, 0.05 + 3 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(),
@@ -210,7 +219,7 @@ public final class TessellationParity {
             }
             if (i % 7 == 6) zone = new SphericalPolygonsSet(tolerance, away(center, size, 0), away(center, 0.1 * size, 1.5), away(center, size, 3), away(center, 0.1 * size, 4.7));
             Both aiming = aimings.get(r.nextInt(aimings.size()));
-            if (i % 6 == 5) { S2Point cap = zone.getEnclosingCap().getCenter(); aiming = new Both("diverted", new DivertedSingularityAiming(zone), Aiming.diverted(cap)); }
+            if (i % 6 == 5) { S2Point cap = zone.getEnclosingCap().getCenter(); aiming = new Both("diverted", new DivertedSingularityAiming(zone), i % 12 == 5 ? Aiming.diverted(cap) : Aiming.diverted(zone)); }
             double width = 6.4e6 * size * (0.05 + 0.5 * r.nextDouble()), length = 6.4e6 * size * (0.05 + 0.5 * r.nextDouble());
             double w = i % 2 == 0 ? 0 : 0.3 * width * (r.nextDouble() - 0.3), l = i % 2 == 0 ? 0 : 0.3 * length * (r.nextDouble() - 0.3);
             jobs.add(new Job(aiming, zone, 1 + r.nextInt(5), width, length, w, l, r.nextBoolean(), r.nextBoolean(), i % 4 == 3));
@@ -230,6 +239,19 @@ public final class TessellationParity {
             compare(sampled ? "points inside zones" : "tiles", cases);
         }
         System.out.printf("     Orekit gives changing results in %d of %d cases, compared with the one equal to that of Rust; %d more need too many nodes and were not compared%n", changing[0], n, changing[1]);
+    }
+
+    /** An exception from the directions of the user comes out of the tessellation. */
+    static void refusals(OneAxisEllipsoid earth) {
+        TileAiming failing = new TileAiming() {
+            @Override public List<GeodeticPoint> getSingularPoints() { return List.of(); }
+            @Override public Vector3D alongTileDirection(Vector3D p, GeodeticPoint g) { throw new UnsupportedOperationException("nowhere"); }
+        };
+        SphericalPolygonsSet zone = new SphericalPolygonsSet(1e-10, new S2Point(0, 1), new S2Point(0, 1.1), new S2Point(0.1, 1.1));
+        String said = null;
+        try (Aiming aiming = Aiming.of(failing)) { new RustTessellation(earth, aiming, 2).tessellate(zone, 1e5, 1e5, 0, 0, false, false); }
+        catch (UnsupportedOperationException e) { said = e.getMessage(); }
+        BodyFramesParity.report("an exception from directions in Java", 1, "nowhere".equals(said) ? 0 : 1, " got " + said);
     }
 
     /** The vertices with the middles between them. */
@@ -254,9 +276,14 @@ public final class TessellationParity {
                 boolean ascending = r.nextBoolean();
                 aimings.add(new Both("azimuth " + azimuth, new ConstantAzimuthAiming(earth, azimuth), Aiming.azimuth(azimuth)));
                 aimings.add(new Both("track of " + orbit, new AlongTrackAiming(earth, orbit, ascending), Aiming.alongTrack(context, earth, orbit, ascending)));
+                List<GeodeticPoint> none = new ArrayList<>(List.of(GeodeticPoint.NORTH_POLE, GeodeticPoint.SOUTH_POLE));
+                for (int k = 0; k < i % 4; k++) none.add(ground(point(r)));
+                Swirl swirl = new Swirl(7 * r.nextDouble(), r.nextDouble(), r.nextDouble(), none);
+                aimings.add(new Both(swirl.toString(), swirl, Aiming.of(swirl)));
             }
             directions(aimings, earth, r.split());
             interpolation(n, r.split());
+            refusals(earth);
             tiles(Math.max(60, n / 10), aimings, earth, r.split());
         }
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");

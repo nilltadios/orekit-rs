@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -21,6 +21,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == OtherTides ]] && cases=100
+  [[ $test == Geometry ]] && cases=6000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -600,6 +601,38 @@ try OtherTides src/tides/ocean.rs "pole && conventions == Conventions::Iers2010"
 m=src/propagation/free.rs
 try OtherTides $m "tides.update_in(*frame, date, &mut work.tides_there);" "tides.update_in(self.frame, date, &mut work.tides_there);"
 try OtherTides $m "there.rotation, there.translation + p, &mut work.gravity" "there.rotation, p, &mut work.gravity"
+m=src/events/ellipse.rs
+try Geometry $m "(1.0 - c * c).sqrt()" "sin_cos(acos(c)).0"
+try Geometry $m "if along_x >= along_y" "if along_x > along_y"
+try Geometry $m "if crude > far { return crude; }" ""
+try Geometry $m "if side.abs() < 1.0e-12 {" "if side.abs() < 1.0e-14 {"
+try Geometry $m "self.at(if sight.dot(self.major) > 0.0 { 0.0 } else { PI })" "self.at(if sight.dot(self.axes[0]) > 0.0 { 0.0 } else { PI })"
+try Geometry $m "-2.0 * f0 * f1 / (2.0 * f1 * f1 - f0 * f2)" "-f0 / f1"
+try Geometry $m "if dx * f0 > 0.0 { dx = -1.5 * f2 / f1; }" ""
+try Geometry $m "if dx.abs() < 1.0e-12 { break; }" "if dx.abs() < 1.0e-6 { break; }"
+try Geometry $m "body.crossing(line.origin, line.direction, from)" "body.crossing(from, towards - from, from)"
+try Geometry $m "met || matches!" "matches!"
+try Geometry $m "f64::from(-i) * step" "-(f64::from(i) * step)"
+try Geometry $m "if limb.is_inside(from) { return None; }" ""
+try Geometry src/math/third.rs "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
+m=src/math/sphere/cap.rs
+try Geometry $m "p.distance(self.center) <= self.radius + tolerance" "p.distance(self.center) <= self.radius"
+try Geometry $m "extreme.truncate(ball.support.len());" ""
+try Geometry $m "if d > best.1 { (*p, d) }" "if d >= best.1 { (*p, d) }"
+try Geometry $m "points[0] = p;" "points[0] = points[i];"
+try Geometry $m "if h < self.tolerance() {" "if false {"
+try Geometry $m "(1.0 + h * h - r * r) / (2.0 * h)" "0.5 * (h + (1.0 - r * r) / h)"
+try Geometry src/math/exact.rs "if zeros(d) < shift { top |= 1; }" ""
+m=src/math/sphere/boundary.rs
+try Geometry $m "self.walk(&|_| true" "self.walk(&|_| false"
+try Geometry $m "if !(offset < closest.offset) { return; }" ""
+try Geometry src/math/sphere/arcs.rs "(x - y).abs() <= tolerance" "x == *y"
+m=src/geoid.rs
+try Geometry $m "let b = a * (1.0 - self.shape.flattening);" "let b = self.polar_radius();"
+m=src/tessellation/aiming.rs
+try Tessellation $m "Self::Own(own) => own.singular.iter()" "Self::Own(_) => POLES.iter()"
+try Tessellation $m "zone.cap()?.center.opposite()" "zone.cap()?.center"
+try Tessellation src/events/scene.rs "orbit.with_mean().shifted" "orbit.shifted"
 m=src/math/sphere.rs
 try Tessellation $m "(normalize_angle(limits[j], a) - a).abs() > tolerance" "(normalize_angle(limits[j], a) - a).abs() > 0.0"
 try Tessellation $m "[low, (low + width) - low]" "[low, PI]"

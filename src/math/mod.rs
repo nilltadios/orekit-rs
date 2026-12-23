@@ -2,6 +2,7 @@
 // FastMath writes these constants out in digits; so does this copy.
 #[allow(clippy::approx_constant)]
 pub mod elliptic;
+pub(crate) mod exact;
 pub mod fast;
 pub mod eigen;
 pub mod gradient;
@@ -19,6 +20,7 @@ pub mod special;
 pub(crate) mod second;
 pub mod sphere;
 mod tables;
+pub(crate) mod third;
 pub mod vector;
 
 pub use rotation::{Convention, Rotation};

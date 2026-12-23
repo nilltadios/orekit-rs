@@ -1,21 +1,11 @@
-//! A point well inside a region: the middle of the vertices of a cell, found by following the boundary of the cell as Hipparchus does.
+//! Points well inside a region: the middle of the vertices of a cell, found by following the boundary of the cell as Hipparchus does.
+use super::outline::Outline;
 use super::tree::{Cut, Tree};
 use super::{Circle, Place, Point, Region, Unresolved};
-use crate::math::fast::{normalize_angle, TWO_PI};
 use crate::math::Vector3;
-use std::f64::consts::PI;
 
 /// A circle that bounds a cell, by its number in the tree of the region; the cell is on the `plus` side or on the other.
 struct Side { cut: Cut, plus: bool }
-
-/// The end of an edge, or the start of the next one, with the edges joined there.
-struct Vertex { location: Vector3, incoming: bool, outgoing: Option<usize> }
-
-/// A part of the boundary on the circle `side`, with the circles that cut it off at both ends.
-struct Edge { start: usize, end: usize, pole: Vector3, side: usize, before: Option<usize>, after: Option<usize> }
-
-/// Angle below which Hipparchus takes two edges for one.
-const SAME: f64 = f64::EPSILON / 2.0;
 
 /// The circles around a cell from the first cut on, each reduced to its part between those above it.
 fn sides(tree: &Tree, leaf: usize) -> Vec<Side> {
@@ -33,9 +23,9 @@ fn sides(tree: &Tree, leaf: usize) -> Vec<Side> {
     }).collect()
 }
 
-/// The edges of a cell and their vertices, in the order in which Hipparchus walks through the tree.
-fn edges(sides: &[Side], tolerance: f64) -> Result<(Vec<Edge>, Vec<Vertex>), Unresolved> {
-    let (mut edges, mut vertices): (Vec<Edge>, Vec<Vertex>) = Default::default();
+/// The boundary of a cell, with the edges in the order in which Hipparchus walks through the tree.
+fn outline(sides: &[Side], tolerance: f64) -> Result<Outline, Unresolved> {
+    let mut outline = Outline::default();
     let numbers = 0..sides.len();
     for i in numbers.clone().filter(|&i| sides[i].plus).chain(numbers.rev().filter(|&i| !sides[i].plus)) {
         let Side { cut, plus } = &sides[i];
@@ -51,69 +41,45 @@ fn edges(sides: &[Side], tolerance: f64) -> Result<(Vec<Edge>, Vec<Vertex>), Unr
             if cuts { part = kept; }
         }
         splitters.extend((0..i).rev());
-        let nearest = |v: Vector3| {
-            let offsets = splitters.iter().map(|&j| (j, sides[j].cut.circle.offset(v).abs()));
-            offsets.fold((None, f64::INFINITY), |best, (j, d)| if d < best.1 { (Some(j), d) } else { best }).0.filter(|&j| sides[j].cut.circle.offset(v).abs() <= tolerance)
-        };
-        for [from, to] in &part.arcs {
-            let (from, to) = if from == to || to - from >= TWO_PI { (0.0, TWO_PI) } else { let low = normalize_angle(*from, PI); (low, low + (to - from)) };
-            let ends = [from, to].map(|phase| part.circle.at(normalize_angle(phase, PI)).normalize());
-            let [a, b] = if *plus { [ends[1], ends[0]] } else { ends };
-            let start = vertices.len();
-            vertices.push(Vertex { location: a, incoming: false, outgoing: Some(edges.len()) });
-            vertices.push(Vertex { location: b, incoming: true, outgoing: None });
-            let pole = if *plus { -part.circle.pole } else { part.circle.pole };
-            edges.push(Edge { start, end: start + 1, pole, side: i, before: nearest(a), after: nearest(b) });
-        }
+        outline.add(&part.circle, &part.arcs, *plus, i, &|v| nearest(v, splitters.iter().map(|&j| (j, &sides[j].cut.circle)), tolerance));
     }
-    Ok((edges, vertices))
+    Ok(outline)
 }
 
-/// Joins every edge to the one after it: first by the circles where they meet, only then by distance.
-fn connect(edges: &mut [Edge], vertices: &mut [Vertex], tolerance: f64) -> Result<(), Unresolved> {
-    let follows = |a: &Edge, b: &Edge| a.after == Some(b.side) && b.before == Some(a.side);
-    let resumes = |a: &Edge, b: &Edge| a.side == b.side && a.after == b.before;
-    for pass in 0..3 {
-        for i in 0..edges.len() {
-            let end = edges[i].end;
-            if vertices[end].outgoing.is_some() { continue; }
-            let here = vertices[end].location;
-            let mut free = (0..edges.len()).filter(|&k| !vertices[edges[k].start].incoming);
-            let next = if pass < 2 {
-                let fits: &dyn Fn(&Edge, &Edge) -> bool = if pass == 0 { &follows } else { &resumes };
-                free.find(|&k| fits(&edges[i], &edges[k]) && here.dot(vertices[edges[k].start].location) > 0.0)
-            } else {
-                let distances = free.map(|k| (k, here.distance(vertices[edges[k].start].location)));
-                distances.fold(None, |best: Option<(usize, f64)>, new| if best.is_none_or(|b| new.1 < b.1) { Some(new) } else { best }).filter(|b| b.1 <= tolerance).map(|b| b.0)
-            };
-            if let Some(k) = next { edges[i].end = edges[k].start; vertices[edges[k].start].incoming = true; }
-        }
-    }
-    if edges.iter().all(|e| vertices[e.end].outgoing.is_some()) { Ok(()) } else { Err(Unresolved) }
+/// The circle that passes a point most closely, if that is within the tolerance.
+pub(super) fn nearest<'a>(v: Vector3, circles: impl Iterator<Item = (usize, &'a Circle)>, tolerance: f64) -> Option<usize> {
+    let offsets = circles.map(|(j, c)| (j, c.offset(v).abs()));
+    let best = offsets.fold((None, f64::INFINITY), |best, (j, d)| if d < best.1 { (Some(j), d) } else { best });
+    best.0.filter(|_| best.1 <= tolerance)
+}
+
+/// The boundary of a cell in the order in which its edges follow each other, from the first edge on.
+fn ring(tree: &Tree, leaf: usize) -> Result<(Outline, Vec<usize>), Unresolved> {
+    let mut outline = outline(&sides(tree, leaf), tree.tolerance)?;
+    if outline.edges.is_empty() { return Err(Unresolved); }
+    outline.connect(tree.tolerance)?;
+    outline.follow(0, &mut |_| {})?;
+    let order = outline.ring(0)?;
+    Ok((outline, order))
 }
 
 /// The middle of the vertices of a cell.
 fn middle(tree: &Tree, leaf: usize) -> Result<Point, Unresolved> {
-    let (mut edges, mut vertices) = edges(&sides(tree, leaf), tree.tolerance)?;
-    if edges.is_empty() { return Err(Unresolved); }
-    connect(&mut edges, &mut vertices, tree.tolerance)?;
-    let after = |edges: &[Edge], i: usize| vertices[edges[i].end].outgoing.ok_or(Unresolved);
-    // edges that go on in the same direction become one
-    let (mut previous, mut next) = (0, after(&edges, 0)?);
-    while next != 0 {
-        if edges[previous].pole.angle(edges[next].pole) <= SAME { edges[previous].end = edges[after(&edges, next)?].start; }
-        previous = next;
-        next = after(&edges, next)?;
-    }
-    let (mut sum, mut count, mut i) = (Vector3::ZERO, 0, 0);
-    while count == 0 || i != 0 {
-        sum = sum + vertices[edges[i].start].location + vertices[edges[i].end].location;
-        count += 1;
-        i = after(&edges, i)?;
-    }
-    let mean = sum.scale(1.0 / (2 * count) as f64);
+    let (Outline { edges, vertices }, order) = ring(tree, leaf)?;
+    let sum = order.iter().fold(Vector3::ZERO, |sum, &i| sum + vertices[edges[i].start].location + vertices[edges[i].end].location);
+    let mean = sum.scale(1.0 / (2 * order.len()) as f64);
     // the two corners of a cell between two half circles can cancel each other
     if mean.norm() == 0.0 { Err(Unresolved) } else { Ok(Point::along(mean.normalize())) }
+}
+
+/// The middle of the area of a cell, which must have a single boundary.
+fn center(tree: &Tree, leaf: usize) -> Result<Vector3, Unresolved> {
+    let mut outline = outline(&sides(tree, leaf), tree.tolerance)?;
+    outline.connect(tree.tolerance)?;
+    let [first] = outline.loops()?[..] else { return Err(Unresolved) };
+    let order = outline.ring(first)?;
+    let sum = order.iter().map(|&i| &outline.edges[i]).fold(Vector3::ZERO, |sum, e| Vector3::combine([1.0, e.length], [sum, e.pole]));
+    if sum.norm() == 0.0 { Err(Unresolved) } else { Ok(sum.normalize()) }
 }
 
 impl Region {
@@ -130,5 +96,16 @@ impl Region {
             doubtful = Some(point);
         }
         Ok(doubtful)
+    }
+
+    /// The middle of each of the cells inside.
+    pub(super) fn centers(&self) -> Result<Vec<Vector3>, Unresolved> {
+        let (mut centers, mut waiting) = (Vec::new(), vec![self.root]);
+        while let Some(n) = waiting.pop() {
+            let node = &self.tree.nodes[n];
+            if node.cut.is_some() { waiting.extend([node.plus, node.minus]); continue; }
+            if node.inside.ok_or(Unresolved)? { centers.push(center(&self.tree, n)?); }
+        }
+        Ok(centers)
     }
 }

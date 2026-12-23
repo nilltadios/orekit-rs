@@ -5,7 +5,7 @@ use super::maneuvers::{attitude, propagate_maneuvers, Maneuver};
 use super::{Context, Job, Settings};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{Angle, Dates, Detector, Field, Fleet, Frame, Interval, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching};
+use crate::events::{Angle, Dates, Detector, Ellipse, Field, Fleet, Frame, Interval, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching};
 use crate::frames::{Earth, EarthFrame, NutationGrid, TemeGrid};
 use crate::ground::Station;
 use crate::math::Vector3;
@@ -52,7 +52,7 @@ impl<'a> Reader<'a> {
     fn air(&mut self) -> Option<Option<Refraction>> {
         Some(if self.flag()? { Some(Refraction::new(self.double()?, self.double()?)) } else { None })
     }
-    fn field(&mut self) -> Option<Field> {
+    pub fn field(&mut self) -> Option<Field> {
         Some(match self.int()? {
             0 => Field::Circle { centre: self.vector()?, half: self.double()?, margin: self.double()? },
             1 => {
@@ -60,6 +60,7 @@ impl<'a> Reader<'a> {
                 let (sides, inside, margin) = (usize::try_from(self.int()?).ok()?, self.flag()?, self.double()?);
                 Field::Polygon { shape: Polygon::regular(centre, meridian, radius, sides, inside)?, margin }
             }
+            2 => Field::Ellipse { shape: Ellipse::new(self.vector()?, self.vector()?, [self.double()?, self.double()?])?, margin: self.double()? },
             _ => return None,
         })
     }

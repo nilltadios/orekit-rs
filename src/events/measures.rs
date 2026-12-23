@@ -1,5 +1,6 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
 use crate::geodetic::{dual, latitude};
+use super::ellipse::Ellipse;
 use super::polygon::Polygon;
 use super::scene::{Frame, Object, View};
 use super::Measure;
@@ -64,14 +65,17 @@ pub enum Field {
     Circle { centre: Vector3, half: f64, margin: f64 },
     /// `PolygonalFieldOfView`.
     Polygon { shape: Polygon, margin: f64 },
+    /// `EllipticalFieldOfView`.
+    Ellipse { shape: Ellipse, margin: f64 },
 }
 
 impl Field {
     /// Angle from the boundary, negative inside; `radius` widens the target if positive.
-    fn offset(&self, sight: Vector3, radius: f64) -> f64 {
+    pub fn offset(&self, sight: Vector3, radius: f64) -> f64 {
         match self {
             Self::Circle { centre, half, margin } => centre.angle(sight) - half + radius - margin,
             Self::Polygon { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
+            Self::Ellipse { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
         }
     }
 }
@@ -115,6 +119,8 @@ impl Measure {
             // geodetic coordinates are ill-defined around the centre
             Self::Altitude(_) if r > 1.0e6 => Self::DOUBT * r,
             Self::Latitude(_) if r > 1.0e6 => Self::DOUBT,
+            // the offset from an ellipse jumps where Orekit does not look for the closest point
+            Self::Seen { field: Field::Ellipse { .. }, .. } | Self::InView { field: Field::Ellipse { .. }, .. } => return f64::NAN,
             Self::Longitude(_) | Self::Elevation { air: None, .. } | Self::Masked { air: None, .. } | Self::Night { air: None, .. } | Self::Eclipse { by: Frame::Itrf, .. }
                 | Self::Seen { .. } | Self::InView { object: Object::Station(_), .. } => Self::DOUBT,
             // refraction starts and ends with a jump

@@ -22,7 +22,7 @@ pub(super) struct Tree { pub nodes: Vec<Node>, pub tolerance: f64 }
 pub struct Region { pub(super) tree: Tree, pub(super) root: usize }
 
 /// On which sides of a circle something is.
-enum Side { Plus, Minus, Both(Cut, Cut), Same }
+pub(super) enum Side { Plus, Minus, Both(Cut, Cut), Same }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operation { Union, Intersection, Difference }
@@ -38,7 +38,7 @@ impl Cut {
         let parts = self.circle.split(&self.arcs, by, tolerance).unwrap_or_default();
         parts.map(|arcs| Some(Self { circle: self.circle, arcs: arcs? }))
     }
-    fn side(&self, by: &Circle, tolerance: f64) -> Side {
+    pub fn side(&self, by: &Circle, tolerance: f64) -> Side {
         match self.split(by, tolerance) { [Some(p), Some(m)] => Side::Both(p, m), [Some(_), None] => Side::Plus, [None, Some(_)] => Side::Minus, _ => Side::Same }
     }
     /// The middle of the longest arc.
@@ -283,7 +283,7 @@ impl Tree {
         Some(self.join(Cut { circle, arcs }, plus, minus))
     }
 
-    fn all(&self, n: usize, inside: bool) -> Result<bool, Unresolved> {
+    pub fn all(&self, n: usize, inside: bool) -> Result<bool, Unresolved> {
         let node = &self.nodes[n];
         if node.cut.is_none() { return Ok(node.inside.ok_or(Unresolved)? == inside); }
         Ok(self.all(node.minus, inside)? && self.all(node.plus, inside)?)

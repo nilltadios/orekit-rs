@@ -6,6 +6,7 @@
 //! with its function in `measures.rs`.
 //!
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
+mod ellipse;
 mod live;
 mod measures;
 pub(crate) mod moon;
@@ -15,6 +16,7 @@ mod search;
 #[cfg(test)]
 mod tests;
 mod watching;
+pub use ellipse::{Ellipse, Footprint};
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Scene};

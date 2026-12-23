@@ -43,6 +43,7 @@ F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: t
 NEW-1 to NEW-3 are about interpolated frames and the one along the magnetic field: the port refuses the spans of NEW-1 and copies the others.
 NEW-4 to NEW-8 are about motion without a central body: the port copies NEW-4, NEW-5 and NEW-8, gives the derivatives of NEW-6 as Orekit does if their first
 values are already in the state, and has no parameters where NEW-7 needs them.
+NEW-9 to NEW-11 are about geometry: the port copies NEW-9 and NEW-10, and gives the area and the cap where NEW-11 ends in an exception.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -121,6 +122,17 @@ numbers are taken for the column of the epoch. After a day near the Earth and th
 
 **NEW-8. Derivatives by the epoch count one kind of force only.** After a day at 150000 km from the Earth, the position changes with the epoch by (-0.133; 0.089; 0.054) m/s because the Moon
 moves. `EpochDerivativesEquations` gives that with `ThirdBodyAttractionEpoch`, but zero with `ThirdBodyAttraction`, `SingleBodyAbsoluteAttraction` and all other forces, without a warning.
+
+**NEW-9. Elliptical fields of view measure from the wrong end of the ellipse for directions on its major axis.** With half apertures of 0.4 rad along x and 0.2 rad along y the center
+is 0.2000 rad from the boundary, but `EllipticalFieldOfView.offsetFromBoundary` gives -0.4000 rad. For 0.2 and 0.4 rad and the direction (0; 0.35; 1) it gives -0.3896 instead of -0.0633 rad; a direction
+1e-9 beside it gets the right value, so the offset jumps. `projectToBoundary` takes an end of the x axis for the closest point of the boundary whenever the direction is on the major axis, also if that axis is y or the direction
+is close to the center. If both half apertures are equal this holds for every direction: for 0.3 rad and (0; 0.1; 1) the offset is -0.3156 instead of -0.2003 rad.
+
+**NEW-10. Normal gravity of the reference ellipsoid is off by up to 1.1 mm/s².** `ReferenceEllipsoid.getNormalGravity` gives 9.779778 m/s² on the equator of WGS84 and 9.833277 at the poles; the closed formulas
+of the ellipsoid (Heiskanen and Moritz) give 9.780325 and 9.832185. The series for both values take the second eccentricity where they need its square. The geoid uses these values, too.
+
+**NEW-11. The complement of a region fails once its boundary was needed.** For two squares on the sphere that overlap, `RegionFactory.getComplement` works, but after a call of `getSize()` it ends in a
+`NullPointerException`. The nodes whose cut is not on the boundary then have attributes without a list of splitters. `SphericalPolygonsSet.getEnclosingCap` runs into this itself for such regions if no hemisphere holds them.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles

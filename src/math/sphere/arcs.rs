@@ -1,0 +1,66 @@
+//! Sets of arcs of one circle, each from a phase to a larger one, in order (`ArcsSet`).
+use super::Arcs;
+use crate::math::fast::TWO_PI;
+
+fn whole(arcs: &Arcs) -> bool { matches!(arcs[..], [[from, to]] if to - from >= TWO_PI) }
+/// The phase of an end from 0 to 2 pi, which itself counts as 0.
+fn on_circle(phase: f64) -> f64 { if phase >= TWO_PI { phase - TWO_PI } else { phase } }
+
+/// What is in one of two sets. Ends of the second that are close to one of the first are taken for the same.
+pub(super) fn unite(a: &Arcs, b: &Arcs, tolerance: f64) -> Arcs {
+    if whole(a) || whole(b) { return vec![[0.0, TWO_PI]]; }
+    let ends = |arcs: &Arcs| arcs.iter().map(|a| a.map(on_circle)).collect::<Vec<_>>();
+    let a = ends(a);
+    let first = a.as_flattened();
+    let snapped = |x: f64| first.iter().copied().find(|y| (x - y).abs() <= tolerance).unwrap_or(x);
+    let b: Vec<[f64; 2]> = ends(b).into_iter().map(|b| b.map(snapped)).collect();
+    let mut limits = [first, b.as_flattened()].concat();
+    limits.sort_by(f64::total_cmp);
+    limits.dedup();
+    if limits.is_empty() { return Vec::new(); }
+    // whether the part of the circle after each limit is inside
+    let inside: Vec<bool> = limits.iter().map(|&x| a.iter().chain(&b).any(|&[from, to]| if from < to { from <= x && x < to } else { from <= x || x < to })).collect();
+    let n = limits.len();
+    let before = |i: usize| inside[(i + n - 1) % n];
+    if inside.iter().all(|&i| i) { return vec![[0.0, TWO_PI]]; }
+    (0..n).filter(|&i| inside[i] && !before(i)).filter_map(|i| {
+        let end = (i + 1..i + n).find(|&j| !inside[j % n])?;
+        Some([limits[i], if end < n { limits[end] } else { limits[end - n] + TWO_PI }])
+    }).collect()
+}
+
+/// Whether a phase from 0 to 2 pi is in a set or close to an end.
+pub(super) fn holds(arcs: &Arcs, phase: f64, tolerance: f64) -> bool {
+    whole(arcs) || arcs.iter().any(|&[from, to]| {
+        [from, to].iter().any(|&end| (phase - on_circle(end)).abs() < tolerance) || if to <= TWO_PI { phase >= from && phase <= to } else { phase >= from || phase <= to - TWO_PI }
+    })
+}
+
+/// The closest end to a phase outside of a set.
+pub(super) fn closest_end(arcs: &Arcs, phase: f64) -> Option<f64> {
+    let (first, last) = (arcs.first()?[0], arcs.last()?[1]);
+    let closer = |before: f64, to_before: f64, after: f64, to_after: f64| if to_before < to_after { before } else { after };
+    if phase < first { return Some(closer(last, phase - (last - TWO_PI), first, first - phase)); }
+    let mut previous = last;
+    for &[from, to] in arcs {
+        if phase < from { return Some(closer(previous, phase - previous, from, from - phase)); }
+        if phase <= to { return Some(closer(to, from - phase, from, phase - to)); }
+        previous = to;
+    }
+    Some(closer(last, phase - last, first, first + TWO_PI - phase))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arcs_that_touch_become_one() {
+        let set = |a: &[[f64; 2]]| a.to_vec();
+        assert_eq!(unite(&set(&[[1.0, 2.0]]), &set(&[[2.0 + 1e-13, 3.0], [4.0, 5.0]]), 1e-12), set(&[[1.0, 3.0], [4.0, 5.0]]));
+        assert_eq!(unite(&set(&[[5.0, TWO_PI]]), &set(&[[0.0, 1.0]]), 1e-12), set(&[[5.0, 1.0 + TWO_PI]]));
+        assert_eq!(unite(&set(&[[5.0, 2.0 + TWO_PI]]), &set(&[[2.0, 5.0]]), 1e-12), set(&[[0.0, TWO_PI]]));
+        assert_eq!(closest_end(&set(&[[1.0, 2.0], [5.0, 6.0]]), 0.1), Some(6.0));
+        assert!(holds(&set(&[[5.0, 1.0 + TWO_PI]]), 0.5, 1e-12) && !holds(&set(&[[5.0, 6.0]]), 0.5, 1e-12));
+    }
+}

@@ -2268,6 +2268,54 @@ public final class UpstreamFindings {
         return p;
     }
 
+    static void geometry() {
+        Vector3D x = Vector3D.PLUS_I, y = Vector3D.PLUS_J, z = Vector3D.PLUS_K;
+        var trigger = org.orekit.propagation.events.VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV;
+        double[][] looks = {{0.4, 0.2, 0, 0}, {0.4, 0.2, 0.1, 0}, {0.4, 0.2, 0.1, 1e-9}, {0.2, 0.4, 0, 0.35}, {0.2, 0.4, 1e-9, 0.35}, {0.3, 0.3, 0, 0.1}, {0.3, 0.3, 0.1, 0.1}};
+        for (double[] l : looks) {
+            Vector3D sight = new Vector3D(l[2], x, l[3], y, 1, z);
+            var fov = new org.orekit.geometry.fov.EllipticalFieldOfView(z, x, l[0], l[1], 0);
+            // the boundary is searched in steps of its angle
+            double nearest = IntStream.range(0, 100000).mapToDouble(i -> { double a = i * 2e-5 * Math.PI; Vector3D b = edge(l[0], l[1], a); return Vector3D.angle(b, sight); }).min().getAsDouble();
+            System.out.printf("NEW-9 half apertures %.1f and %.1f, direction (%s, %s, 1): offset %.4f rad, distance from the nearest point of the boundary %.4f rad%n", l[0], l[1], l[2], l[3],
+                fov.offsetFromBoundary(sight, 0, trigger), nearest);
+        }
+        var wgs84 = org.orekit.models.earth.ReferenceEllipsoid.getWgs84(FramesFactory.getGCRF());
+        double a = wgs84.getEquatorialRadius(), b = wgs84.getPolarRadius(), gm = wgs84.getGM(), w = wgs84.getSpin(), e = FastMath.sqrt(a * a - b * b), u = e / b, m = w * w * a * a * b / gm;
+        // closed formulas of Heiskanen and Moritz, Physical Geodesy, 2-73 and 2-74
+        double q0 = 0.5 * ((1 + 3 / (u * u)) * FastMath.atan(u) - 3 / u), q1 = 3 * (1 + 1 / (u * u)) * (1 - FastMath.atan(u) / u) - 1;
+        double equator = gm / (a * b) * (1 - m - m * u * q1 / (6 * q0)), pole = gm / (a * a) * (1 + m * u * q1 / (3 * q0));
+        System.out.printf("NEW-10 normal gravity of WGS84 on the equator %.6f m/s^2, at a pole %.6f; from the closed formulas %.6f and %.6f%n", wgs84.getNormalGravity(0), wgs84.getNormalGravity(FastMath.PI / 2), equator, pole);
+        var factory = new RegionFactory<Sphere2D, S2Point, Circle, SubCircle>();
+        for (boolean first : new boolean[] {false, true}) {
+            var two = factory.union(square(z, 0.3), square(new Vector3D(1, z, 0.2, x), 0.3));
+            if (first) two.getSize();
+            String said;
+            try { said = String.format("%.4f", factory.getComplement(two).getSize()); } catch (NullPointerException n) { said = "NullPointerException"; }
+            System.out.println("NEW-11 area outside two squares that overlap, " + (first ? "after" : "without") + " a call of getSize(): " + said);
+        }
+        for (double size : new double[] {0.3, 1.5}) {
+            String cap;
+            try { cap = String.format("radius %.4f rad", ((SphericalPolygonsSet) factory.union(square(z, size), square(new Vector3D(1, z, 0.7 * size, x), size))).getEnclosingCap().getRadius()); }
+            catch (NullPointerException n) { cap = "NullPointerException"; }
+            System.out.println("NEW-11 smallest cap around two such squares with corners " + size + " rad from their centers: " + cap);
+        }
+    }
+    /** A direction whose angles from the foci (or, for circles, from the center) add up to the larger aperture, for half apertures along x and y. */
+    static Vector3D edge(double alongX, double alongY, double angle) {
+        double large = Math.max(alongX, alongY), small = Math.min(alongX, alongY), focus = FastMath.acos(FastMath.cos(large) / FastMath.cos(small));
+        Vector3D axis = alongX >= alongY ? Vector3D.PLUS_I : Vector3D.PLUS_J, to = new Vector3D(Math.cos(angle), Vector3D.PLUS_I, Math.sin(angle), Vector3D.PLUS_J);
+        Vector3D f1 = new Vector3D(Math.cos(focus), Vector3D.PLUS_K, Math.sin(focus), axis), f2 = new Vector3D(Math.cos(focus), Vector3D.PLUS_K, -Math.sin(focus), axis);
+        double low = 0, high = 1.5;
+        for (int i = 0; i < 50; i++) {
+            double r = 0.5 * (low + high);
+            Vector3D p = new Vector3D(Math.cos(r), Vector3D.PLUS_K, Math.sin(r), to);
+            if (Vector3D.angle(p, f1) + Vector3D.angle(p, f2) < 2 * large) low = r; else high = r;
+        }
+        return new Vector3D(Math.cos(low), Vector3D.PLUS_K, Math.sin(low), to);
+    }
+    static SphericalPolygonsSet square(Vector3D center, double size) { return new SphericalPolygonsSet(center, center.orthogonal(), size, 4, 1e-10); }
+
     static void freeMotion() throws Exception {
         Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -2603,6 +2651,7 @@ public final class UpstreamFindings {
         // last, because they can leave threads running
         movingFrames();
         freeMotion();
+        geometry();
         attitudes();
         gnssFiles();
         detectors();
