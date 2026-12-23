@@ -8,6 +8,12 @@ export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
 missed=0 only=${1:-}
+compare() { # test, cases; true if something differs
+  # orbit determination takes long: with all forces only if two-body motion shows nothing
+  if [[ $1 == Estimation ]]; then result=$(tools/java.sh EstimationParity $2 1 2>&1 | tail -1); [[ $result == *"VALUES DIFFER" ]] && return; fi
+  result=$(tools/java.sh ${1}Parity $2 2>&1 | tail -1)
+  [[ $result == *"VALUES DIFFER" ]]
+}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
@@ -27,7 +33,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1); [[ $result == *"VALUES DIFFER" ]]; then echo "CAUGHT $test, $result | $1: $3"
+  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
