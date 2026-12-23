@@ -112,6 +112,9 @@ public final class CrdParity {
                 for (int i = data ? line.indexOf(' ', 4) + 1 : 3; i < c.length; i++) if (Character.isDigit(c[i]) && r.nextInt(data ? 4 : 1000) == 0) c[i] = (char) ('0' + r.nextInt(10));
                 String text = new String(c);
                 if (data && r.nextInt(4 * lines.size()) < 10) text = text.replaceFirst(" \\S+(?=( \\S+){" + r.nextInt(8) + "}\\s*$)", new String[] {" na", " -na", " -1"}[r.nextInt(3)]);
+                // a name with a comma, and a time that is written as the next midnight
+                if (line.startsWith("C") && r.nextInt(8) == 0) text += ",x";
+                if (data && r.nextInt(8 * lines.size()) < 10) text = text.replaceFirst("(?<=^\\d\\d )\\S+", "86399.9996");
                 out.append(text).append('\n');
             }
         }

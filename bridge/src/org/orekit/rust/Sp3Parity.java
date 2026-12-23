@@ -52,6 +52,8 @@ public final class Sp3Parity {
                 if (all) while (b.length() < 80) b.append(' ');
                 if (all) for (int[] c : new int[][] {{61, 63}, {64, 66}, {67, 69}, {70, 73}}) b.replace(c[0], c[1], String.format("%" + (c[1] - c[0]) + "s", r.nextInt(20) == 0 ? "" : r.nextInt(-9, c[1] == 73 ? 300 : 40)));
                 if (all && kind == 'P') for (int[] c : new int[][] {{74, 'E'}, {75, 'P'}, {78, 'M'}, {79, 'P'}}) b.setCharAt(c[0], r.nextInt(3) == 0 ? (char) c[1] : ' ');
+                // clocks with more decimals than the format has
+                if (r.nextInt(rate) == 0 && b.length() >= 60) b.replace(46, 60, String.format(Locale.US, "%14.9f", (r.nextInt(-3000, 3000) + (r.nextBoolean() ? 0.9999996 : r.nextDouble()))));
                 if (r.nextInt(rate) == 0) b.setLength(r.nextInt(46, b.length() + 1));
             } else if (kind == '#' && line.charAt(1) != '#' || kind == '*') {
                 b = new StringBuilder(line.replaceFirst(" 0\\.0+", second));
@@ -60,19 +62,29 @@ public final class Sp3Parity {
             else if (line.startsWith("++")) for (int i = 9; i + 3 <= b.length(); i += 3) if (r.nextInt(rate) == 0) b.replace(i, i + 3, String.format("%3d", r.nextInt(-9, 200)));
             out.append(b).append('\n');
         }
-        return out.toString();
+        return r.nextInt(4) == 0 ? parted(r, new ArrayList<>(out.toString().lines().toList())) : out.toString();
+    }
+
+    /** The same file with one date in two parts, the second 0.2 s later. */
+    static String parted(SplittableRandom r, List<String> lines) {
+        int[] rows = java.util.stream.IntStream.range(0, lines.size()).filter(i -> lines.get(i).startsWith("P")).toArray(), dates = java.util.stream.IntStream.range(0, lines.size()).filter(i -> lines.get(i).startsWith("*")).toArray();
+        int at = rows[r.nextInt(rows.length)];
+        String date = lines.get(Arrays.stream(dates).filter(i -> i < at).max().orElseThrow());
+        lines.add(at, date.substring(0, 20) + String.format(Locale.US, "%11.8f", Double.parseDouble(date.substring(20).trim()) + 0.2));
+        lines.set(0, lines.get(0).replaceFirst("(?<=\\.\\d{1,14}) +\\d+", String.format(" %7d", dates.length + 1)));
+        return String.join("\n", lines) + "\n";
     }
 
     /** Compares copies of a file after reading and writing; the number of those that differ. */
     static long rewritten(RustContext ctx, SplittableRandom r, String name, String text, int copies) throws IOException {
         long bad = 0, files = 0, lines = 0;
         for (int i = 0; i < copies; i++) {
-            String copy = changed(r, text), java = null, rust = null;
+            String copy = changed(r, text), java = null, rust = null, why = "";
             byte[] bytes = copy.getBytes(StandardCharsets.ISO_8859_1);
-            try { java = written(java(bytes, 7)); } catch (Exception e) { }
+            try { java = written(java(bytes, 7)); } catch (Exception e) { why = e.getMessage(); }
             try (RustSp3 file = new RustSp3(ctx, bytes)) { rust = written(file); } catch (IOException e) { }
             // Orekit checks more when it reads
-            if (java == null) { if (rust != null && !rust.equals("refused") && bad++ < 3) System.out.println("     only Orekit refuses to read a copy of " + name); continue; }
+            if (java == null) { if (rust != null && !rust.equals("refused") && bad++ < 3) System.out.println("     only Orekit refuses to read a copy of " + name + ": " + why); continue; }
             files++;
             lines += java.lines().count();
             if (!java.equals(rust) && bad++ < 3) System.out.println("     " + name + " " + i + ": " + difference(java, String.valueOf(rust)));

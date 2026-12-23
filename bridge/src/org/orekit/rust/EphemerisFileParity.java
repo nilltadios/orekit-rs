@@ -360,6 +360,8 @@ public final class EphemerisFileParity {
             text = text.replaceAll("(?m)^(\\s*" + change.getKey() + "\\s*=).*$", "$1 " + change.getValue())
                 .replaceAll("(<" + change.getKey() + ">)[^<]*", "$1" + change.getValue());
         text = text.replaceAll("(CoordinateSystem\\s+)\\w+", "$1" + List.of("ICRF", "J2000", "Inertial", "Fixed", "TEMEOfDate").get(i % 5));
+        // the last state of a CPF just before midnight, which is written as the next day, and the others with more decimals than are written
+        if (f.format == Format.CPF) text = text.replaceFirst("(?s)(.*\n10 +\\S+ +\\d+ +)[\\d.]+", "$1" + "86399.999999" + (i + 2)).replaceAll("(?m)^(10 +\\S+ +\\d+ +\\d+)\\.0+ ", "$1.123456" + (i + 2) + " ");
         return new Input(f.format, f.name + " with " + frame + " and " + time, text.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -398,16 +400,18 @@ public final class EphemerisFileParity {
         tidalItrf = new Frame(FramesFactory.getGCRF(), new ExactEarth(true), "exact ITRF with tides");
         List<Input> files = files();
         int failed = 0, read = 0;
+        Map<String, Integer> outcomes = new TreeMap<>();
         for (Input f : files) {
             compared = differ = 0;
             String outcome = compare(f, 40);
             if (outcome.equals("read by both")) read++;
-            for (int i = 0; i < 7; i++) compare(converted(f, i), 10);
+            for (int i = 0; i < 7; i++) outcomes.merge(f.format + " " + compare(converted(f, i), 10).replaceAll("(?s): .*", ""), 1, Integer::sum);
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
+        System.out.println("     with other frames, time systems and times: " + outcomes);
+        outcomes.clear();
         compared = differ = 0;
-        Map<String, Integer> outcomes = new TreeMap<>();
         for (Input f : files) for (int i = 0; i < copies; i++) {
             Input d = damaged(f);
             long before = differ;
