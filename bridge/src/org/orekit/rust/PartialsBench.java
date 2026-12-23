@@ -98,7 +98,7 @@ public final class PartialsBench {
                 }
                 System.out.println((kind == 0 ? "two-body" : kind == 1 ? "gravity 36x36" : "gravity 36x36, Moon, Sun, relativity, sunlight, Harris-Priester drag, with mu, Cd and Cr") + ", ms per satellite-day on " + THREADS + " threads");
                 try (RustGravity g = degree == 0 ? null : new RustGravity(field, date)) {
-                    for (boolean fast : degree == 0 ? new boolean[] {false} : new boolean[] {false, true}) {
+                    for (boolean fast : kind == 0 ? new boolean[] {false} : kind == 1 ? new boolean[] {false, true} : new boolean[] {true}) {
                         Frame body = degree == 0 ? null : fast ? usual : exact;
                         double[][] want = new double[sats][];
                         long[] garbage = new long[sats];

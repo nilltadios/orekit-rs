@@ -111,6 +111,9 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | One satellite-day, gravity 120x120, usual against `fast` | 12.9 ms | 3.6 ms | 3.5 |
 | Same with 36x36, Moon, Sun, relativity, drag, usual against `fast`, 8 threads | 8.2 ms | 1.4 ms | 5.8 |
 | Same with solid and ocean tides 20x20 | 37 ms | 3.9 ms | 9.5 |
+| One satellite-day with the state transition matrix, 36x36, exact frames, 8 threads | 54.5 ms | 6.7 ms | 8.1 |
+| Same, usual against `fast` | 6.5 ms | 1.2 ms | 5.5 |
+| Same with Moon, Sun, relativity, sunlight, drag, and derivatives for mu, Cd and Cr | 52 ms | 5.0 ms | 10 |
 | Passes of one satellite over 4 stations, 3 days, usual against `fast`, 8 threads | 2.2 ms | 0.49 ms | 4.4 |
 | Eclipses of one satellite, 3 days, usual against `fast`, 8 threads | 1.1 ms | 0.21 ms | 5.2 |
 | Brouwer-Lyddane, 1 thread | 3030 ns/point | 405 ns/point | 7.5 |
@@ -122,7 +125,7 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
 | Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
 
-The rows from Keplerian orbits down are printed by the parity tests, the ones above them by `PiecesBench`.
+The rows from Keplerian orbits down are printed by the parity tests, those with matrices by `PartialsBench`, the ones above them by `PiecesBench`.
 
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 8.4 against 2.2 ms for passes),
 because it evaluates 1,312 nutation terms at every date. Use `fast` unless matching bits matter.
@@ -139,6 +142,9 @@ Whole processes, including start-up and reading data (`tools/bench-process.sh`, 
 | | Rust alone (`examples/catalogue.rs`) | 0.19 s | 1.5 s | 9 MB |
 | 128 satellites, three days, gravity 36x36 | Orekit, default heap | 1.94 s | 14.6 s | 687 MB |
 | | Java with the Rust bridge (`fast`) | 0.48 s | 2.3 s | 128 MB |
+| Same with state transition matrices | Orekit, default heap | 3.79 s | 30.1 s | 787 MB |
+| | Orekit, heap limited to 96 MB | 3.75 s | 28.4 s | 211 MB |
+| | Java with the Rust bridge (`fast`) | 0.69 s | 3.6 s | 139 MB |
 
 Java grows its heap while memory is free, so its default figures overstate what it needs; the 96 MB row is fairer.
 
