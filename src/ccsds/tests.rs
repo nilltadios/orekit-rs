@@ -43,6 +43,17 @@ fn orbit_with_a_manoeuvre() -> Outcome {
     Ok(())
 }
 
+/// The TLE parameters that Orekit starts with are not values of the message.
+#[test]
+fn mean_elements_without_tle() -> Outcome {
+    let elements = "SEMI_MAJOR_AXIS = 6800\nECCENTRICITY = 0.001\nINCLINATION = 3\nRA_OF_ASC_NODE = 81\nARG_OF_PERICENTER = 249\nMEAN_ANOMALY = 150\n";
+    let text = opm().replace("OPM", "OMM").replace("EPOCH = ", "MEAN_ELEMENT_THEORY = X\nEPOCH = ");
+    let text = format!("{}{elements}COMMENT mass\nMASS = 300\nUSER_DEFINED_MODEL = A\n", &text[..text.find("X = 7000").ok_or("no state")?]);
+    let m = Omm::parse(text.as_bytes(), &utc(), Defaults { mu: 3.986e14, mass: 1000.0 })?;
+    assert!(m.segments[0].tle.is_none() && m.segments[0].user.is_some() && m.segments[0].mass == 300.0);
+    Ok(())
+}
+
 #[test]
 fn observations() -> Outcome {
     let m = Tdm::parse(tdm().as_bytes(), &utc())?;

@@ -38,8 +38,9 @@ import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Compares CCSDS messages other than OEM with Orekit, bit for bit: every value read, what is computed from them, the
- * messages written, and which files are refused, on the files of Orekit's own tests and on damaged copies of them; then
- * the speed.
+ * messages written, and which files are refused. It uses the files of Orekit's own tests, copies of them that are damaged or
+ * have other numbers, and made-up attitudes and orbits. Arguments: copies of each file, differing copies to print, one kind
+ * of message, and a part of the outcomes whose copies are printed.
  */
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
@@ -534,6 +535,7 @@ public final class CcsdsParity {
     }
 
     private static final Pattern NUMBER = Pattern.compile("(?<![\\w.:+-])-?\\d+\\.\\d+(?:[eE][-+]?\\d+)?(?![\\w.:-])");
+    private static final Pattern WHOLE = Pattern.compile("(?<== )-?\\d+(?= *\\[)");
     private static final Pattern FRACTION = Pattern.compile("(?<=T\\d\\d:\\d\\d:\\d\\d)(?:\\.\\d+)?");
 
     /** Other numbers of about the same size and other fractions of seconds, with any count of digits: the examples have few. */
@@ -541,6 +543,7 @@ public final class CcsdsParity {
         StringBuilder out = new StringBuilder();
         for (String line : new String(text, StandardCharsets.UTF_8).split("(?<=\n)")) {
             if (!line.contains("_VERS")) {
+                line = WHOLE.matcher(line).replaceAll(m -> m.group() + ".0");
                 line = NUMBER.matcher(line).replaceAll(m -> {
                     double v = Double.parseDouble(m.group()) * random.nextDouble(0.999, 1.001);
                     return random.nextBoolean() ? Double.toString(v) : String.format("%." + random.nextInt(3, 17) + "e", v);
@@ -604,6 +607,8 @@ public final class CcsdsParity {
             compared = differ = 0;
             String outcome = compare(f);
             if (outcome.startsWith("read by both")) read++;
+            // the examples have nothing that Orekit loses
+            if (outcome.startsWith("only Rust") && !outcome.contains("is not supported") && differ++ == 0) first = outcome;
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
@@ -621,6 +626,7 @@ public final class CcsdsParity {
                 String outcome = compare(d);
                 if (args.length > 1 && differ > 0 && shown++ < Integer.parseInt(args[1])) System.out.println("--- " + f.name + ": " + outcome + (outcome.startsWith("only") ? "" : ", first: " + first) + "\n" + new String(d.text, StandardCharsets.UTF_8));
                 if (args.length > 1) differ += before;
+                if (args.length > 3 && outcome.contains(args[3])) System.out.println("--- " + f.name + ": " + outcome + "\n" + new String(d.text, StandardCharsets.UTF_8));
                 outcomes.merge(outcome.replaceAll("(?s): .*", "") + (outcome.startsWith("only") ? STRICTER.stream().filter(outcome::contains).findFirst().map(r -> " (" + r + ")").orElse("") : ""), 1, Integer::sum);
             }
             if (differ > 0) failed++;

@@ -138,6 +138,7 @@ impl Attitudes {
 
     fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
         let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
+        check_metadata(m, version)?;
         out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
         out.line("META_START");
         out.comments(m.comments());
@@ -221,6 +222,22 @@ pub(super) fn check_frames(block: &Block, direction: &str, version: f64) -> Outc
 /// Whether the rotations go from the outer frame to the spacecraft.
 pub(super) fn to_body(block: &Block, direction: &str) -> Outcome<bool> {
     Ok(block.flag(direction).unwrap_or(true) == (block.frame("REF_FRAME_B").ok_or("REF_FRAME_B is missing")?.kind == Spacecraft))
+}
+
+/// What must be there at the end of the metadata, and when they are written: without a line for the end they can be read unchecked.
+fn check_metadata(m: &Block, version: f64) -> Outcome {
+    m.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"])?;
+    check_frames(m, "ATTITUDE_DIR", version)?;
+    m.require(&["ATTITUDE_TYPE", "START_TIME", "STOP_TIME"])?;
+    match m.text("ATTITUDE_TYPE") {
+        Some("QUATERNION" | "QUATERNION_DERIVATIVE") if version < 2.0 => m.require(&["QUATERNION_TYPE"])?,
+        Some("EULER_ANGLE_DERIVATIVE") if version < 2.0 => m.require(&["RATE_FRAME"])?,
+        Some("QUATERNION_ANGVEL") if version >= 2.0 => m.require(&["ANGVEL_FRAME"])?,
+        _ => {}
+    }
+    if let Some("EULER_ANGLE" | "EULER_ANGLE_DERIVATIVE") = m.text("ATTITUDE_TYPE") { m.require(&["EULER_ROT_SEQ"])?; }
+    if version >= 2.0 && m.flag("QUATERNION_TYPE") == Some(true) { return Err("QUATERNION_TYPE is not allowed in this version of the format".into()); }
+    Ok(())
 }
 
 impl Reader<'_> {
@@ -381,19 +398,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn end_metadata(&mut self) -> Outcome {
-        let (m, version) = (self.metadata.as_ref().ok_or("no metadata")?, self.core.header.version);
-        m.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"])?;
-        check_frames(m, "ATTITUDE_DIR", version)?;
-        m.require(&["ATTITUDE_TYPE", "START_TIME", "STOP_TIME"])?;
-        match m.text("ATTITUDE_TYPE") {
-            Some("QUATERNION" | "QUATERNION_DERIVATIVE") if version < 2.0 => m.require(&["QUATERNION_TYPE"])?,
-            Some("EULER_ANGLE_DERIVATIVE") if version < 2.0 => m.require(&["RATE_FRAME"])?,
-            Some("QUATERNION_ANGVEL") if version >= 2.0 => m.require(&["ANGVEL_FRAME"])?,
-            _ => {}
-        }
-        if let Some("EULER_ANGLE" | "EULER_ANGLE_DERIVATIVE") = m.text("ATTITUDE_TYPE") { m.require(&["EULER_ROT_SEQ"])?; }
-        if version >= 2.0 && m.flag("QUATERNION_TYPE") == Some(true) { return Err("QUATERNION_TYPE is not allowed in this version of the format".into()); }
-        Ok(())
+        check_metadata(self.metadata.as_ref().ok_or("no metadata")?, self.core.header.version)
     }
 
     fn start_data(&mut self) -> Outcome {

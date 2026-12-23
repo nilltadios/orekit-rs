@@ -21,7 +21,7 @@ PY
 }
 c="CcsdsParity 5 0"
 try "$c OPM" src/ephemeris/decimal.rs "let up = last > 5 ||" "let up = last > 6 ||"
-try "$c OPM" src/ccsds/write.rs "while digits > 3 &&" "while digits > 4 &&"
+try "$c OPM" src/ccsds/write.rs "while digits > 3 &&" "while digits > 5 &&"
 try "$c OMM" src/ccsds/odm.rs "fast::cbrt(mu / (n * n))" "fast::cbrt(mu / n / n)"
 try "$c CDM" src/ccsds/token.rs "read_number(t.content)? * unit.scale" "read_number(t.content)? / (1.0 / unit.scale)"
 try "$c TDM" src/ccsds/tdm.rs "read_number(value)? * scale" "read_number(value)? / (1.0 / scale)"

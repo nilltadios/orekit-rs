@@ -200,7 +200,8 @@ impl Block {
     /// values after which comments could follow, which are lost then; here that is an error.
     pub(super) fn adopt(previous: &mut Option<Self>, notes: &mut Comments) -> Outcome {
         let Some(block) = previous.as_mut().filter(|b| !b.notes.closed) else { return Ok(()) };
-        if block.entries().next().is_some() { return Err(format!("the values of the block {} would be lost", block.table.name)); }
+        // a new block can have default values
+        if block.next > 0 && block.entries().next().is_some() { return Err(format!("the values of the block {} would be lost", block.table.name)); }
         if !notes.closed { notes.lines.append(&mut block.notes.lines); }
         *previous = None;
         Ok(())
