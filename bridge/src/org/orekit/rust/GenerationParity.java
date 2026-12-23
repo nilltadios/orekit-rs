@@ -28,6 +28,9 @@ public final class GenerationParity {
     static final double WAVELENGTH = 0.19, FREQUENCY = 1.5e9;
 
     /** Stops selectors that never end (NEW-3 in docs/UPSTREAM-FINDINGS.md). */
+    /** Orekit fails where the port does not. */
+    static final class Unexpected extends Exception { Unexpected(Exception e) { super(e); } }
+
     static final class Endless extends RuntimeException { Endless() { super("endless"); } }
 
     /** A time scale that can be asked only so often. */
@@ -45,7 +48,9 @@ public final class GenerationParity {
     }
 
     record Made(MeasurementBuilder<?> java, Part rust) { }
-    record Row(int plan, AbsoluteDate date, double[] values) { }
+    record Row(int plan, AbsoluteDate date, double[] values) {
+        boolean same(Row other) { return date.equals(other.date) && Arrays.equals(values, other.values); }
+    }
     record Result(String wrong, int rows, String error) { }
 
     /** What the cases have in common; UT1 and the like by their numbers. */
@@ -268,12 +273,13 @@ public final class GenerationParity {
 
         List<Row> want = null;
         String error = null;
+        Exception thrown = null;
         var gathered = new GatheringSubscriber();
         generator.addSubscriber(gathered);
         try {
             generator.generate(from, to);
             want = gathered.getGeneratedMeasurements().stream().map(e -> new Row(numbers.get(e), e.getDate(), e.getEstimatedValue())).toList();
-        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException | NullPointerException | Endless e) { error = String.valueOf(e.getMessage()).contains("endless") ? "endless" : String.valueOf(e.getMessage()); }
+        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException | NullPointerException | Endless e) { thrown = e; error = String.valueOf(e.getMessage()).contains("endless") ? "endless" : String.valueOf(e.getMessage()); }
 
         var settings = new RustPropagation.Settings(forces ? t.gravity : null, t.planets, forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, mu,
             EventParity.earth.getEquatorialRadius(), EventParity.earth.getFlattening(), 0.001, 1000, false, 1);
@@ -283,11 +289,15 @@ public final class GenerationParity {
             got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()), settings, jobs, w.clocks, plans);
         } catch (Failed e) { failed = e.getMessage(); }
         String where = "case " + i + ", " + n + " satellites" + (length > 0 ? ", forward: " : ", backward: ") + names;
-        if (want == null || got == null) return new Result((want == null) == (got == null) && "endless".equals(error) == "no measurements: -5".equals(failed) ? null : where + ": java " + error + ", rust " + failed, 0, error);
+        if (want == null && got != null) throw new Unexpected(thrown);
+        // where Orekit fails for another reason before it gets to the endless dates, the port refuses these
+        if (want == null || got == null) return new Result((want == null) == (got == null) && (!"endless".equals(error) || "no measurements: -5".equals(failed)) ? null : where + ": java " + error + ", rust " + failed, 0, error);
         for (int k = 0; k < FastMath.min(want.size(), got.size()); k++) {
             Row a = want.get(k);
             Generated b = got.get(k);
-            if (a.plan != b.plan() || !a.date.equals(b.date()) || !Arrays.equals(a.values, b.values()))
+            // the order of equal measurements is random in Orekit
+            boolean twin = k > 0 && a.same(want.get(k - 1)) || k + 1 < want.size() && a.same(want.get(k + 1));
+            if (a.plan != b.plan() && !twin || !a.date.equals(b.date()) || !Arrays.equals(a.values, b.values()))
                 return new Result(where + "\n  number " + k + " of " + want.size() + " and " + got.size() + "\n  java " + a.plan + " " + a.date + " " + Arrays.toString(a.values) + "\n  rust " + b.plan() + " " + b.date() + " " + Arrays.toString(b.values()), want.size(), null);
         }
         return new Result(want.size() == got.size() ? null : where + ": java has " + want.size() + ", rust " + got.size(), want.size(), null);
@@ -308,7 +318,10 @@ public final class GenerationParity {
                 Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
                 var t = new Tools(ctx, planets, gravity, field, scales);
                 List<Result> all = IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().mapToObj(i -> {
-                    try { return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); } catch (Exception | Error e) { e.printStackTrace(); return new Result("case " + i + ": " + e, 0, null); }
+                    try {
+                        try { return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
+                        catch (Unexpected e) { e.getCause().printStackTrace(); return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
+                    } catch (Exception | Error e) { e.printStackTrace(); return new Result("case " + i + ": " + e, 0, null); }
                 }).toList();
                 long rows = all.stream().mapToLong(Result::rows).sum(), wrong = all.stream().filter(x -> x.wrong != null).count();
                 Map<String, Long> why = all.stream().filter(x -> x.error != null).collect(Collectors.groupingBy(x -> x.error.replaceAll("[-0-9.,E]+", "#"), TreeMap::new, Collectors.counting()));

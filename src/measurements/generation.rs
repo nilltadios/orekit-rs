@@ -296,7 +296,8 @@ fn values(earth: &Earth, parts: &[(Sight, &[Correction])], involved: &[usize], a
         let own = p.0.satellites();
         for (s, all) in left(earth, &p.0, &at, date)?.into_iter().zip(involved) { assigned[own.iter().position(|i| i == all).unwrap_or(0)] = Some(s); }
     }
-    let given = |i| assigned[involved.iter().position(|&k| k == i)?];
+    // the clocks stay with their satellites
+    let given = |i| Some(Satellite { clock: at(i).clock, ..assigned[involved.iter().position(|&k| k == i)?]? });
     Some(again.iter().map(|p| value(earth, p, given, date)).collect::<Option<Vec<_>>>()?.concat())
 }
 

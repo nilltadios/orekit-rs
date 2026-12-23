@@ -426,6 +426,22 @@ type `FieldAbsoluteDate`; the estimators do not.
 **NEW-8. An estimator that looks for the clock of a satellite cannot use its positions.** `PositionMeasurement` and `PVMeasurement` list the parameters of the clock as their own, but give no derivatives for them, so `BatchLSEstimator`
 ends with an `OrekitIllegalArgumentException`. With ranges only, it finds the clock. The port takes these derivatives as zero.
 
+Findings about simulated measurements (`estimation/measurements/generation`), numbered anew:
+
+**NEW-1. `MultiplexedMeasurementBuilder` confuses satellites.** It measures the parts, and then all of them again with the states that this leaves. But it finds the place of a state with
+`getMultiplexedStateIndex`, which returns the contrary, the number of a satellite of the whole in the part. Positions of two satellites at the same time end with a `NullPointerException`. A position of satellite 0, a range from
+1 to 0 and a position of satellite 1 give the position of satellite 1 twice and a range of 9e-10 m, without an error. The port copies the values and refuses where Orekit fails.
+
+**NEW-2. Dates chosen by a `BurstSelector` depend on the steps of the propagator.** The bursts that are left when a step ends are forgotten, and the next step starts with a new one. Bursts every 40 s for 200 s come
+at 0, 40, 80, 120 and 160 s in one step, but at 0, 40, 80, 100, 140 and 180 s if a step ends at 100 s. Another step without length there, as comes with several satellites, moves the last ones to 142 and 182 s. The port copies this.
+
+**NEW-3. A `BurstSelector` with a time scale never ends if time goes backwards.** It aligns the start of the next burst with the time scale and can get the same burst again: for bursts of 5 dates 10 s apart, every 60 s, 10 minutes
+backwards take all the memory; forwards they give 51 dates. The port refuses such bursts.
+
+**NEW-4. An `EventBasedScheduler` that watches another satellite can give measurements that are not possible.** Measurements of one satellite are made while its propagator runs, in its own thread, and depend on what the detector on the other
+propagator has seen until then. Positions every 10 s that are possible only in the first 100 s go on until 380 s if the propagator takes steps of up to 300 s; with steps of up to 20 s they end at 90 s. The port has no such case:
+it watches first.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`
