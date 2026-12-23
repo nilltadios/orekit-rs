@@ -57,6 +57,15 @@ impl Burn {
         Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude }
     }
 
+    /// Thrust (N).
+    pub fn thrust(&self) -> f64 { self.nominal }
+
+    /// The same with another thrust but the same rate of change of the mass.
+    pub fn with_thrust(self, thrust: f64) -> Self {
+        let vector = self.unit.scale(thrust);
+        Self { thrust: vector.norm(), direction: if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() }, nominal: thrust, ..self }
+    }
+
     /// Positive while the engine is on.
     fn inside(&self, date: Epoch) -> f64 { date.since(self.start).min(-date.since(self.stop)) }
 

@@ -12,13 +12,12 @@ impl Tle {
     /// When Orekit's `FixedPointTleGenerationAlgorithm` stops.
     pub const SEARCH: Search = Search { tolerance: 1.0e-10, limit: 100 };
 
-    /// Elements whose position (m) and velocity (m/s) in TEME are these at `epoch`; the drag term and the numbers of the element set come from `template`. The search leaves drag out.
+    /// Elements whose position (m) and velocity (m/s) in TEME are these at `epoch`; the drag term and the numbers of the element set come from `template`. Drag has no effect at the epoch itself.
     pub fn from_state(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
         let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
         let given = kepler(p, v)?;
-        let plain = Tle { epoch, mean_motion_dot: 0.0, mean_motion_ddot: 0.0, bstar: 0.0, ..template.clone() };
         let theory = |mean: Keplerian| {
-            let (p, v) = Sgp4::new(plain.with_elements(&mean, epoch, utc)).at(epoch).map_err(|_| Rejected::TooEccentric)?;
+            let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch).map_err(|_| Rejected::TooEccentric)?;
             let r = p.norm();
             let w = p.cross(v).normalize();
             let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok_or(Rejected::NotElliptic)?;

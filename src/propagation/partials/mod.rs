@@ -226,7 +226,7 @@ impl<'a, const N: usize> Course<'a, N> {
 }
 
 /// Follows an orbit from `start` over all dates `wanted`, for which it goes to `from` first and then to `to`. `output` gets the date by
-/// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most two parameters.
+/// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most four parameters.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
@@ -234,6 +234,8 @@ pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
         0 => follow_with::<{ size(0) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         1 => follow_with::<{ size(1) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         2 => follow_with::<{ size(2) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
+        3 => follow_with::<{ size(3) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
+        4 => follow_with::<{ size(4) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         _ => Err(Failure::TooManyParameters),
     }
 }
@@ -253,6 +255,8 @@ pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, sta
         0 => Course::<{ size(0) }>::new(forces, parameters, start, state, steps).reach(end, output),
         1 => Course::<{ size(1) }>::new(forces, parameters, start, state, steps).reach(end, output),
         2 => Course::<{ size(2) }>::new(forces, parameters, start, state, steps).reach(end, output),
+        3 => Course::<{ size(3) }>::new(forces, parameters, start, state, steps).reach(end, output),
+        4 => Course::<{ size(4) }>::new(forces, parameters, start, state, steps).reach(end, output),
         _ => Err(Failure::TooManyParameters),
     }
 }

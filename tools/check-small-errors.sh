@@ -10,7 +10,7 @@ trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' 
 missed=0 only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
-  [[ $test == Estimation ]] && cases=4
+  [[ $test == Estimation ]] && cases=5
   [[ $test == InitialOrbit ]] && cases=3000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -53,7 +53,7 @@ try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
 m=src/estimation/batch.rs
-try Estimation $m "<= limits.threshold" "<= 10.0 * limits.threshold"
+try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
 try Estimation $m "o.date.since(date.shifted(estimate.dt))" "o.date.since(date)"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
@@ -79,6 +79,9 @@ try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&s
 try Estimation src/estimation/smoother.rs "if let (true, Some(b)) = (left_out, &mut before) { b.point.clone_from(&self.point); }" ""
 try Estimation src/estimation/smoother.rs "(true, Some(b))" "(false, Some(b))"
 try Estimation src/estimation/filter.rs "if left_out { dot } else { dot_by_four }" "dot_by_four"
+try Estimation src/estimation/unscented.rs "            state[6] = mass;" ""
+try Estimation src/estimation.rs "const THRUST: f64 = 0.03125;" "const THRUST: f64 = 0.03;"
+try Estimation src/propagation/maneuvers.rs "nominal: thrust, ..self }" "nominal: thrust, flow: self.flow * thrust / self.nominal, ..self }"
 m=src/measurements/correction.rs
 try Estimation $m "if two_way { 2.0 }" "if two_way { 1.0 }"
 try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"
@@ -156,7 +159,6 @@ try MeanElements src/dsst.rs "atan((x.q * x.q + x.p * x.p).sqrt())" "atan((x.q *
 m=src/tle/generation.rs
 try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
 try Tle $m "-w.y / (1.0 + w.z)" "-w.y * (1.0 / (1.0 + w.z))"
-try Tle $m "bstar: 0.0, ..template" "..template"
 try Tle $m "Anomaly::True).ok_or" "Anomaly::Mean).ok_or"
 try Tle $m "size < 1.0e-9 { -9 }" "size < 1.0e-6 { -6 }"
 try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"

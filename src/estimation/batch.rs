@@ -9,7 +9,7 @@ use crate::time::Epoch;
 pub struct Fit {
     /// Position, velocity and mass at the date of the first guess.
     pub state: State,
-    /// Drag coefficient, reflection coefficient and biases, as far as they were looked for.
+    /// Drag coefficient, reflection coefficient, thrusts and biases, as far as they were looked for.
     pub parameters: Vec<f64>,
     pub iterations: usize,
     /// What each observation should have been, and that less what was observed, over the standard deviation and times the weight.
@@ -93,7 +93,8 @@ impl Batch<'_> {
         let ends = if self.forward { ends } else { next.reverse(); [ends[1], ends[0]] };
 
         let (state, (coefficients, biases)) = (self.state(&values), values[6..].split_at(self.coefficients.len()));
-        let forces = self.model.forces(coefficients);
+        let burns = self.model.maneuvers(coefficients);
+        let forces = self.model.forces(coefficients, burns.as_ref());
         let count = self.observations.len();
         let seen = Seen { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
         let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: seen };
@@ -181,7 +182,7 @@ mod tests {
             Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], bias: [None; 6], correction: None, outlier: None }
         }).collect();
         let guess = std::array::from_fn(|i| TRUE[i] + [900.0, -500.0, 700.0, 0.5, -0.8, 0.3, 0.0][i]);
-        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, biases: &[] };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], biases: &[] };
         fit(&model, start, &guess, &observations, method, Limits { threshold: 1e-6, iterations: 9, evaluations: 30 })
     }
 

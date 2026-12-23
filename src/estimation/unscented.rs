@@ -68,9 +68,14 @@ impl Filter<'_> {
         let (known, width) = (6 + model.coefficients().len(), o.quantity.width());
         let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
         let prior = points.clone();
-        for point in &mut points {
-            let (state, parameters) = self.values(point, known);
-            let end = propagate(&model.forces(&parameters), Variables::Cartesian, self.date, &state, o.date, &model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
+        // Orekit burns the propellant once for each orbit, as the mass after one of them is that before the next (NEW-14 in docs/UPSTREAM-FINDINGS.md)
+        let mut mass = self.state[6];
+        for point in points.iter_mut().rev() {
+            let (mut state, parameters) = self.values(point, known);
+            state[6] = mass;
+            let burns = model.maneuvers(&parameters);
+            let end = propagate(&model.forces(&parameters, burns.as_ref()), Variables::Cartesian, self.date, &state, o.date, &model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
+            mass = end[6];
             for ((x, y), u) in point.iter_mut().zip(end).zip(&self.unknowns).take(6) { *x = (y - u.value) / u.scale; }
         }
         // from now on the orbit in the middle is the reference
@@ -83,7 +88,7 @@ impl Filter<'_> {
         }
         let before = std::mem::replace(&mut self.unknowns, unknowns);
         let corrected = self.correct(o, spread, &prior, &points, known, width);
-        if corrected.is_err() { self.unknowns = before; }
+        if corrected.is_err() { self.unknowns = before; } else { self.state[6] = mass; }
         corrected
     }
 

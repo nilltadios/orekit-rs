@@ -94,7 +94,7 @@ public final class CrdParity {
                 // the first number of a data line is the time, which must stay below a day
                 for (int i = data ? line.indexOf(' ', 4) + 1 : 3; i < c.length; i++) if (Character.isDigit(c[i]) && r.nextInt(data ? 4 : 1000) == 0) c[i] = (char) ('0' + r.nextInt(10));
                 String text = new String(c);
-                if (data && r.nextInt(4 * lines.size()) < 10) text = text.replaceFirst(" \\S+(?=( \\S+){" + r.nextInt(8) + "}\\s*$)", r.nextBoolean() ? " na" : " -1");
+                if (data && r.nextInt(4 * lines.size()) < 10) text = text.replaceFirst(" \\S+(?=( \\S+){" + r.nextInt(8) + "}\\s*$)", new String[] {" na", " -na", " -1"}[r.nextInt(3)]);
                 out.append(text).append('\n');
             }
         }

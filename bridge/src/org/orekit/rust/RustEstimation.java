@@ -59,18 +59,20 @@ public final class RustEstimation {
      * What to look for besides the orbit, and how to integrate.
      * @param drag whether to find the drag coefficient too, starting from that of the first guess
      * @param reflection the same for the reflection coefficient
+     * @param maneuvers with first guesses of their thrusts
+     * @param thrusts numbers of the burns among them whose thrust to find too, at most two
      * @param biases first guess and scale of each bias
      * @param scale position scale of the orbit factory (m)
      * @param tolerance error of the position allowed in a step, as given to {@code DormandPrince853IntegratorBuilder} (m)
      */
-    public record Model(boolean drag, boolean reflection, double[][] biases, double scale, double tolerance) {
-        int parameters() { return (drag ? 1 : 0) + (reflection ? 1 : 0) + biases.length; }
+    public record Model(boolean drag, boolean reflection, List<RustManeuvers.Maneuver> maneuvers, int[] thrusts, double[][] biases, double scale, double tolerance) {
+        int parameters() { return (drag ? 1 : 0) + (reflection ? 1 : 0) + thrusts.length + biases.length; }
     }
 
     /**
      * @param iterations or why there is no result: -1 no propagation, -2 a signal cannot be followed, -3 the measurements do not
      * determine the orbit, -4 too many iterations, -5 no measurements or unknown biases, -6 the method is stuck
-     * @param parameters drag coefficient, reflection coefficient and biases, as far as they were looked for
+     * @param parameters drag coefficient, reflection coefficient, thrusts and biases, as far as they were looked for
      * @param estimates six estimated values and six weighted residuals for each measurement, which are not numbers if it is left out
      * @param covariance of position, velocity and parameters, by rows
      */
@@ -97,25 +99,28 @@ public final class RustEstimation {
 
     /**
      * A Kalman filter over the measurements in the given order. Gives after each one position, velocity and mass, the drag and
-     * reflection coefficients and biases as far as they are looked for, the covariance by rows, and the six values as predicted and as
+     * reflection coefficients, thrusts and biases as far as they are looked for, the covariance by rows, and the six values as predicted and as
      * corrected; not numbers from where the filter fails.
      * @param spread null for an extended filter, or how an unscented one spreads its orbits
-     * @param covariance of the first guess: position, velocity, coefficients, biases
+     * @param covariance of the first guess: position, velocity, coefficients, thrusts, biases
      * @param noise what each measurement adds to it
      */
     public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
-        return filter(c, set, guess, model, all, spread, covariance, noise, false);
+        return run(c, set, guess, model, all, spread, covariance, noise, false).after;
+    }
+
+    /** The same as {@link #filter}, and as after it by {@code RtsSmoother}. */
+    public static Smoothed smooth(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
+        return run(c, set, guess, model, all, spread, covariance, noise, true);
     }
 
     /**
-     * The counterpart of {@code RtsSmoother} after such a filter: position, velocity, coefficients and biases, and their covariance by rows, at the start and at each measurement, by all
-     * measurements. Zeros if the filter fails.
+     * @param after what {@link #filter} gives
+     * @param smoothed by all measurements: position, velocity, coefficients, thrusts and biases, and their covariance by rows, at the start and at each measurement; zeros if the filter fails
      */
-    public static double[][] smooth(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
-        return filter(c, set, guess, model, all, spread, covariance, noise, true);
-    }
+    public record Smoothed(double[][] after, double[][] smoothed) { }
 
-    private static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, boolean smooth) {
+    private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, boolean smooth) {
         int k = model.parameters(), each = 19 + k + (6 + k) * (6 + k), smoothed = (6 + k) * (7 + k);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(8L * each * all.size(), 8), better = smooth ? arena.allocate(8L * smoothed * (all.size() + 1), 8) : MemorySegment.NULL;
@@ -125,7 +130,7 @@ public final class RustEstimation {
                 if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, out, better) == -5) throw new IllegalArgumentException("unknown measurement or bias");
                 return 0;
             });
-            return smooth ? rows(better, all.size() + 1, smoothed) : rows(out, all.size(), each);
+            return new Smoothed(rows(out, all.size(), each), smooth ? rows(better, all.size() + 1, smoothed) : null);
         }
     }
 
@@ -134,7 +139,7 @@ public final class RustEstimation {
     }
 
     private static MemorySegment write(Arena arena, Model model) {
-        MemorySegment wanted = arena.allocate(40, 8), biases = arena.allocate(16L * model.biases.length + 8, 8);
+        MemorySegment wanted = arena.allocate(64, 8), biases = arena.allocate(16L * model.biases.length + 8, 8);
         for (int i = 0; i < model.biases.length; i++) MemorySegment.copy(model.biases[i], 0, biases, JAVA_DOUBLE, 16L * i, 2);
         wanted.set(JAVA_DOUBLE, 0, model.scale);
         wanted.set(JAVA_DOUBLE, 8, model.tolerance);
@@ -142,6 +147,9 @@ public final class RustEstimation {
         wanted.set(JAVA_INT, 20, model.reflection ? 1 : 0);
         wanted.set(JAVA_LONG, 24, model.biases.length);
         wanted.set(ADDRESS, 32, biases);
+        wanted.set(JAVA_LONG, 40, model.maneuvers.size());
+        wanted.set(ADDRESS, 48, RustManeuvers.write(arena, List.of(model.maneuvers)));
+        for (int i = 0; i < 2; i++) wanted.set(JAVA_INT, 56 + 4 * i, i < model.thrusts.length ? model.thrusts[i] : -1);
         return wanted;
     }
 

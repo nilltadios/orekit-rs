@@ -392,6 +392,10 @@ the station `nagoya` becomes `NaNgoya`, and a comment "the name of the station" 
 **NEW-13. After a leap second, laser ranges are 1 s early.** Times of the day after midnight are moved to the next day by adding 86400 s, but the day before may have 86401 s: a range at 60 s in a pass that started
 on 2016-12-31 gets the date 2017-01-01T00:00:59.
 
+**NEW-14. The unscented Kalman filter burns the propellant many times.** `UnscentedKalmanModel.predictState` follows one orbit for each sigma point. After each it sets the mass of the builder to that at the end, but
+resets only the orbit for the next one. So with six unknowns, each manoeuvre uses 13 times its propellant: after a burn that needs 10 of 1000 kg, the filter goes on with 870 kg.
+The acceleration by later burns, drag and sunlight is then wrong too. The extended filter gives 990 kg.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

@@ -1381,6 +1381,29 @@ public final class UpstreamFindings {
         System.out.println("NEW-13 a range at 60 s after midnight, after a leap second, gets the date " + pass.getRangeData().get(1).getDate().toString(TimeScalesFactory.getUTC()));
     }
 
+    /** The mass after a burn that needs 10 kg, by a propagator and by two filters that see a measurement before and one after it. */
+    static void propellant() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        double isp = 300, thrust = 10 * isp * Constants.G0_STANDARD_GRAVITY / 100;
+        java.util.function.Supplier<org.orekit.propagation.conversion.NumericalPropagatorBuilder> builder = () -> {
+            var b = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(truth, 1), new org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+            b.setMass(1000);
+            b.addForceModel(new org.orekit.forces.maneuvers.ConstantThrustManeuver(start.shiftedBy(200), 100, thrust, isp, new FrameAlignedProvider(FramesFactory.getGCRF()), Vector3D.PLUS_J));
+            return b;
+        };
+        var noise = new ConstantProcessNoise(org.hipparchus.linear.MatrixUtils.createRealDiagonalMatrix(new double[] {1e4, 1e4, 1e4, 0.01, 0.01, 0.01}));
+        var extended = new KalmanEstimatorBuilder().addPropagationConfiguration(builder.get(), noise).build();
+        var unscented = new UnscentedKalmanEstimatorBuilder().addPropagationConfiguration(builder.get(), noise).unscentedTransformProvider(new org.hipparchus.util.JulierUnscentedTransform(6)).build();
+        double[] mass = new double[3];
+        for (double t : new double[] {100, 400}) {
+            var s = builder.get().buildPropagator().propagate(start.shiftedBy(t));
+            var seen = new PVMeasurement(s.getDate(), s.getPosition(), s.getVelocity(), 1, 0.01, 1, new ObservableSatellite(0));
+            mass = new double[] {s.getMass(), extended.estimationStep(seen)[0].getInitialState().getMass(), unscented.estimationStep(seen)[0].getInitialState().getMass()};
+        }
+        System.out.printf("NEW-14 mass after a burn that needs 10 of 1000 kg: %.1f kg by a propagator, %.1f kg by the extended Kalman filter, %.1f kg by the unscented one%n", mass[0], mass[1], mass[2]);
+    }
+
     /** Fits from 12 noisy pairs of angles of one station with a bias of both, until one ends after a step that the optimizer rejects. */
     static void rejectedStep() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1448,6 +1471,7 @@ public final class UpstreamFindings {
         outlier();
         delayRate();
         laserRanges();
+        propellant();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

@@ -43,7 +43,7 @@ impl<'a> Filter<'a> {
     pub fn date(&self) -> Epoch { self.date }
     /// Position, velocity and mass.
     pub fn state(&self) -> &State { &self.state }
-    /// Drag coefficient, reflection coefficient and biases, as far as they are looked for.
+    /// Drag coefficient, reflection coefficient, thrusts and biases, as far as they are looked for.
     pub fn parameters(&self) -> &[f64] { &self.parameters }
     /// Covariance of the position, velocity and parameters.
     pub fn covariance(&self) -> Matrix { unscaled(&self.covariance, &self.unknowns) }
@@ -52,7 +52,8 @@ impl<'a> Filter<'a> {
     pub fn update(&mut self, o: &Observation) -> Result<Filtered, Unfit> {
         let model = self.model;
         let coefficients = model.coefficients();
-        let (forces, biases) = (model.forces(&self.parameters), &self.parameters[coefficients.len()..]);
+        let burns = model.maneuvers(&self.parameters);
+        let (forces, biases) = (model.forces(&self.parameters, burns.as_ref()), &self.parameters[coefficients.len()..]);
         let width = o.quantity.width();
         // how the errors of the unknowns grow, and what the measurement tells about them
         let mut transition = identity(self.unknowns.len());
@@ -142,7 +143,7 @@ mod tests {
     fn positions_correct_the_orbit() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, forces, start) = (Earth { utc, eop: Eop::EMPTY }, Forces { mu: 3.986004415e14, ..Forces::default() }, Epoch::J2000);
-        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, biases: &[] };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], biases: &[] };
         let truth = [7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0];
         let guess = std::array::from_fn(|i| truth[i] + [90.0, -50.0, 70.0, 0.05, -0.08, 0.03, 0.0][i]);
         let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();
