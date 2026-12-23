@@ -115,7 +115,7 @@ public final class EstimationParity {
             GroundStation station = stations.get(s);
             Frame reference = twoWay ? GCRF : FramesFactory.getEME2000();
             var o = new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), new double[sigma.length], sigma, weight, bias, correction(r, i),
-                i % 3 == 0 || k % 2 == 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
+                i % 4 == 2 ? new Outlier(0, 0.5 + 3 * r.nextDouble(), false) : i % 3 == 0 || k % 2 == 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
             double[] value = observed(o, station, biases).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
                 o.value()[j] = value[j] + sigma[j] * (r.nextDouble() + r.nextDouble() - 1);
@@ -143,6 +143,8 @@ public final class EstimationParity {
         // errors that fit the first guess, and some correlation
         double[] sigma = new double[6 + (coefficient ? 1 : 0) + thrusts.length + shown.length];
         for (int j = 0; j < sigma.length; j++) sigma[j] = j < 3 ? error + 1 : j < 6 ? (error + 1) / 1000 : j == 6 && coefficient ? 0.5 : j < sigma.length - shown.length ? 0.3 : 3 * shown[j - sigma.length + shown.length][1];
+        // sometimes far too large, so that the orbits of the unscented filter are far apart
+        if (i % 4 == 2) for (int j = 0; j < sigma.length; j++) sigma[j] *= 30;
         double[][] covariance = new double[sigma.length][sigma.length], noise = new double[sigma.length][sigma.length];
         for (int j = 0; j < sigma.length; j++) for (int k = 0; k <= j; k++) {
             covariance[j][k] = covariance[k][j] = sigma[j] * sigma[k] * (j == k ? 1 : 0.1 * (r.nextDouble() - 0.5));

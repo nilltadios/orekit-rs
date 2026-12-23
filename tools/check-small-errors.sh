@@ -12,7 +12,7 @@ try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
-  [[ $test == Estimation && $3 =~ large|bias|is_outlier|scale\[pj\] ]] && cases=8
+  [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
   [[ -z $only || $only == "$test" ]] || return
@@ -99,7 +99,7 @@ m=src/math/levenberg_marquardt.rs
 try Estimation $m "const FIRST_STEP: f64 = 100.0;" "const FIRST_STEP: f64 = 10.0;"
 try Estimation $m "0.1 * radius || low == 0.0" "0.05 * radius || low == 0.0"
 try Estimation $m "if !accepted { current.columns = next.columns; }" ""
-try Estimation $m "work[pj] *= scale[pj] / length;" "work[pj] = work[pj] * scale[pj] / length;"
+try Estimation $m "work[pj] *= scale[pj] / length;" "work[pj] /= length;"
 m=src/estimation/initial.rs
 try InitialOrbit $m "let b = d.cross(r2);" "let b = r2.cross(d).scale(-1.0000000000000002);"
 try InitialOrbit $m "mu / 12.0 / (n * n * n)" "mu / (12.0 * n * n * n)"
