@@ -22,6 +22,9 @@ try() { # test, file, text to replace (must occur once), new text
   # a thrust that would become negative
   [[ $test == Estimation && $2 =~ least ]] && cases=12
   [[ $test == InitialOrbit ]] && cases=3000
+  [[ $test == MeanEstimation ]] && cases=30
+  # these show only in one of some hundred filters
+  [[ $test == MeanEstimation && $3 =~ state,\ true|\ s\.mu\)$|filter\.point ]] && cases=200
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd ]] && cases=1000
   [[ -z $only || $only == "$test" ]] || return
@@ -265,6 +268,24 @@ try Generation $m "position(|i| i == all).unwrap_or(0)" "position(|i| i == all)?
 try Generation $m "clock: at(i).clock, .." ".."
 try Generation $m "vec![a.after(turn.since(a.date))?, b.after(turn.since(b.date))?]" "vec![a, b]"
 try Generation src/propagation/mod.rs "chain(o.events.iter().map(|e| e.t))" "chain([])"
+m=src/estimation/mean.rs
+try MeanEstimation $m "last.since(first).next_up()" "last.since(first)"
+try MeanEstimation $m "-1.5 * o.date" "-1.5000001 * o.date"
+try MeanEstimation $m "powi(self.last.1, 5)" "powi(nominal.elements[0], 5)"
+try MeanEstimation $m "observations[i].date < end" "observations[i].date <= end"
+try MeanEstimation $m "for (x, correction) in found.iter_mut().zip(&filter.point) { *x += correction; }" "found = std::array::from_fn(|i| nominal[i] + filter.point[i]);"
+try MeanEstimation $m "nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])" "found[i]"
+try MeanEstimation $m "orbit.jacobian(Anomaly::True, mu" "orbit.jacobian(Anomaly::Mean, mu"
+try MeanEstimation $m "self.count + 1, Some(&deviations)" "self.count, Some(&deviations)"
+try MeanEstimation $m "acceleration: orbit.acceleration(mu, &nominal.rates)" "acceleration: orbit.acceleration(mu, &[0.0; 6])"
+try MeanEstimation $m "nominal.elements[i] + correction[i] + nominal.terms[i]" "nominal.elements[i] + (correction[i] + nominal.terms[i])"
+m=src/estimation/noise.rs
+try MeanEstimation $m "d * d" "d * d * (1.0 + f64::EPSILON)"
+try Estimation $m "row[i] = variance(i)" "row[i] = variance(0)"
+try MeanEstimation src/dsst.rs "averaged.again(start, &self.state, false)" "averaged.again(start, &self.state, true)"
+try MeanEstimation src/measurements.rs "elements: Some([orbit, again])" "elements: Some([orbit, orbit])"
+try MeanEstimation src/measurements/correction/ends.rs "s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |[orbit, _]| orbit.a)" "r / (2.0 - r * s.velocity.norm_sq() / s.mu)"
+try MeanEstimation src/orbits/equinoctial.rs "other[5].abs() <= 1e-15" "other[5].abs() <= 1e-3"
 m=src/crd.rs
 try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
 try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"

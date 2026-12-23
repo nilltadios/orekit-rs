@@ -1619,7 +1619,7 @@ public final class UpstreamFindings {
 
     /** What a Kalman filter over mean elements finds from some measurements, with the central attraction only: the change of the semi-major axis and of ex. */
     static double[] meanFilter(boolean unscented, EquinoctialOrbit guess, double[] sigma, List<? extends ObservedMeasurement<?>> seen, ParameterDriver... parameters) {
-        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(guess, 1, PositionAngleType.MEAN), new DormandPrince853IntegratorBuilder(0.001, 300, 1), PropagationType.MEAN, PropagationType.MEAN);
+        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(guess, 1, PositionAngleType.MEAN), new DormandPrince853IntegratorBuilder(0.001, 86400, 1), PropagationType.MEAN, PropagationType.MEAN);
         var noise = new ConstantProcessNoise(MatrixUtils.createRealDiagonalMatrix(Arrays.stream(sigma).limit(6).map(s -> s * s).toArray()), MatrixUtils.createRealMatrix(6, 6));
         var list = new ParameterDriversList();
         for (var d : parameters) list.add(d);
@@ -1688,15 +1688,17 @@ public final class UpstreamFindings {
             }
             System.out.printf("NEW-4 a perfect orbit and 50 ranges with a bias of 50 m, extended filter over mean elements: finds a bias of %.3f m and changes the semi-major axis by %.3f m%n", driver.getValue(), change);
         }
-        for (boolean unscented : new boolean[] {false, true}) {
-            double least = Double.POSITIVE_INFINITY, most = Double.NEGATIVE_INFINITY, last = 0;
-            int often = 0;
-            for (int i = 0; i < 1000; i++) {
-                double t = 3000 + i / 7.0, change = meanFilter(unscented, truth, wide, List.of(position.apply(60., 0.), position.apply(t, 100.)))[0];
-                if (Math.abs(change) > 1.5 * Math.abs(last) && i > 0) { often++; most = change; least = last; } else last = change;
-            }
-            System.out.printf("NEW-5 a perfect position and one that is 100 m off, at 1000 dates 0.14 s apart, %s filter over mean elements: the change of the semi-major axis is suddenly twice as large for %d of them, such as %.3f m instead of %.3f m%n", unscented ? "unscented" : "extended", often, most, least);
+        var r = new SplittableRandom(1);
+        for (int i = 0; i < 100_000; i++) {
+            double t = 60 + Math.pow(10, 1 + 4 * r.nextDouble());
+            double[][] change = new double[2][2];
+            for (int k = 0; k < 2; k++) for (int f = 0; f < 2; f++) change[k][f] = meanFilter(f == 1, truth, wide, List.of(position.apply(60., 0.), position.apply(t + k, 100.)))[0];
+            if (Math.abs(change[0][0] - change[1][0]) < 0.1 * Math.abs(change[0][0])) continue;
+            System.out.printf("NEW-5 attempt %d, a perfect position and one %.9f s later that is 100 m off: the extended filter over mean elements changes the semi-major axis by %.3f m, the unscented one by %.3f m; if the second is 1 s later, by %.3f m and %.3f m%n",
+                i + 1, t - 60, change[0][0], change[0][1], change[1][0], change[1][1]);
+            return;
         }
+        System.out.println("NEW-5 no correction is applied twice");
     }
 
     public static void main(String[] args) throws Exception {
