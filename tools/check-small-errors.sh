@@ -11,7 +11,10 @@ missed=0 only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
+  # these matter for many measurements, a bias of the second angle alone, and outliers of the last orbit
+  [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
+  [[ $test == Crd ]] && cases=1000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -163,6 +166,7 @@ try Tle $m "Anomaly::True).ok_or" "Anomaly::Mean).ok_or"
 try Tle $m "size < 1.0e-9 { -9 }" "size < 1.0e-6 { -6 }"
 try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"
 m=src/crd.rs
+try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
 try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"
 try Crd $m "known(f.number(7)? * PICO, -PICO)" "f.number(7)? * PICO"
 try Crd $m "f.number(2)? * 1.0e-3, temperature" "f.number(2)? / 1000.0, temperature"

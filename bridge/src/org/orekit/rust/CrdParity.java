@@ -102,7 +102,7 @@ public final class CrdParity {
     }
 
     public static void main(String[] args) throws Throwable {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 400;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 1000;
         Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/ilrs");
         SplittableRandom r = new SplittableRandom(1);
         long failures = 0;

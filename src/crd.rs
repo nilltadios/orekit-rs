@@ -103,9 +103,9 @@ pub struct Statistics { pub system: String, pub values: [f64; 4], pub quality: i
 
 const PICO: f64 = 1.0e-12;
 /// Kinds of the values of C0 to C7 records after the identifier: text, comma-separated list, the rest of the line, number with a factor, the same with -1 for "not known", whole
-/// number with its default, or something only in version 2.
+/// number with its default, whole number, whether it is 1, or something only in version 2.
 #[derive(Clone, Copy)]
-enum Kind { T, L, R, N(f64), M(f64), I(i32), W, T2, N2(f64) }
+enum Kind { T, L, R, N(f64), M(f64), I(i32), W, B, T2, N2(f64) }
 use Kind::*;
 #[rustfmt::skip]
 const CONFIGURATIONS: [&[Kind]; 8] = [
@@ -119,7 +119,7 @@ const CONFIGURATIONS: [&[Kind]; 8] = [
     // timing: time source, frequency source, timer, its serial number, epoch delay correction (s)
     &[T, T, T, T, N(1.0e-6)],
     // transponder: offset from UTC (s) and drift (1e-15) of the station and the satellite, reference time (s), corrections applied to either clock, whether time is simplified
-    &[N(1.0e-9), N(1.0), N(1.0e-9), N(1.0), N(1.0), W, W, W],
+    &[N(1.0e-9), N(1.0), N(1.0e-9), N(1.0), N(1.0), W, W, B],
     // software: for tracking and processing, with their versions
     &[L, L, L, L],
     // weather: maker, model and serial number of the sensors of pressure, temperature and humidity
@@ -281,6 +281,7 @@ impl Configuration {
                 M(unit) => { let x = f.number(i)? * unit; Value::Number(if x == -unit { f64::NAN } else { x }) }
                 I(default) => Value::Whole(f.maybe(i, default)?),
                 W => Value::Whole(f.whole(i)?),
+                B => Value::Whole((f.whole(i)? == 1) as i32),
             });
         }
         // the serial number of the timer
