@@ -229,7 +229,7 @@ try Force $m "x: y.cross(axis).normalize()" "x: normal.normalize()"
 try Force $m "if panel.two_sided && along > 0.0" "if along > 0.0"
 try Force src/atmosphere/mod.rs "Known::Table(t) => t.at(date)" "Known::Table(t) => t.at(date.shifted(1e-3))"
 try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
-try Force src/forces/spans.rs "threshold: 1.0e-10" "threshold: 1.0e-4"
+try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect()"
 try Force src/forces/spans.rs ".rev().find(|s| s.0 <= date)" ".find(|s| s.0 <= date)"
 m=src/forces/empirical.rs
 try Force $m "sum + (sum * dt + c)" "sum * dt + c"

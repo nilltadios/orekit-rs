@@ -126,7 +126,7 @@ impl Elliptic {
     /// Inverse of sn.
     pub fn arcsn(&self, x: f64) -> f64 {
         let x2 = x * x;
-        x * carlson(1.0, 1.0 + -1.0 * x2, 1.0 + -self.m * x2)
+        x * carlson(1.0, 1.0 - x2, 1.0 + -self.m * x2)
     }
 
     /// Inverse of cn.
