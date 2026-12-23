@@ -24,6 +24,7 @@ and refuses the files of F81 and F83, messages that would lose parameters as in 
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
+NEW-1 to NEW-4 are about more CCSDS messages: the port copies NEW-1 and refuses the files of NEW-2 and NEW-3.
 
 ## Affects results
 
@@ -308,6 +309,14 @@ through the same two steps.
 `ANGVEL_FRAME = SC_BODY_1` and `EME2000`, although the spacecraft is turned by 90 degrees. Without the mandatory `EPOCH`
 the message is accepted and its epoch is null.
 
+**NEW-1. Attitudes between the lines of an ACM are NaN, or jump.** The provider of an `AttitudeStateHistory` uses one line for the
+interpolation (`getInterpolationSamples` is 1). Without rates in the lines, every attitude is NaN, also at the dates of the lines. With
+rates, the attitude of the line before is turned on at its rate: lines with 0 and 20 degrees, 10 s apart, both with 1 degree/s, give 9.999
+degrees at 9.999 s and 20 degrees at 10 s.
+
+**NEW-2. Values that are missing in an ACM are read as 0.** A manoeuvre without `MAN_BEGIN_TIME`, which is mandatory, begins at 0 s and no
+error is raised. With `IXX` only, the other moments of inertia are 0; in an OCM they are NaN.
+
 **F81. A CDM without `MISS_DISTANCE` is read as one with a miss distance of 0 m.** The key is mandatory, and no error is raised.
 
 **F82. User-defined parameters of a CDM can be lost or refused.** They count for the whole message, whichever object holds them. If both
@@ -319,6 +328,10 @@ form `<USER_DEFINED parameter="OWNER">`, which the parsers of OPM, OMM, OCM and 
 its last line is returned without that manoeuvre. TDM and AEM without the final `DATA_STOP`, and OCM without `TRAJ_STOP`, lose the last segment,
 which may be all there is. A second `DATA_START` in a TDM drops the observations before it, and a second `TRAJ_STOP` in an OCM
 returns the trajectory twice.
+
+**NEW-3. An ACM is read with parts missing.** Of two blocks of physical properties (also of attitude determination or user-defined
+parameters) only the last one is kept. Attitudes without `ATT_STOP` are dropped, like covariances and manoeuvres without their ends.
+Columns beyond those of `ATT_TYPE` and `RATE_TYPE` are ignored; a line with too few ends in an `ArrayIndexOutOfBoundsException`.
 
 **F84. The `GM` of an OCM is not used to convert its orbital elements.** With Keplerian elements and `GM = 300000` km³/s² in the
 perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value given to the parser, 398600.4, and the velocity is 7546.8 m/s either way.
@@ -425,6 +438,8 @@ reads `NaN`.
 **F86. Smaller things in the CCSDS messages.** `TdmMetadata.getRangeModulus` and `getCorrectionRange` return an `Optional`, but
 throw a `NullPointerException` if the message has no such value. The third value of `YesNoUnknown` is spelled `UNKOWN`, so
 `UNKNOWN` in a CDM is refused. An XML element whose last child has the same name gives a `NullPointerException`.
+
+**NEW-4. An NDM with a CDM can be read but not written.** `NdmWriter` throws an `OrekitInternalError` for it.
 
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.
