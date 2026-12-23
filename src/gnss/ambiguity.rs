@@ -460,6 +460,19 @@ mod tests {
     }
 
     #[test]
+    fn another_test_may_choose_any_candidate() {
+        let covariance = |i: usize, j: usize| COVARIANCE[i][j];
+        for method in [Method::Lambda, Method::ModifiedLambda] {
+            let c = candidates(method, 3, &ESTIMATES, covariance).unwrap();
+            for (i, c) in c.iter().enumerate() { assert_eq!(fix_by(method, 3, |found| { assert_eq!(found.len(), 3); Some(i) }, &ESTIMATES, covariance), Ok(Some(c.integers.clone()))); }
+            assert_eq!(fix_by(method, 3, |_| None, &ESTIMATES, covariance), Ok(None));
+        }
+        // bootstrapping finds one candidate only
+        assert_eq!(fix_by(Method::Bootstrapping(0.0), 2, |_| panic!("too few candidates"), &ESTIMATES, covariance), Ok(None));
+        assert!(fix_by(Method::Bootstrapping(0.0), 1, |_| Some(0), &ESTIMATES, covariance).unwrap().is_some());
+    }
+
+    #[test]
     fn refuses_what_has_no_answer() {
         for method in [Method::Lambda, Method::ModifiedLambda, Method::Bootstrapping(0.0)] {
             assert_eq!(candidates(method, 2, &[0.1, 0.2], |i, j| if i == j { 1.0 } else { 2.0 }), None);
