@@ -262,6 +262,7 @@ try Generation $m "steps.push((previous, end));" "if end != previous { steps.pus
 try Generation $m "let date = start.shifted(wanted[i].since(*start));" "let date = wanted[i];"
 try Generation $m "*near = first[0]" "*near = 0.0"
 try Generation $m "position(|i| i == all).unwrap_or(0)" "position(|i| i == all)?"
+try Generation $m "clock: at(i).clock, .." ".."
 try Generation $m "vec![a.after(turn.since(a.date))?, b.after(turn.since(b.date))?]" "vec![a, b]"
 try Generation src/propagation/mod.rs "chain(o.events.iter().map(|e| e.t))" "chain([])"
 m=src/crd.rs

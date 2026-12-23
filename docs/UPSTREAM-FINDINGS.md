@@ -439,7 +439,7 @@ at 0, 40, 80, 120 and 160 s in one step, but at 0, 40, 80, 100, 140 and 180 s if
 backwards take all the memory; forwards they give 51 dates. The port refuses such bursts.
 
 **NEW-4. An `EventBasedScheduler` that watches another satellite can give measurements that are not possible.** Measurements of one satellite are made while its propagator runs, in its own thread, and depend on what the detector on the other
-propagator has seen until then. Positions every 10 s that are possible only in the first 100 s go on until 380 s if the propagator takes steps of up to 300 s; with steps of up to 20 s they end at 90 s. The port has no such case:
+propagator has seen until then. Positions every 10 s that are possible only in the first 100 s go on until 380 s or 390 s if the propagator takes steps of up to 300 s; with steps of up to 20 s they end at 90 s. The port has no such case:
 it watches first.
 
 **NEW-5. After an error in a step handler, `PropagatorsParallelizer` leaves threads that wait for ever.** The exception of a handler for the common steps passes through `propagate`, but the threads of the propagators stay in
