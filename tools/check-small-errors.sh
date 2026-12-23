@@ -44,8 +44,8 @@ try Measurement $m "(q - p).normalize().dot(w - v)" "(receiver - p).normalize().
 try Measurement $m "Some([wrap(sight.alpha(), near), sight.delta()])" "Some([wrap(sight.alpha(), 0.0), sight.delta()])"
 try Measurement $m "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?.normalize());" "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?);"
 m=src/measurements/partials.rs
-try Measurement $m "let rest = date.since(self.date) - number(whole.to_f64());" "let rest = date.shift - self.date.shift;"
-try Measurement $m "one((up + down) * (C / 2.0))" "one((up + down) * C / 2.0)"
+try Measurement $m "d.is_small(x, 1e-13)" "d.v.abs() <= (x.v * 1e-13).abs()"
+try Measurement $m "Some(Triple(apply(axes, orbit.position(d)?.0)))" "orbit.position(d)"
 try Measurement $m "let q = turned(quaternion(spin.rotation), rate.0, date.shift);" "let q = quaternion(spin.rotation);"
 try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a = (-(r * v.norm_sq() / mu) + number(2.0)).inverse() * r;"
 try Measurement $m "let there = orbit.at(date.later(-signal.from(date.later(-signal.first()?), true)?))?;" "let there = orbit.shifted(-signal.from(date.later(-signal.first()?), true)?)?;"
