@@ -30,7 +30,7 @@ try $m "to_radians(self.factor * (1.02 / tan(to_radians(x)) / 60.0))" "self.fact
 try $m "const DOUBT: f64 = 1.0e-6" "const DOUBT: f64 = 0.0" $e latitude,longitude,altitude,node
 try src/geodetic.rs "let cc = cn * g;" "let cc = cn * (g * (1.0 + 4.0e-16));" $e "highest latitude"
 try src/math/sphere.rs "low + width" "low + width * (1.0 + 1.0e-12)" $e "field of view,ground field"
-try $m "Self::Seen { field: Field::Ellipse { .. }, .. } | Self::InView { field: Field::Ellipse { .. }, .. } => return f64::NAN," "" $e "field of view,ground field"
+try $m "Self::Ellipse { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin," "Self::Ellipse { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + (radius - margin)," $e "field of view,ground field"
 try src/events/ellipse.rs "if crude > far { return crude; }" "" $e "field of view,ground field"
 try src/events/live.rs "Same if up && g <= 0.0 => Positive" "Same if up && g < -1.0e-6 => Positive" $e "one direction"
 try src/events/live.rs "if up >= down { fast::max(a, b) } else { fast::min(a, b) }" "if up <= down { fast::max(a, b) } else { fast::min(a, b) }" $e "later or earlier"
