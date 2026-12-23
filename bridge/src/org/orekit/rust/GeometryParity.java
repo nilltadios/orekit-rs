@@ -67,7 +67,8 @@ public final class GeometryParity {
             var look = RustGeometry.look(s.rust, sights, radii);
             for (int k = 0; k < sights.length; k++) {
                 var trigger = radii[k] < 0 ? VisibilityTrigger.VISIBLE_AS_SOON_AS_PARTIALLY_IN_FOV : VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV;
-                offsets.add(new Case(s.name + " towards " + sights[k], new double[] {s.orekit.offsetFromBoundary(sights[k], Math.abs(radii[k]), trigger)}, new double[] {look.offsets()[k]}));
+                // a single number would count as a refusal
+                offsets.add(new Case(s.name + " towards " + sights[k], new double[] {s.orekit.offsetFromBoundary(sights[k], Math.abs(radii[k]), trigger), 0}, new double[] {look.offsets()[k], 0}));
                 closest.add(new Case(s.name + " towards " + sights[k], flat(s.orekit.projectToBoundary(sights[k])), flat(look.closest()[k])));
             }
         }
