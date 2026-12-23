@@ -2,7 +2,7 @@
 //!
 //! The order in which keys are accepted follows Orekit's parsers: a state either takes a token or passes it to the state
 //! that was announced as the next one.
-use super::units::Unit;
+use crate::units::Unit;
 use super::xml::{Event, Reader as Xml};
 use super::Header;
 use crate::ephemeris::number;

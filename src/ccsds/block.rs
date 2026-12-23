@@ -1,7 +1,7 @@
 //! Groups of keys, each described by a table.
 use super::names::{Center, FrameKind, FrameName};
 use super::token::*;
-use super::units::Unit;
+use crate::units::Unit;
 use crate::math::Rotation;
 use crate::time::{Epoch, Utc};
 use std::sync::OnceLock;

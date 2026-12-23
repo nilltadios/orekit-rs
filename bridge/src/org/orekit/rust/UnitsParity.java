@@ -1,0 +1,108 @@
+package org.orekit.rust;
+
+import java.util.*;
+import java.util.function.Supplier;
+import java.util.stream.*;
+import org.hipparchus.exception.MathRuntimeException;
+import org.hipparchus.fraction.Fraction;
+import org.orekit.errors.OrekitException;
+import org.orekit.utils.units.*;
+
+/** Compares units read and combined by Rust with those of Orekit, bit for bit: all names with all prefixes, and random products of them, some damaged. */
+public final class UnitsParity {
+    static final List<String> NAMES = List.of("s", "min", "h", "d", "day", "a", "yr", "Hz", "m", "g", "A", "rad", "°", "◦", "deg", "′", "'", "″", "''", "\"", "as", "rev", "N", "Pa", "bar", "J", "W", "C", "V", "Ω", "T", "SFU", "sfu",
+        "TECU", "tecu", "ER", "cyc", "%", "1", "#", "n/a", "x");
+    static final List<String> PREFIXES = List.of("", "Y", "Z", "E", "P", "T", "G", "M", "k", "h", "da", "d", "c", "m", "µ", "μ", "n", "p", "f", "a", "z", "y");
+    static final List<String> SPOILERS = List.of("", " ", "\u00a0", "\u2003", "\u001c", "\t", "(", ")", "*", ".", "/", "^", "√", "0", "1", "2", "-", "+", "²", "⁻", "½", "é", "𝑎", "0.5", "1.5", "2147483648");
+
+    static <T> T pick(SplittableRandom r, List<T> all) { return all.get(r.nextInt(all.size())); }
+
+    static String power(SplittableRandom r) {
+        int n = r.nextInt(1, r.nextInt(8) == 0 ? 60 : 5);
+        String raised = Integer.toString(n).chars().mapToObj(c -> "" + "⁰¹²³⁴⁵⁶⁷⁸⁹".charAt(c - '0')).collect(Collectors.joining());
+        return switch (r.nextInt(10)) {
+            case 0 -> "**" + n;
+            case 1 -> "^" + (r.nextBoolean() ? "-" : "+") + n;
+            case 2 -> raised;
+            case 3 -> "⁻" + raised;
+            case 4 -> pick(r, List.of("^", "**")) + pick(r, List.of("0.5", "1.5", "¼", "½", "¾", "⅐", "⅑", "⅒", "⅓", "⅔", "⅕", "⅖", "⅗", "⅘", "⅙", "⅚", "⅛", "⅜", "⅝", "⅞"));
+            case 5 -> "^(" + (r.nextBoolean() ? "-" : "") + n + "/" + r.nextInt(1, 7) + ")";
+            default -> "";
+        };
+    }
+
+    static String expression(SplittableRandom r, int depth) {
+        StringBuilder out = new StringBuilder();
+        for (int k = 0, n = r.nextInt(1, 4); k < n; k++) {
+            if (k > 0) out.append(pick(r, List.of("*", "×", ".", "·", "/", "⁄", " / ")));
+            if (r.nextInt(6) == 0) out.append(r.nextInt(1, 100));
+            boolean root = r.nextInt(8) == 0;
+            if (root) out.append('√');
+            out.append(depth < 3 && r.nextInt(5) == 0 ? "(" + expression(r, depth + 1) + ")" : (r.nextInt(3) == 0 ? pick(r, PREFIXES) : "") + pick(r, NAMES));
+            if (!root) out.append(power(r));
+        }
+        return out.toString();
+    }
+
+    static String damaged(SplittableRandom r, String text) {
+        int at = r.nextInt(text.length() + 1), to = Math.min(text.length(), at + r.nextInt(2));
+        return text.substring(0, at) + pick(r, SPOILERS) + text.substring(to);
+    }
+
+    static void unit(CrdParity.Lines l, double value, Supplier<Unit> unit) {
+        try {
+            Unit u = unit.get();
+            if (u == Unit.NONE) throw new OrekitException(org.orekit.errors.OrekitMessages.UNKNOWN_UNIT, "n/a");
+            l.add("unit", u.getScale(), u.toSI(value), u.fromSI(value), u.sameDimensionSI().getName(), u.getMass().getNumerator(), u.getMass().getDenominator(), u.getLength().getNumerator(), u.getLength().getDenominator(),
+                u.getTime().getNumerator(), u.getTime().getDenominator(), u.getCurrent().getNumerator(), u.getCurrent().getDenominator(), u.getAngle().getNumerator(), u.getAngle().getDenominator());
+        } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
+    }
+
+    static Unit read(String text) {
+        Unit u = Unit.parse(text);
+        if (u == Unit.NONE) throw new NullPointerException();
+        return u;
+    }
+
+    static String orekit(String a, String b, int numerator, int denominator, double value) {
+        CrdParity.Lines l = new CrdParity.Lines();
+        unit(l, value, () -> read(a));
+        unit(l, value, () -> read(b));
+        unit(l, value, () -> read(a).multiply("", read(b)));
+        unit(l, value, () -> read(a).divide("", read(b)));
+        unit(l, value, () -> read(a).power("", new Fraction(numerator, denominator)));
+        try { l.add("converted", new UnitsConverter(read(a), read(b)).convert(value)); } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
+        return l.all.toString();
+    }
+
+    /** Units that both sides know, and descriptions of differences. */
+    record Result(long units, List<String> bad) { }
+
+    static Result compare(SplittableRandom r, String a, String b) {
+        int numerator = r.nextInt(-3, 4), denominator = r.nextInt(8) == 0 ? r.nextInt(-2, 7) : r.nextInt(1, 4);
+        double value = (r.nextDouble() - 0.5) * Math.pow(10, r.nextInt(-5, 6));
+        String java = orekit(a, b, numerator, denominator, value), rust = RustUnits.text(a, b, numerator, denominator, value);
+        return new Result(java.lines().filter(l -> l.startsWith("unit")).count(), java.equals(rust) ? List.of() : List.of("[" + a + "] and [" + b + "], power " + numerator + "/" + denominator + "\n  Orekit" + java.replace("\n", "\n    ") + "\n  Rust" + rust.replace("\n", "\n    ")));
+    }
+
+    static void report(String what, Stream<Result> all, long[] total) {
+        List<Result> results = all.toList();
+        long units = results.stream().mapToLong(Result::units).sum(), bad = results.stream().mapToLong(x -> x.bad.size()).sum();
+        System.out.printf("%s %s: %,d units, %,d comparisons, %,d differ%n", bad == 0 && units > 0 ? "PASS" : "FAIL", what, units, results.size(), bad);
+        results.stream().flatMap(x -> x.bad.stream()).limit(5).forEach(System.out::println);
+        total[0] += bad;
+    }
+
+    public static void main(String[] args) {
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 400_000;
+        long[] bad = {0};
+        report("names with prefixes", NAMES.stream().flatMap(name -> PREFIXES.stream().map(p -> p + name)).map(name -> compare(new SplittableRandom(name.hashCode()), name, "km/" + name)), bad);
+        report("products", IntStream.range(0, n).parallel().mapToObj(i -> {
+            SplittableRandom r = new SplittableRandom(i);
+            String a = expression(r, 0), b = i % 4 == 0 ? pick(r, PREFIXES) + a : expression(r, 0);
+            return compare(r, i % 3 == 0 ? damaged(r, a) : a, b);
+        }), bad);
+        System.out.println(bad[0] == 0 ? "ALL BIT-IDENTICAL" : bad[0] + " VALUES DIFFER");
+        System.exit(bad[0] == 0 ? 0 : 1);
+    }
+}

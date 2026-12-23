@@ -1,4 +1,6 @@
-//! Units as text, such as `km**2/s`, `°/√s` or `6rev/d³`, with the grammar and the scales of Orekit's `Unit.parse`.
+//! Units as text, such as `km**2/s`, `°/√s` or `6rev/d³`, with the grammar and the scales of Orekit's `Unit.parse`, and conversions between them.
+//!
+//! A point is a multiplication, as in Orekit: `2.5m` is 2 times 5 m.
 use crate::math::fast;
 
 /// A scale to SI units, and the powers of mass, length, time, current and angle.
@@ -20,7 +22,7 @@ const PREFIXES: [(&str, f64); 21] = [("Y", 1.0e24), ("Z", 1.0e21), ("E", 1.0e18)
     ("a", 1.0e-18), ("z", 1.0e-21), ("y", 1.0e-24)];
 
 const DAY: f64 = 86400.0;
-pub(super) const DEGREE: f64 = 0.017453292519943295;
+pub(crate) const DEGREE: f64 = 0.017453292519943295;
 const MINUTE_OF_ARC: f64 = 1.0 / 60.0 * DEGREE;
 const SECOND_OF_ARC: f64 = 1.0 / 60.0 * MINUTE_OF_ARC;
 
@@ -80,6 +82,43 @@ impl Unit {
 
     pub fn same_dimension(&self, other: &Self) -> bool { self.powers == other.powers }
 
+    pub fn to_si(&self, value: f64) -> f64 { value * self.scale }
+
+    pub fn from_si(&self, value: f64) -> f64 { value / self.scale }
+
+    /// None if a power of a dimension does not fit in 32 bits, as in the next functions.
+    pub fn times(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale * other.scale, Some) }
+
+    pub fn over(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale / other.scale, |q| Some(Fraction(q.0.checked_neg()?, q.1))) }
+
+    fn combine(&self, other: &Self, scale: f64, sign: fn(Fraction) -> Option<Fraction>) -> Option<Self> {
+        let mut powers = self.powers;
+        for (p, q) in powers.iter_mut().zip(other.powers) { *p = p.plus(sign(q)?)?; }
+        Some(Self { scale, powers })
+    }
+
+    /// The unit to the power of a fraction.
+    pub fn to_the(&self, numerator: i32, denominator: i32) -> Option<Self> { self.power(Fraction::new(numerator as i64, denominator as i64)?) }
+
+    /// Numerators and denominators of the powers of mass, length, time, current and angle.
+    pub fn powers(&self) -> [[i32; 2]; 5] { self.powers.map(|p| [p.0, p.1]) }
+
+    /// The unit of the International System with the same dimension, such as `kg.m².s⁻²`.
+    pub fn si_name(&self) -> String {
+        let mut name = String::new();
+        for (base, p) in ["kg", "m", "s", "A", "rad"].iter().zip(self.powers) {
+            if p.0 == 0 { continue; }
+            if !name.is_empty() { name.push('.'); }
+            name += base;
+            match p {
+                Fraction::ONE => {}
+                Fraction(n, 1) => name.extend(n.to_string().chars().map(|c| if c == '-' { '⁻' } else { SUPERSCRIPTS[c as usize - '0' as usize] })),
+                Fraction(n, d) => name += &format!("^({n}/{d})"),
+            }
+        }
+        if name.is_empty() { "1".into() } else { name }
+    }
+
     /// A unit without powers, perhaps with a prefix.
     fn named(name: &str) -> Option<Self> {
         match name {
@@ -104,6 +143,16 @@ impl Unit {
     }
 }
 
+/// Conversion between units of the same dimension.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Converter { factor: f64 }
+
+impl Converter {
+    pub fn new(from: &Unit, to: &Unit) -> Option<Self> { from.same_dimension(to).then(|| Self { factor: from.scale / to.scale }) }
+
+    pub fn convert(&self, value: f64) -> f64 { self.factor * value }
+}
+
 impl Fraction {
     const ONE: Self = Self(1, 1);
 
@@ -124,7 +173,7 @@ impl Fraction {
 }
 
 /// The name of a unit as messages have it, such as `km**2/s`; None for `n/a`.
-pub(super) fn in_messages(text: &str) -> Option<String> {
+pub(crate) fn in_messages(text: &str) -> Option<String> {
     let mut lexer = Lexer { text, last: None, pushed: false };
     let terms = lexer.chain()?;
     if lexer.next()?.is_some() { return None; }
@@ -151,7 +200,7 @@ struct Lexer<'a> { text: &'a str, last: Option<Token<'a>>, pushed: bool }
 impl<'a> Lexer<'a> {
     fn next(&mut self) -> Option<Option<Token<'a>>> {
         if std::mem::take(&mut self.pushed) { return Some(self.last); }
-        self.text = self.text.trim_start();
+        self.text = self.text.trim_start_matches(is_blank);
         let before = self.last;
         self.last = if self.text.is_empty() { None } else { Some(self.read(before)?) };
         Some(self.last)
@@ -254,7 +303,7 @@ impl<'a> Lexer<'a> {
                 let Token::Integer(num) = self.next()?? else { return None };
                 let den = if self.eat(Token::Over)? { self.next()?? } else { Token::Integer(1) };
                 let Token::Integer(den) = den else { return None };
-                if self.eat(Token::Close)? { Fraction::new(num as i64, den as i64) } else { None }
+                if self.eat(Token::Close)? && den != i32::MIN { Fraction::new(num as i64, den as i64) } else { None }
             }
             _ => None,
         }
@@ -278,12 +327,14 @@ fn raised<'a>(mut terms: Vec<Term<'a>>, by: Fraction) -> Option<Vec<Term<'a>>> {
     Some(terms)
 }
 
+const SUPERSCRIPTS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+
 fn superscript(c: char) -> Option<char> {
-    Some(match c {
-        '⁰' => '0', '¹' => '1', '²' => '2', '³' => '3', '⁴' => '4', '⁵' => '5', '⁶' => '6', '⁷' => '7', '⁸' => '8', '⁹' => '9', '⁺' => '+', '⁻' => '-',
-        _ => return None,
-    })
+    match c { '⁺' => Some('+'), '⁻' => Some('-'), _ => char::from_digit(SUPERSCRIPTS.iter().position(|s| *s == c)? as u32, 10) }
 }
+
+/// Java's idea of white space: without the blanks that do not break a line.
+fn is_blank(c: char) -> bool { c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}' | '\u{85}') || ('\u{1c}'..='\u{1f}').contains(&c) }
 
 #[cfg(test)]
 mod tests {
@@ -298,6 +349,10 @@ mod tests {
             assert!((unit.scale / scale - 1.0).abs() < 1.0e-15 && unit.same_dimension(&Unit::new(1.0, powers)), "{text}: {unit:?}");
         }
         assert!(Unit::parse("°/√s").unwrap().same_dimension(&Unit::parse("rad/s^(1/2)").unwrap()));
+        let newton = Unit::parse("kN").unwrap();
+        assert_eq!((newton.si_name().as_str(), newton.to_the(-1, 2).unwrap().si_name().as_str(), Unit::ONE.si_name().as_str()), ("kg.m.s⁻²", "kg^(-1/2).m^(-1/2).s", "1"));
+        assert_eq!(Converter::new(&newton, &Unit::parse("kg.m/s²").unwrap()).unwrap().convert(2.0), 2000.0);
+        assert!(Converter::new(&newton, &Unit::ONE).is_none() && newton.over(&newton) == Some(Unit::ONE));
         for text in ["", "kgg", "km/", "/s", "km**", "km^", "é", "(m", "m)", "m^(1/0)", "2 3", "n/a", "m m"] { assert_eq!(Unit::parse(text), None, "{text}"); }
     }
 }

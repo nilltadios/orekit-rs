@@ -2,7 +2,7 @@
 use super::{vector, EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::ccsds::names::{celestial_frame, FrameKind, FrameName};
 use crate::ccsds::token::*;
-use crate::ccsds::units::Unit;
+use crate::units::Unit;
 use crate::ccsds::Header;
 use crate::time::{Epoch, Utc};
 

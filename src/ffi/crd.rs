@@ -8,14 +8,14 @@ use std::slice;
 
 /// Lines of values between bars, numbers and dates by their bits.
 #[derive(Default)]
-struct Lines(String);
+pub(super) struct Lines(pub(super) String);
 
 impl Lines {
-    fn line(&mut self, name: &str) -> &mut Self { self.0.push('\n'); self.0.push_str(name); self }
-    fn text(&mut self, t: impl std::fmt::Display) -> &mut Self { self.0.push_str(&format!("|{t}")); self }
-    fn whole(&mut self, all: &[i32]) -> &mut Self { for n in all { self.text(n); } self }
-    fn number(&mut self, all: &[f64]) -> &mut Self { for x in all { self.text(if x.is_nan() { "NaN".into() } else { format!("{:x}", x.to_bits()) }); } self }
-    fn date(&mut self, d: Epoch) -> &mut Self { self.text(d.0.seconds).text(d.0.attos) }
+    pub(super) fn line(&mut self, name: &str) -> &mut Self { self.0.push('\n'); self.0.push_str(name); self }
+    pub(super) fn text(&mut self, t: impl std::fmt::Display) -> &mut Self { self.0.push_str(&format!("|{t}")); self }
+    pub(super) fn whole(&mut self, all: &[i32]) -> &mut Self { for n in all { self.text(n); } self }
+    pub(super) fn number(&mut self, all: &[f64]) -> &mut Self { for x in all { self.text(if x.is_nan() { "NaN".into() } else { format!("{:x}", x.to_bits()) }); } self }
+    pub(super) fn date(&mut self, d: Epoch) -> &mut Self { self.text(d.0.seconds).text(d.0.attos) }
     fn calibration(&mut self, name: &str, c: &Calibration) { self.line(name).date(c.date).whole(&[c.data]).text(&c.system).whole(&c.points).number(&c.values).whole(&c.kinds).whole(&[c.span]).number(&[c.rate]); }
 }
 
