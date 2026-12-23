@@ -14,11 +14,14 @@ public final class RustSp3 implements AutoCloseable {
     private static final MethodHandle SATELLITES = Native.bind("orekit_rs_sp3_satellites", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_sp3_states",
         FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle WRITE = Native.bind("orekit_rs_sp3_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
     private final MemorySegment handle;
+    private final RustContext context;
     /** Satellite names in the order of the file. */
     public final List<String> satellites;
 
     public RustSp3(RustContext context, byte[] file) throws IOException {
+        this.context = context;
         List<String> names = new ArrayList<>();
         try (Arena arena = Arena.ofConfined()) {
             handle = (MemorySegment) NEW.invokeExact(context.handle, arena.allocateFrom(JAVA_BYTE, file), (long) file.length);
@@ -41,6 +44,14 @@ public final class RustSp3 implements AutoCloseable {
     public void states(int satellite, int samples, long n, MemorySegment epochs, MemorySegment out) {
         if (epochs.byteSize() < 16 * n || out.byteSize() < 88 * n) throw new IllegalArgumentException("buffer too small");
         try { STATES.invokeExact(handle, (long) satellite, (long) samples, n, epochs, out); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * The file with the bytes of Orekit's SP3Writer, without correlations and additional parameters.
+     * @throws IOException if the header does not fit the data
+     */
+    public byte[] write() throws IOException {
+        try { return RustCcsds.take((MemorySegment) WRITE.invokeExact(context.handle, handle)); } catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     @Override public void close() {

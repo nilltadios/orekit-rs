@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.io.*;
 import java.lang.foreign.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.zip.*;
@@ -13,7 +14,10 @@ import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** Compares SP3 orbits and clocks with Orekit, bit for bit, on the files of Orekit's own tests; then the speed. */
+/**
+ * Compares SP3 orbits and clocks with Orekit, bit for bit, on the files of Orekit's own tests, and files written again, also from copies with other
+ * numbers, flags, accuracies and time systems; then the speed.
+ */
 public final class Sp3Parity {
     static byte[] bytes(Path file) throws Exception {
         DataSource s = new GzipFilter().filter(new UnixCompressFilter().filter(new DataSource(file.getFileName().toString(), () -> Files.newInputStream(file))));
@@ -22,6 +26,66 @@ public final class Sp3Parity {
 
     static SP3 java(byte[] text, int samples) {
         return new SP3Parser(Constants.EIGEN5C_EARTH_MU, samples, f -> org.orekit.frames.FramesFactory.getGCRF()).parse(new DataSource("x.sp3", () -> new ByteArrayInputStream(text)));
+    }
+
+    /** A file written by Orekit, or why it cannot be. */
+    static String written(SP3 file) {
+        StringBuilder out = new StringBuilder();
+        try { new SP3Writer(out, "x.sp3", DataContext.getDefault().getTimeScales()).write(file); } catch (Exception e) { return "refused"; }
+        return out.toString();
+    }
+
+    static String written(RustSp3 file) { try { return new String(file.write(), StandardCharsets.UTF_8); } catch (IOException e) { return "refused"; } }
+
+    /** A copy with other digits, flags, accuracies, bases and seconds, mostly one that can be read. */
+    static String changed(SplittableRandom r, String text) {
+        String[] systems = {"GPS", "GLO", "GAL", "TAI", "UTC", "QZS", "BDT", "IRN", "GMT", "LCL", "ccc"}, seconds = {" 0.00000000", "59.99999999", "59.999999996", " 7.123456785", "59.999999994999"};
+        String system = systems[r.nextInt(systems.length)], second = seconds[r.nextInt(seconds.length)];
+        int rate = 1 << r.nextInt(2, 9);
+        boolean bases = r.nextInt(8) == 0, all = r.nextInt(3) == 0;
+        StringBuilder out = new StringBuilder();
+        for (String line : text.lines().toList()) {
+            char kind = line.isEmpty() ? ' ' : line.charAt(0);
+            StringBuilder b = new StringBuilder(line);
+            if (kind == 'P' || kind == 'V') {
+                for (int i = 4; i < b.length(); i++) if (Character.isDigit(b.charAt(i)) && r.nextInt(rate) == 0) b.setCharAt(i, (char) ('0' + r.nextInt(10)));
+                if (all) while (b.length() < 80) b.append(' ');
+                if (all) for (int[] c : new int[][] {{61, 63}, {64, 66}, {67, 69}, {70, 73}}) b.replace(c[0], c[1], String.format("%" + (c[1] - c[0]) + "s", r.nextInt(20) == 0 ? "" : r.nextInt(-9, c[1] == 73 ? 300 : 40)));
+                if (all && kind == 'P') for (int[] c : new int[][] {{74, 'E'}, {75, 'P'}, {78, 'M'}, {79, 'P'}}) b.setCharAt(c[0], r.nextInt(3) == 0 ? (char) c[1] : ' ');
+                if (r.nextInt(rate) == 0) b.setLength(r.nextInt(46, b.length() + 1));
+            } else if (kind == '#' && line.charAt(1) != '#' || kind == '*') {
+                b = new StringBuilder(line.replaceFirst(" 0\\.0+", second));
+            } else if (line.startsWith("%c") && line.charAt(3) != 'c') b.replace(9, 12, system);
+            else if (line.startsWith("%f") && bases) b.replace(3, 13, String.format(Locale.US, "%10.7f", 10 * r.nextDouble()));
+            else if (line.startsWith("++")) for (int i = 9; i + 3 <= b.length(); i += 3) if (r.nextInt(rate) == 0) b.replace(i, i + 3, String.format("%3d", r.nextInt(-9, 200)));
+            out.append(b).append('\n');
+        }
+        return out.toString();
+    }
+
+    /** Compares copies of a file after reading and writing; the number of those that differ. */
+    static long rewritten(RustContext ctx, SplittableRandom r, String name, String text, int copies) throws IOException {
+        long bad = 0, files = 0, lines = 0;
+        for (int i = 0; i < copies; i++) {
+            String copy = changed(r, text), java = null, rust = null;
+            byte[] bytes = copy.getBytes(StandardCharsets.ISO_8859_1);
+            try { java = written(java(bytes, 7)); } catch (Exception e) { }
+            try (RustSp3 file = new RustSp3(ctx, bytes)) { rust = written(file); } catch (IOException e) { }
+            // Orekit checks more when it reads
+            if (java == null) { if (rust != null && !rust.equals("refused") && bad++ < 3) System.out.println("     only Orekit refuses to read a copy of " + name); continue; }
+            files++;
+            lines += java.lines().count();
+            if (!java.equals(rust) && bad++ < 3) System.out.println("     " + name + " " + i + ": " + difference(java, String.valueOf(rust)));
+        }
+        System.out.printf("%s %s: %,d changed copies written again, %,d lines, %,d differ%n", bad == 0 && files > 0 ? "PASS" : "FAIL", name, files, lines, bad);
+        return files == 0 ? 1 : bad;
+    }
+
+    static String difference(String java, String rust) {
+        String[] a = java.split("\n", -1), b = rust.split("\n", -1);
+        int k = 0;
+        while (k < Math.min(a.length, b.length) && a[k].equals(b[k])) k++;
+        return "line " + (k + 1) + ": Orekit [" + (k < a.length ? a[k] : "") + "], Rust [" + (k < b.length ? b[k] : "") + "]";
     }
 
     public static void main(String[] args) throws Exception {
@@ -70,6 +134,9 @@ public final class Sp3Parity {
                         }
                     }
                 } catch (IOException e) { System.out.println("     " + e.getMessage()); bad++; }
+                String again = written(java);
+                try (RustSp3 rust = new RustSp3(ctx, text)) { compared++; if (!again.equals(written(rust))) { bad++; System.out.println("     written: " + difference(again, written(rust))); } } catch (IOException e) { }
+                if (text.length < 40_000 && !again.equals("refused") && rewritten(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), 100) != 0) failures++;
                 if (bad != 0) failures++;
                 System.out.printf("%s %s: %,d values, %,d differ%n", bad == 0 ? "PASS" : "FAIL", file.getFileName(), compared, bad);
             }

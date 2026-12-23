@@ -34,7 +34,7 @@ try "$c OCM" src/ccsds/ocm.rs "\"UTM\" if column < row => {}" "\"UTM\" if column
 try "$c ACM" src/math/rotation.rs "m[0][i] * x[0][j] + m[1][i] * x[1][j] + m[2][i] * x[2][j]" "m[0][i] * x[0][j] + (m[1][i] * x[1][j] + m[2][i] * x[2][j])"
 try "$c ACM" src/ccsds/turn.rs "let k = s.divide(norm);" "let k = s * norm.reciprocal() * 1.0000000000000002;"
 try "$c ACM" src/ccsds/acm.rs "(true, true) => start >= old" "(true, true) => start <= old"
-try "$c NDM" src/ccsds/ndm.rs "Ocm::parse(bytes, utc, defaults.mu)" "Ocm::parse(bytes, utc, 3.986e14)"
+try "$c NDM" src/ccsds/ndm.rs "ndm.comments.push(normalized(&comment))" "ndm.comments.insert(0, normalized(&comment))"
 try "$c OPM" src/ccsds/write.rs "self.number(label, v / scale, &unit)" "self.number(label, v * (1.0 / scale), &unit)"
 try "$c CDM" src/ccsds/units.rs "Fraction(1, 2) => \"**0.5\".into()" "Fraction(1, 2) => \"**.5\".into()"
 try "$c AEM" src/ccsds/aem.rs "*v /= unit" "*v *= 1.0 / unit"

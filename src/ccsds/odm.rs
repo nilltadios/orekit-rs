@@ -214,7 +214,8 @@ impl Omm {
         let s = &self.segments[0];
         let (elements, tle) = (s.elements.as_ref().ok_or("no elements")?, s.tle.as_ref().ok_or("the message has no TLE parameters")?);
         launch(s.metadata.text("OBJECT_ID").unwrap_or_default()).ok_or("OBJECT_ID is not a launch designator")?;
-        let number = |block: &Block, name| block.number(name).unwrap_or(0.0);
+        // NaN stays, as in Orekit
+        let number = |block: &Block, name| if let Some(Value::Number(v)) = block.get(name) { *v } else { 0.0 };
         let angle = |name| fast::normalize_angle(number(elements, name), std::f64::consts::PI);
         let id = |name| tle.integer(name).unwrap_or(0) as u32;
         let epoch = elements.date("EPOCH").ok_or("no EPOCH")?;
@@ -222,7 +223,7 @@ impl Omm {
             satellite: id("NORAD_CAT_ID"), epoch, epoch_utc: Scale::Utc(utc).to_date_time(epoch),
             mean_motion: number(elements, "MEAN_MOTION"), mean_motion_dot: number(tle, "MEAN_MOTION_DOT") / 2.0, mean_motion_ddot: number(tle, "MEAN_MOTION_DDOT") / 6.0,
             e: number(elements, "ECCENTRICITY"), i: number(elements, "INCLINATION"), pa: angle("ARG_OF_PERICENTER"), raan: angle("RA_OF_ASC_NODE"),
-            mean_anomaly: if elements.number("TRUE_ANOMALY").is_some() { angle("TRUE_ANOMALY") } else { angle("MEAN_ANOMALY") },
+            mean_anomaly: if elements.get("TRUE_ANOMALY").is_some() { angle("TRUE_ANOMALY") } else { angle("MEAN_ANOMALY") },
             bstar: number(tle, "BSTAR"), element_number: id("ELEMENT_SET_NO"), revolution: id("REV_AT_EPOCH") as i32,
         })
     }

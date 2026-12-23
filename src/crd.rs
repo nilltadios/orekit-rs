@@ -3,6 +3,8 @@ use crate::ephemeris::number;
 use crate::math::fast::to_radians;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 
+mod write;
+
 /// A file of data.
 #[derive(Clone, Debug, Default)]
 pub struct Crd { pub comments: Vec<String>, pub passes: Vec<Pass> }
@@ -258,6 +260,13 @@ impl Pass {
 
     /// The configuration record with an identifier; the last one if there are several.
     pub fn configuration(&self, id: &str) -> Option<&Configuration> { self.configuration.iter().rev().find(|c| c.id == id) }
+
+    /// All configuration records that count, sorted by their identifiers.
+    pub fn configurations(&self) -> Vec<&Configuration> {
+        let mut all: Vec<_> = self.configuration.iter().filter(|c| self.configuration(&c.id).is_some_and(|last| std::ptr::eq(last, *c))).collect();
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        all
+    }
 
     /// Wavelength (m) of a range, from the record of its system.
     pub fn wavelength(&self, range: &Range) -> Option<f64> {

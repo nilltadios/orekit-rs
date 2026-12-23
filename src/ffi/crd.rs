@@ -2,7 +2,7 @@
 use super::ccsds::Text;
 use super::Context;
 use crate::crd::{Calibration, Crd, Detail, Value};
-use crate::time::Epoch;
+use crate::time::{Epoch, Utc};
 use std::slice;
 
 /// Lines of values between bars, numbers and dates by their bits.
@@ -18,17 +18,17 @@ impl Lines {
     fn calibration(&mut self, name: &str, c: &Calibration) { self.line(name).date(c.date).whole(&[c.data]).text(&c.system).whole(&c.points).number(&c.values).whole(&c.kinds).whole(&[c.span]).number(&[c.rate]); }
 }
 
-/// Reads a file of laser ranging data and gives all its values as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`. The weather is also given at
+/// Reads a file of laser ranging data and gives all its values, and its records written again, as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`. The weather is also given at
 /// `n` dates for each pass.
 /// # Safety
 /// `text` must point to `len` bytes and `dates` to `n` dates.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_crd(ctx: &Context, text: *const u8, len: usize, n: usize, dates: *const Epoch) -> *mut Text {
     let (bytes, dates) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts(dates, n)) };
-    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).map(|crd| write(&crd, dates))))
+    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).and_then(|crd| write(&crd, dates, &ctx.earth.utc))))
 }
 
-fn write(crd: &Crd, dates: &[Epoch]) -> String {
+fn write(crd: &Crd, dates: &[Epoch], utc: &Utc) -> Result<String, String> {
     let mut out = Lines::default();
     for c in &crd.comments { out.line("comment").text(c); }
     for p in &crd.passes {
@@ -41,9 +41,7 @@ fn write(crd: &Crd, dates: &[Epoch]) -> String {
         for c in s.corrected { out.text(c); }
         out.whole(&[s.range, s.quality]);
         if let Some(p) = &p.prediction { out.line("prediction").whole(&[p.kind, p.year]).text(&p.date).text(&p.provider).whole(&[p.sequence]); }
-        let mut records: Vec<_> = p.configuration.iter().filter(|c| p.configuration(&c.id).is_some_and(|last| std::ptr::eq(last, *c))).collect();
-        records.sort_by(|a, b| a.id.cmp(&b.id));
-        for c in records {
+        for c in p.configurations() {
             out.line("configuration").whole(&[c.kind as i32]).text(&c.id);
             for v in &c.values { match v { Value::Text(t) => out.text(t), Value::List(l) => out.text(l.join(",")), Value::Number(x) => out.number(&[*x]), Value::Whole(n) => out.whole(&[*n]) }; }
         }
@@ -60,6 +58,7 @@ fn write(crd: &Crd, dates: &[Epoch]) -> String {
         for c in &p.calibrations { out.calibration("calibration", c); }
         for c in &p.calibration_details { out.calibration("detail", c); }
         for s in &p.statistics { out.line("statistics").text(&s.system).number(&s.values).whole(&[s.quality]); }
+        for line in p.records(utc)? { out.line("record").text(line); }
     }
-    out.0
+    Ok(out.0)
 }

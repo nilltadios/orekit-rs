@@ -11,7 +11,7 @@ import org.orekit.files.ilrs.CRD.*;
 import org.orekit.files.ilrs.CRDConfiguration.*;
 import org.orekit.time.*;
 
-/** Compares laser ranging data read by Rust with that of Orekit's CRDParser, bit for bit: the files of Orekit's tests, and many with other numbers, missing values and lines left out or repeated. */
+/** Compares laser ranging data read by Rust, and its records written again, with those of Orekit's CRDParser, bit for bit: the files of Orekit's tests, and many with other numbers, missing values and lines left out or repeated. */
 public final class CrdParity {
     /** A line for each record. */
     static final class Lines {
@@ -74,8 +74,25 @@ public final class CrdParity {
             for (var c : b.getCalibrationData()) calibration(l, "calibration", c);
             for (var c : b.getCalibrationDetailData()) calibration(l, "detail", c);
             for (var s : b.getSessionStatisticsData()) l.add("statistics", s.getSystemConfigurationId(), s.getRms(), s.getSkewness(), s.getKurtosis(), s.getPeakMinusMean(), s.getDataQulityIndicator());
+            for (String s : records(b)) l.add("record", s);
         }
         return l.all.toString();
+    }
+
+    /** The records as Orekit writes them. */
+    static List<String> records(CRDDataBlock b) {
+        CRDHeader h = b.getHeader();
+        List<String> all = new ArrayList<>(List.of(h.getH1CrdString(), h.getH2CrdString(), h.getH3CrdString(), h.getH4CrdString()));
+        if (h.getPredictionProvider() != null) all.add(h.getH5CrdString());
+        new TreeMap<>(b.getConfigurationRecords().getConfigurationRecordMap()).values().forEach(c -> all.add(c.toCrdString()));
+        b.getRangeData().forEach(r -> all.add(r.toCrdString()));
+        b.getRangeSupplementData().forEach(r -> all.add(r.toCrdString()));
+        b.getMeteoData().getData().forEach(r -> all.add(r.toCrdString()));
+        b.getAnglesData().forEach(r -> all.add(r.toCrdString()));
+        b.getCalibrationData().forEach(r -> all.add(r.toCrdString()));
+        b.getCalibrationDetailData().forEach(r -> all.add(r.toCrdString()));
+        b.getSessionStatisticsData().forEach(r -> all.add(r.toCrdString()));
+        return all;
     }
 
     static void calibration(Lines l, String name, Calibration c) {

@@ -611,6 +611,10 @@ pub unsafe extern "C" fn orekit_rs_sp3_new(ctx: &Context, text: *const u8, len: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { drop(unsafe { Box::from_raw(file) }); }
 
+/// The file as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_sp3_write(ctx: &Context, file: &Sp3) -> *mut ccsds::Text { Box::into_raw(Box::new(file.write(&ctx.earth.utc))) }
+
 /// Number of satellites; `ids`, if not null, gets 3 characters for each, padded with spaces.
 /// # Safety
 /// `ids` must be null or point to room for all satellites.
