@@ -1,11 +1,13 @@
 package org.orekit.rust;
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.time.AbsoluteDate;
 
-/** Compares gravity coefficients read by Rust and by Orekit, bit for bit, at several dates; then the reading speed. */
+/** Compares gravity coefficients read by Rust and by Orekit from files in all formats, bit for bit, at several dates; then the reading speed. */
 public final class GravityFileParity {
     public static void main(String[] args) throws Exception {
         byte[] file = Files.readAllBytes(Setup.orekitData().resolve("Potential/eigen-6s.gfc"));
@@ -31,8 +33,81 @@ public final class GravityFileParity {
             }
         }
         System.out.printf("reading EIGEN-6S to 240x240: Orekit %.1f ms, Rust %.1f ms (%.1fx)%n", bestJava / 1e6, best / 1e6, (double) bestJava / best);
+        failures += others(args.length > 0 ? Integer.parseInt(args[0]) : 1000);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
+    }
+
+    static PotentialCoefficientsReader reader(RustGravity.Format format) {
+        return switch (format) {
+            case ICGEM -> new ICGEMFormatReader("", false);
+            case SHM -> new SHMFormatReader("", false);
+            case GRGS -> new GRGSFormatReader("", false);
+            case EGM -> new EGMFormatReader("", false);
+            case EGM_WGS84 -> new EGMFormatReader("", false, true);
+            case SHA -> new SHAFormatReader("", false);
+        };
+    }
+
+    /** The coefficients read by Orekit, or null if it refuses the file. */
+    static RustGravity.Coefficients orekit(RustGravity.Format format, byte[] file, int degree, int order, AbsoluteDate date) {
+        try {
+            PotentialCoefficientsReader reader = reader(format);
+            reader.setMaxParseDegree(degree);
+            reader.setMaxParseOrder(order);
+            reader.loadData(new ByteArrayInputStream(file), "file");
+            return RustGravity.copy((NormalizedSphericalHarmonicsProvider) wrap(reader.getProvider(true, Math.min(degree, reader.getMaxAvailableDegree()), Math.min(order, reader.getMaxAvailableOrder()))), date);
+        } catch (Exception e) { return null; }
+    }
+
+    /** The other formats: the files of Orekit's tests, copies with other digits, and damaged ones. */
+    static long others(int copies) throws Exception {
+        long failures = 0;
+        SplittableRandom r = new SplittableRandom(2);
+        for (var from : new TreeMap<>(Map.of("shm", RustGravity.Format.SHM, "grgs", RustGravity.Format.GRGS, "egm", RustGravity.Format.EGM, "sha", RustGravity.Format.SHA)).entrySet()) try (var files = Files.list(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", from.getKey() + "-format"))) {
+            for (Path path : files.filter(f -> !f.endsWith("README")).sorted().toList()) {
+                byte[] text = EopFilesParity.bytes(path);
+                // the largest files are cut, as only their first degrees are read
+                if (text.length > 3_000_000) text = Arrays.copyOf(text, new String(text, 0, 3_000_000, StandardCharsets.ISO_8859_1).lastIndexOf('\n') + 1);
+                Map<String, Integer> outcomes = new TreeMap<>();
+                long values = 0, bad = 0;
+                for (int i = 0; i <= Math.max(6, copies * 50_000L / Math.max(50_000, text.length)); i++) {
+                    byte[] file = i < 6 ? text : i % 2 == 0 ? EopFilesParity.changed(r, text) : EphemerisFileParity.damaged(text, r, 400);
+                    // the same numbers without normalization
+                    if (from.getValue() == RustGravity.Format.SHM && i % 7 >= 5) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("(?i)fully normalized", "as they are     ").getBytes(StandardCharsets.ISO_8859_1);
+                    RustGravity.Format format = from.getValue() == RustGravity.Format.EGM && i % 2 == 1 ? RustGravity.Format.EGM_WGS84 : from.getValue();
+                    int degree = new int[] {60, 4, 20, 5, 2, 120}[i % 6], order = new int[] {60, 4, 0, 2, 2, 10}[i % 6];
+                    AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(31557600 * (60 * r.nextDouble() - 30));
+                    RustGravity.Coefficients want, got = null;
+                    // Orekit makes room for any degree that a damaged file has
+                    try { want = orekit(format, file, degree, order, date); } catch (OutOfMemoryError | NegativeArraySizeException e) { continue; }
+                    String why = "";
+                    try { got = RustGravity.read(format, file, degree, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
+                    outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
+                    if (want == null && got == null || got == null && i > 0 && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
+                    boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && want.order() == got.order();
+                    if (want != null) values += want.cs().length;
+                    if (same) for (int k = 0; k < want.cs().length; k++) same &= Double.compare(want.cs()[k], got.cs()[k]) == 0;
+                    if (!same && bad++ < 3) System.out.printf("  %s %d: Orekit %s, Rust %s %s%n", path.getFileName(), i, describe(want), describe(got), why);
+                }
+                failures += bad;
+                System.out.printf("%-4s %s: %s, %,d coefficients, %d files differ%n", bad == 0 ? "PASS" : "FAIL", path.getFileName(), outcomes, values, bad);
+            }
+        }
+        return failures;
+    }
+
+    /** Whether only Rust refuses a file for a good reason: SHM files with two tables are not ported, and Orekit skips coefficients whose order is above the degree. */
+    static boolean stricter(String why, String text) {
+        if (!why.startsWith("cannot read line ")) return why.startsWith("there is no") || why.startsWith("there are no");
+        String line = why.replaceFirst("cannot read line \\d+: ", "");
+        if (line.startsWith("SHM ")) return true;
+        String[] tab = line.replaceFirst("^(GRCOF2|GRCOEF|GRDOTA)", "").replaceFirst("DOT", " ").trim().split("\\s+");
+        return tab.length > 1 && tab[0].matches("\\d+") && tab[1].matches("\\d+") && Integer.parseInt(tab[1]) > Integer.parseInt(tab[0]);
+    }
+
+    static String describe(RustGravity.Coefficients c) {
+        return c == null ? "nothing" : c.degree() + "x" + c.order() + ", " + c.ae() + " m, " + c.mu() + " m3/s2, first coefficients " + Arrays.toString(Arrays.copyOf(c.cs(), 6));
     }
 
     /** The file is already normalized, so its raw coefficients are the normalized ones. */

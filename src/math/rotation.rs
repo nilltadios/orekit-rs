@@ -58,7 +58,28 @@ impl Rotation {
         };
         let (u, v) = (base(from), base(to));
         let row = |v: [f64; 3]| [u.map(|u| u.x), u.map(|u| u.y), u.map(|u| u.z)].map(|u| linear_combination(u, v));
-        let m = [row(v.map(|v| v.x)), row(v.map(|v| v.y)), row(v.map(|v| v.z))];
+        Self::from_orthogonal([row(v.map(|v| v.x)), row(v.map(|v| v.y)), row(v.map(|v| v.z))])
+    }
+
+    /// The rotation nearest to a matrix, whose correction changes by at most `threshold` in the last step. None if the
+    /// matrix is too far from a rotation.
+    pub fn from_matrix(m: [[f64; 3]; 3], threshold: f64) -> Option<Self> {
+        let (mut x, mut last) = (m, 0.0);
+        for _ in 0..11 {
+            let p: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| m[0][i] * x[0][j] + m[1][i] * x[1][j] + m[2][i] * x[2][j]));
+            let o: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| x[i][j] - 0.5 * (x[i][0] * p[0][j] + x[i][1] * p[1][j] + x[i][2] * p[2][j] - m[i][j])));
+            let correction = (0..9).map(|k| o[k / 3][k % 3] - m[k / 3][k % 3]).fold(0.0, |sum, c| sum + c * c);
+            if (correction - last).abs() <= threshold {
+                let minor = |a: usize, b: usize| o[a][1] * o[b][2] - o[b][1] * o[a][2];
+                let determinant = o[0][0] * minor(1, 2) - o[1][0] * minor(0, 2) + o[2][0] * minor(0, 1);
+                return (determinant >= 0.0).then(|| Self::from_orthogonal(o));
+            }
+            (x, last) = (o, correction);
+        }
+        None
+    }
+
+    fn from_orthogonal(m: [[f64; 3]; 3]) -> Self {
         // start from a component of the quaternion that is not small
         let start = |s: f64| { let q = 0.5 * (s + 1.0).sqrt(); (q, 0.25 / q) };
         let s = [m[0][0] + m[1][1] + m[2][2], m[0][0] - m[1][1] - m[2][2], m[1][1] - m[0][0] - m[2][2], m[2][2] - m[0][0] - m[1][1]];

@@ -1,0 +1,180 @@
+//! What light and air push on: a sphere, or panels that turn with the satellite.
+use super::Satellite;
+use crate::bodies::{Body, Ephemeris, Moment};
+use crate::math::fast::{asin, sin_cos};
+use crate::math::Vector3;
+use crate::time::Epoch;
+use std::f64::consts::PI;
+
+/// The shape of a satellite, for light.
+#[derive(Clone)]
+pub enum Craft<'a> {
+    /// A sphere, by its cross section (m^2) times the factor for reflected light.
+    Sphere(f64),
+    Panels(Panels<'a>),
+}
+
+/// The shape of a satellite, for air.
+#[derive(Clone)]
+pub enum Hull<'a> {
+    /// Cross section (m^2) and drag coefficient (`IsotropicDrag`).
+    Sphere { area: f64, coefficient: f64 },
+    Panels(Panels<'a>),
+}
+
+/// `BoxAndSolarArraySpacecraft`: panels that do not shade each other, and a factor for their whole effect.
+#[derive(Clone)]
+pub struct Panels<'a> { panels: Vec<Panel<'a>>, factor: f64 }
+
+#[derive(Clone, Copy)]
+pub struct Panel<'a> {
+    pub facing: Facing<'a>,
+    /// Both sides count, as for a solar array.
+    pub two_sided: bool,
+    /// In m^2.
+    pub area: f64,
+    /// Drag coefficient, and the share of the air that bounces off as from a mirror.
+    pub drag: f64, pub lift: f64,
+    /// Shares of the light that are absorbed, and reflected as by a mirror.
+    pub absorption: f64, pub reflection: f64,
+}
+
+/// The direction of a panel in the axes of the satellite.
+#[derive(Clone, Copy)]
+pub enum Facing<'a> {
+    Fixed(Vector3),
+    /// Turns about an axis to look at a body as well as it can.
+    At { axis: Vector3, body: Body, ephemeris: &'a Ephemeris },
+    /// Turns from `x` to `y` at a rate (rad/s), and is at `x` at the date.
+    Turning { rate: f64, date: Epoch, x: Vector3, y: Vector3 },
+}
+
+impl<'a> Facing<'a> {
+    pub fn fixed(normal: Vector3) -> Self { Self::Fixed(normal.normalize()) }
+    pub fn at(axis: Vector3, body: Body, ephemeris: &'a Ephemeris) -> Self { Self::At { axis: axis.normalize(), body, ephemeris } }
+    pub fn turning(axis: Vector3, rate: f64, date: Epoch, normal: Vector3) -> Self {
+        let y = axis.cross(normal).normalize();
+        Self::Turning { rate, date, x: y.cross(axis).normalize(), y }
+    }
+
+    fn normal(&self, s: &Satellite) -> Vector3 {
+        match self {
+            Self::Fixed(normal) => *normal,
+            Self::At { axis, body, ephemeris } => {
+                let target = s.attitude.apply((ephemeris.position(*body, Moment::new(s.date)) - s.p).normalize());
+                let d = target.dot(*axis);
+                let f = 1.0 - d * d;
+                // the body is along the axis: any direction does
+                if f < f64::EPSILON / 2.0 { return axis.orthogonal(); }
+                let k = 1.0 / f.sqrt();
+                Vector3::combine([k, -k * d], [target, *axis])
+            }
+            Self::Turning { rate, date, x, y } => {
+                let (sine, cosine) = sin_cos(s.date.since(*date) * rate);
+                Vector3::combine([cosine, sine], [*x, *y])
+            }
+        }
+    }
+}
+
+impl<'a> Panels<'a> {
+    /// Panels without an area do not count.
+    pub fn new(panels: Vec<Panel<'a>>, factor: f64) -> Self { Self { panels: panels.into_iter().filter(|p| p.area > 0.0).collect(), factor } }
+
+    /// A box along the axes of the satellite, given its sides (m), and a solar array of an area (m^2) that turns about `axis` to the
+    /// Sun. All have the coefficients of `like`.
+    pub fn around(sides: Vector3, array: f64, axis: Vector3, ephemeris: &'a Ephemeris, like: Panel<'a>, factor: f64) -> Self {
+        let Vector3 { x, y, z } = sides;
+        let mut panels = Vec::with_capacity(7);
+        for (normal, area) in [(Vector3::PLUS_I, y * z), (Vector3::PLUS_J, x * z), (Vector3::PLUS_K, x * y)] {
+            for normal in [-normal, normal] { panels.push(Panel { facing: Facing::fixed(normal), two_sided: false, area, ..like }); }
+        }
+        panels.push(Panel { facing: Facing::at(axis, Body::Sun, ephemeris), two_sided: true, area: array, ..like });
+        Self::new(panels, factor)
+    }
+
+    /// A sphere of a diameter (m) out of `n` panels, an odd number, with the coefficients of `like`.
+    pub fn ball(n: i32, diameter: f64, like: Panel<'a>, factor: f64) -> Option<Self> {
+        if n <= 0 || n % 2 == 0 { return None; }
+        let golden = (1.0 + 5.0_f64.sqrt()) * 0.5 - 1.0;
+        let step = 2.0 / n as f64;
+        let area = PI * diameter * diameter / n as f64;
+        let half = (n - 1) / 2;
+        Some(Self::new((-half..=half).map(|i| {
+            let (sine, cosine) = sin_cos(PI / 2.0 - asin(i as f64 * step));
+            let (s, c) = sin_cos(2.0 * PI * i as f64 * golden);
+            Panel { facing: Facing::fixed(Vector3::new(c * sine, s * sine, cosine)), two_sided: false, area, ..like }
+        }).collect(), factor))
+    }
+
+    /// Those that `flow`, a direction in the axes of the satellite, hits: with their normals against it, and its component along those.
+    fn hit(&self, s: &Satellite, flow: Vector3) -> impl Iterator<Item = (&Panel<'a>, Vector3, f64)> {
+        self.panels.iter().filter_map(move |panel| {
+            let normal = panel.facing.normal(s);
+            let along = normal.dot(flow);
+            if along < 0.0 { Some((panel, normal, along)) } else if panel.two_sided && along > 0.0 { Some((panel, -normal, -along)) } else { None }
+        })
+    }
+
+    fn lit(&self, s: &Satellite, flux: Vector3) -> Vector3 {
+        if flux.norm_sq() < f64::MIN_POSITIVE { return Vector3::ZERO; }
+        let flux = s.attitude.apply(flux).scale(self.factor);
+        let mut force = Vector3::ZERO;
+        for (panel, normal, along) in self.hit(s, flux) {
+            let diffuse = 1.0 - (panel.absorption + panel.reflection);
+            let pressure = flux.norm();
+            let across = 2.0 * panel.area * along * (diffuse / 3.0 - panel.reflection * along / pressure);
+            let with = (panel.area * along / pressure) * (panel.reflection - 1.0);
+            force = Vector3::combine([1.0, across, with], [force, normal, flux]);
+        }
+        s.attitude.apply_inverse(force.scale(1.0 / s.mass))
+    }
+
+    fn blown(&self, s: &Satellite, density: f64, wind: Vector3) -> Vector3 {
+        let v2 = wind.norm_sq();
+        let v = v2.sqrt();
+        let flow = s.attitude.apply(wind.scale(1.0 / v));
+        let k = density * self.factor * v2 / (2.0 * s.mass);
+        let mut sum = Vector3::ZERO;
+        for (panel, normal, along) in self.hit(s, flow) {
+            let f = k * panel.drag * panel.area * along;
+            sum = Vector3::combine([1.0, (1.0 - panel.lift) * f.abs(), panel.lift * f * 2.0], [sum, flow, normal]);
+        }
+        s.attitude.apply_inverse(sum)
+    }
+}
+
+impl Craft<'_> {
+    /// `IsotropicRadiationSingleCoefficient`.
+    pub fn sphere(area: f64, reflection: f64) -> Self { Self::Sphere(area * reflection) }
+    /// `IsotropicRadiationClassicalConvention`: coefficients of absorption and of specular reflection.
+    pub fn classical(area: f64, absorption: f64, specular: f64) -> Self { Self::Sphere(area * (1.0 + 4.0 * (1.0 - absorption - specular) / 9.0)) }
+    /// `IsotropicRadiationCNES95Convention`: the specular part is a share of what is not absorbed.
+    pub fn cnes95(area: f64, absorption: f64, specular: f64) -> Self {
+        Self::Sphere(area * (1.0 + 4.0 * (1.0 - absorption) * (1.0 - specular) / 9.0))
+    }
+
+    /// Whether it depends on the attitude.
+    pub(super) fn turns(&self) -> bool { matches!(self, Self::Panels(_)) }
+
+    /// Acceleration by a flux (N/m^2).
+    pub(super) fn pushed(&self, s: &Satellite, flux: Vector3) -> Vector3 {
+        match self {
+            Self::Sphere(k) => flux.scale(k / s.mass),
+            Self::Panels(p) => p.lit(s, flux),
+        }
+    }
+}
+
+impl Hull<'_> {
+    pub(super) fn turns(&self) -> bool { matches!(self, Self::Panels(_)) }
+
+    /// Acceleration by air of a density (kg/m^3) that moves past at a velocity.
+    pub(super) fn pushed(&self, s: &Satellite, density: f64, wind: Vector3) -> Vector3 {
+        match self {
+            Self::Sphere { area, coefficient } => wind.scale(wind.norm() * density * coefficient * area / (2.0 * s.mass)),
+            Self::Panels(_) if density.is_nan() => wind.scale(density),
+            Self::Panels(p) => p.blown(s, density, wind),
+        }
+    }
+}

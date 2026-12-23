@@ -1,6 +1,7 @@
 //! Measurements of a satellite from one or two stations on the ground, or from another satellite, with the time the signal travels.
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
 mod correction;
+mod filtering;
 pub mod generation;
 mod links;
 mod oneway;
@@ -8,6 +9,7 @@ mod partials;
 mod passage;
 pub use correction::{measure_corrected, measure_corrected_with_parameters, Antenna, Correction};
 pub use correction::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
+pub use filtering::{is_close, is_above};
 pub use links::{measure_link, measure_link_with_derivatives, measure_link_with_parameters, Link};
 pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
 pub(crate) use correction::estimate_corrected;
@@ -330,7 +332,7 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let (p, v) = satellite.at(sent)?;
             let rate = |(q, w): (Vector3, Vector3)| (q - p).normalize().dot(w - v);
             let change = rate((receiver, receiver_velocity)) - rate(second.at(earth, there));
-            // Orekit takes the station where the signal arrives first for the station itself (NEW-1 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit takes the station where the signal arrives first for the station itself (F188 in docs/UPSTREAM-FINDINGS.md)
             let change = if later([observer, &second], date, sent, there) > 0.0 { -change } else { change };
             one(change * (-frequency / C))
         }

@@ -6,7 +6,7 @@ use super::{Change, Detector, Interval, Measure, Response};
 use crate::frames::{Conventions, Earth, NutationGrid, TemeGrid};
 use crate::math::Vector3;
 use crate::propagation::events::{next_check, walk, At, EventState, Lost, Track};
-use crate::propagation::{Action, Event};
+use crate::propagation::{Action, Event, Occurrence};
 use crate::time::Epoch;
 use crate::tle::ResonanceCursor;
 use std::cell::Cell;
@@ -215,7 +215,7 @@ impl Search<'_> {
                 let last = detectors.min(first + share);
                 for first in (first..last).step_by(if self.together { detectors } else { 1 }) {
                     let before = found.len();
-                    if let Err(Lost(date)) = self.follow(&mut satellite, first..if self.together { last } else { first + 1 }, &mut found) {
+                    if let Err(Lost(date)) = self.follow(&mut satellite, first..if self.together { last } else { first + 1 }, &mut found, &mut Vec::new()) {
                         found.truncate(before);
                         failed.push(Failed { satellite: satellite.index, detector: first, date });
                     }
@@ -236,8 +236,20 @@ impl Search<'_> {
         earth.eop.conventions == Conventions::Iers2010 && dates as f64 > 30.0 + span.abs() / 5000.0
     }
 
+    /// What happens to the first satellite if everything is watched together, as the detectors themselves see it: with the date where the
+    /// event is found and the change of the filtered measure. Fails with the date where that breaks down.
+    pub(crate) fn occurrences(&self) -> Result<Vec<Occurrence<Epoch>>, Epoch> {
+        let shared = Shared::new(self);
+        let mut satellite = Satellite::new(self, &shared, None);
+        satellite.select(0);
+        let mut occurred = Vec::new();
+        self.follow(&mut satellite, 0..self.detectors.len(), &mut Vec::new(), &mut occurred).map_err(|Lost(date)| date)?;
+        Ok(occurred)
+    }
+
     /// One propagation.
-    fn follow<'a>(&'a self, satellite: &mut Satellite<'a>, detectors: std::ops::Range<usize>, found: &mut Vec<Found>) -> Result<(), Lost<Epoch>> {
+    fn follow<'a>(&'a self, satellite: &mut Satellite<'a>, detectors: std::ops::Range<usize>, found: &mut Vec<Found>, occurred: &mut Vec<Occurrence<Epoch>>)
+        -> Result<(), Lost<Epoch>> {
         satellite.broken.set(None);
         satellite.recent = [const { None }; 4];
         let (forward, first) = (self.to >= self.from, detectors.start);
@@ -248,7 +260,7 @@ impl Search<'_> {
         let (from, to) = ((self.from, ()), (self.to, ()));
         let mut flight = Flight { satellite, first, live, found };
         let begun = states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &from, &mut flight));
-        let end = begun.and_then(|()| walk(&mut states, from, to, &mut flight, &mut Vec::new()));
+        let end = begun.and_then(|()| walk(&mut states, from, to, &mut flight, occurred));
         let Flight { satellite, found, .. } = flight;
         if let Some(date) = satellite.broken.get() { return Err(Lost(date)); }
         if let (Some((_, (date, ()))), Some(&last)) = (end?, found.last()) { found.push(Found { date, change: Change::Stopped, ..last }); }
@@ -258,7 +270,7 @@ impl Search<'_> {
 
 impl Measure {
     /// Whether it can be used; `shifts` tells if the motion around a date is Keplerian.
-    pub(super) fn check(&self, shifts: bool) -> Result<(), &'static str> {
+    pub(crate) fn check(&self, shifts: bool) -> Result<(), &'static str> {
         match self {
             Self::Not(m) | Self::Slope { of: m, .. } => m.check(shifts),
             Self::Enabled { of, when } => of.check(shifts).and(when.check(shifts)),
@@ -281,7 +293,7 @@ impl Measure {
     }
 
     /// Whether it depends on the attitude.
-    fn turns(&self) -> bool {
+    pub(crate) fn turns(&self) -> bool {
         match self {
             Self::InView { .. } => true,
             Self::Not(m) | Self::Slope { of: m, .. } | Self::Shifted { of: m, .. } => m.turns(),

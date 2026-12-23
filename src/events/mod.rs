@@ -8,7 +8,7 @@
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
 mod live;
 mod measures;
-mod moon;
+pub(crate) mod moon;
 mod polygon;
 mod scene;
 mod search;

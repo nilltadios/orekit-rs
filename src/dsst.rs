@@ -9,6 +9,7 @@ mod tesseral;
 mod third_body;
 mod zonal;
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
+pub(crate) use osculating::mean_orbit;
 pub use tesseral::Tesseral;
 pub use third_body::ThirdBody;
 pub use zonal::Zonal;
@@ -42,7 +43,8 @@ pub struct Forces<'a> {
     pub tesseral: Option<(&'a Harmonics, f64)>,
     /// Effect of the square of J2 of this field.
     pub j2_squared: Option<&'a Harmonics>,
-    pub earth: &'a Earth,
+    /// Without it, the axis of the gravity field is that of the orbit's frame.
+    pub earth: Option<&'a Earth>,
     /// Attraction of other bodies, with the gravitational coefficient of each.
     pub bodies: Option<(&'a Ephemeris, &'a [(Body, f64)])>,
     /// Pressure of sunlight, with an ephemeris that has the Sun.
@@ -59,7 +61,7 @@ impl<'a> Averaged<'a> {
         let x = Auxiliary::of(first);
         let new = Self { forces, zonal: None, tesseral: None,
             bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
-            surface: [forces.sunlight.map(|(light, e)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, forces.earth)), ..Default::default() }),
+            surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, earth)), ..Default::default() }),
                 forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() };
         new.again(date, first, short)
     }
@@ -105,7 +107,7 @@ impl<'a> Averaged<'a> {
     }
 }
 
-fn to_inertial(earth: &Earth, date: Epoch) -> crate::math::Rotation { earth.gcrf_to_itrf(date, None).rotation.revert() }
+fn to_inertial(earth: Option<&Earth>, date: Epoch) -> crate::math::Rotation { earth.map_or(crate::math::Rotation::IDENTITY, |e| e.gcrf_to_itrf(date, None).rotation.revert()) }
 
 /// Mean elements and mass after propagation.
 pub type State = [f64; 7];
@@ -193,7 +195,7 @@ impl<'a> Mean<'a> {
 /// The mean orbit at the start and the averaged equations, with short-period terms if they are wanted.
 fn begin<'a>(forces: Forces<'a>, given: Kind, start: Epoch, state: &State, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
     let (first, averaged) = if given == Kind::Osculating {
-        let (orbit, averaged) = osculating::converted(forces, start, state).ok_or(Failure::Singular)?;
+        let (orbit, averaged) = osculating::converted(forces, start, Orbit::mean(state), state[6], osculating::SEARCH).ok_or(Failure::Singular)?;
         let averaged = averaged.again(start, &orbit.state(state[6]), short);
         (orbit, averaged)
     } else { (Orbit::mean(state), Averaged::new(forces, start, state, short)) };
@@ -243,7 +245,8 @@ impl Auxiliary {
 
     fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
 
-    fn is_elliptic(&self) -> bool { self.a > 0.0 && self.k * self.k + self.h * self.h < 1.0 }
+    /// Orekit lets a be negative, as it may become for a while in the search for mean elements.
+    fn is_elliptic(&self) -> bool { self.k * self.k + self.h * self.h < 1.0 }
 }
 
 /// What the models of the Earth's gravity need besides.
@@ -314,7 +317,7 @@ mod tests {
         let mut s = c.clone();
         (c[2][0], c[2][2], s[3][1], c[4][0]) = (-1.08e-3, 1.6e-6, 2.7e-7, 1.6e-6);
         let field = Harmonics { mu: 3.986e14, radius: 6378e3, degree: 4, order: 4, c, s };
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: &earth, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None };
         let osculating = [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0];
         let mean = mean_elements(forces, Epoch::J2000, &osculating).unwrap();
         assert!((1e3..2e4).contains(&(mean[0] - osculating[0]).abs()));
@@ -325,7 +328,6 @@ mod tests {
     #[test]
     fn unusable_orbits_give_no_numbers() {
         assert!(!Auxiliary::new([7e6, 0.8, 0.7, 0.0, 0.0, 0.0]).is_elliptic());
-        assert!(!Auxiliary::new([-7e6, 0.0, 0.0, 0.0, 0.0, 0.0]).is_elliptic());
         assert!(coefficients::jacobi(200, 3, 4).is_none());
     }
 }

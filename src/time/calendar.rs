@@ -75,6 +75,16 @@ impl DateTime {
         valid.then_some(Self { date: Date::new(year, month, day)?, hour, minute, second })
     }
 
+    /// This time, or the next full minute if the seconds would be rounded up to it when they are given with so many decimals.
+    pub fn rounded_up(self, minute_duration: i64, decimals: u32) -> Self {
+        let limit = TimeOffset { seconds: minute_duration - 1, attos: 1_000_000_000_000_000_000 - 5 * 10_i64.pow(17 - decimals.min(17)) };
+        if self.second < limit { return self; }
+        let minutes = 60 * self.hour + self.minute + 1;
+        Self { date: Date::from_j2000_day(self.date.j2000_day() + minutes / 1440), hour: minutes / 60 % 24, minute: minutes % 60, second: TimeOffset::ZERO }
+    }
+
+    pub fn seconds_in_day(&self) -> f64 { (self.second + TimeOffset::new((3600 * self.hour + 60 * self.minute) as i64, 0)).to_f64() }
+
     /// Splits a time of day; `leap` is non-zero only inside a leap second.
     pub(super) fn from_day_time(date: Date, in_day: TimeOffset, leap: TimeOffset, minute_duration: i64) -> Self {
         let s = in_day.seconds;

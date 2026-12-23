@@ -1,0 +1,449 @@
+//! Orbits that also know how their elements change, as Orekit's `Orbit`: when forces other than the attraction of the
+//! central body act, the rates of the elements hold their acceleration.
+use super::smooth::{anomaly, argument, ellipse_ahead, hyperbola_ahead, Origin, Smooth};
+use super::{cartesian, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Partials};
+use crate::frames::dual::{Dual, Timed};
+use crate::math::fast::{atan, pow, sin_cos, tan};
+use crate::math::gradient::{Gradient, Real, Triple};
+use crate::math::matrix::{least_squares, Matrix6, IDENTITY};
+use crate::math::second::Second;
+use crate::math::Vector3;
+use crate::lof::{Axis, Number};
+use crate::propagation::Variables;
+use crate::time::TimeOffset;
+use std::array::from_fn;
+
+/// An orbit at one date.
+#[derive(Clone, Copy, Debug)]
+pub struct Orbit {
+    /// Attraction of the central body (m^3/s^2).
+    pub mu: f64,
+    pub variables: Variables,
+    /// Position and velocity, or elements in the order of [`Elements::elements`].
+    pub values: [f64; 6],
+    /// The rates of the values.
+    pub rates: [f64; 6],
+    pub position: Vector3,
+    pub velocity: Vector3,
+    /// The acceleration, if the orbit was made from it.
+    acceleration: Option<Vector3>,
+    /// For Cartesian orbits made from equinoctial elements: ex, ey and the true longitude argument, and their rates. Orekit
+    /// goes back to elements from these.
+    memory: Option<[[f64; 3]; 2]>,
+    /// Whether other forces than the attraction of the central body act.
+    pub forced: bool,
+}
+
+/// What the other sets of elements are computed from: equinoctial elements with the true longitude argument and their
+/// rates, and the inclination.
+struct Common { values: [f64; 6], rates: [f64; 6], i: f64 }
+
+fn split([a, b, c, d, e, f]: [f64; 6]) -> (Vector3, Vector3) { (Vector3::new(a, b, c), Vector3::new(d, e, f)) }
+
+fn join(p: Vector3, v: Vector3) -> [f64; 6] { [p.x, p.y, p.z, v.x, v.y, v.z] }
+
+/// Attraction of the central body.
+fn central(p: Vector3, mu: f64) -> Vector3 { let r2 = p.norm_sq(); p.scale(-mu / (r2 * r2.sqrt())) }
+
+/// Whether an acceleration differs from the attraction of the central body.
+fn is_forced(p: Vector3, a: Vector3, mu: f64) -> bool {
+    let tolerance = mu * 1e-9;
+    let scaled = a.scale(p.norm_sq());
+    !(scaled.norm() < tolerance) && (scaled + p.normalize().scale(mu)).norm() > tolerance
+}
+
+/// Whether the satellite moves straight up or down or stands still, for which Orekit has no elements.
+fn is_fall(p: Vector3, v: Vector3) -> bool { p.cross(v).norm_sq() == 0.0 }
+
+impl Variables {
+    /// The kind of angle; elements only.
+    pub fn angle(self) -> Option<Anomaly> { match self { Self::Cartesian => None, Self::Keplerian(k) | Self::Circular(k) | Self::Equinoctial(k) => Some(k) } }
+
+    /// The same variables with another kind of angle.
+    pub fn with_angle(self, kind: Anomaly) -> Self {
+        match self { Self::Cartesian => self, Self::Keplerian(_) => Self::Keplerian(kind), Self::Circular(_) => Self::Circular(kind), Self::Equinoctial(_) => Self::Equinoctial(kind) }
+    }
+
+    fn same_set(self, other: Self) -> bool { std::mem::discriminant(&self) == std::mem::discriminant(&other) }
+}
+
+/// Converts the angle `x` of elements, with numbers that carry derivatives.
+fn turn<T: Smooth>(variables: Variables, [e, ex, ey]: [T; 3], x: T, to: Anomaly) -> Option<T> {
+    match variables {
+        Variables::Cartesian => None,
+        Variables::Keplerian(from) => Some(anomaly(from, x, e, to)),
+        Variables::Circular(from) => argument(Origin::Latitude, from, x, ex, ey, to),
+        Variables::Equinoctial(from) => argument(Origin::Longitude, from, x, ex, ey, to),
+    }
+}
+
+/// The rate of the angle in two-body motion.
+fn kepler_rate(variables: Variables, y: &[f64; 6], mu: f64) -> f64 {
+    let n = mean_motion(y[0], mu);
+    let (k, open) = match variables {
+        Variables::Keplerian(kind) if kind != Anomaly::Mean => {
+            let truth = Keplerian::new(*y, kind).angle(Anomaly::True);
+            (1.0 + y[1] * sin_cos(truth).1, (1.0 - y[1] * y[1]).abs())
+        }
+        Variables::Circular(Anomaly::True) | Variables::Equinoctial(Anomaly::True) => {
+            let (s, c) = sin_cos(y[5]);
+            (1.0 + y[1] * c + y[2] * s, 1.0 - y[1] * y[1] - y[2] * y[2])
+        }
+        Variables::Circular(Anomaly::Eccentric) | Variables::Equinoctial(Anomaly::Eccentric) => {
+            let (s, c) = sin_cos(y[5]);
+            return n * (1.0 / (1.0 - y[1] * c - y[2] * s));
+        }
+        _ => return n,
+    };
+    if variables.angle() == Some(Anomaly::Eccentric) { n * k / open } else { n * k * k / (open * open.sqrt()) }
+}
+
+/// Calls a function with the elements of these variables as `$k`; Cartesian ones give `$cartesian`.
+macro_rules! with_elements {
+    ($variables:expr, $values:expr, $k:ident => $body:expr, $cartesian:expr) => {
+        match $variables {
+            Variables::Cartesian => $cartesian,
+            Variables::Keplerian(kind) => { let $k = Keplerian::new($values, kind); $body }
+            Variables::Circular(kind) => { let $k = Circular::new($values, kind); $body }
+            Variables::Equinoctial(kind) => { let $k = Equinoctial::new($values, kind); $body }
+        }
+    };
+}
+
+impl Orbit {
+    /// An orbit on which only the central body acts; `None` where Orekit refuses the elements.
+    pub fn new(variables: Variables, values: [f64; 6], mu: f64) -> Option<Self> {
+        if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, Vector3::ZERO, mu); }
+        Self::with_rates(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu)
+    }
+
+    /// For Cartesian coordinates, the rates are the velocity and the acceleration.
+    pub fn with_rates(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Option<Self> {
+        if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, split(rates).1, mu); }
+        if with_elements!(variables, values, k => k.refused(), false) { return None; }
+        Some(Self::accept(variables, values, rates, mu))
+    }
+
+    fn accept(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Self {
+        let (position, velocity) = with_elements!(variables, values, k => k.position_velocity(mu), split(values));
+        let forced = rates[..5].iter().any(|&r| r != 0.0) || (rates[5] - kepler_rate(variables, &values, mu)).abs() > 1e-15;
+        Self { mu, variables, values, rates, position, velocity, acceleration: None, memory: None, forced }
+    }
+
+    /// The orbit through a position and velocity with an acceleration, which if zero stands for the attraction of the
+    /// central body. The kind of angle is the one Orekit then uses, whatever `variables` says.
+    pub fn from_motion(variables: Variables, p: Vector3, v: Vector3, a: Vector3, mu: f64) -> Option<Self> {
+        let forced = is_forced(p, a, mu);
+        Self::through(variables, p, v, if a.norm_sq() == 0.0 { central(p, mu) } else { a }, forced, mu)
+    }
+
+    fn through(variables: Variables, position: Vector3, velocity: Vector3, a: Vector3, forced: bool, mu: f64) -> Option<Self> {
+        use Anomaly::{Eccentric, Mean, True};
+        let (p, v) = (position, velocity);
+        if variables != Variables::Cartesian && is_fall(p, v) { return None; }
+        let variables = variables.with_angle(if let Variables::Keplerian(_) = variables { Eccentric } else { True });
+        let values = match variables {
+            Variables::Cartesian => join(p, v),
+            Variables::Keplerian(kind) => Keplerian::from_state(p, v, mu, kind)?.elements(),
+            Variables::Circular(kind) => Circular::from_state(p, v, mu, kind)?.elements(),
+            Variables::Equinoctial(kind) => Equinoctial::from_state(p, v, mu, kind)?.elements(),
+        };
+        // not a number either
+        if let Variables::Circular(_) = variables && !(values[0] > 0.0) { return None; }
+        let mut rates = join(v, a);
+        if variables != Variables::Cartesian {
+            rates = from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 });
+            if forced {
+                let (mean, partials) = with_elements!(variables, values, k => (k.angle(Mean), k.jacobian(Mean, mu, p, v)), return None);
+                let r2 = p.norm_sq();
+                let r3 = if let Variables::Equinoctial(_) = variables { pow(r2, 1.5) } else { r2.sqrt() * r2 };
+                let extra = a - p.scale(-mu / r3);
+                rates = from_fn(|i| {
+                    let d = partials.velocity[i];
+                    let x = if i == 5 { mean_motion(values[0], mu) + d.x * extra.x } else { d.x * extra.x };
+                    x + d.y * extra.y + d.z * extra.z
+                });
+                let dual = |i: usize| Dual { v: values[i], d: rates[i] };
+                rates[5] = turn(variables.with_angle(Mean), [dual(1), dual(1), dual(2)], Dual { v: mean, d: rates[5] }, variables.angle()?)?.d;
+            }
+        }
+        Some(Self { mu, variables, values, rates, position, velocity, acceleration: Some(a), memory: None, forced })
+    }
+
+    /// Whether Orekit can compute the position.
+    fn has_place(&self) -> bool { self.acceleration.is_some() || self.converges() }
+
+    /// Whether Orekit's iteration from a mean argument ends.
+    fn converges(&self) -> bool {
+        match self.variables {
+            Variables::Circular(Anomaly::Mean) | Variables::Equinoctial(Anomaly::Mean) => with_elements!(self.variables, self.values, k => !k.angle(Anomaly::Eccentric).is_nan(), true),
+            _ => true,
+        }
+    }
+
+    /// The angle of the elements and its rate, for another kind; `None` for Cartesian coordinates.
+    pub fn angle(&self, kind: Anomaly) -> Option<(f64, f64)> {
+        let x = self.angle_alone(kind)?;
+        if self.variables.angle() == Some(kind) { return Some((x, self.rates[5])); }
+        let dual = |i: usize| Dual { v: self.values[i], d: self.rates[i] };
+        Some((x, turn(self.variables, [dual(1), dual(1), dual(2)], dual(5), kind)?.d))
+    }
+
+    fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
+        let x = with_elements!(self.variables, self.values, k => k.angle(kind), return None);
+        (!x.is_nan() || self.variables.angle() == Some(kind) || self.converges()).then_some(x)
+    }
+
+    /// Partial derivatives of the elements with this kind of angle with respect to position and velocity.
+    fn partials(&self, kind: Anomaly) -> Option<Partials> {
+        if !self.has_place() { return None; }
+        Some(with_elements!(self.variables, self.values, k => k.jacobian(kind, self.mu, self.position, self.velocity), return None))
+    }
+
+    /// Derivatives of these variables with respect to position and velocity.
+    pub(crate) fn jacobian(&self, variables: Variables) -> Option<Matrix6> {
+        let Some(kind) = variables.angle() else { return Some(IDENTITY) };
+        Some(self.convert(variables)?.partials(kind)?.matrix())
+    }
+
+    /// Two-body mean motion (rad/s).
+    pub fn mean_motion(&self) -> f64 { mean_motion(self.semi_major_axis(), self.mu) }
+
+    fn semi_major_axis(&self) -> f64 {
+        if self.variables != Variables::Cartesian { return self.values[0]; }
+        let r = self.position.norm();
+        r / (2.0 - r * self.velocity.norm_sq() / self.mu)
+    }
+
+    /// Semi-major axis (m), eccentricity and inclination (rad); `None` without an orbital plane.
+    pub fn shape(&self) -> Option<[f64; 3]> {
+        let (a, y) = (self.semi_major_axis(), &self.values);
+        let size = |x: f64, y: f64| (x * x + y * y).sqrt();
+        Some(match self.variables {
+            Variables::Keplerian(_) => [a, y[1], y[2]],
+            Variables::Circular(_) => [a, size(y[1], y[2]), y[3]],
+            Variables::Equinoctial(_) => [a, size(y[1], y[2]), 2.0 * atan(size(y[3], y[4]))],
+            Variables::Cartesian => {
+                let (p, v, mu_a) = (self.position, self.velocity, self.mu * a);
+                let momentum = p.cross(v);
+                let e = if a > 0.0 { size(p.norm() * v.norm_sq() / self.mu - 1.0, p.dot(v) / mu_a.sqrt()) } else { (1.0 - momentum.norm_sq() / mu_a).sqrt() };
+                if is_fall(p, v) { return None; }
+                [a, e, Vector3::PLUS_K.angle(momentum)]
+            }
+        })
+    }
+
+    /// Derivative of the two-body mean motion with respect to the semi-major axis.
+    pub(crate) fn mean_motion_slope(&self) -> f64 { -1.5 * self.mean_motion() / self.semi_major_axis() }
+
+    /// The acceleration (m/s^2) by other forces than the attraction of the central body.
+    pub fn extra_acceleration(&self) -> Option<Vector3> {
+        if self.variables == Variables::Cartesian {
+            let r = self.position.norm();
+            return Some(self.acceleration? + self.position.scale(self.mu / (r * r * r)));
+        }
+        let rows = self.partials(Anomaly::Mean)?.matrix();
+        let mut columns: Matrix6 = from_fn(|j| from_fn(|i| rows[i][j]));
+        let mut y = self.rates;
+        y[5] = self.angle(Anomaly::Mean)?.1 - mean_motion(self.values[0], self.mu);
+        let mut x = [0.0; 6];
+        if least_squares(&mut columns, &mut y, &mut x, 0.0) { return Some(split(x).1); }
+        // the derivatives do not exist for some circular and equatorial orbits: only a true zero stops Orekit
+        x.iter().any(|x| x.is_nan()).then_some(Vector3::new(f64::NAN, f64::NAN, f64::NAN))
+    }
+
+    /// `None` where Orekit throws, which it does for elements that are not numbers if the angle must be converted.
+    pub fn acceleration(&self) -> Option<Vector3> {
+        if self.acceleration.is_some() { return self.acceleration; }
+        if !self.has_place() { return None; }
+        let central = central(self.position, self.mu);
+        if self.forced { Some(central + self.extra_acceleration()?) } else { Some(central) }
+    }
+
+    /// The same orbit in other variables. The kind of angle is the one Orekit uses after a conversion.
+    pub fn convert(&self, variables: Variables) -> Option<Self> {
+        if self.variables.same_set(variables) { return Some(*self); }
+        if let Variables::Cartesian | Variables::Keplerian(_) = variables {
+            let orbit = Self::through(variables, self.position, self.velocity, self.acceleration()?, self.forced, self.mu)?;
+            let (Variables::Cartesian, Variables::Equinoctial(_)) = (variables, self.variables) else { return Some(orbit) };
+            let (y, d, (x, rate)) = (self.values, self.rates, self.angle(Anomaly::True)?);
+            return Some(Self { memory: Some([[y[1], y[2], x], [d[1], d[2], rate]]), ..orbit });
+        }
+        let Common { values: q, rates: d, i } = self.common()?;
+        let variables = variables.with_angle(Anomaly::True);
+        let (mut values, mut rates) = (q, d);
+        if let Variables::Circular(kind) = variables {
+            values = Circular::from_equinoctial(&Equinoctial::new(q, Anomaly::True), i, kind).elements();
+            let h2 = q[3] * q[3] + q[4] * q[4];
+            let h = h2.sqrt();
+            let (s, c) = if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] / h) };
+            let node = (q[3] * d[4] - q[4] * d[3]) / h2;
+            let i_rate = 2.0 * (c * d[3] + s * d[4]) / (1.0 + h2);
+            let (x, y) = (d[1] + q[2] * node, d[2] - q[1] * node);
+            rates = [d[0], x * c + y * s, y * c - x * s, i_rate, node, d[5] - node];
+        }
+        if !self.forced { rates = from_fn(|i| if i == 5 { kepler_rate(variables, &values, self.mu) } else { 0.0 }); }
+        Some(Self::accept(variables, values, rates, self.mu))
+    }
+
+    /// Equinoctial elements with the true longitude argument.
+    pub(crate) fn equinoctial(&self) -> Option<[f64; 6]> { self.common().map(|c| c.values) }
+
+    /// Mean longitude argument.
+    pub(crate) fn mean_longitude(&self) -> Option<f64> {
+        let y = &self.values;
+        Some(match self.variables {
+            Variables::Cartesian => { let q = self.equinoctial()?; Equinoctial::new(q, Anomaly::True).angle(Anomaly::Mean) }
+            Variables::Keplerian(_) => y[3] + y[4] + self.angle(Anomaly::Mean)?.0,
+            Variables::Circular(_) => self.angle(Anomaly::Mean)?.0 + y[4],
+            Variables::Equinoctial(_) => self.angle(Anomaly::Mean)?.0,
+        })
+    }
+
+    fn common(&self) -> Option<Common> {
+        let (y, d) = (self.values, self.rates);
+        let zero = [0.0; 6];
+        // Orekit asks for the rate only if there are other forces, and that may fail alone
+        let (truth, truth_rate) = if self.variables == Variables::Cartesian { (0.0, 0.0) } else if self.forced { self.angle(Anomaly::True)? } else { (self.angle_alone(Anomaly::True)?, 0.0) };
+        Some(match self.variables {
+            Variables::Equinoctial(_) => {
+                let i = 2.0 * atan((y[3] * y[3] + y[4] * y[4]).sqrt());
+                Common { values: [y[0], y[1], y[2], y[3], y[4], truth], rates: [d[0], d[1], d[2], d[3], d[4], truth_rate], i }
+            }
+            Variables::Keplerian(kind) => {
+                let values = Equinoctial::from_keplerian(&Keplerian::new(y, kind), Anomaly::True).elements();
+                let ((s, c), (sn, cn), turn) = (sin_cos(y[3] + y[4]), sin_cos(y[4]), d[3] + d[4]);
+                let t = tan(0.5 * y[2]);
+                let rates = [d[0], d[1] * c - y[1] * s * turn, d[1] * s + y[1] * c * turn, 0.5 * (1.0 + t * t) * cn * d[2] - t * sn * d[4],
+                    0.5 * (1.0 + t * t) * sn * d[2] + t * cn * d[4], turn + truth_rate];
+                Common { values, rates, i: y[2] }
+            }
+            Variables::Circular(kind) => {
+                let k = Circular::new(y, kind);
+                let (s, c) = sin_cos(k.node);
+                let values = Equinoctial { longitude: truth + k.node, ..k.equinoctial((s, c)) }.elements();
+                let (x, z) = (d[1] - k.ey * d[4], d[2] + k.ex * d[4]);
+                let t = tan(0.5 * k.i);
+                let rates = [d[0], x * c - z * s, z * c + x * s, 0.5 * c * (1.0 + t * t) * d[3] - s * t * d[4], 0.5 * s * (1.0 + t * t) * d[3] + c * t * d[4], truth_rate + d[4]];
+                Common { values, rates, i: k.i }
+            }
+            Variables::Cartesian => {
+                let (p, v) = (self.position, self.velocity);
+                if is_fall(p, v) { return None; }
+                let mut values = Equinoctial::from_cartesian_orbit(p, v, self.mu, Anomaly::True)?.elements();
+                if let Some([[ex, ey, longitude], _]) = self.memory { (values[1], values[2], values[5]) = (ex, ey, longitude); }
+                let i = Vector3::PLUS_K.angle(p.cross(v));
+                if !self.forced { return Some(Common { values, rates: zero, i }); }
+                let a = self.acceleration?;
+                let [ex, ey, longitude] = if let Some([_, rates]) = self.memory { rates } else {
+                    let d = Self::from_motion(Variables::Equinoctial(Anomaly::True), p, v, a, self.mu)?.rates;
+                    [d[1], d[2], d[5]]
+                };
+                let [a, hx, hy] = cartesian_rates(p, v, a, self.mu);
+                Common { values, rates: [a, ex, ey, hx, hy, longitude], i }
+            }
+        })
+    }
+
+    /// The orbit `dt` seconds later, if the acceleration by other forces stays the same.
+    pub fn shifted(&self, dt: f64) -> Option<Self> {
+        // Orekit rounds the time to attoseconds, but not for Cartesian orbits
+        let dt = if self.variables == Variables::Cartesian { dt } else { TimeOffset::from_f64(dt).to_f64() };
+        let mu = self.mu;
+        if dt == 0.0 {
+            // Orekit makes a new orbit, from the elements even if this one was not
+            if let (Variables::Cartesian, Some(a)) = (self.variables, self.acceleration) { return Self::from_motion(self.variables, self.position, self.velocity, a, mu); }
+            return Some(Self::accept(self.variables, self.values, self.rates, mu));
+        }
+        let ahead = if self.variables == Variables::Cartesian {
+            let (p, v) = cartesian::shifted(self.position, self.velocity, mu, dt)?;
+            Self::from_motion(self.variables, p, v, Vector3::ZERO, mu)?
+        } else { self.kepler_shifted(dt)? };
+        if !self.forced { return Some(ahead); }
+        if !ahead.has_place() { return None; }
+        let extra = self.extra_acceleration()?;
+        let v = extra.scale(dt) + ahead.velocity;
+        let p = extra.scale(dt * dt / 2.0) + ahead.position;
+        let r2 = p.norm_sq();
+        Self::from_motion(self.variables, p, v, extra + ahead.position.scale(-mu / (r2 * r2.sqrt())), mu)
+    }
+
+    fn kepler_shifted(&self, dt: f64) -> Option<Self> {
+        let n = mean_motion(self.values[0], self.mu);
+        let mut values = self.values;
+        values[5] = self.angle(Anomaly::Mean)?.0 + n * dt;
+        let mut ahead = Self::new(self.variables.with_angle(Anomaly::Mean), values, self.mu)?;
+        if let Variables::Circular(kind) = self.variables {
+            // Orekit keeps the kind of angle of circular orbits only, and converts it with its rate
+            let constant = |i: usize| Dual::constant(values[i]);
+            let x = turn(ahead.variables, [1, 1, 2].map(constant), Dual { v: values[5], d: n }, kind)?;
+            values[5] = x.v;
+            ahead = Self::accept(self.variables, values, [0.0, 0.0, 0.0, 0.0, 0.0, x.d], self.mu);
+        }
+        Some(ahead)
+    }
+
+    /// Derivatives of the orbit `dt` seconds later with respect to this one, both in its own variables, by automatic
+    /// differentiation as in Orekit's `StateCovariance`. `None` for elements that change by other forces.
+    pub fn transition(&self, dt: f64) -> Option<Matrix6> {
+        if dt == 0.0 { return Some(IDENTITY); }
+        let y: [Gradient<6>; 6] = from_fn(|i| Gradient::variable(i, self.values[i]));
+        let Some(kind) = self.variables.angle() else { return self.cartesian_transition(y, dt) };
+        if self.forced { return None; }
+        let size = if y[0].v.is_sign_negative() { -y[0] } else { y[0] };
+        let n = (size.inverse() * self.mu).sqrt() / size;
+        let shape = [y[1], y[1], y[2]];
+        let mean = turn(self.variables, shape, y[5], Anomaly::Mean)? + n * dt;
+        let mut rows = IDENTITY;
+        rows[5] = turn(self.variables.with_angle(Anomaly::Mean), shape, mean, kind)?.d;
+        Some(rows)
+    }
+
+    fn cartesian_transition(&self, y: [Gradient<6>; 6], dt: f64) -> Option<Matrix6> {
+        let (p, v) = (Triple([y[0], y[1], y[2]]), Triple([y[3], y[4], y[5]]));
+        let (mut q, mut w) = kepler_ahead(p, v, Real::constant(self.mu), dt)?;
+        if self.forced {
+            let r = p.norm();
+            let factor = <Gradient<6> as Real>::constant(self.mu) / (r.square() * r);
+            let extra = Triple::from(self.acceleration?) + p.scale(factor);
+            w = extra.scale(Real::constant(dt)) + w;
+            q = extra.scale(Real::constant(dt * dt / 2.0)) + q;
+        }
+        let ([a, b, c], [d, e, f]) = (q.0, w.0);
+        Some([a, b, c, d, e, f].map(|x| x.d))
+    }
+}
+
+/// Two-body motion with numbers that carry derivatives.
+fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, dt: f64) -> Option<(Triple<T>, Triple<T>)> {
+    let r = p.norm();
+    let a = r / (-(r * v.norm_sq() / mu)).plus(2.0);
+    let open = a.value() < 0.0;
+    let size = if open { -a } else { a };
+    let sigma = p.dot(v) / mu.sqrt();
+    let c0 = (-(r / a)).plus(1.0);
+    let s0 = sigma / size.sqrt();
+    let mean = (mu / (size * size * size)).sqrt() * dt;
+    let (s, c) = if open { hyperbola_ahead(s0, c0, mean)?.sinh_cosh() } else { ellipse_ahead(s0, c0, mean)?.sin_cos() };
+    let rest = (-c).plus(1.0);
+    let f = (-(a / r * rest)).plus(1.0);
+    let g = a * sigma / mu.sqrt() * rest + r * (size / mu).sqrt() * s;
+    let q = Triple::combine([f, g], [p, v]);
+    let r1 = q.norm();
+    let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), (-(a / r1 * rest)).plus(1.0));
+    Some((q, Triple::combine([df, dg], [p, v])))
+}
+
+/// Rates of the semi-major axis and the inclination vector.
+fn cartesian_rates(p: Vector3, v: Vector3, a: Vector3, mu: f64) -> [f64; 3] {
+    let (p, v) = (Axis(Second::vector(p, v, a)), Axis(Second::vector(v, a, Vector3::ZERO)));
+    let constant = <Second as Timed>::constant;
+    let square = |u: Axis<Second>| { let [x, y, z] = u.0; x.square() + y.square() + z.square() };
+    let r = square(p).sqrt();
+    let axis = r / -(r * square(v) * (1.0 / mu) - constant(2.0));
+    let momentum = p.cross(v);
+    let w = momentum.normalize().0;
+    let above = w[2] + constant(1.0);
+    let [hx, hy] = if w[0].v * w[0].v + w[1].v * w[1].v == 0.0 && w[2].v < 0.0 { [f64::NAN; 2] } else { [(-w[1] / above).d, (w[0] / above).d] };
+    [axis.d, hx, hy]
+}

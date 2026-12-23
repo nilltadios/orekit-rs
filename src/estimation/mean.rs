@@ -3,6 +3,7 @@ use super::filter::{add, Filtered, Matrix};
 use super::{Noise, Observation, Spread, Unfit};
 use crate::covariance::Place;
 use crate::dsst::{Elements, Forces, Kind, Mean, Orbit, State};
+use crate::frames::Earth;
 use crate::math::fast::powi;
 use crate::math::matrix::{dot, identity};
 use crate::measurements::Satellite;
@@ -13,7 +14,7 @@ use crate::time::Epoch;
 /// What is known before the measurements: how mean elements change, the elements (mean or osculating) and mass at some date, the covariance of the mean elements, and what each measurement adds to it.
 /// The noise that grows is about elements with the mean longitude.
 #[derive(Clone, Copy)]
-pub struct MeanModel<'a> { pub forces: Forces<'a>, pub steps: Steps<7>, pub start: Epoch, pub kind: Kind, pub state: State, pub covariance: &'a [Vec<f64>], pub noise: Noise<'a>,
+pub struct MeanModel<'a> { pub earth: &'a Earth, pub forces: Forces<'a>, pub steps: Steps<7>, pub start: Epoch, pub kind: Kind, pub state: State, pub covariance: &'a [Vec<f64>], pub noise: Noise<'a>,
     /// Size of a small change of the position (m), which decides about the last digits of the result.
     pub scale: f64 }
 
@@ -88,7 +89,7 @@ impl MeanFilter<'_> {
         add(&mut covariance, &self.noise(nominal));
 
         let points = spread.points(&mean, &covariance).ok_or(Unfit::Negative)?;
-        let measured = |point: &[f64]| o.value(self.model.forces.earth, &[], |clock| Satellite::on(self.orbit(nominal, point), o.date, self.model.forces.mu, clock));
+        let measured = |point: &[f64]| o.value(self.model.earth, &[], |clock| Satellite::on(self.orbit(nominal, point), o.date, self.model.forces.mu, clock));
         let estimates = points.iter().map(|p| Some(measured(p)?[..width].to_vec())).collect::<Option<Matrix>>().ok_or(Unfit::Measurement(self.count))?;
         let expected = spread.mean(&estimates);
         let mut difference = spread.covariance((&estimates, &expected), (&estimates, &expected));
@@ -104,7 +105,7 @@ impl MeanFilter<'_> {
             spread.correct(&points, (&mut mean, &mut covariance), (&estimates, &expected, &difference), &innovation)?;
         }
         let elements = self.orbit(nominal, &mean).elements();
-        let corrected = o.value(self.model.forces.earth, &[], |clock| Satellite::on(self.orbit(nominal, &mean), o.date, self.model.forces.mu, clock)).ok_or(Unfit::Measurement(self.count))?;
+        let corrected = o.value(self.model.earth, &[], |clock| Satellite::on(self.orbit(nominal, &mean), o.date, self.model.forces.mu, clock)).ok_or(Unfit::Measurement(self.count))?;
         (self.point, self.covariance, self.last, self.count) = (mean, covariance, (nominal.date, nominal.elements[0]), self.count + 1);
         Ok(MeanFiltered { elements, correction: self.point.clone(), covariance: self.covariance.clone(), values: Filtered { predicted, corrected, left_out } })
     }

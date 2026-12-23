@@ -14,7 +14,7 @@ public final class RustMagneticField implements AutoCloseable {
     private static final MethodHandle FIELD = Native.bind("orekit_rs_magnetic_field", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_DOUBLE));
     private static final MethodHandle FIELD_FREE = Native.bind("orekit_rs_magnetic_field_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle AT = Native.bind("orekit_rs_magnetic", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
-    private final MemorySegment handle;
+    final MemorySegment handle;
 
     private RustMagneticField(MemorySegment handle) { this.handle = handle; }
 

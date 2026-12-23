@@ -82,7 +82,7 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
         if parts.iter().flat_map(|p| p.1).any(|c| matches!(c, Correction::Aberration { .. })) { return None; }
         Some(Series { selector: Selector::new(rhythm, align), parts, condition })
     }).collect::<Option<Vec<_>>>().ok_or(UNKNOWN)?;
-    let shared = Shared::new(ctx, set, jobs).ok_or(UNKNOWN)?;
+    let shared = Shared::new(ctx, set, jobs, &[]).ok_or(UNKNOWN)?;
     let movers: Vec<Mover> = jobs.iter().zip(clocks).map(|(j, &clock)| Mover { forces: shared.forces(j, None), start: j.start, state: j.state,
         steps: Steps { min: set.min_step, max: set.max_step, absolute: j.absolute, relative: j.relative }, clock }).collect();
     let made = generate(&ctx.earth, &scene, &movers, series, first.start, first.end).map_err(|e| match e { Unmade::Propagation(..) => -1, Unmade::Detector => -2, Unmade::Measurement(_) => -3, Unmade::Endless(_) => -5 })?;

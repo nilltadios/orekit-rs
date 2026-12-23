@@ -75,7 +75,7 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
     let Some(corrections) = (unsafe { given.effects.all() }) else { return -5 };
     let observations = unsafe { given.read(&corrections, others.len(), ellipsoid, set.mu) };
     let Some(observations) = observations else { return -5 };
-    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job)) else { return -1 };
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
     let thrusts: Vec<usize> = wanted.thrusts.iter().filter_map(|&i| usize::try_from(i).ok()).collect();
     let plan = if wanted.maneuvers == 0 { &[] } else { unsafe { slice::from_raw_parts(wanted.plan, wanted.maneuvers) } };
     let Some(all) = collect(ctx, set, 1, plan) else { return -5 };
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
     let growing = match growing.map(|g| unsafe { g.read(6) }) { None => None, Some(None) => return -5, Some(g) => g };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let model = MeanModel {
-        forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
+        earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
         kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..6], scale,
         noise: growing.as_ref().map_or(Noise::Constant(&matrices[6..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
     };

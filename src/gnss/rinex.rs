@@ -3,52 +3,54 @@
 //! Follows Orekit's reader in what it accepts, except that
 //! - a file that stops in the middle of a message is an error (Orekit returns the message with default values for what is missing, finding N3),
 //!   as are a version 2 clock date without seconds and week numbers or times beyond all reason;
-//! - header lines are checked but not kept, except that the date of the program run is not checked;
-//! - version 4 records that carry no orbit (time offsets, Earth orientation, ionosphere) are recognized, but their contents are not
-//!   checked or kept.
+//! - messages of GLONASS on L1OC and L3OC are recognized, but like in Orekit their contents are neither checked nor kept.
+use super::header::{FileScale, Program, Row};
+use super::navigation::{one_of, utc_name, Details, GlonassDetails, IonosphereCorrection, NavigationFile, Notice, SbasDetails, Subject, TimeCorrection};
 use super::{limited, limited_elements, Broadcast, Calendar, GnssDate, Lines, Message, Messages, StateMessage, System, WEEK};
 use crate::math::fast::rint;
-use crate::time::{Date, DateTime, Epoch, Scale, Utc};
+use crate::time::{DateTime, Epoch, Scale, TimeOffset, Utc};
 
 const VERSIONS: [f64; 12] = [2.0, 2.01, 2.10, 2.11, 3.01, 3.02, 3.03, 3.04, 3.05, 4.00, 4.01, 4.02];
 /// NavIC user range accuracy (m) by index.
-const NAVIC_ACCURACY: [f64; 16] = [2.40, 3.40, 4.85, 6.85, 9.65, 13.65, 24.00, 48.00, 96.00, 192.00, 384.00, 768.00, 1536.00, 3072.00, 6144.00, f64::NAN];
+pub(super) const NAVIC_ACCURACY: [f64; 16] = [2.40, 3.40, 4.85, 6.85, 9.65, 13.65, 24.00, 48.00, 96.00, 192.00, 384.00, 768.00, 1536.00, 3072.00, 6144.00, f64::NAN];
 
 impl Messages {
+    /// Reads the orbits of a RINEX navigation file, see [`NavigationFile::parse`].
+    pub fn rinex(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> { NavigationFile::parse(text, utc, rollover).map(|f| f.messages) }
+}
+
+impl NavigationFile {
     /// Reads a RINEX navigation file. `rollover` (days since 2000-01-01, Orekit takes the last day of its Earth orientation data) says how to read
     /// week numbers below one cycle, see [`GnssDate::new`].
-    pub fn rinex(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> {
-        let mut reader = Reader { utc, rollover, version: 0.0, file: Self::default(), system: None, ran: false, leap: 0, state: State::Version };
-        for (i, line) in Lines(text).enumerate() {
-            let plain;
-            let line = if line.is_ascii() { line } else {
-                // columns are counted in UTF-16 units
-                plain = line.chars().flat_map(|c| std::iter::repeat_n(if c.is_ascii() { c } else { '?' }, c.len_utf16())).collect::<String>();
-                &plain
-            };
-            reader.line(line).ok_or_else(|| format!("cannot read RINEX navigation line {}: {line}", i + 1))?;
+    pub fn parse(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> {
+        let mut reader = Reader { utc, rollover, version: 0.0, file: Self::default(), system: None, klobuchar: [None; 2], number: 0, state: State::Version };
+        for line in Lines(text) {
+            reader.number += 1;
+            reader.line(line).ok_or_else(|| format!("cannot read RINEX navigation line {}: {line}", reader.number))?;
         }
         match std::mem::replace(&mut reader.state, State::Version) {
             State::Between => Ok(reader.file),
             // the fourth line came with version 3.05, and some files that claim it do not have it
-            State::Record(Record::Glonass(m), 3) => { reader.file.glonass.push(m); Ok(reader.file) }
+            State::Record(Record::Glonass(m, d), 3) => { reader.file.add_glonass(m, d); Ok(reader.file) }
             State::Version | State::Header => Err("the RINEX navigation file ends within its header".into()),
             _ => Err("the RINEX navigation file ends within a message".into()),
         }
     }
+
+    fn add_glonass(&mut self, m: StateMessage, d: GlonassDetails) { self.messages.glonass.push(m); self.glonass.push(d); }
 }
 
 struct Reader<'a> {
     utc: &'a Utc,
     rollover: Option<i32>,
     version: f64,
-    file: Messages,
+    file: NavigationFile,
     /// Named in the header; needed for version 2 only.
     system: Option<Family>,
-    /// Whether the header names who ran the program.
-    ran: bool,
-    /// Leap seconds; version 4 files must not give a negative number.
-    leap: i32,
+    /// Coefficients of a Klobuchar model, until both sets are there.
+    klobuchar: [Option<[f64; 4]>; 2],
+    /// Of the line.
+    number: u32,
     state: State,
 }
 
@@ -69,11 +71,12 @@ enum Family { Kepler(System), Glonass, Sbas }
 #[derive(Clone, Copy)]
 enum Kind {
     Orbit(Family, Option<Message>),
+    Notice,
     /// Something else, with this many lines after the first one.
     Other(u8),
 }
 
-enum Record { Kepler(Broadcast), Glonass(StateMessage), Sbas(StateMessage), Other(u8) }
+enum Record { Kepler(Broadcast, Details), Glonass(StateMessage, GlonassDetails), Sbas(StateMessage, SbasDetails), /** The last one of the file. */ Notice, Other(u8) }
 
 /// Text in fixed columns, without the blanks around it; empty beyond the end of the line.
 pub(super) fn text(line: &str, start: usize, width: usize) -> &str {
@@ -116,17 +119,20 @@ impl Fields<'_> {
     fn real(self, i: usize) -> Option<f64> { real(self.line, self.indent + 19 * (i - 1), 19) }
     fn integer(self, i: usize) -> Option<i32> { Some(rint(self.real(i)?) as i32) }
     fn all(self) -> Option<[f64; 4]> { Some([self.real(1)?, self.real(2)?, self.real(3)?, self.real(4)?]) }
+    fn integers(self) -> Option<[i32; 4]> { Some(self.all()?.map(|x| rint(x) as i32)) }
 }
 
 impl Reader<'_> {
-    fn line(&mut self, line: &str) -> Option<()> {
+    fn line(&mut self, raw: &str) -> Option<()> {
+        let row = Row::new(raw);
+        let line = &*row.plain;
         self.state = match std::mem::replace(&mut self.state, State::Between) {
             State::Version => self.version(line)?,
-            State::Header => self.header(line)?,
-            State::Between => self.start(line)?,
+            State::Header => self.header(&row)?,
+            State::Between => self.start(&row)?,
             State::First(kind) => self.first(line, kind)?,
             State::Record(record, n) if line.starts_with("   ") => self.next(line, record, n + 1)?,
-            State::Record(Record::Glonass(m), 3) => { self.file.glonass.push(m); self.start(line)? }
+            State::Record(Record::Glonass(m, d), 3) => { self.file.add_glonass(m, d); self.start(&row)? }
             State::Record(..) => return None,
         };
         Some(())
@@ -137,8 +143,9 @@ impl Reader<'_> {
         let version = real(line, 0, 9)?;
         if !VERSIONS.iter().any(|v| (version - v).abs() < 1.0e-4) || !matches!(line.as_bytes()[20], b'N' | b'G') { return None; }
         self.version = version;
+        self.file.header.version = version;
         if version >= 3.0 {
-            if !line.as_bytes()[40].is_ascii_uppercase() { return None; }
+            self.file.header.system = Some(line.as_bytes()[40]).filter(u8::is_ascii_uppercase)?;
         } else {
             // the system is somewhere in the line, GPS if it is not
             let entry = line.get(..80)?.to_ascii_uppercase();
@@ -146,32 +153,68 @@ impl Reader<'_> {
                 ("NAVIC", Some(Family::Kepler(System::Navic))), ("QZSS", Some(Family::Kepler(System::Qzss))), ("MIXED", None),
                 ("GLONASS", Some(Family::Glonass)), ("SBAS", Some(Family::Sbas))];
             self.system = names.iter().find(|(name, _)| entry.contains(name)).map_or(Some(Family::Kepler(System::Gps)), |n| n.1);
+            self.file.header.system = match self.system { Some(Family::Kepler(system)) => system.letter() as u8, Some(Family::Glonass) => b'R', Some(Family::Sbas) => b'S', None => b'M' };
         }
         Some(State::Header)
     }
 
-    fn header(&mut self, line: &str) -> Option<State> {
-        let reals = |start: usize, width, n| (0..n).all(|i| real(line, start + i * width, width).is_some());
-        let integers = |columns: &[(usize, usize)]| columns.iter().all(|&(start, width)| integer(line, start, width).is_some());
-        let ok = match (text(line.get(60..)?, 0, line.len()), self.version as i32) {
-            ("PGM / RUN BY / DATE", _) => { self.ran = true; true }
-            ("END OF HEADER", v) => return (self.ran && (v < 4 || self.leap >= 0)).then_some(State::Between),
-            ("LEAP SECONDS", _) => { self.leap = integer(line, 0, 6)?; integers(&[(6, 6), (12, 6), (18, 6)]) }
-            ("COMMENT", _) | ("DOI" | "LICENSE OF USE" | "STATION INFORMATION", 4) => true,
-            ("MERGED FILE", 4) => integers(&[(0, 9)]),
-            ("ION ALPHA" | "ION BETA", 2) => reals(2, 12, 4),
-            ("DELTA-UTC: A0,A1,T,W", 2) => reals(3, 19, 2) && integers(&[(41, 9), (50, 9)]),
-            ("CORR TO SYSTEM TIME", 2) => reals(21, 19, 1) && Date::new(integer(line, 0, 6)?, integer(line, 6, 6)?, integer(line, 12, 6)?).is_some(),
-            ("IONOSPHERIC CORR", 3) => match text(line, 0, 3) { "GAL" => reals(5, 12, 3), "GPS" | "QZS" | "BDS" | "IRN" => reals(5, 12, 4), _ => false },
-            ("TIME SYSTEM CORR", 3) => reals(5, 17, 1) && reals(22, 16, 1) && integers(&[(38, 7), (46, 5), (57, 2)]),
-            _ => false,
-        };
-        if !ok { return None; }
+    fn header(&mut self, row: &Row) -> Option<State> {
+        let line = &*row.plain;
+        let real = |start, width| row.real(start, width);
+        let integer = |start, width| row.integer(start, width);
+        let h = &mut self.file.header;
+        match (row.label(60)?, self.version as i32) {
+            ("PGM / RUN BY / DATE", _) => h.program = Some(Program::new(row.words(0, 20), row.words(20, 20), row.text(40, 20), self.utc)?),
+            ("END OF HEADER", v) => return (h.program.is_some() && (v < 4 || h.leap_seconds[0] >= 0)).then_some(State::Between),
+            ("LEAP SECONDS", _) => h.leap_seconds = [integer(0, 6)?, integer(6, 6)?, integer(12, 6)?, integer(18, 6)?],
+            ("COMMENT", _) => self.file.comments.push((self.number, row.words(0, 60))),
+            ("DOI", 4) => h.doi = Some(row.words(0, 60)),
+            ("LICENSE OF USE", 4) => h.license = Some(row.words(0, 60)),
+            ("STATION INFORMATION", 4) => h.station = Some(row.words(0, 60)),
+            ("MERGED FILE", 4) => h.merged = integer(0, 9)?,
+            (label @ ("ION ALPHA" | "ION BETA"), 2) => {
+                let values = [real(2, 12)?, real(14, 12)?, real(26, 12)?, real(38, 12)?];
+                self.klobuchar("GPS", '\0', (label == "ION BETA") as usize, values);
+            }
+            ("DELTA-UTC: A0,A1,T,W", 2) => {
+                let calendar = match h.system { b'G' | b'J' | b'S' => Calendar::Gps, b'I' => Calendar::Navic, b'E' => Calendar::Galileo, b'C' => Calendar::Beidou, _ => return None };
+                let date = GnssDate::new(integer(50, 9)?, integer(41, 9)? as f64, calendar, self.rollover)?.date;
+                h.time.push(TimeCorrection { kind: "GPUT".into(), date: Some(date), offset: [real(3, 19)?, real(22, 19)?], satellite: String::new(), utc: 0 });
+            }
+            ("CORR TO SYSTEM TIME", 2) => {
+                let day = DateTime::new(integer(0, 6)?, integer(6, 6)?, integer(12, 6)?, 0, 0, 0.0)?;
+                h.time.push(TimeCorrection { kind: "GLUT".into(), date: FileScale::Glonass(self.utc).epoch(&day), offset: [real(21, 19)?, 0.0], satellite: String::new(), utc: 0 });
+            }
+            ("IONOSPHERIC CORR", 3) => {
+                let system = one_of(text(line, 0, 3), &["GAL", "GPS", "QZS", "BDS", "IRN"])?;
+                let mark = row.words(54, 1).chars().next().unwrap_or(' ');
+                let first = [real(5, 12)?, real(17, 12)?, real(29, 12)?];
+                if system == "GAL" { h.ionosphere.push(IonosphereCorrection { system, time_mark: mark, coefficients: [[first[0], first[1], first[2], 0.0], [0.0; 4]] }); }
+                else { self.klobuchar(system, mark, (line.as_bytes()[3] != b'A') as usize, [first[0], first[1], first[2], real(41, 12)?]); }
+            }
+            ("TIME SYSTEM CORR", 3) => {
+                let (seconds, week) = (integer(38, 7)? as f64, integer(46, 5)?);
+                let calendar = if h.system == b'C' { Calendar::Beidou } else { Calendar::Gps };
+                let date = if h.system == b'R' { None } else { Some(GnssDate::new(week, seconds, calendar, self.rollover)?.date) };
+                h.time.push(TimeCorrection { kind: row.words(0, 4), date, offset: [real(5, 17)?, real(22, 16)?], satellite: row.words(51, 5), utc: integer(57, 2)? });
+            }
+            _ => return None,
+        }
         Some(State::Header)
     }
 
+    /// Keeps one set of coefficients until the other is there.
+    fn klobuchar(&mut self, system: &'static str, time_mark: char, set: usize, values: [f64; 4]) {
+        self.klobuchar[set] = Some(values);
+        if let [Some(alpha), Some(beta)] = self.klobuchar {
+            self.file.header.ionosphere.push(IonosphereCorrection { system, time_mark, coefficients: [alpha, beta] });
+            self.klobuchar = [None; 2];
+        }
+    }
+
     /// A line that starts a record.
-    fn start(&mut self, line: &str) -> Option<State> {
+    fn start(&mut self, row: &Row) -> Option<State> {
+        let line = &*row.plain;
         if self.version < 3.0 {
             integer(line, 0, 2)?;
             return self.first(line, Kind::Orbit(self.system?, None));
@@ -193,15 +236,21 @@ impl Reader<'_> {
                 (f @ Family::Kepler(system), _) => Kind::Orbit(f, Some(message(system, name)?)),
                 _ => return None,
             },
-            "> STO" => Kind::Other(1),
-            "> EOP" => Kind::Other(2),
-            "> ION" => Kind::Other(match (letter, name, variant) {
-                (b'E', ..) => 1,
-                (b'I', "L1NV", "KLOB") => 3,
-                (b'I', "L1NV", "NEQN") => 6,
-                (b'R', ..) => 0,
-                _ => 2,
-            }),
+            "> STO" | "> EOP" | "> ION" => {
+                let subject = match (kind, letter, name, variant) {
+                    ("> STO", ..) => Subject::TimeOffset { of: "", from: "", sbas: "", utc: "" },
+                    ("> EOP", ..) => Subject::EarthOrientation,
+                    (_, b'E', ..) => Subject::NeQuickG,
+                    (_, b'C', "CNVX", _) => Subject::Bdgim,
+                    (_, b'I', "L1NV", "KLOB") => Subject::NavicKlobuchar,
+                    (_, b'I', "L1NV", "NEQN") => Subject::NavicNeQuickN,
+                    (_, b'R', ..) => Subject::GlonassCdms,
+                    _ => Subject::Klobuchar { area: "" },
+                };
+                let given = |column| (line.len() > column).then(|| row.words(column, 4));
+                self.file.notices.push(Notice { subject, system: letter, prn: integer(line, 7, 2)?, message: given(10), variant: given(15), date: Epoch(TimeOffset::ZERO), values: Vec::new() });
+                Kind::Notice
+            }
             _ => return None,
         }))
     }
@@ -210,10 +259,10 @@ impl Reader<'_> {
     fn first(&mut self, line: &str, kind: Kind) -> Option<State> {
         let (family, message) = match kind {
             Kind::Other(n) => {
-                // version 4 orbits start with a letter, other records with a blank
-                let ok = if n == 8 { b"GRECIJS".contains(line.as_bytes().first()?) } else { line.starts_with(' ') };
-                return ok.then_some(if n == 0 { State::Between } else { State::Record(Record::Other(n), 0) });
+                // orbits start with a letter
+                return b"GRECIJS".contains(line.as_bytes().first()?).then_some(State::Record(Record::Other(n), 0));
             }
+            Kind::Notice => return if line.starts_with(' ') { self.notice(line, 0) } else { None },
             Kind::Orbit(family, message) => (family, message),
         };
         let old = self.version < 3.0;
@@ -228,31 +277,61 @@ impl Reader<'_> {
             let date = DateTime::new(year.checked_add(if year >= 80 { 1900 } else { 2000 })?, part(1)?, part(2)?, part(3)?, part(4)?, real(line, 17, 5)?)?;
             return self.message(family, message, integer(line, 0, 2)?, scale.to_epoch(&date), [real(line, 22, 19)?, real(line, 41, 19)?, real_unless(shift == 1, line, 60)?]);
         }
-        let part = |start| integer(line, start, 2);
         let scale = match family {
             Family::Kepler(System::Beidou) => Scale::Beidou,
             Family::Glonass => Scale::Utc(self.utc),
             Family::Sbas if (self.version - 3.01).abs() < 0.005 => Scale::Utc(self.utc),
             _ => Scale::Gps,
         };
-        let date = DateTime::new(integer(line, 4, 4)?, part(9)?, part(12)?, part(15)?, part(18)?, part(21)? as f64)?;
-        self.message(family, message, part(1)?, scale.to_epoch(&date), [fields.real(2)?, fields.real(3)?, fields.real(4)?])
+        self.message(family, message, integer(line, 1, 2)?, scale.to_epoch(&date_time(line)?), [fields.real(2)?, fields.real(3)?, fields.real(4)?])
     }
 
     fn message(&self, family: Family, message: Option<Message>, prn: i32, date: Epoch, clock: [f64; 3]) -> Option<State> {
         let [a0, a1, a2] = clock;
         let state = |clock, time| StateMessage { prn, channel: 0, date, time, state: [[0.0; 3]; 3], clock, health: 0.0 };
         Some(State::Record(match family {
-            Family::Glonass => Record::Glonass(state([a0, a1], a2 - (a2 / 86400.0) as i32 as f64 * 86400.0)),
-            Family::Sbas => Record::Sbas(state([a0, a1], a2)),
+            Family::Glonass => Record::Glonass(state([a0, a1], a2 - (a2 / 86400.0) as i32 as f64 * 86400.0), GlonassDetails::default()),
+            Family::Sbas => Record::Sbas(state([a0, a1], a2), SbasDetails::default()),
             Family::Kepler(system) => {
                 let read = GnssDate::from_epoch(date, calendar(system));
                 let toe = GnssDate::new(read.week.try_into().ok()?, limited(read.seconds, 0.0, WEEK), calendar(system), self.rollover)?;
                 let message = message.unwrap_or(if matches!(system, System::Galileo | System::Beidou) { Message::Unnamed } else { Message::Lnav });
                 Record::Kepler(Broadcast { system, message, prn, issue: 0, toe, toc: toe, sent: GnssDate::NONE, elements: [0.0; 6], rates: [0.0; 3],
-                    motion: [0.0; 2], harmonics: [[0.0; 2]; 3], clock, tgd: 0.0, delays: [0.0; 2], accuracy: f64::NAN, health: 0.0 })
+                    motion: [0.0; 2], harmonics: [[0.0; 2]; 3], clock, tgd: 0.0, delays: [0.0; 2], accuracy: f64::NAN, health: 0.0 }, Details::default())
             }
         }, 0))
+    }
+
+    /// Line `n` of the last notice.
+    fn notice(&mut self, line: &str, n: usize) -> Option<State> {
+        let f = Fields { line, indent: 4 };
+        let notice = self.file.notices.last_mut()?;
+        if n == 0 { notice.date = FileScale::named(FileScale::of(notice.system)?, self.utc)?.epoch(&date_time(line)?)?; }
+        match &mut notice.subject {
+            Subject::TimeOffset { of, from, sbas, utc } if n == 0 => {
+                let system = |start| one_of(text(line, start, 2), &["GP", "GL", "GA", "UT", "QZ", "BD", "IR", "SB"]);
+                (*of, *from) = (system(24)?, system(26)?);
+                *sbas = one_of(text(line, 43, 18), &["", "WAAS", "EGNOS", "MSAS", "GAGAN", "SDCM", "BDSBAS", "SACCSA", "KASS", "A_SBAS", "SPAN"])?;
+                *utc = utc_name(text(line, 62, 18))?;
+            }
+            Subject::Klobuchar { area } if n == 2 => {
+                let areas = ["WIDE", "JAPN"];
+                let known = if self.version <= 4.01 { usize::try_from(f.integer(2)?).ok().and_then(|i| areas.get(i).copied()) } else { one_of(notice.variant.as_deref().unwrap_or(""), &areas) };
+                *area = known.unwrap_or("");
+            }
+            _ => {}
+        }
+        let units = notice.subject.units();
+        for (i, &unit) in units[n].iter().enumerate().filter(|(_, u)| **u != 0.0) {
+            let x = f.real(i + 1)? * unit;
+            // flags and issues of data are whole numbers
+            notice.values.push(match (notice.subject, n) {
+                (Subject::NeQuickG, 1) => rint(x) as i32 as f64,
+                (Subject::NavicKlobuchar | Subject::NavicNeQuickN, 0) => x as i32 as f64,
+                _ => x,
+            });
+        }
+        Some(if n + 1 == units.len() { State::Between } else { State::Record(Record::Notice, n as u8) })
     }
 
     /// Line `n` after the first one of a record.
@@ -260,37 +339,51 @@ impl Reader<'_> {
         let f = Fields { line, indent: if self.version < 3.0 { 3 } else { 4 } };
         let (record, done) = match record {
             Record::Other(count) => (record, n == count),
-            Record::Kepler(mut b) => {
-                let done = self.kepler(&mut b, f, n)?;
-                if done { self.file.broadcasts.push(b); }
-                (Record::Kepler(b), done)
+            Record::Notice => return self.notice(line, n as usize),
+            Record::Kepler(mut b, mut d) => {
+                let done = self.kepler(&mut b, &mut d, f, n)?;
+                if done { self.file.messages.broadcasts.push(b); self.file.details.push(d); }
+                (Record::Kepler(b, d), done)
             }
-            Record::Glonass(mut m) => {
-                if n < 4 { coordinates(&mut m, f, n)?; } else { f.all()?; }
+            Record::Glonass(mut m, mut d) => {
+                if n < 4 { coordinates(&mut m, f, n)?; } else {
+                    let [status, delay, accuracy, health] = f.all()?;
+                    let known = |x: f64, or: f64| if x.is_nan() { or } else { x };
+                    d = GlonassDetails { status: rint(status) as i32, health: rint(known(health, 15.0)) as i32, group_delay: known(delay, 0.999999999999e9), accuracy };
+                }
                 match n { 1 => m.health = f.real(4)?, 2 => m.channel = f.real(4)? as i32, _ => {} }
                 let done = n == 4 || n == 3 && self.version < 3.045;
-                if done { self.file.glonass.push(m); }
-                (Record::Glonass(m), done)
+                if done { self.file.add_glonass(m, d); }
+                (Record::Glonass(m, d), done)
             }
-            Record::Sbas(mut m) => {
+            Record::Sbas(mut m, mut d) => {
                 coordinates(&mut m, f, n)?;
                 let last = f.real(4)?;
-                if n == 1 { m.health = last; }
-                if n == 3 { self.file.sbas.push(m); }
-                (Record::Sbas(m), n == 3)
+                match n {
+                    1 => m.health = last,
+                    2 => d.accuracy = last,
+                    _ => { d.issue = last as i32; self.file.messages.sbas.push(m); self.file.sbas.push(d); }
+                }
+                (Record::Sbas(m, d), n == 3)
             }
         };
         Some(if done { State::Between } else { State::Record(record, n) })
     }
 
     /// Takes one line of a message with Keplerian elements; true if it was the last one.
-    fn kepler(&self, b: &mut Broadcast, f: Fields, n: u8) -> Option<bool> {
+    fn kepler(&self, b: &mut Broadcast, d: &mut Details, f: Fields, n: u8) -> Option<bool> {
         use Message::*;
         let (system, message) = (b.system, b.message);
         // Lnav, and the messages that share its lines
         let classic = matches!(message, Unnamed | Lnav | Inav | Fnav | D1 | D2);
         let civil_beidou = system == System::Beidou && !classic;
         let date = |week, seconds| GnssDate::new(week, seconds, calendar(system), self.rollover);
+        let monitoring = |b: &mut Broadcast, d: &mut Details| -> Option<()> {
+            let health;
+            [d.monitoring, health, d.flags, d.clock_issue] = f.integers()?;
+            b.health = health as f64;
+            Some(())
+        };
         let sent = |b: &mut Broadcast| -> Option<()> { b.sent = date(b.toe.week as i32, f.real(1)?)?; Some(()) };
         match n {
             1 => {
@@ -315,44 +408,55 @@ impl Reader<'_> {
                 b.rates[1] = f.real(1)?;
                 if classic {
                     b.toe = date(f.integer(3)?, b.toe.seconds)?;
-                    if system != System::Beidou { f.real(2)?; }
-                    if message == Lnav { f.real(4)?; }
+                    if message == Lnav { d.codes = [f.integer(2)?, f.integer(4)?]; }
+                    if system == System::Galileo { d.flags = f.integer(2)?; }
                 } else {
                     b.motion[1] = f.real(2)?;
-                    if message != L1nv { f.real(3)?; }
-                    let last = f.real(4)?;
-                    if civil_beidou { b.toe = date(b.toe.week as i32, limited(last, 0.0, WEEK))?; }
+                    if message == L1nv { d.flags = f.integer(4)?; }
+                    else if civil_beidou {
+                        d.orbit = Some(f.integer(3)?).filter(|t| (0..4).contains(t)).unwrap_or(-1);
+                        b.toe = date(b.toe.week as i32, limited(f.real(4)?, 0.0, WEEK))?;
+                    } else { [d.accuracy[1], d.accuracy[2]] = [f.integer(3)?, f.integer(4)?]; }
                 }
             }
             6 => {
                 let [first, second, third, fourth] = f.all()?;
-                if civil_beidou { return Some(false); }
+                if civil_beidou { d.accuracy = f.integers()?; return Some(false); }
                 b.health = if system == System::Galileo { second } else { rint(second) as i32 as f64 };
-                if classic { b.accuracy = first; }
+                if classic { b.accuracy = first; } else { d.accuracy[0] = f.integer(1)?; }
+                if message == Lnav { d.clock_issue = f.integer(4)?; }
+                if message == L1nv { d.corrections[4] = fourth; } else if !classic { d.accuracy[3] = f.integer(4)?; }
                 if message == Lnav && system == System::Navic { b.accuracy = *NAVIC_ACCURACY.get(usize::try_from(rint(first) as i32).ok()?.min(15))?; }
                 if matches!(system, System::Galileo | System::Beidou) { b.delays = [third, fourth]; } else { b.tgd = third; }
             }
             7 if classic => {
                 sent(b)?;
-                if system != System::Galileo && system != System::Navic { f.real(2)?; }
+                match system { System::Galileo | System::Navic => {} System::Beidou => d.clock_issue = f.integer(2)?, _ => d.fit_interval = f.integer(2)? }
                 return Some(true);
             }
             7 if civil_beidou && message != Cnv3 => {
-                f.real(if message == Cnv1 { 1 } else { 2 })?;
+                d.corrections[0] = f.real(if message == Cnv1 { 1 } else { 2 })?;
                 b.delays = [f.real(3)?, f.real(4)?];
             }
-            7 => { let [_, health, ..] = f.all()?; if civil_beidou { b.health = rint(health) as i32 as f64; } }
+            7 if civil_beidou => monitoring(b, d)?,
+            7 => d.corrections[..4].copy_from_slice(&f.all()?),
             8 if message == L1nv || message == Cnv3 => { sent(b)?; return Some(true); }
-            8 if civil_beidou => b.health = rint(f.all()?[1]) as i32 as f64,
-            8 if message == Cnv2 => { f.real(1)?; f.real(2)?; }
+            8 if civil_beidou => monitoring(b, d)?,
+            8 if message == Cnv2 => d.corrections[4..].copy_from_slice(&[f.real(1)?, f.real(2)?]),
             _ => {
                 sent(b)?;
-                if civil_beidou { b.issue = f.integer(4)?; } else { f.real(3)?; }
+                if civil_beidou { b.issue = f.integer(4)?; } else { d.flags = f.integer(3)?; }
                 return Some(true);
             }
         }
         Some(false)
     }
+}
+
+/// Date with a year of four digits, and whole seconds.
+fn date_time(line: &str) -> Option<DateTime> {
+    let part = |start| integer(line, start, 2);
+    DateTime::new(integer(line, 4, 4)?, part(9)?, part(12)?, part(15)?, part(18)?, part(21)? as f64)
 }
 
 /// The third number of the first line, which old GLONASS files use for something Orekit does not read.

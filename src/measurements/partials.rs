@@ -303,7 +303,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
     let place = |o, i| Place::new(o, earth, unknowns, i);
     let (station, clock) = (place(observer, first[0]), unknowns.clock(0, &satellite.clock));
     let measured = Moment::still(date);
-    // Orekit does not correct this one with derivatives (NEW-5 in docs/UPSTREAM-FINDINGS.md)
+    // Orekit does not correct this one with derivatives (F192 in docs/UPSTREAM-FINDINGS.md)
     let date = if let Kind::TurnAroundRange { .. } = kind { measured } else { measured.later(-station.clock.offset(measured)) };
     let orbit = Orbit::of(satellite, 0);
     let (receiver, receiver_velocity) = station.moving(date);

@@ -1,6 +1,7 @@
 //! Laser-ranging predictions in the consolidated prediction format (CPF), versions 1 and 2.
-use super::{number, push_number, vector, EphemerisFile, Frame, Point, Satellite, Segment};
+use super::{number, push_fixed, push_number, vector, EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
+use std::fmt::Write;
 
 /// A prediction file, with a single satellite in a single segment. As in Orekit, velocities are kept with the points
 /// but not used for interpolation, and records of other corrections are skipped.
@@ -165,4 +166,55 @@ fn date(mjd: i32, seconds: f64, utc: &Utc) -> Option<Epoch> {
     let more = time - TimeOffset::new(86399, 0);
     if utc.minute_duration(last) as f64 > 59.0 + more.to_f64() { return Some(last.shifted_exact(more)); }
     Some(at(23, 59, TimeOffset { seconds: 60, ..time }))
+}
+
+impl Cpf {
+    /// The file with its points, and their velocities if wanted.
+    pub fn write(&self, velocities: bool, utc: &Utc) -> Result<String, String> {
+        let mut out = CpfWriter::new(&self.header, velocities, utc)?;
+        for p in self.file.segments.iter().flat_map(|s| &s.points) { out.point(p.date, p.state[0], p.state[1]); }
+        Ok(out.finish())
+    }
+}
+
+/// Writes laser-ranging predictions point by point, with the bytes of Orekit's `StreamingCpfWriter`. Orekit writes the first two header
+/// records and the points, without transponder data, corrections, leap second flags and comments.
+pub struct CpfWriter<'u> { text: String, velocities: bool, utc: &'u Utc }
+
+impl<'u> CpfWriter<'u> {
+    /// The coordinates of the points are to be in the frame of the header.
+    pub fn new(h: &CpfHeader, velocities: bool, utc: &'u Utc) -> Result<Self, String> {
+        let ([year, month, day, hour], both) = (h.production, h.version == 2);
+        let mut text = format!("H1 CPF {:2}  {:>3} {year:4} {month:2} {day:2} {hour:2}  {:3} ", h.version, h.source, h.sequence);
+        if both { let _ = write!(text, "{:2} ", h.sub_daily_sequence); }
+        let _ = write!(text, "{:>10} {:10}\nH2 {:>8} {:>4} {:>8} ", h.name, "", h.ilrs_id, h.sic, h.norad_id);
+        for date in h.span.ok_or("the header has no dates")? {
+            let t = Scale::Utc(utc).to_date_time(date);
+            let _ = write!(text, "{:4} {:2} {:2} {:2} {:2} {:2} ", t.date.year, t.date.month, t.date.day, t.hour, t.minute, t.second.seconds);
+        }
+        let _ = write!(text, "{:5} {} {} {:2} {} {}", h.step, h.tiv_compatible as i32, h.target_class, h.frame, h.rotational_angle, h.center_of_mass_corrected as i32);
+        if h.version != 1 { let _ = write!(text, " {:2}", h.target_location); }
+        text.push_str("\nH9\n");
+        Ok(Self { text, velocities, utc })
+    }
+
+    /// Adds a position (m) and velocity. As in Orekit, a time in a leap second becomes the next midnight.
+    pub fn point(&mut self, date: Epoch, position: [f64; 3], velocity: [f64; 3]) {
+        let t = Scale::Utc(self.utc).to_date_time(date).rounded_up(60, 6);
+        let _ = write!(self.text, "10 0 {:5} ", t.date.mjd());
+        push_fixed(&mut self.text, t.seconds_in_day(), 13, 6);
+        self.text.push_str("  0");
+        self.coordinates(position, 17, 3);
+        if self.velocities {
+            self.text.push_str("20 0");
+            self.coordinates(velocity, 19, 6);
+        }
+    }
+
+    fn coordinates(&mut self, values: [f64; 3], width: usize, places: usize) {
+        for x in values { self.text.push(' '); push_fixed(&mut self.text, x, width, places); }
+        self.text.push('\n');
+    }
+
+    pub fn finish(self) -> String { self.text + "99" }
 }

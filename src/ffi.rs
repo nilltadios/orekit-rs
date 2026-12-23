@@ -5,13 +5,14 @@ mod ground;
 use crate::atmosphere::{msis::Seasons, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::forces::More;
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
 use crate::math::matrix::inverse;
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
-use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityWork, Maneuvers, Steps, Sunlight, Variables};
+use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityFormat, GravityWork, Maneuvers, Steps, Sunlight, Variables};
 use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
@@ -19,28 +20,43 @@ use std::slice;
 
 mod analytical;
 mod attitudes;
+mod bodies;
 mod ccsds;
 mod collision;
+mod control;
+mod conversion;
 mod crd;
 mod covariance;
 mod dsst;
+mod earth_models;
 mod elements;
 mod environment;
 mod ephemeris;
 mod estimation;
 mod events;
+mod forces;
 mod frames;
 mod generation;
 mod gnss;
 mod maneuvers;
 mod measurements;
+mod gnss_attitudes;
 mod gnss_files;
+mod gnss_messages;
+mod gnss_processing;
+mod interpolation;
 mod partials;
+mod utilities;
+mod relative;
+mod shapes;
+mod tessellation;
+mod three_body;
+mod stored;
 mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 38;
+pub const ABI_VERSION: i32 = 46;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -363,7 +379,7 @@ fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephem
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64) -> i64 {
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[], None, None) }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[], &[], None, None) }
 }
 
 /// The earliest and latest date of all jobs.
@@ -376,12 +392,12 @@ struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, grid: Option<Nutati
 
 impl<'a> Shared<'a> {
     /// `None` if the tides lack an ephemeris.
-    fn new(ctx: &'a Context, set: &'a Settings<'a>, jobs: &[Job]) -> Option<Self> {
+    fn new(ctx: &'a Context, set: &'a Settings<'a>, jobs: &[Job], more: &[More]) -> Option<Self> {
         if set.ephemeris.is_none() && set.tides.is_some_and(TideModels::needs_ephemeris) { return None; }
         let light = set.ephemeris.filter(|_| jobs.iter().any(|j| j.area != 0.0));
         let atmosphere = atmosphere(set.weather, set.ephemeris, set.bulge).filter(|_| jobs.iter().any(|j| j.drag_area != 0.0));
         // the first step size trial may look a little outside the span; that falls back to the exact series
-        let grid = span(jobs).filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some())).map(|(a, b)| NutationGrid::new(a, b));
+        let grid = span(jobs).filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some() || more.iter().any(More::turns))).map(|(a, b)| NutationGrid::new(a, b));
         let bodies = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
         Some(Self { ctx, set, grid, bodies, light, atmosphere })
     }
@@ -395,21 +411,21 @@ impl<'a> Shared<'a> {
                 (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
             drag: self.atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
                 Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
-            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), maneuvers }
+            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), more: None, maneuvers }
     }
 }
 
-/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, and either derivatives or detectors looking for
+/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, its less common forces unless `more` is empty, and either derivatives or detectors looking for
 /// events if wanted.
 #[allow(clippy::too_many_arguments)]
 unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch, out: *mut [f64; 7],
-    calls: *mut i64, maneuvers: &[Maneuvers], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
+    calls: *mut i64, maneuvers: &[Maneuvers], more: &[More], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
     let Some(variables) = Variables::from_ids(set.variables, set.angle) else { return -1 };
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
-    let Some(shared) = Shared::new(ctx, set, jobs) else {
+    let Some(shared) = Shared::new(ctx, set, jobs, more) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }
         return n as i64;
@@ -423,7 +439,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             // taken one at a time, because satellites need very different numbers of steps
             let Some((i, ((job, row), tangents))) = next.lock().unwrap().next() else { return (failed, total) };
             row.fill([f64::NAN; 7]);
-            let forces = shared.forces(job, maneuvers.get(i));
+            let forces = Forces { more: more.get(i), ..shared.forces(job, maneuvers.get(i)) };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
             let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu) };
             let back = |y: &[f64; 7]| if set.elements != 0 { *y } else { variables.to_cartesian(y, set.mu).unwrap_or([f64::NAN; 7]) };
@@ -498,18 +514,24 @@ pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements:
     propagate_kepler(&orbits, mu, dates, unsafe { slice::from_raw_parts_mut(out, n * m) }, threads.max(1) as usize);
 }
 
-/// Reads an ICGEM gravity field file. `size` holds the wanted degree and order and gets those found; `constants` gets
+/// Reads a gravity field file; `format` is 0: ICGEM, 1: SHM, 2: GRGS, 3: EGM, 4: EGM with the constants of WGS 84, 5: SHA. `size` holds the wanted degree and order and gets those found; `constants` gets
 /// the reference radius and mu; `cs` gets (C, S) at `date`, by order and then degree from max(2, order), and must have
-/// room for the wanted size. Returns 0, 1 if the file cannot be read or 2 if it does not cover the date.
+/// room for the wanted size. Returns 0, or 1 after an error, which is copied to `message`.
 /// # Safety
-/// `text` must point to `len` bytes, `size` to 2 integers, `constants` to 2 doubles and `cs` to
+/// `text` must point to `len` bytes, `message` to `room`, `size` to 2 integers, `constants` to 2 doubles and `cs` to
 /// `2 * (degree + 1) * (order + 1)` doubles.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gravity_read(text: *const u8, len: usize, date: &Epoch, size: *mut i64, constants: *mut f64, cs: *mut f64) -> i32 {
+pub unsafe extern "C" fn orekit_rs_gravity_read(format: i32, text: *const u8, len: usize, date: &Epoch, size: *mut i64, constants: *mut f64, cs: *mut f64,
+        message: *mut u8, room: usize, message_len: &mut usize) -> i32 {
     let (text, size, constants) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts_mut(size, 2), slice::from_raw_parts_mut(constants, 2)) };
     let cs = unsafe { slice::from_raw_parts_mut(cs, 2 * (size[0] as usize + 1) * (size[1] as usize + 1)) };
-    let Ok(file) = GravityFile::parse(text, size[0] as usize, size[1] as usize) else { return 1 };
-    let Ok(at) = file.at(*date) else { return 2 };
+    let (degree, order) = (size[0] as usize, size[1] as usize);
+    let formats = [GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
+    let file = match format { 0 => GravityFile::parse(text, degree, order), n => formats.get(n as usize - 1).ok_or("unknown format".into()).and_then(|f| GravityFile::parse_as(*f, text, degree, order)) };
+    let (file, at) = match file.and_then(|f| { let at = f.at(*date)?; Ok((f, at)) }) {
+        Ok(read) => read,
+        Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); return 1; }
+    };
     size.copy_from_slice(&[file.degree as i64, file.order as i64]);
     constants.copy_from_slice(&[file.radius, file.mu]);
     let terms = (0..=file.order).flat_map(|m| (m.max(2)..=file.degree).map(move |n| (n, m)));
@@ -611,6 +633,10 @@ pub unsafe extern "C" fn orekit_rs_sp3_new(ctx: &Context, text: *const u8, len: 
 /// `file` must come from `orekit_rs_sp3_new` and not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { drop(unsafe { Box::from_raw(file) }); }
+
+/// The file as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_sp3_write(ctx: &Context, file: &Sp3) -> *mut ccsds::Text { Box::into_raw(Box::new(file.write(&ctx.earth.utc))) }
 
 /// Number of satellites; `ids`, if not null, gets 3 characters for each, padded with spaces.
 /// # Safety

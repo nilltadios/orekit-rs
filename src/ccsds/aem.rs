@@ -4,11 +4,11 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::token::*;
-use super::turn::{Kind as Sort, Layout, Motion, Order, Sample, KINDS, MOST_CONDITIONS};
+use super::turn::{Kind as Sort, Layout, Motion, Order, Series, KINDS, MOST_CONDITIONS};
 use super::units::Unit;
 use super::write::Writer;
 use super::Header;
-use crate::ephemeris::{push_number, window};
+use crate::ephemeris::push_number;
 use crate::time::{Epoch, Utc};
 use std::borrow::Cow;
 
@@ -21,12 +21,7 @@ pub struct Attitudes {
     pub metadata: Block,
     pub comments: Vec<String>,
     pub(super) layout: Layout,
-    pub epochs: Vec<Epoch>,
-    /// The first `width` numbers of [`Motion::to_array`] for each date; the others are zero.
-    pub values: Vec<f64>,
-    pub width: usize,
-    /// Dates and values by date if the message has them in another order.
-    sorted: Option<(Vec<Epoch>, Vec<f64>)>,
+    pub series: Series,
 }
 
 /// What every attitude message says about its satellite.
@@ -104,43 +99,103 @@ impl Message for Aem {
         }
     }
 
-    fn write(&self, utc: &Utc) -> Result<String, String> {
-        let attitudes: usize = self.segments.iter().map(|s| s.epochs.len()).sum();
-        let mut out = Writer::new(20, 2000 * (1 + self.segments.len()) + 200 * attitudes, utc);
-        out.header(&FORMAT, &self.header)?;
-        self.segments.iter().try_for_each(|s| s.write(&mut out, self.header.version))?;
-        Ok(out.text)
+    fn put(&self, out: &mut Writer) -> Outcome {
+        let attitudes: usize = self.segments.iter().map(|s| s.series.epochs.len()).sum();
+        out.start(&FORMAT, 20, 2000 * (1 + self.segments.len()) + 200 * attitudes, &self.header)?;
+        self.segments.iter().try_for_each(|s| s.write(out, self.header.version))?;
+        out.end();
+        Ok(())
     }
 
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
-        self.segments.get(i).map(|s| Columns { epochs: &s.epochs, kinds: &[], values: &s.values, width: s.width })
+        self.segments.get(i).map(|s| s.series.columns())
     }
 }
 
 impl Attitudes {
     fn write(&self, out: &mut Writer, version: f64) -> Outcome {
         self.write_metadata(out, version)?;
-        out.line("DATA_START");
+        out.enter("data", "DATA");
         out.comments(&self.comments);
         let units = self.layout.kind.units();
-        for (&epoch, row) in self.epochs.iter().zip(self.values.chunks_exact(self.width)) {
-            let (values, _) = self.layout.values(Motion::from_slice(row))?;
+        for (&epoch, row) in self.series.epochs.iter().zip(self.series.values.chunks_exact(self.series.width)) {
+            let (mut values, _) = self.layout.values(Motion::from_slice(row))?;
+            for (v, unit) in values.iter_mut().zip(units) { *v /= unit; }
+            if out.xml() { self.write_entry(out, version < 2.0, epoch, &values[..units.len()])?; continue; }
             out.push_date(epoch);
-            for (v, unit) in values.iter().zip(units) {
+            for v in &values[..units.len()] {
                 out.text.push(' ');
-                push_number(&mut out.text, v / unit);
+                push_number(&mut out.text, *v);
             }
             out.text.push('\n');
         }
-        out.line("DATA_STOP");
+        out.exit();
+        out.exit();
+        Ok(())
+    }
+
+    /// An attitude in XML.
+    fn write_entry(&self, out: &mut Writer, old: bool, epoch: Epoch, values: &[f64]) -> Outcome {
+        const TURNS: [&str; 3] = ["rotation1", "rotation2", "rotation3"];
+        let kind = self.layout.kind;
+        let (group, second) = match kind {
+            Sort::Quaternion => (if old { "quaternionState" } else { "quaternionEphemeris" }, ""),
+            Sort::QuaternionDerivative => ("quaternionDerivative", if old { "quaternionRate" } else { "quaternionDot" }),
+            Sort::QuaternionEulerRates => ("quaternionEulerRate", "rotationRates"),
+            Sort::QuaternionRate => ("quaternionAngVel", "angVel"),
+            Sort::Euler => ("eulerAngle", ""),
+            Sort::EulerDerivative => (if old { "eulerAngleRate" } else { "eulerAngleDerivative" }, "rotationRates"),
+            Sort::EulerRate => ("eulerAngleAngVel", ""),
+            Sort::Spin => ("spin", ""),
+            Sort::Nutation => ("spinNutation", ""),
+            Sort::Momentum => ("spinNutationMom", ""),
+        };
+        // Orekit gives the components of a quaternion the wrong names if the scalar one comes first and there is an angular velocity
+        let quaternion: [&str; 4] = if self.layout.scalar_first && kind != Sort::QuaternionRate { ["QC", "Q1", "Q2", "Q3"] } else { ["Q1", "Q2", "Q3", "QC"] };
+        let turns = old && matches!(kind, Sort::Euler | Sort::EulerDerivative);
+        let first: &[(&str, &str)] = match kind {
+            Sort::Quaternion | Sort::QuaternionDerivative | Sort::QuaternionEulerRates | Sort::QuaternionRate => &quaternion.map(|q| (q, "")),
+            Sort::Euler | Sort::EulerDerivative | Sort::EulerRate => &[("ANGLE_1", "deg"), ("ANGLE_2", "deg"), ("ANGLE_3", "deg")],
+            Sort::Spin | Sort::Nutation | Sort::Momentum => &[("SPIN_ALPHA", "deg"), ("SPIN_DELTA", "deg"), ("SPIN_ANGLE", "deg"), ("SPIN_ANGLE_VEL", "deg/s")],
+        };
+        let then: &[(&str, &str)] = match kind {
+            Sort::QuaternionDerivative => &quaternion.map(|q| (match q { "QC" => "QC_DOT", "Q1" => "Q1_DOT", "Q2" => "Q2_DOT", _ => "Q3_DOT" }, "1/s")),
+            Sort::QuaternionEulerRates => &TURNS.map(|t| (t, "deg/s")),
+            Sort::QuaternionRate | Sort::EulerRate => &[("ANGVEL_X", "deg/s"), ("ANGVEL_Y", "deg/s"), ("ANGVEL_Z", "deg/s")],
+            Sort::EulerDerivative => &[("ANGLE_1_DOT", "deg/s"), ("ANGLE_2_DOT", "deg/s"), ("ANGLE_3_DOT", "deg/s")],
+            Sort::Nutation => &[("NUTATION", "deg"), ("NUTATION_PER", "s"), ("NUTATION_PHASE", "deg")],
+            Sort::Momentum => &[("MOMENTUM_ALPHA", "deg"), ("MOMENTUM_DELTA", "deg"), ("NUTATION_VEL", "deg/s")],
+            Sort::Quaternion | Sort::Euler | Sort::Spin => &[],
+        };
+        let order = || self.metadata.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing");
+        let around = |out: &mut Writer, rate: bool, values: &[f64]| -> Outcome {
+            for ((name, axis), v) in TURNS.iter().zip(order()?.chars()).zip(values) {
+                let (attribute, unit) = if rate { (["rate", &format!("{axis}_RATE")], "deg/s") } else { (["angle", &format!("{axis}_ANGLE")], "deg") };
+                out.element(name, attribute, unit, |out| push_number(&mut out.text, *v));
+            }
+            Ok(())
+        };
+        out.enter("attitudeState", "");
+        out.enter(group, "");
+        out.date("EPOCH", Some(epoch));
+        let section = if turns { "rotationAngles" } else if first.len() == 4 && first[0].0.starts_with('Q') { "quaternion" } else { "" };
+        for (section, keys, values) in [(section, first, values), (if turns || first[0].0.starts_with('Q') { second } else { "" }, then, &values[first.len()..])] {
+            if keys.is_empty() { continue; }
+            if !section.is_empty() { out.enter(section, ""); }
+            if section.starts_with("rotation") { around(out, section == "rotationRates", values)?; } else { for ((name, unit), v) in keys.iter().zip(values) { out.leaf(name, unit, |out| push_number(&mut out.text, *v)); } }
+            if !section.is_empty() { out.exit(); }
+        }
+        out.exit();
+        out.exit();
         Ok(())
     }
 
     fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
         let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
         check_metadata(m, version)?;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
-        out.line("META_START");
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.enter("segment", "");
+        out.enter("metadata", "META");
         out.comments(m.comments());
         out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
         out.others(m, &["CENTER_NAME"]);
@@ -163,7 +218,7 @@ impl Attitudes {
             out.others(m, &["INTERPOLATION_METHOD"]);
             out.entry("INTERPOLATION_DEGREE", &(self.samples() - 1).to_string());
         }
-        out.line("META_STOP");
+        out.exit();
         Ok(())
     }
 
@@ -176,30 +231,16 @@ impl Attitudes {
 
     /// The start, if the segment can be interpolated.
     fn check(&self) -> Outcome<Epoch> {
-        let (n, found) = (self.samples(), self.epochs.len());
+        let (n, found) = (self.samples(), self.series.epochs.len());
         if n < 1 || n > found as i64 { return Err(format!("interpolation through {n} attitudes in a segment of {found}")); }
         if n as usize * 2 > MOST_CONDITIONS { return Err(format!("interpolation through {n} attitudes is not supported")); }
         self.start().ok_or_else(|| "START_TIME is missing".into())
     }
 
     fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
-        let (epochs, values) = self.sorted.as_ref().map_or((&self.epochs, &self.values), |(e, v)| (e, v));
-        let Some(near) = window(epochs, self.samples() as usize, date, |e| *e) else { return Ok(None) };
-        let first = (near.as_ptr() as usize - epochs.as_ptr() as usize) / size_of::<Epoch>();
-        let rows = values[first * self.width..].chunks_exact(self.width);
-        let mut samples = [Sample { dt: 0.0, gap: 0.0, motion: Motion::from_slice(&[]) }; MOST_CONDITIONS / 2];
-        let samples = samples.get_mut(..near.len()).ok_or("too many attitudes")?;
-        let mut previous = near[0];
-        for ((s, &epoch), row) in samples.iter_mut().zip(near).zip(rows) {
-            *s = Sample { dt: epoch.since(date), gap: epoch.since(previous), motion: Motion::from_slice(row) };
-            previous = epoch;
-        }
-        let found = Motion::interpolate(samples, self.layout.kind.has_rates());
+        let found = self.series.at(date, self.samples() as usize, self.layout.kind.has_rates())?;
         Ok(found.map(|m| if self.layout.to_body { m } else { m.revert() }))
     }
-
-    /// Number `i` of the attitudes in the order of the message.
-    pub fn motion(&self, i: usize) -> Motion { Motion::from_slice(&self.values[i * self.width..(i + 1) * self.width]) }
 }
 
 /// Reads the key REF_FRAME_B, of which the kinds of frames depend on the other frame.
@@ -257,6 +298,7 @@ impl Reader<'_> {
     }
 
     fn push(&mut self, epoch: Epoch, values: &[f64]) -> Outcome {
+        if values.iter().any(|v| v.is_nan()) { return Err("incomplete attitude".into()); }
         let motion = self.layout()?.motion(values)?.to_array();
         self.epochs.push(epoch);
         self.values.extend_from_slice(&motion[..self.width]);
@@ -296,7 +338,6 @@ impl Reader<'_> {
             ("attitudeState", _) => {
                 let entry = self.entry.take().ok_or("no attitude is open")?;
                 let n = self.layout()?.kind.units().len();
-                if entry.values[..n].iter().any(|v| v.is_nan()) { return Err("incomplete attitude".into()); }
                 self.push(entry.epoch.ok_or("attitude without EPOCH")?, &entry.values[..n])?;
                 self.core.next = State::Structure;
             }
@@ -418,13 +459,8 @@ impl<'u> Parser<'u> for Reader<'u> {
         if self.epochs.is_empty() { return Err("segment without attitudes".into()); }
         let layout = self.layout()?;
         let metadata = self.metadata.take().ok_or("data without metadata")?;
-        let (epochs, values, width) = (std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
-        let sorted = (!epochs.is_sorted()).then(|| {
-            let mut order: Vec<usize> = (0..epochs.len()).collect();
-            order.sort_by_key(|&i| epochs[i]);
-            (order.iter().map(|&i| epochs[i]).collect(), order.iter().flat_map(|&i| &values[i * width..(i + 1) * width]).copied().collect())
-        });
-        self.segments.push(Attitudes { metadata, comments: std::mem::take(&mut self.comments).lines, layout, epochs, values, width, sorted });
+        let series = Series::new(std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
+        self.segments.push(Attitudes { metadata, comments: std::mem::take(&mut self.comments).lines, layout, series });
         self.open = false;
         Ok(())
     }

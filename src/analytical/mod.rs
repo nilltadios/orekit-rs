@@ -1,9 +1,13 @@
-//! Orbit models that give the state at any date by formula: Brouwer-Lyddane and Eckstein-Hechler.
+//! Orbit models that give the state at any date by formula: Brouwer-Lyddane and Eckstein-Hechler, GLONASS almanacs, and Intelsat's
+//! elements; and mean elements by several theories ([`averaged`]).
 //!
 //! A model holds everything that depends only on the orbit, so a state costs no more than its own terms.
 pub(crate) mod brouwer_lyddane;
 pub(crate) mod dual;
 mod eckstein_hechler;
+pub mod averaged;
+pub mod glonass;
+pub mod intelsat;
 pub use brouwer_lyddane::BrouwerLyddane;
 pub use eckstein_hechler::{Circular, EcksteinHechler};
 
@@ -133,7 +137,12 @@ fn true_to_eccentric(ex: f64, ey: f64, l: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orbits::{Anomaly, Elements, Keplerian};
+    use super::averaged::Theory;
+    use crate::attitude::State;
+    use crate::dsst::{Forces, Harmonics};
+    use crate::orbits::{Anomaly, Elements, Keplerian, Orbit};
+    use crate::propagation::Variables;
+    use crate::time::{Date, Utc};
 
     const EARTH: Zonal = Zonal { radius: 6378136.46, mu: 3.986004415e14, c: [-1.08262631303e-3, 2.53248017972e-6, 1.61994537014e-6, 2.27888264414e-7, -5.40618601332e-7] };
 
@@ -146,6 +155,38 @@ mod tests {
         let c = Circular::new([7.2e6, 1.0e-3, -2.0e-3, 1.7, 1.1, 0.3], Anomaly::Mean);
         let m = EcksteinHechler::from_osculating(start, c, &EARTH, EcksteinHechler::SEARCH).unwrap();
         for (x, y) in m.osculating(0.0).elements().into_iter().zip(c.elements()) { assert!((x - y).abs() < 1e-9 * x.abs().max(1.0), "{x} {y}"); }
+    }
+
+    fn utc() -> Utc { Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap() }
+
+    #[test]
+    fn velocities_and_accelerations_follow_the_positions() {
+        let utc = utc();
+        let glonass = glonass::Almanac::new(Date::new(2024, 3, 1).unwrap(), 20000.0, [1.0, 0.01, 0.4, 0.002, 130.0, 0.001], &utc).unwrap();
+        let intelsat = intelsat::Elements { epoch: glonass.date, mean: [302.0, -0.01, 0.001], longitude: [[0.01, 0.001], [-0.02, 0.0]], latitude: [[0.05, 0.0], [0.03, 0.001]] };
+        let states: [&dyn Fn(f64) -> State; 2] = [&|t| glonass.state(glonass.date.shifted(t), &utc), &|t| intelsat.at(glonass.date.shifted(t)).state];
+        for (state, radius) in states.into_iter().zip([25.5e6, 42.165e6]) {
+            let [before, now, after] = [3999.0, 4000.0, 4001.0].map(state);
+            assert!((now.position.norm() / radius - 1.0).abs() < 0.01);
+            assert!(((after.position - before.position).scale(0.5) - now.velocity).norm() < 1e-4);
+            assert!(((after.velocity - before.velocity).scale(0.5) - now.acceleration).norm() < 1e-7);
+        }
+    }
+
+    #[test]
+    fn osculating_orbits_come_back_from_the_mean_elements_of_every_theory() {
+        let utc = utc();
+        let c = (0..7).map(|n| (0..=n).map(|m| if m == 0 && n > 1 { EARTH.c[n - 2] } else { 0.0 }).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let field = Harmonics { mu: EARTH.mu, radius: EARTH.radius, degree: 6, order: 0, s: c.iter().map(|c| vec![0.0; c.len()]).collect(), c };
+        let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let orbit = Orbit::new(Variables::Keplerian(Anomaly::True), [7.4e6, 0.01, 1.2, 0.4, 1.1, 0.3], EARTH.mu).unwrap();
+        for theory in [Theory::BrouwerLyddane(EARTH), Theory::EcksteinHechler(EARTH), Theory::Sgp4(&utc), Theory::Dsst(forces)] {
+            let mean = theory.mean(Epoch::J2000, &orbit, Theory::SEARCH).unwrap();
+            assert!((10.0..2e4).contains(&(mean[0] - 7.4e6).abs()));
+            let (p, v) = theory.osculating(Epoch::J2000, mean).unwrap();
+            // Eckstein and Hechler's velocity is how their position changes, which differs a little from that of the elements
+            assert!((p - orbit.position).norm() < 1e-3 && (v - orbit.velocity).norm() < 0.1);
+        }
     }
 
     #[test]

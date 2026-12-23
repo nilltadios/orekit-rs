@@ -2,7 +2,7 @@
 //!
 //! A change of frame is 13 doubles: quaternion, angular velocity, translation and its velocity.
 use super::Context;
-use crate::frames::{map_dates, Conventions, Earth, EarthFrame, Eop, ItrfVersion, ItrfVersions, Spin, Transform};
+use crate::frames::{map_dates, Conventions, Earth, EarthFrame, Eop, EopFormat, ItrfVersion, ItrfVersions, Spin, Transform};
 use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
 use crate::time::{Epoch, Utc};
@@ -91,4 +91,40 @@ pub unsafe extern "C" fn orekit_rs_move_states(n: usize, transforms: *const Flat
         let spin = Spin { rotation: Rotation::new(t[0], t[1], t[2], t[3]), rate: vector(&t[4..]) };
         *s = Transform { translation: vector(&t[7..]), velocity: vector(&t[10..]), spin }.position_velocity(s[0], s[1]).into();
     }
+}
+
+/// Like `orekit_rs_context_for`, from `n` Earth orientation files of one format: 0: Bulletin A, 1: Bulletin B, 2: XML, 3: CSV. `files` has the
+/// name and the text of each, all separated by zero bytes. Returns null after an error, which is copied to `message`.
+/// # Safety
+/// Each pointer must be followed by its length in bytes, `message` by its room.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: i32, leaps: *const u8, leaps_len: usize, files: *const u8, files_len: usize,
+        versions: *const u8, versions_len: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Context {
+    let [leaps, files, versions] = unsafe { [text(leaps, leaps_len), text(files, files_len), text(versions, versions_len)] };
+    let earth = || {
+        let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv].get(format as usize).ok_or("unknown format")?;
+        let utc = Utc::parse_tai_utc_dat(&leaps)?;
+        let parts: Vec<&str> = files.split('\0').collect();
+        let eop = Eop::parse_files(parts.chunks_exact(2).map(|p| (p[0], p[1])), format, &utc, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, &ItrfVersions::parse(&versions)?)?;
+        Ok::<_, String>(Earth { eop, utc })
+    };
+    match earth() {
+        Ok(earth) => Box::into_raw(Box::new(Context { earth })),
+        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+    }
+}
+
+/// The days of the Earth orientation, 13 numbers each: seconds and attoseconds of the date, year of the ITRF, then the bits of UT1-UTC, length of
+/// day, pole, its rates, dX, dY and the corrections of the nutation. Returns how many days there are.
+/// # Safety
+/// `out` must point to `13 * room` integers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_eop_entries(ctx: &Context, room: usize, out: *mut [i64; 13]) -> usize {
+    let (entries, out) = (ctx.earth.eop.entries(), unsafe { slice::from_raw_parts_mut(out, room) });
+    for (o, e) in out.iter_mut().zip(entries) {
+        let values = [e.ut1_utc, e.lod, e.x, e.y, e.x_rate, e.y_rate, e.dx, e.dy, e.dd_psi, e.dd_epsilon];
+        [o[0], o[1], o[2]] = [e.date.0.seconds, e.date.0.attos, e.itrf.year() as i64];
+        for (o, v) in o[3..].iter_mut().zip(values) { *o = v.to_bits() as i64; }
+    }
+    entries.len()
 }

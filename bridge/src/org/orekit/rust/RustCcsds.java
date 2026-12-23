@@ -10,9 +10,9 @@ import org.orekit.time.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. */
+/** CCSDS messages read in Rust, as {@code KEY = value} text or XML, with the values that Orekit's parsers find. An NDM holds other messages. */
 public final class RustCcsds implements AutoCloseable {
-    public enum Kind { OPM, OMM, CDM, TDM, AEM, APM, OCM }
+    public enum Kind { OPM, OMM, CDM, TDM, AEM, APM, OCM, ACM, NDM, OEM }
 
     /**
      * Part of a message, such as "header", "metadata" or "covariance", with its values by key, in SI units and radians.
@@ -64,7 +64,8 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle NEW = Native.bind("orekit_rs_ccsds_new",
         FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ccsds_free", FunctionDescriptor.ofVoid(ADDRESS));
-    private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS));
+    private static final MethodHandle WRITE = Native.bind("orekit_rs_ccsds_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE));
     private static final MethodHandle LENGTH = Native.bind("orekit_rs_ccsds_text_length", FunctionDescriptor.of(JAVA_LONG, ADDRESS));
     private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_ccsds_table", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
@@ -72,8 +73,14 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle STATES = Native.bind("orekit_rs_ccsds_states", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle SGP4 = Native.bind("orekit_rs_ccsds_sgp4", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
+    private static final MethodHandle PART = Native.bind("orekit_rs_ccsds_part", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle KIND = Native.bind("orekit_rs_ccsds_kind", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+    private static final MethodHandle EPHEMERIS = Native.bind("orekit_rs_ccsds_ephemeris", FunctionDescriptor.of(ADDRESS, ADDRESS));
+
     private final RustContext context;
     private final MemorySegment handle;
+    /** Whether this is a message within another one, which holds it. */
+    private final boolean part;
 
     /**
      * Reads a message.
@@ -83,6 +90,7 @@ public final class RustCcsds implements AutoCloseable {
      */
     public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass) throws IOException {
         this.context = context;
+        this.part = false;
         String error = null;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
@@ -93,9 +101,31 @@ public final class RustCcsds implements AutoCloseable {
         if (error != null) throw new IOException(error);
     }
 
-    private byte[] text(int what) throws IOException {
-        try { return take((MemorySegment) TEXT.invokeExact(context.handle, handle, what)); }
-        catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    private RustCcsds(RustContext context, MemorySegment handle) {
+        this.context = context;
+        this.handle = handle;
+        this.part = true;
+    }
+
+    /** The messages in an NDM, usable until that is closed; none for other messages. */
+    public List<RustCcsds> messages() {
+        List<RustCcsds> messages = new ArrayList<>();
+        try {
+            for (MemorySegment m; (m = (MemorySegment) PART.invokeExact(handle, (long) messages.size())).address() != 0; ) messages.add(new RustCcsds(context, m));
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+        return messages;
+    }
+
+    public Kind kind() {
+        try { return Kind.values()[(int) KIND.invokeExact(handle)]; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** The segments of an OEM, to be closed on their own; of all else, this has only the header of such a message. */
+    public RustEphemerisFile ephemeris() {
+        MemorySegment copy;
+        try { copy = (MemorySegment) EPHEMERIS.invokeExact(handle); } catch (Throwable t) { throw new IllegalStateException(t); }
+        if (copy.address() == 0) throw new IllegalArgumentException("not an OEM");
+        return new RustEphemerisFile(context, copy);
     }
 
     /** Takes over a text from Rust, or throws the error that is there instead. */
@@ -116,20 +146,27 @@ public final class RustCcsds implements AutoCloseable {
     public List<Section> sections() {
         List<Section> sections = new ArrayList<>();
         try {
-            for (String line : new String(text(0), StandardCharsets.UTF_8).split("\n")) {
+            for (String line : new String(take((MemorySegment) TEXT.invokeExact(handle)), StandardCharsets.UTF_8).split("\n")) {
                 if (line.startsWith("[")) sections.add(new Section(line.substring(1, line.length() - 1), new ArrayList<>(), new LinkedHashMap<>()));
                 else if (line.startsWith("#")) sections.getLast().comments.add(plain(line.substring(1)));
                 else sections.getLast().values.put(plain(line.substring(0, line.indexOf('='))), plain(line.substring(line.indexOf('=') + 1)));
             }
-        } catch (IOException e) { throw new IllegalStateException(e); }
+        } catch (Throwable t) { throw new IllegalStateException(t); }
         return sections;
     }
 
+    /** Lines of keys and values, or XML, where numbers may have the names of their units. */
+    public enum Style { TEXT, XML, XML_WITH_UNITS }
+
     /**
-     * The message in the text format, the same as Orekit writes with its default settings.
-     * @throws IOException if something is missing that must be there, or messages of this kind are not written
+     * The message with the same bytes as Orekit writes.
+     * @param offset dates of an OCM or ACM up to this time (s) from its EPOCH_TZERO are written as seconds from it
+     * @throws IOException if something is missing that must be there, or the message cannot be written in this style
      */
-    public String write() throws IOException { return new String(text(1), StandardCharsets.UTF_8); }
+    public String write(Style style, double offset) throws IOException {
+        try { return new String(take((MemorySegment) WRITE.invokeExact(context.handle, handle, style.ordinal(), offset)), StandardCharsets.UTF_8); }
+        catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     /**
      * Table of a message in the memory of Rust, usable until the message is closed.
@@ -142,7 +179,8 @@ public final class RustCcsds implements AutoCloseable {
         public double value(long row, int column) { return values.getAtIndex(JAVA_DOUBLE, row * width + column); }
     }
 
-    /** The observations or attitudes of the segments of a TDM, AEM or APM, or the trajectories, covariances and manoeuvres of an OCM; null if there are not so many tables. */
+    /** The observations or attitudes of the segments of a TDM, AEM or APM, or the trajectories, covariances and manoeuvres of an OCM, or the attitudes and
+     * covariances of an ACM followed by the same attitudes as motions (none if Orekit cannot convert them); null if there are not so many tables. */
     public Table table(int i) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(40, 8);
@@ -168,8 +206,8 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     /**
-     * Attitudes of a satellite of an AEM, interpolated as Orekit does.
-     * @param satellite its OBJECT_ID, or OBJECT_NAME if that is "UNKNOWN"
+     * Attitudes of a satellite of an AEM or ACM, interpolated as Orekit does.
+     * @param satellite its OBJECT_ID, or OBJECT_NAME if that is "UNKNOWN" or for an ACM
      * @param out 10 values per date: quaternion with the scalar part first, rotation rate (rad/s) and acceleration, NaN
      *            where the message has no data
      */
@@ -196,6 +234,7 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     @Override public void close() {
+        if (part) return;
         try { FREE.invokeExact(handle); } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 }

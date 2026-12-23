@@ -5,6 +5,7 @@ use crate::frames::{Spin, Transform};
 use crate::math::second::Second;
 use crate::math::vector::linear_combination;
 use crate::math::{Convention, Rotation, Vector3};
+use std::array::from_fn;
 use std::ops::{Add, Mul, Neg, Sub};
 
 /// Axes of a local orbital frame.
@@ -183,14 +184,34 @@ fn quaternion<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> [
         Axes::Enu => [second, third, first],
         Axes::Ned => [third, second, first.opposite()],
     };
-    from_axes([x.0, y.0, z.0])
+    let mut m = [x.0, y.0, z.0];
+    if m.iter().flatten().any(|c| c.value() == 0.0) {
+        // the signs of zeros come from the whole product of these axes and of those they turn into
+        let unit = |i: usize, sign: f64| Axis(from_fn(|j| if i == j { T::ONE * sign } else { T::ZERO }));
+        let (a, b) = match axes {
+            Axes::Tnw | Axes::Qsw | Axes::Lvlh | Axes::Eqw => (unit(0, 1.0), unit(2, 1.0)),
+            Axes::LvlhCcsds | Axes::Vvlh => (unit(2, -1.0), unit(1, -1.0)),
+            Axes::Vnc => (unit(0, 1.0), unit(1, 1.0)),
+            Axes::Ntw => (unit(1, 1.0), unit(2, 1.0)),
+            Axes::Enu => (unit(2, 1.0), unit(0, 1.0)),
+            Axes::Ned => (unit(2, -1.0), unit(1, 1.0)),
+        };
+        let c = a.cross(b).normalize();
+        let b = c.cross(a).normalize();
+        m = from_fn(|j| from_fn(|i| first.0[i] * a.0[j] + second.0[i] * b.0[j] + third.0[i] * c.0[j]));
+    }
+    from_axes(m)
 }
 
 /// Quaternion of the change to a frame with the given axes.
-pub(crate) fn from_axes<T: Number>([x, y, z]: [[T; 3]; 3]) -> [T; 4] {
+pub(crate) fn from_axes<T: Number>(axes: [[T; 3]; 3]) -> [T; 4] { from_axes_with(axes, T::sqrt) }
+
+/// The same with another way to round square roots.
+#[inline(always)]
+pub(crate) fn from_axes_with<T: Number>([x, y, z]: [[T; 3]; 3], root: impl Fn(T) -> T) -> [T; 4] {
     // the largest component is found first, so that nothing is divided by a small number
     let large = |s: T| {
-        let q = (s + T::ONE).sqrt() * 0.5;
+        let q = root(s + T::ONE) * 0.5;
         (q, q.inverse() * 0.25)
     };
     let s = x[0] + y[1] + z[2];

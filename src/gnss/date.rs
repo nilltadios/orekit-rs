@@ -2,18 +2,20 @@ use crate::time::{Date, Epoch, Scale, TimeOffset};
 
 /// How a constellation counts weeks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Calendar { Gps, Beidou }
+pub enum Calendar { Gps, Galileo, Beidou, /** Only for dates in headers: messages count like GPS. */ Navic }
 
 impl Calendar {
-    fn scale(self) -> Scale<'static> { match self { Self::Gps => Scale::Gps, Self::Beidou => Scale::Beidou } }
+    fn scale(self) -> Scale<'static> { match self { Self::Beidou => Scale::Beidou, _ => Scale::Gps } }
 
     /// First day of week 0, in days since 2000-01-01.
     fn origin(self) -> i32 {
-        match self { Self::Gps => Date { year: 1980, month: 1, day: 6 }, Self::Beidou => Date { year: 2006, month: 1, day: 1 } }.j2000_day()
+        match self {
+            Self::Gps => Date { year: 1980, month: 1, day: 6 }, Self::Galileo | Self::Navic => Date { year: 1999, month: 8, day: 22 }, Self::Beidou => Date { year: 2006, month: 1, day: 1 },
+        }.j2000_day()
     }
 
     /// Weeks after which the broadcast number starts again from 0.
-    fn cycle(self) -> i32 { match self { Self::Gps => 1024, Self::Beidou => 8192 } }
+    fn cycle(self) -> i32 { match self { Self::Gps | Self::Navic => 1024, Self::Galileo => 4096, Self::Beidou => 8192 } }
 
     /// An instant given as a day since 2000-01-01 and a time in that day.
     fn epoch(self, day: i64, time: TimeOffset) -> Epoch {

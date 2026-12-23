@@ -109,7 +109,7 @@ impl Sunlight {
 }
 
 /// Fraction of the Sun's disk that is visible.
-fn lit_fraction<T: Real>(a: &Angles<T>) -> T {
+pub(crate) fn lit_fraction<T: Real>(a: &Angles<T>) -> T {
     let (d, earth, sun) = (a.separation, a.earth, a.sun);
     let (dv, earth_v, sun_v) = (d.value(), earth.value(), sun.value());
     if dv - earth_v + sun_v <= MARGIN { return T::ZERO; }

@@ -54,6 +54,58 @@ public final class MeasurementParity {
         return bad;
     }
 
+    /** What {@code ElevationFilter} and {@code ResidualFilter} keep, also right at the limits. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static long filters(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Case> cases, SplittableRandom r) {
+        int n = cases.size();
+        List<Measurement> all = cases.stream().map(Case::rust).toList();
+        double[][] values = RustMeasurements.values(ctx, earth, MU, all), observed = new double[n][2], limits = new double[n][2];
+        double threshold = r.nextDouble() * 5, elevation = r.nextDouble() - 0.5;
+        double[] own = new double[n];
+        int[] wantAbove = new int[n], wantClose = new int[n];
+        List<Measurement> changed = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Measurement m = all.get(i);
+            ObservedMeasurement<?> same = cases.get(i).java;
+            int width = same.getDimension();
+            double[] sigma = {0.1 + r.nextDouble(), 0.1 + r.nextDouble()};
+            for (int j = 0; j < width; j++) observed[i][j] = values[i][j] + (r.nextInt(8) == 0 ? 0 : r.nextInt(5) == 0 ? threshold * sigma[j] : (r.nextDouble() - 0.5) * 3 * threshold * sigma[j]);
+            boolean scaling = r.nextBoolean();
+            for (int j = 0; j < 2; j++) limits[i][j] = scaling ? threshold * sigma[j] : threshold;
+            var station = new GroundStation(new TopocentricFrame(earth, m.station(), "station"));
+            for (ParameterDriver d : station.getParametersDrivers()) d.setReferenceDate(m.stateDate());
+            ObservableSatellite satellite = new ObservableSatellite(0);
+            for (ParameterDriver d : satellite.getParametersDrivers()) d.setReferenceDate(m.stateDate());
+            var second = m.second() == null ? null : new GroundStation(new TopocentricFrame(earth, m.second(), "second"));
+            if (second != null) for (ParameterDriver d : second.getParametersDrivers()) d.setReferenceDate(m.stateDate());
+            Frame reference = same instanceof AngularRaDec a ? a.getReferenceFrame() : null;
+            double[] signal = m.signal();
+            ObservedMeasurement o = measured(m.kind(), m.twoWay(), station, second, satellite, m.date(), observed[i], sigma, new double[] {1, 1}, reference, signal[0], signal[0], new AmbiguityCache());
+            if (second == null) setAmbiguity(o, signal[1]);
+            // angles are given near the observed one
+            changed.add(new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), width == 1 ? m.near() : observed[i][0], m.axes(), m.second(), signal, null));
+            try { new org.orekit.estimation.measurements.filtering.ResidualFilter(threshold, scaling).filter(o, cases.get(i).state); wantClose[i] = o.isEnabled() ? 1 : 0; } catch (RuntimeException e) { wantClose[i] = -1; }
+            o.setEnabled(true);
+            // every eighth is right at the limit
+            own[i] = i % 8 == 0 ? earthElevation(station, cases.get(i).state) : elevation;
+            new org.orekit.estimation.measurements.filtering.ElevationFilter(station, own[i]).filter(o, cases.get(i).state);
+            wantAbove[i] = o.isEnabled() ? 1 : 0;
+        }
+        int[] close = RustMeasurements.close(ctx, earth, MU, changed, observed, limits), above = RustMeasurements.above(ctx, earth, MU, changed, elevation);
+        long bad = 0, kept = 0, high = 0;
+        for (int i = 0; i < n; i++) {
+            if (own[i] != elevation) above[i] = RustMeasurements.above(ctx, earth, MU, List.of(changed.get(i)), own[i])[0];
+            if (close[i] != wantClose[i]) bad++;
+            if (above[i] != wantAbove[i]) bad++;
+            kept += close[i] == 1 ? 1 : 0;
+            high += above[i];
+        }
+        out.printf("%-4s %s, filters: %,d of %,d near the expected values, %,d above the elevation, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, kept, n, high, bad);
+        return bad;
+    }
+
+    static double earthElevation(GroundStation station, SpacecraftState s) { return s.getPosition(station.getBaseFrame()).getDelta(); }
+
     /** An orbit for number {@code i} of a test, with or without other forces. */
     static CartesianOrbit orbit(SplittableRandom r, int i, AbsoluteDate date) {
         CartesianOrbit orbit = new CartesianOrbit(PropagationParity.orbit(r, date, MU));
@@ -323,6 +375,12 @@ public final class MeasurementParity {
                     List<Case> all = new ArrayList<>();
                     for (int i = 0; i < n; i++) all.add(ground(r, i, start, earth, kind, twoWay, real, false));
                     return compareGround(out, name(kind, twoWay) + (real ? ", real clocks and offsets" : ""), ctx, earth, all);
+                });
+                if (!real) jobs.add(out -> {
+                    SplittableRandom q = new SplittableRandom(2000 + 10 * kind.ordinal() + (twoWay ? 1 : 0));
+                    List<Case> all = new ArrayList<>();
+                    for (int i = 0; i < n / 2; i++) all.add(ground(q, i, start, earth, kind, twoWay, false, true));
+                    return filters(out, name(kind, twoWay), ctx, earth, all, q);
                 });
             }
             for (int k = 0; k < 6; k++) {

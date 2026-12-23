@@ -3,6 +3,7 @@ mod ionex;
 mod klobuchar;
 mod nequick;
 mod tables;
+mod vtec;
 pub use ionex::{Interpolation, Ionex};
 pub use klobuchar::Klobuchar;
 pub use nequick::{Day, NeQuick, Version};

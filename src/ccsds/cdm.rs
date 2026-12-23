@@ -169,25 +169,35 @@ impl Message for Cdm {
 
     /// Orekit leaves out most of what only messages of version 2 have; the same is left out here, and
     /// a relative position or velocity without all of its coordinates.
-    fn write(&self, utc: &Utc) -> Result<String, String> {
-        let (mut out, r) = (Writer::new(17, 8000, utc), &self.relative);
-        out.header(&FORMAT, &self.header)?;
+    fn put(&self, out: &mut Writer) -> Outcome {
+        let r = &self.relative;
+        out.start(&FORMAT, 17, 8000, &self.header)?;
+        out.enter("relativeMetadataData", "");
         out.comments(r.comments());
         out.required(r, &["TCA", "MISS_DISTANCE"])?;
         out.others(r, &["RELATIVE_SPEED"]);
-        for vector in [["RELATIVE_POSITION_R", "RELATIVE_POSITION_T", "RELATIVE_POSITION_N"], ["RELATIVE_VELOCITY_R", "RELATIVE_VELOCITY_T", "RELATIVE_VELOCITY_N"]] {
-            if r.present(&vector).is_ok() { out.others(r, &vector); }
+        let mut vectors = vec!["RELATIVE_POSITION_R", "RELATIVE_POSITION_T", "RELATIVE_POSITION_N", "RELATIVE_VELOCITY_R", "RELATIVE_VELOCITY_T", "RELATIVE_VELOCITY_N"];
+        if r.present(&vectors[3..]).is_err() { vectors.truncate(3); }
+        if r.present(&vectors[..3]).is_err() { vectors.drain(..3); }
+        if !vectors.is_empty() {
+            out.enter("relativeStateVector", "");
+            out.others(r, &vectors);
+            out.exit();
         }
         out.others(r, &["START_SCREEN_PERIOD", "STOP_SCREEN_PERIOD", "SCREEN_VOLUME_FRAME", "SCREEN_VOLUME_SHAPE", "SCREEN_VOLUME_X", "SCREEN_VOLUME_Y",
             "SCREEN_VOLUME_Z", "SCREEN_ENTRY_TIME", "SCREEN_EXIT_TIME", "COLLISION_PROBABILITY", "COLLISION_PROBABILITY_METHOD"]);
-        self.objects.iter().try_for_each(|o| o.write(&mut out))?;
-        Ok(out.text)
+        out.exit();
+        self.objects.iter().try_for_each(|o| o.write(out))?;
+        out.end();
+        Ok(())
     }
 }
 
 impl Object {
     fn write(&self, out: &mut Writer) -> Outcome {
         let m = &self.metadata;
+        out.enter("segment", "");
+        out.enter("metadata", "");
         out.comments(m.comments());
         out.required(m, &["OBJECT", "OBJECT_DESIGNATOR", "CATALOG_NAME", "OBJECT_NAME", "INTERNATIONAL_DESIGNATOR"])?;
         out.others(m, &["OBJECT_TYPE", "OPERATOR_CONTACT_POSITION", "OPERATOR_ORGANIZATION", "OPERATOR_PHONE", "OPERATOR_EMAIL"]);
@@ -195,22 +205,32 @@ impl Object {
         out.others(m, &["ORBIT_CENTER"]);
         out.required(m, &["REF_FRAME"])?;
         out.others(m, &["GRAVITY_MODEL", "ATMOSPHERIC_MODEL", "N_BODY_PERTURBATIONS", "SOLAR_RAD_PRESSURE", "EARTH_TIDES", "INTRACK_THRUST"]);
+        out.exit();
+        out.enter("data", "");
         if let Some(b) = &self.determination {
             out.comments(&self.comments);
+            out.enter("odParameters", "");
             out.comments(b.comments());
             out.others(b, &["TIME_LASTOB_START", "TIME_LASTOB_END", "RECOMMENDED_OD_SPAN", "ACTUAL_OD_SPAN", "OBS_AVAILABLE", "OBS_USED", "TRACKS_AVAILABLE", "TRACKS_USED",
                 "RESIDUALS_ACCEPTED", "WEIGHTED_RMS"]);
+            out.exit();
         }
         if let Some(b) = &self.parameters {
+            out.enter("additionalParameters", "");
             out.comments(b.comments());
             out.others(b, &["AREA_PC", "AREA_DRG", "AREA_SRP", "MASS", "CD_AREA_OVER_MASS", "CR_AREA_OVER_MASS", "THRUST_ACCELERATION", "SEDR"]);
+            out.exit();
         }
+        out.enter("stateVector", "");
         out.comments(self.state.comments());
         out.required(&self.state, &["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?;
+        out.exit();
         let c = self.covariance.as_ref().ok_or("object without covariance")?;
+        out.enter("covarianceMatrix", "");
         out.comments(c.comments());
         RTN.keys[..21].iter().try_for_each(|k| out.required(c, &[k.name]))?;
         RTN.keys[21..].iter().for_each(|k| out.others(c, &[k.name]));
+        for _ in ["covarianceMatrix", "data", "segment"] { out.exit(); }
         Ok(())
     }
 

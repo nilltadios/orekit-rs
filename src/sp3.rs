@@ -4,8 +4,14 @@ use crate::math::hermite::Hermite;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::ops::Range;
 
+mod write;
+
 /// Values that stand for a missing clock.
 const NO_CLOCK: f64 = 999999.999999;
+/// Seconds per second in the unit of the file.
+const CLOCK_RATE: f64 = 1.0e-10;
+/// Stands for an accuracy that is not given.
+const UNKNOWN: i16 = i16::MIN;
 /// Most samples used for one interpolation.
 const MAX_SAMPLES: usize = 16;
 
@@ -16,17 +22,48 @@ pub struct Sp3 {
     /// Seconds between epochs.
     pub interval: f64,
     has_velocity: bool,
+    header: Header,
+}
+
+/// What only a writer needs of the header.
+struct Header {
+    version: char,
+    data_used: String,
+    orbit_type: String,
+    agency: String,
+    week: i32,
+    seconds_of_week: f64,
+    mjd: i32,
+    day_fraction: f64,
+    /// Number of dates with data.
+    epochs: usize,
+    first: Epoch,
+    /// Letter of the kind of satellites.
+    kind: char,
+    time_system: String,
+    /// Exponents for each satellite, of base 2.
+    accuracies: Vec<i16>,
+    /// Bases of the accuracies of positions and clocks.
+    bases: [f64; 2],
+    comments: Vec<String>,
 }
 
 pub struct Satellite {
     pub id: String,
     samples: Vec<Sample>,
+    quality: Vec<Quality>,
     /// Stretches without a gap longer than the interval.
     segments: Vec<Range<usize>>,
 }
 
 /// Position (m) and clock offset (s), then their rates.
 struct Sample { date: Epoch, value: [f64; 4], rate: [f64; 4] }
+
+/// Accuracies of position, clock and their rates as exponents, and flags: clock event, clock predicted, manoeuvre, orbit predicted.
+#[derive(Clone, Copy)]
+struct Quality { accuracies: [i16; 8], flags: u8 }
+
+impl Default for Quality { fn default() -> Self { Self { accuracies: [UNKNOWN; 8], flags: 0 } } }
 
 /// Interpolated Earth-fixed position (m) and clock offset (s, NaN if unknown), then their first derivatives and the
 /// acceleration.
@@ -35,10 +72,9 @@ struct Sample { date: Epoch, value: [f64; 4], rate: [f64; 4] }
 pub struct Sp3State { pub position: [f64; 3], pub clock: f64, pub velocity: [f64; 3], pub clock_rate: f64, pub acceleration: [f64; 3] }
 
 impl Sp3 {
-    /// Reads a file. Truncated files are rejected; other header errors are checked less strictly than in
-    /// Orekit, and accuracies and event flags are not kept.
+    /// Reads a file. Truncated files are rejected; other header errors are checked less strictly than in Orekit.
     pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
-        let mut file = Self { frame: String::new(), satellites: Vec::new(), interval: 0.0, has_velocity: false };
+        let mut file = Self { frame: String::new(), satellites: Vec::new(), interval: 0.0, has_velocity: false, header: Header::new() };
         let mut clock = Clock { utc, name: None, first: None };
         let (mut date, mut expected, mut count) = (None, None, 0);
         let (mut epochs, mut announced) = (0, 0);
@@ -47,22 +83,49 @@ impl Sp3 {
         for (i, line) in text.lines().enumerate() {
             let read = (|| {
                 match line.as_bytes() {
-                    [b'#', b'#', ..] => file.interval = line[2..].split_whitespace().nth(2)?.parse().ok()?,
+                    [b'#', b'#', ..] => {
+                        let words: Vec<_> = line[2..].split_whitespace().collect();
+                        file.interval = words.get(2)?.parse().ok()?;
+                        let h = &mut file.header;
+                        (h.week, h.seconds_of_week, h.mjd, h.day_fraction) = (words[0].parse().ok()?, words[1].parse().ok()?, words.get(3)?.parse().ok()?, words.get(4)?.parse().ok()?);
+                    }
                     [b'#', ..] => {
                         file.has_velocity = line.get(2..3)? == "V";
                         clock.first = Some(calendar(line.get(3..)?)?);
-                        announced = line[3..].split_whitespace().nth(6)?.parse().ok()?;
-                        file.frame = line[3..].split_whitespace().nth(8)?.to_string();
+                        let words: Vec<_> = line[3..].split_whitespace().skip(6).collect();
+                        announced = words.first()?.parse().ok()?;
+                        file.frame = words.get(2)?.to_string();
+                        let h = &mut file.header;
+                        (h.version, h.epochs, h.data_used) = (line[1..].chars().next()?.to_ascii_lowercase(), announced, words[1].trim_end_matches('+').into());
+                        (h.orbit_type, h.agency) = (words.get(3)?.to_string(), words.get(4).unwrap_or(&"").to_string());
                     }
                     [b'+', b' ', ..] => {
                         if count == 0 { count = line.get(3..6)?.trim().parse().ok()?; }
                         for id in (9..line.len().saturating_sub(2)).step_by(3).map(|k| &line[k..k + 3]).take(count - file.satellites.len()) {
-                            if !id.trim().is_empty() { file.satellites.push(Satellite { id: id.trim().into(), samples: Vec::new(), segments: Vec::new() }); }
+                            if !id.trim().is_empty() { file.satellites.push(Satellite { id: id.trim().into(), samples: Vec::new(), quality: Vec::new(), segments: Vec::new() }); }
+                        }
+                    }
+                    [b'+', b'+', ..] => {
+                        let accuracies = &mut file.header.accuracies;
+                        for text in (9..line.len().saturating_sub(2)).step_by(3).map(|k| line.get(k..k + 3).map(str::trim)) {
+                            if accuracies.len() < count && !text?.is_empty() { accuracies.push(text?.parse().ok()?); }
                         }
                     }
                     [b'%', b'c', ..] => if clock.name.is_none() {
-                        clock.name = Some(line.get(9..12)?.trim().to_string());
-                        expected = Some(clock.epoch(clock.first?)?);
+                        let name = line.get(9..12)?.trim();
+                        clock.name = Some(if name.eq_ignore_ascii_case("ccc") { "GPS" } else { name }.into());
+                        let first = clock.epoch(clock.first?)?;
+                        expected = Some(first);
+                        let kind = line.get(3..5)?.trim().to_ascii_uppercase();
+                        let kind = if kind.len() == 1 && "GMRLESICJ".contains(&kind) { kind.as_bytes()[0] as char } else { '?' };
+                        file.header = Header { first, kind, time_system: clock.name.clone()?, ..std::mem::replace(&mut file.header, Header::new()) };
+                    },
+                    [b'%', b'f', ..] => for (base, text) in file.header.bases.iter_mut().zip([line.get(3..13)?, line.get(14..26)?]) {
+                        let x: f64 = text.trim().parse().ok()?;
+                        if x != 0.0 { *base = x; }
+                    },
+                    [] | [b'/', b'*', ..] | [b'%', b'/', b'*', ..] => if date.is_none() {
+                        file.header.comments.push(line.split_once('*').map_or(line, |c| c.1).trim_matches(|c| c <= ' ').into());
                     },
                     [b'*', ..] => {
                         let d = clock.nearest(calendar(&line[1..])?, expected?, 0.01 * file.interval)?;
@@ -77,12 +140,15 @@ impl Sp3 {
                         let value = row(line, 1000.0, 1.0e-6)?;
                         if value[..3].iter().map(|x| x * x).sum::<f64>() > 0.0 {
                             let sample = Sample { date: date?, value, rate: [0.0; 4] };
-                            if file.has_velocity { pending = Some((k, sample)); } else { file.satellites[k].add(sample, file.interval); }
+                            let mut quality = Quality { flags: flags(line), ..Quality::default() };
+                            accuracies(line, &mut quality.accuracies[..4])?;
+                            if file.has_velocity { pending = Some((k, sample, quality)); } else { file.satellites[k].add(sample, quality, file.interval); }
                         }
                     }
-                    [b'V', ..] => if let Some((k, mut sample)) = pending.take() && file.satellites[k].id == line.get(1..4)?.trim() {
-                        sample.rate = row(line, 0.1, 1.0e-10)?;
-                        file.satellites[k].add(sample, file.interval);
+                    [b'V', ..] => if let Some((k, mut sample, mut quality)) = pending.take() && file.satellites[k].id == line.get(1..4)?.trim() {
+                        sample.rate = row(line, 0.1, CLOCK_RATE)?;
+                        accuracies(line, &mut quality.accuracies[4..])?;
+                        file.satellites[k].add(sample, quality, file.interval);
                     },
                     _ => {}
                 }
@@ -127,17 +193,26 @@ fn interpolate(points: &[Sample], date: Epoch, rates: bool) -> Sp3State {
     Sp3State { position: [x, y, z], clock, velocity: [vx, vy, vz], clock_rate, acceleration: [ax, ay, az] }
 }
 
+impl Header {
+    fn new() -> Self {
+        let text = String::new;
+        Self { version: 'd', data_used: text(), orbit_type: text(), agency: text(), week: 0, seconds_of_week: 0.0, mjd: 0, day_fraction: 0.0, epochs: 0, first: Epoch(TimeOffset::ZERO),
+            kind: '?', time_system: text(), accuracies: Vec::new(), bases: [0.0; 2], comments: Vec::new() }
+    }
+}
+
 impl Satellite {
     /// First and last date.
     pub fn span(&self) -> Option<(Epoch, Epoch)> { Some((self.samples.first()?.date, self.samples.last()?.date)) }
 
-    fn add(&mut self, sample: Sample, interval: f64) {
+    fn add(&mut self, sample: Sample, quality: Quality, interval: f64) {
         let n = self.samples.len();
         match (self.samples.last(), self.segments.last_mut()) {
             (Some(last), Some(segment)) if sample.date.since(last.date) <= interval => segment.end = n + 1,
             _ => self.segments.push(n..n + 1),
         }
         self.samples.push(sample);
+        self.quality.push(quality);
     }
 }
 
@@ -149,8 +224,22 @@ fn row(line: &str, unit: f64, clock_unit: f64) -> Option<[f64; 4]> {
     Some([number(4, 18)? * unit, number(18, 32)? * unit, number(32, 46)? * unit, clock])
 }
 
+/// Accuracies of the coordinates, if all three are given, and of the clock.
+fn accuracies(line: &str, all: &mut [i16]) -> Option<()> {
+    let text = |a: usize, b: usize| line.as_bytes().get(a..b).map_or("", |t| std::str::from_utf8(t).unwrap_or("?").trim());
+    let place = if line.len() < 69 { [""; 3] } else { [text(61, 63), text(64, 66), text(67, 69)] };
+    if place.iter().all(|t| !t.is_empty()) { for (a, t) in all.iter_mut().zip(place) { *a = t.parse().ok()?; } }
+    let clock = text(70, 73);
+    if !clock.is_empty() { all[3] = clock.parse().ok()?; }
+    Some(())
+}
+
+fn flags(line: &str) -> u8 {
+    [(74, b'E'), (75, b'P'), (78, b'M'), (79, b'P')].iter().enumerate().map(|(i, (column, letter))| ((line.as_bytes().get(*column) == Some(letter)) as u8) << i).sum()
+}
+
 /// Year, month, day, hour, minute as written, and seconds.
-type Calendar = ([i32; 5], f64);
+pub(crate) type Calendar = ([i32; 5], f64);
 
 fn calendar(text: &str) -> Option<Calendar> {
     let mut words = text.split_whitespace();
@@ -160,23 +249,35 @@ fn calendar(text: &str) -> Option<Calendar> {
 }
 
 /// The file's time system.
-struct Clock<'a> { utc: &'a Utc, name: Option<String>, first: Option<Calendar> }
+pub(crate) struct Clock<'a> { pub utc: &'a Utc, pub name: Option<String>, pub first: Option<Calendar> }
 
 impl Clock<'_> {
-    fn epoch(&self, ([year, month, day, hour, minute], second): Calendar) -> Option<Epoch> {
-        let (scale, offset) = match self.name.as_deref()? {
-            "GPS" | "GAL" | "QZS" | "IRN" | "LCL" | "ccc" | "CCC" => (Scale::Gps, 0),
+    /// The scale and what is to be added to get times in it.
+    pub fn scale(&self) -> Option<(Scale<'_>, i64)> {
+        Some(match self.name.as_deref()? {
+            "GPS" | "GAL" | "QZS" | "IRN" | "LCL" => (Scale::Gps, 0),
             "BDT" => (Scale::Beidou, 0),
             "TAI" => (Scale::Tai, 0),
             "UTC" | "GMT" => (Scale::Utc(self.utc), 0),
             // Moscow time
             "GLO" => (Scale::Utc(self.utc), -10800),
             _ => return None,
-        };
+        })
+    }
+
+    pub fn epoch(&self, ([year, month, day, hour, minute], second): Calendar) -> Option<Epoch> {
+        let (scale, offset) = self.scale()?;
         if !(0..24).contains(&hour) || !(0..60).contains(&minute) || !(0.0..61.0).contains(&second) { return None; }
         let date = if day == 0 { Date::from_j2000_day(Date::new(year, month, 1)?.j2000_day() - 1) } else { Date::new(year, month, day)? };
         let epoch = scale.to_epoch(&DateTime { date, hour, minute, second: TimeOffset::from_f64(second) });
         Some(epoch.shifted_exact(TimeOffset::new(offset, 0)))
+    }
+
+    /// The date as the file has it, with the seconds rounded to eight decimals.
+    fn calendar(&self, date: Epoch) -> Result<Calendar, String> {
+        let (scale, offset) = self.scale().ok_or("unknown time system")?;
+        let t = scale.to_date_time(date.shifted_exact(TimeOffset::new(-offset, 0))).rounded_up(60, 8);
+        Ok(([t.date.year, t.date.month, t.date.day, t.hour, t.minute], t.second.to_f64()))
     }
 
     /// Some files write 60 seconds, 60 minutes or 24 hours: takes the reading that fits the expected date, else the
