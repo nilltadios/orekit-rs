@@ -53,7 +53,7 @@ try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
 m=src/estimation/batch.rs
-try Estimation $m "<= limits.threshold" "<= 10.0 * threshold)"
+try Estimation $m "<= limits.threshold" "<= 10.0 * limits.threshold"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
 try Estimation $m "o.date.since(date.shifted(estimate.dt))" "o.date.since(date)"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
