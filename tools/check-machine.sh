@@ -28,7 +28,7 @@ rsync -az --delete --exclude=/target Cargo.toml Cargo.lock src examples "$host:$
 rsync -azR --files-from=<(printf '%s\n' "${data[@]}") "$OREKIT_DATA/" "$host:$there/data/"
 rsync -az --delete "$here/inputs" "$host:$there/"
 remote "cd $there/source && PATH=\$HOME/.cargo/bin:\$PATH nice cargo build --release --example fingerprint 2>&1 | tail -3"
-( . tools/lock.sh; lock build
+( . tools/lock.sh; lock build all
   capped cargo build --release -j 4 --example fingerprint 2>&1 | tail -1 )
 target/release/examples/fingerprint "$OREKIT_DATA" "$here/inputs" "$threads" > "$here/this" 2> "$here/this.times"
 remote "cd $there && source/target/release/examples/fingerprint data inputs $threads 2> times" > "$here/$host"
