@@ -24,6 +24,7 @@ mod collision;
 mod crd;
 mod covariance;
 mod daf;
+mod data;
 mod dates;
 mod dsst;
 mod elements;

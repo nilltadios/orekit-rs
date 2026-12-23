@@ -1,0 +1,218 @@
+package org.orekit.rust;
+
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.regex.Pattern;
+import java.util.stream.*;
+import java.util.zip.*;
+import org.orekit.data.*;
+import org.orekit.utils.IERSConventions;
+
+/** Compares the files with data that Rust finds with those of Orekit, by place and content: in the folders of Orekit's tests, in random trees of folders, archives and compressed files, and in damaged ones. */
+public final class DataParity {
+    /** Orekit skips such a file if there are others. */
+    static final List<String> STRICTER = List.of("/data-parity/orientation", "there is no file with Earth orientation", "ITRF versions line", ".zip: ", "not a supported Hatanaka", "cannot uncompress");
+
+    static byte[] orekit(List<Path> places, String ending, boolean all) {
+        DataProvidersManager manager = new DataProvidersManager();
+        for (Path p : places) manager.addProvider(Files.isDirectory(p) ? new DirectoryCrawler(p.toFile()) : p.toString().endsWith(".zip") ? new ZipJarCrawler(p.toFile()) : new FilesListCrawler(p.toFile()));
+        CrdParity.Lines l = new CrdParity.Lines();
+        manager.feed("(?s).*" + Pattern.quote(ending), new DataLoader() {
+            @Override public boolean stillAcceptsData() { return all || l.all.isEmpty(); }
+            @Override public void loadData(InputStream input, String path) throws IOException {
+                byte[] content = input.readAllBytes();
+                long hash = 0xCBF29CE484222325L;
+                for (byte b : content) hash = (hash ^ b & 0xFF) * 0x100000001B3L;
+                String name = manager.getFiltersManager().applyRelevantFilters(new DataSource(path.substring(path.lastIndexOf('/') + 1), () -> input)).getName();
+                l.add("file", name, path, content.length, hash);
+            }
+        });
+        return l.all.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    static TimeFilesParity.Outcome compare(String name, List<Path> places, String ending, boolean all) {
+        return TimeFilesParity.compare(name + " " + ending, STRICTER, () -> orekit(places, ending, all), () -> RustData.find(places, ending, all).getBytes(StandardCharsets.UTF_8));
+    }
+
+    static <T> T pick(SplittableRandom r, List<T> all) { return all.get(r.nextInt(all.size())); }
+
+    static final List<String> NAMES = List.of("tai-utc.dat", "finals2000A.all", "Finals.all", "finals.ALL", "\u00e9op", "\uff5e.all", "\ud83d\udef0.all", "a b", "x", "X", "eopc04.05", "zimm0320.19d", ".all", "all");
+
+    static byte[] content(SplittableRandom r) {
+        byte[] out = new byte[r.nextInt(4) == 0 ? r.nextInt(200_000) : r.nextInt(300)];
+        int kinds = r.nextInt(1, r.nextBoolean() ? 256 : 6), run = r.nextInt(1, 40);
+        for (int i = 0; i < out.length; i++) out[i] = i > run && r.nextInt(run) > 0 ? out[i - r.nextInt(1, run + 1)] : (byte) r.nextInt(kinds);
+        return out;
+    }
+
+    /** Now and then twice; not a {@code .Z} file, which would be damaged then. */
+    static byte[] zipped(SplittableRandom r, byte[] content) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (int n = r.nextInt(6) == 0 && !(content.length > 1 && content[0] == 0x1F && content[1] == (byte) 0x9D) ? 2 : 1; n > 0; n--) try (OutputStream one = new GZIPOutputStream(out) {{ def.setLevel(r.nextInt(10)); def.setStrategy(r.nextInt(3)); }}) { one.write(content); }
+        if (r.nextInt(8) == 0) out.write(content(r));
+        return out.toByteArray();
+    }
+
+    static byte[] archive(SplittableRandom r, int depth) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Set<String> names = new HashSet<>();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            zip.setLevel(r.nextInt(10));
+            for (int n = r.nextInt(5); n >= 0; n--) {
+                Map.Entry<String, byte[]> file = file(r, depth + 1);
+                ZipEntry entry = new ZipEntry((r.nextBoolean() ? pick(r, List.of("data/", "finals.all/", "a/b/")) : "") + file.getKey());
+                if (!names.add(entry.getName())) continue;
+                if (r.nextInt(3) == 0) {
+                    CRC32 sum = new CRC32();
+                    sum.update(file.getValue());
+                    entry.setMethod(ZipEntry.STORED);
+                    entry.setSize(file.getValue().length);
+                    entry.setCrc(sum.getValue());
+                }
+                if (r.nextInt(4) == 0) entry.setExtra(new byte[] {1, 2, 3, 0, 7, 7, 7});
+                zip.putNextEntry(entry);
+                zip.write(file.getValue());
+                zip.closeEntry();
+            }
+            if (r.nextInt(3) == 0) { zip.putNextEntry(new ZipEntry("empty/")); zip.closeEntry(); }
+        }
+        return out.toByteArray();
+    }
+
+    /** A file with its name: plain, compressed, or an archive. */
+    static Map.Entry<String, byte[]> file(SplittableRandom r, int depth) throws IOException {
+        if (depth < 3 && r.nextInt(4) == 0) return Map.entry(pick(r, List.of("a.zip", "B.zip", "c.jar", ".zip")), archive(r, depth));
+        String name = pick(r, NAMES);
+        byte[] content = content(r);
+        for (int k = r.nextInt(3); k > 0; k--) {
+            // Orekit cannot read the gzip file in a .gz.Z
+            boolean unix = r.nextInt(3) == 0 && content.length > 0 && !name.endsWith(".gz");
+            name += unix ? ".Z" : ".gz";
+            content = unix ? TimeFilesParity.compressed(content, r.nextInt(9, 17), r, 0) : zipped(r, content);
+        }
+        return Map.entry(name, content);
+    }
+
+    /** Archives with sizes of 8 bytes by the program {@code zip}, and with sizes of 4 and 8 bytes after each file by Python. */
+    static final List<String> OTHERS = List.of(
+        "UEsDBC0AAAAIABd+l11N09t9//////////8BABQALQEAEAAQAAAAAAAAAAgAAAAAAAAAS0xKTkRCXABQSwECHgMtAAAACAAXfpddTdPbfQgAAAAQAAAAAQAAAAAAAAABAAAAgBEAAAAALVBLBgYsAAAAAAAAAB4DLQAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAvAAAAAAAAADsAAAAAAAAAUEsGBwAAAABqAAAAAAAAAAEAAABQSwUGAAAAAAEAAQAvAAAAOwAAAAAA",
+        "UEsDBBQACAAIAAAAIQAAAAAAAAAAAAAAAAAFAAAAYS50eHRLTEpOREJcAFBLBwhN09t9CAAAABAAAABQSwMEFAAIAAgAAAAhAAAAAAAAAAAAAAAAAAUAAABiLnR4dEtMSk5EQlwAUEsHCE3T230IAAAAEAAAAFBLAQIUAxQACAAIAAAAIQBN09t9CAAAABAAAAAFAAAAAAAAAAAAAACAAQAAAABhLnR4dFBLAQIUAxQACAAIAAAAIQBN09t9CAAAABAAAAAFAAAAAAAAAAAAAACAATsAAABiLnR4dFBLBQYAAAAAAgACAGYAAAB2AAAAAAA=",
+        "UEsDBC0ACAAIAAAAIQAAAAAA//////////8FABQAYS50eHQBABAAAAAAAAAAAAAAAAAAAAAAAEtMSk5EQlwAUEsHCE3T230IAAAAAAAAABAAAAAAAAAAUEsDBC0ACAAIAAAAIQAAAAAA//////////8FABQAYi50eHQBABAAAAAAAAAAAAAAAAAAAAAAAEtMSk5EQlwAUEsHCE3T230IAAAAAAAAABAAAAAAAAAAUEsBAi0DLQAIAAgAAAAhAE3T230IAAAAEAAAAAUAAAAAAAAAAAAAAIABAAAAAGEudHh0UEsBAi0DLQAIAAgAAAAhAE3T230IAAAAEAAAAAUAAAAAAAAAAAAAAIABVwAAAGIudHh0UEsFBgAAAAACAAIAZgAAAK4AAAAAAA==");
+
+    static TimeFilesParity.Outcome other(int i) {
+        Path file = TREES.resolve("other" + i + ".zip");
+        try { Files.write(file, Base64.getDecoder().decode(OTHERS.get(i))); } catch (IOException e) { throw new UncheckedIOException(e); }
+        return compare("archive " + i, List.of(file), "", true);
+    }
+
+    static void fill(SplittableRandom r, Path folder, int depth) throws IOException {
+        Files.createDirectories(folder);
+        for (int n = r.nextInt(6); n > 0; n--) {
+            Map.Entry<String, byte[]> file = file(r, 0);
+            Path at = folder.resolve(file.getKey());
+            if (!Files.isDirectory(at)) Files.write(at, file.getValue());
+        }
+        if (depth < 3) for (int n = r.nextInt(3); n > 0; n--) { Path at = folder.resolve(pick(r, NAMES)); if (!Files.exists(at)) fill(r, at, depth + 1); }
+    }
+
+    static final Path TREES = Path.of("target/data-parity").toAbsolutePath();
+
+    static void clear(Path at) {
+        try (Stream<Path> all = Files.walk(at)) { for (Path p : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(p); } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    static Stream<TimeFilesParity.Outcome> tree(int i) {
+        SplittableRandom r = new SplittableRandom(i);
+        Path root = TREES.resolve("tree" + i);
+        try {
+            fill(r, root.resolve("one"), 0);
+            fill(r, root.resolve("two"), 1);
+            Files.write(root.resolve("three.zip"), archive(r, 0));
+            List<Path> places = new ArrayList<>(List.of(root.resolve("one"), root.resolve("two"), root.resolve("three.zip")));
+            Collections.shuffle(places, new Random(i));
+            return Stream.of("", ".all", "finals2000A.all", "x", "nothing").flatMap(end -> Stream.of(true, false).map(all -> compare("tree " + i, places, end, all))).toList().stream();
+        } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
+    }
+
+    static TimeFilesParity.Outcome damaged(int i) {
+        SplittableRandom r = new SplittableRandom(i);
+        Path file = TREES.resolve("damaged" + i + (i % 2 == 0 ? ".all.gz" : ".zip"));
+        try {
+            byte[] copy = i % 2 == 0 ? zipped(r, content(r)) : archive(r, 0);
+            // no line ends, which no pattern for names fits
+            for (int k = r.nextInt(1, 4); k > 0; k--) copy[r.nextBoolean() ? r.nextInt(Math.min(copy.length, 60)) : r.nextInt(copy.length)] = (byte) r.nextInt(14, 256);
+            Files.write(file, r.nextInt(6) == 0 ? Arrays.copyOf(copy, r.nextInt(copy.length)) : copy);
+            return compare("damaged " + i, List.of(file), "", true);
+        } catch (IOException e) { throw new UncheckedIOException(e); } finally { try { Files.deleteIfExists(file); } catch (IOException e) { throw new UncheckedIOException(e); } }
+    }
+
+    static byte[] bytes(long[] values) {
+        ByteBuffer out = ByteBuffer.allocate(8 * values.length);
+        out.asLongBuffer().put(values);
+        return out.array();
+    }
+
+    static TimeFilesParity.Outcome orientation(String name, List<Path> places, IERSConventions c) {
+        return TimeFilesParity.compare(name + " " + c, STRICTER, () -> {
+            LazyLoadedDataContext context = new LazyLoadedDataContext();
+            for (Path p : places) context.getDataProvidersManager().addProvider(new DirectoryCrawler(p.toFile()));
+            return bytes(EopFilesParity.flat(context.getFrames().getEOPHistory(c, true).getEntries()));
+        }, () -> { try (RustContext context = RustEarthFrames.data(places, c, false)) { return bytes(RustEarthFrames.entries(context)); } });
+    }
+
+    static final Pattern LEAPS = Pattern.compile("(tai-utc.*\\.dat|UTC-TAI.*\\.history|LeapSecond.*\\.dat)(\\.gz)?"), ORIENTATION = Pattern.compile("(finals|eopc04|bulletin[ab]).*");
+
+    /** Files for leap seconds and Earth orientation in two folders: some days of a file with all of them, and some of the files of Orekit's tests, a few with other digits. */
+    static TimeFilesParity.Outcome orientation(int i, Path data, List<Path> tests) {
+        SplittableRandom r = new SplittableRandom(i);
+        Path root = TREES.resolve("orientation" + i);
+        IERSConventions c = pick(r, List.of(IERSConventions.values()));
+        try {
+            List<Path> places = List.of(root.resolve("one"), root.resolve("two")), chosen = new ArrayList<>();
+            for (Path p : places) Files.createDirectories(p.resolve("sub.dir"));
+            for (Pattern kind : r.nextInt(20) == 0 ? List.of(ORIENTATION) : List.of(LEAPS, ORIENTATION)) {
+                List<Path> files = tests.stream().filter(f -> kind.matcher(f.getFileName().toString()).matches()).toList();
+                for (int k = r.nextInt(1, kind == LEAPS ? 3 : 8); k > 0; k--) chosen.add(kind == LEAPS && r.nextInt(3) > 0 ? data.resolve("tai-utc.dat") : pick(r, files));
+            }
+            if (r.nextInt(4) > 0) chosen.add(data.resolve("itrf-versions.conf"));
+            for (Path file : chosen) {
+                byte[] content = Files.readAllBytes(file);
+                String name = file.getFileName().toString();
+                // the usual name for most files with leap seconds
+                if (r.nextInt(8) > 0) name = name.replaceFirst("^(tai-utc|LeapSecond).*\\.dat", "$1.dat");
+                if (r.nextInt(20) == 0) content = EopFilesParity.changed(r, content);
+                if (r.nextInt(3) == 0) { name += ".gz"; content = zipped(r, content); }
+                Files.write((r.nextInt(5) == 0 ? places.get(1) : places.get(0)).resolve(r.nextBoolean() ? "sub.dir" : ".").resolve(name), content);
+            }
+            if (r.nextInt(6) > 0) {
+                List<String> days = Files.readAllLines(c == IERSConventions.IERS_1996 ? data.resolve("Earth-Orientation-Parameters/IAU-1980/finals.all") : data.resolve("Earth-Orientation-Parameters/IAU-2000/finals2000A.all"));
+                int from = r.nextInt(r.nextInt(4) == 0 ? days.size() : 2000), to = r.nextInt(3) > 0 ? days.size() : r.nextInt(from, days.size()), gap = r.nextInt(from, to + 1);
+                days = r.nextInt(3) > 0 ? days.subList(from, to) : Stream.concat(days.subList(from, gap).stream(), days.subList(Math.min(to, gap + r.nextInt(3, 6)), to).stream()).toList();
+                Files.write(places.get(0).resolve(c == IERSConventions.IERS_1996 ? "finals.all" : "finals2000A.all"), days);
+            }
+            return orientation("orientation " + i, places, c);
+        } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
+    }
+
+    public static void main(String[] args) throws Exception {
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
+        Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources").toAbsolutePath();
+        Path data = Setup.orekitData();
+        List<Path> folders, tests;
+        try (Stream<Path> all = Files.list(resources)) { folders = all.filter(Files::isDirectory).sorted().toList(); }
+        TimeFilesParity.report("folders of the tests", folders.stream().flatMap(f -> Stream.of("", ".history", ".all", ".dat").map(end -> compare(f.getFileName().toString(), List.of(f), end, true))));
+        Files.createDirectories(TREES);
+        TimeFilesParity.report("random trees", IntStream.range(0, n).parallel().boxed().flatMap(DataParity::tree));
+        TimeFilesParity.report("archives of other programs", IntStream.range(0, OTHERS.size()).mapToObj(DataParity::other));
+        TimeFilesParity.report("damaged files", IntStream.range(0, 10 * n).parallel().mapToObj(DataParity::damaged));
+        try (Stream<Path> all = Files.walk(resources)) { tests = all.filter(Files::isRegularFile).sorted().toList(); }
+        TimeFilesParity.report("Earth orientation", IntStream.range(0, n).parallel().mapToObj(i -> orientation(i, data, tests)));
+        TimeFilesParity.report("Earth orientation, orekit-data", Stream.of(IERSConventions.values()).map(c -> orientation("orekit-data", List.of(data), c)));
+        clear(TREES);
+        System.out.println(TimeFilesParity.failures == 0 ? "ALL BIT-IDENTICAL" : TimeFilesParity.failures + " PARTS DIFFER");
+        System.exit(TimeFilesParity.failures == 0 ? 0 : 1);
+    }
+}

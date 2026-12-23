@@ -415,7 +415,8 @@ The mean elements are not affected. The port copies all of this.
 ## Units, times and compressed files
 
 Numbered from NEW-1 again, for a second round of numbers. The port copies NEW-3, NEW-8, NEW-9 and NEW-10 of this section and points as in NEW-1, refuses the numbers of NEW-1 that
-are too large, the files of NEW-5, NEW-7 and NEW-11 and codes as in NEW-4, and has nothing like NEW-2 and NEW-6.
+are too large, the files of NEW-5, NEW-7, NEW-11 and NEW-12 and codes as in NEW-4, and has nothing like NEW-2 and NEW-6. It does not use the files of NEW-13, as Orekit, and says that it has none
+if there are no others; and it refuses the damaged files of NEW-14.
 
 **NEW-1. `Unit.parse` misreads numbers without a message.** A point is a multiplication sign, so `2.5m` is 10 m, and `10.5 km` is 50 km. Whole numbers of more than 31 bits
 overflow: `4294967297 m` is 1 m.
@@ -423,6 +424,15 @@ overflow: `4294967297 m` is 1 m.
 **NEW-10. Earth orientation from a SINEX file of several days is wrong on the last day.** `Sinex.getEopLoader` puts copies of the last estimate in the five seconds before the end of the file,
 but they are copies of the first one, as the list has grown by then. For `cod20842-small.snx`, with estimates at 0 h on four days, x of the pole is 97.432 and 95.804 mas
 on the last two, and 101.379 mas in the seconds before the end, the value of the first. 12 h before the end it is 99.406 mas.
+
+**NEW-12. Joined clock files can lack data.** `RinexClock.splice` keeps only one of two files that start at the same date, such as those of two analysis centres or of stations and satellites: they are in a `TreeSet`
+sorted by that date. `part-1.clk` without its last 30 lines, joined with the whole file, gives the former, without a message.
+
+**NEW-13. XML files with rapid data and predictions are not found.** The default names in `FramesFactory`, `^(:finals2000A|eopc04_\\d\\d_IAU2000)\\..*\\.xml$` and the one for 1980, begin with `(:` instead of `(?:`,
+so they fit `:finals2000A.daily.xml` but not `finals2000A.daily.xml`. A folder with that file and leap seconds only gives a history without any days, and no error.
+
+**NEW-14. Damaged files with Earth orientation are skipped without a message** if there is another format. `LazyLoadedEop.getEOPHistory` keeps an error only as long as there are no data. With EOP C04 files of 2003 to 2005 and a
+Bulletin B of 2006 that is cut off, the history ends with 2005.
 
 **NEW-3. Calendar segmented time codes are read as binary numbers.** CCSDS 301.0-B-4 has two decimal digits in each byte. The code `20 24 12 31 23 59 58` (hexadecimal) for
 2024-12-31T23:59:58 is refused for its month, 18, and `07 E8 0C 1F 17 3B 3A` is read as that date.
@@ -432,7 +442,7 @@ table has been cleared, and for all files made without block mode (`compress -C`
 codes of 10 to 15 bits, and without block mode it takes the first new code for 257, not 256. The default, 16 bits in block mode, is read correctly.
 
 **NEW-6. The stream of `UnixCompressFilter` can seem to end too early.** `read()` without arguments gives bytes from 128 as negative numbers: 233 is -23, and 255 is
--1, which means the end of the stream.
+-1, which means the end of the stream. `java.util.zip` reads that way, so a `.gz.Z` file fails with "returned value out of range -1..255".
 
 **NEW-7. Leap seconds can be lost.** `UTCTAIHistoryFilesLoader` skips lines that it does not recognize. With `37 s` instead of `37s` in the last line of
 `UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same.

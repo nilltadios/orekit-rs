@@ -53,21 +53,25 @@ impl Header {
     }
 }
 
+/// The days of a file.
+pub(super) fn days(text: &str, utc: &Utc, conventions: Conventions) -> Result<Vec<EopEntry>, String> {
+    let (mut header, mut days) = (Header { itrf: None, layout: Layout::Unknown }, Vec::new());
+    for (n, line) in text.lines().enumerate() {
+        match header.entry(line, utc, conventions) {
+            Some(day) => days.push(day),
+            None if days.is_empty() => header.read(line)?,
+            None => return Err(format!("EOP C04 line {}: cannot parse {line:?}", n + 1)),
+        }
+    }
+    if days.is_empty() { Err("EOP C04: no data".into()) } else { Ok(days) }
+}
+
 impl Eop {
     /// Reads EOP C04 files, usually one per year; they must not overlap.
     pub fn parse_c04<'a>(files: impl IntoIterator<Item = &'a str>, utc: &Utc, conventions: Conventions, tides: bool) -> Result<Self, String> {
         let mut entries = Vec::new();
         for text in files {
-            let mut header = Header { itrf: None, layout: Layout::Unknown };
-            let start = entries.len();
-            for (n, line) in text.lines().enumerate() {
-                match header.entry(line, utc, conventions) {
-                    Some(e) => entries.push(e),
-                    None if entries.len() == start => header.read(line)?,
-                    None => return Err(format!("EOP C04 line {}: cannot parse {line:?}", n + 1)),
-                }
-            }
-            if entries.len() == start { return Err("EOP C04: no data".into()); }
+            entries.extend(days(text, utc, conventions)?);
         }
         entries.sort_by_key(|e| e.date);
         Self::new(entries, conventions, tides)

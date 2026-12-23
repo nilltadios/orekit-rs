@@ -1,6 +1,7 @@
 //! Earth orientation from Bulletins A and B of the IERS, and from its files in XML and CSV.
 use super::conventions::{Conventions, ARC_SECOND};
-use super::eop::{Eop, EopEntry};
+use super::eop::{finals, Eop, EopEntry};
+use super::eop_c04;
 use super::realizations::{ItrfVersion, ItrfVersions};
 use crate::ccsds::{Event, Reader};
 use crate::gnss::sinex::Sinex;
@@ -14,9 +15,9 @@ const MONTHS: [&str; 12] = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUN
 type Outcome<T = ()> = Result<T, String>;
 type Lines<'a> = std::str::Lines<'a>;
 
-/// Files of the IERS besides those read by [`Eop::parse_finals`] and [`Eop::parse_c04`].
+/// Files of the IERS. `Finals` are those for [`Eop::parse_finals`] and `C04` those for [`Eop::parse_c04`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum EopFormat { BulletinA, BulletinB, Xml, Csv }
+pub enum EopFormat { BulletinA, BulletinB, Xml, Csv, Finals, C04 }
 
 /// Day of publication and file name. Where files have values for the same day, those of the greatest origin are used.
 type Origin<'a> = (i32, &'a str);
@@ -24,7 +25,7 @@ type Origin<'a> = (i32, &'a str);
 const NOWHERE: Origin = (0, "dummy");
 
 /// What a file says about a day, NaN where it says nothing, and the origins of three groups of values.
-struct Part<'a> { mjd: i32, entry: EopEntry, from: [Origin<'a>; 3] }
+struct Part<'a> { entry: EopEntry, from: [Origin<'a>; 3] }
 
 /// Pole, UT1 and length of day; then corrections of the nutation; then offsets of the celestial pole.
 #[derive(Clone, Copy, PartialEq)]
@@ -45,20 +46,22 @@ impl Part<'_> {
 }
 
 impl Eop {
-    /// Reads files, given by name and text, in any order. The name decides which lines of `versions` apply.
-    pub fn parse_files<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>, format: EopFormat, utc: &Utc, conventions: Conventions, tides: bool, versions: &ItrfVersions) -> Outcome<Self> {
+    /// Reads files, given by format, name and text, in any order. The name decides which lines of `versions` apply.
+    pub fn parse_files<'a>(files: impl IntoIterator<Item = (EopFormat, &'a str, &'a str)>, utc: &Utc, conventions: Conventions, tides: bool, versions: &ItrfVersions) -> Outcome<Self> {
         let mut parts = Vec::new();
-        for (name, text) in files {
+        for (format, name, text) in files {
             let mut file = File { name, utc, conventions, versions, parts: &mut parts };
             match format {
                 EopFormat::BulletinA => file.bulletin_a(text),
                 EopFormat::BulletinB => file.bulletin_b(text),
                 EopFormat::Xml => file.xml(text),
                 EopFormat::Csv => file.csv(text),
+                EopFormat::Finals => finals(text, utc, conventions, name, versions).map(|days| file.whole_days(days, |mjd| mjd)),
+                EopFormat::C04 => eop_c04::days(text, utc, conventions).map(|days| file.whole_days(days, |mjd| Date { month: 12, day: 31, ..Date::from_mjd(mjd) }.mjd())),
             }.map_err(|e| format!("{name}: {e}"))?;
         }
-        parts.sort_by_key(|p| p.mjd);
-        parts.dedup_by(|next, day| day.mjd == next.mjd && { day.merge(next); true });
+        parts.sort_by_key(|p| p.entry.date);
+        parts.dedup_by(|next, day| day.entry.date == next.entry.date && { day.merge(next); true });
         Self::new(parts.into_iter().map(|p| p.entry).collect(), conventions, tides)
     }
 
@@ -97,8 +100,14 @@ impl File<'_, '_> {
 
     fn versions(&self) -> impl FnMut(i32) -> ItrfVersion { self.versions.of_file(self.name) }
 
+    /// Adds days with all values, given the day of publication for each.
+    fn whole_days(&mut self, days: Vec<EopEntry>, published: impl Fn(i32) -> i32) {
+        let origin = |e: &EopEntry| (published(Scale::Utc(self.utc).to_date_time(e.date).date.mjd()), self.name);
+        self.parts.extend(days.into_iter().map(|entry| Part { from: [origin(&entry); 3], entry }));
+    }
+
     /// Adds a day with offsets of the celestial pole, or else corrections of the nutation.
-    fn add(&mut self, mjd: i32, published: i32, mut entry: EopEntry, group: Group, [a, b]: [f64; 2]) {
+    fn add(&mut self, published: i32, mut entry: EopEntry, group: Group, [a, b]: [f64; 2]) {
         if group == Group::Offsets {
             (entry.dx, entry.dy) = (a, b);
             [entry.dd_psi, entry.dd_epsilon] = self.conventions.to_nutation_offsets(entry.date, [a, b]);
@@ -106,7 +115,7 @@ impl File<'_, '_> {
             (entry.dd_psi, entry.dd_epsilon) = (a, b);
             [entry.dx, entry.dy] = self.conventions.to_pole_offsets(entry.date, [a, b]);
         }
-        self.parts.push(Part { mjd, entry, from: [(published, self.name); 3] });
+        self.parts.push(Part { entry, from: [(published, self.name); 3] });
     }
 }
 
@@ -154,7 +163,7 @@ impl File<'_, '_> {
                 Group::Nutation => (entry.dd_psi, entry.dd_epsilon) = (MILLI * ARC_SECOND * v[0], MILLI * ARC_SECOND * v[1]),
                 Group::Offsets => (entry.dx, entry.dy) = (MILLI * ARC_SECOND * v[0], MILLI * ARC_SECOND * v[1]),
             }
-            self.parts.push(Part { mjd, entry, from });
+            self.parts.push(Part { entry, from });
         }
         if self.parts.len() == start { Err("the last table is empty".into()) } else { Ok(()) }
     }
@@ -284,7 +293,7 @@ impl File<'_, '_> {
         for l in lines {
             let Some(Row { mjd, values: v, .. }) = line(l, 7)?.filter(|r| r.mjd >= first) else { continue };
             let entry = EopEntry { x: v[0] * ARC_SECOND, y: v[1] * ARC_SECOND, ut1_utc: v[2], lod: MILLI * v[4], ..self.day(mjd, itrf(mjd)) };
-            self.add(mjd, published, entry, if offsets { Group::Offsets } else { Group::Nutation }, [v[5], v[6]].map(|v| MILLI * ARC_SECOND * v));
+            self.add(published, entry, if offsets { Group::Offsets } else { Group::Nutation }, [v[5], v[6]].map(|v| MILLI * ARC_SECOND * v));
             if mjd >= last { return Ok(()); }
         }
         Err("final values are missing".into())
@@ -313,7 +322,7 @@ impl File<'_, '_> {
             if lod.is_nan() { return Err(format!("day {mjd} has no length")); }
             let mas = |v: f64| MILLI * ARC_SECOND * v;
             let entry = EopEntry { x: mas(v[0]), y: mas(v[1]), ut1_utc: MILLI * v[2], lod, ..self.day(mjd, itrf(mjd)) };
-            self.add(mjd, published, entry, Group::Offsets, [mas(v[3]), mas(v[4])]);
+            self.add(published, entry, Group::Offsets, [mas(v[3]), mas(v[4])]);
         }
         Ok(())
     }
@@ -385,7 +394,7 @@ impl File<'_, '_> {
         // Orekit does not use the rates of daily files
         let [x_rate, y_rate] = if with_rates { [x_rate, y_rate] } else { [f64::NAN; 2] };
         let entry = EopEntry { ut1_utc: day.ut1_utc, lod, x, y, x_rate, y_rate, ..self.day(mjd, itrf(mjd)) };
-        if dd_psi.is_nan() { self.add(mjd, mjd, entry, Group::Offsets, [dx, dy]); } else { self.add(mjd, mjd, entry, Group::Nutation, [dd_psi, dd_epsilon]); }
+        if dd_psi.is_nan() { self.add(mjd, entry, Group::Offsets, [dx, dy]); } else { self.add(mjd, entry, Group::Nutation, [dd_psi, dd_epsilon]); }
         Ok(())
     }
 }
@@ -446,7 +455,7 @@ impl File<'_, '_> {
             };
             let offsets = [number(offsets[0], ARC_SECOND)?, number(offsets[1], ARC_SECOND)?];
             if entry.ut1_utc.abs() > 1.0 || group == Group::Offsets && offsets.iter().any(|o| o.abs() > 0.01 * ARC_SECOND) { return Err(format!("line {}: values in thousandths of a second", n + 2)); }
-            self.add(mjd, mjd, entry, group, offsets);
+            self.add(mjd, entry, group, offsets);
         }
         if self.parts.len() == start { Err("there are no days".into()) } else { Ok(()) }
     }

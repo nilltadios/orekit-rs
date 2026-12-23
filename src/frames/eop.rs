@@ -36,6 +36,42 @@ pub struct Eop {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EopValues { pub ut1_utc: f64, pub lod: f64, pub x: f64, pub y: f64, pub dx: f64, pub dy: f64 }
 
+/// The days of a file for [`Eop::parse_finals`].
+pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str, versions: &ItrfVersions) -> Result<Vec<EopEntry>, String> {
+    let mut itrf = versions.of_file(name);
+    let mas = 1.0e-3 * ARC_SECOND;
+    let mut entries: Vec<EopEntry> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let part = |a: usize, b: usize| if line.len() >= b { line[a..b].trim() } else { "" };
+        let num = |s: &str| s.parse::<f64>().map_err(|_| format!("finals2000A line {}: bad number {s:?}", n + 1));
+        // Bulletin B fields, else Bulletin A fields, else zero
+        let pick = |b: (usize, usize), a: (usize, usize), scale: f64| -> Result<f64, String> {
+            let (b, a) = (part(b.0, b.1), part(a.0, a.1));
+            if !b.is_empty() { Ok(scale * num(b)?) } else if !a.is_empty() { Ok(scale * num(a)?) } else { Ok(0.0) }
+        };
+        if !line.is_ascii() || line.len() < 15 { return Err(format!("finals2000A line {}: too short", n + 1)); }
+        let date = Date::from_mjd(num(part(7, 15))? as i32);
+        let time = DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
+        let lod = part(79, 86);
+        let epoch = Scale::Utc(utc).to_epoch(&time);
+        // the two files differ in the meaning of these columns only
+        let offsets = [pick((165, 175), (97, 106), mas)?, pick((175, 185), (116, 125), mas)?];
+        let blank = part(165, 185).is_empty() && part(95, 134).is_empty();
+        let ([dx, dy], [dd_psi, dd_epsilon]) = if blank { (offsets, offsets) }
+            else if conventions == Conventions::Iers1996 { (conventions.to_pole_offsets(epoch, offsets), offsets) }
+            else { (offsets, conventions.to_nutation_offsets(epoch, offsets)) };
+        entries.push(EopEntry {
+            date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon,
+            x: pick((134, 144), (17, 27), ARC_SECOND)?,
+            y: pick((144, 154), (36, 46), ARC_SECOND)?,
+            ut1_utc: pick((154, 165), (58, 68), 1.0)?,
+            lod: if lod.is_empty() { f64::NAN } else { 1.0e-3 * num(lod)? },
+            x_rate: f64::NAN, y_rate: f64::NAN,
+        });
+    }
+    Ok(entries)
+}
+
 impl Eop {
     pub const EMPTY: Self = Self { entries: Vec::new(), conventions: Conventions::Iers2010, tides: false, corrected: true };
 
@@ -50,38 +86,7 @@ impl Eop {
     /// Reads the fixed-column IERS format: `finals.all` for the 1996 conventions, `finals2000A.all` for the others.
     /// Bulletin B values win over Bulletin A. Like Orekit, blank fields after the end of the predictions are read as zero.
     pub fn parse_finals(text: &str, utc: &Utc, conventions: Conventions, tides: bool, name: &str, versions: &ItrfVersions) -> Result<Self, String> {
-        let mut itrf = versions.of_file(name);
-        let mas = 1.0e-3 * ARC_SECOND;
-        let mut entries: Vec<EopEntry> = Vec::new();
-        for (n, line) in text.lines().enumerate() {
-            let part = |a: usize, b: usize| if line.len() >= b { line[a..b].trim() } else { "" };
-            let num = |s: &str| s.parse::<f64>().map_err(|_| format!("finals2000A line {}: bad number {s:?}", n + 1));
-            // Bulletin B fields, else Bulletin A fields, else zero
-            let pick = |b: (usize, usize), a: (usize, usize), scale: f64| -> Result<f64, String> {
-                let (b, a) = (part(b.0, b.1), part(a.0, a.1));
-                if !b.is_empty() { Ok(scale * num(b)?) } else if !a.is_empty() { Ok(scale * num(a)?) } else { Ok(0.0) }
-            };
-            if !line.is_ascii() || line.len() < 15 { return Err(format!("finals2000A line {}: too short", n + 1)); }
-            let date = Date::from_mjd(num(part(7, 15))? as i32);
-            let time = DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
-            let lod = part(79, 86);
-            let epoch = Scale::Utc(utc).to_epoch(&time);
-            // the two files differ in the meaning of these columns only
-            let offsets = [pick((165, 175), (97, 106), mas)?, pick((175, 185), (116, 125), mas)?];
-            let blank = part(165, 185).is_empty() && part(95, 134).is_empty();
-            let ([dx, dy], [dd_psi, dd_epsilon]) = if blank { (offsets, offsets) }
-                else if conventions == Conventions::Iers1996 { (conventions.to_pole_offsets(epoch, offsets), offsets) }
-                else { (offsets, conventions.to_nutation_offsets(epoch, offsets)) };
-            entries.push(EopEntry {
-                date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon,
-                x: pick((134, 144), (17, 27), ARC_SECOND)?,
-                y: pick((144, 154), (36, 46), ARC_SECOND)?,
-                ut1_utc: pick((154, 165), (58, 68), 1.0)?,
-                lod: if lod.is_empty() { f64::NAN } else { 1.0e-3 * num(lod)? },
-                x_rate: f64::NAN, y_rate: f64::NAN,
-            });
-        }
-        Self::new(entries, conventions, tides)
+        Self::new(finals(text, utc, conventions, name, versions)?, conventions, tides)
     }
 
     /// From one entry per day in order of time. A missing (NaN) length of day or pole rate comes from the days around.
