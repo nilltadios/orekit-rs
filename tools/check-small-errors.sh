@@ -88,7 +88,7 @@ m=src/measurements.rs
 try Measurement $m "T { (c * t + b) * t + a }" "T { c * t * t + (b * t + a) }"
 try Measurement $m "first.clock.offset(here)) - (there.since(sent)" "first.clock.offset(sent)) - (there.since(sent)"
 m=src/measurements/partials.rs
-try Measurement $m "let emitter_first = N > 6 &&" "let emitter_first = N > 99 &&"
+try Measurement $m "date, swapped, [9, 3])?" "date, chosen, [9, 3])?"
 try Measurement $m "row.d[9..21].rotate_left(6);" "row.d[9..21].rotate_left(0);"
 try Measurement $m "unknowns.number(15, ambiguity)" "number(ambiguity)"
 try Measurement $m "Triple(unknowns.three(i + 3, [x, y, z]))" "Triple(unknowns.three(i + 3, [y, x, z]))"
@@ -110,7 +110,7 @@ try Correction $m "((turns + number(0.11)) / 0.0137).inverse()" "number(0.0137) 
 try Correction $m "number(50400.0)" "number(50400.1)"
 try Correction $m "(number(0.53) - turns).powi(3) * 16.0" "(number(0.53) - turns).square() * (number(0.53) - turns) * 16.0"
 m=src/measurements/correction/ends.rs
-try Correction $m "log((sum + d) / (sum - d))" "(log(sum + d) - log(sum - d))"
+try Correction $m "log((sum + d) / (sum - d))" "log(sum / (sum - d))"
 try Correction $m "Some(own * C)" "None"
 try Correction $m "[ends.len() - 2, ends.len() - 1].map" "[0, 1].map"
 try Correction $m "let End { position, velocity, .. } = ends[ends.len() - 2];" "let End { position, velocity, .. } = ends[ends.len() - 1];"
@@ -122,12 +122,12 @@ m=src/measurements/correction/angles.rs
 try Correction $m "station.after(case.earth.gcrf_to_itrf(case.date, None).rotation)" "station.after(case.earth.gcrf_to_itrf(state.date, None).rotation)"
 try Correction $m "itrf(observer.clock.correct(case.date))" "itrf(case.date)"
 try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotient(direction.dot(v), slower + slower) + T::ONE"
-try Correction $m "(V::from(barycenter) - velocity).scale" "V::from(barycenter).scale"
+try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
 m=src/measurements/correction/links.rs
 try Correction $m "Some(traced.turn.since(s.date))" "None"
 try Correction $m "axes(0, own, first)?, axes(1, other, second)?], [own.center, other.center]" "axes(1, other, second)?, axes(0, own, first)?], [own.center, other.center]"
 try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
-try Correction src/measurements/passage.rs "Some(End::values(date, (there.p, there.v)))" "Some(End::values(date, (there.p, satellite.after(date.since(satellite.date))?.velocity.into())))"
+try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
 m=src/estimation/batch.rs
 try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
@@ -148,7 +148,7 @@ try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
 try Estimation $m "let left_out = o.is_outlier(&predicted, self.count + 1, None)" "let left_out = o.is_outlier(&predicted, self.count, None)"
 try Estimation src/estimation/unscented.rs "o.is_outlier(&last, self.count + 1, None)" "o.is_outlier(&predicted, self.count + 1, None)"
-try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "1.0 - alpha * alpha + beta"
+try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "(1.0 - alpha * alpha)"
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
 try Estimation src/estimation/unscented.rs "for point in &mut *others { point[i] -= *x; }" ""
 try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.state)"
@@ -262,6 +262,7 @@ try Generation $m "steps.push((previous, end));" "if end != previous { steps.pus
 try Generation $m "let date = start.shifted(wanted[i].since(*start));" "let date = wanted[i];"
 try Generation $m "*near = first[0]" "*near = 0.0"
 try Generation $m "position(|i| i == all).unwrap_or(0)" "position(|i| i == all)?"
+try Generation $m "clock: at(i).clock, .." ".."
 try Generation $m "vec![a.after(turn.since(a.date))?, b.after(turn.since(b.date))?]" "vec![a, b]"
 try Generation src/propagation/mod.rs "chain(o.events.iter().map(|e| e.t))" "chain([])"
 m=src/crd.rs
