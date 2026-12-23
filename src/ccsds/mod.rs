@@ -25,6 +25,7 @@ pub use ocm::{History, Ocm};
 pub use odm::{Defaults, Omm, Opm, Segment, User};
 pub use tdm::{Tdm, Track, KINDS};
 pub use turn::Motion;
+pub(crate) use turn::{Sample, MOST_CONDITIONS};
 
 use crate::time::Epoch;
 

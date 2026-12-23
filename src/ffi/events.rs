@@ -147,17 +147,17 @@ fn detectors(code: &[i64], ellipsoid: Ellipsoid) -> Option<Vec<Detector>> {
 /// Satellites: `kind` is 0 for two-line elements and 1 for analytical models, both behind `models`, or 2 for `n` Keplerian
 /// orbits in GCRF, with mean anomaly at `starts`. `mu` is the central attraction, except for two-line elements.
 #[repr(C)]
-pub struct Moving { kind: i64, models: *const std::ffi::c_void, mu: f64, n: usize, elements: *const [f64; 6], starts: *const Epoch }
+pub struct Moving { kind: i64, models: *const std::ffi::c_void, pub(super) mu: f64, n: usize, elements: *const [f64; 6], starts: *const Epoch }
 
-type Orbits = Vec<(Epoch, Keplerian)>;
+pub(super) type Orbits = Vec<(Epoch, Keplerian)>;
 
 impl Moving {
-    unsafe fn orbits(&self) -> Orbits {
+    pub(super) unsafe fn orbits(&self) -> Orbits {
         if self.kind != 2 || self.n == 0 { return Vec::new(); }
         let (elements, starts) = unsafe { (slice::from_raw_parts(self.elements, self.n), slice::from_raw_parts(self.starts, self.n)) };
         starts.iter().zip(elements).map(|(&d, &e)| (d, Keplerian::new(e, Anomaly::Mean))).collect()
     }
-    unsafe fn fleet<'a>(&self, orbits: &'a Orbits) -> Fleet<'a> {
+    pub(super) unsafe fn fleet<'a>(&self, orbits: &'a Orbits) -> Fleet<'a> {
         let mu = self.mu;
         match self.kind {
             0 => Fleet::Tle(unsafe { &*self.models.cast::<Vec<Sgp4>>() }),
@@ -173,14 +173,14 @@ impl Moving {
 /// Detectors in `code` and what they need: the shape of the Earth, bodies, the satellites that they compare the watched ones with,
 /// and the attitude of those that they watch.
 #[repr(C)]
-pub struct Watcher<'a> { radius: f64, flattening: f64, ephemeris: Option<&'a Ephemeris>, others: &'a Moving, attitude: i64, axes: [f64; 4],
+pub struct Watcher<'a> { radius: f64, flattening: f64, ephemeris: Option<&'a Ephemeris>, pub(super) others: &'a Moving, attitude: i64, axes: [f64; 4],
     length: usize, code: *const i64 }
 
-type Grids = Option<(NutationGrid, TemeGrid)>;
+pub(super) type Grids = Option<(NutationGrid, TemeGrid)>;
 
 impl<'a> Watcher<'a> {
     /// `orbits` are those of the others.
-    unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
+    pub(super) unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
         let ellipsoid = Ellipsoid { radius: self.radius, flattening: self.flattening };
         let attitude = attitude(i32::try_from(self.attitude).ok()?, &self.axes, ellipsoid)?;
         let others = unsafe { self.others.fleet(orbits) };
@@ -189,7 +189,7 @@ impl<'a> Watcher<'a> {
     }
 }
 
-fn grids(fast: bool, from: Epoch, to: Epoch) -> Grids { fast.then(|| (NutationGrid::new(from, to), TemeGrid::new(from, to))) }
+pub(super) fn grids(fast: bool, from: Epoch, to: Epoch) -> Grids { fast.then(|| (NutationGrid::new(from, to), TemeGrid::new(from, to))) }
 
 /// `change` is 1 if the measure increases, 0 if it decreases, 2 at the end of a propagation that the event before has
 /// stopped and -1 if the propagation failed, at that date if it is known, else at the start.

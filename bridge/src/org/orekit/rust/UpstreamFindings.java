@@ -1506,6 +1506,37 @@ public final class UpstreamFindings {
         System.out.printf("NEW-3 F10 from one JB2008SpaceEnvironmentData: %d of %d values are different in several threads (varies), by up to %.0f sfu%n", off.length, n, java.util.Arrays.stream(off).max().orElse(0));
     }
 
+    static void torqueFree() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        org.orekit.frames.Frame gcrf = FramesFactory.getGCRF();
+        var inertia = new org.orekit.attitudes.Inertia(new org.orekit.attitudes.InertiaAxis(1, Vector3D.PLUS_I), new org.orekit.attitudes.InertiaAxis(2, Vector3D.PLUS_J),
+            new org.orekit.attitudes.InertiaAxis(3, Vector3D.PLUS_K));
+        Vector3D w = new Vector3D(0.1, 0.2, 0.4);
+        var law = new org.orekit.attitudes.TorqueFree(new org.orekit.attitudes.Attitude(start, gcrf, Rotation.IDENTITY, w, Vector3D.ZERO), inertia);
+        // Euler's equations for these moments
+        Vector3D euler = new Vector3D((2 - 3) * w.getY() * w.getZ() / 1, (3 - 1) * w.getZ() * w.getX() / 2, (1 - 2) * w.getX() * w.getY() / 3);
+        Vector3D change = new Vector3D(1 / 0.002, law.getAttitude(null, start.shiftedBy(0.001), gcrf).getSpin().subtract(law.getAttitude(null, start.shiftedBy(-0.001), gcrf).getSpin()));
+        Vector3D given = law.getAttitude(null, start, gcrf).getRotationAcceleration();
+        System.out.println("NEW-6 rotation acceleration of TorqueFree " + given + ", change of its rate per second " + change + ", by Euler's equations " + euler);
+        var r = new java.util.SplittableRandom(1);
+        for (int axis : new int[] {0, 2}) {
+            int n = 2000, failed = 0, nothing = 0;
+            java.util.Set<String> messages = new java.util.TreeSet<>();
+            for (int k = 0; k < n; k++) {
+                double[] m = r.doubles(3, 1, 3).sorted().toArray(), v = new double[3];
+                v[axis] = r.nextDouble(0.01, 0.1);
+                var body = new org.orekit.attitudes.Inertia(new org.orekit.attitudes.InertiaAxis(m[0], Vector3D.PLUS_I), new org.orekit.attitudes.InertiaAxis(m[1], Vector3D.PLUS_J),
+                    new org.orekit.attitudes.InertiaAxis(m[2], Vector3D.PLUS_K));
+                try {
+                    var turning = new org.orekit.attitudes.TorqueFree(new org.orekit.attitudes.Attitude(start, gcrf, Rotation.IDENTITY, new Vector3D(v), Vector3D.ZERO), body);
+                    if (Double.isNaN(turning.getAttitude(null, start.shiftedBy(10), gcrf).getRotation().getQ0())) nothing++;
+                } catch (org.hipparchus.exception.MathRuntimeException e) { failed++; messages.add(e.getMessage()); }
+            }
+            System.out.printf("NEW-7 TorqueFree for a spin exactly around the axis of the %s moment: %d of %d bodies fail, %d more have no attitude after 10 s; %s%n",
+                axis == 0 ? "smallest" : "largest", failed, n, nothing, messages.stream().limit(3).toList());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1513,6 +1544,7 @@ public final class UpstreamFindings {
         lessCommonForces();
         sharedSolarIndices();
         empiricalAccelerations();
+        torqueFree();
         partials();
         shadow();
         ccsdsMessages();

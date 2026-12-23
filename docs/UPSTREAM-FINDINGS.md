@@ -395,6 +395,13 @@ replacing it, which is the same as a time that is 1 s longer. With the parameter
 **NEW-5. The integration does not restart where one empirical acceleration follows another.** `TimeSpanParametricAcceleration` has no event detector for the dates of its changes, where
 `TimeSpanDragForce` has one, so that a step can lie across the jump. The port copies this.
 
+**NEW-6. `TorqueFree` gives a wrong rotation acceleration around the first two axes.** For moments of inertia of 1, 2 and 3 and a rate of (0.1, 0.2, 0.4) rad/s, `getRotationAcceleration()` is
+(0.04, -0.08, -0.00667) rad/s2, but the rates that it gives itself change by (-0.08, 0.04, -0.00667) rad/s2, as Euler's equations say: the first two have the terms of the other axis. Rotation and rate are not affected.
+The port copies this.
+
+**NEW-7. `TorqueFree` fails for many bodies that turn exactly around the axis of their smallest or largest moment.** With random moments between 1 and 3 and random rates around the first axis, the constructor throws
+"NaN appears during integration near time NaN" for 370 of 2000 bodies, and 333 more have an attitude that is not a number after 10 s. Around the axis of the largest moment these are 371 and 270. The port gives not a number too.
+
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.
 The last steps are small, so the effect is too: in one fit the bias is 7.22400767e-4 in the optimum and 7.22400816e-4 by its driver. The port gives the biases and estimates of the optimum, but the covariance of Orekit.

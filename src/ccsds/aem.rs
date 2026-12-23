@@ -194,7 +194,7 @@ impl Attitudes {
             *s = Sample { dt: epoch.since(date), gap: epoch.since(previous), motion: Motion::from_slice(row) };
             previous = epoch;
         }
-        let found = Motion::interpolate(samples, self.layout.kind.has_rates());
+        let found = Motion::interpolate(samples, 1 + self.layout.kind.has_rates() as usize);
         Ok(found.map(|m| if self.layout.to_body { m } else { m.revert() }))
     }
 

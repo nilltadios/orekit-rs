@@ -37,6 +37,25 @@ impl Ellipsoid {
         Vector3::new(r * cl, r * sl, (ratio * ratio * n + g.altitude) * sp)
     }
 
+    /// Where a line crosses the ellipsoid, on the side of `close`.
+    pub fn crossing(&self, point: Vector3, direction: Vector3, close: Vector3) -> Option<Vector3> {
+        let e2 = self.flattening * (2.0 - self.flattening);
+        let g = 1.0 - self.flattening;
+        let (g2, d) = (g * g, direction);
+        let p = Vector3::combine([1.0, -point.dot(d) / d.norm_sq()], [point, d]);
+        let d = d.scale(1.0 / d.norm_sq().sqrt());
+        let a = 1.0 - e2 * (d.x * d.x + d.y * d.y);
+        let b = -(g2 * (p.x * d.x + p.y * d.y) + p.z * d.z);
+        let c = g2 * (p.x * p.x + p.y * p.y - self.radius * self.radius) + p.z * p.z;
+        let (b2, ac) = (b * b, a * c);
+        if b2 < ac { return None; }
+        let s = (b2 - ac).sqrt();
+        let near = if b < 0.0 { (b - s) / a } else { c / (b + s) };
+        let far = c / (a * near);
+        let start = (close - p).dot(d);
+        Some(Vector3::combine([1.0, if (near - start).abs() < (far - start).abs() { near } else { far }], [p, d]))
+    }
+
     /// Geodetic coordinates of an Earth-fixed position, by Fukushima's iteration (2006).
     pub fn geodetic(&self, p: Vector3) -> Geodetic {
         const THRESHOLD: f64 = 1.0e-4;

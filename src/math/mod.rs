@@ -1,6 +1,7 @@
 //! Math kernel: elementary functions, vectors and rotations with Hipparchus' exact rounding.
 // FastMath writes these constants out in digits; so does this copy.
 #[allow(clippy::approx_constant)]
+pub mod elliptic;
 pub mod fast;
 pub mod gradient;
 pub mod hermite;
