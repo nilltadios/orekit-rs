@@ -22,6 +22,8 @@ try() { # test, file, text to replace (must occur once), new text
   # a thrust that would become negative
   [[ $test == Estimation && $2 =~ least ]] && cases=12
   [[ $test == InitialOrbit ]] && cases=3000
+  # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
+  [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd ]] && cases=1000
   [[ -z $only || $only == "$test" ]] || return
