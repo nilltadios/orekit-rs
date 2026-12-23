@@ -13,6 +13,7 @@ import static java.lang.foreign.ValueLayout.*;
 /** Semi-analytical propagation of mean elements in GCRF: the counterpart of {@code DSSTPropagator}. */
 public final class RustMeanElements {
     private static final MethodHandle RATES = Native.bind("orekit_rs_mean_rates", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle PARTIALS = Native.bind("orekit_rs_mean_partials", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle CONVERT = Native.bind("orekit_rs_convert_mean", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS));
     private static final int JOB = 32 + 25 * 8;
@@ -91,6 +92,16 @@ public final class RustMeanElements {
             MemorySegment out = arena.allocate(48L * n, 8);
             RATES.invokeExact(c.handle, set.write(arena), (long) n, writeJobs(arena, jobs), write(arena, at), out);
             return IntStream.range(0, n).mapToObj(i -> out.asSlice(48L * i, 48).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /** Derivatives of the rates with the central attraction, and then of the short-period terms, for one state after the other, by rows. Forces on the surface are left out. */
+    public static double[][][] partials(RustContext c, Settings set, List<Job> jobs, List<Mean> at) {
+        int n = at.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(576L * n, 8);
+            PARTIALS.invokeExact(c.handle, set.write(arena), (long) n, writeJobs(arena, jobs), write(arena, at), out);
+            return IntStream.range(0, 2 * n).mapToObj(i -> IntStream.range(0, 6).mapToObj(j -> out.asSlice(288L * i + 48L * j, 48).toArray(JAVA_DOUBLE)).toArray(double[][]::new)).toArray(double[][][]::new);
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 

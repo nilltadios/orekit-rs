@@ -9,7 +9,7 @@ mod smoother;
 mod unscented;
 pub use batch::{fit, Fit, Limits, Method};
 pub use filter::{Filter, Filtered};
-pub use mean::{MeanFilter, MeanFiltered, MeanModel};
+pub use mean::{MeanFiltered, MeanModel};
 pub use noise::Noise;
 pub use smoother::Smoothed;
 pub use unscented::Spread;

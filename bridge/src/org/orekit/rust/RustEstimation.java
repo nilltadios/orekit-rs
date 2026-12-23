@@ -143,7 +143,8 @@ public final class RustEstimation {
     public record MeanFiltered(int code, AbsoluteDate date, double[] last, double[][] after) { }
 
     /**
-     * The counterpart of {@code SemiAnalyticalUnscentedKalmanEstimator} with a builder that propagates mean elements. Takes the measurements in the order of time.
+     * The counterpart of {@code SemiAnalyticalUnscentedKalmanEstimator}, or without {@code spread} of {@code SemiAnalyticalKalmanEstimator}, with a builder that propagates mean elements. Takes the measurements in the order of time.
+     * The latter works with the attraction of bodies only, and fails with forces on the surface.
      * @param guess its end is not used
      * @param scale the position scale of the orbit factory (m)
      * @param covariance of the mean elements
@@ -151,7 +152,7 @@ public final class RustEstimation {
      */
     public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment last = arena.allocate(64, 8), out = arena.allocate(480L * all.size(), 8), numbers = arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
+            MemorySegment last = arena.allocate(64, 8), out = arena.allocate(480L * all.size(), 8), numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, java.util.stream.Stream.of(covariance, noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
             MemorySegment grows = growing == null ? MemorySegment.NULL : growing.write(arena);
             int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, observations(arena, all), numbers, first,

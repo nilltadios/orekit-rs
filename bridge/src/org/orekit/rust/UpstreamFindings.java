@@ -1850,6 +1850,40 @@ public final class UpstreamFindings {
             }
             System.out.printf("NEW-4 a perfect orbit and 50 ranges with a bias of 50 m, extended filter over mean elements: finds a bias of %.3f m and changes the semi-major axis by %.3f m%n", driver.getValue(), change);
         }
+        AbsoluteDate later = start.shiftedBy(3600);
+        var station = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(0.5, 1, 100), "station"));
+        for (var d : station.getParametersDrivers()) d.setReferenceDate(start);
+        var high = new EquinoctialOrbit(4.2e7, 0.1, 0.2, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, mu);
+        var range = new Range(station, true, later, 0, 1, 1, satellite);
+        java.util.function.ToDoubleFunction<Orbit> measured = o -> range.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(o)}).getEstimatedValue()[0];
+        double[] by = new double[1];
+        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(high, 1, PositionAngleType.MEAN), new DormandPrince853IntegratorBuilder(1, 1000, 0.001), PropagationType.MEAN, PropagationType.MEAN);
+        var filter = new SemiAnalyticalKalmanEstimatorBuilder().addPropagationConfiguration(builder, new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(6).scalarMultiply(1e-20))).build();
+        filter.setObserver(e -> { if (e.getCurrentMeasurementNumber() == 1) by[0] = e.getPhysicalMeasurementJacobian().getEntry(0, 1); });
+        filter.processMeasurements(new ArrayList<>(List.of(range, new Range(station, true, start.shiftedBy(7200), 0, 1, 1, satellite))));
+        double[] around = new double[2];
+        for (int k = 0; k < 2; k++) around[k] = measured.applyAsDouble(new EquinoctialOrbit(4.2e7, 0.1 + (k - 0.5) * 2e-6, 0.2, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, mu).shiftedBy(3600));
+        System.out.printf("NEW-6 derivative of a range to a high satellite with respect to ex at that date: %.0f m in the extended filter over mean elements, %.0f m by finite differences%n", by[0], (around[1] - around[0]) / 2e-6);
+        var zonal = new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(2, 0));
+        var dsst = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(1, 86400, 1e-6, 1e-12), PropagationType.MEAN);
+        dsst.addForceModel(zonal);
+        dsst.setInitialState(new SpacecraftState(truth), PropagationType.MEAN);
+        SpacecraftState[] mean = {new SpacecraftState(truth), dsst.propagate(start.shiftedBy(43200)), dsst.propagate(start.shiftedBy(86400))};
+        var numbers = Binary64Field.getInstance();
+        Binary64[] fieldParameters = zonal.getParameters(numbers);
+        double[][] ix = new double[2][];
+        for (int k = 0; k < 2; k++) {
+            // terms for the beginning and the end of a step, or only for the date itself
+            int[] dates = k == 0 ? new int[] {0, 2} : new int[] {1};
+            var plain = zonal.initializeShortPeriodTerms(new org.orekit.propagation.semianalytical.dsst.utilities.AuxiliaryElements(mean[1].getOrbit(), 1), PropagationType.OSCULATING, zonal.getParameters());
+            var derived = zonal.initializeShortPeriodTerms(new org.orekit.propagation.semianalytical.dsst.utilities.FieldAuxiliaryElements<>(new FieldEquinoctialOrbit<>(numbers, mean[1].getOrbit()), 1), PropagationType.OSCULATING, fieldParameters);
+            for (int d : dates) {
+                zonal.updateShortPeriodTerms(zonal.getParameters(), mean[d]);
+                zonal.updateShortPeriodTerms(fieldParameters, new FieldSpacecraftState<>(numbers, mean[d]));
+            }
+            ix[k] = new double[] {plain.get(0).value(mean[1].getOrbit())[3], derived.get(0).value(new FieldEquinoctialOrbit<>(numbers, mean[1].getOrbit()))[3].getReal()};
+        }
+        System.out.printf("NEW-7 short-period term of hx by J2 in the middle of a step of a day: %.4e for plain numbers, %.4e for those of a field, %.4e and %.4e with terms made for that date%n", ix[0][0], ix[0][1], ix[1][0], ix[1][1]);
         var r = new SplittableRandom(1);
         for (int i = 0; i < 100_000; i++) {
             double t = 60 + Math.pow(10, 1 + 4 * r.nextDouble());

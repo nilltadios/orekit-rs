@@ -149,15 +149,17 @@ pub fn jacobi(degree: i32, v: i32, w: i32) -> Option<Polynomial> {
 }
 
 /// Value and derivative, rounded as in Orekit.
-pub fn value_and_slope(p: &Polynomial, x: f64) -> (f64, f64) {
+pub(crate) fn value_and_slope<T: Term>(p: &Polynomial, x: T) -> (T, T) { T::either(|| plain_value_and_slope(p, x), || p.value_and_slope_at(x)) }
+
+fn plain_value_and_slope<T: Term>(p: &Polynomial, x: T) -> (T, T) {
     let c = p.coefficients();
     let degree = c.len() - 1;
-    let (mut value, mut slope) = (c[degree], c[degree] * degree as f64);
+    let (mut value, mut slope) = (T::constant(c[degree]), T::constant(c[degree] * degree as f64));
     for j in (1..degree).rev() {
-        value = value * x + c[j];
-        slope = slope * x + c[j] * j as f64;
+        value = value * x + T::constant(c[j]);
+        slope = slope * x + T::constant(c[j] * j as f64);
     }
-    if degree > 0 { value = value * x + c[0]; }
+    if degree > 0 { value = value * x + T::constant(c[0]); }
     (value, slope)
 }
 

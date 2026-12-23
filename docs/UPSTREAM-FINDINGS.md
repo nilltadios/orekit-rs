@@ -758,6 +758,14 @@ is -629 m and changes the semi-major axis by 535 m: after each step `updateParam
 the last measurement, but by rounding another, tiny one may follow. After a perfect position, one that is 100 m off changes the semi-major axis by 47.204 m if it comes 63.134945819 s later, but by 23.605 m if it comes one second after that.
 Both filters do this. The port copies this.
 
+**NEW-6. The extended filter over mean elements takes derivatives of the orbit at another date than that of the measurement.** `SemiAnalyticalKalmanModel.getMeasurementMatrix` multiplies the derivatives of the measurement for position and velocity
+by the Jacobian of `predictedMeasurement.getStates()[0]`, which is where the satellite was when it sent or returned the signal. For a two-way range to a satellite at 42,000 km its derivative with respect to ex at the date of the range
+is -42,169,259 m in the filter, and -42,169,313 m by finite differences. The port copies this.
+
+**NEW-7. Short-period terms with derivatives come from the beginning of a step, those without from its end.** If the coefficients are made for a single state, as `SemiAnalyticalMeasurementHandler` does after each step, `createSlot` uses them for all dates,
+but `createSlot` for fields only from the date of the state on. So within a step, `DSSTZonal` still uses those of the step before (`DSSTTesseral` and `DSSTThirdBody` have the same code). In the middle of a step of a day, the term of hx by J2 is 1.04e-5 for plain numbers,
+-7.58e-6 for those of a field, and 1.40e-6 with coefficients made for that date. The extended filter over mean elements thus takes derivatives of other terms than it uses. The port copies this.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

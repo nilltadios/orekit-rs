@@ -1,5 +1,6 @@
 //! Measurements with their derivatives with respect to the state of the satellite. Their values are rounded differently from those
 //! without derivatives, as in Orekit.
+use super::ellipse::Ellipse;
 use super::passage::Passage;
 use super::{ahead, faster, has_other_forces, oneway, ulp, Clock, Kind, Observer, Satellite, C, PER_C};
 use crate::frames::dual::Timed;
@@ -62,18 +63,22 @@ impl<const N: usize> Moment<N> {
 
 /// Position, velocity and acceleration, at a date.
 #[derive(Clone, Copy)]
-pub(super) struct Orbit<const N: usize> { pub date: Moment<N>, pub p: V<N>, pub v: V<N>, a: V<N>, mu: f64 }
+pub(super) struct Orbit<const N: usize> { pub date: Moment<N>, pub p: V<N>, pub v: V<N>, a: V<N>, mu: f64,
+    /// See [`Satellite::elements`].
+    elements: Option<Ellipse<N>> }
 
 impl<const N: usize> Orbit<N> {
     /// The variables are position and velocity, from number `first`.
     pub fn of(s: &Satellite, first: usize) -> Self {
-        Self { date: Moment::still(s.date), p: V::variables(first, s.position), v: V::variables(first + 3, s.velocity), a: s.acceleration.into(), mu: s.mu }
+        let (p, v) = (V::variables(first, s.position), V::variables(first + 3, s.velocity));
+        Self { date: Moment::still(s.date), p, v, a: s.acceleration.into(), mu: s.mu, elements: s.elements.map(|_| Ellipse::new(p, v, s.mu)) }
     }
     /// With the central attraction in the acceleration, also if none is given.
     pub fn whole(s: &Satellite, first: usize) -> Self { Self::of(&Satellite { acceleration: s.whole_acceleration(), ..*s }, first) }
     pub fn fixed(s: &Satellite) -> Self { Self { p: s.position.into(), v: s.velocity.into(), ..Self::whole(s, 0) } }
     pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
         let date = self.date.later(dt);
+        if let Some(e) = self.elements { return self.on(if dt == Gradient::ZERO { e } else { e.shifted(dt)? }, date); }
         if dt == Gradient::ZERO { return Some(Self { date, ..self }); }
         let mu = number(self.mu);
         let (p, v) = two_body(self.p, self.v, mu, dt)?;
@@ -85,6 +90,12 @@ impl<const N: usize> Orbit<N> {
         let r2 = q.norm_sq();
         Some(Self { date, p: q, v: w, a: other + p.scale(-mu / (r2.sqrt() * r2)), ..self })
     }
+    /// The same, but moved by its position and velocity whatever the state is given by.
+    pub fn by_position(self) -> Self { Self { elements: None, ..self } }
+    fn on(self, e: Ellipse<N>, date: Moment<N>) -> Option<Self> {
+        let (p, v) = e.place()?;
+        Some(Self { date, p, v, elements: Some(e), ..self })
+    }
     pub fn position(self, at: Moment<N>) -> Option<V<N>> { Some(self.shifted(at.since(self.date))?.p) }
     /// Later with the same acceleration all the way, instead of on an orbit.
     pub fn straight(self, dt: Gradient<N>) -> Self {
@@ -95,8 +106,10 @@ impl<const N: usize> Orbit<N> {
     pub fn at(self, date: Moment<N>) -> Option<Self> {
         let whole = date.date.since_exact(self.date.date);
         let rest = date.since(self.date) - number(whole.to_f64());
-        let there = self.shifted(number(whole.to_f64()))?;
-        Self { date: Moment { date: self.date.date.shifted_exact(whole), ..self.date }, ..there }.shifted(rest)
+        let (first, date) = (number(whole.to_f64()), Moment { date: self.date.date.shifted_exact(whole), ..self.date });
+        // Orekit does this even for no time at all
+        if let Some(e) = self.elements { return Self { elements: Some(e.shifted(first)?), date, ..self }.shifted(rest); }
+        Self { date, ..self.shifted(first)? }.shifted(rest)
     }
 }
 
@@ -416,7 +429,7 @@ mod tests {
     /// Values of signals between a satellite and a point that does not move.
     fn values(state: [f64; 6], a: Vector3, date: Epoch) -> [G; 4] {
         let (p, v) = (Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5]));
-        let orbit = Orbit { date: Moment::still(Epoch::J2000), p: V::variables(0, p), v: V::variables(3, v), a: a.into(), mu: 3.986004415e14 };
+        let orbit = Orbit { date: Moment::still(Epoch::J2000), p: V::variables(0, p), v: V::variables(3, v), a: a.into(), mu: 3.986004415e14, elements: None };
         let receiver = V::from(Vector3::new(4e6, 4.9e6, 0.7e6));
         let signal = Signal { orbit, date: Moment::still(date), receiver };
         let [up, down] = signal.return_trip(Moment::still(date), None, |_| Some(receiver)).unwrap();

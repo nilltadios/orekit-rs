@@ -116,7 +116,7 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
     let stations = stations(kind, observer, &medium);
     if stations[0].is_none() { return Some(None); }
     let satellite = case.passage.satellite(case.satellite)?;
-    let orbit = Orbit::of(&satellite, 0);
+    let orbit = Orbit::of(&satellite, 0).by_position();
     let mut value = rows[0].v;
     let mut whole = number(0.0);
     for (station, sign, first) in stations.into_iter().flatten() {

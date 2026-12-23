@@ -93,26 +93,9 @@ impl<'a> Filter<'a> {
             let point: Vec<f64> = self.point.iter().enumerate().map(|(i, x)| if i < 6 { 0.0 } else { *x }).collect();
             before = Some(Predicted::new(&point, &covariance, transposed(&cross))?);
         }
-        let mut difference = product(&sight, &by_transposed(&covariance, &sight, dot));
-        for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
-
-        let expected: Vec<f64> = (0..width).map(|j| difference[j][j].sqrt()).collect();
-        let left_out = o.is_outlier(&predicted, self.count + 1, None) || o.is_outlier(&predicted, self.count + 1, Some(&expected));
-        let mut change = vec![0.0; self.unknowns.len()];
-        if !left_out {
-            let mut gain = product(&sight, &covariance);
-            if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
-            let gain = transposed(&gain);
-            let innovation: Vec<f64> = (0..width).map(|j| (o.value[j] - predicted[j]) / o.sigma[j]).collect();
-            for (c, row) in change.iter_mut().zip(&gain) { *c = dot_by_four(row, &innovation); }
-            let mut rest = product(&gain, &sight);
-            for (i, row) in rest.iter_mut().enumerate() {
-                for x in &mut *row { *x = -*x; }
-                row[i] += 1.0;
-            }
-            covariance = by_transposed(&product(&rest, &covariance), &rest, dot_by_four);
-            add(&mut covariance, &by_transposed(&gain, &gain, dot_by_four));
-        }
+        let change = o.correct(&predicted, &sight, &mut covariance, self.count + 1)?;
+        let left_out = change.is_none();
+        let change = change.unwrap_or(vec![0.0; self.unknowns.len()]);
 
         for i in 0..6 {
             self.unknowns[i].value = state[i];
@@ -133,6 +116,31 @@ impl<'a> Filter<'a> {
         self.record(before, left_out, if left_out { dot } else { dot_by_four });
         let corrected = model.estimate(o, date, &state, &[0.0; 7], &self.parameters[coefficients.len()..]).map_or([f64::NAN; 6], |e| e.value);
         Ok(Filtered { predicted, corrected, left_out })
+    }
+}
+
+impl Observation<'_> {
+    /// How much the scaled unknowns change by measurement number `count`, given how it depends on them, `sight`, and the covariance of the prediction, which becomes that after the correction.
+    /// `None` if it is an outlier.
+    pub(super) fn correct(&self, predicted: &[f64; 6], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Vec<f64>>, Unfit> {
+        let width = self.quantity.width();
+        let mut difference = product(sight, &by_transposed(covariance, sight, dot));
+        for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
+        let expected: Vec<f64> = (0..width).map(|j| difference[j][j].sqrt()).collect();
+        if self.is_outlier(predicted, count, None) || self.is_outlier(predicted, count, Some(&expected)) { return Ok(None); }
+
+        let mut gain = product(sight, covariance);
+        if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        let gain = transposed(&gain);
+        let innovation: Vec<f64> = (0..width).map(|j| (self.value[j] - predicted[j]) / self.sigma[j]).collect();
+        let mut rest = product(&gain, sight);
+        for (i, row) in rest.iter_mut().enumerate() {
+            for x in &mut *row { *x = -*x; }
+            row[i] += 1.0;
+        }
+        *covariance = by_transposed(&product(&rest, covariance), &rest, dot_by_four);
+        add(covariance, &by_transposed(&gain, &gain, dot_by_four));
+        Ok(Some(gain.iter().map(|row| dot_by_four(row, &innovation)).collect()))
     }
 }
 

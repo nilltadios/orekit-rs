@@ -4,6 +4,7 @@ use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::dsst::{propagate, mean_elements, osculating_elements, Averaged, Elements, Forces, Harmonics, Kind, State};
 use crate::ellipsoid::Ellipsoid;
+use crate::math::matrix::Matrix6;
 use crate::propagation::{Steps, Sunlight};
 use crate::time::Epoch;
 use std::slice;
@@ -75,6 +76,20 @@ pub unsafe extern "C" fn orekit_rs_mean_rates(ctx: &Context, set: &Settings, n: 
     let shared = unsafe { Shared::new(ctx, set) };
     for ((job, at), out) in jobs.iter().zip(at).zip(out) {
         *out = Averaged::new(shared.forces(job), job.start, &job.state, false).map_or([f64::NAN; 6], |mut a| a.perturbations(at.0, &at.1));
+    }
+}
+
+/// Derivatives of these rates with the central attraction, and of the short-period terms made at the start of the jobs, with respect to the elements at `n` dates and states `at`. Forces on the
+/// surface are left out.
+/// # Safety
+/// As for the rates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_mean_partials(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, at: *const (Epoch, State), out: *mut [Matrix6; 2]) {
+    let (jobs, at, out) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(at, n), slice::from_raw_parts_mut(out, n)) };
+    let shared = unsafe { Shared::new(ctx, set) };
+    for ((job, (date, state)), out) in jobs.iter().zip(at).zip(out) {
+        let near = |short| Averaged::new(shared.forces(job), job.start, &job.state, short);
+        *out = near(false).zip(near(true)).map_or([[[f64::NAN; 6]; 6]; 2], |(mut mean, mut short)| [mean.partials(*date, state), short.changing_terms(job.start, &job.state).partials(*date, state)]);
     }
 }
 

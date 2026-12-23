@@ -25,8 +25,11 @@ try() { # test, file, text to replace (must occur once), new text
   # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
   [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
   [[ $test == MeanEstimation ]] && cases=30
+  [[ $test == MeanPartials ]] && cases=100
+  # a resonance that becomes another one is rare
+  [[ $test == MeanPartials && $2 =~ NAN ]] && cases=2000
   # these show only in one of some hundred filters
-  [[ $test == MeanEstimation && $3 =~ state,\ true|\ s\.mu\)$|filter\.point ]] && cases=200
+  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
@@ -179,11 +182,11 @@ try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(
 try Estimation $m "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
-try Estimation $m "(o.value[j] - predicted[j]) / o.sigma[j]" "(o.value[j] - predicted[j]) * (1.0 / o.sigma[j])"
+try Estimation $m "(self.value[j] - predicted[j]) / self.sigma[j]" "(self.value[j] - predicted[j]) * (1.0 / self.sigma[j])"
 try Estimation $m "&rest, dot_by_four)" "&rest, dot)"
 try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
-try Estimation $m "let left_out = o.is_outlier(&predicted, self.count + 1, None)" "let left_out = o.is_outlier(&predicted, self.count, None)"
+try Estimation $m "if self.is_outlier(predicted, count, None)" "if self.is_outlier(predicted, count - 1, None)"
 try Estimation src/estimation/unscented.rs "o.is_outlier(&last, self.count + 1, None)" "o.is_outlier(&predicted, self.count + 1, None)"
 try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "(1.0 - alpha * alpha)"
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
@@ -198,7 +201,7 @@ try Estimation src/propagation/maneuvers.rs "nominal: thrust, ..self }" "nominal
 m=src/measurements/correction/atmosphere.rs
 try Estimation $m "{ two_way: true } => Some(2.0)" "{ two_way: true } => Some(1.0)"
 try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"
-try Estimation $m "let orbit = Orbit::of(&satellite, 0);" "let orbit = Orbit::of(case.satellite, 0);"
+try Estimation $m "let orbit = Orbit::of(&satellite, 0).by_position();" "let orbit = Orbit::of(case.satellite, 0);"
 try Estimation src/measurements/correction.rs "values[1] += refraction.at(values[1])" "values[1] -= refraction.at(values[1])"
 m=src/estimation.rs
 try Estimation $m "clock: self.clock.changed(0, &now)" "clock: self.clock"
@@ -246,7 +249,7 @@ try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
 try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
 m=src/dsst/zonal.rs
 try MeanElements $m "const TOLERANCE: f64 = 1e-4;" "const TOLERANCE: f64 = 1e-3;"
-try MeanElements $m "c2 * g * (n + 1) as f64" "c2 * g * ((n + 1) as f64 * (1.0 + f64::EPSILON))"
+try MeanElements $m "u.a + whole * (n + 1) as f64" "u.a + whole * ((n + 1) as f64 * (1.0 + f64::EPSILON))"
 try MeanElements $m "-c1 / 2.0]);
         }
         if j + 2" "c1 / 2.0]);
@@ -261,14 +264,13 @@ try MeanElements $m "let parity = if s < 0 && s % 2 != 0" "let parity = if s % 2
 m=src/dsst/third_body.rs
 try MeanElements $m "1e-1 } else { 1.9e-6 }" "1e-1 } else { 1.9e-5 }"
 try MeanElements $m "f64::max(0.0025, 0.5 * x.e)" "f64::max(0.0025, x.e)"
-try MeanElements $m "cos[3] -= (c0 + c2)" "cos[3] -= (c0 - c2)"
+try MeanElements $m "cos[3] - (c0 + c2)" "cos[3] - (c0 - c2)"
 try MeanElements $m "x.e * by_b + if x.e" "x.e * own + if x.e"
 m=src/dsst/surface.rs
 try MeanElements $m "self.rule.unwrap_or(RULES[RULES.len() - 1])" "RULES[RULES.len() - 1]"
 try MeanElements $m "u2 += u[j + l] * rho(l)" "v2 += u[j + l] * rho(l)"
 m=src/dsst/osculating.rs
-try MeanElements $m "sum[i] += c[i] * cos;
-                            sum[i] += s[i] * sin;" "sum[i] += c[i] * cos + s[i] * sin;"
+try MeanElements $m "sum[i] + c[i] * cos + s[i] * sin;" "sum[i] + (c[i] * cos + s[i] * sin);"
 try MeanElements $m "kind: Anomaly::True });" "kind: Anomaly::Eccentric });"
 m=src/dsst/surface.rs
 try MeanElements $m "{ 6.0e-10 }" "{ 6.0e-12 }"
@@ -279,7 +281,7 @@ try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs
 try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
 try MeanElements src/math/polynomial.rs "slope * x + value" "linear_combination([slope, value], [x, 1.0])"
-try MeanElements src/dsst.rs "atan((x.q * x.q + x.p * x.p).sqrt())" "atan((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON))"
+try MeanElements src/dsst.rs "(x.q * x.q + x.p * x.p).sqrt().atan()" "((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON)).atan()"
 m=src/tle/generation.rs
 try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
 try Tle $m "-w.y / (1.0 + w.z)" "-w.y * (1.0 / (1.0 + w.z))"
@@ -306,20 +308,59 @@ m=src/estimation/mean.rs
 try MeanEstimation $m "last.since(first).next_up()" "last.since(first)"
 try MeanEstimation $m "-1.5 * o.date" "-1.5000001 * o.date"
 try MeanEstimation $m "powi(self.last.1, 5)" "powi(nominal.elements[0], 5)"
-try MeanEstimation $m "observations[i].date < end" "observations[i].date <= end"
-try MeanEstimation $m "for (x, correction) in found.iter_mut().zip(&filter.point) { *x += correction; }" "found = std::array::from_fn(|i| nominal[i] + filter.point[i]);"
+try MeanEstimation $m "observations[i].date < end" "observations[i].date < end.shifted(-60.0)"
+try MeanEstimation $m "Way::Unscented(_) => *x + self.point[i]" "Way::Unscented(_) => nominal[i] + self.point[i]"
 try MeanEstimation $m "nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])" "found[i]"
 try MeanEstimation $m "orbit.jacobian(Anomaly::True, mu" "orbit.jacobian(Anomaly::Mean, mu"
 try MeanEstimation $m "self.count + 1, Some(&deviations)" "self.count, Some(&deviations)"
 try MeanEstimation $m "acceleration: orbit.acceleration(mu, &nominal.rates)" "acceleration: orbit.acceleration(mu, &[0.0; 6])"
-try MeanEstimation $m "nominal.elements[i] + correction[i] + nominal.terms[i]" "nominal.elements[i] + (correction[i] + nominal.terms[i])"
+try MeanEstimation $m "nominal.elements[i] + correction[i] + nominal.terms[i])" "nominal.elements[i] + (correction[i] + nominal.terms[i]))"
 m=src/estimation/noise.rs
 try MeanEstimation $m "d * d" "d * d * (1.0 + f64::EPSILON)"
 try Estimation $m "row[i] = variance(i)" "row[i] = variance(0)"
-try MeanEstimation src/dsst.rs "averaged.again(start, &self.state, false)" "averaged.again(start, &self.state, true)"
+try MeanEstimation src/dsst.rs "averaged.again(start, &first(&self.state), false)" "averaged.again(start, &first(&self.state), true)"
 try MeanEstimation src/measurements.rs "elements: Some([orbit, again])" "elements: Some([orbit, orbit])"
 try MeanEstimation src/measurements/correction/ends.rs "s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |[orbit, _]| orbit.a)" "r / (2.0 - r * s.velocity.norm_sq() / s.mu)"
-try MeanEstimation src/orbits/equinoctial.rs "other[5].abs() <= 1e-15" "other[5].abs() <= 1e-3"
+try MeanEstimation src/orbits/equinoctial.rs "other[5] -= mean_motion(self.a, mu);" "other[5] -= mean_motion(self.a, mu) * 1.000001;"
+m=src/estimation/mean.rs
+try MeanEstimation $m "multiply(&change.transition, back)" "multiply(back, &change.transition)"
+try MeanEstimation $m "zip(scales).map(|(x, b)| x * b / a)" "zip(scales).map(|(x, b)| x * (b / a))"
+try MeanEstimation $m "+ correction[i] + nominal.terms[i] + dot(&change.terms[i], &correction)" "+ correction[i] + (nominal.terms[i] + dot(&change.terms[i], &correction))"
+try MeanEstimation $m "+ change.terms[i][j]" "+ change.terms[j][i]"
+try MeanEstimation $m "fold(orbit, |o, &dt| o.shifted(mu, dt))" "fold(orbit, |o, _| o)"
+e=src/measurements/ellipse.rs
+try MeanEstimation $e "let a = r / (-energy + number(2.0));" "let a = (-energy + number(2.0)).inverse() * r;"
+try MeanEstimation $e "(x - d * z * wx) / r" "(x - z * d * wx) / r"
+try MeanEstimation $e "a * (f * c + g * s) / r" "a * ((f * c + g * s) / r)"
+try MeanEstimation $e "+ rate * dt" "+ rate * dt.v"
+try MeanEstimation $e "(one - (ex2 + ey2)).sqrt()" "(one - ex2 - ey2).sqrt()"
+try MeanEstimation $e "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
+try MeanEstimation src/measurements/partials.rs "elements: Some(e.shifted(first)?), date" "elements: Some(if first.v == 0.0 { e } else { e.shifted(first)? }), date"
+try MeanEstimation $m "+ elements[2] * elements[2] >= 1.0" "+ elements[2] * elements[2] >= 1e9"
+try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satellite, 0).by_position()" "Orbit::of(&satellite, 0)"
+try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
+try MeanEstimation $m "/ scales[i] + self.point[i])" "* 0.0 + self.point[i])"
+try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0))" "changing_terms(self.end, &first(&self.step.y1))"
+f=src/dsst.rs
+try MeanPartials $f "|| q2 + p2 + one)" "|| one + q2 + p2)"
+try MeanPartials $f "|| (x.a / radius).inverse())" "|| T::constant(radius) / x.a)"
+try MeanPartials $f "(x.a.abs().inverse() * mu).sqrt() / x.a.abs() * (r2 * r2)" "x.mean_motion(mu) * (r2 * r2)"
+try MeanPartials $f "add(newtonian(&x, self.forces.mu));" ""
+f=src/dsst/zonal.rs
+try MeanPartials $f "|| last + by_a + by_e)" "|| by_a + by_e + last)"
+try MeanPartials $f "|| e * chi3 * slope * g)" "|| e * chi3 * g * slope)"
+f=src/dsst/tesseral.rs
+try MeanPartials $f "ul * x.h * c.b_ab1" "x.h * c.b_ab1 * ul"
+try MeanPartials $f "return [x.a * f64::NAN; 6] }" "return [T::constant(f64::NAN); 6] }"
+f=src/dsst/third_body.rs
+try MeanPartials $f "|| (r / T::constant(gm)).inverse()" "|| r.under(gm)"
+try MeanPartials $f "|| x.inverse() * i as f64" "|| T::constant(i as f64) / x"
+f=src/dsst/coefficients.rs
+try MeanPartials $f "|| q * gamma * f)" "|| gamma * f * q)"
+try MeanPartials $f "|| a[0] * b[0] + a[1] * b[1])" "|| T::combine(a, b))"
+try MeanPartials $f "|| p.value_and_slope_at(x))" "|| plain_value_and_slope(p, x))"
+try MeanPartials src/dsst/term.rs "Self { v, ..self }" "Self::constant(v)"
+try MeanPartials src/dsst/osculating.rs "angle.total([v[5], eccentric, true_]" "angle.total([x.longitude, eccentric, true_]"
 m=src/crd.rs
 try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
 try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"
