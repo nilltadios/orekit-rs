@@ -6,7 +6,7 @@ import java.util.function.DoubleUnaryOperator;
 import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
-import org.hipparchus.linear.RealMatrix;
+import org.hipparchus.linear.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
@@ -19,7 +19,8 @@ import org.orekit.errors.OrekitException;
 import org.orekit.estimation.iod.*;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
-import org.orekit.estimation.measurements.gnss.MeasurementCombinationFactory;
+import org.orekit.estimation.measurements.filtering.SingleFrequencySmoother;
+import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.estimation.measurements.modifiers.Bias;
 import org.orekit.estimation.sequential.*;
 import org.orekit.files.ccsds.ndm.*;
@@ -62,6 +63,7 @@ import org.orekit.propagation.events.handlers.ContinueOnEvent;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.time.*;
 import org.orekit.utils.*;
+import org.orekit.utils.drivers.ParameterDriver;
 
 /** Reproduces, with Java code only, the upstream issues listed in docs/UPSTREAM-FINDINGS.md. */
 public final class UpstreamFindings {
@@ -1442,6 +1444,153 @@ public final class UpstreamFindings {
         System.out.println("F95  no fit ended after a rejected step");
     }
 
+    static String text(IntegerLeastSquareSolution[] found) { return Arrays.stream(found).map(s -> Arrays.toString(s.getSolution()) + " at " + s.getSquaredDistance()).toList().toString(); }
+
+    static List<ParameterDriver> ambiguityDrivers(double... values) {
+        List<ParameterDriver> drivers = new ArrayList<>();
+        for (double v : values) {
+            drivers.add(new AmbiguityDriver("G0" + drivers.size(), "station", 0.19));
+            drivers.getLast().setValue(v);
+            drivers.getLast().setSelected(true);
+        }
+        return drivers;
+    }
+
+    /** Integer ambiguities. */
+    static void ambiguities() throws InterruptedException {
+        RealMatrix one = MatrixUtils.createRealIdentityMatrix(1).scalarMultiply(0.01);
+        System.out.println("NEW-1  candidates for 0.5: LambdaMethod " + text(new LambdaMethod().solveILS(2, new double[] {0.5}, new int[] {0}, one)));
+        List<ParameterDriver> half = ambiguityDrivers(0.5);
+        System.out.println("NEW-1  AmbiguitySolver with a ratio of 0.2 fixes it at " + new AmbiguitySolver(half, new LambdaMethod(), new SimpleRatioAmbiguityAcceptance(0.2)).fixIntegerAmbiguities(0, half, one).getFirst().getValue());
+
+        // covariances of a few common unknowns and small noise
+        SplittableRandom r = new SplittableRandom(1);
+        int wrong = 0, accepted = 0, n = 10000;
+        String first = null;
+        for (int i = 0; i < n; i++) {
+            RealMatrix a = MatrixUtils.createRealMatrix(6, 9);
+            for (int j = 0; j < 6; j++) for (int k = 0; k < 9; k++) a.setEntry(j, k, k < 3 ? 2 * r.nextDouble() - 1 : k == j + 3 ? 0.05 : 0);
+            RealMatrix c = a.multiplyTransposed(a);
+            double[] x = r.doubles(6, -10, 10).toArray();
+            int[] places = {0, 1, 2, 3, 4, 5};
+            var lambda = new LambdaMethod().solveILS(2, x, places, c);
+            var modified = new ModifiedLambdaMethod().solveILS(2, x, places, c);
+            if (!Arrays.equals(lambda[0].getSolution(), modified[0].getSolution())) System.out.println("NEW-2  other best candidate");
+            if (lambda[1].getSquaredDistance() < 1.000001 * modified[1].getSquaredDistance()) continue;
+            wrong++;
+            var acceptance = new SimpleRatioAmbiguityAcceptance(0.5);
+            if (acceptance.accept(lambda) != null && acceptance.accept(modified) == null) {
+                accepted++;
+                if (first == null) first = "squared distances of the best two " + lambda[0].getSquaredDistance() + " and " + lambda[1].getSquaredDistance() + " by LambdaMethod, "
+                    + modified[0].getSquaredDistance() + " and " + modified[1].getSquaredDistance() + " by ModifiedLambdaMethod";
+            }
+        }
+        System.out.println("NEW-2  LambdaMethod misses the second best candidate of " + wrong + " of " + n + " problems; the ratio test (1/2) accepts " + accepted + " of them for that reason only");
+        System.out.println("NEW-2  the first of these: " + first);
+
+        double[] near = {3.001, -1.999, 7.0005};
+        for (double sigma : new double[] {0.01, 10}) {
+            RealMatrix c = MatrixUtils.createRealIdentityMatrix(3).scalarMultiply(sigma * sigma);
+            System.out.println("NEW-3  IntegerBootstrapping(0.9) for " + Arrays.toString(near) + " with standard deviations of " + sigma + " cycles: " + text(new IntegerBootstrapping(0.9).solveILS(1, near, new int[] {0, 1, 2}, c)));
+        }
+
+        Map<String, double[][]> bad = new LinkedHashMap<>();
+        bad.put("not positive definite", new double[][] {{1, 2}, {2, 1}});
+        bad.put("not a number", new double[][] {{1, Double.NaN}, {Double.NaN, 1}});
+        for (IntegerLeastSquareSolver solver : new IntegerLeastSquareSolver[] {new LambdaMethod(), new ModifiedLambdaMethod()}) for (var c : bad.entrySet()) {
+            String[] result = {"still running after 3 s"};
+            Thread run = new Thread(() -> { try { result[0] = text(solver.solveILS(2, new double[] {0.2, 0.7}, new int[] {0, 1}, MatrixUtils.createRealMatrix(c.getValue()))); } catch (RuntimeException e) { result[0] = e.toString(); } });
+            run.setDaemon(true);
+            run.start();
+            run.join(3000);
+            System.out.println("NEW-4  " + solver.getClass().getSimpleName() + ", covariance " + c.getKey() + ": " + result[0]);
+        }
+
+        List<ParameterDriver> two = ambiguityDrivers(3.01, 5.02), more = new ArrayList<>(two);
+        more.add(new ParameterDriver("clock", 0, 1, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, TimeInterval.UNLIMITED));
+        String[] names = {"two ambiguities alone", "with a clock offset as third parameter", "with the second ambiguity not selected"};
+        for (int i = 0; i < 3; i++) {
+            two.forEach(d -> { d.setMinValue(Double.NEGATIVE_INFINITY); d.setMaxValue(Double.POSITIVE_INFINITY); });
+            two.get(0).setValue(3.01);
+            two.get(1).setValue(5.02);
+            two.get(1).setSelected(i < 2);
+            String result;
+            try {
+                result = "fixed at " + new AmbiguitySolver(two, new LambdaMethod(), new SimpleRatioAmbiguityAcceptance(0.5)).fixIntegerAmbiguities(0, i == 1 ? more : two, MatrixUtils.createRealIdentityMatrix(i == 1 ? 3 : 2).scalarMultiply(0.01))
+                    .stream().map(ParameterDriver::getValue).toList();
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("NEW-5  AmbiguitySolver, " + names[i] + ": " + result);
+        }
+    }
+
+    static ObservationDataSet signals(int prn, AbsoluteDate date, Object... typesAndValues) {
+        List<ObservationData> data = new ArrayList<>();
+        for (int i = 0; i < typesAndValues.length; i += 2) data.add(new ObservationData((ObservationType) typesAndValues[i], (Double) typesAndValues[i + 1], 0, 0));
+        return new ObservationDataSet(new SatInSystem(SatelliteSystem.GPS, prn), date, 0, 0, data);
+    }
+
+    /** Combinations on one signal, cycle slips, smoothed ranges. */
+    static void processing() throws Exception {
+        double l1 = PredefinedGnssSignal.G01.getWavelength(), l2 = PredefinedGnssSignal.G02.getWavelength(), l5 = PredefinedGnssSignal.G05.getWavelength();
+        AbsoluteDate t0 = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getGPS());
+        double range = 2.2e7;
+        ObservationDataSet same = signals(1, t0, PredefinedObservationType.C1C, range, PredefinedObservationType.L1C, range / l1);
+        System.out.println("NEW-6  range " + range + " m and phase " + range / l1 + " cycles of L1, which is the same length: phase minus code "
+            + MeasurementCombinationFactory.getPhaseMinusCodeCombination(SatelliteSystem.GPS).combine(same).getObservationData().getFirst().getValue()
+            + ", GRAPHIC " + MeasurementCombinationFactory.getGRAPHICCombination(SatelliteSystem.GPS).combine(same).getObservationData().getFirst().getValue());
+
+        // perfect phases without slips, on two or three signals whose cycles do not start at the same place
+        for (boolean third : new boolean[] {false, true}) {
+            List<ObservationDataSet> sets = new ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                double p = range + 500.0 * i;
+                AbsoluteDate t = t0.shiftedBy(30.0 * i);
+                sets.add(third ? signals(1, t, PredefinedObservationType.L1X, p / l1, PredefinedObservationType.L2X, p / l2 + 100, PredefinedObservationType.L5X, p / l5 + 200)
+                    : signals(1, t, PredefinedObservationType.L1X, p / l1, PredefinedObservationType.L2X, p / l2 + 100));
+            }
+            var found = new GeometryFreeCycleSlipDetector(31, 0.5, 5).detect(sets).getFirst();
+            System.out.println("NEW-7  slips on L1 in 40 epochs of perfect phases on " + (third ? "L1, L2 and L5: " : "L1 and L2: ") + found.getCycleSlipMap().get(PredefinedGnssSignal.G01).size());
+        }
+
+        // ranges that are wrong by 1 m to either side, and one epoch without phase
+        for (int gap : new int[] {-1, 100}) {
+            List<ObservationDataSet> sets = new ArrayList<>();
+            for (int i = 0; i < 300; i++) sets.add(signals(1, t0.shiftedBy(i), PredefinedObservationType.C1C, range + (i % 2 == 0 ? 1 : -1), PredefinedObservationType.L1C, i == gap ? Double.NaN : range / l1));
+            SingleFrequencySmoother s = new SingleFrequencySmoother(MeasurementType.CARRIER_PHASE, 10, 100, 1);
+            s.filterDataSet(sets, SatelliteSystem.GPS, 1, "L1C");
+            double worst = 0;
+            for (var x : s.getFilteredDataMap().get("C1C")) if (x.getDataSet().getDate().durationFrom(t0) >= 250) worst = Math.max(worst, Math.abs(x.getSmoothedData().getValue() - range));
+            System.out.println("NEW-8  ranges with errors of 1 m, " + (gap < 0 ? "all phases there" : "phase missing after 100 s") + ": largest error after 250 s " + worst + " m");
+        }
+
+        // which sign Doppler shifts have in a file
+        Path file = Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/filtering/AGGO00ARG_S_20190250000_15M_01S_MO.crx");
+        List<ObservationDataSet> all = new RinexObservationParser().parse(new HatanakaCompressFilter().filter(new DataSource(file.toFile()))).getObservationDataSets();
+        SatInSystem satellite = null;
+        double interval = 1, minus = 0, plus = 0, last = Double.NaN, lastDoppler = 0;
+        AbsoluteDate before = null;
+        int n = 0;
+        for (ObservationDataSet o : all) {
+            double c = value(o, "C1C"), d = value(o, "D1C");
+            if (o.getSatellite().getSystem() != SatelliteSystem.GPS || Double.isNaN(c + d)) continue;
+            if (satellite == null) satellite = o.getSatellite();
+            if (!satellite.equals(o.getSatellite())) continue;
+            if (before != null && o.getDate().durationFrom(before) == interval) {
+                double step = 0.5 * interval * l1 * (d + lastDoppler);
+                minus += Math.abs(c - last + step); plus += Math.abs(c - last - step); n++;
+            }
+            before = o.getDate(); last = c; lastDoppler = d;
+        }
+        System.out.printf(Locale.ROOT, "NEW-9  %s of %s, %d steps of 1 s: C1C changes by minus the wavelength times D1C within %.2f m, by plus that within %.0f m%n", satellite, file.getFileName(), n, minus / n, plus / n);
+        SingleFrequencySmoother s = new SingleFrequencySmoother(MeasurementType.DOPPLER, 1e9, 100, interval);
+        s.filterDataSet(all, satellite.getSystem(), satellite.getPRN(), "D1C");
+        double worst = 0;
+        for (var x : s.getFilteredDataMap().get("C1C")) worst = Math.max(worst, Math.abs(x.getSmoothedData().getValue() - value(x.getDataSet(), "C1C")));
+        System.out.printf(Locale.ROOT, "NEW-9  smoothed with D1C, C1C is up to %.0f m from the measured one%n", worst);
+    }
+
+    static double value(ObservationDataSet o, String type) { return o.getObservationData().stream().filter(d -> d.getObservationType().getName().equals(type)).mapToDouble(ObservationData::getValue).findFirst().orElse(Double.NaN); }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1472,6 +1621,8 @@ public final class UpstreamFindings {
         delayRate();
         laserRanges();
         propellant();
+        ambiguities();
+        processing();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

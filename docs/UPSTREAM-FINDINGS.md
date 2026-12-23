@@ -24,6 +24,8 @@ and refuses the files of F81 and F83, messages that would lose parameters as in 
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
+NEW-1 to NEW-9 are about integer ambiguities and GNSS observations: the port copies NEW-1 to NEW-3 and NEW-6 to NEW-9, refuses covariances as in NEW-4, and fixes
+all ambiguities of a covariance or none (NEW-5).
 
 ## Affects results
 
@@ -372,6 +374,34 @@ propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3
 5. The second integral lacks the terms that C(0, 0) gives: 2 C(0, 0) rho_j / j^2 must be subtracted from U2 of j, and 2 C(0, 0) sigma_j / j^2 from V2.
 
 The mean elements are not affected. The port copies all of this.
+
+**NEW-1. An ambiguity halfway between two integers can be fixed.** `AbstractLambdaMethod` keeps its candidates in a `TreeSet` ordered by distance alone, so of several candidates at the same distance only one stays.
+For an estimate of 0.5 it gives 0 and 2 but not 1, and `AmbiguitySolver` with a `SimpleRatioAmbiguityAcceptance` of 0.2 fixes the ambiguity at 0.
+
+**NEW-2. `LambdaMethod` misses the second best candidate in some cases.** When a new candidate is the best so far, the search goes on only within the distance of that one, though the second best may lie farther out.
+In 401 of 10,000 random problems with six ambiguities its second candidate is farther away than that of `ModifiedLambdaMethod`; the best one is always the same. The ratio test then looks better than it is: in one problem the
+squared distances are 6.25 and 12.52 by `LambdaMethod` and 6.25 and 8.62 by `ModifiedLambdaMethod`, so that a ratio of 0.5 accepts the first only.
+
+**NEW-3. `IntegerBootstrapping` trusts bad estimates and refuses good ones.** It computes the probability of success from the inverse of the covariance. Estimates of 3.001, -1.999 and 7.0005 with standard deviations of 0.01 cycles
+give no candidate, while the same ones with standard deviations of 10 cycles are accepted, with a "probability" of 2.
+
+**NEW-4. The search for ambiguities may never end.** `LambdaMethod` and `ModifiedLambdaMethod` are still running after 3 s for two ambiguities if the covariance is not a number, and the latter also if it is
+not positive definite, such as ((1, 2), (2, 1)).
+
+**NEW-5. `AmbiguitySolver` only works if all parameters are ambiguities that are to be fixed.** With a clock offset as a further parameter in the covariance, or with an ambiguity that is not selected,
+`fixIntegerAmbiguities` ends in an `ArrayIndexOutOfBoundsException`.
+
+**NEW-6. Phase and range on one signal are combined in different units.** `PhaseMinusCodeCombination` and `GRAPHICCombination` take the phase of an `ObservationDataSet` in cycles, as it is in RINEX files, and the range in metres.
+For a range of 22,000 km and the phase of that length, phase minus code is 93,610,780 instead of 0. Combinations of two frequencies convert phases to metres, and so does `PhaseMinusCodeCycleSlipDetector`.
+
+**NEW-7. `GeometryFreeCycleSlipDetector` finds slips that are not there with three signals.** It puts the combinations of L1 with L2 and of L1 with L5 into the same series, which jumps between their two levels.
+Perfect phases at 40 epochs give 15 slips on L1 with three signals, and none with two.
+
+**NEW-8. After one missing phase, ranges are not smoothed any more.** `HatchFilter.resetFilterNext` sets a flag that nothing sets back, so the filter returns the measured ranges from then on.
+With errors of 1 m, smoothed ranges are within 9 mm after 250 s, but wrong by 1 m if the phase was missing once at 100 s. This holds for `SingleFrequencySmoother` and `DualFrequencySmoother`.
+
+**NEW-9. Smoothing with Doppler shifts uses the wrong sign for RINEX files.** `SingleFrequencyHatchFilter` adds the wavelength times the Doppler shift to the range, but in RINEX files the shift is positive when the range shrinks.
+In a file of Orekit's own tests, C1C of G01 changes from second to second by minus the wavelength times D1C within 6 cm, and by plus that within 529 m. If the threshold allows it, smoothed ranges are up to 61 km off.
 
 ## Small or internal
 
