@@ -1,0 +1,160 @@
+//! Forces that few propagations need. They act after the usual ones of [`Forces`](crate::propagation::Forces) and before the
+//! engines of its manoeuvres, one at a time in the order given.
+pub mod craft;
+pub mod empirical;
+pub mod engine;
+pub mod gravity;
+pub mod light;
+pub mod small;
+mod spans;
+
+pub use craft::{Craft, Facing, Hull, Panel, Panels};
+pub use empirical::{Direction, Empirical, Size};
+pub use engine::{Engine, Segment, Thrust, Trigger};
+pub use light::{Hiding, Light, Place, Rediffused, Shadow, Solar};
+pub use small::{Changed, SmallImpulse};
+pub use spans::Spans;
+
+use crate::atmosphere::{msis::Seasons, wind, Atmosphere};
+use crate::attitude::Attitude;
+use crate::bodies::Ephemeris;
+use crate::ellipsoid::Ellipsoid;
+use crate::events::{Detector, Scene, Watching};
+use crate::frames::{Earth, Spin};
+use crate::math::{Rotation, Vector3};
+use crate::propagation::{Action, Event};
+use crate::time::Epoch;
+
+/// A satellite at one date, in GCRF. `attitude` leads from there to its own axes, if a force needs it.
+#[derive(Clone, Copy, Debug)]
+pub struct Satellite { pub date: Epoch, pub p: Vector3, pub v: Vector3, pub mass: f64, pub attitude: Rotation }
+
+pub enum Force<'a> {
+    /// Dragging of space by the turning Earth, given the central attraction (`LenseThirringRelativity`).
+    LenseThirring { gm: f64 },
+    /// Curvature of space by the Sun, given its attraction (`DeSitterRelativity`).
+    DeSitter { gm: f64, ephemeris: &'a Ephemeris },
+    /// The flattening of the Earth alone (`J2OnlyPerturbation`).
+    OnlyJ2 { gm: f64, radius: f64, j2: f64 },
+    /// What GCRF adds because it falls with the Earth, as seen from the barycentre of the solar system (`InertialForces`).
+    Falling(&'a Ephemeris),
+    /// Pressure of sunlight with a choice of shadows (`SolarRadiationPressure`, `RadiationPressureModel`).
+    Light(Light<'a>),
+    /// Light and heat from the Earth (`KnockeRediffusedForceModel`).
+    Rediffused(Rediffused<'a>),
+    /// Empirical pressure of sunlight for navigation satellites (`ECOM2`).
+    Solar(Solar<'a>),
+    /// Drag by any model of the air, on a sphere or on panels (`DragForce`); if that changes (`TimeSpanDragForce`), `changes` finds the dates.
+    Air { atmosphere: Atmosphere<'a>, ellipsoid: Ellipsoid, hull: Spans<Hull<'a>>, changes: Option<Detector> },
+    /// `ParametricAcceleration`, `TimeSpanParametricAcceleration`.
+    Empirical(Empirical),
+    /// An engine, which only burns in a propagation (`Maneuver`).
+    Engine(Engine),
+}
+
+/// The additional forces on one satellite, and what their detectors see, with the attitude of the satellite.
+pub struct More<'a> { pub forces: Vec<Force<'a>>, pub scene: Scene<'a> }
+
+/// Whether an attitude depends on the orientation of the Earth.
+fn looks_down(law: &Attitude) -> bool { matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
+
+impl<'a> More<'a> {
+    /// Whether any force depends on the orientation of the Earth.
+    pub(crate) fn turns(&self) -> bool {
+        self.forces.iter().any(Force::turns) || self.oriented() && looks_down(&self.scene.attitude)
+    }
+
+    /// Whether any force depends on the attitude.
+    pub(crate) fn oriented(&self) -> bool { self.forces.iter().any(Force::oriented) }
+
+    /// Whether any force uses propellant.
+    pub(crate) fn burns(&self) -> bool { self.forces.iter().any(|f| matches!(f, Force::Engine(_))) }
+
+    /// Those that watch the propagation for each force; it fails if one of them cannot.
+    pub fn watching(&'a self) -> Result<Vec<Option<Watching<'a>>>, &'static str> {
+        self.forces.iter().map(|f| f.detectors().map(|d| Watching::new(&self.scene, None, d)).transpose()).collect()
+    }
+
+    /// The number of the force and its own number for each event.
+    pub(crate) fn events(&self) -> Vec<(usize, usize)> {
+        self.forces.iter().enumerate().flat_map(|(i, f)| (0..f.events().len()).map(move |k| (i, k))).collect()
+    }
+}
+
+/// The Earth at the date of a satellite, only as a force needs it.
+pub(crate) struct Ground<'a> { pub earth: &'a Earth, /// From GCRF to Earth-fixed.
+    pub spin: Spin }
+
+impl Force<'_> {
+    /// Whether it depends on the orientation of the Earth.
+    pub(crate) fn turns(&self) -> bool {
+        match self {
+            Self::LenseThirring { .. } | Self::OnlyJ2 { .. } | Self::Air { .. } => true,
+            Self::Light(l) => l.turns(),
+            Self::Empirical(Empirical { direction: Direction::Following(_, law), .. }) => looks_down(law),
+            Self::Engine(e) => e.attitude.as_ref().is_some_and(looks_down),
+            _ => false,
+        }
+    }
+
+    /// Whether it depends on the attitude.
+    pub(crate) fn oriented(&self) -> bool {
+        match self {
+            Self::Light(l) => l.craft.turns(),
+            Self::Rediffused(r) => r.craft.turns(),
+            Self::Air { hull, .. } => hull.values().any(Hull::turns),
+            Self::Empirical(e) => matches!(e.direction, Direction::Satellite(_)),
+            Self::Engine(e) => e.attitude.is_none(),
+            _ => false,
+        }
+    }
+
+    /// Acceleration in GCRF. `seasons` is kept between calls.
+    pub(crate) fn acceleration(&self, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
+        let earth = ground.spin.rotation;
+        match self {
+            Self::LenseThirring { gm } => gravity::lense_thirring(*gm, s, earth),
+            Self::DeSitter { gm, ephemeris } => gravity::de_sitter(*gm, ephemeris, s),
+            Self::OnlyJ2 { gm, radius, j2 } => earth.apply_inverse(gravity::only_j2(earth.apply(s.p), *gm, *radius, *j2)),
+            Self::Falling(ephemeris) => gravity::falling(ephemeris, s.date),
+            Self::Light(l) => l.acceleration(s, earth),
+            Self::Rediffused(r) => r.acceleration(s),
+            Self::Solar(e) => e.acceleration(s),
+            Self::Empirical(e) => e.acceleration(s, earth),
+            Self::Engine(_) => Vector3::ZERO,
+            Self::Air { atmosphere, ellipsoid, hull, .. } => {
+                let p = ground.spin.position(s.p);
+                hull.at(s.date).pushed(s, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))
+            }
+        }
+    }
+
+    /// The detectors that give the events, unless the force finds them by itself.
+    fn detectors(&self) -> Option<&[Detector]> {
+        match self {
+            Self::Air { changes, .. } => changes.as_ref().map(std::slice::from_ref),
+            Self::Engine(e) => Some(&e.detectors),
+            _ => None,
+        }
+    }
+
+    /// Where the integration restarts, because the force has a corner.
+    pub(crate) fn events(&self) -> Vec<Event> {
+        match self {
+            Self::Light(l) => l.events(),
+            Self::Solar(e) => e.events(),
+            Self::Air { changes: Some(d), .. } => vec![Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::ResetDerivatives }],
+            Self::Engine(e) => e.events(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Zero when event `k` occurs, if the force finds it by itself.
+    pub(crate) fn switch(&self, k: usize, s: &Satellite, earth: Rotation) -> f64 {
+        match self {
+            Self::Light(l) => l.switch(k, s, earth),
+            Self::Solar(e) => e.switch(k, s),
+            _ => f64::NAN,
+        }
+    }
+}

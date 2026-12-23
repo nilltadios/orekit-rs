@@ -14,6 +14,8 @@ import org.orekit.files.ccsds.ndm.odm.CartesianCovariance;
 import org.orekit.files.ccsds.ndm.odm.oem.*;
 import org.orekit.files.ccsds.utils.generation.KvnGenerator;
 import org.orekit.files.general.EphemerisFile;
+import org.orekit.files.iirv.*;
+import org.orekit.files.iirv.terms.*;
 import org.orekit.files.ilrs.*;
 import org.orekit.files.stk.*;
 import org.orekit.frames.*;
@@ -26,14 +28,17 @@ import org.orekit.utils.*;
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Compares OEM, CPF and STK ephemeris files with Orekit, bit for bit: what is read, interpolated states, and which files
+ * Compares OEM, CPF, STK and IIRV ephemeris files with Orekit, bit for bit: what is read, interpolated states, files written again, and which files
  * are refused, on the files of Orekit's own tests and on damaged copies of them; then the speed.
  */
 public final class EphemerisFileParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
     static final List<String> STRICTER = List.of("segment without states", "incomplete covariance", "incomplete state vector", "state vector without EPOCH",
-        "message without segments", "cannot read CPF line", "the CPF file has no", "points in the STK file instead of", "cannot read STK line", "is not supported");
+        "message without segments", "cannot read CPF line", "the CPF file has no", "points in the STK file instead of", "cannot read STK line", "is not supported",
+        "of vector", "the last vector is incomplete", "the settings of vector", "has a wrong number", "there are no line breaks");
+    /** Year of the first vector of an IIRV. */
+    static final int YEAR = 2024;
 
     static final String SPOILERS = " 0123456789.-+eTZ:=_[]<>/&#\"\tAa\u00e9NaN";
 
@@ -52,6 +57,7 @@ public final class EphemerisFileParity {
         return switch (f.format) {
             case OEM -> new ParserBuilder().withMu(MU).buildOemParser().parse(source);
             case CPF -> new CPFParser().parse(source);
+            case IIRV -> new IIRVParser(MU, 10, YEAR, TimeScalesFactory.getUTC()).parse(source);
             case STK -> {
                 Map<STKEphemerisFile.STKCoordinateSystem, Frame> frames = new EnumMap<>(STKEphemerisFile.STKCoordinateSystem.class);
                 for (var s : STKEphemerisFile.STKCoordinateSystem.values()) frames.put(s, switch (s) {
@@ -67,7 +73,7 @@ public final class EphemerisFileParity {
         };
     }
 
-    static RustEphemerisFile rust(Input f) throws IOException { return new RustEphemerisFile(f.format == Format.CPF ? tides : ctx, f.format, f.text, f.format == Format.CPF ? 10 : 1); }
+    static RustEphemerisFile rust(Input f) throws IOException { return new RustEphemerisFile(f.format == Format.CPF ? tides : ctx, f.format, f.text, switch (f.format) { case CPF -> 10; case IIRV -> YEAR; default -> 1; }); }
 
     static void same(String what, Object java, Object rust) {
         compared++;
@@ -123,6 +129,7 @@ public final class EphemerisFileParity {
             }
         }
         if (java instanceof CPF cpf) same("header", header(cpf.getHeader()), rust.header());
+        if (java instanceof IIRVEphemerisFile iirv) same("settings", settings(iirv.getIIRV()), rust.header());
         if (java instanceof STKEphemerisFile stk) same("version", stk.getSTKVersion(), rust.header());
     }
 
@@ -145,11 +152,51 @@ public final class EphemerisFileParity {
             new WriterBuilder().buildOemWriter().writeMessage(new KvnGenerator(text, OemWriter.KVN_PADDING_WIDTH, "", 0, 0), java);
             want = text.toString();
         } catch (IOException | RuntimeException e) { want = "cannot be written"; }
-        try { got = new String(rust.write(), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
+        try { got = new String(rust.write(RustCcsds.Style.TEXT), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
+        sameText(want, got);
+    }
+
+    static void sameText(String want, String got) {
         List<String> a = want.lines().toList(), b = got.lines().toList();
         for (int i = 0; i < Math.max(a.size(), b.size()); i++) same("line " + (i + 1) + " written", i < a.size() ? a.get(i) : "", i < b.size() ? b.get(i) : "");
         same("bytes written", want.length(), got.length());
         if (!want.equals("cannot be written")) written++;
+    }
+
+    /** Whether a state can have a 0 with the sign that Orekit cannot write, F136. */
+    static boolean hasZero(IIRVVector v) {
+        return Stream.of(v.getXPosition(), v.getYPosition(), v.getZPosition()).anyMatch(x -> x.value() == 0)
+            || Stream.of(v.getXVelocity(), v.getYVelocity(), v.getZVelocity(), v.getSolarReflectivityCoefficient()).anyMatch(x -> x.value().equals(-0.0));
+    }
+
+    /** A CPF or an IIRV written in both ways. */
+    static void write(EphemerisFile<?, ?> java, RustEphemerisFile rust) {
+        for (boolean all : new boolean[] {false, true}) {
+            StringBuilder text = new StringBuilder();
+            String got;
+            try {
+                if (java instanceof CPF cpf) new CPFWriter(cpf.getHeader(), TimeScalesFactory.getUTC(), all).write(text, cpf);
+                else new StreamingIIRVFileWriter(text, all ? IIRVMessage.IncludeMessageMetadata.ALL_VECTORS : IIRVMessage.IncludeMessageMetadata.FIRST_VECTOR_ONLY).writeIIRVMessage(((IIRVEphemerisFile) java).getIIRV());
+            } catch (IOException | RuntimeException e) {
+                if (java instanceof IIRVEphemerisFile iirv && iirv.getIIRV().getVectors().stream().anyMatch(EphemerisFileParity::hasZero)) continue;
+                text.replace(0, text.length(), "cannot be written"); if (differ == 0) System.out.println("  Orekit: " + e);
+            }
+            try { got = new String(rust.write(all), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
+            sameText(text.toString(), got);
+        }
+    }
+
+    static String settings(IIRVMessage m) {
+        StringBuilder out = new StringBuilder();
+        for (IIRVVector v : m.getVectors()) {
+            if (out.isEmpty()) out.append(Stream.of(v.getMessageType().toEncodedString(), v.getMessageID().value(), v.getMessageSource().toEncodedString(), v.getMessageClass().value(), v.getOriginIdentification().toEncodedString(),
+                v.getRoutingIndicator().toEncodedString(), v.getVectorType().value(), v.getDataSource().value(), v.getCoordinateSystem().value(), v.getSupportIdCode().value(), v.getVehicleIdCode().value(),
+                v.getOriginatorRoutingIndicator().toEncodedString()).map(String::valueOf).collect(Collectors.joining("|")));
+            out.append('\n').append(v.getSequenceNumber().value()).append('|').append(v.getDayOfYear().value()).append('|').append(v.getVectorEpoch().toEncodedString());
+            for (double x : new double[] {v.getMass().value(), v.getCrossSectionalArea().value(), v.getDragCoefficient().value(), v.getSolarReflectivityCoefficient().value()})
+                out.append('|').append(x == Math.rint(x) ? (1 / x < 0 ? "-" : "") + (long) Math.abs(x) : new java.math.BigDecimal(String.valueOf(x)).stripTrailingZeros().toPlainString());
+        }
+        return out.toString();
     }
 
     static String header(CPFHeader h) {
@@ -265,7 +312,7 @@ public final class EphemerisFileParity {
                 return "only Orekit refuses it: " + refused;
             }
             read(arena, java, rust);
-            if (java instanceof Oem oem) write(oem, rust);
+            if (java instanceof Oem oem) write(oem, rust); else if (!(java instanceof STKEphemerisFile)) write(java, rust);
             states(arena, f, java, rust, n);
             return "read by both";
         } catch (IOException e) {
@@ -293,9 +340,9 @@ public final class EphemerisFileParity {
     static List<Input> files() throws IOException {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
         List<Input> files = new ArrayList<>();
-        for (var from : Map.of("ccsds/odm/oem", Format.OEM, "ilrs", Format.CPF, "stk", Format.STK, "orbit-determination/Lageos2", Format.CPF).entrySet()) {
+        for (var from : Map.of("ccsds/odm/oem", Format.OEM, "ilrs", Format.CPF, "stk", Format.STK, "iirv", Format.IIRV, "iirv/invalid", Format.IIRV, "orbit-determination/Lageos2", Format.CPF).entrySet()) {
             try (var list = Files.list(resources.resolve(from.getKey()))) {
-                for (Path p : list.toList()) {
+                for (Path p : list.filter(Files::isRegularFile).toList()) {
                     String name = p.getFileName().toString();
                     if (from.getValue() == Format.CPF ? name.contains("cpf") : true) files.add(new Input(from.getValue(), name, Files.readAllBytes(p)));
                 }
@@ -313,6 +360,8 @@ public final class EphemerisFileParity {
             text = text.replaceAll("(?m)^(\\s*" + change.getKey() + "\\s*=).*$", "$1 " + change.getValue())
                 .replaceAll("(<" + change.getKey() + ">)[^<]*", "$1" + change.getValue());
         text = text.replaceAll("(CoordinateSystem\\s+)\\w+", "$1" + List.of("ICRF", "J2000", "Inertial", "Fixed", "TEMEOfDate").get(i % 5));
+        // the last state of a CPF just before midnight, which is written as the next day, and the others with more decimals than are written
+        if (f.format == Format.CPF) text = text.replaceFirst("(?s)(.*\n10 +\\S+ +\\d+ +)[\\d.]+", "$1" + "86399.999999" + (i + 2)).replaceAll("(?m)^(10 +\\S+ +\\d+ +\\d+)\\.0+ ", "$1.123456" + (i + 2) + " ");
         return new Input(f.format, f.name + " with " + frame + " and " + time, text.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -351,16 +400,18 @@ public final class EphemerisFileParity {
         tidalItrf = new Frame(FramesFactory.getGCRF(), new ExactEarth(true), "exact ITRF with tides");
         List<Input> files = files();
         int failed = 0, read = 0;
+        Map<String, Integer> outcomes = new TreeMap<>();
         for (Input f : files) {
             compared = differ = 0;
             String outcome = compare(f, 40);
             if (outcome.equals("read by both")) read++;
-            for (int i = 0; i < 7; i++) compare(converted(f, i), 10);
+            for (int i = 0; i < 7; i++) outcomes.merge(f.format + " " + compare(converted(f, i), 10).replaceAll("(?s): .*", ""), 1, Integer::sum);
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
+        System.out.println("     with other frames, time systems and times: " + outcomes);
+        outcomes.clear();
         compared = differ = 0;
-        Map<String, Integer> outcomes = new TreeMap<>();
         for (Input f : files) for (int i = 0; i < copies; i++) {
             Input d = damaged(f);
             long before = differ;
@@ -370,10 +421,81 @@ public final class EphemerisFileParity {
         }
         if (differ > 0) failed++;
         System.out.printf("%s damaged copies: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
+        if (!vectors(files, copies)) failed++;
         System.out.printf("%,d messages written by both%n", written);
         for (Input f : List.of(large(Format.OEM), large(Format.CPF), large(Format.STK))) if (!speed(f)) failed++;
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
         System.exit(failed == 0 && read > 0 ? 0 : 1);
+    }
+
+    /** IIRV files with other digits and right checksums, and messages made of states. */
+    static boolean vectors(List<Input> files, int copies) throws IOException {
+        compared = differ = 0;
+        Map<String, Integer> outcomes = new TreeMap<>();
+        Input like = null;
+        for (Input f : files) {
+            if (f.format != Format.IIRV || f.name.matches("blank.*|missing.*")) continue;
+            for (int i = 0; i < 5 * copies; i++) {
+                String[] lines = new String(f.text, StandardCharsets.UTF_8).split("\\R", -1);
+                int rate = 1 << random.nextInt(3, 14);
+                for (int k = 0; k < lines.length; k++) {
+                    char[] c = lines[k].toCharArray();
+                    int line = k / 3 % 6;
+                    boolean sum = line > 0 && line < 5 && c.length > 3;
+                    int end = sum ? c.length - 3 : c.length;
+                    for (int j = 0; j < end; j++) if (random.nextInt(rate) == 0) {
+                        if (Character.isDigit(c[j])) c[j] = (char) ('0' + random.nextInt(random.nextInt(4) == 0 ? 10 : 2)); else if (line > 1 && line < 5) c[j] = c[j] == ' ' ? '-' : ' ';
+                    }
+                    int total = 0;
+                    for (int j = 0; j < end; j++) total += Character.isDigit(c[j]) ? c[j] - '0' : c[j] == '-' ? 1 : 0;
+                    lines[k] = new String(c, 0, end) + (sum ? String.format("%03d", total) : "");
+                }
+                Input changed = new Input(f.format, f.name, String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
+                String outcome = compare(changed, 5);
+                outcomes.merge(outcome.replaceAll(": .*", ""), 1, Integer::sum);
+                if (like == null || outcome.equals("read by both") && random.nextInt(5) == 0) like = changed;
+                states(like);
+            }
+        }
+        System.out.printf("%s changed IIRV files: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
+        return differ == 0;
+    }
+
+    /** A message of random states with the settings of another one. */
+    static void states(Input like) throws IOException {
+        IIRVVector old = ((IIRVEphemerisFile) java(like)).getIIRV().getVectors().getFirst();
+        IIRVBuilder builder = new IIRVBuilder(TimeScalesFactory.getUTC());
+        builder.setMessageType(old.getMessageType()); builder.setMessageID(old.getMessageID()); builder.setMessageSource(old.getMessageSource()); builder.setMessageClass(old.getMessageClass());
+        builder.setOriginIdentification(old.getOriginIdentification()); builder.setRoutingIndicator(old.getRoutingIndicator()); builder.setVectorType(old.getVectorType()); builder.setDataSource(old.getDataSource());
+        builder.setCoordinateSystem(old.getCoordinateSystem()); builder.setSupportIdCode(old.getSupportIdCode()); builder.setVehicleIdCode(old.getVehicleIdCode());
+        builder.setOriginatorRoutingIndicator(old.getOriginatorRoutingIndicator()); builder.setMass(old.getMass()); builder.setCrossSectionalArea(old.getCrossSectionalArea());
+        builder.setDragCoefficient(old.getDragCoefficient()); builder.setSolarReflectivityCoefficient(old.getSolarReflectivityCoefficient());
+        // around a new year, a leap second and midnight
+        AbsoluteDate start = new AbsoluteDate(random.nextInt(4) == 0 ? 2016 : random.nextInt(1975, 2030), 12, 31, 23, 58, 0.0, TimeScalesFactory.getUTC());
+        List<TimeStampedPVCoordinates> points = new ArrayList<>();
+        double size = Math.pow(10, 13 * random.nextDouble()), speed = Math.pow(10, 6.2 * random.nextDouble() - 1);
+        for (int i = 0; i < 12; i++) {
+            double[] v = random.doubles(6, -1, 1).toArray();
+            points.add(new TimeStampedPVCoordinates(start.shiftedBy(random.nextInt(3) == 0 ? 20 * i - 1.0e-3 * random.nextDouble() : 20 * i + random.nextDouble()), new Vector3D(size * v[0], size * v[1], size * v[2]),
+                new Vector3D(speed * v[3], speed * v[4], speed * v[5])));
+        }
+        IIRVEphemerisFile want = null;
+        try { want = builder.buildEphemerisFile(points); } catch (RuntimeException e) { }
+        try (Arena arena = Arena.ofConfined(); RustEphemerisFile settings = rust(like)) {
+            MemorySegment states = arena.allocate(88L * points.size(), 8);
+            for (int i = 0; i < points.size(); i++) {
+                TimeStampedPVCoordinates p = points.get(i);
+                states.setAtIndex(JAVA_LONG, 11L * i, p.getDate().getSeconds());
+                states.setAtIndex(JAVA_LONG, 11L * i + 1, p.getDate().getAttoSeconds());
+                for (int k = 0; k < 6; k++) states.setAtIndex(JAVA_DOUBLE, 11L * i + 2 + k, (k < 3 ? p.getPosition() : p.getVelocity()).toArray()[k % 3]);
+            }
+            try (RustEphemerisFile got = settings.withStates(points.size(), states)) {
+                same("a message of states", want != null, true);
+                if (want == null) return;
+                write(want, got);
+                read(arena, want, got);
+            } catch (IOException e) { same("a message of states", want == null ? "refused" : "made", "refused"); }
+        }
     }
 
     /** A made-up file with numbers of all lengths. */
@@ -402,6 +524,7 @@ public final class EphemerisFileParity {
                 H2  1234567 7646    43564 2016 12 25  0  0  0 2017  1  7 21 19  0    60 1 1  0 0 0
                 H9
                 """;
+            case IIRV -> throw new IllegalArgumentException();
             case STK -> "stk.v.12.0\nBEGIN Ephemeris\nNumberOfEphemerisPoints " + n + "\nScenarioEpoch 25 Dec 2016 00:00:00.000\nInterpolationSamplesM1 7\n"
                 + "CoordinateSystem J2000\nEphemerisTimePosVel\n";
         });
@@ -413,6 +536,7 @@ public final class EphemerisFileParity {
             switch (format) {
                 case OEM -> b.append(start.shiftedBy(60.0 * i).getComponents(TimeScalesFactory.getUTC()).toStringWithoutUtcOffset()).append(numbers).append('\n');
                 case CPF -> b.append(String.format(Locale.US, "10 0 %d %.6f 0 %.3f %.3f %.3f%n", 57747 + i / 1440, 60.0 * (i % 1440), 1000 * v[0], 1000 * v[1], 1000 * v[2]));
+                case IIRV -> { }
                 case STK -> b.append(60.0 * i).append(numbers).append('\n');
             }
         }
@@ -451,7 +575,7 @@ public final class EphemerisFileParity {
             WriterBuilder builder = new WriterBuilder();
             try (RustEphemerisFile rust = rust(f)) {
                 double java = seconds(() -> { try { builder.buildOemWriter().writeMessage(new KvnGenerator(new StringBuilder(), 20, "", 0, 0), oem); } catch (IOException e) { throw new UncheckedIOException(e); } });
-                double own = seconds(() -> { try { rust.write(); } catch (IOException e) { throw new UncheckedIOException(e); } });
+                double own = seconds(() -> { try { rust.write(RustCcsds.Style.TEXT); } catch (IOException e) { throw new UncheckedIOException(e); } });
                 System.out.printf("     written in %.1f ms, Rust %.2f ms (%.0fx)%n", 1e3 * java, 1e3 * own, java / own);
             }
         }

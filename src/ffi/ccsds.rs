@@ -1,22 +1,17 @@
-//! CCSDS messages other than OEM.
+//! CCSDS messages.
 use super::Context;
-use crate::ccsds::{Aem, Apm, Cdm, Defaults, Dump, Message, Motion, Ocm, Omm, Opm, Tdm};
+use super::ephemeris::Kind;
+use crate::ccsds::{Defaults, Dump, File, Motion, Style, ROOTS};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
-#[allow(clippy::large_enum_variant)] // only used behind a pointer
-pub enum File { Opm(Opm), Omm(Omm), Cdm(Cdm), Tdm(Tdm), Aem(Aem), Apm(Apm), Ocm(Ocm) }
-
-impl File {
-    fn message(&self) -> &dyn Message { match self { Self::Opm(m) => m, Self::Omm(m) => m, Self::Cdm(m) => m, Self::Tdm(m) => m, Self::Aem(m) => m, Self::Apm(m) => m, Self::Ocm(m) => m } }
-}
-
 /// Text or an error message on its way to the caller, who asks for its length first.
 pub type Text = Result<String, String>;
 
-/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM, 5: APM or 6: OCM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
+/// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM, 5: APM, 6: OCM, 7: ACM,
+/// 8: NDM or 9: OEM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
 /// Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
@@ -24,17 +19,8 @@ pub type Text = Result<String, String>;
 pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, mass: f64, text: *const u8, len: usize,
     message: *mut u8, room: usize, message_len: &mut usize) -> *mut File {
     let (bytes, utc, defaults) = (unsafe { slice::from_raw_parts(text, len) }, &ctx.earth.utc, Defaults { mu, mass });
-    let read = match kind {
-        0 => Opm::parse(bytes, utc, defaults).map(File::Opm),
-        1 => Omm::parse(bytes, utc, defaults).map(File::Omm),
-        2 => Cdm::parse(bytes, utc).map(File::Cdm),
-        3 => Tdm::parse(bytes, utc).map(File::Tdm),
-        4 => Aem::parse(bytes, utc).map(File::Aem),
-        5 => Apm::parse(bytes, utc).map(File::Apm),
-        6 => Ocm::parse(bytes, utc, defaults.mu).map(File::Ocm),
-        _ => Err("unknown kind of message".into()),
-    };
-    match read {
+    let root = usize::try_from(kind).ok().and_then(|k| ROOTS.get(k)).copied().unwrap_or_default();
+    match File::parse(root, bytes, utc, defaults) {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => {
             *message_len = e.len().min(room);
@@ -49,16 +35,37 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_free(file: *mut File) { drop(unsafe { Box::from_raw(file) }); }
 
-/// Makes a text, to be read with the functions below: all values of the message (`what` 0, see `ccsds::Dump`)
-/// or the message in `KEY = value` format (1).
+/// Message number `i` in an NDM, usable as long as the NDM exists and not to be freed; null if there are not so many.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_ccsds_text(ctx: &Context, file: &File, what: i32) -> *mut Text {
-    let text = match what {
-        0 => { let mut dump = Dump::default(); file.message().dump(&mut dump); Ok(dump.text) }
-        1 => file.message().write(&ctx.earth.utc),
-        _ => Err("unknown text".into()),
-    };
-    Box::into_raw(Box::new(text))
+pub extern "C" fn orekit_rs_ccsds_part(file: &File, i: usize) -> *const File {
+    if let File::Ndm(ndm) = file && let Some(part) = ndm.messages.get(i) { part } else { std::ptr::null() }
+}
+
+/// Kind of a message, as for `orekit_rs_ccsds_new`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_kind(file: &File) -> i32 { file.kind() as i32 }
+
+/// A copy of an OEM for the functions of ephemeris files, to be freed by `orekit_rs_ephemeris_file_free`; null for other messages.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_ephemeris(file: &File) -> *mut Kind {
+    if let File::Oem(oem) = file { Box::into_raw(Box::new(Kind::Oem(oem.clone()))) } else { std::ptr::null_mut() }
+}
+
+/// How messages are written: as `KEY = value` text (0), or XML without (1) or with (2) units.
+pub(super) fn style(format: i32, offset: f64) -> Style { Style { xml: format > 0, units: format == 2, offset } }
+
+/// All values of the message (see `ccsds::Dump`) as a text to be read with the functions below.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_text(file: &File) -> *mut Text {
+    let mut dump = Dump::default();
+    file.message().dump(&mut dump);
+    Box::into_raw(Box::new(Ok(dump.text)))
+}
+
+/// Writes the message to a text to be read with the functions below, see `style` and `ccsds::Style`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_write(ctx: &Context, file: &File, format: i32, offset: f64) -> *mut Text {
+    Box::into_raw(Box::new(file.message().write_as(style(format, offset), &ctx.earth.utc)))
 }
 
 /// Length of the text, or of the error message with its sign changed (and one less).
@@ -67,7 +74,7 @@ pub extern "C" fn orekit_rs_ccsds_text_length(text: &Text) -> i64 { match text {
 
 /// Copies the text or the error message to `out` and frees it.
 /// # Safety
-/// `text` must come from `orekit_rs_ccsds_text` and not be used afterwards, `out` must have room for it.
+/// `text` must come from one of the functions above and not be used afterwards, `out` must have room for it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_text_take(text: *mut Text, out: *mut u8) {
     let text = match *unsafe { Box::from_raw(text) } { Ok(t) | Err(t) => t };
@@ -104,16 +111,21 @@ pub unsafe extern "C" fn orekit_rs_ccsds_sgp4(ctx: &Context, file: &File, n: usi
     0
 }
 
-/// Attitudes of a satellite of an AEM at `n` dates: quaternion with the scalar first, rate (rad/s) and acceleration, NaN
+/// Attitudes of a satellite of an AEM or ACM at `n` dates: quaternion with the scalar first, rate (rad/s) and acceleration, NaN
 /// outside of the message. Returns 1 if the message does not have that satellite or too few attitudes.
 /// # Safety
 /// `name` must point to `len` bytes, `epochs` to `n` dates and `out` to `n` times 10 numbers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_attitude(file: &File, name: *const u8, len: usize, n: usize, epochs: *const Epoch, out: *mut [f64; 10]) -> i32 {
     let (name, epochs, out) = unsafe { (slice::from_raw_parts(name, len), slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
-    let (File::Aem(aem), Ok(name)) = (file, std::str::from_utf8(name)) else { return 1 };
+    let Ok(name) = std::str::from_utf8(name) else { return 1 };
     for (o, &date) in out.iter_mut().zip(epochs) {
-        let Ok(found) = aem.attitude(name, date) else { return 1 };
+        let found = match file {
+            File::Aem(aem) => aem.attitude(name, date),
+            File::Acm(acm) if acm.metadata.text("OBJECT_NAME") == Some(name) => acm.attitude(date),
+            _ => return 1,
+        };
+        let Ok(found) = found else { return 1 };
         *o = found.map_or([f64::NAN; 10], Motion::to_array);
     }
     0

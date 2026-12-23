@@ -1,11 +1,13 @@
 //! Orbit comprehensive messages: trajectories, covariances and manoeuvres of one object as tables, and what is known about it.
-use super::block::{choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type, Value};
+use super::block::{after, choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type, Value};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::{Center, FrameName};
 use super::odm::User;
 use super::token::*;
 use super::units::Unit;
+use super::write::{push_value, Writer};
+use crate::ephemeris::push_number;
 use super::Header;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
@@ -63,7 +65,7 @@ const FIELD_UNITS: [(&str, &str); 32] = [
 ];
 const FIELDS: [&str; 32] = names(FIELD_UNITS);
 
-const fn names<T: Copy, const N: usize>(of: [(&'static str, T); N]) -> [&'static str; N] {
+pub(super) const fn names<T: Copy, const N: usize>(of: [(&'static str, T); N]) -> [&'static str; N] {
     let mut names = [""; N];
     let mut i = 0;
     while i < N {
@@ -124,8 +126,8 @@ static MANEUVER: Table = Table::new("maneuvers", &[
     Key::new("MAN_REF_FRAME", Type::Frame(&[Celestial, Orbit])), date("MAN_FRAME_EPOCH"), Key::new("GRAV_ASSIST_NAME", Type::Center),
     choice("DC_TYPE", &["CONTINUOUS", "TIME", "TIME_AND_ANGLE"]).open(), date("DC_WIN_OPEN").open(), date("DC_WIN_CLOSE").open(),
     integer("DC_MIN_CYCLES").open(), integer("DC_MAX_CYCLES").open(), date("DC_EXEC_START").open(), date("DC_EXEC_STOP").open(), date("DC_REF_TIME").open(),
-    number("DC_TIME_PULSE_DURATION", "s").open(), number("DC_TIME_PULSE_PERIOD", "s").open(), Key::new("DC_REF_DIR", Type::Vector).open(),
-    Key::new("DC_BODY_FRAME", Type::Frame(&[Spacecraft])).open(), Key::new("DC_BODY_TRIGGER", Type::Vector).open(), number("DC_PA_START_ANGLE", "°").open(),
+    number("DC_TIME_PULSE_DURATION", "s").open(), number("DC_TIME_PULSE_PERIOD", "s").open(), Key::new("DC_REF_DIR", Type::Vector("1")).open(),
+    Key::new("DC_BODY_FRAME", Type::Frame(&[Spacecraft])).open(), Key::new("DC_BODY_TRIGGER", Type::Vector("1")).open(), number("DC_PA_START_ANGLE", "°").open(),
     number("DC_PA_STOP_ANGLE", "°").open(), Key::new("MAN_COMPOSITION", Type::Choices(&FIELDS)), Key::new("MAN_UNITS", Type::Units),
 ]);
 
@@ -154,6 +156,7 @@ static FORMAT: Format = Format { root: "ocm", version: "CCSDS_OCM_VERS", what: "
 const PARTS: [&str; 7] = ["TRAJ", "COV", "MAN", "PHYS", "PERT", "OD", "USER"];
 const TRAJECTORIES: usize = 0;
 const COVARIANCES: usize = 1;
+const MANEUVERS: usize = 2;
 /// The first parts are tables, the next ones groups of keys.
 const TABLES: usize = 3;
 const USER: usize = 6;
@@ -173,7 +176,7 @@ struct Reader<'u> {
 
 /// What a column of a line is.
 #[derive(Clone, Copy)]
-enum Field {
+pub(super) enum Field {
     Date,
     /// Seconds from EPOCH_TZERO.
     Offset,
@@ -244,6 +247,8 @@ impl Ocm {
 impl History {
     pub fn row(&self, i: usize) -> Option<&[f64]> { self.values.get(i * self.width..(i + 1) * self.width) }
 
+    pub(super) fn columns(&self) -> Columns<'_> { Columns { epochs: &self.epochs, kinds: &[], values: &self.values, width: self.width } }
+
     /// The column of a field of manoeuvres.
     pub fn column(&self, field: &str) -> Option<usize> { columns(self.metadata.get("MAN_COMPOSITION")).iter().position(|f| *f == field) }
 }
@@ -270,9 +275,149 @@ impl Message for Ocm {
         out.number("mu", self.mu);
     }
 
-    fn columns(&self, i: usize) -> Option<Columns<'_>> {
-        self.histories().nth(i).map(|h| Columns { epochs: &h.epochs, kinds: &[], values: &h.values, width: h.width })
+    fn put(&self, out: &mut Writer) -> Outcome {
+        let m = &self.metadata;
+        let rows: usize = self.histories().map(|h| h.epochs.len()).sum();
+        out.start(&FORMAT, 24, 8000 + 150 * rows, &self.header)?;
+        let zero = m.date("EPOCH_TZERO").ok_or("EPOCH_TZERO is missing")?;
+        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), Some(zero));
+        out.enter("segment", "");
+        out.enter("metadata", "META");
+        write_metadata(out, m)?;
+        out.exit();
+        out.enter("data", "");
+        for t in &self.trajectories { write_trajectory(out, t, zero)?; }
+        // the frame of the axes, or whatever it is, counts from a date only if it does not turn with the orbit
+        let with_epoch = |b: &Block, frame, epoch: &str| b.date(epoch).is_some_and(|e| e != zero) && b.frame(frame).is_some_and(|f| !matches!(f.kind, Orbit | Spacecraft));
+        if let Some(p) = &self.physical {
+            out.enter("phys", "PHYS");
+            out.block(p, |name| name != "OEB_PARENT_FRAME_EPOCH" || with_epoch(p, "OEB_PARENT_FRAME", name));
+            out.exit();
+        }
+        for c in &self.covariances { write_covariances(out, c, with_epoch(&c.metadata, "COV_REF_FRAME", "COV_FRAME_EPOCH"))?; }
+        for m in &self.maneuvers { write_maneuvers(out, m, with_epoch(&m.metadata, "MAN_REF_FRAME", "MAN_FRAME_EPOCH"), zero)?; }
+        for (b, xml, text) in [(&self.perturbations, "pert", "PERT"), (&self.determination, "od", "OD")] {
+            let Some(b) = b else { continue };
+            out.enter(xml, text);
+            out.block(b, |_| true);
+            out.exit();
+        }
+        out.user(self.user.as_ref(), "user", "USER");
+        out.exit();
+        out.exit();
+        out.end();
+        Ok(())
     }
+
+    fn columns(&self, i: usize) -> Option<Columns<'_>> {
+        self.histories().nth(i).map(History::columns)
+    }
+}
+
+fn write_metadata(out: &mut Writer, m: &Block) -> Outcome {
+    let near = |name, usual: f64| m.number(name).is_none_or(|v| v == usual || v.to_bits().abs_diff(usual.to_bits()) <= 1);
+    let clock = !(near("SCLK_OFFSET_AT_EPOCH", 0.0) && near("SCLK_SEC_PER_SI_SEC", 1.0));
+    out.comments(m.comments());
+    for k in &METADATA.keys[1..] {
+        match k.name {
+            "EPOCH_TZERO" => { out.others(m, &["TIME_SYSTEM", k.name]); }
+            "SCLK_OFFSET_AT_EPOCH" | "SCLK_SEC_PER_SI_SEC" if !clock => {}
+            "SCLK_OFFSET_AT_EPOCH" if m.get(k.name).is_none() => out.number(k.name, 0.0, "s"),
+            "SCLK_SEC_PER_SI_SEC" if m.get(k.name).is_none() => out.number(k.name, 1.0, "s"),
+            "NEXT_LEAP_TAIMUTC" if m.get("NEXT_LEAP_EPOCH").is_none() => {}
+            "NEXT_LEAP_TAIMUTC" => out.required(m, &[k.name])?,
+            name => out.others(m, &[name]),
+        }
+    }
+    Ok(())
+}
+
+fn write_trajectory(out: &mut Writer, t: &History, zero: Epoch) -> Outcome {
+    let m = &t.metadata;
+    let usual = m.text("INTERPOLATION") == Some("HERMITE") && m.integer("INTERPOLATION_DEGREE") == Some(3);
+    let kind = m.text("TRAJ_TYPE").unwrap_or_default();
+    out.enter("traj", "TRAJ");
+    out.comments(m.comments());
+    for k in TRAJECTORY.keys {
+        match k.name {
+            "INTERPOLATION" | "INTERPOLATION_DEGREE" if usual => {}
+            "TRAJ_FRAME_EPOCH" if m.date(k.name) == Some(zero) => {}
+            "ORB_REVNUM_BASIS" if m.get("ORB_REVNUM").is_none() => {}
+            "ORB_AVERAGING" => {}
+            "TRAJ_TYPE" => {
+                out.others(m, &[k.name]);
+                if !matches!(kind, "CARTP" | "CARTPV" | "CARTPVA") { out.others(m, &["ORB_AVERAGING"]); }
+            }
+            name => out.others(m, &[name]),
+        }
+    }
+    let units = units(Some(kind))?;
+    for (&epoch, row) in t.epochs.iter().zip(t.values.chunks_exact(t.width.max(1))) {
+        out.row("trajLine", |out| {
+            out.push_date(epoch);
+            for (v, u) in row.iter().zip(&units) {
+                out.text.push(' ');
+                push_value(&mut out.text, v / u.scale);
+            }
+        });
+    }
+    out.exit();
+    Ok(())
+}
+
+fn write_covariances(out: &mut Writer, c: &History, with_epoch: bool) -> Outcome {
+    let m = &c.metadata;
+    out.enter("cov", "COV");
+    out.block(m, |name| name != "COV_FRAME_EPOCH" || with_epoch);
+    let (units, ordering) = (units(m.text("COV_TYPE"))?, m.text("COV_ORDERING").unwrap_or_default());
+    let n = units.len();
+    let at = |i: usize, j: usize| i.max(j) * (i.max(j) + 1) / 2 + i.min(j);
+    for (&epoch, row) in c.epochs.iter().zip(c.values.chunks_exact(c.width.max(1))) {
+        out.row("covLine", |out| {
+            out.push_date(epoch);
+            for (i, j) in (0..n * n).map(|k| (k / n, k % n)) {
+                let value = match ordering {
+                    "LTM" if j > i => continue,
+                    "UTM" if j < i => continue,
+                    "LTMWCC" if j > i => row[at(i, j)] / (row[at(i, i)] * row[at(j, j)]).sqrt(),
+                    "UTMWCC" if j < i => row[at(i, j)] / (row[at(i, i)] * row[at(j, j)]).sqrt(),
+                    _ => row[at(i, j)] / units[j].scale / units[i].scale,
+                };
+                out.text.push(' ');
+                push_value(&mut out.text, value);
+            }
+        });
+    }
+    out.exit();
+    Ok(())
+}
+
+fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool, zero: Epoch) -> Outcome {
+    let m = &h.metadata;
+    let turning = m.text("DC_TYPE") == Some("TIME_AND_ANGLE");
+    out.enter("man", "MAN");
+    out.block(m, |name| match name {
+        "MAN_FRAME_EPOCH" => with_epoch,
+        "DC_REF_DIR" | "DC_BODY_FRAME" | "DC_BODY_TRIGGER" | "DC_PA_START_ANGLE" | "DC_PA_STOP_ANGLE" => turning,
+        _ => true,
+    });
+    let (fields, width) = plan(MANEUVERS, m)?;
+    for (i, &epoch) in h.epochs.iter().enumerate() {
+        let row = &h.values[i * width..(i + 1) * width];
+        out.row("manLine", |out| for (k, field) in fields.iter().enumerate() {
+            if k > 0 { out.text.push(' '); }
+            match *field {
+                Field::Date => out.push_rounded(epoch),
+                Field::Offset => push_number(&mut out.text, epoch.since(zero)),
+                Field::Number { at, factors } => push_number(&mut out.text, row[at] / factors[0]),
+                Field::Switch { at } => out.text.push_str(if row[at] == 1.0 { "ON" } else { "OFF" }),
+                Field::Deployed => out.push_text(h.deployed.get(i).map_or("", |d| d)),
+                Field::Unused => {}
+            }
+        });
+    }
+    out.exit();
+    Ok(())
 }
 
 /// Units of a kind of elements.
@@ -384,7 +529,7 @@ impl<'u> Reader<'u> {
             _ => vec![("MAN_REF_FRAME", orbital()), ("MAN_FRAME_EPOCH", start), ("DC_TYPE", Value::Choice("CONTINUOUS"))],
         };
         for (name, value) in defaults { metadata.set(name, value); }
-        Ok(History { metadata, epochs: Vec::new(), values: Vec::new(), width: 0, deployed: Vec::new() })
+        Ok(History::new(metadata))
     }
 
     fn between(&mut self, t: &Token) -> Outcome<bool> {
@@ -445,7 +590,9 @@ impl<'u> Reader<'u> {
 }
 
 impl History {
-    fn push(&mut self, line: &str, fields: &[Field], context: &Context) -> Outcome {
+    pub(super) fn new(metadata: Block) -> Self { Self { metadata, epochs: Vec::new(), values: Vec::new(), width: 0, deployed: Vec::new() } }
+
+    pub(super) fn push(&mut self, line: &str, fields: &[Field], context: &Context) -> Outcome {
         let (first, mut epoch) = (self.values.len(), None);
         self.values.resize(first + self.width, 0.0);
         let row = &mut self.values[first..];
@@ -455,7 +602,7 @@ impl History {
             let word = words.next().ok_or("too few columns")?;
             match *field {
                 Field::Date => epoch = Some(context.date(word)?),
-                Field::Offset => epoch = Some(context.origin.ok_or("EPOCH_TZERO is missing")?.shifted(read_number(word)?)),
+                Field::Offset => epoch = Some(after(context.origin.ok_or("EPOCH_TZERO is missing")?, word)?),
                 Field::Number { at, factors: [a, b] } => row[at] = read_number(word)? * a * b,
                 Field::Switch { at } => row[at] = match word { "ON" => 1.0, "OFF" => 0.0, _ => return Err(format!("{word} is neither ON nor OFF")) },
                 Field::Deployed => deployed = Some(word),

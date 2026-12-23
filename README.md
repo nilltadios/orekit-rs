@@ -11,29 +11,47 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
 | Two-line elements, SGP4 and SDP4 (TEME output); elements for a state, and their text | `src/tle` | `TleParity` |
-| Earth orientation (`finals`, `finals2000A`, EOP C04 text files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity` |
+| Earth orientation (`finals`, `finals2000A`, EOP C04, Bulletins A and B, XML and CSV files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity`, `EopFilesParity` |
 | GCRF, EME2000, MOD, TOD, GTOD, CIRF, TIRF, ITRF (from equinox or CIO) with IERS 1996, 2003 and 2010; TEME, Veis 1950, ecliptic, PZ-90.11 | `src/frames` | `FrameParity`, `EarthFramesParity` |
 | Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
 | Local orbital frames (all of `LOFType`), as rotations or full transforms | `src/lof.rs` | `LofParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
+| Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians; the Moon from a short series | `src/bodies` | `BodyFramesParity` |
+| Frames of two bodies: at the Lagrange points L1 and L2, and rotating about the center of mass; axes east, north and zenith at a station on any body, with its motion; axes along the magnetic field as in `LocalMagneticFieldFrame` | `src/bodies/pairs.rs`, `src/ground.rs`, `src/magnetic.rs` | `LocalFramesParity` |
+| Circular restricted three-body problem: Lagrange points, motion with state transition matrix, halo and Lyapunov orbits (Richardson's series, differential correction, manifolds), multiple shooting | `src/three_body` | `ThreeBodyParity` |
+| Tiles and points that cover zones on the ground, along an azimuth, the track of a satellite or around a pole; regions on the sphere with their union, intersection, difference and complement | `src/tessellation.rs`, `src/math/sphere.rs` | `TessellationParity` |
+| Walker constellations (delta and star) from a reference orbit, with spares in between | `src/orbits/walker.rs` | `WalkerParity` |
+| Ellipsoids: lines of sight, ground points of moving satellites, points at an altitude, plane sections and limb (also with three axes), lines of constant azimuth; points seen from a station and the farthest one | `src/ellipsoid`, `src/ground.rs` | `ShapesParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
 | Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
 | Brouwer-Lyddane (with drag parameter M2) and Eckstein-Hechler models: mean elements, positions, velocities | `src/analytical` | `AnalyticalParity` |
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
+| Less common forces: Lense-Thirring and de Sitter relativity, J2 alone, inertial forces for the barycentre of the solar system or in the Earth-fixed frame, sunlight with other bodies in the way, a conical or a cylindrical shadow, light and heat from the Earth (Knocke), ECOM2; drag and light on a box with a solar array or on any panels, for the attitudes of manoeuvres; drag by any of the density models, also with a shape that changes at some dates; empirical accelerations (polynomial, harmonic, one after the other); thrust that is scaled, given by angles or follows a profile, which starts and stops by any event of one satellite; the effect of a small impulse on a later state | `src/forces` | `ForceParity` |
 | Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
 | Ground coordinates, CSSI space weather, Harris-Priester and NRLMSISE-00 density, drag | `src/ellipsoid.rs`, `src/atmosphere` | `AtmosphereParity`, `PropagationParity` |
 | Troposphere: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis and modified Hopfield delays; Niell, global, Chao and Vienna 1 and 3 mapping functions; GPT, GPT2, GPT2w and GPT3 weather; VMF grids | `src/troposphere` | `TroposphereParity` |
+| Weather, mapping functions and delays of ITU-R P.834, tables of tropospheric delays, the ionosphere of SSR messages, solar activity predicted by the Marshall Space Flight Center | `src/troposphere/itu.rs`, `tabulated.rs`, `src/ionosphere/vtec.rs`, `src/atmosphere/forecast.rs` | `EarthModelsParity` |
 | Ionosphere: Klobuchar, IONEX maps, NeQuick (Galileo and ITU) | `src/ionosphere` | `IonosphereParity` |
 | Magnetic field (IGRF, WMM), undulation of the geoid, refraction of light and radio waves | `src/magnetic.rs`, `src/geoid.rs`, `src/refraction.rs` | `MagneticParity` |
 | Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010); BLQ files | `src/displacement` | `DisplacementParity` |
+| Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
-| SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
-| Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
-| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM and OCM (text and XML; all but APM and OCM written as text); attitudes between those of an AEM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
+| Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target, ways between two places, manoeuvres along circles, lines and drops, orbits around the target | `src/relative` | `RelativeMotionParity` |
+| Optimal low thrust by adjoint equations: costs of time, energy and fuel, shooting for a wanted state; Lambert transfers corrected for any forces | `src/control` | `ControlParity` |
+| SP3 precise orbits and clocks, read and written | `src/sp3.rs` | `Sp3Parity` |
+| Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity` |
+| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
+| GLONASS almanacs (`GLONASSAnalyticalPropagator`), Intelsat's eleven elements, and mean elements by Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST (package `conversion.averaging`) | `src/analytical` | `AlmanacParity` |
+| Orbit models fitted to states of another one: two-body motion, Brouwer-Lyddane (also its M2), Eckstein-Hechler, DSST, numerical propagation and two-line elements (also their drag term), by finite differences (`FiniteDifferencePropagatorConverter`) or with integrated derivatives (`JacobianPropagatorConverter`); mean elements by least squares with Brouwer-Lyddane and Eckstein-Hechler (`LeastSquaresConverter`) | `src/conversion.rs`, `src/conversion` | `ConversionParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
+| Writing RINEX navigation files 2.00 to 4.02, observation files 2.00 to 4.02 and clock files 2.00 to 3.04, with the same bytes; the ionosphere, time offsets and Earth orientation in navigation files | `src/gnss/navigation.rs`, `navigation_writer.rs`, `observation_writer.rs`, `clock_writer.rs` | `RinexWriterParity` |
+| Integer ambiguities (LAMBDA, modified LAMBDA, bootstrapping, ratio test or an own one), all or some of them, with the corrections of the other parameters; cycle slips (geometry-free, phase minus code), ranges smoothed by phases or Doppler shifts (Hatch), combinations of phase and range on one signal, dilution of precision | `src/gnss/ambiguity.rs`, `slips.rs`, `smoothing.rs`, `combination.rs`, `dop.rs` | `GnssProcessingParity`, `GnssFilesParity` |
+| Attitudes of navigation satellites (GPS IIA, IIR, IIF, GLONASS, Galileo, BeiDou, others) with their turns near noon and midnight of the orbit | `src/gnss/attitude.rs` | `GnssAttitudeParity` |
+| Messages of receivers and correction services: RTCM 3 (ephemerides, MSM7 observations, orbit and clock corrections) and IGS SSR (also biases, yaw, accuracy, ionosphere) | `src/gnss/rtcm.rs` | `GnssMessageParity` |
+| Subframes of the navigation message of GPS on L1 C/A | `src/gnss/subframe.rs` | `GpsSubFrameParity` |
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
@@ -41,69 +59,88 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Corrections of these measurements, with their derivatives as far as Orekit has them: delays by the troposphere (modified Saastamoinen, Marini-Murray, Mendes-Pavlis) and the ionosphere (Klobuchar), refraction, parallactic refraction, aberration, relativity of the clock on board with the effect of the flattening of the Earth, gravitational (Shapiro) delay, and mean phase centers of antennas with the attitude of the satellites | `src/measurements/correction.rs`, `src/measurements/correction/` | `CorrectionParity` |
 | Orbit determination by batch least squares (Gauss-Newton or Levenberg-Marquardt) or an extended or unscented Kalman filter, with outlier filters, and the Rauch-Tung-Striebel smoother, from these measurements of one satellite, with their corrections, and from positions and velocities, with a numerical propagation in Cartesian coordinates: the orbit and, if wanted, the drag and reflection coefficients, the thrusts of up to two manoeuvres, biases of measurements, clocks of the satellite, the stations and other satellites, offsets of the stations and ambiguities, with their covariance | `src/estimation` | `EstimationParity` |
 | Simulated measurements of all these kinds, as Orekit's `Generator` makes them without noise, of satellites that a numerical propagation in Cartesian coordinates moves: every so many seconds or in bursts, aligned with a time scale if wanted, always or only between events, one at a time or several together (`MultiplexedMeasurement`) | `src/measurements/generation.rs` | `GenerationParity` |
-| Laser ranging data (CRD, versions 1 and 2) with the weather at any time of a pass | `src/crd.rs` | `CrdParity` |
+| Laser ranging data (CRD, versions 1 and 2) with the weather at any time of a pass, and its records written | `src/crd.rs` | `CrdParity` |
 | First orbits from three positions (Gibbs, Herrick-Gibbs) or three directions (Laplace, Gauss, Gooding) | `src/estimation/initial.rs` | `InitialOrbitParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
 | The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
 | Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
 | Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
-| Attitudes with their rate and acceleration: constant rate, local orbital axes with an offset, spin, towards a ground point, the nadir, the Earth's centre or a body, yaw compensation and steering, axes along two of seven directions (`AlignedAndConstrained`) | `src/attitude` | `AttitudeParity` |
+| Attitudes with their rate and acceleration: constant rate, local orbital axes with an offset, spin, towards a ground point, the nadir, the Earth's centre or a body, yaw compensation and steering (also for `LofOffsetPointing`), axes along two of seven directions (`AlignedAndConstrained`), without torque, between those of one or several tables (also of offsets from local axes), and laws that follow each other at events (`AttitudesSequence`) | `src/attitude` | `AttitudeParity` |
 | State transition matrices with all these forces, in Cartesian coordinates or elements; derivatives for the central attraction, drag and reflection coefficients and thrusts | `src/propagation/partials` | `PartialsParity` |
 | Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
+| Orbits with the rates of their elements, converted and moved under a constant force; interpolation of orbits, positions, attitudes, masses and other values between dates (`SpacecraftStateInterpolator` with the Hermite interpolators) | `src/orbits/orbit.rs`, `src/interpolation.rs` | `InterpolationParity` |
+| Covariances between dates (`StateCovarianceBlender`, `StateCovarianceKeplerianHermiteInterpolator`) and along a trajectory with two-body motion (`LinearKeplerianCovarianceHandler`) | `src/covariance` | `InterpolationParity` |
+| Orbits kept to be asked at any date: tables of states with covariances (`Ephemeris`), the steps of a numerical propagation (`IntegratedEphemeris`), several one after the other (`AggregateBoundedPropagator`), and corrected for manoeuvres with the drift by J2 (`AdapterPropagator`, `J2DifferentialEffect`) | `src/stored.rs` | `StoredParity` |
 | Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
 | Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
-| ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
+| Orbits, clocks and attitudes of ORBEX files | `src/orbex.rs` | `OrbexParity` |
+| Gravity files in the formats ICGEM, SHM, GRGS, EGM and SHA | `src/propagation/icgem.rs` | `GravityFileParity` |
 
-Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
-resets on the way in the analytical models, other frames (topocentric, of other
-bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
-formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF, CRD and STK written at all), geographic zones and footprints, magnetic field
+Everything else in Orekit is **not** ported: accelerations, derivatives and
+resets on the way in the analytical models, frames by their
+CCSDS names, the rates of the frame along the magnetic field, poles given by the user, the libration of the Moon, multiple shooting outside the restricted three-body problem, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
+formats (Orekit itself cannot write STK and ORBEX files), geographic zones and footprints as events, directions of tiles defined by the user, the smallest cap around a zone, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
-than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
+than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
-differ from Orekit's in the last digits. From navigation files, ionosphere models, time offsets, Earth
-orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
-it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
-there either.
+differ from Orekit's in the last digits. From navigation files, the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
+it up with defaults; orbit fitting from broadcast elements is not there either. GLONASS almanacs and
+Intelsat's elements give positions without attitude and mass, in GCRF or ITRF.
+Orbit models are fitted without parameters of forces, impulses or a free attraction in DSST and numerical propagation; integrated derivatives need Cartesian
+coordinates and DSST the mean longitude argument. Mean elements by least squares are missing for SGP4 and DSST.
 Corrections of measurements need constant weather; they have no phase center variations, no ionosphere models but Klobuchar's, and no parameters of the models that can be found. Clocks are polynomials of at most the second degree, stations are not displaced by tides, and other forces than the central attraction are constant from the state given to the signal, as in Orekit.
 Orbit determination finds the orbit of one satellite, not from measurements between two satellites whose orbits are both unknown; other satellites that send signals move on two-body orbits. It is without noise of a Kalman filter that varies, or other parameters of forces or measurements than those named; of the parameters only thrusts have a limit, zero. The unscented filter copies two errors of Orekit: it can take good measurements for outliers, and burns the propellant of a manoeuvre many times (F96 and F100).
 Simulated measurements have no noise and no aberration, whose velocity changes with the date; detectors that stop a satellite are refused, and so are bursts that Orekit would never stop choosing (NEW-3). Filters by value are left to the caller. If a detector looks at another satellite than a single measured one, all its events count, while in Orekit it depends on how far that propagator has come (NEW-4).
 Probabilities of collision need both orbits in one inertial frame; the duration of the encounter is missing.
 Mean elements are propagated without manoeuvres and derivatives, with Orekit's default limits for the short-period terms (whose errors for drag and sunlight are copied, see F94), and gravity fields do not change with time.
-Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration.
+Manoeuvres in the analytical models are missing. Those with matrices or in orbit determination have constant thrust and start and stop at dates; engines with other triggers or a thrust that varies belong to the less common forces. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF, and the nadir has no motion for a state without acceleration. Laws follow each other only for a satellite on a Keplerian orbit, by events that do not depend on the attitude, with a transition by interpolation; `AttitudesSwitcher` and other transitions are missing, and propagations with forces cannot use sequences, tables or torque-free motion. Those of navigation satellites are relative to GCRF only; as in Orekit, they depend on the dates asked for before (F110).
+The less common forces have no derivatives, so that they work neither with matrices nor in orbit determination, and not together with detectors; what starts an engine cannot depend on other satellites. The effect of a small impulse is for orbits given by position and velocity. States are always propagated in GCRF, so that inertial forces in the Earth-fixed frame are given as accelerations only.
+Optimal control is Cartesian, in GCRF, by Dormand-Prince 8(5,3) steps, with the attraction of other bodies and J2 as the only forces besides the central attraction and the thrust; inertial forces and
+propagation around no body are missing. It copies the errors of Orekit in the Hamiltonian, two costs and the search (F156 to F162). Corrected Lambert transfers have no manoeuvres.
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
 good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
-velocity, not between other frames, and are not shifted in time or interpolated.
+velocity, not between other frames.
+Interpolation works in the frame of its samples, whose results can then be converted, and carries no additional data that are not numbers. Covariances along a trajectory need Cartesian orbits, or orbits given by elements on which only the central body acts.
+Kept orbits have no attitude of their own but in tables, no matrices or additional data, and none are kept of mean elements or while detectors watch. At a date where
+two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.
 
-Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters, the
-ITU-R P.834 troposphere, SSR ionosphere, MSAFE solar activity files, and post-seismic and tectonic displacement. JB2006, JB2008, DTM2000 and the
-exponential model give densities but cannot be chosen for the drag of a propagation, and stations do not move with
+Relative motion has no versions with derivatives. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
+
+Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters,
+and post-seismic and tectonic displacement. Predicted solar activity is given at dates but cannot be chosen for the drag of a propagation. JB2006, JB2008, DTM2000 and the
+exponential model can only be chosen for the drag of `RustForces`, JB2006 with constant activity, and stations do not move with
 their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
 below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
 
-Of the observation, clock, antenna and station files, these parts are not there: writing them, `.gz` and `.Z` (uncompress in Java first),
+Of the observation, clock, antenna and station files, these parts are not there: `.gz` and `.Z` (uncompress in Java first),
 observation types, signals and time systems defined by the user, joining several clock or SINEX files, EOP series made from
-SINEX, changes of the header in event records (skipped, or refused where Orekit fails), and the combinations of phase and range on one frequency.
+SINEX, and changes of the header in event records (skipped, or refused where Orekit fails).
 Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
+Integer ambiguities are fixed at values, not in the parameters of an estimation, which has none; other orders of candidates than by distance and phase wind-up are missing. Navigation messages L1OC and L3OC of GLONASS are recognized but skipped, as Orekit drops what they say. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
+Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (F101 to F103 and F106 to F109).
+
+Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (F139 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
+and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format with two tables. Ways through points are Earth-fixed, and trends start their fit from given coefficients.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
 Earth-fixed frame of CPF and STK files; from any other frame, including the ITRF versions named in an OEM, conversion is refused and
 states are given in the frame of the file only. Files where Orekit skips or invents data without a message are
 refused too: OEM segments without states, incomplete covariances and state vectors, CPF lines that are unknown or in the
-wrong place, STK files whose number of points is not the announced one.
+wrong place, STK files whose number of points is not the announced one, IIRV with a wrong checksum, an unfinished vector or settings that change.
 
 Limits of the other CCSDS messages: the time systems GMST, MET, MRT, SCLK and UT1 are refused. Frames and centres are given
 by name, and attitudes from the outer frame that a message names; nothing is converted. States of an OCM become coordinates only if they are Cartesian, Keplerian or
-equinoctial, and there is no interpolation between them. Refused, although Orekit reads them with data missing, repeated or made up: messages without
-data; TDM, AEM and OCM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
+equinoctial, and there is no interpolation between them. Attitudes of an ACM are those of the line before, turned on with its rate, and
+NaN without rates (F126 in `docs/UPSTREAM-FINDINGS.md`). Refused, although Orekit reads them with data missing, repeated or made up: messages without
+data; TDM, AEM, OCM and ACM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
 incomplete attitudes in an AEM; APM without `EPOCH`; CDM without `MISS_DISTANCE` or with user-defined parameters in several objects;
-keys after the first line of a table in an OCM. A message without `CREATION_DATE` cannot be written, where
-Orekit puts in the present time.
+keys after the first line of a table in an OCM or ACM; ACM with manoeuvres without `MAN_BEGIN_TIME`, incomplete moments of inertia or more columns than announced. A message without `CREATION_DATE` cannot be written, where
+Orekit puts in the present time, nor XML with `&` or `<` in a text, which Orekit does not escape. Writing does not keep all of a message, just as in Orekit (F85).
 
 ## Running it
 
@@ -117,7 +154,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements and their corrections, simulated measurements, orbit determination, first orbits, collisions, mean elements and two-line elements for states |
+| `tools/check-small-errors.sh` | the same for frames of the planets, the three-body problem, tiles on the ground, Walker constellations, geometry on ellipsoids, attitudes with their rates, measurements and their corrections, simulated measurements, orbit determination, first orbits, less common forces, collisions, mean elements, interpolation, stored orbits, almanacs, models fitted to orbits, two-line elements for states, what is made of GNSS observations and how navigation satellites turn |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -125,10 +162,10 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
-From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
-`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
+From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustTessellation`, `RustWalker`, `RustShapes`, `RustGravity`,
+`RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGround`,
+`RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`,
+`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
@@ -195,6 +232,7 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Solid tides at 40 stations, per station and date, 1 thread | 4044 ns | 610 ns | 6.6 |
 | Ocean loading at 8 stations, per station and date, 1 thread | 130 us | 33 us | 4.0 |
 | Lambert's problem, 1 thread | 570 ns | 424 ns | 1.3 |
+| Optimal thrust: one search of at most 5 iterations, 1 thread | 9.90 ms | 0.40 ms | 24.5 |
 | SP3 file of 1.7 MB: reading | 28.7 ms | 4.3 ms | 6.7 |
 | SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
 | CDM, 5 kB of text: reading | 0.31 ms | 0.034 ms | 9 |
@@ -214,7 +252,7 @@ events and where a sign is in doubt, which gives the same bits. Use `fast` unles
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 
 The observations of that day take 82 MB as Java objects and 18 MB in Rust, the clocks 29 and 8 MB (heap after garbage collection against
-the size of the tables; printed by `GnssFilesParity`).
+the size of the tables; printed by `GnssFilesParity`). Writing RINEX files takes 7.2 ms in Orekit and 1.9 ms in Rust for 0.6 MB of observations (on an M1, printed by `RinexWriterParity`).
 
 Whole processes, including start-up and reading data (`tools/bench-process.sh`, 8 threads):
 

@@ -210,7 +210,7 @@ public final class EstimationParity {
         Map<String, Given> numbers = new TreeMap<>();
         Function<String, Given> number = name -> numbers.computeIfAbsent(name, x -> given(r, i, x));
         World real = new World(earth, points, others), guessed = new World(earth, points, others);
-        // Orekit fails for positions if the clock of the satellite is to be found (NEW-8 in docs/UPSTREAM-FINDINGS.md)
+        // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = real.satellite.getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale > 0);
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time

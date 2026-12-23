@@ -46,29 +46,35 @@ impl Message for Opm {
     fn dump(&self, out: &mut Dump) { dump(&self.header, &self.segments, self.mu, out) }
 
     /// As with Orekit, accelerations are left out and manoeuvres must have a duration and a change of mass.
-    fn write(&self, utc: &Utc) -> Result<String, String> {
-        let mut out = Writer::new(18, 4000, utc);
-        out.header(&OPM, &self.header)?;
+    fn put(&self, out: &mut Writer) -> Outcome {
+        out.start(&OPM, 18, 4000, &self.header)?;
         for s in &self.segments {
-            s.write_metadata(&mut out)?;
+            s.write_metadata(out, &[])?;
             if let Some(b) = &s.state {
+                out.enter("stateVector", "");
                 out.comments(b.comments());
                 out.required(b, &["EPOCH", "X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?;
+                out.exit();
             }
             if let Some(b) = &s.elements {
+                out.enter("keplerianElements", "");
                 out.comments(b.comments());
                 out.required(b, &["SEMI_MAJOR_AXIS", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER"])?;
                 out.required(b, &[if b.number("TRUE_ANOMALY").is_some() { "TRUE_ANOMALY" } else { "MEAN_ANOMALY" }, "GM"])?;
+                out.exit();
             }
-            s.write_spacecraft(&mut out);
-            s.write_covariance(&mut out)?;
+            s.write_spacecraft(out);
+            s.write_covariance(out)?;
             for m in &s.maneuvers {
+                out.enter("maneuverParameters", "");
                 out.comments(m.comments());
                 out.required(m, &["MAN_EPOCH_IGNITION", "MAN_DURATION", "MAN_DELTA_MASS", "MAN_REF_FRAME", "MAN_DV_1", "MAN_DV_2", "MAN_DV_3"])?;
+                out.exit();
             }
-            if let Some(user) = &s.user { out.user(user); }
+            s.end(out);
         }
-        Ok(out.text)
+        out.end();
+        Ok(())
     }
 }
 
@@ -77,32 +83,35 @@ impl Message for Omm {
 
     /// As with Orekit, the anomaly is always called the mean one, and a message with TLE parameters must have BSTAR and the
     /// derivatives of the mean motion, while BTERM and AGOM are left out.
-    fn write(&self, utc: &Utc) -> Result<String, String> {
-        let mut out = Writer::new(19, 4000, utc);
-        out.header(&OMM, &self.header)?;
+    fn put(&self, out: &mut Writer) -> Outcome {
+        out.start(&OMM, 19, 4000, &self.header)?;
         for s in &self.segments {
-            s.write_metadata(&mut out)?;
-            out.required(&s.metadata, &["MEAN_ELEMENT_THEORY"])?;
+            s.write_metadata(out, &["MEAN_ELEMENT_THEORY"])?;
             let theory = s.metadata.text("MEAN_ELEMENT_THEORY").unwrap_or_default();
             if let Some(b) = &s.elements {
+                out.enter("meanElements", "");
                 out.comments(b.comments());
                 let size = if theory.contains("SGP") || theory.contains("SDP") { "MEAN_MOTION" } else { "SEMI_MAJOR_AXIS" };
                 out.required(b, &["EPOCH", size, "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER"])?;
                 let anomaly = b.number("TRUE_ANOMALY").or(b.number("MEAN_ANOMALY")).ok_or("MEAN_ANOMALY is missing")?;
-                out.number("MEAN_ANOMALY", anomaly / super::units::DEGREE);
+                out.number("MEAN_ANOMALY", anomaly / super::units::DEGREE, "deg");
                 out.others(b, &["GM"]);
+                out.exit();
             }
-            s.write_spacecraft(&mut out);
+            s.write_spacecraft(out);
             if let Some(b) = &s.tle {
+                out.enter("tleParameters", "");
                 out.comments(b.comments());
                 out.required(b, &["EPHEMERIS_TYPE", "CLASSIFICATION_TYPE", "NORAD_CAT_ID", "ELEMENT_SET_NO", "REV_AT_EPOCH"])?;
-                out.number("BSTAR", b.number("BSTAR").ok_or("BSTAR is missing")?);
+                out.number("BSTAR", b.number("BSTAR").ok_or("BSTAR is missing")?, "");
                 out.required(b, &["MEAN_MOTION_DOT", "MEAN_MOTION_DDOT"])?;
+                out.exit();
             }
-            s.write_covariance(&mut out)?;
-            if let Some(user) = &s.user { out.user(user); }
+            s.write_covariance(out)?;
+            s.end(out);
         }
-        Ok(out.text)
+        out.end();
+        Ok(())
     }
 }
 
@@ -205,7 +214,8 @@ impl Omm {
         let s = &self.segments[0];
         let (elements, tle) = (s.elements.as_ref().ok_or("no elements")?, s.tle.as_ref().ok_or("the message has no TLE parameters")?);
         launch(s.metadata.text("OBJECT_ID").unwrap_or_default()).ok_or("OBJECT_ID is not a launch designator")?;
-        let number = |block: &Block, name| block.number(name).unwrap_or(0.0);
+        // NaN stays, as in Orekit
+        let number = |block: &Block, name| if let Some(Value::Number(v)) = block.get(name) { *v } else { 0.0 };
         let angle = |name| fast::normalize_angle(number(elements, name), std::f64::consts::PI);
         let id = |name| tle.integer(name).unwrap_or(0) as u32;
         let epoch = elements.date("EPOCH").ok_or("no EPOCH")?;
@@ -213,7 +223,7 @@ impl Omm {
             satellite: id("NORAD_CAT_ID"), epoch, epoch_utc: Scale::Utc(utc).to_date_time(epoch),
             mean_motion: number(elements, "MEAN_MOTION"), mean_motion_dot: number(tle, "MEAN_MOTION_DOT") / 2.0, mean_motion_ddot: number(tle, "MEAN_MOTION_DDOT") / 6.0,
             e: number(elements, "ECCENTRICITY"), i: number(elements, "INCLINATION"), pa: angle("ARG_OF_PERICENTER"), raan: angle("RA_OF_ASC_NODE"),
-            mean_anomaly: if elements.number("TRUE_ANOMALY").is_some() { angle("TRUE_ANOMALY") } else { angle("MEAN_ANOMALY") },
+            mean_anomaly: if elements.get("TRUE_ANOMALY").is_some() { angle("TRUE_ANOMALY") } else { angle("MEAN_ANOMALY") },
             bstar: number(tle, "BSTAR"), element_number: id("ELEMENT_SET_NO"), revolution: id("REV_AT_EPOCH") as i32,
         })
     }
@@ -229,26 +239,44 @@ pub(super) fn launch(id: &str) -> Option<(i32, i32, &str)> {
 }
 
 impl Segment {
-    fn write_metadata(&self, out: &mut Writer) -> Outcome {
+    /// Starts a segment; `more` are keys of only one kind of message.
+    fn write_metadata(&self, out: &mut Writer, more: &[&str]) -> Outcome {
         let m = &self.metadata;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.enter("segment", "");
+        out.enter("metadata", "");
         out.comments(m.comments());
         out.required(m, &["OBJECT_NAME", "OBJECT_ID", "CENTER_NAME", "REF_FRAME"])?;
         out.others(m, &["REF_FRAME_EPOCH"]);
-        out.required(m, &["TIME_SYSTEM"])
+        out.required(m, &["TIME_SYSTEM"])?;
+        out.required(m, more)?;
+        out.exit();
+        out.enter("data", "");
+        Ok(())
+    }
+
+    fn end(&self, out: &mut Writer) {
+        out.user(self.user.as_ref(), "userDefinedParameters", "");
+        out.exit();
+        out.exit();
     }
 
     fn write_spacecraft(&self, out: &mut Writer) {
         let Some(b) = &self.spacecraft else { return };
+        out.enter("spacecraftParameters", "");
         out.comments(b.comments());
         out.others(b, &["MASS", "SOLAR_RAD_AREA", "SOLAR_RAD_COEFF", "DRAG_AREA", "DRAG_COEFF"]);
+        out.exit();
     }
 
     fn write_covariance(&self, out: &mut Writer) -> Outcome {
         let Some(b) = &self.covariance else { return Ok(()) };
+        out.enter("covarianceMatrix", "");
         out.comments(b.comments());
         out.optional("COV_REF_FRAME", b.text("COV_REF_FRAME").or(self.metadata.text("REF_FRAME")));
-        COVARIANCE.keys[2..].iter().try_for_each(|k| out.required(b, &[k.name]))
+        COVARIANCE.keys[2..].iter().try_for_each(|k| out.required(b, &[k.name]))?;
+        out.exit();
+        Ok(())
     }
 
     /// Position (m), velocity and acceleration of an OPM; the acceleration is zero if it is not given.

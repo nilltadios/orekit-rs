@@ -1,0 +1,231 @@
+//! Conversions between the kinds of angle of an orbit for numbers that carry derivatives, which Orekit rounds differently
+//! from those for plain numbers.
+use super::{Anomaly, A, B};
+use crate::frames::dual::{Dual, Timed};
+use crate::math::fast::{asinh, cbrt, cosh, sinh, sinh_cosh, tanh};
+use crate::math::gradient::Gradient;
+use std::f64::consts::{PI, TAU};
+
+/// Numbers with first derivatives.
+pub(crate) trait Smooth: Timed {
+    /// A function of this number, given its value and derivative here.
+    fn compose(self, value: f64, slope: f64) -> Self;
+    /// self / b
+    fn over_plain(self, b: f64) -> Self;
+    /// Sum of the sizes of the value and the derivatives.
+    fn size(self) -> f64;
+    fn is_small(self, base: Self, threshold: f64) -> bool;
+    fn plus(self, b: f64) -> Self { self + Self::constant(b) }
+    fn cbrt(self) -> Self { let c = cbrt(self.value()); self.compose(c, 1.0 / (3.0 * c * c)) }
+    fn tanh(self) -> Self { let t = tanh(self.value()); self.compose(t, 1.0 - t * t) }
+    fn sinh_cosh(self) -> (Self, Self) {
+        let (s, c) = sinh_cosh(self.value());
+        (self.compose(s, c), self.compose(c, s))
+    }
+    fn sinh(self) -> Self { let v = self.value(); self.compose(sinh(v), cosh(v)) }
+    fn asinh(self) -> Self { let v = self.value(); self.compose(asinh(v), 1.0 / (v * v + 1.0).sqrt()) }
+}
+
+impl Smooth for Dual {
+    fn compose(self, v: f64, slope: f64) -> Self { Self { v, d: self.d * slope } }
+    fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
+    fn size(self) -> f64 { self.v.abs() + self.d.abs() }
+    fn is_small(self, base: Self, threshold: f64) -> bool {
+        let small = |x: f64, y: f64| x.abs() <= (y * threshold).abs();
+        small(self.v, base.v) && small(self.d, base.d)
+    }
+}
+
+impl<const N: usize> Smooth for Gradient<N> {
+    fn compose(self, v: f64, slope: f64) -> Self { Self { v, d: self.d.map(|d| slope * d) } }
+    fn over_plain(self, b: f64) -> Self { self / b }
+    fn size(self) -> f64 { self.size() }
+    fn is_small(self, base: Self, threshold: f64) -> bool { self.is_small(base, threshold) }
+}
+
+/// The two sets of elements whose angle starts from a fixed direction; they add terms in a different order.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Origin { Longitude, Latitude }
+
+/// Converts a longitude or latitude argument; `None` if Kepler's equation cannot be solved.
+pub(crate) fn argument<T: Smooth>(origin: Origin, from: Anomaly, x: T, ex: T, ey: T, to: Anomaly) -> Option<T> {
+    use Anomaly::*;
+    if from == to { return Some(x); }
+    let eccentric = match from {
+        Mean => argument_from_mean(origin, ex, ey, x)?,
+        Eccentric => x,
+        True => {
+            let (s, c) = x.sin_cos();
+            let open = root(ex, ey).plus(1.0);
+            let width = if origin == Origin::Longitude { open + ex * c + ey * s } else { open + (ex * c + ey * s) };
+            x + (ey * c - ex * s).over(width).atan() * 2.0
+        }
+    };
+    if to == Eccentric { return Some(eccentric); }
+    let (s, c) = eccentric.sin_cos();
+    Some(match (to, origin) {
+        (Mean, Origin::Longitude) => eccentric - ex * s + ey * c,
+        (Mean, Origin::Latitude) => eccentric - (ex * s - ey * c),
+        _ => eccentric + (ex * s - ey * c).over(root(ex, ey).plus(1.0) - ex * c - ey * s).atan() * 2.0,
+    })
+}
+
+fn root<T: Smooth>(ex: T, ey: T) -> T { (-ex.square() - ey.square()).plus(1.0).root() }
+
+fn argument_from_mean<T: Smooth>(origin: Origin, ex: T, ey: T, mean: T) -> Option<T> {
+    let (mut x, mut ahead) = (mean, T::ZERO);
+    for _ in 0..50 {
+        let (s, c) = x.sin_cos();
+        let f2 = ex * s - ey * c;
+        let f1 = if origin == Origin::Longitude { -(ex * c + ey * s) } else { -ex * c - ey * s }.plus(1.0);
+        let f0 = ahead - f2;
+        let f12 = f1 * 2.0;
+        let shift = (f0 * f12).over(f1 * f12 - f0 * f2);
+        ahead = ahead - shift;
+        x = mean + ahead;
+        if shift.size() <= 1.0e-11 || shift.is_small(ahead, 1.0e-13) { return Some(x); }
+    }
+    None
+}
+
+/// Converts an anomaly; above an eccentricity of 1 the orbit is hyperbolic.
+pub(crate) fn anomaly<T: Smooth>(from: Anomaly, x: T, e: T, to: Anomaly) -> T {
+    use Anomaly::*;
+    if from == to { return x; }
+    let open = e.value() > 1.0;
+    let beta = || e.over((-e.square()).plus(1.0).root().plus(1.0));
+    let eccentric = match from {
+        Eccentric => x,
+        Mean if open => hyperbolic_from_mean(e, x),
+        Mean => eccentric_from_mean(e, x),
+        True => {
+            let (s, c) = x.sin_cos();
+            if open { ((e.square().plus(-1.0)).root() * s).over((e * c).plus(1.0)).asinh() }
+                else { let beta = beta(); x - (beta * s).over((beta * c).plus(1.0)).atan() * 2.0 }
+        }
+    };
+    match to {
+        Eccentric => eccentric,
+        Mean if open => e * eccentric.sinh() - eccentric,
+        Mean => eccentric - e * eccentric.sin_cos().0,
+        True if open => (e.plus(1.0).over(e.plus(-1.0)).root() * (eccentric * 0.5).tanh()).atan() * 2.0,
+        True => {
+            let (s, c) = eccentric.sin_cos();
+            let beta = beta();
+            eccentric + (beta * s).over(-(beta * c).plus(-1.0)).atan() * 2.0
+        }
+    }
+}
+
+fn eccentric_from_mean<T: Smooth>(e: T, mean: T) -> T {
+    let m = mean.plus(-(mean.plus(PI).over_plain(TAU).value().floor() * TAU));
+    let mut x = if m.value().abs() < 1.0 / 6.0 {
+        if m.value().abs() < f64::MIN_POSITIVE { m } else { m + e * ((m * 6.0).cbrt() - m) }
+    } else if m.value() < 0.0 {
+        let w = m.plus(PI);
+        m + e * ((w * A).over((-w).plus(B)).plus(-PI) - m)
+    } else {
+        let w = (-m).plus(PI);
+        m + e * (-(w * A).over((-w).plus(B)) - m).plus(PI)
+    };
+    let e1 = (-e).plus(1.0);
+    let safe = e1.value() + x.value() * x.value() / 6.0 >= 0.1;
+    for _ in 0..2 {
+        let (s, c) = x.sin_cos();
+        let (fdd, fddd) = (e * s, e * c);
+        let (f, fd) = if safe { (x - fdd - m, (-fddd).plus(1.0)) } else {
+            let s = (x * 0.5).sin_cos().0;
+            (minus_e_sin(e, x) - m, e1 + e * s.square() * 2.0)
+        };
+        let dee = (f * fd).over(f * fdd * 0.5 - fd.square());
+        let w = fd + dee * (fdd + dee * fddd.over_plain(3.0)) * 0.5;
+        let fd = fd + dee * (fdd + dee * fddd * 0.5);
+        x = x - (f - dee * (fd - w)).over(fd);
+    }
+    x + mean - m
+}
+
+/// x - e sin(x) without cancellation.
+fn minus_e_sin<T: Smooth>(e: T, x: T) -> T {
+    let mut sum = (-e).plus(1.0) * x.sin_cos().0;
+    let square = -x.square();
+    let (mut term, mut d) = (x, 0.0);
+    loop {
+        d += 2.0;
+        term = term * square.over_plain(d * (d + 1.0));
+        let last = sum;
+        sum = sum - term;
+        if sum.value() == last.value() || sum.value().is_nan() { return sum; }
+    }
+}
+
+fn hyperbolic_from_mean<T: Smooth>(e: T, mean: T) -> T {
+    let l = mean.over(e);
+    if l.value() == 0.0 { return T::ZERO; }
+    let g = e.inverse();
+    let g1 = T::ONE - g;
+    let cl = l.square().plus(1.0).root();
+    let al = l.asinh();
+    let w = (g.square() * al).over(cl * cl * cl);
+    let s = T::ONE - g.over(cl);
+    let mut s = l + (g * al).over((s.square() * s + w * l * (T::constant(1.5) - T::constant(4.0).over_plain(3.0) * g)).cbrt());
+    for _ in 0..2 {
+        let s0 = s.square();
+        let s1 = s0.plus(1.0);
+        let s2 = s1.root();
+        let s3 = s1 * s2;
+        let fdd = (g * s).over(s3);
+        let fddd = (g * (T::ONE - s0 * 2.0)).over(s1 * s3);
+        let (f, fd) = if (s0.over_plain(6.0) + g1).value() >= 0.5 { (s - g * s.asinh() - l, T::ONE - g.over(s2)) } else {
+            let t = s.over((s * s).plus(1.0).root().plus(1.0));
+            let square = t.square();
+            let mut x = s * (g1 + g * square);
+            let (mut term, mut odd) = (g * 2.0 * t, 1.0);
+            loop {
+                odd += 2.0;
+                term = term * square;
+                let last = x;
+                x = x - term.over(T::constant(odd));
+                if x.value() == last.value() || x.value().is_nan() { break; }
+            }
+            (x - l, (s0.over(s2.plus(1.0)) + g1).over(s2))
+        };
+        let ds = (f * fd).over(f * 0.5 * fdd - fd * fd);
+        let next = s + ds;
+        if s.value() == next.value() { break; }
+        let f = f + ds * (fd + ds * (fdd + ds.over(T::constant(3.0)) * fddd) * 0.5);
+        let fd = fd + ds * (fdd + ds * 0.5 * fddd);
+        s = next - f.over(fd);
+    }
+    s.asinh()
+}
+
+/// Newton's method for a change of eccentric anomaly.
+fn solve<T: Smooth>(mut x: T, step: impl Fn(T) -> T) -> Option<T> {
+    for _ in 0..50 {
+        let d = step(x);
+        x = x - d;
+        if d.size() <= 1e-10 || d.is_small(x, 1e-13) { return Some(x); }
+    }
+    None
+}
+
+/// Change of the eccentric anomaly of an ellipse for a change of its mean anomaly.
+pub(crate) fn ellipse_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
+    solve(mean, |x| {
+        let (s, c) = x.sin_cos();
+        (x + s0 * (-c).plus(1.0) - c0 * s - mean).over((s0 * s - c0 * c).plus(1.0))
+    })
+}
+
+/// The same for a hyperbola.
+pub(crate) fn hyperbola_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
+    /// Largest hyperbolic sine to start from.
+    const LARGEST: f64 = 1.0e3;
+    let start = mean.sinh();
+    let start = if start.value().abs() > LARGEST { T::constant(LARGEST.copysign(mean.value())) } else { start };
+    solve(start, |s| {
+        let c = (s * s).plus(1.0).root();
+        (s.asinh() + s0 * (-c).plus(1.0) - c0 * s + mean).over(c.inverse() - (s0 * s).over(c) - c0)
+    }).map(T::asinh)
+}

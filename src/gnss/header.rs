@@ -40,7 +40,7 @@ const SIGNALS: &str = "1A:E01,B1A 1B:E01,J01 1C:G01,R01,E01,S01,J01 1D:B1A,I01 1
     1Q:B01 1R:G01 1S:G01,J01,B1A 1W:G01 1X:G01,E01,J01,B1A,I01 1Y:G01 1Z:E01,J01,B1A 2C:G02,R02 2D:G02 2I:B01 2L:G02,J02 2M:G02 2N:G02 2P:G02,R02 \
     2Q:B01 2R:G02 2S:G02,J02 2W:G02 2X:G02,J02,B01 2Y:G02 3I:R03 3Q:R03 3X:R03 4A:R04 4B:R04 4X:R04 5A:I05 5B:I05 5C:I05 5D:J05,B2A \
     5I:G05,E05,S05,J05 5P:J05,B2A 5Q:G05,E05,S05,J05 5X:G05,E05,S05,J05,I05,B2A 5Z:J05 6A:E06,R06,B03 6B:E06,R06 6C:E06 6D:B3A 6E:J06 6I:B03 \
-    6L:J06 6P:B3A 6Q:B03 6S:J06 6X:E06,J06,B03,R06 6Z:E06,J06,B3A 7D:B02,B2B 7I:E07,B02 7P:B02,B2B 7Q:E07,B02 7X:E07,B02 7Z:B02,B2B 8D:B08 8I:E08 \
+    6L:J06 6P:B3A 6Q:B03 6S:J06 6X:E06,J06,B03,R06 6Z:E06,J06,B3A 7D:B2B 7I:E07,B02 7P:B2B 7Q:E07,B02 7X:E07,B02 7Z:B2B 8D:B08 8I:E08 \
     8P:B08 8Q:E08 8X:E08,B08 9A:I09 9B:I09 9C:I09 9X:I09 \
     0: 1:G01,R01,E01,S01 2:G02,R02,B02 5:G05,E05,S05 6:E06,C07 7:E07,B02 8:E08 A:G01,R01 B:G01 C:G02 D:R02";
 
@@ -161,7 +161,13 @@ impl<'a> FileScale<'a> {
             Self::Beidou => Scale::Beidou.to_epoch(date),
             Self::Tai => Scale::Tai.to_epoch(date),
             Self::Utc(utc) => Scale::Utc(utc).to_epoch(date),
-            Self::Glonass(utc) => Scale::Utc(utc).to_epoch_from(date, 180),
+            Self::Glonass(utc) => {
+                // as in Orekit, second 60 is already the next minute, so dates within a leap second come out one second late
+                let in_day = TimeOffset::new(60 * (60 * date.hour as i64 + date.minute as i64 - 180), 0) + date.second;
+                let (day, seconds) = (in_day.seconds.div_euclid(86400) as i32, in_day.seconds.rem_euclid(86400));
+                Scale::Utc(utc).to_epoch(&DateTime { date: Date::from_j2000_day(date.date.j2000_day() + day), hour: (seconds / 3600) as i32,
+                    minute: (seconds % 3600 / 60) as i32, second: TimeOffset::new(seconds % 60, in_day.attos) })
+            }
         })
     }
 }
@@ -334,7 +340,8 @@ impl Field for f64 {
 impl Field for i32 { fn write(&self, out: &mut String) { *out += &self.to_string(); } }
 impl Field for usize { fn write(&self, out: &mut String) { *out += &self.to_string(); } }
 impl Field for Epoch { fn write(&self, out: &mut String) { *out += &format!("{}\t{}", self.0.seconds, self.0.attos); } }
-impl Field for [f64; 3] { fn write(&self, out: &mut String) { for (i, x) in self.iter().enumerate() { if i > 0 { out.push('\t'); } x.write(out); } } }
+impl Field for [f64; 3] { fn write(&self, out: &mut String) { self.as_slice().write(out); } }
+impl Field for &[f64] { fn write(&self, out: &mut String) { for (i, x) in self.iter().enumerate() { if i > 0 { out.push('\t'); } x.write(out); } } }
 impl Field for DateTime {
     fn write(&self, out: &mut String) {
         let Date { year, month, day } = self.date;

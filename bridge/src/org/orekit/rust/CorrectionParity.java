@@ -35,7 +35,7 @@ public final class CorrectionParity {
     /** Orekit's modifier, null if there is none for this kind, and the same for Rust. */
     record Both(EstimationModifier<?> java, Effect rust) { }
 
-    /** Some of Orekit's modifiers need the participants, but do not say so (NEW-3 in docs/UPSTREAM-FINDINGS.md). This one does nothing else. */
+    /** Some of Orekit's modifiers need the participants, but do not say so (F190 in docs/UPSTREAM-FINDINGS.md). This one does nothing else. */
     static final class Asking<T extends ObservedMeasurement<T>> implements EstimationModifier<T> {
         public String getEffectName() { return "none"; }
         public List<ParameterDriver> getParametersDrivers() { return List.of(); }

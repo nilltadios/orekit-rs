@@ -17,7 +17,7 @@ const TERMS: [[f64; 5]; 13] = [
 ];
 
 /// From GCRF to axes turning with the Moon, whose centre is at `position`. The rates in the result mean nothing.
-pub(super) fn fixed(position: Vector3, date: Epoch) -> Transform {
+pub(crate) fn fixed(position: Vector3, date: Epoch) -> Transform {
     let tdb = |date| Scale::Tdb.offset_from_tai(date);
     let since = (date.since_exact(Epoch::J2000) + (tdb(date) - tdb(Epoch::J2000))).to_f64();
     let (t, d) = (since / JULIAN_CENTURY, since / JULIAN_DAY);

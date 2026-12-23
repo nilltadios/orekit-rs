@@ -62,7 +62,7 @@ pub(super) unsafe fn propagate_maneuvers(ctx: &Context, set: &Settings, n: usize
     out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver, watch: Option<&Watched>) -> i64 {
     let maneuvers = if count == 0 { &[] } else { unsafe { slice::from_raw_parts(maneuvers, count) } };
     let Some(all) = collect(ctx, set, n, maneuvers) else { return -2 };
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, None, watch) }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, &[], None, watch) }
 }
 
 /// The manoeuvres of each of `n` satellites, or nothing if there are none at all; `None` if one is not understood.

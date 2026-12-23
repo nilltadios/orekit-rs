@@ -1,8 +1,15 @@
 //! Covariance matrices of the state of a satellite: propagation with a state transition matrix, and changes of variables
 //! and local orbital frames.
-use crate::lof::Lof;
+mod interpolation;
+mod mapper;
+pub use interpolation::{Interpolator, Method, SmoothStep};
+pub use mapper::{follow, map};
+
+use crate::frames::Transform;
+use crate::lof::{Axes, Lof};
 use crate::math::matrix::{inverse, multiply, transform_covariance, Matrix6, IDENTITY};
 use crate::math::Vector3;
+use crate::orbits::Orbit;
 use crate::propagation::Variables;
 
 /// What a covariance is about.
@@ -26,40 +33,74 @@ pub struct Place {
 /// Covariance after propagation with the matrix `transition`, which must be about the same variables.
 pub fn propagate(covariance: &Matrix6, transition: &Matrix6) -> Matrix6 { transform_covariance(transition, covariance) }
 
+/// Where a covariance is converted.
+pub(crate) trait Site {
+    /// Derivatives of the variables with respect to Cartesian coordinates; `None` if they cannot describe the orbit.
+    fn jacobian(&self, variables: Variables) -> Option<Matrix6>;
+    /// Derivatives of Cartesian coordinates with respect to the variables.
+    fn inverse_jacobian(&self, variables: Variables) -> Option<Matrix6> { inverse(&self.jacobian(variables)?, 0.0) }
+    /// Change from the inertial frame to a local orbital frame.
+    fn transform(&self, axes: Lof) -> Option<Transform>;
+}
+
+impl Site for (Place, f64) {
+    fn jacobian(&self, variables: Variables) -> Option<Matrix6> { variables.jacobian_from_cartesian(self.0.position, self.0.velocity, self.1) }
+    fn transform(&self, axes: Lof) -> Option<Transform> { Some(self.0.transform(axes, self.1)) }
+}
+
+impl Site for Orbit {
+    fn jacobian(&self, variables: Variables) -> Option<Matrix6> { self.jacobian(variables) }
+    fn inverse_jacobian(&self, variables: Variables) -> Option<Matrix6> {
+        let m = self.jacobian(variables)?;
+        // where the derivatives do not exist, Orekit goes on with an orbit without covariance
+        inverse(&m, 0.0).or_else(|| m.as_flattened().iter().any(|x| x.is_nan()).then_some([[f64::NAN; 6]; 6]))
+    }
+    fn transform(&self, axes: Lof) -> Option<Transform> {
+        let momentum = self.position.cross(self.velocity);
+        // an equatorial orbit has no node
+        if axes.axes == Axes::Eqw && momentum.x == 0.0 && momentum.y == 0.0 { return None; }
+        Some(axes.transform(self.position, self.velocity, self.acceleration()?))
+    }
+}
+
 /// Converts a covariance at a place on an orbit around a body with attraction `mu`; `None` if the variables cannot describe
 /// the orbit.
 pub fn convert(covariance: &Matrix6, at: &Place, mu: f64, from: Representation, to: Representation) -> Option<Matrix6> {
+    convert_at(covariance, &(*at, mu), from, to)
+}
+
+pub(crate) fn convert_at(covariance: &Matrix6, at: &impl Site, from: Representation, to: Representation) -> Option<Matrix6> {
     use Representation::{Inertial, Local};
     use Variables::Cartesian;
     if from == to { return Some(*covariance); }
     match (from, to) {
         (Inertial(from), Inertial(to)) => {
-            let change = multiply(&with_respect_to_cartesian(to, at, mu)?, &with_respect_to_variables(from, at, mu)?);
+            let change = multiply(&with_respect_to_cartesian(to, at)?, &with_respect_to_variables(from, at)?);
             Some(transform_covariance(&change, covariance))
         }
         (Inertial(from), Local(axes)) => {
-            let cartesian = convert(covariance, at, mu, Inertial(from), Inertial(Cartesian))?;
-            Some(transform_covariance(&at.transform(axes, mu).jacobian(), &cartesian))
+            let cartesian = convert_at(covariance, at, Inertial(from), Inertial(Cartesian))?;
+            Some(transform_covariance(&at.transform(axes)?.jacobian(), &cartesian))
         }
         (Local(axes), Inertial(to)) => {
-            let cartesian = transform_covariance(&at.transform(axes, mu).inverse().jacobian(), covariance);
-            convert(&cartesian, at, mu, Inertial(Cartesian), Inertial(to))
+            let cartesian = transform_covariance(&at.transform(axes)?.inverse().jacobian(), covariance);
+            convert_at(&cartesian, at, Inertial(Cartesian), Inertial(to))
         }
-        (Local(from), Local(to)) => Some(transform_covariance(&at.transform(from, mu).inverse().then(&at.transform(to, mu)).jacobian(), covariance)),
+        (Local(from), Local(to)) => Some(transform_covariance(&at.transform(from)?.inverse().then(&at.transform(to)?).jacobian(), covariance)),
     }
 }
 
 /// Derivatives of the variables with respect to Cartesian coordinates.
-fn with_respect_to_cartesian(variables: Variables, at: &Place, mu: f64) -> Option<Matrix6> {
-    if variables == Variables::Cartesian { Some(IDENTITY) } else { variables.jacobian_from_cartesian(at.position, at.velocity, mu) }
+fn with_respect_to_cartesian(variables: Variables, at: &impl Site) -> Option<Matrix6> {
+    if variables == Variables::Cartesian { Some(IDENTITY) } else { at.jacobian(variables) }
 }
 
-fn with_respect_to_variables(variables: Variables, at: &Place, mu: f64) -> Option<Matrix6> {
-    if variables == Variables::Cartesian { Some(IDENTITY) } else { inverse(&variables.jacobian_from_cartesian(at.position, at.velocity, mu)?, 0.0) }
+fn with_respect_to_variables(variables: Variables, at: &impl Site) -> Option<Matrix6> {
+    if variables == Variables::Cartesian { Some(IDENTITY) } else { at.inverse_jacobian(variables) }
 }
 
 impl Place {
-    pub(crate) fn transform(&self, axes: Lof, mu: f64) -> crate::frames::Transform {
+    pub(crate) fn transform(&self, axes: Lof, mu: f64) -> Transform {
         let p = self.position;
         let r2 = p.norm_sq();
         let a = if self.acceleration.norm_sq() == 0.0 { p.scale(-mu / (r2 * r2.sqrt())) } else { self.acceleration };

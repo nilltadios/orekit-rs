@@ -1,8 +1,9 @@
-//! Laser ranging data.
+//! Laser ranging data and ORBEX files.
 use super::ccsds::Text;
 use super::Context;
+use crate::orbex::Orbex;
 use crate::crd::{Calibration, Crd, Detail, Value};
-use crate::time::Epoch;
+use crate::time::{Epoch, Utc};
 use std::slice;
 
 /// Lines of values between bars, numbers and dates by their bits.
@@ -18,17 +19,17 @@ impl Lines {
     fn calibration(&mut self, name: &str, c: &Calibration) { self.line(name).date(c.date).whole(&[c.data]).text(&c.system).whole(&c.points).number(&c.values).whole(&c.kinds).whole(&[c.span]).number(&[c.rate]); }
 }
 
-/// Reads a file of laser ranging data and gives all its values as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`. The weather is also given at
+/// Reads a file of laser ranging data and gives all its values, and its records written again, as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`. The weather is also given at
 /// `n` dates for each pass.
 /// # Safety
 /// `text` must point to `len` bytes and `dates` to `n` dates.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_crd(ctx: &Context, text: *const u8, len: usize, n: usize, dates: *const Epoch) -> *mut Text {
     let (bytes, dates) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts(dates, n)) };
-    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).map(|crd| write(&crd, dates))))
+    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).and_then(|crd| write(&crd, dates, &ctx.earth.utc))))
 }
 
-fn write(crd: &Crd, dates: &[Epoch]) -> String {
+fn write(crd: &Crd, dates: &[Epoch], utc: &Utc) -> Result<String, String> {
     let mut out = Lines::default();
     for c in &crd.comments { out.line("comment").text(c); }
     for p in &crd.passes {
@@ -41,9 +42,7 @@ fn write(crd: &Crd, dates: &[Epoch]) -> String {
         for c in s.corrected { out.text(c); }
         out.whole(&[s.range, s.quality]);
         if let Some(p) = &p.prediction { out.line("prediction").whole(&[p.kind, p.year]).text(&p.date).text(&p.provider).whole(&[p.sequence]); }
-        let mut records: Vec<_> = p.configuration.iter().filter(|c| p.configuration(&c.id).is_some_and(|last| std::ptr::eq(last, *c))).collect();
-        records.sort_by(|a, b| a.id.cmp(&b.id));
-        for c in records {
+        for c in p.configurations() {
             out.line("configuration").whole(&[c.kind as i32]).text(&c.id);
             for v in &c.values { match v { Value::Text(t) => out.text(t), Value::List(l) => out.text(l.join(",")), Value::Number(x) => out.number(&[*x]), Value::Whole(n) => out.whole(&[*n]) }; }
         }
@@ -60,6 +59,34 @@ fn write(crd: &Crd, dates: &[Epoch]) -> String {
         for c in &p.calibrations { out.calibration("calibration", c); }
         for c in &p.calibration_details { out.calibration("detail", c); }
         for s in &p.statistics { out.line("statistics").text(&s.system).number(&s.values).whole(&[s.quality]); }
+        for line in p.records(utc)? { out.line("record").text(line); }
+    }
+    Ok(out.0)
+}
+
+/// Reads an ORBEX file and gives all its values as text, or an error, as `orekit_rs_crd` does. The satellites are sorted by their names.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_orbex(ctx: &Context, text: *const u8, len: usize) -> *mut Text {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
+    Box::into_raw(Box::new(Orbex::parse(&text, &ctx.earth.utc).map(|f| write_orbex(&f))))
+}
+
+fn write_orbex(file: &Orbex) -> String {
+    let mut out = Lines::default();
+    out.line("version").number(&[file.version, file.interval]);
+    let mut description: Vec<_> = file.description.iter().filter(|d| !d.0.contains("DATE") && !d.0.ends_with("_TIME") && !d.0.ends_with("UNITS") && d.0 != "EPOCH_INTERVAL").collect();
+    description.sort();
+    for (name, value) in description { out.line(name).text(value.split_whitespace().collect::<Vec<_>>().join(" ")); }
+    for (name, date) in [("created", file.created), ("start", file.start), ("end", file.end)] { if let Some(date) = date { out.line(name).date(date); } }
+    let mut satellites: Vec<_> = file.satellites.iter().collect();
+    satellites.sort_by_key(|s| s.id.to_string());
+    for s in satellites {
+        out.line("satellite").text(s.id).text(&s.description);
+        for p in &s.orbit { out.line("state").date(p.date).number(&p.position).number(&p.velocity.unwrap_or_default()); }
+        for c in &s.clock { out.line("clock").date(c.date).number(&[c.offset, c.rate.unwrap_or(0.0)]); }
+        for (date, q) in &s.attitude { out.line("attitude").date(*date).number(&[q.q0, q.q1, q.q2, q.q3]); }
     }
     out.0
 }

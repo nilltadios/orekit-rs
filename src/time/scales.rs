@@ -196,8 +196,11 @@ impl Scale<'_> {
     }
 
     /// Converts a finite instant to a calendar reading in this scale.
-    pub fn to_date_time(self, date: Epoch) -> DateTime {
-        let sum = date.0 + self.offset_from_tai(date);
+    pub fn to_date_time(self, date: Epoch) -> DateTime { self.to_date_time_from(date, 0) }
+
+    /// The same for a reading `from_utc` minutes ahead of the scale.
+    pub fn to_date_time_from(self, date: Epoch, from_utc: i32) -> DateTime {
+        let sum = date.0 + self.offset_from_tai(date) + TimeOffset::new(60 * from_utc as i64, 0);
         let since_midnight = sum.seconds + 43200;
         let day = Date::from_j2000_day(since_midnight.div_euclid(86400) as i32);
         let in_day = TimeOffset { seconds: since_midnight.rem_euclid(86400), attos: sum.attos };

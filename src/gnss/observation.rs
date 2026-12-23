@@ -161,8 +161,9 @@ impl Observations {
 
     /// The types of a system.
     pub fn types(&self, system: u8) -> &[ObsType] {
-        let key = if self.header.version < 3.0 { self.header.system } else { system };
-        self.header.types.iter().find(|t| t.0 == key).map_or(&[], |t| &t.1)
+        // version 2 has one list for all systems
+        let of = |system| self.header.types.iter().find(|t| t.0 == system);
+        of(system).or_else(|| of(self.header.system)).map_or(&[], |t| &t.1)
     }
 
     /// Numbers of the rows of an epoch.

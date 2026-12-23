@@ -35,7 +35,7 @@ pub struct Place { pub day_of_year: i32, /// Seconds in the day.
 
 /// What only changes with the day, kept from one call to the next: midnight and the seasonal terms of every set.
 #[derive(Default)]
-pub struct Seasons { pub(super) midnight: Option<(Date, Epoch)>, day: i32, wide: Vec<[f64; 4]>, narrow: Vec<[f64; 8]> }
+pub struct Seasons { pub(super) midnight: Option<(Date, Epoch)>, pub(super) dtm2000: Option<super::dtm2000::Season>, day: i32, wide: Vec<[f64; 4]>, narrow: Vec<[f64; 8]> }
 
 /// The 11 sets for `globe`: exospheric temperature, gradient, then densities; and the 14 for `region`.
 fn wide(i: usize) -> &'static [f64; 150] { match i { 0 => &PT, 1 => &PS, _ => &PD[i - 2] } }

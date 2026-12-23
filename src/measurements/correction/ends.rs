@@ -74,7 +74,7 @@ impl Correction {
                 let first = delay(&ends[0], &ends[1]);
                 match (sort, ends) {
                     (Sort::Cycles(wavelength), _) => first / wavelength,
-                    // for a bistatic range too, which is the whole way (NEW-4 in docs/UPSTREAM-FINDINGS.md)
+                    // for a bistatic range too, which is the whole way (F191 in docs/UPSTREAM-FINDINGS.md)
                     (_, [_, a, b]) => 0.5 * (first + delay(a, b)),
                     _ => first,
                 }

@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F100
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F195
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -24,8 +24,94 @@ and refuses the files of F81 and F83, messages that would lose parameters as in 
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
+F101 to F109 are about integer ambiguities and GNSS observations: the port copies F101 to F103 and F106 to F109, refuses covariances as in F104, and fixes
+all ambiguities of a covariance or none (F105).
+F110 to F112 are about attitudes of navigation satellites: the port copies them.
+F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
+F115 to F118 are about subframes of GPS: the port copies them.
+F119 to F125 are about less common forces and torque-free attitudes: the port copies F119, F120 and F122 to F124, has no table that threads share (F121),
+and gives an attitude that is not a number where Orekit fails (F125).
+F126 to F133 are about more CCSDS messages: the port copies F126, F130 and F133, refuses the files of F127 and F128 and text as in F131,
+and avoids F129 and F132.
+F134 to F138 are about other files: the port copies F134 and F135, writes what fails in F136, and refuses the files of F137 and F138.
+F139 to F141 are about files with Earth orientation: the port refuses those of F139 and F141 and copies F140.
+F142 to F149 are about writing RINEX files: the port copies them, but gives an error instead of the exceptions of F146 and F148.
+F150 to F152 are about models of the Earth's environment: the port copies F150, refuses the tables of F151, and never has the mean of F152.
+F153 and F154 are about ways of a chaser around its target: the port gives only the position and velocity of F153, and copies F154.
+F155 to F162 are about optimal control: the port copies them except F155.
+F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: the port copies all four.
+F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
+F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
+an error after 4 million nodes.
+F179 to F182 are about covariances between dates: the port copies F180 to F182 and gives no covariance for F179. F183 to F186 are about stored orbits
+and GLONASS almanacs: the port copies F184 to F186 and answers for the dates of F183.
+F187 is about ambiguities: the port copies it.
+F188 to F195 are about measurements and their corrections: the port copies F188, F189 and F191 to F193, and takes the derivatives of F195 as zero; F190 and F194
+concern ways of calling that it does not have.
 
 ## Affects results
+
+**F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
+`LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
+the same arc is 9.9 km from its end. Along a meridian the end is reached to 4 mm. From (0 N, 0 E) to (60 N, 90 E) the miss is 28.9 km.
+
+**F164. The first point of a line of constant azimuth is at another altitude than the others.** For a `Loxodrome` at 1000 m that starts from a point at
+0 m, `pointAtDistance(0)` is at 0 m and `pointAtDistance(1)` at 1000 m.
+
+**F165. Velocities in the rotating frame of two bodies do not fit the positions.** A point at rest in the inertial frame of the Earth, as far away as
+the Moon, has a velocity in `CR3BPRotatingFrame` that is 0.106 m/s off the one from differences of its positions 20 s apart (999 m/s). For
+the Sun and Jupiter it is 0.173 m/s of 10277 m/s. `CR3BPRotatingTransformProvider` takes the rates of the three Cardan angles for the angular velocity.
+
+**F166. The static rotating frame of two bodies is upside down for dates with derivatives.** `CR3BPRotatingTransformProvider.getStaticTransform` for
+a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `AbsoluteDate`, for the Earth and the Moon as for the Sun and Jupiter.
+
+**F167. `LocalMagneticFieldFrame` is not aligned with the magnetic field.** Its x axis should be along the field. At 700 km altitude over (0, 0) it is
+89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
+`GeoMagneticField.calculateField` are used as if they were along x, y and z of the Earth-fixed frame.
+
+**F168. The correction of a Lyapunov orbit can fail, and says nothing.** For the orbit of 20000 km around L1 of the Earth and the Moon,
+`applyDifferentialCorrection` returns normally, but after one period the motion is 129935 km away from its start.
+`CR3BPDifferentialCorrection.computeLyapunov` takes the acceleration along y where the slope of the velocity along x needs the one along x, which
+`computeHalo` uses. For 10000 km the velocity along x at the crossing is 2e-7 after seven corrections, and 1e-14 after five with the acceleration along x. After
+30 corrections the last orbit is returned whatever is missing, for halo orbits as well.
+
+**F169. Multiple shooting mixes up its unknowns if some are fixed.** For a halo orbit in two arcs, `CR3BPMultipleShooter` reaches a wanted x of the second
+patch point to 2e-14. With y of the first patch point fixed as well, 7e-4 are still missing after 20 iterations. A closed orbit is found with y of the first
+patch point fixed, but not with y of the last one (13 units missing). `computeAdditionalJacobianMatrix` uses the number of a component as that of its column, although
+fixed components have no column. If that number is too large, an `ArrayIndexOutOfBoundsException` is thrown.
+
+**F170. Two bodies of similar mass are refused.** `CR3BPSystem` works for a mass ratio of 0.022 and throws "interval does not bracket a root" for 0.023,
+and so for Pluto and Charon (0.1085). It looks for L1 no further than 0.01 from an approximation for small ratios.
+
+**F171. One coefficient of Richardson's series is off by 0.6 %.** Around L1 of the Earth and the Moon `a31` is 0.91620, while the third harmonic of a
+small orbit found by integration gives 0.91083. Richardson's paper has 3 c3 (2 a23 - k b21) in it, `RichardsonExpansion` 2 c3 (2 a23 - k b21).
+
+**F172. The first guess for the period of a Lyapunov orbit is too long.** Around L1 of the Earth and the Moon it is 2.839 for 10000 km and 9.001 for 50000 km, while
+the corrected orbits have 2.704 and 2.713. `LyapunovOrbit` gives the size along y to `getLyapunovOrbitalPeriod`, which takes it for the size along x.
+
+**F173. The first guess of a Lyapunov orbit never leaves the x axis.** A quarter of a period after the start on an orbit of 1000 km,
+`computeLyapunovFirstGuess` gives y = 0 km, integration 1007 km. y and the velocity along x are always 0, so only the start is right.
+
+**F174. A stable manifold may not be one.** `LibrationOrbit.getManifolds` takes the first eigenvector for the unstable and the second for the stable manifold, but
+`EigenDecompositionNonSymmetric` does not sort them. For the halo orbit of 30000 km around L2 of the Earth and the Moon the second
+eigenvalue is 0.999999 + 0.001368 i; the stable one, 0.0396, is the fourth.
+
+**F175. State transition matrices in the rotating frame of two bodies are wrong.** After one unit of time on a halo orbit the derivative of x by the velocity along
+y at the start is 0.83205 from `NumericalPropagator.setupMatricesComputation`, 1.73173 from `STMEquations` and from differences.
+`CR3BPForceModel.dependsOnPositionOnly()` returns true, but the acceleration depends on the velocity.
+
+**F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
+program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles
+are the same, but the lists of tiles came in 24 different orders in 100 calls. The tiles found so far are kept in an `IdentityHashMap`, whose order depends on where objects are in memory, and
+meshes that overlap are merged in that order.
+
+**F177. The last corner of tiles that overlap is misplaced.** For tiles of 500 km towards north around 60 degrees of latitude with an overlap of 100 km,
+three corners are within 2 m of the place that the overlap asks for, the fourth is 2825 m away. `extractTiles` moves the fourth corner along the
+directions at the third one, `node2` instead of `node3`.
+
+**F178. Tiles near a pole can take forever.** For tiles of 1000 km towards north on a zone of 20 degrees around its center, 45 nodes are enough if the center is at 40 or 60 degrees
+of latitude; at 65 and 68 degrees the work was not finished after a million nodes and was stopped. The pole itself is outside these zones, so
+`EllipsoidTessellator` does not refuse them.
 
 **F66. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201
@@ -308,6 +394,14 @@ through the same two steps.
 `ANGVEL_FRAME = SC_BODY_1` and `EME2000`, although the spacecraft is turned by 90 degrees. Without the mandatory `EPOCH`
 the message is accepted and its epoch is null.
 
+**F126. Attitudes between the lines of an ACM are NaN, or jump.** The provider of an `AttitudeStateHistory` uses one line for the
+interpolation (`getInterpolationSamples` is 1). Without rates in the lines, every attitude is NaN, also at the dates of the lines. With
+rates, the attitude of the line before is turned on at its rate: lines with 0 and 20 degrees, 10 s apart, both with 1 degree/s, give 9.999
+degrees at 9.999 s and 20 degrees at 10 s.
+
+**F127. Values that are missing in an ACM are read as 0.** A manoeuvre without `MAN_BEGIN_TIME`, which is mandatory, begins at 0 s and no
+error is raised. With `IXX` only, the other moments of inertia are 0; in an OCM they are NaN.
+
 **F81. A CDM without `MISS_DISTANCE` is read as one with a miss distance of 0 m.** The key is mandatory, and no error is raised.
 
 **F82. User-defined parameters of a CDM can be lost or refused.** They count for the whole message, whichever object holds them. If both
@@ -320,6 +414,10 @@ its last line is returned without that manoeuvre. TDM and AEM without the final 
 which may be all there is. A second `DATA_START` in a TDM drops the observations before it, and a second `TRAJ_STOP` in an OCM
 returns the trajectory twice.
 
+**F128. An ACM is read with parts missing.** Of two blocks of physical properties (also of attitude determination or user-defined
+parameters) only the last one is kept. Attitudes without `ATT_STOP` are dropped, like covariances and manoeuvres without their ends.
+Columns beyond those of `ATT_TYPE` and `RATE_TYPE` are ignored; a line with too few ends in an `ArrayIndexOutOfBoundsException`.
+
 **F84. The `GM` of an OCM is not used to convert its orbital elements.** With Keplerian elements and `GM = 300000` km³/s² in the
 perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value given to the parser, 398600.4, and the velocity is 7546.8 m/s either way.
 
@@ -327,6 +425,28 @@ perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value gi
 `MEAN_ANOMALY`. An OMM with `BTERM` and `AGOM` instead of `BSTAR`, as for SGP4-XP, cannot be written: the writer asks for `BSTAR` and
 has no lines for the other two. An OPM with a manoeuvre without `MAN_DURATION`, which the parser accepts, cannot be written, and accelerations of an OPM are left
 out. From a CDM of version 2, among others `CLASSIFICATION`, `CONJUNCTION_ID` and the alternate covariance are left out, and so are user-defined parameters.
+
+**F130. An AEM of version 1 written as XML can have another attitude.** With `ATTITUDE_TYPE = QUATERNION/ANGVEL` and `QUATERNION_TYPE = FIRST`,
+the four numbers are written with the names Q1, Q2, Q3 and QC, in this order, although the first one is the scalar component. The quaternion
+(0.8, 0.6, 0, 0) is read again from the file as (0, 0.8, 0.6, 0).
+
+**F132. The second conjunction data message from one `CdmWriter` lacks the relative metadata.** They are written only the first time.
+Without them, among others the time of closest approach and the miss distance are gone, and `CdmParser` refuses the message.
+
+**F139. Earth orientation from XML and CSV files can be wrong by a factor of 1000.** `EopXmlLoader` and `EopCsvFilesLoader` take
+the same units for all files, although each file names its own. From `bulletinb-421.xml` and `bulletinb-423.csv` in Orekit's tests, which have
+milliseconds and thousandths of an arcsecond, UT1-UTC on the first day is -19.9 s and -15.1 s, and the pole is up to 319 arcseconds, 10 km, off the axis.
+The length of day and the offsets of the celestial pole in `eopc04_20.2022-now.xml` are in seconds and arcseconds, and become 1000 times too small.
+
+**F135. An IIRV can have a state a day too early.** The format has thousandths of seconds. A state at 2024-03-01T23:59:59.9996 is written with
+the time 00:00:00.000 and the day of 1 March, not of 2 March.
+
+**F137. Lines of an IIRV that `IIRVParser` cannot read are skipped, and their state is lost.** `Test-IIRV-Metadata-All-Vectors.iirv` has two states;
+without its last line it is read without a message, with one state. The same happens to a line with a wrong checksum.
+
+**F138. Records of an ORBEX file can be lost.** `OrbexParser` skips records in `EPHEMERIS/DATA` that it does not recognize. These are all with an
+exponent in a number, and velocities with flags, as for G30 in Orekit's own `ultra-rapid-igs.obx`. If the position of the satellite is
+there, its velocity then is 0.
 
 **F87. Yaw compensation of a fixed target gives a random yaw angle.** `YawCompensation` turns the satellite so that the target slides
 along its X axis, but accepts a `TargetPointing`, whose target does not slide. Its velocity over the ground is then a rounding error,
@@ -374,7 +494,181 @@ propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3
 
 The mean elements are not affected. The port copies all of this.
 
+**F101. An ambiguity halfway between two integers can be fixed.** `AbstractLambdaMethod` keeps its candidates in a `TreeSet` ordered by distance alone, so of several candidates at the same distance only one stays.
+For an estimate of 0.5 it gives 0 and 2 but not 1, and `AmbiguitySolver` with a `SimpleRatioAmbiguityAcceptance` of 0.2 fixes the ambiguity at 0.
+
+**F102. `LambdaMethod` misses the second best candidate in some cases.** When a new candidate is the best so far, the search goes on only within the distance of that one, though the second best may lie farther out.
+In 401 of 10,000 random problems with six ambiguities its second candidate is farther away than that of `ModifiedLambdaMethod`; the best one is always the same. The ratio test then looks better than it is: in one problem the
+squared distances are 6.25 and 12.52 by `LambdaMethod` and 6.25 and 8.62 by `ModifiedLambdaMethod`, so that a ratio of 0.5 accepts the first only.
+
+**F103. `IntegerBootstrapping` trusts bad estimates and refuses good ones.** It computes the probability of success from the inverse of the covariance. Estimates of 3.001, -1.999 and 7.0005 with standard deviations of 0.01 cycles
+give no candidate, while the same ones with standard deviations of 10 cycles are accepted, with a "probability" of 2.
+
+**F104. The search for ambiguities may never end.** `LambdaMethod` and `ModifiedLambdaMethod` are still running after 3 s for two ambiguities if the covariance is not a number, and the latter also if it is
+not positive definite, such as ((1, 2), (2, 1)).
+
+**F105. `AmbiguitySolver` only works if all parameters are ambiguities that are to be fixed.** With a clock offset as a further parameter in the covariance, or with an ambiguity that is not selected,
+`fixIntegerAmbiguities` ends in an `ArrayIndexOutOfBoundsException`.
+
+**F106. Phase and range on one signal are combined in different units.** `PhaseMinusCodeCombination` and `GRAPHICCombination` take the phase of an `ObservationDataSet` in cycles, as it is in RINEX files, and the range in metres.
+For a range of 22,000 km and the phase of that length, phase minus code is 93,610,780 instead of 0. Combinations of two frequencies convert phases to metres, and so does `PhaseMinusCodeCycleSlipDetector`.
+
+**F107. `GeometryFreeCycleSlipDetector` finds slips that are not there with three signals.** It puts the combinations of L1 with L2 and of L1 with L5 into the same series, which jumps between their two levels.
+Perfect phases at 40 epochs give 15 slips on L1 with three signals, and none with two.
+
+**F108. After one missing phase, ranges are not smoothed any more.** `HatchFilter.resetFilterNext` sets a flag that nothing sets back, so the filter returns the measured ranges from then on.
+With errors of 1 m, smoothed ranges are within 9 mm after 250 s, but wrong by 1 m if the phase was missing once at 100 s. This holds for `SingleFrequencySmoother` and `DualFrequencySmoother`.
+
+**F109. Smoothing with Doppler shifts uses the wrong sign for RINEX files.** `SingleFrequencyHatchFilter` adds the wavelength times the Doppler shift to the range, but in RINEX files the shift is positive when the range shrinks.
+In a file of Orekit's own tests, C1C of G01 changes from second to second by minus the wavelength times D1C within 6 cm, and by plus that within 529 m. If the threshold allows it, smoothed ranges are up to 61 km off.
+
+**F110. The attitude of a navigation satellite in a turn depends on the dates asked for before.** The providers of `gnss.attitude` keep the turns they have met in a set and improve their
+start and end from each date asked for; the yaw at the start of the turn comes from its duration, so it changes with them. With the Sun 0.02 degrees above the plane of the orbit, a `GPSBlockIIR` asked for every second
+gives attitudes 111.7 degrees apart 287 s after noon, depending on whether it was asked in forward or in backward order; a `GPSBlockIIF` 114.7 degrees at 521 s. A provider asked for that date only gives about the
+backward one. `GPSBlockIIA` and, by up to 4 degrees, `Glonass` have the same problem.
+
+**F111. A satellite can jump at the end of a turn.** With the Sun 0.5 degrees above the plane of the orbit, a `GPSBlockIIR` asked for every second in forward order turns by 17.7 degrees between
+620 s and 621 s after noon, although its yaw rate is limited to 0.2 degrees per second and it is asked for no date twice. The angular velocity it gives does not contain that jump.
+
+**F112. Turns that are known are not found again.** `AbstractGNSSAttitudeProvider` keeps them in a `TreeSet` sorted by their last dates, but `TurnSpan.updateEnd` changes these dates while the turns are in the set,
+so its order is lost. After a `GPSBlockIIF` was asked for 121 dates around one noon in random order, the set has 7 turns for this single one, and `contains` does not find 5 of the 7. The result of `getTurnSpan` then
+depends on how the tree was balanced.
+
+**F113. One field without data loses a whole RTCM or IGS SSR message.** `DataType.INT_14` and the others for signed numbers return null for the lowest number, which means "no data", and
+`DataField.doubleValue` and `intValue` use it without a check. An RTCM message 1077 with two satellites, in which the fine rate of one signal is missing (DF404 = 100000000000000), as for a receiver that measures no
+Doppler shift, ends in a `NullPointerException`, also for the other satellite. The same happens to ephemerides and corrections.
+
+**F114. Satellites with reserved numbers get the data of each other.** `Rtcm1077` and the like look up satellites by their numbers, and those from reserved bits of the mask all have the number -1.
+For bits 53 and 54 of an RTCM message 1097 with rough ranges of 0.07 s and 0.08 s, both have 0.08 s.
+
+**F115. Numbers in GPS subframes have the wrong sign.** `SubFrame.getField` returns the bits of a field as an `int`: fields of less than 32 bits are never negative, though IS-GPS-200 has many of them in two's
+complement, and those of 32 bits always are signed, also the square root of the semi-major axis and the eccentricity. `SubFrame2.getSqrtA` is -3038.4 for a satellite with 5153.6, and `getCrs` is 2028 m
+for -20 m; `SubFrame3.getOmegaDot` is 5.98e-6 rad/s for -8e-9 rad/s. The same holds for the clock in `SubFrame1`, the harmonic terms, the almanac, and the ionosphere and UTC in `SubFrame4D`.
+A test in `SubFramesTest` expects -3038.34787940979 for the square root.
+
+**F116. `SubFrame2.getCuc` and `getCus` are too large by a factor of pi.** They are converted from semicircles, but IS-GPS-200 has them in radians, as `Rtcm1019` reads them. For 1e-6 rad, `getCuc` is 3.14e-6.
+
+**F117. Range corrections from the fourth on are read from the wrong bits.** `SubFrame4C` goes 6 bits too far back after each field that is split between two words, so it reads some fields twice and never reaches
+the last ones. For corrections of 1 to 30, `getERD` gives 1 2 3 3 4 5 6 7 7 8 9 10 11 11 12 13 14 15 15 16 17 18 19 3 20 21 22 23 7 24.
+
+**F118. Health of satellites 25 to 32 is shifted by one.** `SubFrame4E` stores the first health in the place of its reserved field. `getSvHealth(1)` is that of satellite 26, `getSvHealth(8)` is always 0, and
+`getReserved8` is the health of satellite 25.
+
+**F119. De Sitter's acceleration mixes two sets of axes.** `DeSitterRelativity` takes the motion of the Earth in `sun.getInertiallyOrientedFrame()`, whose
+axes follow the Sun's equator, but the velocity of the satellite in the frame of the propagation, and multiplies the two. For a satellite in low orbit on
+2024-03-01 it gives 2.8e-11 m/s2; with the motion of the Earth along the axes of GCRF, like the velocity, the same formula gives 4.1e-11 m/s2 in a direction
+10 degrees away. The port copies this.
+
+**F121. JB2008 gets wrong solar indices when threads share their table.** `JB2008SpaceEnvironmentData` keeps the entries around the latest date in fields
+without protection, so that one thread interpolates between the entries of another. No error is raised. Of 200,000 values of F10 for hourly dates in 2024, read by
+several threads from one table, about a quarter differ from those read by one thread (52,296 in one run; it varies), the worst by 32,000 solar flux units.
+
+**F180. `LinearKeplerianCovarianceHandler` gives a wrong covariance if the next orbit has another type.** The mapper moves the covariance
+in the variables of the first orbit, but labels it with the type of the second one. With a diagonal covariance of 100 m and 0.1 m/s at a Keplerian
+orbit and the next orbit 60 s later, the sigma of x is 100.05 m if that orbit is Keplerian, 282 m if it is Cartesian and 14 281 m if it is equinoctial,
+though all three are the same orbit.
+
+**F181. Smooth steps from order 3 on do not go from 0 to 1.** `SmoothStepFactory.getGeneralOrder` of Hipparchus computes binomial coefficients with integer
+divisions that round. At 1 the steps of orders 1 and 2 give 1, those of orders 3, 4 and 5 give -23, 42 and -12, and at 0.5 they give -0.56, -0.09 and -1.9
+instead of 0.5. `StateCovarianceBlender` with such a step throws where the weight is outside of 0 to 1, and is wrong elsewhere.
+
 ## Small or internal
+
+**F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
+is the same inside and outside: 1.00e-7 m/s2 in the middle of the shadow with D0 = -1e-7 m/s2. The port copies this.
+
+**F122. `PolynomialAccelerationModel` gives its polynomial one second late.** The loop over the parameters adds `amplitude * dt + parameters[i]` to the amplitude instead of
+replacing it, which is the same as a time that is 1 s longer. With the parameters 0, 0 and 1e-12 it gives 1.000e-12 m/s2 at the reference date and 1.210e-10 after 10 s, where
+1e-12 t^2 is 0 and 1.000e-10. A constant is not affected. The version for differentiated numbers does the same. The port copies this.
+
+**F123. The integration does not restart where one empirical acceleration follows another.** `TimeSpanParametricAcceleration` has no event detector for the dates of its changes, where
+`TimeSpanDragForce` has one, so that a step can lie across the jump. The port copies this.
+
+**F124. `TorqueFree` gives a wrong rotation acceleration around the first two axes.** For moments of inertia of 1, 2 and 3 and a rate of (0.1, 0.2, 0.4) rad/s, `getRotationAcceleration()` is
+(0.04, -0.08, -0.00667) rad/s2, but the rates that it gives itself change by (-0.08, 0.04, -0.00667) rad/s2, as Euler's equations say: the first two have the terms of the other axis. Rotation and rate are not affected.
+The port copies this.
+
+**F125. `TorqueFree` fails for many bodies that turn exactly around the axis of their smallest or largest moment.** With random moments between 1 and 3 and random rates around the first axis, the constructor throws
+"NaN appears during integration near time NaN" for 370 of 2000 bodies, and 333 more have an attitude that is not a number after 10 s. Around the axis of the largest moment these are 371 and 270. The port gives not a number too.
+
+**F142. Scale factors are lost or applied twice when observation files of version 2 are written.** `RinexObservationWriter` multiplies the observations by the factors but writes `OBS SCALE FACTOR` only for version 2.20,
+and for mixed files it writes that line without multiplying. A range of 20,000 km with a factor of 10 is 200,000 km after writing and reading a file of version 2.11 for GPS, and 2,000 km for a mixed file of version 2.20.
+
+**F143. Dates of observations move by the offset of the receiver clock each time a file is written and read.** `RinexObservationParser` subtracts the offset from the dates if the file has not applied it, but without a clock model
+`RinexObservationWriter` writes the corrected date next to the same offset. With an offset of 1 ms, an observation at 0h is read as 23:59:59.999, after writing and reading as .998, then .997.
+
+**F144. Galileo and BeiDou messages from files before version 4 cannot be read again after writing them as version 4.** They have no type, so the line before them is `> EPH E08` without `INAV`, `FNAV`, `D1` or `D2`, and the parser refuses it.
+
+**F145. A NavIC satellite without a prediction of its accuracy is written as one of the best.** Index 15 is read as an accuracy that is not a number; `NavICLegacyNavigationMessageWriter` writes it as index 0, which stands for 2.4 m.
+
+**F149. Dates in the GLONASS scale are 1 s late during a leap second.** 2016-12-31T23:59:60.5 UTC is 2017-01-01T02:59:60.5 in that scale, but an `AbsoluteDate` built from this is 1 s later. The clocks and observations of files in GLONASS time are read so.
+
+**F150. The ionosphere of the IGS SSR messages is computed with other Legendre functions than the format has.** The IGS SSR format 1.00
+(section on the message IM201) defines the vertical electron content with "fully normalized associated Legendre functions";
+`SsrVtecIonosphericModel` uses `LegendrePolynomials`, which are not normalized. With C00 = 10 and C20 = 5 TECU the content above the pole is
+15.00 instead of 21.18 TECU.
+
+**F153. The chaser of `CWNaturalCircumnavigation` leaves its target when its orbit is shifted.** `getChaserOrbit` keeps the acceleration that a chaser
+standing still in the turning axes would have as a non-Keplerian acceleration, up to 8e-5 m/s² for 200 m. Its way is closed: a
+`KeplerianPropagator` brings it back to 200 m behind the target after one revolution. `shiftedBy` brings it to 4148 m.
+
+**F154. An offset across the orbit changes the size of the way of `CoEllipticNaturalCircumnavigation`.** The chaser gets the argument of perigee of
+the target although its node differs, so that its perigee has another direction in space. For a geosynchronous target with an eccentricity of 0.001, a
+radial extent of 100 m and an offset of 1000 m, the radial extent becomes 135 m for an inclination of 0.01 rad. For an inclination of 0 it is 45.7 km
+with an offset of 10 m, and the orbit is NaN without an offset.
+
+**F155. The Hamiltonian of optimal control is computed with the adjoint variables in the place of the state.** `evaluateHamiltonian` in
+`CartesianAdjointDerivativesProvider` passes `adjointVariables` twice to `getHamiltonianContribution`, whose first array is the state. For a thrust of least
+energy it gives 1e23 instead of 0.024. The Field version passes the state.
+
+**F156. The Hamiltonian lacks the term of the thrust.** Forces that do not depend on time leave the Hamiltonian constant along an optimal path. That of
+`FieldCartesianAdjointDerivativesProvider` falls from 0.024396 to 0.024239 in 2000 s. The terms are those of the velocity, the forces, the mass and the cost, but not
+the acceleration by the thrust times the adjoint variables of the velocity. With this product it is 0.024402076625 all the time.
+
+**F157. The thrust for the least time of flight is not divided by the mass.** `CartesianFlightDurationCost.getThrustAccelerationVector` and its Field version
+return the largest thrust as an acceleration: 1 m/s² for 1 N and 1000 kg, 1000 times too much. The rate of the adjoint variable of the mass in the
+same classes divides by the mass, and so do all other costs that take a thrust in newtons.
+
+**F158. With a logarithmic barrier, the thrust is the reverse of that of least fuel.** For at most 1 N, a weight of 0.001 and adjoint variables for which least fuel
+means no thrust, `LogarithmicBarrierCartesianFuel` gives 0.998 N; where it means full thrust, 0.001 N. The smaller the weight, the farther it is from
+`CartesianFuelCost`, which it should approach. `QuadraticPenaltyCartesianFuel` gives the same thrust as `CartesianFuelCost` there. The Field version is the same.
+
+**F159. The search by shooting returns the path before its last correction.** `iterate` corrects the adjoint variables and then propagates those from before
+the correction. With at most two iterations it returns the guess, reports one iteration, and has propagated the guess twice. A search
+that a single correction brings from 1000 m to 0.05 m needs three.
+
+**F160. The search by shooting has derivatives of the wrong sign where the control changes.** `computeDeltaRates` and `evaluateG` take their direction from the date at
+which the step began, one with `isAfter` and the other with `isAfterOrEqualTo`, and only when both agree on forward is the sign right.
+If the control changes in the first step of a propagation forward, a unit of an adjoint variable moves the end by -18.7 instead of 13.7 m. After the first
+step of a propagation backward, it is -469.0 instead of 469.3 m.
+
+**F161. The same derivatives are those of a second after the control changes.** `evaluateG` shifts the state by
+`Gradient.variable(increasedVariables, increasedVariables - 1, 1)`, whose value is 1 and not 0. The end moves by 895.5 instead of 909.3 m
+for each unit of an adjoint variable, if the control changes after 790 s.
+
+**F162. The same derivatives can miss that the control changes.** `computeDeltaRates` compares the slopes two thresholds before and after the change. The
+state there comes from a step made anew, which is not exactly at the change. With an accuracy of 1e-9 s for events, the second
+of two changes is not seen: the end moves by 546.5 instead of 690.5 m. With 1e-6 s it is 691.1 m.
+
+## Small or internal
+
+**F151. A table of tropospheric delays with a missing value is accepted, and fails later.** `FixedTroposphericDelay` compares only the first row with the
+number of elevations. Without the last value for 1500 m in `tropospheric-delay.txt`, the delay at 1000 m ends in an
+`ArrayIndexOutOfBoundsException`.
+
+**F152. Whether there is a mean solar flux at one date depends on earlier calls.** `MarshallSolarActivityFutureEstimation.getAverageFlux`
+interpolates between two midnights, and needs months up to 40 days after both. At the last midnight that has them, a new object throws
+"unable to generate new data"; after a call for an hour earlier, it returns a value.
+
+**F187. `AmbiguityCache` never finds an ambiguity for a wavelength that differs in the last digit.** Its keys count wavelengths within 1 ulp as equal, but their hash codes come from all bits of the
+wavelength, so the map does not compare them. For 1000 wavelengths and their neighbours, the cache gives two ambiguities each time, both with the same name.
+
+**F146. Some numbers cannot be written.** `FastScientificFormatter` with a width of 19 gives 20 characters for negative numbers whose digits round up to 10, such as -10.000000000000e-09 for -9.9999999999999e-9, which `RinexNavigationWriter`
+then refuses as too long. For numbers from 1e308 it throws an `ArrayIndexOutOfBoundsException`.
+
+**F147. Navigation files read as version 2 and written as version 3 have a character with code 0** in the lines `IONOSPHERIC CORR`, where the mark for the time would be.
+
+**F148. Files with unusual headers can be read but not written.** `RinexObservationWriter` ends in a `NullPointerException` if the date in `PGM / RUN BY / DATE` has a format that was not recognized, or if a `SYS / PHASE SHIFT` line names no type.
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.
@@ -390,7 +684,7 @@ as the last point is 0.35 m/s off in vz. The extended filter accepts it. `getPre
 `RangeRateTroposphericDelayModifier` and `RangeRateIonosphericDelayModifier` multiply that by 2 for two-way measurements. For a satellite that sets, the correction of a two-way range by `RangeTroposphericDelayModifier`
 changes by 28.39 mm/s, while that of the range rate is 56.78 mm/s; both are 28.39 mm/s for one-way measurements.
 
-**NEW-1. The sign of a difference of frequencies (FDOA) can be wrong.** `FDOA.theoreticalEvaluationWithoutDerivatives` takes the second and third participant of the `TDOA` estimate for the prime and the second
+**F188. The sign of a difference of frequencies (FDOA) can be wrong.** `FDOA.theoreticalEvaluationWithoutDerivatives` takes the second and third participant of the `TDOA` estimate for the prime and the second
 station, but `TDOA` lists them in the order in which the signal arrives. If it arrives at the prime station last, the value has the wrong sign: of a satellite that moves away, the farther station should receive the
 lower frequency, by 4558.927 Hz in the example, and gets +4558.927 Hz from `estimateWithoutDerivatives` and -4558.927 Hz from `estimate`. The port copies both.
 
@@ -404,26 +698,26 @@ on 2016-12-31 gets the date 2017-01-01T00:00:59.
 resets only the orbit for the next one. So with six unknowns, each manoeuvre uses 13 times its propellant: after a burn that needs 10 of 1000 kg, the filter goes on with 870 kg.
 The acceleration by later burns, drag and sunlight is then wrong too. The extended filter gives 990 kg.
 
-**NEW-2. A turn-around range is different with derivatives, if the state is not at the date of the measurement.** `TurnAroundRange` moves the satellite along its orbit without derivatives, but with a constant
+**F189. A turn-around range is different with derivatives, if the state is not at the date of the measurement.** `TurnAroundRange` moves the satellite along its orbit without derivatives, but with a constant
 acceleration with them. For a satellite at 620 km, 10 s after the state the ranges differ by 0.70 m, after 60 s by 223 m. The estimators ask for states at the date of the measurement, where they agree. The port copies both.
 
-**NEW-3. Wind-up and the relativity of clocks fail in estimates without derivatives.** `AbstractWindUp` and most of the `RelativisticClock...Modifier` classes use the participants of an estimate, but
+**F190. Wind-up and the relativity of clocks fail in estimates without derivatives.** `AbstractWindUp` and most of the `RelativisticClock...Modifier` classes use the participants of an estimate, but
 `dependsOnParticipantsStates` says that they do not, so `estimateWithoutDerivatives` gives them none. With a wind-up modifier on a `Phase`, or a `RelativisticClockRangeModifier` on a `Range`, it throws an
 `ArrayIndexOutOfBoundsException`; `estimate` works. The unscented Kalman filter calls the one that fails.
 
-**NEW-4. Bistatic ranges get half of the Shapiro effect.** `ShapiroBistaticRangeModifier` adds half of the sum over both legs, as for a two-way `Range`, which is half of the way. But a `BistaticRange` is the whole way.
+**F191. Bistatic ranges get half of the Shapiro effect.** `ShapiroBistaticRangeModifier` adds half of the sum over both legs, as for a two-way `Range`, which is half of the way. But a `BistaticRange` is the whole way.
 With one station as emitter and receiver, a `Range` of 705533.737 m and a `BistaticRange` of 1411067.475 m both change by 0.9364 mm.
 
-**NEW-5. A turn-around range with derivatives ignores the clock of the primary station.** `TurnAroundRange` corrects the date of the measurement by the clock offset in `estimateWithoutDerivatives`, but not in
+**F192. A turn-around range with derivatives ignores the clock of the primary station.** `TurnAroundRange` corrects the date of the measurement by the clock offset in `estimateWithoutDerivatives`, but not in
 `estimate`. With a clock 1 ms ahead the ranges differ by 3.57 m, and `estimate` gives the same as with a perfect clock. The port copies both.
 
-**NEW-6. A `TDOA` takes the clock offsets at different dates with derivatives.** Without them at the dates when the signal arrives at each station, with them at the date when the satellite sent it. With a clock that gains 1e-6 s per
+**F193. A `TDOA` takes the clock offsets at different dates with derivatives.** Without them at the dates when the signal arrives at each station, with them at the date when the satellite sent it. With a clock that gains 1e-6 s per
 second, the results differ by 2.4 ns for a satellite at 620 km. The port copies both.
 
-**NEW-7. `PolynomialClockModel.toField` keeps its first result.** After the parameters of the clock change, `getOffset` follows but `toField` still gives the old model: 1 s instead of 2 s. `ClockTimeScale` uses it for dates of
+**F194. `PolynomialClockModel.toField` keeps its first result.** After the parameters of the clock change, `getOffset` follows but `toField` still gives the old model: 1 s instead of 2 s. `ClockTimeScale` uses it for dates of
 type `FieldAbsoluteDate`; the estimators do not.
 
-**NEW-8. An estimator that looks for the clock of a satellite cannot use its positions.** `PositionMeasurement` and `PVMeasurement` list the parameters of the clock as their own, but give no derivatives for them, so `BatchLSEstimator`
+**F195. An estimator that looks for the clock of a satellite cannot use its positions.** `PositionMeasurement` and `PVMeasurement` list the parameters of the clock as their own, but give no derivatives for them, so `BatchLSEstimator`
 ends with an `OrekitIllegalArgumentException`. With ranges only, it finds the clock. The port takes these derivatives as zero.
 
 Findings about simulated measurements (`estimation/measurements/generation`), numbered anew:
@@ -470,6 +764,25 @@ reads `NaN`.
 **F86. Smaller things in the CCSDS messages.** `TdmMetadata.getRangeModulus` and `getCorrectionRange` return an `Optional`, but
 throw a `NullPointerException` if the message has no such value. The third value of `YesNoUnknown` is spelled `UNKOWN`, so
 `UNKNOWN` in a CDM is refused. An XML element whose last child has the same name gives a `NullPointerException`.
+
+**F129. An NDM with a CDM can be read but not written.** `NdmWriter` throws an `OrekitInternalError` for it.
+
+**F131. Messages with `&` or `<` in a text are written as XML that cannot be read.** `XmlGenerator` does not escape them, as in the object name `A & B`.
+
+**F133. The dates of manoeuvres in an OCM are written with rounded seconds.** With `TIME_ABSOLUTE`, 40.123456789012345678 s become
+40.123456789012344 s, while all other dates keep all of their digits.
+
+**F140. Rates of the pole in XML files are used only from `finals` files.** For `eopc04_20.2022-now.xml`, which has them, `EopXmlLoader` leaves them out, and
+`EOPHistory` computes them from the days around: -0.001617 instead of -0.001480 arcseconds per day on the first day. The same data in `eopc04_20.2022-now.csv` give the rate in the file.
+
+**F141. A table of a Bulletin A is skipped if its title directly follows the last line of the table before.** `BulletinAFilesLoader` has then read the title as the end
+of the first table. Without the blank lines before "IERS Final Values", `bulletina-xix-001.txt` is read without a message, but UT1-UTC
+on the first day of the final values, MJD 53680, is NaN instead of -0.62828 s.
+
+**F134. `SP3Writer` writes `NaN` for a clock that is not known.** The format has 999999.999999 for it, which `SP3Parser` reads as NaN.
+
+**F136. An IIRV with a coordinate of 0 can be read but not written** if the 0 follows a blank and not a minus sign, or a speed of 0 follows a
+minus sign. The writer takes the other sign, keeps the checksum of the line that was read, and ends in an `OrekitIllegalArgumentException`.
 
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.
@@ -545,6 +858,26 @@ when the root lies almost at one end of a bracket more than 2^34 times wider tha
 to 0 with its root at -1e-13 takes 47 evaluations. The port met it with impulses that set off the next ones.
 
 **F1. `FastMath.rint(-0.5)` returns 0.0,** where `Math.rint` returns -0.0.
+
+**F179. `LinearKeplerianCovarianceHandler` throws a `NullPointerException` for a covariance of elements at a Cartesian orbit.** The kind of position angle
+is taken from the orbit, and a `CartesianOrbit` has none.
+
+**F182. The interpolators of covariances cannot use more covariances than orbits.** The samples are first reduced to the number of points of the orbit
+interpolator. With 10 covariances, 3 points for covariances and 2 for orbits, `StateCovarianceKeplerianHermiteInterpolator` throws "not enough data (sample size = 2)".
+
+**F183. A generated ephemeris may never answer.** After an impulse at the end date of a numerical propagation, `propagate` on the generated ephemeris does not return
+for a date half a second after the end (stopped waiting after 5 s). It returns for the end date itself and for a date before, and for all three dates if the impulse comes 300 s earlier.
+
+**F184. `Ephemeris` accepts states in any order but reports wrong dates.** With states at 120, 0, 180 and 60 s, `getMinDate` gives 120 s and `getMaxDate` 60 s, although
+the state at 150 s is found.
+
+**F185. `GLONASSAnalyticalPropagator` puts a perigee at the node a quarter turn away.** Where the corrected eccentricity vector points along the node to the last digit,
+the argument of perigee becomes pi/2, or -pi/2 if it points away from it. With an eccentricity of 0.01, the position is then 717 km from that for a perigee
+1e-9 rad before or after.
+
+**F186. A GLONASS almanac of day 27 counts its days differently.** `GLONASSAnalyticalPropagator` takes an interval of 1460 days instead of 1461 if the number of the day
+within four years, not of the interval, is 27. The same elements dated 26, 27 and 28 January 2024 give the same Earth-fixed position 700 days later; 800 days later, that
+of 27 January is 20,000 km from the two others.
 
 ## Wasted work (seen in the source, not timed separately)
 

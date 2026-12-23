@@ -42,7 +42,7 @@ final class ExactEarth implements TransformProvider {
         era = IERSConventions.IERS_2010.getEarthOrientationAngleFunction(ut1, TimeScalesFactory.getTAI());
     }
 
-    private static TransformProvider peel(Frame f) throws Exception {
+    static TransformProvider peel(Frame f) throws Exception {
         Method m = FramesFactory.class.getDeclaredMethod("peel", TransformProvider.class);
         m.setAccessible(true);
         return (TransformProvider) m.invoke(null, f.getTransformProvider());

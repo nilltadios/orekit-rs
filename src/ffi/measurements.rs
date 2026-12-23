@@ -5,7 +5,8 @@ use super::Context;
 use crate::ellipsoid::Ellipsoid;
 use crate::ionosphere::Klobuchar;
 use crate::math::{Rotation, Vector3};
-use crate::measurements::{measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
+use crate::ground::Station;
+use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, Clock, Correction, Kind, Link, Observer, OneWay, Satellite};
 use crate::time::Epoch;
 use crate::troposphere::Weather;
@@ -131,6 +132,26 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
                 else { measure_corrected_with_parameters(kind, &ctx.earth, &observer, &satellite, m.date, corrections, m.chosen as u32) };
             unsafe { *partials.add(i) = rows.unwrap_or([[f64::NAN; 23]; 2]) };
         }
+    }
+    0
+}
+
+/// Which of `n` measurements to keep: those whose satellite is not below the elevation `threshold` (rad) if `limits` is null, or else those whose `observed`
+/// values differ from the expected ones by no more than their two `limits`. `keep` gets 1 or 0, or -1 where Orekit finds no orbit. Returns 1 for an unknown kind.
+/// # Safety
+/// `items` and `keep` must point to `n` items, and so must `observed` and `limits` unless they are null.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_filter_measurements(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, threshold: f64, observed: *const [f64; 2],
+    limits: *const [f64; 2], keep: *mut i32) -> i32 {
+    for i in 0..n {
+        let m = unsafe { &*items.add(i) };
+        let earth = Ellipsoid { radius, flattening };
+        let Some(kind) = m.kind(earth) else { return 1 };
+        let satellite = satellite(m.state_date, &m.state, mu, m.clocks[0]);
+        let kept = if limits.is_null() { Some(is_above(threshold, &ctx.earth, &Station::new(&earth, m.station[0], m.station[1], m.station[2]), &[satellite])) }
+            else { is_close(unsafe { *observed.add(i) }, unsafe { *limits.add(i) }, kind, &ctx.earth, &m.observer(earth), &satellite, m.date) };
+        unsafe { *keep.add(i) = kept.map_or(-1, i32::from) };
     }
     0
 }

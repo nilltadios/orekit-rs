@@ -1,7 +1,8 @@
 //! Changes of frame with a moving origin.
 use super::Spin;
+use crate::ccsds::Motion;
 use crate::math::matrix::Matrix6;
-use crate::math::Vector3;
+use crate::math::{Convention, Rotation, Vector3};
 
 /// A translation (with its velocity), then a rotation (with its rate).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,4 +47,96 @@ impl Transform {
         let (p, v) = (rotation.apply(self.translation), rotation.apply(self.velocity));
         Self { translation: -p, velocity: rate.cross(p) - v, spin: self.spin.inverse() }
     }
+}
+
+/// The same with accelerations of the translation and of the rotation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FullTransform { pub translation: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub turn: Motion }
+
+impl FullTransform {
+    pub const IDENTITY: Self = Self { translation: Vector3::ZERO, velocity: Vector3::ZERO, acceleration: Vector3::ZERO,
+        turn: Motion { rotation: Rotation::IDENTITY, rate: Vector3::ZERO, acceleration: Vector3::ZERO } };
+
+    /// Position, velocity and acceleration in the new frame.
+    pub fn apply(&self, [p, v, a]: [Vector3; 3]) -> [Vector3; 3] {
+        let Motion { rotation, rate, acceleration } = self.turn;
+        let p = rotation.apply(p + self.translation);
+        let across = rate.cross(p);
+        let v = rotation.apply(v + self.velocity) - across;
+        let parts = [rotation.apply(a + self.acceleration), rate.cross(v), rate.cross(across), acceleration.cross(p)];
+        [p, v, Vector3::combine([1.0, -2.0, -1.0, -1.0], parts)]
+    }
+}
+
+impl From<StaticTransform> for FullTransform {
+    fn from(t: StaticTransform) -> Self { Self { translation: t.translation, turn: Motion::still(t.rotation), ..Self::IDENTITY } }
+}
+
+/// Changes of frame of any detail that can be put together.
+pub trait Chain: Copy {
+    const IDENTITY: Self;
+    /// This change of frame followed by `next`.
+    fn then(&self, next: &Self) -> Self;
+    fn inverse(&self) -> Self;
+}
+
+impl Chain for FullTransform {
+    const IDENTITY: Self = Self::IDENTITY;
+    fn then(&self, next: &Self) -> Self {
+        let Motion { rotation, rate, acceleration } = self.turn;
+        let (p, v) = (next.translation, next.velocity);
+        let across = rate.cross(p);
+        let a = Vector3::combine([1.0, 2.0, 1.0, 1.0], [next.acceleration, rate.cross(v), rate.cross(across), acceleration.cross(p)]);
+        Self { translation: self.translation + rotation.apply_inverse(p), velocity: self.velocity + rotation.apply_inverse(v + across),
+            acceleration: self.acceleration + rotation.apply_inverse(a), turn: next.turn.after(self.turn) }
+    }
+    fn inverse(&self) -> Self {
+        let Motion { rotation, rate, acceleration } = self.turn;
+        let [p, v, a] = [self.translation, self.velocity, self.acceleration].map(|u| rotation.apply(u));
+        let across = rate.cross(p);
+        Self { translation: -p, velocity: across - v, turn: self.turn.revert(),
+            acceleration: Vector3::combine([-1.0, 2.0, 1.0, -1.0], [a, rate.cross(v), acceleration.cross(p), rate.cross(across)]) }
+    }
+}
+
+impl Chain for Transform {
+    const IDENTITY: Self = Self::IDENTITY;
+    fn then(&self, next: &Self) -> Self { self.then(next) }
+    fn inverse(&self) -> Self { self.inverse() }
+}
+
+/// A translation, then a rotation, both without their rates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StaticTransform { pub translation: Vector3, pub rotation: Rotation }
+
+impl StaticTransform {
+    pub fn position(&self, p: Vector3) -> Vector3 { self.rotation.apply(self.translation + p) }
+}
+
+impl Chain for StaticTransform {
+    const IDENTITY: Self = Self { translation: Vector3::ZERO, rotation: Rotation::IDENTITY };
+    fn then(&self, next: &Self) -> Self {
+        Self { translation: self.translation + self.rotation.apply_inverse(next.translation),
+            rotation: self.rotation.compose(next.rotation, Convention::FrameTransform) }
+    }
+    fn inverse(&self) -> Self { Self { translation: -self.rotation.apply(self.translation), rotation: self.rotation.revert() } }
+}
+
+/// The change between two frames of a tree. `parent` gives the frame above, and `step` the change from there.
+pub(crate) fn between<F: Copy + PartialEq, T: Chain>(from: F, to: F, parent: impl Fn(F) -> Option<F>, step: impl Fn(F) -> T) -> T {
+    let above = |mut f: F, frame: F| loop {
+        if f == frame { return true; }
+        match parent(f) { Some(p) => f = p, None => return false }
+    };
+    let mut common = from;
+    while !above(to, common) { common = parent(common).expect("frames of one tree"); }
+    let down = |mut frame: F| {
+        let mut change = T::IDENTITY;
+        while frame != common {
+            change = step(frame).then(&change);
+            frame = parent(frame).expect("the common frame is above");
+        }
+        change
+    };
+    if from == to { T::IDENTITY } else if from == common { T::IDENTITY.then(&down(to)) } else { down(from).inverse().then(&down(to)) }
 }
