@@ -133,7 +133,7 @@ pub unsafe extern "C" fn orekit_rs_control_shoot(ctx: &Context, set: &ControlIn,
 pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, targets: *const Vector3, tolerance: f64, singular: f64, max_iterations: u32,
     out: *mut [f64; 7]) -> i32 {
     let (jobs, targets) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(targets, n)) };
-    let (Some(variables), Some(shared)) = (Variables::from_ids(set.variables, set.angle), Shared::new(ctx, set, jobs)) else { return 1 };
+    let (Some(variables), Some(shared)) = (Variables::from_ids(set.variables, set.angle), Shared::new(ctx, set, jobs, &[])) else { return 1 };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, set.threads, |i| {
         let job = &jobs[i];
         let [x, y, z, vx, vy, vz, mass] = job.state;
