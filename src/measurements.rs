@@ -2,6 +2,7 @@
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
 mod correction;
 mod filtering;
+pub mod generation;
 mod links;
 mod oneway;
 mod partials;

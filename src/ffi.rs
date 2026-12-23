@@ -38,6 +38,7 @@ mod estimation;
 mod events;
 mod forces;
 mod frames;
+mod generation;
 mod gnss;
 mod maneuvers;
 mod measurements;
@@ -58,7 +59,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 46;
+pub const ABI_VERSION: i32 = 47;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

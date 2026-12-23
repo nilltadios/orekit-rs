@@ -24,7 +24,8 @@ public final class RustMeasurements {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
-    private static final int SIZE = 400, LINK_SIZE = 312, TURN_SIZE = 192, EFFECT_SIZE = 184;
+    static final int SIZE = 400;
+    private static final int LINK_SIZE = 312, TURN_SIZE = 192, EFFECT_SIZE = 184;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
     static final int PARAMETERS = 16, LINK_PARAMETERS = 7;
 
@@ -105,7 +106,7 @@ public final class RustMeasurements {
     public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, int... chosen) {
         long bits() { return Arrays.stream(chosen).mapToLong(i -> 1L << i).sum(); }
         /** Clocks from byte {@code at} on. */
-        private void write(Arena arena, MemorySegment o, long at) {
+        void write(Arena arena, MemorySegment o, long at) {
             for (int i = 0; i < clocks.size(); i++) if (clocks.get(i) != null) {
                 Clock c = clocks.get(i);
                 MemorySegment.copy(RustTles.epochs(arena, List.of(c.reference)), 0, o, at + 40 * i, 16);

@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F207
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F212
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -51,6 +51,8 @@ concern ways of calling that it does not have.
 F196 to F206 are about units, times, compressed files, SINEX and SPICE files: the port copies F198, F203, F204 and F205 and points as in F196, refuses the numbers of
 F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197 and F201.
 F207 is about delays with derivatives: the port copies it.
+F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
+threads that could wait as in F212.
 
 ## Affects results
 
@@ -757,6 +759,25 @@ type `FieldAbsoluteDate`; the estimators do not.
 
 **F195. An estimator that looks for the clock of a satellite cannot use its positions.** `PositionMeasurement` and `PVMeasurement` list the parameters of the clock as their own, but give no derivatives for them, so `BatchLSEstimator`
 ends with an `OrekitIllegalArgumentException`. With ranges only, it finds the clock. The port takes these derivatives as zero.
+
+Findings about simulated measurements (`estimation/measurements/generation`), numbered anew:
+
+**F208. `MultiplexedMeasurementBuilder` confuses satellites.** It measures the parts, and then all of them again with the states that this leaves. But it finds the place of a state with
+`getMultiplexedStateIndex`, which returns the contrary, the number of a satellite of the whole in the part. Positions of two satellites at the same time end with a `NullPointerException`. A position of satellite 0, a range from
+1 to 0 and a position of satellite 1 give the position of satellite 1 twice and a range of 9e-10 m, without an error. The port copies the values and refuses where Orekit fails.
+
+**F209. Dates chosen by a `BurstSelector` depend on the steps of the propagator.** The bursts that are left when a step ends are forgotten, and the next step starts with a new one. Bursts every 40 s for 200 s come
+at 0, 40, 80, 120 and 160 s in one step, but at 0, 40, 80, 100, 140 and 180 s if a step ends at 100 s. Another step without length there, as comes with several satellites, moves the last ones to 142 and 182 s. The port copies this.
+
+**F210. A `BurstSelector` with a time scale never ends if time goes backwards.** It aligns the start of the next burst with the time scale and can get the same burst again: for bursts of 5 dates 10 s apart, every 60 s, 10 minutes
+backwards take all the memory; forwards they give 51 dates. The port refuses such bursts.
+
+**F211. An `EventBasedScheduler` that watches another satellite can give measurements that are not possible.** Measurements of one satellite are made while its propagator runs, in its own thread, and depend on what the detector on the other
+propagator has seen until then. Positions every 10 s that are possible only in the first 100 s go on until 380 s or 390 s if the propagator takes steps of up to 300 s; with steps of up to 20 s they end at 90 s. The port has no such case:
+it watches first.
+
+**F212. After an error in a step handler, `PropagatorsParallelizer` leaves threads that wait for ever.** The exception of a handler for the common steps passes through `propagate`, but the threads of the propagators stay in
+`handOff`. They are not daemons, so a program whose `main` has ended goes on: after the `NullPointerException` of F208 with two satellites, two threads are left, and Java does not end.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

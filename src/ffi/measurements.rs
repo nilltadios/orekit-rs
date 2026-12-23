@@ -90,6 +90,7 @@ fn satellite(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock) -> Satellite {
 impl Measurement {
     /// The same with the first angle within half a turn of another one.
     pub(super) fn near(self, near: f64) -> Self { Self { near, ..self } }
+    pub(super) fn two_way(&self) -> bool { self.two_way != 0 }
     pub(super) fn kind(&self, earth: Ellipsoid) -> Option<Kind> {
         let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
         let second = || observer(earth, self.second).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);

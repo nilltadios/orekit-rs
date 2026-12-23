@@ -180,12 +180,14 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, variables: Variables, start: Epo
     /// Keeps the steps if they are wanted later.
     recording: Option<Recording<7>>,
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
-    left_range: bool }
+    left_range: bool,
+    /// When each step starts, if that is wanted.
+    begins: Option<Vec<f64>> }
 
 impl<'a, 'w> Motion<'a, 'w> {
     fn new(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let mut motion = Self { forces, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false };
+        let mut motion = Self { forces, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, begins: None };
         if let Some(more) = forces.more {
             motion.more = more.events();
             motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
@@ -306,6 +308,7 @@ impl Problem<7> for Motion<'_, '_> {
     // elements that describe no orbit end the propagation
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian }
     fn accepted(&mut self, step: &mut Step<7>) {
+        if let Some(b) = &mut self.begins { b.push(step.t0); }
         let Some(mut recording) = self.recording.take() else { return };
         recording.accept(step, self);
         self.recording = Some(recording);
@@ -362,31 +365,44 @@ pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &St
 /// result counts events of impulses first, then those of the detectors, then those of the other forces.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
-    output: impl FnMut(usize, &State), watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
-    run(forces, variables, start, state, end, steps, wanted, output, watching, None).map(|(outcome, _)| outcome)
+    mut output: impl FnMut(usize, &State), watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
+    propagate_in_steps(forces, variables, start, state, end, steps, wanted, |i, y, _| output(i, y), watching, None)
+}
+
+/// The same with the slope of the states, as interpolated. `ends` gets when each step ends, where one with an event counts as two.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn propagate_in_steps<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, &State, &dyn Fn() -> State), watching: Option<&mut Watching<'a>>, ends: Option<&mut Vec<f64>>) -> Result<Outcome<7>, Failure> {
+    run(forces, variables, start, state, end, steps, wanted, output, watching, None, ends).map(|(outcome, _)| outcome)
 }
 
 /// The same as `propagate`, keeping all steps instead of the states at chosen dates.
 pub fn record(forces: &Forces, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>) -> Result<(Outcome<7>, Recording<7>), Failure> {
-    let (outcome, recording) = run(forces, variables, start, state, end, steps, &[], |_, _| (), None, Some(Recording::default()))?;
+    let (outcome, recording) = run(forces, variables, start, state, end, steps, &[], |_, _, _| (), None, Some(Recording::default()), None)?;
     Ok((outcome, recording.unwrap_or_default()))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
-    mut output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>, recording: Option<Recording<7>>) -> Result<(Outcome<7>, Option<Recording<7>>), Failure> {
+    output: impl FnMut(usize, &State, &dyn Fn() -> State), mut watching: Option<&mut Watching<'a>>, recording: Option<Recording<7>>, ends: Option<&mut Vec<f64>>)
+    -> Result<(Outcome<7>, Option<Recording<7>>), Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
     let mut motion = Motion::new(forces, variables, start, forward, watching)?;
-    motion.recording = recording;
+    (motion.recording, motion.begins) = (recording, ends.is_some().then(Vec::new));
     motion.begin(state);
-    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
-    let Motion { left_range, watching, watchers, recording, .. } = motion;
+    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
+    let Motion { left_range, watching, watchers, recording, begins, .. } = motion;
     if left_range || watchers.iter().flatten().any(Watching::broken) { return Err(Failure::Singular); }
     if let (Ok(o), Some(w)) = (&outcome, watching) {
         if w.broken() { return Err(Failure::Singular); }
         w.end(o.t);
+    }
+    if let (Ok(o), Some(ends)) = (&outcome, ends) {
+        *ends = begins.into_iter().flatten().skip(1).chain(o.events.iter().map(|e| e.t)).chain([o.t]).collect();
+        ends.sort_by(|a, b| if forward { a.total_cmp(b) } else { b.total_cmp(a) });
+        ends.dedup();
     }
     outcome.map(|o| (o, recording))
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -22,6 +22,8 @@ try() { # test, file, text to replace (must occur once), new text
   # a thrust that would become negative
   [[ $test == Estimation && $2 =~ least ]] && cases=12
   [[ $test == InitialOrbit ]] && cases=3000
+  # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
+  [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
@@ -287,6 +289,22 @@ try Tle $m "-w.y / (1.0 + w.z)" "-w.y * (1.0 / (1.0 + w.z))"
 try Tle $m "Anomaly::True).ok_or" "Anomaly::Mean).ok_or"
 try Tle $m "size < 1.0e-9 { -9 }" "size < 1.0e-6 { -6 }"
 try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"
+m=src/measurements/generation.rs
+try Generation $m "period * if n - down < 0.5 { down } else { down + 1.0 } - t" "period * n.round_ties_even() - t"
+try Generation $m "if sign * start.since(last) <= step =>" "if sign * start.since(last) < 0.5 * step =>"
+try Generation $m "let way = if end.since(start) > 0.0 { 1 } else { -1 };" "let way = if end.since(start) >= 0.0 { 1 } else { -1 };"
+try Generation $m "after(start, f) <= period.abs()" "after(start, f) <= 2.0 * period.abs()"
+try Generation $m "next.shifted(-step * self.index as f64)" "next.shifted(-step * (self.index - from) as f64)"
+try Generation $m "next.shifted(period - (size - 1) as f64 * step)" "next.shifted(period)"
+try Generation $m "self.changes.iter().rev().find" "self.changes.iter().find"
+try Generation $m "(own[i].1 == forward)" "own[i].1"
+try Generation $m "steps.push((previous, end));" "if end != previous { steps.push((previous, end)); }"
+try Generation $m "let date = start.shifted(wanted[i].since(*start));" "let date = wanted[i];"
+try Generation $m "*near = first[0]" "*near = 0.0"
+try Generation $m "position(|i| i == all).unwrap_or(0)" "position(|i| i == all)?"
+try Generation $m "clock: at(i).clock, .." ".."
+try Generation $m "vec![a.after(turn.since(a.date))?, b.after(turn.since(b.date))?]" "vec![a, b]"
+try Generation src/propagation/mod.rs "chain(o.events.iter().map(|e| e.t))" "chain([])"
 m=src/crd.rs
 try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
 try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"
