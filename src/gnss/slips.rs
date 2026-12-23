@@ -6,7 +6,7 @@
 use super::combination::{Combination, Combiner};
 use super::observation::Observations;
 use super::SatId;
-use crate::math::levenberg_marquardt::{minimize, Sample, Stopped};
+use crate::math::levenberg_marquardt::{minimize, Rule, Sample, Stopped};
 use crate::math::polynomial::Polynomial;
 use crate::time::Epoch;
 
@@ -96,5 +96,5 @@ fn expected(values: &[(f64, Epoch)], date: Epoch, degree: usize) -> Result<f64, 
         let residuals = values.iter().zip(&times).map(|(v, &t)| v.0 - curve.value(t)).collect();
         Ok(Sample { point: p.to_vec(), residuals, columns: powers.clone(), more: () })
     };
-    minimize(&vec![0.0; degree + 1], usize::MAX, usize::MAX, sample, |_, _| false).map(|o| o.sample.point[0])
+    minimize(&vec![0.0; degree + 1], Rule { iterations: usize::MAX, evaluations: usize::MAX, one_matrix: false }, sample, |_, _| false).map(|o| o.sample.point[0])
 }

@@ -20,6 +20,7 @@ import java.util.*;
 import java.util.function.DoubleUnaryOperator;
 import java.util.stream.*;
 import org.hipparchus.analysis.differentiation.*;
+import org.hipparchus.analysis.polynomials.SmoothStepFactory;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.geometry.partitioning.RegionFactory;
@@ -80,6 +81,7 @@ import org.orekit.propagation.analytical.gnss.*;
 import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
+import org.orekit.propagation.covariance.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.PlaneCrossingFunction;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
@@ -2424,6 +2426,92 @@ public final class UpstreamFindings {
         System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
     }
 
+    /** F179 to F182: covariances along a trajectory and between dates. */
+    static void covariancesBetweenDates() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        KeplerianOrbit first = new KeplerianOrbit(7.2e6, 0.01, 1, 0.5, 1.5, 0.3, PositionAngleType.TRUE, gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        KeplerianOrbit next = first.shiftedBy(60.0);
+        // 100 m in position, 0.1 m/s in velocity
+        RealMatrix m = MatrixUtils.createRealDiagonalMatrix(new double[] {1e4, 1e4, 1e4, 1e-2, 1e-2, 1e-2});
+        StateCovariance cartesian = new StateCovariance(m, date, gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        StateCovariance elements = cartesian.changeCovarianceType(first, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE);
+        try {
+            mapped(new CartesianOrbit(first), new CartesianOrbit(next), elements);
+        } catch (RuntimeException e) { System.out.println("F179 LinearKeplerianCovarianceHandler, covariance of Keplerian elements, Cartesian orbits: " + e); }
+        for (Orbit to : List.of(next, new CartesianOrbit(next), new EquinoctialOrbit(next)))
+            System.out.printf("F180 LinearKeplerianCovarianceHandler from a Keplerian orbit to a %s one: sigma of x %.6g m%n", to.getType(), Math.sqrt(mapped(first, to, cartesian).getMatrix().getEntry(0, 0)));
+        for (int k = 1; k <= 5; k++)
+            System.out.printf("F181 SmoothStepFactory.getGeneralOrder(%d): %s at 0.5, %s at 1%n", k, SmoothStepFactory.getGeneralOrder(k).value(0.5), SmoothStepFactory.getGeneralOrder(k).value(1));
+        List<TimeStampedPair<Orbit, StateCovariance>> samples = new ArrayList<>();
+        for (int i = 0; i < 10; i++) samples.add(new TimeStampedPair<>(first.shiftedBy(60.0 * i), new StateCovariance(m, date.shiftedBy(60.0 * i), gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE)));
+        for (int points = 2; points <= 4; points++) try {
+            var found = new StateCovarianceKeplerianHermiteInterpolator(points, new OrbitHermiteInterpolator(2, gcrf), gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE).interpolate(date.shiftedBy(200), samples);
+            System.out.printf("F182 10 covariances, %d points for covariances and 2 for orbits: sigma of x %.6g m%n", points, Math.sqrt(found.getSecond().getMatrix().getEntry(0, 0)));
+        } catch (RuntimeException e) { System.out.println("F182 10 covariances, " + points + " points for covariances and 2 for orbits: " + e.getMessage()); }
+    }
+
+    /** F183 and F184: ephemerides. */
+    static void storedOrbits() throws Exception {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), end = date.shiftedBy(600);
+        CartesianOrbit orbit = new CartesianOrbit(new KeplerianOrbit(7.2e6, 0.01, 1, 0.5, 1.5, 0.3, PositionAngleType.TRUE, gcrf, date, Constants.EIGEN5C_EARTH_MU));
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(orbit, OrbitParamsType.CARTESIAN);
+        for (AbsoluteDate at : List.of(end.shiftedBy(-300), end)) {
+            var p = new org.orekit.propagation.numerical.NumericalPropagator(new DormandPrince853Integrator(0.001, 300, tol[0], tol[1]));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.setInitialState(new SpacecraftState(orbit));
+            p.addEventDetector(new ImpulseManeuver(new DateDetector(at), new Vector3D(1, 0, 0), 300));
+            var generator = p.getEphemerisGenerator();
+            p.propagate(end);
+            BoundedPropagator ephemeris = generator.getGeneratedEphemeris();
+            for (double late : new double[] {-0.5, 0, 0.5}) {
+                Thread run = Thread.ofPlatform().daemon().start(() -> ephemeris.propagate(end.shiftedBy(late)));
+                run.join(5000);
+                System.out.printf("F183 impulse %.0f s before the end, ephemeris asked %.1f s after the end: %s%n", end.durationFrom(at), late, run.isAlive() ? "no answer within 5 s" : "answers");
+            }
+        }
+        List<SpacecraftState> states = new ArrayList<>();
+        for (double t : new double[] {120, 0, 180, 60}) states.add(new SpacecraftState(orbit.shiftedBy(t)));
+        Ephemeris ephemeris = new Ephemeris(states, 2);
+        System.out.printf("F184 Ephemeris of states at 120, 0, 180 and 60 s: dates from %.0f to %.0f s, state at 150 s found at %.0f s%n", ephemeris.getMinDate().durationFrom(date),
+            ephemeris.getMaxDate().durationFrom(date), ephemeris.propagate(date.shiftedBy(150)).getDate().durationFrom(date));
+    }
+
+    private static org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagator glonass(int day, double pa) {
+        return new org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagatorBuilder(
+            new org.orekit.propagation.analytical.gnss.data.GLONASSAlmanac(1, 0, day, 1, 2024, 20000, 1, 0, pa, 0.01, 0, 0, 0, 0, 0)).eci(FramesFactory.getGCRF()).ecef(FramesFactory.getGCRF()).build();
+    }
+
+    /** F185 and F186: GLONASS satellites from almanacs. */
+    static void glonassAlmanacs() {
+        java.util.function.DoubleFunction<Vector3D> position = pa -> {
+            var propagator = glonass(1, pa);
+            return propagator.propagateInEcef(propagator.getGLONASSOrbitalElements().getDate().shiftedBy(5000)).getPosition();
+        };
+        // the corrections by J2 move the perigee, so the almanac's own is searched for
+        double at = java.util.stream.IntStream.range(0, 4_000_000).parallel().mapToObj(i -> -0.02 + i * 1e-8)
+            .map(pa -> new double[] {pa, position.apply(pa).distance(position.apply(pa - 1e-8))}).max(Comparator.comparingDouble(x -> x[1])).orElseThrow()[0];
+        System.out.printf("F185 GLONASS almanac with eccentricity 0.01, 5000 s after the node:%n");
+        for (double pa : new double[] {at - 1e-6, at - 1e-9, at, at + 1e-9, at + 1e-6})
+            System.out.printf("F185   perigee %.17g rad: %.3f km from the position for %.17g rad%n", pa, position.apply(pa).distance(position.apply(at - 2e-6)) / 1000, at - 2e-6);
+        for (int day : new int[] {26, 27, 28}) {
+            var propagator = glonass(day, 1);
+            var node = propagator.getGLONASSOrbitalElements().getDate();
+            System.out.printf("F186 GLONASS almanac of %d January 2024, Earth-fixed position (km) after 700 days: %s, after 800 days: %s%n", day,
+                kilometres(propagator.propagateInEcef(node.shiftedBy(700 * 86400.0)).getPosition()), kilometres(propagator.propagateInEcef(node.shiftedBy(800 * 86400.0)).getPosition()));
+        }
+    }
+
+    private static String kilometres(Vector3D p) { return "%.0f %.0f %.0f".formatted(p.getX() / 1000, p.getY() / 1000, p.getZ() / 1000); }
+
+    private static StateCovariance mapped(Orbit from, Orbit to, StateCovariance covariance) {
+        var handler = new LinearKeplerianCovarianceHandler(covariance);
+        handler.init(new SpacecraftState(from), to.getDate(), 60);
+        handler.handleStep(new SpacecraftState(to));
+        return handler.getStatesCovariances().getLast();
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -2433,6 +2521,9 @@ public final class UpstreamFindings {
         empiricalAccelerations();
         torqueFree();
         partials();
+        covariancesBetweenDates();
+        storedOrbits();
+        glonassAlmanacs();
         shadow();
         ccsdsMessages();
         attitudeHistories();

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -15,6 +15,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd || $test == Shapes ]] && cases=1000
+  [[ $test == Interpolation ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == RelativeMotion ]] && cases=4000
@@ -123,7 +124,7 @@ try Estimation src/estimation.rs "e[j] * self.sigma[j]" "e[j]"
 m=src/math/levenberg_marquardt.rs
 try Estimation $m "const FIRST_STEP: f64 = 100.0;" "const FIRST_STEP: f64 = 10.0;"
 try Estimation $m "0.1 * radius || low == 0.0" "0.05 * radius || low == 0.0"
-try Estimation $m "if !accepted { current.columns = next.columns; }" ""
+try Estimation $m "if !accepted && rule.one_matrix { current.columns = next.columns; }" ""
 try Estimation $m "work[pj] *= scale[pj] / length;" "work[pj] /= length;"
 m=src/estimation/initial.rs
 try InitialOrbit $m "let b = d.cross(r2);" "let b = r2.cross(d).scale(-1.0000000000000002);"
@@ -561,4 +562,133 @@ try Walker $m "spread * f64::from(to.plane.wrapping_sub(from.plane)) / f64::from
 try Walker $m "Pattern::Star => PI" "Pattern::Star => 2.0 * PI"
 try Walker src/orbits.rs "let (p, v) = k.position_velocity(mu);
         Some((k, [p, v]))" "Some((k, [p, v]))"
+m=src/orbits/smooth.rs
+try Interpolation $m "1.0 / (3.0 * c * c)" "1.0 / (3.0 * (c * c))"
+try Interpolation $m "- (ex * s - ey * c)," "- ex * s + ey * c,"
+try Interpolation $m "self.compose(sinh(v), cosh(v))" "self.compose(sinh(v), cosh(v) * (1.0 + f64::EPSILON))"
+try Interpolation $m "open + (ex * c + ey * s) }" "open + ex * c + ey * s }"
+try Interpolation $m "f0 * f12" "f12 * (f0 * (1.0 + f64::EPSILON))"
+try Interpolation $m "e1.value() + x.value() * x.value() / 6.0 >= 0.1" "e1.value() + x.value() * x.value() / 6.0 >= 0.4"
+m=src/orbits/orbit.rs
+try Interpolation $m "pow(r2, 1.5)" "r2.sqrt() * r2"
+try Interpolation $m "let tolerance = mu * 1e-9;" "let tolerance = mu * 1e-7;"
+try Interpolation $m ".abs() > 1e-15" ".abs() > 1e-8"
+try Interpolation $m "return n * (1.0 / (1.0 - y[1] * c - y[2] * s));" "return n / (1.0 - y[1] * c - y[2] * s);"
+try Interpolation $m "if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] / h) }" "sin_cos(values[4])"
+try Interpolation $m "return Some(Self::accept(self.variables, self.values, self.rates, mu));" "return Some(*self);"
+try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
+try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
+try Interpolation $m "if let Variables::Circular(kind) = self.variables {" "if let (Variables::Circular(kind), true) = (self.variables, dt < 0.0) {"
+try Interpolation $m "(size.inverse() * self.mu).sqrt() / size" "(size.inverse() * self.mu).sqrt() * size.inverse()"
+try Interpolation $m "-(r * square(v) * (1.0 / mu) - constant(2.0))" "(constant(2.0) - r * square(v) / constant(mu))"
+m=src/interpolation.rs
+try Interpolation $m "(self.points - 1) / 2" "self.points / 2"
+try Interpolation $m "date.since(end).abs() <= self.threshold" "date.since(end).abs() < 0.0"
+try Interpolation $m "a.map(|a| a * 0.5)" "a"
+try Interpolation $m "orbits.iter().all(|o| o.forced)" "orbits.iter().any(|o| o.forced)"
+try Interpolation $m "Variables::Circular(_) => 4..5" "Variables::Circular(_) => 0..0"
+try Interpolation $m "previous[5] + o.mean_motion() * dates[i].since(dates[i - 1])" "previous[5]"
+try Interpolation $m "let near = part(self.path)?;" "let near = self.path.around(states.dates, date)?;"
+m=src/ccsds/turn.rs
+try Interpolation $m "[inv, -2.0 * inv * d[0], -inv * r[i]]" "[inv, -inv * d[0], -inv * r[i]]"
+try Interpolation $m "-2.0 * inv * d[0]" "-inv * d[0]"
+m=src/covariance/interpolation.rs
+try Interpolation $m "a[i][j] * (1.0 - w) + b[i][j] * w" "a[i][j] + (b[i][j] - a[i][j]) * w"
+try Interpolation $m "(k - i) / (i + 1)" "(k - i) * c / (i + 1) / c.max(1)"
+try Interpolation $m "4.0 * x - 2.0 * x * x - 1.0" "1.0 - 2.0 * (1.0 - x) * (1.0 - x)"
+try Interpolation $m "(5, 5) => 2.0 * c[0][5] * m" "(5, 5) => c[0][5] * m"
+try Interpolation $m "2.0 * c[0][0] * m * m * 0.5" "2.0 * c[0][0] * m * m"
+try Interpolation $m "Nodes { threshold: self.nodes.threshold, ..self.orbit }" "self.orbit"
+m=src/covariance/mapper.rs
+try Interpolation $m 'Lof::from_name("QSW")' 'Lof::from_name("TNW")'
+try Interpolation $m "convert_at(&local, to," "convert_at(&local, &ahead,"
+try Interpolation $m "Inertial(with_kind(to.variables)?)" "Inertial(from.variables)"
+m=src/stored.rs
+try Stored $m "span: (dates[0], dates[n - 1])" "span: (dates[order[0]], dates[order[n - 1]])"
+try Stored $m "masses: sorted(&order, masses)" "masses: masses.to_vec()"
+try Stored $m "matrices: sorted(&order, &c.matrices), ..c" "..c"
+try Stored $m "first.since(date) > self.interpolator.threshold" "first.since(date) > 0.0"
+try Stored $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.0;"
+try Stored $m "date > self.span.1.shifted(BEYOND)" "date > self.span.1"
+try Stored $m "std::array::from_fn(|i| d[i])" "[0.0; 6]"
+try Stored $m "parts[i] = part;" ""
+try Stored $m "p.span().0 <= date" "p.span().0 < date"
+try Stored $m "self.parts[self.parts.len() - 1].span().1" "self.parts[0].span().1"
+try Stored $m "((mu / a0).sqrt() / a0)" "(1.001 * (mu / a0).sqrt() / a0)"
+try Stored $m "-node * tan(i0)" "node * tan(i0)"
+try Stored $m "4.0 * node * e0 / open" "3.0 * node * e0 / open"
+try Stored $m "date.shifted(0.001), orbit.shifted(0.001)?)?.shifted(-0.001)?" "date, *orbit)?"
+try Stored $m "if date <= self.date && !self.before { return Some(*orbit); }" ""
+try Stored $m "ex * s + ey * c, hx * cn" "ex * s - ey * c, hx * cn"
+try Stored $m "date <= effect.date && !effect.before { s.mass_rate }" "effect.before { s.mass_rate }"
+m=src/propagation/ode.rs
+try Stored $m "if side(low) <= 0 { return Some(low); }" "if side(low) < 0 { return Some(low); }"
+try Stored $m "if side(high) >= 0 { return Some(high); }" "if side(high) > 0 { return Some(high); }"
+try Stored $m "x.round_ties_even() as usize" "half"
+try Stored $m "let mut i = self.near;" "let mut i = self.pieces.len() - 1;"
+try Stored $m "let before = |x: f64, y: f64| if forward { x < y } else { x > y };" "let before = |x: f64, y: f64| x < y;"
+try Stored $m "(from, to, self.steps.len())" "(from, step.t1, self.steps.len())"
+m=src/propagation/mod.rs
+try Stored $m "r.event(event.t);" ""
+try Stored $m "r.cut();" ""
+m=src/orbits/orbit.rs
+try Stored $m "memory: Some([[y[1], y[2], x], [d[1], d[2], rate]])" "memory: None"
+try Stored $m "if is_fall(p, v) { return None; }
+                let mut values" "let mut values"
+m=src/analytical/glonass.rs
+try Almanac $m "let flattening = 1.0 / (a * (-(e * e) + 1.0) * (1.0 / RADIUS));" "let flattening = RADIUS / (a * (-(e * e) + 1.0));"
+try Almanac $m "1.0 / (period * (1.0 / (2.0 * ICD_PI)))" "(2.0 * ICD_PI) / period"
+try Almanac $m "const ICD_PI: f64 = 3.14159265358979;" "const ICD_PI: f64 = PI;"
+try Almanac $m "(t.v * (1.0 / mean_period)).floor()" "(t.v * (1.0 / mean_period)).trunc()"
+try Almanac $m "plus(-(orbit * orbit * self.period_rate))" "plus(0.0)"
+try Almanac $m "else if l.v == e.v { Second::constant(0.5 * ICD_PI) }" "else if l.v == e.v && h.v == 0.0 { Second::ZERO }"
+try Almanac $m "if self.day == 27 { 1460 } else { 1461 }" "1461"
+try Almanac $m "cycle as f32 + 0.5)" "cycle as f32 + 0.49)"
+try Almanac $m "if (a - last).abs() <= 0.01" "if (a - last).abs() <= 0.001"
+try Almanac $m "Second::combine([sa, ca], [cb, sb])" "sa * cb + ca * sb"
+try Almanac $m "x.compose([t, slope, 2.0 * slope * t])" "x.compose([t, slope, slope * t])"
+try Almanac $m "-1.0 / (4.5 * (c * c) * x.v)" "-1.0 / (4.5 * (c * (c * x.v)))"
+try Almanac $m "open.v + x.v * x.v / 6.0 >= 0.1" "open.v + x.v * x.v / 6.0 >= 0.4"
+try Almanac $m "for _ in 0..2 {
+        let (s, c) = x" "for _ in 0..3 {
+        let (s, c) = x"
+m=src/analytical/intelsat.rs
+try Almanac $m "const HALF_DEGREE: f64 = 0.0087266462;" "const HALF_DEGREE: f64 = std::f64::consts::PI / 360.0;"
+try Almanac $m "* (1.0 / 86400.0)" "* (1.0 / 86400.0 * (1.0 + f64::EPSILON))"
+try Almanac $m "3.0 * (rate - m1)" "3.0 * rate"
+try Almanac $m "* size * 1000.0" "* (size * 1000.0)"
+try Almanac $m "- c2 * (lat_c * lat_s)" "- c2 * lat_c * lat_s"
+m=src/analytical/averaged.rs
+try Almanac $m "(MU / (a * a * a)).sqrt()" "(MU / a).sqrt() / a"
+try Almanac $m "if let Some(x) = found {" "if let (Some(x), false) = (found, true) {"
+try Almanac $m ".convert(orbit.variables)?;
+                let [a, ex" ".convert(o.variables)?;
+                let [a, ex"
+m=src/dsst/osculating.rs
+try Almanac $m "for _ in 0..limit {" "for _ in 0..200 {"
+m=src/analytical/mod.rs
+try Almanac $m "for _ in 0..search.limit {" "for _ in 0..=search.limit {"
+m=src/conversion.rs
+try Conversion $m "let w = (p.velocity.norm() * p.position.norm_sq() / p.mu).sqrt();" "let w = p.velocity.norm() * p.position.norm_sq() / p.mu;"
+try Conversion $m "div_ceil(self.width()).max(2)" "div_ceil(self.width()).max(3)"
+try Conversion $m "places[apart * i]" "places[i.min(apart * i)]"
+try Conversion $m "near[j] += 1.0;" "near[j] += 2.0;"
+try Conversion $m "(a - b).abs() > self.threshold" "(a - b).abs() > 2.0 * self.threshold"
+try Conversion $m "if value > self.most { self.most } else if value < self.least" "if value < self.least"
+try Conversion $m "iterations: self.iterations, evaluations" "iterations: self.iterations + 1, evaluations"
+try Conversion $m "orbit.variables.with_angle(Anomaly::True) };" "orbit.variables };"
+try Conversion $m "const M2: f64 = 1.0 / MU;" "const M2: f64 = 2.0 / MU;"
+try Conversion $m "relative: [self.tolerance / orbit.position.norm(); 7]" "relative: [0.0; 7]"
+try Conversion $m "others.next().unwrap_or(field)" "others.next().unwrap_or(self.orbit.mu)"
+try Conversion $m "(kind, from) = (*wanted, date);" "from = date;"
+try Conversion $m "shifted(10.0)" "shifted(1.0)"
+try Conversion $m "1.0 / (1u64 << 20) as f64" "1.0 / (1u64 << 21) as f64"
+try Conversion $m "normalize_angle(values[i], PI)" "normalize_angle(values[i], 0.0)"
+m=src/conversion/least_squares.rs
+try Conversion $m "Self(self.0 * b.0.inverse())" "Self(self.0 / b.0)"
+try Conversion $m "let over = |x: G, y: G| x * y.inverse();" "let over = |x: G, y: G| x / y;"
+try Conversion $m "let y = ey - eps2 + eps2;" "let y = ey;"
+try Conversion $m "s4 * 52.5" "s4 * 52.0"
+try Conversion $m "(xs4 - yc4) * fourth" "xs4 * fourth - yc4 * fourth"
+try Conversion $m "e34 * fs14 * cc * 0.3125" "e34 * fs14 * (cc * 0.3125)"
 exit $missed

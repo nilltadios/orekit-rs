@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F178
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F186
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -43,6 +43,8 @@ F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: t
 F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
+F179 to F182 are about covariances between dates: the port copies F180 to F182 and gives no covariance for F179. F183 to F186 are about stored orbits
+and GLONASS almanacs: the port copies F184 to F186 and answers for the dates of F183.
 
 ## Affects results
 
@@ -558,6 +560,15 @@ axes follow the Sun's equator, but the velocity of the satellite in the frame of
 without protection, so that one thread interpolates between the entries of another. No error is raised. Of 200,000 values of F10 for hourly dates in 2024, read by
 several threads from one table, about a quarter differ from those read by one thread (52,296 in one run; it varies), the worst by 32,000 solar flux units.
 
+**F180. `LinearKeplerianCovarianceHandler` gives a wrong covariance if the next orbit has another type.** The mapper moves the covariance
+in the variables of the first orbit, but labels it with the type of the second one. With a diagonal covariance of 100 m and 0.1 m/s at a Keplerian
+orbit and the next orbit 60 s later, the sigma of x is 100.05 m if that orbit is Keplerian, 282 m if it is Cartesian and 14 281 m if it is equinoctial,
+though all three are the same orbit.
+
+**F181. Smooth steps from order 3 on do not go from 0 to 1.** `SmoothStepFactory.getGeneralOrder` of Hipparchus computes binomial coefficients with integer
+divisions that round. At 1 the steps of orders 1 and 2 give 1, those of orders 3, 4 and 5 give -23, 42 and -12, and at 0.5 they give -0.56, -0.09 and -1.9
+instead of 0.5. `StateCovarianceBlender` with such a step throws where the weight is outside of 0 to 1, and is wrong elsewhere.
+
 ## Small or internal
 
 **F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
@@ -796,6 +807,26 @@ when the root lies almost at one end of a bracket more than 2^34 times wider tha
 to 0 with its root at -1e-13 takes 47 evaluations. The port met it with impulses that set off the next ones.
 
 **F1. `FastMath.rint(-0.5)` returns 0.0,** where `Math.rint` returns -0.0.
+
+**F179. `LinearKeplerianCovarianceHandler` throws a `NullPointerException` for a covariance of elements at a Cartesian orbit.** The kind of position angle
+is taken from the orbit, and a `CartesianOrbit` has none.
+
+**F182. The interpolators of covariances cannot use more covariances than orbits.** The samples are first reduced to the number of points of the orbit
+interpolator. With 10 covariances, 3 points for covariances and 2 for orbits, `StateCovarianceKeplerianHermiteInterpolator` throws "not enough data (sample size = 2)".
+
+**F183. A generated ephemeris may never answer.** After an impulse at the end date of a numerical propagation, `propagate` on the generated ephemeris does not return
+for a date half a second after the end (stopped waiting after 5 s). It returns for the end date itself and for a date before, and for all three dates if the impulse comes 300 s earlier.
+
+**F184. `Ephemeris` accepts states in any order but reports wrong dates.** With states at 120, 0, 180 and 60 s, `getMinDate` gives 120 s and `getMaxDate` 60 s, although
+the state at 150 s is found.
+
+**F185. `GLONASSAnalyticalPropagator` puts a perigee at the node a quarter turn away.** Where the corrected eccentricity vector points along the node to the last digit,
+the argument of perigee becomes pi/2, or -pi/2 if it points away from it. With an eccentricity of 0.01, the position is then 717 km from that for a perigee
+1e-9 rad before or after.
+
+**F186. A GLONASS almanac of day 27 counts its days differently.** `GLONASSAnalyticalPropagator` takes an interval of 1460 days instead of 1461 if the number of the day
+within four years, not of the interval, is 27. The same elements dated 26, 27 and 28 January 2024 give the same Earth-fixed position 700 days later; 800 days later, that
+of 27 January is 20,000 km from the two others.
 
 ## Wasted work (seen in the source, not timed separately)
 

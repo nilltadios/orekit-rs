@@ -6,28 +6,28 @@ a class is an estimate, by hand, of the share of it that is ported; the rest cou
 import collections, pathlib, re, sys
 
 PORTED = """
-time: AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
+time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
   RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.5 OriginTransformProvider=.5 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.6 TopocentricTransformProvider=.5
   L1TransformProvider=.5 L2TransformProvider=.5 CR3BPRotatingTransformProvider=.5 CR3BPRotatingFrame LocalMagneticFieldFrame=.5
-utils: AbstractMultipleShooting=.7 LagrangianPoints FrameAdapter=.5 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
+utils: AbstractMultipleShooting=.7 LagrangianPoints FrameAdapter=.5 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator TimeStampedAngularCoordinatesHermiteInterpolator AbsolutePVCoordinatesHermiteInterpolator=.8 SortedListTrimmer OccultationEngine TrackingCoordinates
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.6 GeodeticPoint=.7 PredefinedIAUPoles=.5 IAUPole=.5 JPLCelestialBody=.6 JPLInertialTransformProvider=.5 JPLRotatingTransformProvider=.6
   CR3BPSystem CR3BPFactory Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5
-orbits: CartesianOrbit=.4 KeplerianOrbit=.7 CircularOrbit=.7 EquinoctialOrbit=.7 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
+orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 EquinoctialOrbit=.8 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility WalkerConstellation WalkerConstellationSlot
 models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction DivertedSingularityAiming EllipsoidTessellator HalfTrackSampler HalfTrackSpanHandler InsidePointFinder Mesh Tile TileAiming
 orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
 propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.6 CR3BPMultipleShooter STMEquations
-propagation/integration: AbstractIntegratedPropagator=.3
+propagation/integration: AbstractIntegratedPropagator=.3 IntegratedEphemeris=.6
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
-propagation: AbstractMatricesHarvester=.5
-propagation/covariance: StateCovariance=.6
-propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
+propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
+propagation/covariance: StateCovariance=.6 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6
+propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.6 J2DifferentialEffect=.9 KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
-attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
+attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6
   AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.6 AbstractSwitchingAttitudeProvider=.4 FixedFrameBuilder=.5
 attitudes/transitions/models: AbstractFixedDurationTransitionModel=.5 FixedDurationTransitionModel TanyginTransitionModel=.6
@@ -48,8 +48,9 @@ propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTe
 propagation/semianalytical/dsst/utilities: AuxiliaryElements=.6 CjSjCoefficient CoefficientsFactory=.6 GHmsjPolynomials GHIJjsPolynomials LnsCoefficients ShortPeriodicsInterpolatedCoefficient=.5 AbstractInterpolationGrid FixedNumberInterpolationGrid GammaMnsFunction JacobiPolynomials=.7 NewcombOperators UpperBounds=.6
 propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear=.8 HansenThirdBodyLinear=.8 HansenUtilities HansenZonalLinear=.8
 propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil=.5 TleGenerationAlgorithm=.2
-propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6
-propagation/conversion: NumericalPropagatorBuilder=.4
+propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6 LeastSquaresConverter=.7 BrouwerLyddaneTheory=.8 EcksteinHechlerTheory=.8
+propagation/conversion: NumericalPropagatorBuilder=.5 AbstractPropagatorConverter=.9 FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.8 AbstractPropagatorBuilder=.4 AbstractAnalyticalPropagatorBuilder=.4
+  KeplerianPropagatorBuilder=.6 BrouwerLyddanePropagatorBuilder=.6 EcksteinHechlerPropagatorBuilder=.6 TLEPropagatorBuilder=.6 DSSTPropagatorBuilder=.5 AbstractIntegratedPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.5
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.4 SphericalConstantThrustPropulsionModel=.4
@@ -136,9 +137,12 @@ files/iirv/terms/base: DoubleValuedIIRVTerm IIRVVectorTerm=.8 LongValuedIIRVTerm
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
 files/stk: STKEphemerisFile=.5 STKEphemerisFileParser=.8
 files/general: EphemerisSegmentPropagator=.5
-propagation/analytical/gnss: GNSSPropagator=.6 ClockCorrectionsProvider SBASPropagator=.6
+propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.7
+propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
+propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
+propagation/analytical/gnss: GLONASSAnalyticalPropagator=.8 GNSSPropagator=.6 ClockCorrectionsProvider SBASPropagator=.6
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
-  BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
+  BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.4 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
   GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.4 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
   NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6
 propagation/numerical: GLONASSNumericalPropagator=.7

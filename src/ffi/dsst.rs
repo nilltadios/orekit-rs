@@ -13,7 +13,7 @@ use std::slice;
 pub struct Field { mu: f64, radius: f64, degree: i32, order: i32, c: *const f64, s: *const f64 }
 
 impl Field {
-    unsafe fn harmonics(&self) -> Harmonics {
+    pub(super) unsafe fn harmonics(&self) -> Harmonics {
         let width = self.degree as usize + 1;
         let rows = |all: *const f64| unsafe { slice::from_raw_parts(all, width * width) }.chunks(width).map(<[f64]>::to_vec).collect();
         Harmonics { mu: self.mu, radius: self.radius, degree: self.degree as usize, order: self.order as usize, c: rows(self.c), s: rows(self.s) }
@@ -32,11 +32,11 @@ pub struct Settings<'a> {
     radius: f64, flattening: f64,
     /// Exponent of the Harris-Priester day-night bulge.
     bulge: f64,
-    min_step: f64, max_step: f64,
+    pub(super) min_step: f64, pub(super) max_step: f64,
     /// Attracting bodies, bit i for body i.
     bodies: i32,
     /// Whether the elements given and wanted are osculating.
-    from_osculating: i32, to_osculating: i32,
+    pub(super) from_osculating: i32, pub(super) to_osculating: i32,
 }
 
 /// One satellite; `state` (elements and mass) is replaced by the result.
@@ -46,18 +46,18 @@ pub struct Job { start: Epoch, end: Epoch, state: State, absolute: State, relati
     area: f64, reflection: f64, drag_area: f64, drag_coefficient: f64 }
 
 /// What the forces on all satellites of a batch have in common.
-struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, zonal: Option<Harmonics>, tesseral: Option<Harmonics>, j2_squared: Option<Harmonics>, bodies: Vec<(Body, f64)>, air: Option<Atmosphere<'a>> }
+pub(super) struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, zonal: Option<Harmonics>, tesseral: Option<Harmonics>, j2_squared: Option<Harmonics>, bodies: Vec<(Body, f64)>, air: Option<Atmosphere<'a>> }
 
 impl<'a> Shared<'a> {
-    unsafe fn new(ctx: &'a Context, set: &'a Settings<'a>) -> Self {
+    pub(super) unsafe fn new(ctx: &'a Context, set: &'a Settings<'a>) -> Self {
         let [zonal, tesseral, j2_squared] = [set.zonal, set.tesseral, set.j2_squared].map(|f| f.map(|f| unsafe { f.harmonics() }));
         let bodies = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
         Self { ctx, set, zonal, tesseral, j2_squared, bodies, air: atmosphere(set.weather, set.ephemeris, set.bulge) }
     }
 
-    fn forces(&self, job: &Job) -> Forces<'_> {
+    pub(super) fn forces(&self, job: &Job) -> Forces<'_> {
         let (earth, &Settings { mu, radius, flattening, ephemeris, rate, .. }) = (&self.ctx.earth, self.set);
-        Forces { mu, zonal: self.zonal.as_ref(), tesseral: self.tesseral.as_ref().map(|f| (f, rate)), j2_squared: self.j2_squared.as_ref(), earth,
+        Forces { mu, zonal: self.zonal.as_ref(), tesseral: self.tesseral.as_ref().map(|f| (f, rate)), j2_squared: self.j2_squared.as_ref(), earth: Some(earth),
             bodies: ephemeris.map(|e| (e, self.bodies.as_slice())),
             sunlight: ephemeris.filter(|_| job.area != 0.0).map(|e| (Sunlight { area: job.area, reflection: job.reflection, radius, flattening }, e)),
             drag: self.air.filter(|_| job.drag_area != 0.0).map(|atmosphere|

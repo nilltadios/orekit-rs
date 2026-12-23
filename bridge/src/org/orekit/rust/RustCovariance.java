@@ -63,7 +63,7 @@ public final class RustCovariance {
         } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    private static MemorySegment write(Arena arena, RealMatrix[] all) {
+    static MemorySegment write(Arena arena, RealMatrix[] all) {
         MemorySegment s = arena.allocate(JAVA_DOUBLE, 36L * all.length);
         for (int i = 0; i < all.length; i++) for (int j = 0; j < 36; j++) s.setAtIndex(JAVA_DOUBLE, 36L * i + j, all[i].getEntry(j / 6, j % 6));
         return s;

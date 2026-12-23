@@ -146,17 +146,22 @@ impl BrouwerLyddane {
     /// The model whose osculating elements at `start` are these. `orbit_mu` is the attraction that goes with them,
     /// normally the one of the field.
     pub fn from_osculating(start: Epoch, orbit: Keplerian, orbit_mu: f64, field: &Zonal, m2: f64, search: Search) -> Result<Self, Rejected> {
+        Self::from_mean(start, Self::mean_of(start, orbit, equinoctial(&orbit), orbit_mu, field, m2, search)?.0, field, m2)
+    }
+
+    /// Mean elements for an osculating orbit, given as it is and as equinoctial elements with the true longitude argument. Also gives
+    /// the mean elements in the latter form, unless they are those given.
+    pub(super) fn mean_of(start: Epoch, orbit: Keplerian, target: [f64; 6], orbit_mu: f64, field: &Zonal, m2: f64, search: Search) -> Result<(Keplerian, Option<[f64; 6]>), Rejected> {
         check(&orbit)?;
-        let theory = |mean| {
+        let theory = |(mean, _)| {
             let k = Self::from_mean(start, mean, field, m2)?.osculating(0.0);
             check(&k)?;
             Ok(equinoctial(&k))
         };
-        let mean = mean_elements(orbit, equinoctial(&orbit), field.radius, search, theory, |x| {
+        mean_elements((orbit, None), target, field.radius, search, theory, |x| {
             let (p, v) = state(x, orbit_mu);
-            Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric).expect("Keplerian elements describe any orbit")
-        })?;
-        Self::from_mean(start, mean, field, m2)
+            (Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric).expect("Keplerian elements describe any orbit"), Some(x))
+        })
     }
 
     /// Mean elements at the start.
