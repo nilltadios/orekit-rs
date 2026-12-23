@@ -4,11 +4,11 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::token::*;
-use super::turn::{Kind as Sort, Layout, Motion, Order, Sample, KINDS, MOST_CONDITIONS};
+use super::turn::{Kind as Sort, Layout, Motion, Order, Series, KINDS, MOST_CONDITIONS};
 use super::units::Unit;
 use super::write::Writer;
 use super::Header;
-use crate::ephemeris::{push_number, window};
+use crate::ephemeris::push_number;
 use crate::time::{Epoch, Utc};
 use std::borrow::Cow;
 
@@ -21,12 +21,7 @@ pub struct Attitudes {
     pub metadata: Block,
     pub comments: Vec<String>,
     pub(super) layout: Layout,
-    pub epochs: Vec<Epoch>,
-    /// The first `width` numbers of [`Motion::to_array`] for each date; the others are zero.
-    pub values: Vec<f64>,
-    pub width: usize,
-    /// Dates and values by date if the message has them in another order.
-    sorted: Option<(Vec<Epoch>, Vec<f64>)>,
+    pub series: Series,
 }
 
 /// What every attitude message says about its satellite.
@@ -105,7 +100,7 @@ impl Message for Aem {
     }
 
     fn write(&self, utc: &Utc) -> Result<String, String> {
-        let attitudes: usize = self.segments.iter().map(|s| s.epochs.len()).sum();
+        let attitudes: usize = self.segments.iter().map(|s| s.series.epochs.len()).sum();
         let mut out = Writer::new(20, 2000 * (1 + self.segments.len()) + 200 * attitudes, utc);
         out.header(&FORMAT, &self.header)?;
         self.segments.iter().try_for_each(|s| s.write(&mut out, self.header.version))?;
@@ -113,7 +108,7 @@ impl Message for Aem {
     }
 
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
-        self.segments.get(i).map(|s| Columns { epochs: &s.epochs, kinds: &[], values: &s.values, width: s.width })
+        self.segments.get(i).map(|s| s.series.columns())
     }
 }
 
@@ -123,7 +118,7 @@ impl Attitudes {
         out.line("DATA_START");
         out.comments(&self.comments);
         let units = self.layout.kind.units();
-        for (&epoch, row) in self.epochs.iter().zip(self.values.chunks_exact(self.width)) {
+        for (&epoch, row) in self.series.epochs.iter().zip(self.series.values.chunks_exact(self.series.width)) {
             let (values, _) = self.layout.values(Motion::from_slice(row))?;
             out.push_date(epoch);
             for (v, unit) in values.iter().zip(units) {
@@ -176,30 +171,16 @@ impl Attitudes {
 
     /// The start, if the segment can be interpolated.
     fn check(&self) -> Outcome<Epoch> {
-        let (n, found) = (self.samples(), self.epochs.len());
+        let (n, found) = (self.samples(), self.series.epochs.len());
         if n < 1 || n > found as i64 { return Err(format!("interpolation through {n} attitudes in a segment of {found}")); }
         if n as usize * 2 > MOST_CONDITIONS { return Err(format!("interpolation through {n} attitudes is not supported")); }
         self.start().ok_or_else(|| "START_TIME is missing".into())
     }
 
     fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
-        let (epochs, values) = self.sorted.as_ref().map_or((&self.epochs, &self.values), |(e, v)| (e, v));
-        let Some(near) = window(epochs, self.samples() as usize, date, |e| *e) else { return Ok(None) };
-        let first = (near.as_ptr() as usize - epochs.as_ptr() as usize) / size_of::<Epoch>();
-        let rows = values[first * self.width..].chunks_exact(self.width);
-        let mut samples = [Sample { dt: 0.0, gap: 0.0, motion: Motion::from_slice(&[]) }; MOST_CONDITIONS / 2];
-        let samples = samples.get_mut(..near.len()).ok_or("too many attitudes")?;
-        let mut previous = near[0];
-        for ((s, &epoch), row) in samples.iter_mut().zip(near).zip(rows) {
-            *s = Sample { dt: epoch.since(date), gap: epoch.since(previous), motion: Motion::from_slice(row) };
-            previous = epoch;
-        }
-        let found = Motion::interpolate(samples, self.layout.kind.has_rates());
+        let found = self.series.at(date, self.samples() as usize, self.layout.kind.has_rates())?;
         Ok(found.map(|m| if self.layout.to_body { m } else { m.revert() }))
     }
-
-    /// Number `i` of the attitudes in the order of the message.
-    pub fn motion(&self, i: usize) -> Motion { Motion::from_slice(&self.values[i * self.width..(i + 1) * self.width]) }
 }
 
 /// Reads the key REF_FRAME_B, of which the kinds of frames depend on the other frame.
@@ -418,13 +399,8 @@ impl<'u> Parser<'u> for Reader<'u> {
         if self.epochs.is_empty() { return Err("segment without attitudes".into()); }
         let layout = self.layout()?;
         let metadata = self.metadata.take().ok_or("data without metadata")?;
-        let (epochs, values, width) = (std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
-        let sorted = (!epochs.is_sorted()).then(|| {
-            let mut order: Vec<usize> = (0..epochs.len()).collect();
-            order.sort_by_key(|&i| epochs[i]);
-            (order.iter().map(|&i| epochs[i]).collect(), order.iter().flat_map(|&i| &values[i * width..(i + 1) * width]).copied().collect())
-        });
-        self.segments.push(Attitudes { metadata, comments: std::mem::take(&mut self.comments).lines, layout, epochs, values, width, sorted });
+        let series = Series::new(std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
+        self.segments.push(Attitudes { metadata, comments: std::mem::take(&mut self.comments).lines, layout, series });
         self.open = false;
         Ok(())
     }

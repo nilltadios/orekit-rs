@@ -2,6 +2,7 @@
 use super::names::{Center, FrameKind, FrameName};
 use super::token::*;
 use super::units::Unit;
+use crate::math::Rotation;
 use crate::time::{Epoch, Utc};
 use std::sync::OnceLock;
 
@@ -18,8 +19,10 @@ pub enum Type {
     Character, Flag, Date, TimeSystem,
     /// A number with its unit, or several separated by blanks.
     Number(&'static str), Numbers(&'static str),
-    /// Three numbers.
-    Vector,
+    /// Three numbers with their unit.
+    Vector(&'static str),
+    /// A quaternion with the scalar part last, which gets normalized.
+    Quaternion,
     Frame(&'static [FrameKind]),
     Center, Centers, RotationOrder, Units,
     Choice(&'static [&'static str]), Choices(&'static [&'static str]),
@@ -72,7 +75,7 @@ impl Table {
 
     /// Standard unit of a key.
     pub fn unit(&self, i: usize) -> Unit {
-        let read = |k: &Key| match k.kind { Type::Number(u) | Type::Numbers(u) => Unit::parse(u).unwrap_or(Unit::ONE), _ => Unit::ONE };
+        let read = |k: &Key| match k.kind { Type::Number(u) | Type::Numbers(u) | Type::Vector(u) => Unit::parse(u).unwrap_or(Unit::ONE), _ => Unit::ONE };
         self.units.get_or_init(|| self.keys.iter().map(read).collect())[i]
     }
 
@@ -163,6 +166,7 @@ impl Block {
     pub(super) fn clear(&mut self, name: &str) { if let Some(i) = self.table.position(name) { self.values[i] = None; } }
 
     pub fn number(&self, name: &str) -> Option<f64> { if let Some(Value::Number(v)) = self.get(name) && !v.is_nan() { Some(*v) } else { None } }
+    pub fn list(&self, name: &str) -> Option<&[f64]> { if let Some(Value::Numbers(v)) = self.get(name) { Some(v) } else { None } }
     pub fn date(&self, name: &str) -> Option<Epoch> { if let Some(Value::Date(v)) = self.get(name) { Some(*v) } else { None } }
     pub fn integer(&self, name: &str) -> Option<i32> { if let Some(Value::Integer(v)) = self.get(name) { Some(*v) } else { None } }
     pub fn text(&self, name: &str) -> Option<&str> {
@@ -234,10 +238,16 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::TimeSystem => Value::Choice(read_time_system(&uppercase(content))?),
         Type::Number(_) => Value::Number(read_value(t, unit())?),
         Type::Numbers(_) => Value::Numbers(words(content).map(|w| read_value(&Token { content: w, ..*t }, unit())).collect::<Outcome<_>>()?),
-        Type::Vector => {
-            let numbers: Vec<f64> = words(content).map(|w| read_value(&Token { content: w, ..*t }, Unit::ONE)).collect::<Outcome<_>>()?;
+        Type::Vector(_) => {
+            let numbers: Vec<f64> = words(content).map(|w| read_value(&Token { content: w, ..*t }, unit())).collect::<Outcome<_>>()?;
             if numbers.len() != 3 { return Err("not a vector".into()); }
             Value::Numbers(numbers)
+        }
+        Type::Quaternion => {
+            let numbers: Vec<f64> = words(content).map(read_number).collect::<Outcome<_>>()?;
+            let [q1, q2, q3, q0] = numbers[..] else { return Err("not a quaternion".into()) };
+            let q = Rotation::normalized(q0, q1, q2, q3);
+            Value::Numbers(vec![q.q1, q.q2, q.q3, q.q0])
         }
         Type::Frame(allowed) => Value::Frame(FrameName::read(frame_text(content), allowed)),
         Type::Center => Value::Center(Center::new(&uppercase(content))),

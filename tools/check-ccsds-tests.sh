@@ -29,4 +29,8 @@ try "$c AEM" src/ccsds/turn.rs "sum.scale(1.0 / (n - 1) as f64)" "sum.scale(1.0 
 try "$c AEM" src/ccsds/aem.rs "read_number(word)? * units[n]" "read_number(word)? / (1.0 / units[n])"
 try "$c APM" src/ccsds/turn.rs "TAU / c[5]" "TAU * (1.0 / c[5])"
 try "$c OCM" src/ccsds/ocm.rs "\"UTM\" if column < row => {}" "\"UTM\" if column > row => {}"
+try "$c ACM" src/math/rotation.rs "m[0][i] * x[0][j] + m[1][i] * x[1][j] + m[2][i] * x[2][j]" "m[0][i] * x[0][j] + (m[1][i] * x[1][j] + m[2][i] * x[2][j])"
+try "$c ACM" src/ccsds/turn.rs "let k = s.divide(norm);" "let k = s * norm.reciprocal() * 1.0000000000000002;"
+try "$c ACM" src/ccsds/acm.rs "(true, true) => start >= old" "(true, true) => start <= old"
+try "$c NDM" src/ccsds/ndm.rs "Ocm::parse(bytes, utc, defaults.mu)" "Ocm::parse(bytes, utc, 3.986e14)"
 exit $missed

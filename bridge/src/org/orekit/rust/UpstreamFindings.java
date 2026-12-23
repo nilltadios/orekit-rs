@@ -1381,6 +1381,42 @@ public final class UpstreamFindings {
         System.out.println("F99 a range at 60 s after midnight, after a leap second, gets the date " + pass.getRangeData().get(1).getDate().toString(TimeScalesFactory.getUTC()));
     }
 
+    /** Messages with the history of an attitude, and messages that hold others. */
+    static void attitudeHistories() throws Exception {
+        String start = "CCSDS_ACM_VERS = 2.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nTIME_SYSTEM = UTC\nEPOCH_TZERO = 2020-01-01T00:00:00\nMETA_STOP\n";
+        String spin = "ATT_START\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nNUMBER_STATES = %d\nATT_TYPE = EULER_ANGLES\n%sEULER_ROT_SEQ = ZYX\n%sATT_STOP\n";
+        String without = start + spin.formatted(3, "", "0 0 0 0\n10 20 0 0\n"), with = start + spin.formatted(6, "RATE_TYPE = ANGVEL\n", "0 0 0 0 0 0 1\n10 20 0 0 0 0 1\n");
+        Reading angle = s -> {
+            var history = parsers().buildAcmParser().parseMessage(text(s)).getData().getAttitudeBlocks().get(0);
+            var provider = history.getAttitudeProvider();
+            AbsoluteDate zero = new AbsoluteDate(2020, 1, 1, TimeScalesFactory.getUTC());
+            StringBuilder b = new StringBuilder("interpolation with " + history.getInterpolationSamples() + " sample, angles in degrees at 0, 5, 9.999, 10 s:");
+            for (double t : new double[] {0, 5, 9.999, 10}) b.append(String.format(" %.3f", Math.toDegrees(provider.getAttitude(null, zero.shiftedBy(t), FramesFactory.getEME2000()).getRotation().getAngle())));
+            return b;
+        };
+        show("NEW-1  ACM, from 0 to 20 degrees in 10 s, without rates", angle, without);
+        show("NEW-1  ACM, the same with a rate of 1 degree/s", angle, with);
+
+        String burn = "MAN_START\nMAN_PURPOSE = MOM_DESAT\n%sMAN_DURATION = 10\nACTUATOR_USED = T\nMAN_STOP\n";
+        Reading begin = s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getManeuverBlocks().get(0).getBeginTime();
+        show("NEW-2  ACM, begin of a manoeuvre with MAN_BEGIN_TIME = 60", begin, start + burn.formatted("MAN_BEGIN_TIME = 60\n"));
+        show("NEW-2  the same without the mandatory MAN_BEGIN_TIME", begin, start + burn.formatted(""));
+        String body = "PHYS_START\nINERTIA_REF_FRAME = SC_BODY_1\nIXX = 10\nPHYS_STOP\n";
+        show("NEW-2  ACM with IXX only, moments of inertia", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getPhysicBlock().get().getInertiaMatrix(), start + body);
+        show("NEW-3  ACM with two blocks of physical properties, IXX", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getPhysicBlock().get().getInertiaMatrix().get().getEntry(0, 0), start + body + body.replace("10", "20"));
+        show("NEW-3  ACM without the last ATT_STOP, attitude blocks", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getAttitudeBlocks(), without.replace("ATT_STOP\n", ""));
+        show("NEW-3  ACM with a line of 5 angles instead of 3, numbers read", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getAttitudeBlocks().get(0).getAttitudeStates().get(1).getElements().length, without.replace("10 20 0 0", "10 20 0 0 7 7"));
+        show("NEW-3  ACM with a line of 2 angles", s -> parsers().buildAcmParser().parseMessage(text(s)), without.replace("10 20 0 0", "10 20 0"));
+
+        String ndm = "<?xml version=\"1.0\"?>\n<ndm>" + ccsds("cdm/CDMExample1.xml").replaceAll("(?s)^.*?<cdm", "<cdm") + "</ndm>";
+        show("NEW-4  NDM with a CDM, messages read", s -> parsers().buildNdmParser().parseMessage(text(s)).getConstituents().size(), ndm);
+        show("NEW-4  the same, written again", s -> {
+            StringBuilder b = new StringBuilder();
+            new WriterBuilder().buildNdmWriter().writeMessage(new org.orekit.files.ccsds.utils.generation.XmlGenerator(b, 2, "x", 0, true, null), parsers().buildNdmParser().parseMessage(text(s)));
+            return b.length() + " characters";
+        }, ndm);
+    }
+
     /** The mass after a burn that needs 10 kg, by a propagator and by two filters that see a measurement before and one after it. */
     static void propellant() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1447,6 +1483,7 @@ public final class UpstreamFindings {
         partials();
         shadow();
         ccsdsMessages();
+        attitudeHistories();
         ephemerisFiles();
         environment();
         spaceWeather();

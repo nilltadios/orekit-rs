@@ -52,26 +52,36 @@ public final class RustEphemerisFile implements AutoCloseable {
      * @throws IOException if the file is malformed or needs something that is not supported; the message says which
      */
     public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting) throws IOException {
-        this.context = context;
-        List<Satellite> sats = new ArrayList<>();
-        List<Segment> segs = new ArrayList<>();
+        this(context, read(context, format, file, setting));
+    }
+
+    private static MemorySegment read(RustContext context, Format format, byte[] file, int setting) throws IOException {
         String error = null;
+        MemorySegment handle;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
             handle = (MemorySegment) NEW.invokeExact(context.handle, format.ordinal(), setting, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
                 message, message.byteSize(), length);
-            if (handle.address() == 0) {
-                error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
-            } else {
-                for (String id; (id = text(0, sats.size())) != null; ) sats.add(new Satellite(id, Arrays.stream(text(1, sats.size()).split(" ")).mapToInt(Integer::parseInt).toArray()));
-                MemorySegment info = arena.allocate(JAVA_LONG, 8);
-                while ((int) SEGMENT.invokeExact(handle, (long) segs.size(), info) != 0) {
-                    long[] v = info.toArray(JAVA_LONG);
-                    segs.add(new Segment(new long[] {v[0], v[1]}, new long[] {v[2], v[3]}, (int) v[4], v[5], (int) v[6], (int) v[7], text(2, segs.size())));
-                }
-            }
+            if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != null) throw new IOException(error);
+        return handle;
+    }
+
+    /** Takes over a file that was already read. */
+    RustEphemerisFile(RustContext context, MemorySegment handle) {
+        this.context = context;
+        this.handle = handle;
+        List<Satellite> sats = new ArrayList<>();
+        List<Segment> segs = new ArrayList<>();
+        try (Arena arena = Arena.ofConfined()) {
+            for (String id; (id = text(0, sats.size())) != null; ) sats.add(new Satellite(id, Arrays.stream(text(1, sats.size()).split(" ")).mapToInt(Integer::parseInt).toArray()));
+            MemorySegment info = arena.allocate(JAVA_LONG, 8);
+            while ((int) SEGMENT.invokeExact(handle, (long) segs.size(), info) != 0) {
+                long[] v = info.toArray(JAVA_LONG);
+                segs.add(new Segment(new long[] {v[0], v[1]}, new long[] {v[2], v[3]}, (int) v[4], v[5], (int) v[6], (int) v[7], text(2, segs.size())));
+            }
+        } catch (Throwable t) { throw new IllegalStateException(t); }
         satellites = List.copyOf(sats);
         segments = List.copyOf(segs);
     }

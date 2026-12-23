@@ -63,7 +63,7 @@ const FIELD_UNITS: [(&str, &str); 32] = [
 ];
 const FIELDS: [&str; 32] = names(FIELD_UNITS);
 
-const fn names<T: Copy, const N: usize>(of: [(&'static str, T); N]) -> [&'static str; N] {
+pub(super) const fn names<T: Copy, const N: usize>(of: [(&'static str, T); N]) -> [&'static str; N] {
     let mut names = [""; N];
     let mut i = 0;
     while i < N {
@@ -124,8 +124,8 @@ static MANEUVER: Table = Table::new("maneuvers", &[
     Key::new("MAN_REF_FRAME", Type::Frame(&[Celestial, Orbit])), date("MAN_FRAME_EPOCH"), Key::new("GRAV_ASSIST_NAME", Type::Center),
     choice("DC_TYPE", &["CONTINUOUS", "TIME", "TIME_AND_ANGLE"]).open(), date("DC_WIN_OPEN").open(), date("DC_WIN_CLOSE").open(),
     integer("DC_MIN_CYCLES").open(), integer("DC_MAX_CYCLES").open(), date("DC_EXEC_START").open(), date("DC_EXEC_STOP").open(), date("DC_REF_TIME").open(),
-    number("DC_TIME_PULSE_DURATION", "s").open(), number("DC_TIME_PULSE_PERIOD", "s").open(), Key::new("DC_REF_DIR", Type::Vector).open(),
-    Key::new("DC_BODY_FRAME", Type::Frame(&[Spacecraft])).open(), Key::new("DC_BODY_TRIGGER", Type::Vector).open(), number("DC_PA_START_ANGLE", "°").open(),
+    number("DC_TIME_PULSE_DURATION", "s").open(), number("DC_TIME_PULSE_PERIOD", "s").open(), Key::new("DC_REF_DIR", Type::Vector("1")).open(),
+    Key::new("DC_BODY_FRAME", Type::Frame(&[Spacecraft])).open(), Key::new("DC_BODY_TRIGGER", Type::Vector("1")).open(), number("DC_PA_START_ANGLE", "°").open(),
     number("DC_PA_STOP_ANGLE", "°").open(), Key::new("MAN_COMPOSITION", Type::Choices(&FIELDS)), Key::new("MAN_UNITS", Type::Units),
 ]);
 
@@ -173,7 +173,7 @@ struct Reader<'u> {
 
 /// What a column of a line is.
 #[derive(Clone, Copy)]
-enum Field {
+pub(super) enum Field {
     Date,
     /// Seconds from EPOCH_TZERO.
     Offset,
@@ -244,6 +244,8 @@ impl Ocm {
 impl History {
     pub fn row(&self, i: usize) -> Option<&[f64]> { self.values.get(i * self.width..(i + 1) * self.width) }
 
+    pub(super) fn columns(&self) -> Columns<'_> { Columns { epochs: &self.epochs, kinds: &[], values: &self.values, width: self.width } }
+
     /// The column of a field of manoeuvres.
     pub fn column(&self, field: &str) -> Option<usize> { columns(self.metadata.get("MAN_COMPOSITION")).iter().position(|f| *f == field) }
 }
@@ -271,7 +273,7 @@ impl Message for Ocm {
     }
 
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
-        self.histories().nth(i).map(|h| Columns { epochs: &h.epochs, kinds: &[], values: &h.values, width: h.width })
+        self.histories().nth(i).map(History::columns)
     }
 }
 
@@ -384,7 +386,7 @@ impl<'u> Reader<'u> {
             _ => vec![("MAN_REF_FRAME", orbital()), ("MAN_FRAME_EPOCH", start), ("DC_TYPE", Value::Choice("CONTINUOUS"))],
         };
         for (name, value) in defaults { metadata.set(name, value); }
-        Ok(History { metadata, epochs: Vec::new(), values: Vec::new(), width: 0, deployed: Vec::new() })
+        Ok(History::new(metadata))
     }
 
     fn between(&mut self, t: &Token) -> Outcome<bool> {
@@ -445,7 +447,9 @@ impl<'u> Reader<'u> {
 }
 
 impl History {
-    fn push(&mut self, line: &str, fields: &[Field], context: &Context) -> Outcome {
+    pub(super) fn new(metadata: Block) -> Self { Self { metadata, epochs: Vec::new(), values: Vec::new(), width: 0, deployed: Vec::new() } }
+
+    pub(super) fn push(&mut self, line: &str, fields: &[Field], context: &Context) -> Outcome {
         let (first, mut epoch) = (self.values.len(), None);
         self.values.resize(first + self.width, 0.0);
         let row = &mut self.values[first..];

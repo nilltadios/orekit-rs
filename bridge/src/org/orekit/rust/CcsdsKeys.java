@@ -8,7 +8,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.*;
 import java.util.stream.*;
-import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.RealMatrix;
 import org.orekit.files.ccsds.definitions.*;
 import org.orekit.time.AbsoluteDate;
@@ -23,7 +23,7 @@ final class CcsdsKeys {
     record Key(String name, Field field, int i, int j) { }
 
     private static final Map<List<Class<?>>, List<Key>> CACHE = new ConcurrentHashMap<>();
-    private static final Pattern CONSTANT = Pattern.compile("(?m)^ {4}([A-Z][A-Z0-9_]*)\\s*\\(\\(\\w+, \\w+, (\\w+)(?:, \\w+)?\\) ->");
+    private static final Pattern CONSTANT = Pattern.compile("(?m)^ {4}([A-Z][A-Z0-9_]*)\\s*\\(\\(\\w+, (?:parser, )?\\w+, (\\w+)(?:, \\w+)?\\) ->");
 
     private CcsdsKeys() { }
 
@@ -65,6 +65,8 @@ final class CcsdsKeys {
             Matcher written = Pattern.compile("(?:this\\.)?(\\w+)(?:\\[[^]]*])*\\s*=[^=]|(\\w+)\\.(?:setEntry|addAll|add|put)\\(").matcher(m.group(1));
             String name = null;
             while (written.find()) name = written.group(1) != null ? written.group(1) : written.group(2);
+            Matcher same = Pattern.compile("(set\\w+)\\(\\w+\\)").matcher(m.group(1));
+            if (name == null && same.find()) return written(type, same.group(1));
             for (Class<?> d = c; d != Object.class; d = d.getSuperclass()) {
                 try {
                     Field f = d.getDeclaredField(name);
@@ -107,6 +109,7 @@ final class CcsdsKeys {
             case Double d -> d.isNaN() ? null : "n:" + Long.toHexString(Double.doubleToLongBits(d));
             case double[] a -> "N:" + Arrays.stream(a).mapToObj(d -> Long.toHexString(Double.doubleToLongBits(d))).collect(Collectors.joining(" "));
             case Vector3D u -> show(u.toArray());
+            case Rotation q -> show(new double[] {q.getQ1(), q.getQ2(), q.getQ3(), q.getQ0()});
             case Integer i -> "i:" + i;
             case int[] a -> "I:" + Arrays.stream(a).mapToObj(String::valueOf).collect(Collectors.joining(" "));
             case Boolean b -> "b:" + b;
