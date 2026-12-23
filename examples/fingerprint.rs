@@ -5,6 +5,7 @@ use orekit_rs::analytical::{self, BrouwerLyddane, Circular, EcksteinHechler, Sea
 use orekit_rs::atmosphere::jacchia_bowman::{Indices, Version as Jacchia};
 use orekit_rs::atmosphere::{dtm2000, jacchia_bowman, Atmosphere, Drag, SpaceWeather};
 use orekit_rs::bodies::{Body, Ephemeris, Moment};
+use orekit_rs::covariance::{self, Place, Representation};
 use orekit_rs::attitude::Attitude;
 use orekit_rs::displacement::{Loading, OceanMoment, SolidTide};
 use orekit_rs::ellipsoid::{Ellipsoid, Geodetic};
@@ -22,10 +23,11 @@ use orekit_rs::ionosphere::{Interpolation, Ionex, Klobuchar, NeQuick, Path as Si
 use orekit_rs::lambert::Lambert;
 use orekit_rs::lof::{Axes, Lof};
 use orekit_rs::magnetic::MagneticModels;
+use orekit_rs::math::matrix::{inverse, IDENTITY};
 use orekit_rs::math::{fast, Convention, Rotation, Vector3};
 use orekit_rs::orbits::{propagate_kepler, Anomaly, Elements, Equinoctial, Keplerian};
 use orekit_rs::passes::{Fleet, Plane, Search, Target, Watch};
-use orekit_rs::propagation::{self, propagate, Burn, Cost, Forces, GravityFile, Impulse, Maneuvers, Steps, Sunlight, Trigger, Variables};
+use orekit_rs::propagation::{self, propagate, propagate_with_partials, Burn, Cost, Forces, GravityFile, Impulse, Maneuvers, Parameter, Steps, Sunlight, Trigger, Variables};
 use orekit_rs::sp3::Sp3;
 use orekit_rs::tides::{OceanTides, SolidTides, Tides, Waves};
 use orekit_rs::time::{DateTime, Epoch, Scale, Utc};
@@ -418,6 +420,47 @@ fn main() {
         }
         for name in ["ITRF2020-psd-gnss.snx", "SLRF2008_150928_2015.09.28.snx"] {
             for b in Sinex::parse(&text(name), &utc).unwrap().describe().0.bytes() { h.add(b as f64); }
+        }
+    }
+    {
+        let mut h = Hash::new("state transition matrices");
+        for i in 0..8 {
+            let (p, v) = r.orbit(0.2).position_velocity(MU);
+            let variables = [Variables::Cartesian, Variables::Keplerian(Anomaly::Mean), Variables::Circular(Anomaly::True), Variables::Equinoctial(Anomaly::Eccentric)][i % 4];
+            let y = variables.from_cartesian(&[p.x, p.y, p.z, v.x, v.y, v.z, 500.0], MU).unwrap();
+            let first = if i % 4 == 0 { IDENTITY } else { inverse(&variables.jacobian(&y, MU).unwrap(), f64::MIN_POSITIVE).unwrap() };
+            let span = if i < 4 { 3e4 } else { -3e4 };
+            let push = Vector3::new(0.1, 0.02, -0.03);
+            let maneuvers = Maneuvers { earth, burns: vec![Burn::new(start.shifted(0.3 * span), 900.0, 2.0, 250.0, push, Cost::Norm, Attitude::Local(Lof { axes: Axes::Tnw, inertial: false }, Rotation::IDENTITY))],
+                impulses: vec![Impulse { trigger: Trigger::Date(start.shifted(0.6 * span)), delta_v: push, isp: 300.0, cost: Cost::Norm, attitude: Attitude::Centre(ellipsoid) }] };
+            let forces = Forces { maneuvers: Some(&maneuvers), drag: if i % 2 == 0 { full().drag } else { drag(Atmosphere::Nrlmsise00(&weather)) }, ..full() };
+            let scale = if i % 4 == 0 { [1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6] } else { [1e-2, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-6] };
+            let steps = Steps { min: 1e-6, max: 1000.0, absolute: scale, relative: [1e-14; 7] };
+            let wanted: Vec<Epoch> = (0..20).map(|k| start.shifted(span * k as f64 / 20.0)).collect();
+            let parameters = [Parameter::CentralAttraction, Parameter::DragCoefficient, Parameter::ReflectionCoefficient, Parameter::Thrust(0)];
+            let mut values = Vec::new();
+            let mut end = Vec::new();
+            let outcome = propagate_with_partials(&forces, variables, start, &y, &first, &parameters, start.shifted(span), &steps, &wanted, |_, y, t| {
+                values.extend(y.iter().copied().chain(t.matrix().into_iter().flatten()).chain((0..4).flat_map(|k| t.column(k))));
+            }, |y, t| end.extend(y.iter().copied().chain(t.matrix().into_iter().flatten()).chain((0..4).flat_map(|k| t.column(k)))));
+            h.all(&values);
+            h.all(&end);
+            h.add(outcome.map_or(f64::NAN, |o| o.calls as f64));
+        }
+    }
+    {
+        let mut h = Hash::new("covariances");
+        let kinds = [Variables::Cartesian, Variables::Keplerian(Anomaly::Mean), Variables::Circular(Anomaly::True), Variables::Equinoctial(Anomaly::Eccentric)].map(Representation::Inertial);
+        for i in 0..500 {
+            let (p, v) = r.orbit(0.7).position_velocity(MU);
+            let at = Place { position: p, velocity: v, acceleration: p.scale(-MU / (p.norm_sq() * p.norm())) };
+            let factor: [[f64; 6]; 6] = std::array::from_fn(|j| std::array::from_fn(|_| r.between(-1.0, 1.0) * if j < 3 { 100.0 } else { 0.1 }));
+            let start = covariance::propagate(&IDENTITY, &factor);
+            let local = Representation::Local(Lof { axes: all_axes[i % 8], inertial: i % 3 == 0 });
+            for to in kinds.into_iter().chain([local]) {
+                let there = covariance::convert(&start, &at, MU, kinds[0], to).unwrap();
+                there.iter().chain(&covariance::convert(&there, &at, MU, to, kinds[i % 4]).unwrap()).for_each(|row| h.all(row));
+            }
         }
     }
 }
