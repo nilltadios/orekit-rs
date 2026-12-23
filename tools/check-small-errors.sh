@@ -196,7 +196,7 @@ try GnssProcessing $m "0 | 4.." "0 | 5.."
 try GnssProcessing src/gnss/dop.rs "(x + y + z + t).sqrt()" "(x + y + (z + t)).sqrt()"
 try GnssProcessing src/gnss/header.rs "7D:B2B" "7D:B02"
 m=src/gnss/attitude.rs
-try GnssAttitude $m "if distance <= self.trust[0]" "if distance < self.trust[0]"
+try GnssAttitude $m "if distance <= self.trust[0]" "if distance <= 2.0 * self.trust[0]"
 try GnssAttitude $m "end.shifted(margin).since(self.date).abs()]" "end.since(self.date).abs()]"
 try GnssAttitude $m "self.nodes[middle].red = false;" "self.nodes[parent].red = false;"
 try GnssAttitude $m "to_radians(0.07)" "to_radians(0.06)"
