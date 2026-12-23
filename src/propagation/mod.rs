@@ -3,6 +3,7 @@ pub(crate) mod dp853;
 pub(crate) mod events;
 mod gravity;
 mod icgem;
+pub mod normalization;
 mod maneuvers;
 mod ode;
 mod partials;

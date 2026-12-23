@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F186
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F187
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -45,6 +45,7 @@ F176 to F178 are about tiles on the ground: the port copies F177, gives for F176
 an error after 4 million nodes.
 F179 to F182 are about covariances between dates: the port copies F180 to F182 and gives no covariance for F179. F183 to F186 are about stored orbits
 and GLONASS almanacs: the port copies F184 to F186 and answers for the dates of F183.
+F187 is about ambiguities: the port copies it.
 
 ## Affects results
 
@@ -656,6 +657,9 @@ number of elevations. Without the last value for 1500 m in `tropospheric-delay.t
 **F152. Whether there is a mean solar flux at one date depends on earlier calls.** `MarshallSolarActivityFutureEstimation.getAverageFlux`
 interpolates between two midnights, and needs months up to 40 days after both. At the last midnight that has them, a new object throws
 "unable to generate new data"; after a call for an hour earlier, it returns a value.
+
+**F187. `AmbiguityCache` never finds an ambiguity for a wavelength that differs in the last digit.** Its keys count wavelengths within 1 ulp as equal, but their hash codes come from all bits of the
+wavelength, so the map does not compare them. For 1000 wavelengths and their neighbours, the cache gives two ambiguities each time, both with the same name.
 
 **F146. Some numbers cannot be written.** `FastScientificFormatter` with a width of 19 gives 20 characters for negative numbers whose digits round up to 10, such as -10.000000000000e-09 for -9.9999999999999e-9, which `RinexNavigationWriter`
 then refuses as too long. For numbers from 1e308 it throws an `ArrayIndexOutOfBoundsException`.

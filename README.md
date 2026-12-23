@@ -35,6 +35,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Magnetic field (IGRF, WMM), undulation of the geoid, refraction of light and radio waves | `src/magnetic.rs`, `src/geoid.rs`, `src/refraction.rs` | `MagneticParity` |
 | Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010); BLQ files | `src/displacement` | `DisplacementParity` |
+| Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target, ways between two places, manoeuvres along circles, lines and drops, orbits around the target | `src/relative` | `RelativeMotionParity` |
 | Optimal low thrust by adjoint equations: costs of time, energy and fuel, shooting for a wanted state; Lambert transfers corrected for any forces | `src/control` | `ControlParity` |
@@ -47,7 +48,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
 | Writing RINEX navigation files 2.00 to 4.02, observation files 2.00 to 4.02 and clock files 2.00 to 3.04, with the same bytes; the ionosphere, time offsets and Earth orientation in navigation files | `src/gnss/navigation.rs`, `navigation_writer.rs`, `observation_writer.rs`, `clock_writer.rs` | `RinexWriterParity` |
-| Integer ambiguities (LAMBDA, modified LAMBDA, bootstrapping, ratio test), cycle slips (geometry-free, phase minus code), ranges smoothed by phases or Doppler shifts (Hatch), combinations of phase and range on one signal, dilution of precision | `src/gnss/ambiguity.rs`, `slips.rs`, `smoothing.rs`, `combination.rs`, `dop.rs` | `GnssProcessingParity`, `GnssFilesParity` |
+| Integer ambiguities (LAMBDA, modified LAMBDA, bootstrapping, ratio test or an own one), all or some of them, with the corrections of the other parameters; cycle slips (geometry-free, phase minus code), ranges smoothed by phases or Doppler shifts (Hatch), combinations of phase and range on one signal, dilution of precision | `src/gnss/ambiguity.rs`, `slips.rs`, `smoothing.rs`, `combination.rs`, `dop.rs` | `GnssProcessingParity`, `GnssFilesParity` |
 | Attitudes of navigation satellites (GPS IIA, IIR, IIF, GLONASS, Galileo, BeiDou, others) with their turns near noon and midnight of the orbit | `src/gnss/attitude.rs` | `GnssAttitudeParity` |
 | Messages of receivers and correction services: RTCM 3 (ephemerides, MSM7 observations, orbit and clock corrections) and IGS SSR (also biases, yaw, accuracy, ionosphere) | `src/gnss/rtcm.rs` | `GnssMessageParity` |
 | Subframes of the navigation message of GPS on L1 C/A | `src/gnss/subframe.rs` | `GpsSubFrameParity` |
@@ -116,11 +117,11 @@ observation types, signals and time systems defined by the user, joining several
 SINEX, and changes of the header in event records (skipped, or refused where Orekit fails).
 Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
-Integer ambiguities are fixed at values, not in the parameters of an estimation; other orders of candidates than by distance, acceptance tests of one's own, phase wind-up, and the filters of measurements by elevation or residual are missing. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
+Integer ambiguities are fixed at values, not in the parameters of an estimation, which has none; other orders of candidates than by distance and phase wind-up are missing. Navigation messages L1OC and L3OC of GLONASS are recognized but skipped, as Orekit drops what they say. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
 Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (F101 to F103 and F106 to F109).
 
 Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (F139 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
-and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format without normalization.
+and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format with two tables. Ways through points are Earth-fixed, and trends start their fit from given coefficients.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
@@ -161,7 +162,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustTessellation`, `RustWalker`, `RustShapes`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`,
-`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages` and `RustGpsSubFrames` in `bridge/`, next to
+`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

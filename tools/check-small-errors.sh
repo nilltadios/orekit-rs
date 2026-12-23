@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -19,6 +19,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == RelativeMotion ]] && cases=4000
+  [[ $test == Utilities ]] && cases=2000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -80,6 +81,11 @@ try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a
 try Measurement $m "let there = orbit.at(date.later(-signal.from(emission, true)?))?;" "let there = orbit.shifted(-signal.from(emission, true)?)?;"
 try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))" "self.position.scale(self.mu / r / r / r)"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
+f=src/measurements/filtering.rs
+try Measurement $f "- threshold < 0.0" "- threshold <= 0.0"
+try Measurement $f "earth.gcrf_to_itrf(s.date, None)" "earth.gcrf_to_itrf(s.date.shifted(1.0), None)"
+try Measurement $f ".abs() > limits[i]" ".abs() >= limits[i]"
+try Measurement $f "(0..2).any" "(0..1).any"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
 m=src/estimation/batch.rs
 try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
@@ -207,9 +213,13 @@ try GnssProcessing $m "diagonal[i] -= l * l * d;" "diagonal[i] -= l * l * d * (1
 try GnssProcessing $m "if times > 0.0 {" "if times != 0.0 {"
 try GnssProcessing $m "distances[count - 1] * 1.1" "distances[count - 1] * 1.2"
 try GnssProcessing $m "radius = distance;" "radius = found[found.len().min(count) - 1].distance;"
-try GnssProcessing $m "if seen >= count { found.pop(); }" "if seen > count { found.pop(); }"
+try GnssProcessing $m "if seen >= count { found.pop(); }" "if seen >= count { found.remove(0); }"
 try GnssProcessing $m "1.0 / (2.0 * d[0]) - 1.0)" "1.0 / (2.0 * d[0])) - 1.0"
 try GnssProcessing $m ".distance <= ratio)" ".distance < ratio)"
+try GnssProcessing $m "let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - z as f64)" "let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - (z as f64 + 1e-15))"
+try GnssProcessing $m "sum + cross(i, k) * x[k]" "sum + cross(i, k) * (x[k] * (1.0 + f64::EPSILON))"
+try GnssProcessing $m "d.len() == 3 && d.ends_with('5')" "false"
+try GnssProcessing $m "wavelength.to_bits());" "(wavelength as f32 as f64).to_bits());"
 m=src/gnss/slips.rs
 try GnssProcessing $m "track.last = (track.last + 1) % self.count;" "track.last = track.last % self.count;"
 try GnssProcessing $m ".abs() > self.gap" ".abs() >= self.gap"
@@ -344,7 +354,7 @@ try EopFiles $m "ut1_utc: MILLI * v[2]" "ut1_utc: v[2] / 1000.0"
 try EopFiles $m "if !rapid || place.is_nan()" "if rapid || place.is_nan()"
 try EopFiles $m "(entry.dx, entry.dy, entry.dd_psi, entry.dd_epsilon) = (0.0, 0.0, 0.0, 0.0);" ""
 m=src/propagation/icgem/formats.rs
-try GravityFile $m "d * (1.0 / JULIAN_YEAR)" "d / JULIAN_YEAR"
+try GravityFile $m "d * (1.0 / JULIAN_YEAR / factors[i])" "d / JULIAN_YEAR / factors[i]"
 try GravityFile $m "hour: 12, minute: 0" "hour: 0, minute: 0"
 try GravityFile $m "*place != [0.0; 2]" "true"
 try GravityFile $m "before.len() < 2 &&" ""
@@ -691,4 +701,42 @@ try Conversion $m "let y = ey - eps2 + eps2;" "let y = ey;"
 try Conversion $m "s4 * 52.5" "s4 * 52.0"
 try Conversion $m "(xs4 - yc4) * fourth" "xs4 * fourth - yc4 * fourth"
 try Conversion $m "e34 * fs14 * cc * 0.3125" "e34 * fs14 * (cc * 0.3125)"
+m=src/waypoints.rs
+try Utilities $m "Ok(i) => sorted[i].1 = p.1," "Ok(_) => {}"
+try Utilities $m "self.waits_after || date == last.0" "self.waits_after"
+try Utilities $m "if date < first.0" "if date <= first.0"
+try Utilities $m "let x = pole.orthogonal();" "let x = pole.normalize().orthogonal();"
+try Utilities $m "(d + 1.0) * climb" "d * climb"
+m=src/ellipsoid/loxodrome.rs
+try Utilities $m "cos(self.azimuth);" "sin(FRAC_PI_2 - self.azimuth);"
+try Utilities $m ".clamp(-FRAC_PI_2, FRAC_PI_2)" ".clamp(-4.0, FRAC_PI_2)"
+try Utilities $m "const THRESHOLD: f64 = 1e-6;" "const THRESHOLD: f64 = 1e-7;"
+try Utilities $m "distance.abs() < 1e-9 { return self.start; }" "distance.abs() < 1e-9 { return Geodetic { altitude: self.altitude, ..self.start }; }"
+try Utilities $m "log(tan(PI / 4.0 + latitude / 2.0)) + (e / 2.0) * log((1.0 - s) / (1.0 + s))" "log(tan(PI / 4.0 + latitude / 2.0)) + (e / 2.0) * (log(1.0 - s) - log(1.0 + s))"
+m=src/trend.rs
+try Utilities $m "o.weight.sqrt()" "o.weight"
+try Utilities $m "<= rms;" "<= 0.0;"
+try Utilities $m "columns.extend([c, s]);" "columns.extend([s, c]);"
+try Utilities $m "-w * w * (k[0] * c + k[1] * s)" "-w * (w * (k[0] * c + k[1] * s))"
+try Utilities $m "take_while(|d| *d < end)" "take_while(|d| *d <= end.shifted(step))"
+try Utilities $m "* k[i] * power; power *= t; }
+        for (w" "* (k[i] * power); power *= t; }
+        for (w"
+m=src/math/taylor.rs
+try Utilities $m "ratio * ee - 2.0 * (first * e)" "ratio * ee - 2.0 * first * e * (1.0 + f64::EPSILON)"
+try Utilities $m "v * w + 0.0, v * e + d * w + 0.0" "v * w, v * e + d * w"
+try Utilities $m "total.0[0] = linear_combination(a.map(|a| a.0[0]), b.map(|b| b.0[0]));" ""
+try Utilities $m "0.6 * Self::norm(u)" "0.7 * Self::norm(u)"
+m=src/ccsds/turn.rs
+try Utilities $m "dd.map(|c| 2.0 * c)" "dd"
+try Utilities $m "change.axis(Convention::VectorOperator)" "change.axis(Convention::FrameTransform)"
+try Utilities $m "(2.0e-15 - 1.0) * size" "-size"
+try Utilities $m "0.5 * acceleration * dt * dt" "0.5 * acceleration * (dt * dt)"
+n=src/propagation/normalization.rs
+try Utilities $n "square /= ((n - m + 1) * (n + m)) as f64;" "square /= (n - m + 1) as f64; square /= (n + m) as f64;"
+try Utilities $n "if factor < f64::MIN_POSITIVE { return None; }" ""
+n=src/propagation/icgem/formats.rs
+try GravityFile $n "c * (1.0 / f)" "c / f"
+try GravityFile $n "d * (1.0 / JULIAN_YEAR / factors[i])" "d * (1.0 / (JULIAN_YEAR * factors[i]))"
+try GravityFile $n "plain: !line.to_lowercase()" "plain: line.to_lowercase()"
 exit $missed

@@ -2512,6 +2512,16 @@ public final class UpstreamFindings {
         return handler.getStatesCovariances().getLast();
     }
 
+    static void ambiguityCache() {
+        int same = 0;
+        for (int i = 0; i < 1000; i++) {
+            AmbiguityCache cache = new AmbiguityCache();
+            double wavelength = 0.19 * (1 + i * 1e-3);
+            if (cache.getAmbiguity("G01", "S", wavelength) == cache.getAmbiguity("G01", "S", Math.nextUp(wavelength))) same++;
+        }
+        System.out.println("F187  AmbiguityCache gives the same ambiguity for wavelengths one ulp apart in " + same + " of 1000 cases, though its keys are equal within one ulp");
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -2555,6 +2565,7 @@ public final class UpstreamFindings {
         laserRanges();
         propellant();
         ambiguities();
+        ambiguityCache();
         processing();
         turns();
         messages();

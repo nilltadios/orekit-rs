@@ -1,4 +1,5 @@
 //! Least squares by the method of Levenberg and Marquardt, with the rounding of Hipparchus' `LevenbergMarquardtOptimizer` and its usual settings.
+use super::polynomial::Polynomial;
 
 /// Residuals at a point, and the derivatives of what was subtracted with respect to each unknown; also anything that belongs to them.
 #[derive(Clone, Debug)]
@@ -28,6 +29,17 @@ const FIRST_STEP: f64 = 100.0;
 const TOLERANCE: f64 = 1e-10;
 /// Orthogonal columns shorter than this do not count.
 const RANK: f64 = f64::MIN_POSITIVE;
+
+/// Coefficients of the polynomial of a degree closest to `values` at `times`.
+pub fn fit_polynomial(times: &[f64], values: &[f64], degree: usize) -> Result<Vec<f64>, Stopped> {
+    let powers: Vec<Vec<f64>> = std::iter::successors(Some(vec![1.0; times.len()]), |last| Some(last.iter().zip(times).map(|(p, t)| p * t).collect())).take(degree + 1).collect();
+    let sample = |_, p: &[f64]| {
+        let curve = Polynomial::new(p.to_vec());
+        let residuals = values.iter().zip(times).map(|(v, &t)| v - curve.value(t)).collect();
+        Ok(Sample { point: p.to_vec(), residuals, columns: powers.clone(), more: () })
+    };
+    minimize(&vec![0.0; degree + 1], Rule { iterations: usize::MAX, evaluations: usize::MAX, one_matrix: false }, sample, |_, _| false).map(|o| o.sample.point)
+}
 
 /// The Jacobian, made triangular by `decompose`; its rows are not permuted, but the columns are to be taken in the order `order`.
 struct Triangle { columns: Vec<Vec<f64>>, order: Vec<usize>, rank: usize, diagonal: Vec<f64>, norms: Vec<f64>, beta: Vec<f64> }

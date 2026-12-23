@@ -4,11 +4,11 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.stream.IntStream;
+import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.linear.RealMatrix;
 import org.orekit.bodies.*;
-import org.orekit.estimation.measurements.gnss.IntegerLeastSquareSolution;
+import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.gnss.SatInSystem;
 import org.orekit.time.*;
 
@@ -23,6 +23,8 @@ public final class RustGnssProcessing {
     private static final MethodHandle CANDIDATES = Native.bind("orekit_rs_ambiguities",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FIX = Native.bind("orekit_rs_fix_ambiguities", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle CORRECTIONS = Native.bind("orekit_rs_ambiguity_corrections", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle PLACES = Native.bind("orekit_rs_ambiguity_places", FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle SLIPS = Native.bind("orekit_rs_cycle_slips", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle SMOOTH = Native.bind("orekit_rs_smoothed_ranges",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_BYTE, JAVA_INT, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, ADDRESS, JAVA_LONG));
@@ -74,6 +76,49 @@ public final class RustGnssProcessing {
                 case 0 -> Optional.empty();
                 default -> throw new IllegalArgumentException("covariance is singular or not positive definite");
             };
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** @param corrections what to subtract from the other parameters, in the order of their places in the covariance */
+    public record Fixed(long[] integers, double[] corrections) { }
+
+    /**
+     * Fixes some ambiguities and corrects the other parameters of the same estimation, among which may be ambiguities that stay as they are. {@code AmbiguitySolver} fails if there are any.
+     * @param estimates of the ambiguities to fix
+     * @param places of these in the covariance
+     * @return empty if the acceptance test refuses the candidates or there are too few
+     */
+    public static Optional<Fixed> fix(Method method, double probability, AmbiguityAcceptance acceptance, double[] estimates, int[] places, RealMatrix covariance) {
+        IntegerLeastSquareSolution[] found = candidates(method, probability, acceptance.numberOfCandidates(), estimates, places, covariance);
+        if (found == null) throw new IllegalArgumentException("covariance is not positive definite");
+        IntegerLeastSquareSolution best = found.length < acceptance.numberOfCandidates() ? null : acceptance.accept(found);
+        if (best == null) return Optional.empty();
+        int n = places.length;
+        int[] others = IntStream.range(0, covariance.getRowDimension()).filter(i -> Arrays.stream(places).noneMatch(p -> p == i)).toArray();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment cross = arena.allocate(JAVA_DOUBLE, (long) n * others.length), out = arena.allocate(JAVA_DOUBLE, others.length);
+            for (int i = 0; i < others.length; i++) for (int k = 0; k < n; k++) cross.setAtIndex(JAVA_DOUBLE, (long) i * n + k, covariance.getEntry(others[i], places[k]));
+            if ((int) CORRECTIONS.invokeExact((long) n, arena.allocateFrom(JAVA_DOUBLE, estimates), arena.allocateFrom(JAVA_LONG, best.getSolution()), covariance(arena, places, covariance), (long) others.length, cross, out) != 0)
+                throw new IllegalArgumentException("covariance is singular");
+            return Optional.of(new Fixed(best.getSolution(), out.toArray(JAVA_DOUBLE)));
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** An ambiguity, as {@code AmbiguityDriver}. */
+    public record Ambiguity(String emitter, String receiver, double wavelength) { }
+
+    /** Places of ambiguities among all different ones, and the names of the parameters for these, as from {@code AmbiguityCache}. */
+    public record Places(long[] places, List<String> names) { }
+
+    public static Places places(List<Ambiguity> all) {
+        try (Arena arena = Arena.ofConfined()) {
+            byte[] text = all.stream().map(a -> a.emitter + "\n" + a.receiver + "\n").collect(Collectors.joining()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            long room = text.length + 400L * all.size();
+            MemorySegment places = arena.allocate(JAVA_LONG, all.size()), names = arena.allocate(room);
+            long length = (long) PLACES.invokeExact((long) all.size(), arena.allocateFrom(JAVA_BYTE, text), (long) text.length, arena.allocateFrom(JAVA_DOUBLE, all.stream().mapToDouble(Ambiguity::wavelength).toArray()),
+                places, names, room);
+            if (length < 0 || length > room) throw new IllegalArgumentException("names with line breaks");
+            return new Places(places.toArray(JAVA_LONG), new String(names.asSlice(0, length).toArray(JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8).lines().toList());
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
