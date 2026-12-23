@@ -27,6 +27,7 @@ table that threads share (F93).
 NEW-1 to NEW-8 are about more CCSDS messages: the port copies NEW-1, NEW-5 and NEW-8, refuses the files of NEW-2 and NEW-3 and text as in NEW-6,
 and avoids NEW-4 and NEW-7.
 NEW-9 to NEW-13 are about other files: the port copies NEW-9 and NEW-10, writes what fails in NEW-11, and refuses the files of NEW-12 and NEW-13.
+NEW-14 to NEW-16 are about files with Earth orientation: the port refuses those of NEW-14 and NEW-16 and copies NEW-15.
 
 ## Affects results
 
@@ -350,6 +351,11 @@ the four numbers are written with the names Q1, Q2, Q3 and QC, in this order, al
 **NEW-7. The second conjunction data message from one `CdmWriter` lacks the relative metadata.** They are written only the first time.
 Without them, among others the time of closest approach and the miss distance are gone, and `CdmParser` refuses the message.
 
+**NEW-14. Earth orientation from XML and CSV files can be wrong by a factor of 1000.** `EopXmlLoader` and `EopCsvFilesLoader` take
+the same units for all files, although each file names its own. From `bulletinb-421.xml` and `bulletinb-423.csv` in Orekit's tests, which have
+milliseconds and thousandths of an arcsecond, UT1-UTC on the first day is -19.9 s and -15.1 s, and the pole is up to 319 arcseconds, 10 km, off the axis.
+The length of day and the offsets of the celestial pole in `eopc04_20.2022-now.xml` are in seconds and arcseconds, and become 1000 times too small.
+
 **NEW-10. An IIRV can have a state a day too early.** The format has thousandths of seconds. A state at 2024-03-01T23:59:59.9996 is written with
 the time 00:00:00.000 and the day of 1 March, not of 2 March.
 
@@ -465,10 +471,16 @@ throw a `NullPointerException` if the message has no such value. The third value
 **NEW-8. The dates of manoeuvres in an OCM are written with rounded seconds.** With `TIME_ABSOLUTE`, 40.123456789012345678 s become
 40.123456789012344 s, while all other dates keep all of their digits.
 
+**NEW-15. Rates of the pole in XML files are used only from `finals` files.** For `eopc04_20.2022-now.xml`, which has them, `EopXmlLoader` leaves them out, and
+`EOPHistory` computes them from the days around: -0.001617 instead of -0.001480 arcseconds per day on the first day. The same data in `eopc04_20.2022-now.csv` give the rate in the file.
+
+**NEW-16. A table of a Bulletin A is skipped if its title directly follows the last line of the table before.** `BulletinAFilesLoader` has then read the title as the end
+of the first table. Without the blank lines before "IERS Final Values", `bulletina-xix-001.txt` is read without a message, but UT1-UTC on the first day of the final values, MJD 53680, is NaN instead of -0.62828 s.
+
 **NEW-9. `SP3Writer` writes `NaN` for a clock that is not known.** The format has 999999.999999 for it, which `SP3Parser` reads as NaN.
 
-**NEW-11. An IIRV with a coordinate of 0 can be read but not written** if the 0 follows a blank and not a minus sign. The writer puts a minus sign there,
-keeps the checksum of the line that was read, and ends in an `OrekitIllegalArgumentException`.
+**NEW-11. An IIRV with a coordinate of 0 can be read but not written** if the 0 follows a blank and not a minus sign, or a speed of 0 follows a
+minus sign. The writer takes the other sign, keeps the checksum of the line that was read, and ends in an `OrekitIllegalArgumentException`.
 
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.

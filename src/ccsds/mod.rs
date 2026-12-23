@@ -17,6 +17,7 @@ mod turn;
 #[cfg(test)]
 mod tests;
 mod xml;
+pub(crate) use xml::{Event, Reader};
 pub use acm::Acm;
 pub use aem::{Aem, Attitudes};
 pub use apm::{Apm, Pose};

@@ -9,7 +9,7 @@ PORTED = """
 time: AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
-  RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.4 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 TopocentricFrame=.4 TopocentricTransformProvider
+  RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.4 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.4 TopocentricTransformProvider
 utils: IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.3 GeodeticPoint=.3
@@ -63,7 +63,7 @@ geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.5 PolygonalFieldOfView
 forces: ForceModel=.3
 forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 SolidTides SolidTidesField
   OceanTides OceanTidesField
-forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
+forces/gravity/potential: ICGEMFormatReader SHMFormatReader=.9 GRGSFormatReader EGMFormatReader SHAFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
 forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3
 forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.4 ConicallyShadowedLightFluxModel=.4

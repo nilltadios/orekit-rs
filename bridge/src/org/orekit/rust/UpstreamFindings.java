@@ -1485,7 +1485,25 @@ public final class UpstreamFindings {
             .getData().entrySet().stream().filter(e -> e.getKey().toString().equals("L06")).findFirst().get().getValue().orbit().get(0).getVelocity();
         show("NEW-13 first velocity in an ORBEX file", speed, speeds);
         show("NEW-13 the same with an exponent in one of its numbers", speed, speeds.replaceFirst("-816\\.9472", "-8.169472E2"));
-        show("NEW-13 the same with the flag P for a predicted velocity", speed, speeds.replaceFirst("VEL L06  {14}3 ", "VEL L06     P        3 "));
+        show("NEW-13 the same with the flag P for a predicted velocity", speed, speeds.replaceFirst("VEL L06 {10,}3 ", "VEL L06     P        3 "));
+    }
+
+    static void orientationFiles() throws Exception {
+        Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        byte[] versions = Files.readAllBytes(Setup.orekitData().resolve("itrf-versions.conf"));
+        double arcsecond = Math.toRadians(1.0 / 3600);
+        interface Loading { List<EOPEntry> load(RustEarthFrames.EopFormat format, String file, String text) throws Exception; }
+        Loading loading = (format, file, text) -> EopFilesParity.orekit(versions, IERSConventions.IERS_2010, format, Map.of(file, text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        for (String file : List.of("eop-xml/bulletinb-421.xml", "eop-csv/bulletinb-423.csv", "eop-xml/eopc04_20.2022-now.xml", "eop-csv/eopc04_20.2022-now.csv")) {
+            EOPEntry e = loading.load(file.endsWith("xml") ? RustEarthFrames.EopFormat.XML : RustEarthFrames.EopFormat.CSV, Path.of(file).getFileName().toString(), Files.readString(folder.resolve(file))).getFirst();
+            System.out.printf(Locale.US, "NEW-14 %s, MJD %d: UT1-UTC %.7f s, length of day %.3e s, pole %.6f %.6f and offsets %.3e %.3e arcseconds%n",
+                file, e.getMjd(), e.getUT1MinusUTC(), e.getLOD(), e.getX() / arcsecond, e.getY() / arcsecond, e.getDx() / arcsecond, e.getDy() / arcsecond);
+            if (file.contains("c04")) System.out.printf(Locale.US, "NEW-15 %s: rates of the pole %.6f %.6f arcseconds per day%n", file, e.getXRate() / arcsecond * 86400, e.getYRate() / arcsecond * 86400);
+        }
+        String bulletin = Files.readString(folder.resolve("bulletinA/bulletina-xix-001.txt"));
+        for (String text : List.of(bulletin, bulletin.replaceFirst("(?:[ \\t]*\\R)+([ \\t]*IERS Final Values)", "\n$1")))
+            System.out.println("NEW-16 bulletina-xix-001.txt" + (text.equals(bulletin) ? "" : " without the lines before \"IERS Final Values\"") + ": UT1-UTC on MJD 53680 "
+                + loading.load(RustEarthFrames.EopFormat.BULLETIN_A, "bulletina-xix-001.txt", text).stream().filter(e -> e.getMjd() == 53680).map(e -> e.getUT1MinusUTC() + " s").toList());
     }
 
     static String iirv(org.orekit.files.iirv.IIRVMessage message) throws Exception {
@@ -1573,6 +1591,7 @@ public final class UpstreamFindings {
         attitudeHistories();
         writtenMessages();
         writtenFiles();
+        orientationFiles();
         ephemerisFiles();
         environment();
         spaceWeather();

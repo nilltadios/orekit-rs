@@ -19,6 +19,8 @@ impl ItrfVersion {
         Self::ALL.iter().find(|v| v.0 == year).map(|v| v.1)
     }
 
+    pub fn year(self) -> i32 { Self::ALL[self as usize].0 }
+
     /// Change of coordinates from this realization to another.
     pub fn to(self, other: Self, date: Epoch) -> Transform {
         if self == other { return Transform::IDENTITY; }

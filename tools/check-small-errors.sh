@@ -200,4 +200,15 @@ try Orbex $m "Rotation { q0: -q.q0, ..q }" "Rotation { q1: -q.q1, q2: -q.q2, q3:
 try Orbex $m "values[i] * u)" "values[i] / (1.0 / u))"
 try Orbex $m "t.get(..length)?" "t.get(..26)?"
 try Orbex $m ".all(|(c, flag)| c == b' ' || c == flag)" ".all(|(c, _)| c != b'-')"
+m=src/frames/eop_files.rs
+try EopFiles $m "ARC_SECOND * (1.0 / JULIAN_DAY), ARC_SECOND * (1.0 / JULIAN_DAY), MILLI" "ARC_SECOND / JULIAN_DAY, ARC_SECOND / JULIAN_DAY, MILLI"
+try EopFiles $m "self.from[k] >= other.from[k]" "self.from[k] <= other.from[k]"
+try EopFiles $m "ut1_utc: MILLI * v[2]" "ut1_utc: v[2] / 1000.0"
+try EopFiles $m "if !rapid || place.is_nan()" "if rapid || place.is_nan()"
+try EopFiles $m "(entry.dx, entry.dy, entry.dd_psi, entry.dd_epsilon) = (0.0, 0.0, 0.0, 0.0);" ""
+m=src/propagation/icgem/formats.rs
+try GravityFile $m "d * (1.0 / JULIAN_YEAR)" "d / JULIAN_YEAR"
+try GravityFile $m "hour: 12, minute: 0" "hour: 0, minute: 0"
+try GravityFile $m "*place != [0.0; 2]" "true"
+try GravityFile $m "before.len() < 2 &&" ""
 exit $missed

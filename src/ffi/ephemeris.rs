@@ -16,7 +16,7 @@ impl Kind {
 pub struct SegmentInfo { start: Epoch, stop: Epoch, points: i64, samples: i64, derivatives: i64, covariances: i64 }
 
 /// Copies as much of `text` as fits and returns its whole length.
-unsafe fn copy_text(text: &str, out: *mut u8, room: usize) -> usize {
+pub(super) unsafe fn copy_text(text: &str, out: *mut u8, room: usize) -> usize {
     unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len().min(room)) };
     text.len()
 }

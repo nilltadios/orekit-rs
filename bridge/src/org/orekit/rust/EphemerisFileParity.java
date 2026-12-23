@@ -163,6 +163,12 @@ public final class EphemerisFileParity {
         if (!want.equals("cannot be written")) written++;
     }
 
+    /** Whether a state can have a 0 with the sign that Orekit cannot write, NEW-11. */
+    static boolean hasZero(IIRVVector v) {
+        return Stream.of(v.getXPosition(), v.getYPosition(), v.getZPosition()).anyMatch(x -> x.value() == 0)
+            || Stream.of(v.getXVelocity(), v.getYVelocity(), v.getZVelocity(), v.getSolarReflectivityCoefficient()).anyMatch(x -> x.value().equals(-0.0));
+    }
+
     /** A CPF or an IIRV written in both ways. */
     static void write(EphemerisFile<?, ?> java, RustEphemerisFile rust) {
         for (boolean all : new boolean[] {false, true}) {
@@ -171,7 +177,10 @@ public final class EphemerisFileParity {
             try {
                 if (java instanceof CPF cpf) new CPFWriter(cpf.getHeader(), TimeScalesFactory.getUTC(), all).write(text, cpf);
                 else new StreamingIIRVFileWriter(text, all ? IIRVMessage.IncludeMessageMetadata.ALL_VECTORS : IIRVMessage.IncludeMessageMetadata.FIRST_VECTOR_ONLY).writeIIRVMessage(((IIRVEphemerisFile) java).getIIRV());
-            } catch (IOException | RuntimeException e) { text.replace(0, text.length(), "cannot be written"); }
+            } catch (IOException | RuntimeException e) {
+                if (java instanceof IIRVEphemerisFile iirv && iirv.getIIRV().getVectors().stream().anyMatch(EphemerisFileParity::hasZero)) continue;
+                text.replace(0, text.length(), "cannot be written"); if (differ == 0) System.out.println("  Orekit: " + e);
+            }
             try { got = new String(rust.write(all), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
             sameText(text.toString(), got);
         }

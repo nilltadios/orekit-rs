@@ -11,7 +11,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
 | Two-line elements, SGP4 and SDP4 (TEME output); elements for a state, and their text | `src/tle` | `TleParity` |
-| Earth orientation (`finals`, `finals2000A`, EOP C04 text files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity` |
+| Earth orientation (`finals`, `finals2000A`, EOP C04, Bulletins A and B, XML and CSV files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity`, `EopFilesParity` |
 | GCRF, EME2000, MOD, TOD, GTOD, CIRF, TIRF, ITRF (from equinox or CIO) with IERS 1996, 2003 and 2010; TEME, Veis 1950, ecliptic, PZ-90.11 | `src/frames` | `FrameParity`, `EarthFramesParity` |
 | Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
 | Local orbital frames (all of `LOFType`), as rotations or full transforms | `src/lof.rs` | `LofParity` |
@@ -52,11 +52,11 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
 | Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
 | Orbits, clocks and attitudes of ORBEX files | `src/orbex.rs` | `OrbexParity` |
-| ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
+| Gravity files in the formats ICGEM, SHM, GRGS, EGM and SHA | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
-bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
+bodies, CCSDS names), frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
 formats (Orekit itself cannot write STK and ORBEX files), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
@@ -87,6 +87,9 @@ observation types, signals and time systems defined by the user, joining several
 SINEX, changes of the header in event records (skipped, or refused where Orekit fails), and the combinations of phase and range on one frequency.
 Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
+
+Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (NEW-14 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
+and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format without normalization.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
