@@ -901,7 +901,7 @@ try Data $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "a.0.cmp(&b.0)"
 try Data $m "if search.found { break; }" ""
 try Data $m "[EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA, EopFormat::Csv]" "[EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA]"
 try Data $m "> 5.0 * JULIAN_DAY" "> 6.0 * JULIAN_DAY"
-try Data $m "(finals2000A)" "(finals)"
+try Data $m "{ \"finals2000A.\" }" "{ \"finals.\" }"
 m=src/inflate.rs
 try Data $m "(258, 0)]" "(257, 0)]"
 try Data $m "bits.held >>= bits.count % 8;" ""

@@ -186,7 +186,7 @@ public final class DataParity {
                 if (!file.startsWith(TREES) || !Files.isRegularFile(file)) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Orekit reads it (" + want.length + " bytes), Rust: " + e.getMessage() + ", without " + left);
                 left.add(e.getMessage());
                 // Orekit skips lines with leap seconds that it cannot read, but not the file, unless the two dates of a line differ
-                java.util.regex.Matcher line = Pattern.compile(" line (\\d+): cannot parse \"(?! \\d{4} [A-Z]{3} [ \\d]\\d =JD [ \\d.]{9} )").matcher(e.getMessage());
+                java.util.regex.Matcher line = Pattern.compile(" line (\\d+): cannot parse \"(?! \\d{4} [A-Z]{3} +\\d+ =JD [ \\d.]{9} )").matcher(e.getMessage());
                 if (LEAPS.matcher(file.getFileName().toString()).matches() && line.find()) {
                     int layers = file.getFileName().toString().split("\\.gz", -1).length - 1;
                     byte[] content = Files.readAllBytes(file);
@@ -201,7 +201,7 @@ public final class DataParity {
                 Files.delete(file);
                 // without the realizations of the ITRF, Orekit leaves out all files but those of EOP C04 with columns, which name it themselves
                 if (file.getFileName().toString().startsWith("itrf-versions")) for (Path place : places) try (Stream<Path> all = Files.walk(place)) {
-                    for (Path other : all.filter(f -> ORIENTATION.matcher(f.getFileName().toString()).matches() && !f.getFileName().toString().matches("eopc04.*\\.\\d\\d(\\.gz)*")).toList()) Files.delete(other);
+                    for (Path other : all.filter(f -> ORIENTATION.matcher(f.getFileName().toString()).matches() && !f.getFileName().toString().matches("eopc04.*\\.\\d\\d(\\.(gz|Z))*")).toList()) { left.add(place.relativize(other).toString()); Files.delete(other); }
                 }
             }
         } catch (IOException e) { throw new UncheckedIOException(e); }
