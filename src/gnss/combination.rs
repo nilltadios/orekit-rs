@@ -1,6 +1,6 @@
 //! Combinations of observations of the same kind on two signals, of all four for Melbourne-Wübbena, and of phase and range on one signal.
 //!
-//! As in Orekit, those on one signal take phases in cycles together with ranges in metres (NEW-6), both signals need the same tracking code, every combination of two is given again with its signals exchanged if there are at
+//! As in Orekit, those on one signal take phases in cycles together with ranges in metres (F106), both signals need the same tracking code, every combination of two is given again with its signals exchanged if there are at
 //! least four observations of its kind, except for the first and last ones, and Melbourne-Wübbena also takes pairs of signals that do not
 //! belong together (finding F71). Types without a signal in the system of the satellite are left out; Orekit fails on them.
 use super::observation::Observations;

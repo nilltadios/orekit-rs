@@ -1,6 +1,6 @@
 //! Subframes of the navigation message that GPS satellites send on L1 C/A (LNAV), 10 words of 30 bits each: IS-GPS-200, figure 40-1.
 //!
-//! As in Orekit, the numbers have the sign their bits have in 32 bits (NEW-15), and `cuc` and `cus` are too large by pi (NEW-16).
+//! As in Orekit, the numbers have the sign their bits have in 32 bits (F115), and `cuc` and `cus` are too large by pi (F116).
 use super::almanac::PI;
 use super::rtcm::{Bits, Failure as End};
 use crate::math::fast::scalb;
@@ -39,11 +39,11 @@ pub enum Content {
     Health { time: i32, week: i32, health: [i32; 24], reserved: [i32; 2] },
     /// Reserved words; the seventh one is in two parts for the numbers 57 to 62, and whole, with a last 0, for 53 to 55.
     Reserved([i32; 9]),
-    /// Page 13 of subframe 4: corrections of ranges; those from the fourth on are not where the message has them (NEW-17).
+    /// Page 13 of subframe 4: corrections of ranges; those from the fourth on are not where the message has them (F117).
     Ranges { availability: i32, corrections: [i32; 30] },
     /// Page 18 of subframe 4: ionosphere and UTC.
     Ionosphere { alpha: [f64; 4], beta: [f64; 4], utc: [f64; 2], time: i32, week: i32, leap: i32, leap_week: i32, leap_day: i32, next_leap: i32, reserved: i32 },
-    /// Page 25 of subframe 4: the health of satellites 25 to 32 is in `reserved[0]` and the first seven of `health` (NEW-18).
+    /// Page 25 of subframe 4: the health of satellites 25 to 32 is in `reserved[0]` and the first seven of `health` (F118).
     Configuration { anti_spoofing: [i32; 32], reserved: [i32; 2], health: [i32; 8] },
     /// Almanac of a satellite that does not exist.
     Dummy,

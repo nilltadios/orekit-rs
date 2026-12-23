@@ -1,7 +1,7 @@
 //! Pseudo-ranges smoothed with the phase or the Doppler shift by Hatch's filter: Orekit's `SingleFrequencySmoother` and `DualFrequencySmoother`.
 //!
-//! As in Orekit, a filter smooths nothing any more once the phase was missing at an epoch with a range (NEW-8), and Doppler shifts are taken
-//! to be positive for a range that grows, contrary to RINEX files (NEW-9). Types without a signal in the system of the satellite cannot be used.
+//! As in Orekit, a filter smooths nothing any more once the phase was missing at an epoch with a range (F108), and Doppler shifts are taken
+//! to be positive for a range that grows, contrary to RINEX files (F109). Types without a signal in the system of the satellite cannot be used.
 use super::observation::Observations;
 use super::{ObsType, SatId, SPEED_OF_LIGHT};
 

@@ -1,7 +1,7 @@
 //! Jumps in the count of the cycles of a carrier phase, found where a curve through the last values of a combination does not lead to the next
 //! one: Orekit's `GeometryFreeCycleSlipDetector` and `PhaseMinusCodeCycleSlipDetector`.
 //!
-//! As in Orekit, all combinations whose first signal is the same go into one series, whatever their second signal or tracking code (NEW-7).
+//! As in Orekit, all combinations whose first signal is the same go into one series, whatever their second signal or tracking code (F107).
 //! Types without a signal in the system of the satellite are left out; Orekit fails on them.
 use super::combination::{Combination, Combiner};
 use super::observation::Observations;

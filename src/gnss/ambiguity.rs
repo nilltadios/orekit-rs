@@ -1,9 +1,9 @@
 //! Integer numbers of cycles in carrier phases, from their estimates as real numbers and the covariance of those: Orekit's `LambdaMethod`,
 //! `ModifiedLambdaMethod`, `IntegerBootstrapping`, and `AmbiguitySolver` with the ratio test.
 //!
-//! As in Orekit, of several candidates at the same distance only one is given (NEW-1), the LAMBDA method can miss the second best candidate
-//! (NEW-2), and the probabilities of bootstrapping are those of the inverse covariance (NEW-3). A covariance that is not positive definite is
-//! refused, where Orekit gives numbers without meaning or never returns (NEW-4).
+//! As in Orekit, of several candidates at the same distance only one is given (F101), the LAMBDA method can miss the second best candidate
+//! (F102), and the probabilities of bootstrapping are those of the inverse covariance (F103). A covariance that is not positive definite is
+//! refused, where Orekit gives numbers without meaning or never returns (F104).
 use crate::math::fast::{pow, powi, rint};
 use crate::math::matrix::{decompose, identity, solve as solve_linear};
 use crate::math::special::erf;
@@ -48,7 +48,7 @@ pub enum Failure {
 }
 
 /// The integers to fix ambiguities at, if the squared distance of the best candidate is at most `ratio` times that of the second. The covariance
-/// is that of the ambiguities alone; with other parameters in it Orekit fails (NEW-5).
+/// is that of the ambiguities alone; with other parameters in it Orekit fails (F105).
 pub fn fix(method: Method, ratio: f64, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Option<Vec<i64>>, Failure> {
     let mut found = candidates(method, 2, estimates, &covariance).ok_or(Failure::NoCandidates)?;
     // not the same as larger, if both are zero
@@ -250,7 +250,7 @@ impl Problem {
                 let distance = radius - d[0] * (right[0] - left[0]);
                 add(&mut found, &integers, distance);
                 if found.len() >= count {
-                    // this forgets that others may lie between it and the best ones (NEW-2)
+                    // this forgets that others may lie between it and the best ones (F102)
                     radius = distance;
                     right[n - 1] = radius / d[n - 1];
                     for i in (1..n).rev() { right[i - 1] = d[i] / d[i - 1] * (right[i] - left[i]); }

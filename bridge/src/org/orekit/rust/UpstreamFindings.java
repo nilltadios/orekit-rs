@@ -1465,9 +1465,9 @@ public final class UpstreamFindings {
     /** Integer ambiguities. */
     static void ambiguities() throws InterruptedException {
         RealMatrix one = MatrixUtils.createRealIdentityMatrix(1).scalarMultiply(0.01);
-        System.out.println("NEW-1  candidates for 0.5: LambdaMethod " + text(new LambdaMethod().solveILS(2, new double[] {0.5}, new int[] {0}, one)));
+        System.out.println("F101  candidates for 0.5: LambdaMethod " + text(new LambdaMethod().solveILS(2, new double[] {0.5}, new int[] {0}, one)));
         List<ParameterDriver> half = ambiguityDrivers(0.5);
-        System.out.println("NEW-1  AmbiguitySolver with a ratio of 0.2 fixes it at " + new AmbiguitySolver(half, new LambdaMethod(), new SimpleRatioAmbiguityAcceptance(0.2)).fixIntegerAmbiguities(0, half, one).getFirst().getValue());
+        System.out.println("F101  AmbiguitySolver with a ratio of 0.2 fixes it at " + new AmbiguitySolver(half, new LambdaMethod(), new SimpleRatioAmbiguityAcceptance(0.2)).fixIntegerAmbiguities(0, half, one).getFirst().getValue());
 
         // covariances of a few common unknowns and small noise
         SplittableRandom r = new SplittableRandom(1);
@@ -1481,7 +1481,7 @@ public final class UpstreamFindings {
             int[] places = {0, 1, 2, 3, 4, 5};
             var lambda = new LambdaMethod().solveILS(2, x, places, c);
             var modified = new ModifiedLambdaMethod().solveILS(2, x, places, c);
-            if (!Arrays.equals(lambda[0].getSolution(), modified[0].getSolution())) System.out.println("NEW-2  other best candidate");
+            if (!Arrays.equals(lambda[0].getSolution(), modified[0].getSolution())) System.out.println("F102  other best candidate");
             if (lambda[1].getSquaredDistance() < 1.000001 * modified[1].getSquaredDistance()) continue;
             wrong++;
             var acceptance = new SimpleRatioAmbiguityAcceptance(0.5);
@@ -1491,13 +1491,13 @@ public final class UpstreamFindings {
                     + modified[0].getSquaredDistance() + " and " + modified[1].getSquaredDistance() + " by ModifiedLambdaMethod";
             }
         }
-        System.out.println("NEW-2  LambdaMethod misses the second best candidate of " + wrong + " of " + n + " problems; the ratio test (1/2) accepts " + accepted + " of them for that reason only");
-        System.out.println("NEW-2  the first of these: " + first);
+        System.out.println("F102  LambdaMethod misses the second best candidate of " + wrong + " of " + n + " problems; the ratio test (1/2) accepts " + accepted + " of them for that reason only");
+        System.out.println("F102  the first of these: " + first);
 
         double[] near = {3.001, -1.999, 7.0005};
         for (double sigma : new double[] {0.01, 10}) {
             RealMatrix c = MatrixUtils.createRealIdentityMatrix(3).scalarMultiply(sigma * sigma);
-            System.out.println("NEW-3  IntegerBootstrapping(0.9) for " + Arrays.toString(near) + " with standard deviations of " + sigma + " cycles: " + text(new IntegerBootstrapping(0.9).solveILS(1, near, new int[] {0, 1, 2}, c)));
+            System.out.println("F103  IntegerBootstrapping(0.9) for " + Arrays.toString(near) + " with standard deviations of " + sigma + " cycles: " + text(new IntegerBootstrapping(0.9).solveILS(1, near, new int[] {0, 1, 2}, c)));
         }
 
         Map<String, double[][]> bad = new LinkedHashMap<>();
@@ -1509,7 +1509,7 @@ public final class UpstreamFindings {
             run.setDaemon(true);
             run.start();
             run.join(3000);
-            System.out.println("NEW-4  " + solver.getClass().getSimpleName() + ", covariance " + c.getKey() + ": " + result[0]);
+            System.out.println("F104  " + solver.getClass().getSimpleName() + ", covariance " + c.getKey() + ": " + result[0]);
         }
 
         List<ParameterDriver> two = ambiguityDrivers(3.01, 5.02), more = new ArrayList<>(two);
@@ -1525,7 +1525,7 @@ public final class UpstreamFindings {
                 result = "fixed at " + new AmbiguitySolver(two, new LambdaMethod(), new SimpleRatioAmbiguityAcceptance(0.5)).fixIntegerAmbiguities(0, i == 1 ? more : two, MatrixUtils.createRealIdentityMatrix(i == 1 ? 3 : 2).scalarMultiply(0.01))
                     .stream().map(ParameterDriver::getValue).toList();
             } catch (RuntimeException e) { result = e.toString(); }
-            System.out.println("NEW-5  AmbiguitySolver, " + names[i] + ": " + result);
+            System.out.println("F105  AmbiguitySolver, " + names[i] + ": " + result);
         }
     }
 
@@ -1541,7 +1541,7 @@ public final class UpstreamFindings {
         AbsoluteDate t0 = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getGPS());
         double range = 2.2e7;
         ObservationDataSet same = signals(1, t0, PredefinedObservationType.C1C, range, PredefinedObservationType.L1C, range / l1);
-        System.out.println("NEW-6  range " + range + " m and phase " + range / l1 + " cycles of L1, which is the same length: phase minus code "
+        System.out.println("F106  range " + range + " m and phase " + range / l1 + " cycles of L1, which is the same length: phase minus code "
             + MeasurementCombinationFactory.getPhaseMinusCodeCombination(SatelliteSystem.GPS).combine(same).getObservationData().getFirst().getValue()
             + ", GRAPHIC " + MeasurementCombinationFactory.getGRAPHICCombination(SatelliteSystem.GPS).combine(same).getObservationData().getFirst().getValue());
 
@@ -1555,7 +1555,7 @@ public final class UpstreamFindings {
                     : signals(1, t, PredefinedObservationType.L1X, p / l1, PredefinedObservationType.L2X, p / l2 + 100));
             }
             var found = new GeometryFreeCycleSlipDetector(31, 0.5, 5).detect(sets).getFirst();
-            System.out.println("NEW-7  slips on L1 in 40 epochs of perfect phases on " + (third ? "L1, L2 and L5: " : "L1 and L2: ") + found.getCycleSlipMap().get(PredefinedGnssSignal.G01).size());
+            System.out.println("F107  slips on L1 in 40 epochs of perfect phases on " + (third ? "L1, L2 and L5: " : "L1 and L2: ") + found.getCycleSlipMap().get(PredefinedGnssSignal.G01).size());
         }
 
         // ranges that are wrong by 1 m to either side, and one epoch without phase
@@ -1566,7 +1566,7 @@ public final class UpstreamFindings {
             s.filterDataSet(sets, SatelliteSystem.GPS, 1, "L1C");
             double worst = 0;
             for (var x : s.getFilteredDataMap().get("C1C")) if (x.getDataSet().getDate().durationFrom(t0) >= 250) worst = Math.max(worst, Math.abs(x.getSmoothedData().getValue() - range));
-            System.out.println("NEW-8  ranges with errors of 1 m, " + (gap < 0 ? "all phases there" : "phase missing after 100 s") + ": largest error after 250 s " + worst + " m");
+            System.out.println("F108  ranges with errors of 1 m, " + (gap < 0 ? "all phases there" : "phase missing after 100 s") + ": largest error after 250 s " + worst + " m");
         }
 
         // which sign Doppler shifts have in a file
@@ -1587,12 +1587,12 @@ public final class UpstreamFindings {
             }
             before = o.getDate(); last = c; lastDoppler = d;
         }
-        System.out.printf(Locale.ROOT, "NEW-9  %s of %s, %d steps of 1 s: C1C changes by minus the wavelength times D1C within %.2f m, by plus that within %.0f m%n", satellite, file.getFileName(), n, minus / n, plus / n);
+        System.out.printf(Locale.ROOT, "F109  %s of %s, %d steps of 1 s: C1C changes by minus the wavelength times D1C within %.2f m, by plus that within %.0f m%n", satellite, file.getFileName(), n, minus / n, plus / n);
         SingleFrequencySmoother s = new SingleFrequencySmoother(MeasurementType.DOPPLER, 1e9, 100, interval);
         s.filterDataSet(all, satellite.getSystem(), satellite.getPRN(), "D1C");
         double worst = 0;
         for (var x : s.getFilteredDataMap().get("C1C")) worst = Math.max(worst, Math.abs(x.getSmoothedData().getValue() - value(x.getDataSet(), "C1C")));
-        System.out.printf(Locale.ROOT, "NEW-9  smoothed with D1C, C1C is up to %.0f m from the measured one%n", worst);
+        System.out.printf(Locale.ROOT, "F109  smoothed with D1C, C1C is up to %.0f m from the measured one%n", worst);
     }
 
     static double value(ObservationDataSet o, String type) { return o.getObservationData().stream().filter(d -> d.getObservationType().getName().equals(type)).mapToDouble(ObservationData::getValue).findFirst().orElse(Double.NaN); }
@@ -1615,9 +1615,9 @@ public final class UpstreamFindings {
                 if (Rotation.distance(f[i], b[i]) > Rotation.distance(f[far], b[far])) far = i;
                 if (Rotation.distance(f[i], f[i - 1]) > Rotation.distance(f[jump], f[jump - 1])) jump = i;
             }
-            System.out.printf("NEW-10 %s, Sun %.2f deg above the orbit: %d s after noon the attitudes asked for in forward and backward order are %.1f deg apart%n", type.getName(), elevation, far - n,
+            System.out.printf("F110 %s, Sun %.2f deg above the orbit: %d s after noon the attitudes asked for in forward and backward order are %.1f deg apart%n", type.getName(), elevation, far - n,
                 FastMath.toDegrees(Rotation.distance(f[far], b[far])));
-            if (elevation == 0.5 && type == SatelliteType.BLOCK_IIR_M) System.out.printf("NEW-11 %s, Sun %.2f deg above the orbit: in forward order it turns by %.1f deg from %d s to %d s after noon%n", type.getName(), elevation,
+            if (elevation == 0.5 && type == SatelliteType.BLOCK_IIR_M) System.out.printf("F111 %s, Sun %.2f deg above the orbit: in forward order it turns by %.1f deg from %d s to %d s after noon%n", type.getName(), elevation,
                 FastMath.toDegrees(Rotation.distance(f[jump], f[jump - 1])), jump - 1 - n, jump - n);
         }
         java.lang.reflect.Field field = Class.forName("org.orekit.gnss.attitude.AbstractGNSSAttitudeProvider").getDeclaredField("turns");
@@ -1631,7 +1631,7 @@ public final class UpstreamFindings {
         @SuppressWarnings("unchecked") SortedSet<TimeStamped> known = (SortedSet<TimeStamped>) field.get(law);
         int lost = 0;
         for (TimeStamped t : known) if (!known.contains(t)) lost++;
-        System.out.println("NEW-12 BLOCK IIF, one noon at 121 dates in random order: " + known.size() + " turns are kept, and the set does not find " + lost + " of them");
+        System.out.println("F112 BLOCK IIF, one noon at 121 dates in random order: " + known.size() + " turns are kept, and the set does not find " + lost + " of them");
     }
 
     /** A circular orbit of GPS at its noon, with the Sun some degrees above its plane. */
@@ -1665,8 +1665,8 @@ public final class UpstreamFindings {
     static void messages() {
         String none;
         try { none = shown(two(1077, 1, 2, 1 << 14)); } catch (NullPointerException e) { none = "NullPointerException"; }
-        System.out.println("NEW-13 RTCM 1077 with GPS satellites 1 and 2: " + shown(two(1077, 1, 2, 0)) + "; the same without a fine rate for the first (DF404 = 100000000000000): " + none);
-        System.out.println("NEW-14 RTCM 1097 with rough ranges of 0.07 s and 0.08 s, for bits 1 and 2 of the satellite mask: " + shown(two(1097, 1, 2, 0)) + "; for bits 53 and 54: " + shown(two(1097, 53, 54, 0)));
+        System.out.println("F113 RTCM 1077 with GPS satellites 1 and 2: " + shown(two(1077, 1, 2, 0)) + "; the same without a fine rate for the first (DF404 = 100000000000000): " + none);
+        System.out.println("F114 RTCM 1097 with rough ranges of 0.07 s and 0.08 s, for bits 1 and 2 of the satellite mask: " + shown(two(1097, 1, 2, 0)) + "; for bits 53 and 54: " + shown(two(1097, 53, 54, 0)));
     }
 
     static String shown(List<org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmCellData> cells) {
@@ -1694,19 +1694,19 @@ public final class UpstreamFindings {
         var shape = (org.orekit.gnss.rflink.gps.SubFrame2) subFrame(2, 8, 0, 16, Math.round(-20 * 0x1p5), 16, 0, 32, 0, 16, Math.round(1e-6 * 0x1p29), 32, 0, 16, 0, 32, Math.round(5153.6 * 0x1p19));
         // Cic, Omega0, Cis, i0, Crc, omega, rate of Omega
         var plane = (org.orekit.gnss.rflink.gps.SubFrame3) subFrame(3, 16, 0, 32, 0, 16, 0, 32, 0, 16, 0, 32, 0, 24, Math.round(-8e-9 / Math.PI * 0x1p43));
-        System.out.println("NEW-15 GPS subframes with a square root of a of 5153.6, Crs of -20 m and a rate of the node of -8e-9 rad/s: SubFrame2.getSqrtA = " + shape.getSqrtA()
+        System.out.println("F115 GPS subframes with a square root of a of 5153.6, Crs of -20 m and a rate of the node of -8e-9 rad/s: SubFrame2.getSqrtA = " + shape.getSqrtA()
             + ", getCrs = " + shape.getCrs() + ", SubFrame3.getOmegaDot = " + plane.getOmegaDot());
-        System.out.println("NEW-16 the first one with Cuc of 1e-6 rad: SubFrame2.getCuc = " + shape.getCuc());
+        System.out.println("F116 the first one with Cuc of 1e-6 rad: SubFrame2.getCuc = " + shape.getCuc());
         long[] ranges = new long[66];
         ranges[0] = 2; ranges[1] = 1; ranges[2] = 6; ranges[3] = 52; ranges[4] = 2;
         for (int i = 1; i <= 30; i++) { ranges[2 * i + 4] = 6; ranges[2 * i + 5] = i; }
         var corrections = (org.orekit.gnss.rflink.gps.SubFrame4C) subFrame(4, ranges);
-        System.out.println("NEW-17 page 13 of subframe 4 with range corrections 1 to 30: getERD(1..30) = " + java.util.stream.IntStream.rangeClosed(1, 30).mapToObj(i -> "" + corrections.getERD(i)).collect(java.util.stream.Collectors.joining(" ")));
+        System.out.println("F117 page 13 of subframe 4 with range corrections 1 to 30: getERD(1..30) = " + java.util.stream.IntStream.rangeClosed(1, 30).mapToObj(i -> "" + corrections.getERD(i)).collect(java.util.stream.Collectors.joining(" ")));
         long[] health = new long[26];
         health[0] = 2; health[1] = 1; health[2] = 6; health[3] = 63; health[4] = 64; health[6] = 64; health[8] = 2;
         for (int i = 1; i <= 8; i++) { health[2 * i + 8] = 6; health[2 * i + 9] = 24 + i; }
         var configuration = (org.orekit.gnss.rflink.gps.SubFrame4E) subFrame(4, health);
-        System.out.println("NEW-18 page 25 of subframe 4 with health fields 25 to 32: getSvHealth(1..8) = " + java.util.stream.IntStream.rangeClosed(1, 8).mapToObj(i -> "" + configuration.getSvHealth(i)).collect(java.util.stream.Collectors.joining(" "))
+        System.out.println("F118 page 25 of subframe 4 with health fields 25 to 32: getSvHealth(1..8) = " + java.util.stream.IntStream.rangeClosed(1, 8).mapToObj(i -> "" + configuration.getSvHealth(i)).collect(java.util.stream.Collectors.joining(" "))
             + ", getReserved8 = " + configuration.getReserved8());
     }
 

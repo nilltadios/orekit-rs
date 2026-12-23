@@ -1,7 +1,7 @@
 //! Messages that receivers and correction services send: RTCM 3 and the state space representation (SSR) of the IGS. Ephemerides,
 //! observations (MSM7), and corrections of orbits, clocks and signals.
 //!
-//! A field that says "no data" is not a number here, where Orekit loses the whole message (NEW-13).
+//! A field that says "no data" is not a number here, where Orekit loses the whole message (F113).
 use super::almanac::PI;
 use super::{limited, limited_elements, Broadcast, Calendar, GnssDate, SatId, StateMessage, System, WEEK};
 use crate::math::fast::{pow, scalb};
@@ -70,7 +70,7 @@ pub struct Observations {
 /// What was observed of a signal of a satellite. Times are ranges over the speed of light (s), rates in m/s.
 #[derive(Clone, Copy, Debug)]
 pub struct Cell {
-    /// Its number is -1 if reserved; Orekit then uses the last one of the reserved ones for all (NEW-14), and so it is here.
+    /// Its number is -1 if reserved; Orekit then uses the last one of the reserved ones for all (F114), and so it is here.
     pub satellite: SatId,
     /// Band and attribute, as in `1C`; `None` if reserved.
     pub signal: Option<[u8; 2]>,

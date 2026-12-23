@@ -141,7 +141,7 @@ impl Turn {
     }
 }
 
-/// Turns by their last dates in a red-black tree, the one of Java. The last dates change while they are in it (NEW-11); which turn is
+/// Turns by their last dates in a red-black tree, the one of Java. The last dates change while they are in it (F111); which turn is
 /// found after that depends on the shape of the tree.
 #[derive(Clone, Debug, Default)]
 struct Turns { nodes: Vec<Node>, root: Option<usize> }
