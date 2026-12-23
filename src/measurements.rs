@@ -1,5 +1,5 @@
 //! Measurements of a satellite from a station on the ground, with the time the signal travels: ranges, range rates and angles.
-//! The satellite moves on its orbit without other forces from the given state to the time of the signal, as in Orekit.
+//! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
 mod partials;
 pub use partials::measure_with_derivatives;
 
@@ -15,14 +15,30 @@ use crate::time::Epoch;
 pub const C: f64 = 299_792_458.0;
 const PER_C: f64 = 1.0 / C;
 
-/// A satellite in GCRF.
+/// A satellite in GCRF. Its acceleration may be left at zero if there are no forces but the central attraction.
 #[derive(Clone, Copy, Debug)]
-pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub mu: f64 }
+pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64 }
 
 impl Satellite {
-    fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> { cartesian::shifted(self.position, self.velocity, self.mu, date.since(self.date)) }
+    /// Two-body motion, and what other forces add if their acceleration stays the same.
+    fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> {
+        let dt = date.since(self.date);
+        let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
+        if dt == 0.0 || !has_other_forces(self.position, self.acceleration, self.mu) { return Some((p, v)); }
+        let r = self.position.norm();
+        let other = self.acceleration + self.position.scale(self.mu / (r * r * r));
+        Some((other.scale(dt * dt / 2.0) + p, other.scale(dt) + v))
+    }
     /// The date a state has after a shift to `date`, which goes through a rounded number of seconds.
     fn stamp(&self, date: Epoch) -> Epoch { self.date.shifted(date.since(self.date)) }
+}
+
+/// Whether an acceleration is more than the central attraction. Zero counts as unknown.
+fn has_other_forces(p: Vector3, a: Vector3, mu: f64) -> bool {
+    let (tolerance, a) = (mu * 1e-9, a.scale(p.norm_sq()));
+    // written like this for numbers that are not
+    let known = !(a.norm() < tolerance);
+    known && (a + p.normalize().scale(mu)).norm() > tolerance
 }
 
 /// A station that measures, with a perfect clock.
@@ -156,7 +172,7 @@ mod tests {
 
     #[test]
     fn signals_take_the_time_of_their_way() {
-        let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::new(0.0, 5e3, 5.5e3), mu: MU };
+        let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::new(0.0, 5e3, 5.5e3), acceleration: Vector3::ZERO, mu: MU };
         let receiver = Vector3::new(4e6, 4.9e6, 0.7e6);
         for date in [Epoch::J2000, Epoch::J2000.shifted(-4000.0), Epoch::J2000.shifted(500.0)] {
             let signal = Signal { satellite: &satellite, date, receiver };
@@ -181,7 +197,7 @@ mod tests {
     #[test]
     fn a_state_that_is_not_a_number_ends() {
         let nowhere = Vector3::new(f64::NAN, 0.0, 0.0);
-        let satellite = Satellite { date: Epoch::J2000, position: nowhere, velocity: nowhere, mu: MU };
+        let satellite = Satellite { date: Epoch::J2000, position: nowhere, velocity: nowhere, acceleration: Vector3::ZERO, mu: MU };
         assert!(Signal { satellite: &satellite, date: Epoch::J2000.shifted(9.0), receiver: Vector3::ZERO }.first().is_none_or(f64::is_nan));
     }
 }

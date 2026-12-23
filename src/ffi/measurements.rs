@@ -7,7 +7,7 @@ use crate::time::Epoch;
 
 /// A measurement of a satellite in GCRF: `kind` 0 range, 1 range rate, 2 azimuth and elevation, 3 right ascension and declination.
 #[repr(C)]
-pub struct Measurement { kind: i32, two_way: i32, date: Epoch, state_date: Epoch, state: [f64; 6], station: [f64; 3], near: f64, axes: [f64; 4] }
+pub struct Measurement { kind: i32, two_way: i32, date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4] }
 
 /// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
 /// value followed by its derivatives with respect to the position and velocity. Returns 1 for an unknown kind.
@@ -27,7 +27,7 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
         };
         let observer = Observer::new(Ellipsoid { radius, flattening }, m.station[0], m.station[1], m.station[2]);
         let s = &m.state;
-        let satellite = Satellite { date: m.state_date, position: Vector3::new(s[0], s[1], s[2]), velocity: Vector3::new(s[3], s[4], s[5]), mu };
+        let satellite = Satellite { date: m.state_date, position: Vector3::new(s[0], s[1], s[2]), velocity: Vector3::new(s[3], s[4], s[5]), acceleration: Vector3::new(s[6], s[7], s[8]), mu };
         if partials.is_null() {
             unsafe { *out.add(i) = measure(kind, &ctx.earth, &observer, &satellite, m.date).unwrap_or([f64::NAN; 2]) };
         } else {

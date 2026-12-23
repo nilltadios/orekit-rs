@@ -1,6 +1,6 @@
 //! Measurements with their derivatives with respect to the state of the satellite. Their values are rounded differently from those
 //! without derivatives, as in Orekit.
-use super::{ulp, Kind, Observer, Satellite, C, PER_C};
+use super::{has_other_forces, ulp, Kind, Observer, Satellite, C, PER_C};
 use crate::frames::dual::Timed;
 use crate::frames::Earth;
 use crate::geodetic;
@@ -8,7 +8,7 @@ use crate::lof::Number;
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::{apply, revert, turned};
-use crate::math::Rotation;
+use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 
 type G = Gradient<6>;
@@ -26,14 +26,23 @@ impl Moment {
     fn since(self, b: Self) -> G { self.shift - b.shift + number(self.date.since(b.date)) }
 }
 
-/// Position and velocity, at a date.
+/// Position, velocity and acceleration, at a date.
 #[derive(Clone, Copy)]
-struct Orbit { date: Moment, p: V, v: V, mu: f64 }
+struct Orbit { date: Moment, p: V, v: V, a: V, mu: f64 }
 
 impl Orbit {
     fn shifted(self, dt: G) -> Option<Self> {
-        let (p, v) = if dt == G::ZERO { (self.p, self.v) } else { two_body(self.p, self.v, number(self.mu), dt)? };
-        Some(Self { date: self.date.later(dt), p, v, ..self })
+        let date = self.date.later(dt);
+        if dt == G::ZERO { return Some(Self { date, ..self }); }
+        let mu = number(self.mu);
+        let (p, v) = two_body(self.p, self.v, mu, dt)?;
+        let now = |v: V| { let [x, y, z] = v.0; Vector3::new(x.v, y.v, z.v) };
+        if !has_other_forces(now(self.p), now(self.a), self.mu) { return Some(Self { date, p, v, a: Triple([G::ZERO; 3]), ..self }); }
+        let r = self.p.norm();
+        let other = self.a + self.p.scale(mu / (r.square() * r));
+        let (q, w) = (other.scale(dt.square() / 2.0) + p, other.scale(dt) + v);
+        let r2 = q.norm_sq();
+        Some(Self { date, p: q, v: w, a: other + p.scale(-mu / (r2.sqrt() * r2)), ..self })
     }
     fn position(self, at: Moment) -> Option<V> { Some(self.shifted(at.since(self.date))?.p) }
     /// First to the date itself, then on by what depends on the state.
@@ -142,7 +151,7 @@ impl Observer {
 pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<[[f64; 7]; 2]> {
     let still = |date: Epoch| Moment { date, shift: G::ZERO };
     let date = still(date);
-    let orbit = Orbit { date: still(satellite.date), p: V::variables(0, satellite.position), v: V::variables(3, satellite.velocity), mu: satellite.mu };
+    let orbit = Orbit { date: still(satellite.date), p: V::variables(0, satellite.position), v: V::variables(3, satellite.velocity), a: satellite.acceleration.into(), mu: satellite.mu };
     let (receiver, receiver_velocity) = observer.moving(earth, date);
     let signal = Signal { orbit, date, receiver };
     let station = |d: Moment| observer.moving(earth, d).0;
@@ -197,13 +206,12 @@ pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::Vector3;
 
     /// Values of signals between a satellite and a point that does not move.
-    fn values(state: [f64; 6], date: Epoch) -> [G; 4] {
+    fn values(state: [f64; 6], a: Vector3, date: Epoch) -> [G; 4] {
         let still = |date: Epoch| Moment { date, shift: G::ZERO };
         let (p, v) = (Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5]));
-        let orbit = Orbit { date: still(Epoch::J2000), p: V::variables(0, p), v: V::variables(3, v), mu: 3.986004415e14 };
+        let orbit = Orbit { date: still(Epoch::J2000), p: V::variables(0, p), v: V::variables(3, v), a: a.into(), mu: 3.986004415e14 };
         let receiver = V::from(Vector3::new(4e6, 4.9e6, 0.7e6));
         let signal = Signal { orbit, date: still(date), receiver };
         let [up, down] = signal.return_trip(still(date), None, |_| receiver).unwrap();
@@ -216,12 +224,12 @@ mod tests {
     fn derivatives_match_differences() {
         for speed in [1.0, 1.6] {
             let state = [7e6, 0.0, 3e5, 0.0, 5e3 * speed, 5.5e3 * speed];
-            for seconds in [0.0, -900.0, 2500.0] {
+            for (seconds, a) in [(0.0, Vector3::ZERO), (-900.0, Vector3::ZERO), (2500.0, Vector3::ZERO), (-60.0, Vector3::new(-8.2, 0.03, -0.3))] {
                 let date = Epoch::J2000.shifted(seconds);
-                let middle = values(state, date);
+                let middle = values(state, a, date);
                 for i in 0..6 {
                     let h = if i < 3 { 10.0 } else { 0.1 };
-                    let [low, high] = [-h, h].map(|h| { let mut s = state; s[i] += h; values(s, date) });
+                    let [low, high] = [-h, h].map(|h| { let mut s = state; s[i] += h; values(s, a, date) });
                     for k in 0..4 {
                         let slope = (high[k].v - low[k].v) / (2.0 * h);
                         let scale = middle[k].d.iter().skip(i / 3 * 3).take(3).fold(0.0, |m: f64, d| m.max(d.abs()));

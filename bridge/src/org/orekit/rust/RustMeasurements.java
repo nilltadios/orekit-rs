@@ -14,7 +14,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int SIZE = 152;
+    private static final int SIZE = 176;
 
     private RustMeasurements() { }
 
@@ -23,6 +23,7 @@ public final class RustMeasurements {
 
     /**
      * A measurement of a satellite whose state in GCRF is known at {@code stateDate}.
+     * If its acceleration is not zero, what it has more than the central attraction goes on until the signal.
      * @param date when the signal arrives at the station
      * @param near the first angle is given within half a turn of this one (rad)
      * @param axes rotation from GCRF to the frame of right ascension and declination
@@ -48,9 +49,9 @@ public final class RustMeasurements {
                 o.set(JAVA_INT, 4, m.twoWay ? 1 : 0);
                 MemorySegment.copy(dates, 16L * i, o, 8, 16);
                 MemorySegment.copy(states, 16L * i, o, 24, 16);
-                Vector3D p = m.state.getPosition(), v = m.state.getVelocity();
+                Vector3D p = m.state.getPosition(), v = m.state.getVelocity(), a = m.state.getAcceleration();
                 Rotation q = m.axes;
-                double[] values = {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), m.station.getLatitude(), m.station.getLongitude(), m.station.getAltitude(),
+                double[] values = {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), a.getX(), a.getY(), a.getZ(), m.station.getLatitude(), m.station.getLongitude(), m.station.getAltitude(),
                     m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()};
                 MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
             }
