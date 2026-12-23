@@ -103,22 +103,28 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut 
 /// if alpha is 0. `first` holds the covariance of the first guess by rows and then what
 /// each measurement adds to it. With k coefficients and biases, `out` gets for each measurement position, velocity, mass, the k
 /// coefficients and biases, the covariance by rows, and six values as predicted and as corrected. Returns 0, or an error, see
-/// `code`; then what was not reached is not a number.
+/// `code`; then what was not reached is not a number. If `smoothed` is not null and there is no error, it gets position, velocity, coefficients, biases and their covariance at the
+/// start and at each measurement, by all measurements.
 /// # Safety
-/// The pointers must point to as many items as are counted, `first` to 2 (6 + k)^2 numbers and `out` to 19 + k + (6 + k)^2 for each measurement.
+/// The pointers must point to as many items as are counted, `first` to 2 (6 + k)^2 numbers `out` to 19 + k + (6 + k)^2 for each measurement, and `smoothed` to (6 + k) (7 + k) for each measurement and the start.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, out: *mut f64) -> i32 {
+pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, out: *mut f64, smoothed: *mut f64) -> i32 {
     unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
         let k = (wanted.drag != 0) as usize + (wanted.reflection != 0) as usize + wanted.count;
         let (n, each) = (6 + k, 19 + k + (6 + k) * (6 + k));
         let matrices: Vec<Vec<f64>> = slice::from_raw_parts(first, 2 * n * n).chunks(n).map(<[f64]>::to_vec).collect();
         let mut out = slice::from_raw_parts_mut(out, each * observations.len()).chunks_mut(each);
         let mut filter = Filter::new(model, job.start, job.state, &matrices[..n], &matrices[n..]);
+        if !smoothed.is_null() { filter.remember(); }
         let spread = spread.map(|&[alpha, beta, kappa]| if alpha == 0.0 { Spread::julier(n, kappa) } else { Spread::merwe(n, alpha, beta, kappa) });
         for o in observations {
             let f = match if let Some(s) = &spread { filter.update_unscented(o, s) } else { filter.update(o) } { Ok(f) => f, Err(e) => { out.for_each(|o| o.fill(f64::NAN)); return code(e) } };
             let Some(out) = out.next() else { return 0 };
             write(out, filter.state().iter().chain(filter.parameters()).copied().chain(filter.covariance().into_iter().flatten()).chain(f.predicted).chain(f.corrected));
+        }
+        if !smoothed.is_null() {
+            let all = slice::from_raw_parts_mut(smoothed, n * (n + 1) * (observations.len() + 1));
+            write(all, filter.smoothed().into_iter().flat_map(|s| s.values.into_iter().chain(s.covariance.into_iter().flatten())));
         }
         0
     }) }

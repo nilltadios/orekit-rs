@@ -1,4 +1,5 @@
 //! Extended Kalman filter, as `KalmanEstimator`.
+use super::smoother::{unscaled, Predicted, Step};
 use super::{rounded, Guess, Model, Observation, Unfit};
 use crate::math::matrix::{by_transposed, dot, dot_by_four, identity, product, solve, transposed};
 use crate::propagation::{reach, State};
@@ -17,6 +18,7 @@ pub struct Filter<'a> {
     /// Scaled unknowns, the covariance of their errors, and what a step adds to it.
     pub(super) point: Vec<f64>, pub(super) covariance: Matrix, pub(super) noise: Matrix,
     pub(super) count: usize,
+    pub(super) steps: Option<Vec<Step>>,
 }
 
 /// What a filter makes of a measurement.
@@ -35,7 +37,7 @@ impl<'a> Filter<'a> {
         let unknowns = model.unknowns(&state);
         let scaled = |m: &[Vec<f64>]| m.iter().zip(&unknowns).map(|(row, a)| row.iter().zip(&unknowns).map(|(c, b)| c / (a.scale * b.scale)).collect()).collect();
         let (covariance, noise) = (scaled(covariance), scaled(noise));
-        Self { model, date, state, parameters: unknowns[6..].iter().map(|u| u.value).collect(), point: vec![0.0; unknowns.len()], unknowns, covariance, noise, count: 0 }
+        Self { model, date, state, parameters: unknowns[6..].iter().map(|u| u.value).collect(), point: vec![0.0; unknowns.len()], unknowns, covariance, noise, count: 0, steps: None }
     }
 
     pub fn date(&self) -> Epoch { self.date }
@@ -44,9 +46,7 @@ impl<'a> Filter<'a> {
     /// Drag coefficient, reflection coefficient and biases, as far as they are looked for.
     pub fn parameters(&self) -> &[f64] { &self.parameters }
     /// Covariance of the position, velocity and parameters.
-    pub fn covariance(&self) -> Matrix {
-        self.covariance.iter().zip(&self.unknowns).map(|(row, a)| row.iter().zip(&self.unknowns).map(|(c, b)| c * a.scale * b.scale).collect()).collect()
-    }
+    pub fn covariance(&self) -> Matrix { unscaled(&self.covariance, &self.unknowns) }
 
     /// Goes on to the date of a measurement and corrects the orbit and the parameters by it. After an error, the filter is as before.
     pub fn update(&mut self, o: &Observation) -> Result<Filtered, Unfit> {
@@ -75,8 +75,14 @@ impl<'a> Filter<'a> {
         for (row, a) in transition.iter_mut().zip(&self.unknowns) { for (x, b) in row.iter_mut().zip(&self.unknowns) { *x = *x * b.scale / a.scale; } }
 
         // covariances of the prediction and of its difference from the measurement
-        let mut covariance = product(&transition, &by_transposed(&self.covariance, &transition, dot));
+        let cross = by_transposed(&self.covariance, &transition, dot);
+        let mut covariance = product(&transition, &cross);
         for (row, noise) in covariance.iter_mut().zip(&self.noise) { for (c, n) in row.iter_mut().zip(noise) { *c += n; } }
+        let mut before = None;
+        if self.steps.is_some() {
+            let point: Vec<f64> = self.point.iter().enumerate().map(|(i, x)| if i < 6 { 0.0 } else { *x }).collect();
+            before = Some(Predicted::new(&point, &covariance, transposed(&cross))?);
+        }
         let mut difference = product(&sight, &by_transposed(&covariance, &sight, dot));
         for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
 
@@ -115,6 +121,7 @@ impl<'a> Filter<'a> {
         self.parameters = values.split_off(6);
         self.covariance = covariance;
         (self.date, self.state, self.count) = (date, state, self.count + 1);
+        self.record(before, left_out, if left_out { dot } else { dot_by_four });
         let corrected = model.estimate(o, date, &state, &[0.0; 7], &self.parameters[coefficients.len()..]).map_or([f64::NAN; 6], |e| e.value);
         Ok(Filtered { predicted, corrected, left_out })
     }
@@ -141,6 +148,7 @@ mod tests {
         let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();
         for spread in [None, Some(Spread::julier(6, 0.0))] {
             let mut filter = Filter::new(&model, start, guess, &diagonal(100.0, 0.1), &diagonal(1e-3, 1e-6));
+            filter.remember();
             let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
             for i in 1..20 {
                 let date = start.shifted(300.0 * i as f64);
@@ -152,6 +160,9 @@ mod tests {
             }
             let covariance = filter.covariance();
             assert!((0..6).all(|i| covariance[i][i] > 0.0 && covariance[i][i] < [1.0, 1e-5][i / 3]));
+            // the first guess was up to 90 m off
+            let first = &filter.smoothed()[0];
+            assert!(first.date == start && (0..6).all(|i| (first.values[i] - truth[i]).abs() < [0.5, 5e-4][i / 3]));
         }
     }
 }

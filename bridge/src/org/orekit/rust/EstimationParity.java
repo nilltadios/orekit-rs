@@ -34,10 +34,10 @@ import org.orekit.time.*;
 import org.orekit.utils.*;
 import org.orekit.utils.drivers.*;
 
-/** Compares orbits found from simulated measurements with those that Orekit's BatchLSEstimator, KalmanEstimator and UnscentedKalmanEstimator find, bit for bit. */
+/** Compares orbits found from simulated measurements with those that Orekit's BatchLSEstimator, KalmanEstimator, UnscentedKalmanEstimator and RtsSmoother find, bit for bit. */
 public final class EstimationParity {
     static final Frame GCRF = FramesFactory.getGCRF();
-    static final String[] FILTERS = {"extended", "unscented"};
+    static final String[] FILTERS = {"extended filter", "unscented filter", "both smoothed"};
 
     record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, List<Supplier<ObservedMeasurement<?>>> java, List<Observation> rust,
         double[][] biases, boolean coefficient, double first, double[][] covariance, double[][] noise, Method method, Spread spread) {
@@ -244,7 +244,7 @@ public final class EstimationParity {
     }
 
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
-    static double[][] orekitFilter(Case c, List<ForceModel> forces, boolean unscented) {
+    static double[][] orekitFilter(Case c, List<ForceModel> forces, boolean unscented, boolean smooth) {
         List<ObservedMeasurement<?>> given = c.measurements(), all = given.subList(0, c.filtered(unscented));
         var parameters = new ParameterDriversList();
         for (var m : given) for (var d : m.getParametersDrivers()) if (d.isSelected()) parameters.add(d);
@@ -262,6 +262,13 @@ public final class EstimationParity {
             var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(c.builder(forces), noise).build();
             estimator = filter;
             step = filter::estimationStep;
+        }
+        if (smooth) {
+            // state and covariance at the start and at each measurement
+            var smoother = new RtsSmoother(estimator);
+            estimator.setObserver(smoother);
+            try { for (var m : all) step.apply(m); } catch (OrekitException | MathRuntimeException e) { return null; }
+            return smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new);
         }
         KalmanEstimation[] last = new KalmanEstimation[1];
         estimator.setObserver(estimation -> last[0] = estimation);
@@ -329,7 +336,7 @@ public final class EstimationParity {
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
                 SplittableRandom r = new SplittableRandom(name.length());
                 long values = 0, bad = 0;
-                long[] filtered = new long[2], missing = new long[2], wrong = new long[2], stopped = new long[2];
+                long[] filtered = new long[3], missing = new long[3], wrong = new long[3], stopped = new long[3];
                 int none = 0, iterations = 0;
                 double worst = 0;
                 Map<Integer, Integer> why = new TreeMap<>();
@@ -337,15 +344,23 @@ public final class EstimationParity {
                     Case c = make(r, i, start, mu, earth, forces(name, earth, field, mu, area, coefficient), coefficient);
                     double[] x = orekit(c, forces(name, earth, field, mu, area, c.first)), y = rust(ctx, settings, c, area);
                     for (int way = 0; way < 2; way++) {
-                        double[][] steps = orekitFilter(c, forces(name, earth, field, mu, area, c.first), way == 1);
+                        double[][] steps = orekitFilter(c, forces(name, earth, field, mu, area, c.first), way == 1, false);
                         double[][] same = RustEstimation.filter(ctx, settings, job(settings, c, area), model(settings, c), c.rust.subList(0, c.filtered(way == 1)), way == 1 ? c.spread : null, c.covariance, c.noise);
                         for (int k = 0; k < steps.length; k++) for (int j = 0; j < same[k].length; j++) {
                             double w = steps[k] == null ? Double.NaN : steps[k][j], v = same[k][j];
                             filtered[way]++;
                             if (Double.isNaN(w)) missing[way]++;
-                            if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && wrong[way]++ < 5) System.out.printf("  %s, %s filter %d, measurement %d, value %d: Orekit %s, Rust %s%n", name, FILTERS[way], i, k, j, w, v);
+                            if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && wrong[way]++ < 5) System.out.printf("  %s, %s %d, measurement %d, value %d: Orekit %s, Rust %s%n", name, FILTERS[way], i, k, j, w, v);
                         }
                         if (steps[steps.length - 1] == null) stopped[way]++;
+                        steps = orekitFilter(c, forces(name, earth, field, mu, area, c.first), way == 1, true);
+                        same = RustEstimation.smooth(ctx, settings, job(settings, c, area), model(settings, c), c.rust.subList(0, c.filtered(way == 1)), way == 1 ? c.spread : null, c.covariance, c.noise);
+                        if (steps == null) stopped[2]++;
+                        for (int k = 0; k < same.length; k++) for (int j = 0; j < same[k].length; j++) {
+                            double w = steps == null ? 0 : steps[k][j], v = same[k][j];
+                            filtered[2]++;
+                            if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && wrong[2]++ < 5) System.out.printf("  %s, %s %d, smoothed %d, value %d: Orekit %s, Rust %s%n", name, FILTERS[way], i, k, j, w, v);
+                        }
                     }
                     if (Double.isNaN(x[0])) none++; else { iterations += (int) x[0]; worst = Math.max(worst, x[8]); }
                     if (Double.isNaN(y[0])) why.merge((int) y[1], 1, Integer::sum);
@@ -357,8 +372,8 @@ public final class EstimationParity {
                 }
                 if (g != null) g.close();
                 System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", bad == 0 ? "PASS" : "FAIL", name, n, iterations, values, bad, none, why, worst);
-                for (int k = 0; k < 2; k++) System.out.printf("%-4s %s, %s filter: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", wrong[k] == 0 ? "PASS" : "FAIL", name, FILTERS[k], filtered[k], wrong[k], stopped[k], missing[k]);
-                failures += bad + wrong[0] + wrong[1];
+                for (int k = 0; k < 3; k++) System.out.printf("%-4s %s, %s: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", wrong[k] == 0 ? "PASS" : "FAIL", name, FILTERS[k], filtered[k], wrong[k], stopped[k], missing[k]);
+                failures += bad + wrong[0] + wrong[1] + wrong[2];
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

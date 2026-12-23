@@ -76,6 +76,9 @@ try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "1.0 -
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
 try Estimation src/estimation/unscented.rs "for point in &mut *others { point[i] -= *x; }" ""
 try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.state)"
+try Estimation src/estimation/smoother.rs "if let (true, Some(b)) = (left_out, &mut before) { b.point.clone_from(&self.point); }" ""
+try Estimation src/estimation/smoother.rs "(true, Some(b))" "(false, Some(b))"
+try Estimation src/estimation/filter.rs "if left_out { dot } else { dot_by_four }" "dot_by_four"
 m=src/measurements/correction.rs
 try Estimation $m "if two_way { 2.0 }" "if two_way { 1.0 }"
 try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"

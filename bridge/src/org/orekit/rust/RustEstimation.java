@@ -18,7 +18,7 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Bytes of what Rust gets for each observation. */
     private static final long SIZE = 256;
@@ -104,16 +104,28 @@ public final class RustEstimation {
      * @param noise what each measurement adds to it
      */
     public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
-        int k = model.parameters(), each = 19 + k + (6 + k) * (6 + k);
+        return filter(c, set, guess, model, all, spread, covariance, noise, false);
+    }
+
+    /**
+     * The counterpart of {@code RtsSmoother} after such a filter: position, velocity, coefficients and biases, and their covariance by rows, at the start and at each measurement, by all
+     * measurements. Zeros if the filter fails.
+     */
+    public static double[][] smooth(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
+        return filter(c, set, guess, model, all, spread, covariance, noise, true);
+    }
+
+    private static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, boolean smooth) {
+        int k = model.parameters(), each = 19 + k + (6 + k) * (6 + k), smoothed = (6 + k) * (7 + k);
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(8L * each * all.size(), 8);
+            MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(8L * each * all.size(), 8), better = smooth ? arena.allocate(8L * smoothed * (all.size() + 1), 8) : MemorySegment.NULL;
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, IntStream.range(0, 2).mapToObj(i -> i == 0 ? covariance : noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
             MemorySegment numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, out) == -5) throw new IllegalArgumentException("unknown measurement or bias");
+                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, out, better) == -5) throw new IllegalArgumentException("unknown measurement or bias");
                 return 0;
             });
-            return rows(out, all.size(), each);
+            return smooth ? rows(better, all.size() + 1, smoothed) : rows(out, all.size(), each);
         }
     }
 

@@ -1,7 +1,8 @@
 //! Unscented Kalman filter, as `UnscentedKalmanEstimator`: instead of derivatives, it follows some orbits spread around the best one.
 use super::filter::{Filter, Filtered, Matrix, SINGULAR};
+use super::smoother::Predicted;
 use super::{rounded, Observation, Unfit};
-use crate::math::matrix::{by_transposed, dot_by_four, product, solve, transposed};
+use crate::math::matrix::{by_transposed, dot, dot_by_four, product, solve, transposed};
 use crate::propagation::{propagate, Variables};
 
 /// How far the orbits are spread, and with which weights they count. There are two for each unknown and one in the middle.
@@ -66,6 +67,7 @@ impl Filter<'_> {
         let model = self.model;
         let (known, width) = (6 + model.coefficients().len(), o.quantity.width());
         let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
+        let prior = points.clone();
         for point in &mut points {
             let (state, parameters) = self.values(point, known);
             let end = propagate(&model.forces(&parameters), Variables::Cartesian, self.date, &state, o.date, &model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
@@ -80,17 +82,18 @@ impl Filter<'_> {
             *x = 0.0;
         }
         let before = std::mem::replace(&mut self.unknowns, unknowns);
-        let corrected = self.correct(o, spread, &points, known, width);
+        let corrected = self.correct(o, spread, &prior, &points, known, width);
         if corrected.is_err() { self.unknowns = before; }
         corrected
     }
 
-    /// Corrects by the measurement what was predicted by `points`.
-    fn correct(&mut self, o: &Observation, spread: &Spread, points: &Matrix, known: usize, width: usize) -> Result<Filtered, Unfit> {
+    /// Corrects by the measurement what was predicted by `points`, which were at `prior` before.
+    fn correct(&mut self, o: &Observation, spread: &Spread, prior: &Matrix, points: &Matrix, known: usize, width: usize) -> Result<Filtered, Unfit> {
         let model = self.model;
         let mut mean = spread.mean(points);
         let mut covariance = spread.covariance((points, &mean), (points, &mean));
         for (row, noise) in covariance.iter_mut().zip(&self.noise) { for (c, n) in row.iter_mut().zip(noise) { *c += n; } }
+        let before = match self.steps { None => None, _ => Some(Predicted::new(&mean, &covariance, transposed(&spread.covariance((prior, &spread.mean(prior)), (points, &mean))))?) };
 
         let points = spread.points(&mean, &covariance).ok_or(Unfit::Negative)?;
         let mut last = [f64::NAN; 6];
@@ -122,6 +125,7 @@ impl Filter<'_> {
         let corrected = model.value(o, &state, &parameters[known - 6..]).unwrap_or([f64::NAN; 6]);
         (self.point, self.covariance, self.state, self.parameters) = (mean, covariance, state, parameters);
         (self.date, self.count) = (o.date, self.count + 1);
+        self.record(before, left_out, dot);
         Ok(Filtered { predicted, corrected, left_out })
     }
 
