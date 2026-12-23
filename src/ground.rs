@@ -58,8 +58,7 @@ impl Station {
 
     /// The point that is seen from the station in some direction and distance.
     pub fn point(&self, earth: &Ellipsoid, sight: Tracking) -> Geodetic {
-        let g = earth.geodetic(self.frame().inverse().position(sight.position()));
-        Geodetic::normalized(g.latitude, g.longitude, g.altitude)
+        earth.geodetic(self.frame().inverse().position(sight.position()))
     }
 
     /// The point in some direction where a satellite at `radius` from the center of the Earth is seen. `None` if there is none.

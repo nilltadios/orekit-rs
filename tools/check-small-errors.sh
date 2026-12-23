@@ -507,7 +507,7 @@ try LocalFrames src/bodies/frames.rs "BodyAxes::L2(other) => self.libration_step
 try LocalFrames src/magnetic.rs "p.norm() - Ellipsoid::WGS84.radius" "p.norm() - 6378136.6"
 try LocalFrames src/ground.rs "velocity: Vector3::ZERO, spin: self.at_rest().spin })" "velocity: Vector3::PLUS_I, spin: self.at_rest().spin })"
 m=src/ground.rs
-try Shapes $m "Geodetic::normalized(g.latitude, g.longitude, g.altitude)" "g"
+try Shapes src/ellipsoid.rs "l => normalize_angle(l, 0.0)" "l => l"
 try Shapes $m "const CLOSE: f64 = 0.001;" "const CLOSE: f64 = 0.0001;"
 try Shapes $m "self.range * ce * sa" "self.range * (ce * sa)"
 m=src/three_body.rs

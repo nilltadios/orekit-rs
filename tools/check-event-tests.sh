@@ -28,7 +28,7 @@ try $m "(s.at.p - o).angle(b - o)" "(s.at.p - o).normalize().angle(b - o)" $e "a
 try $m "dot(normal.normalize())" "dot(*normal) / normal.norm()" $e plane
 try $m "to_radians(self.factor * (1.02 / tan(to_radians(x)) / 60.0))" "self.factor * to_radians(1.02 / tan(to_radians(x)) / 60.0)" $e elevation
 try $m "const DOUBT: f64 = 1.0e-6" "const DOUBT: f64 = 0.0" $e latitude,longitude,altitude,node
-try src/events/geodetic.rs "let cc = cn * g;" "let cc = cn * (g * (1.0 + 4.0e-16));" $e "highest latitude"
+try src/geodetic.rs "let cc = cn * g;" "let cc = cn * (g * (1.0 + 4.0e-16));" $e "highest latitude"
 try src/math/sphere.rs "low + width" "low + width * (1.0 + 1.0e-12)" $e "field of view,ground field"
 try src/events/live.rs "Same if up && g <= 0.0 => Positive" "Same if up && g < -1.0e-6 => Positive" $e "one direction"
 try src/events/live.rs "if up >= down { fast::max(a, b) } else { fast::min(a, b) }" "if up <= down { fast::max(a, b) } else { fast::min(a, b) }" $e "later or earlier"

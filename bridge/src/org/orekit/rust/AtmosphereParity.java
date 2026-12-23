@@ -44,17 +44,18 @@ public final class AtmosphereParity {
                 Vector3D u = new Vector3D(2 * Math.PI * r.nextDouble(), Math.asin(2 * r.nextDouble() - 1));
                 double size = switch (i % 4) { case 0 -> ae * r.nextDouble(); case 1 -> ae + 1e4 * r.nextDouble(); default -> ae + 4e7 * r.nextDouble(); };
                 double tiny = Math.pow(10, -20 * r.nextDouble());
-                set(p, i, i % 10 == 0 ? new Vector3D(size, 0, tiny * (r.nextDouble() - 0.5)) : i % 10 == 1 ? new Vector3D(tiny, 0, size * (r.nextBoolean() ? 1 : -1)) : new Vector3D(size, u));
+                set(p, i, i % 10 == 0 ? new Vector3D(size, 0, tiny * (r.nextDouble() - 0.5)) : i % 10 == 1 ? new Vector3D(tiny, 0, size * (r.nextBoolean() ? 1 : -1))
+                    // on the antimeridian or next to it
+                    : i % 10 == 2 ? new Vector3D(-size, (r.nextInt(3) - 1) * (r.nextBoolean() ? 0.0 : 1e-6 * tiny), size * (r.nextDouble() - 0.5)) : new Vector3D(size, u));
             }
             RustWeather.geodetic(ae, f, false, n, p, g);
             RustWeather.geodetic(ae, f, true, n, g, back);
             long[] bad = new long[2];
             for (int i = 0; i < n; i++) {
                 GeodeticPoint q = earth.transform(point(p, i), body, from);
-                Vector3D b = earth.transform(new GeodeticPoint(g.getAtIndex(JAVA_DOUBLE, 3L * i), g.getAtIndex(JAVA_DOUBLE, 3L * i + 1), g.getAtIndex(JAVA_DOUBLE, 3L * i + 2)));
+                Vector3D b = earth.transform(q);
                 double[] want = {q.getLatitude(), q.getLongitude(), q.getAltitude()}, w = b.toArray();
                 for (int j = 0; j < 3; j++) {
-                    // GeodeticPoint wraps angles, which only matters for inputs outside the usual range
                     if (want[j] != g.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[0]++;
                     if (w[j] != back.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[1]++;
                 }

@@ -71,7 +71,9 @@ public final class ShapesParity {
     static Vector3D unit(SplittableRandom r) {
         Vector3D v = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);
         return switch (r.nextInt(12)) { case 0 -> Vector3D.PLUS_K; case 1 -> Vector3D.MINUS_K; case 2 -> new Vector3D(v.getX(), v.getY(), 0).normalize(); case 3 -> Vector3D.MINUS_J;
-            case 4 -> new Vector3D(1e-5, v, r.nextBoolean() ? 1 : -1, Vector3D.PLUS_K).normalize(); default -> v.normalize(); };
+            case 4 -> new Vector3D(1e-5, v, r.nextBoolean() ? 1 : -1, Vector3D.PLUS_K).normalize();
+            // on the antimeridian or next to it
+            case 5 -> new Vector3D(-Math.abs(v.getX()), (r.nextInt(3) - 1) * (r.nextBoolean() ? 0.0 : 1e-16), v.getZ()).normalize(); default -> v.normalize(); };
     }
 
     /** From the center to far away, mostly near the ground. */

@@ -79,7 +79,8 @@ impl Ellipsoid {
         let g = 1.0 - self.flattening;
         let r2 = p.x * p.x + p.y * p.y;
         let (r, z) = (r2.sqrt(), p.z);
-        let longitude = atan2(p.y, p.x);
+        // Orekit normalizes the angle, which turns pi, and the number before it, to the other side
+        let longitude = match atan2(p.y, p.x) { l if l < 3.0 => l, l => normalize_angle(l, 0.0) };
         let (latitude, altitude) = if r <= THRESHOLD * z.abs() {
             // near the polar axis
             let osculating = a * a / (a * (1.0 - self.flattening));

@@ -72,10 +72,7 @@ impl Ellipsoid {
     /// The lowest point of the segment between two points in the frame of the ellipsoid. `None` if the search fails.
     pub fn lowest_between(&self, from: Vector3, to: Vector3) -> Option<Geodetic> {
         let delta = to - from;
-        let at = |k: f64| {
-            let g = self.geodetic(Vector3::combine([1.0 - k, k], [from, to]));
-            Geodetic::normalized(g.latitude, g.longitude, g.altitude)
-        };
+        let at = |k: f64| self.geodetic(Vector3::combine([1.0 - k, k], [from, to]));
         let climb = |p: &Geodetic| delta.dot(p.zenith());
         let first = at(0.0);
         if climb(&first) >= 0.0 { return Some(first); }

@@ -22,8 +22,10 @@ PY
 e=EarthFramesParity l=LofParity
 try $e src/frames/conventions.rs "0.000063 *" "0.0000631 *"
 try $e src/frames/conventions.rs "s(-0.00006) * sin2" "s(-0.0000601) * sin2"
-try $e src/frames/earth.rs "date.since(Epoch::J2000) * inverse" "date.since(Epoch::J2000) / JULIAN_CENTURY"
-try $e src/frames/eop.rs "h.dual_at_zero()" "h.at_zero::<2>()"
+try $e src/frames/equinox.rs "v: t * inverse" "v: t / JULIAN_CENTURY"
+try $e src/frames/eop.rs "e.dd_epsilon]]); }
+        let [v, d] = h.dual_at_zero();" "e.dd_epsilon]]); }
+        let [v, d] = h.at_zero::<2>();"
 try $e src/frames/realizations.rs "spin: Spin { rotation, rate: self.rate }" "spin: Spin { rotation, rate: -self.rate }"
 try $e src/frames/eop_c04.rs "r * ARC_SECOND / JULIAN_DAY)" "r * (ARC_SECOND / JULIAN_DAY))"
 try $l src/lof.rs "-self.d * (v * v)" "-self.d * v * v"
