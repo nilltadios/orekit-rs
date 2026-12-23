@@ -414,6 +414,15 @@ acceleration with them. For a satellite at 620 km, 10 s after the state the rang
 **NEW-4. Bistatic ranges get half of the Shapiro effect.** `ShapiroBistaticRangeModifier` adds half of the sum over both legs, as for a two-way `Range`, which is half of the way. But a `BistaticRange` is the whole way.
 With one station as emitter and receiver, a `Range` of 705533.737 m and a `BistaticRange` of 1411067.475 m both change by 0.9364 mm.
 
+**NEW-5. A turn-around range with derivatives ignores the clock of the primary station.** `TurnAroundRange` corrects the date of the measurement by the clock offset in `estimateWithoutDerivatives`, but not in
+`estimate`. With a clock 1 ms ahead the ranges differ by 3.57 m, and `estimate` gives the same as with a perfect clock. The port copies both.
+
+**NEW-6. A `TDOA` takes the clock offsets at different dates with derivatives.** Without them at the dates when the signal arrives at each station, with them at the date when the satellite sent it. With a clock that gains 1e-6 s per
+second, the results differ by 2.4 ns for a satellite at 620 km. The port copies both.
+
+**NEW-7. `PolynomialClockModel.toField` keeps its first result.** After the parameters of the clock change, `getOffset` follows but `toField` still gives the old model: 1 s instead of 2 s. `ClockTimeScale` uses it for dates of
+type `FieldAbsoluteDate`; the estimators do not.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

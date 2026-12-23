@@ -24,7 +24,7 @@ propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 Eckst
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
 attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4
-estimation/measurements: Range=.6 RangeRate=.6 AngularAzEl=.6 AngularRaDec=.6 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.3 PositionMeasurement=.7 PVMeasurement=.6 TurnAroundRange=.6 BistaticRange=.6 BistaticRangeRate=.6 TDOA=.6 FDOA=.6 InterSatellitesRange=.6
+estimation/measurements: Range=.8 RangeRate=.8 AngularAzEl=.8 AngularRaDec=.8 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.6 PositionMeasurement=.7 PVMeasurement=.8 TurnAroundRange=.8 BistaticRange=.8 BistaticRangeRate=.8 TDOA=.8 FDOA=.8 InterSatellitesRange=.8 AbstractParticipant=.5 Observer=.4 ObservableSatellite=.6 ObserverSatellite=.4
 estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8
 estimation/leastsquares: BatchLSEstimator=.5 AbstractBatchLSModel=.6 BatchLSModel=.5 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.6 RangeRateModifierUtil=.6
@@ -136,7 +136,7 @@ files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 Si
   StationObservableSpecificSignalBias SinexEopEntry=.7
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType
-  Phase=.6 AbstractOneWayGNSS=.6 OneWayGNSSRange=.6 OneWayGNSSRangeRate=.6 OneWayGNSSPhase=.6 AbstractInterSatellitesMeasurement=.6 InterSatellitesPhase=.6 InterSatellitesOneWayRangeRate=.6
+  Phase=.8 AbstractOneWayGNSS=.8 OneWayGNSSRange=.8 OneWayGNSSRangeRate=.8 OneWayGNSSPhase=.8 AbstractInterSatellitesMeasurement=.8 InterSatellitesPhase=.8 InterSatellitesOneWayRangeRate=.8
   CommonParametersWithDerivatives=.6 CommonParametersWithoutDerivatives=.6 AbstractWindUp=.8 WindUp=.8 OneWayGNSSWindUp=.8 InterSatellitesWindUp=.8 Dipole=.8
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities

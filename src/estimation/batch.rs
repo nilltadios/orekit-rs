@@ -157,7 +157,7 @@ mod tests {
     use crate::estimation::Quantity;
     use crate::frames::Earth;
     use crate::math::Vector3;
-    use crate::measurements::{measure, Kind, Observer, Satellite};
+    use crate::measurements::{measure, Clock, Kind, Observer, Satellite};
     use crate::propagation::{Forces, Steps};
     use crate::ellipsoid::Ellipsoid;
     use crate::frames::Eop;
@@ -176,7 +176,7 @@ mod tests {
         let observations: Vec<Observation> = dates.iter().enumerate().map(|(i, &date)| {
             let state = propagate(&forces, Variables::Cartesian, start, &TRUE, date, &steps, &[], |_, _| {}).unwrap().y;
             let (kind, sigma) = if i % 3 == 0 { (Kind::AzimuthElevation { near: 0.0 }, 1e-5) } else { (Kind::Range { two_way: i % 2 == 0 }, 1.0) };
-            let satellite = Satellite { date, position: Vector3::new(state[0], state[1], state[2]), velocity: Vector3::new(state[3], state[4], state[5]), acceleration: Vector3::ZERO, mu: MU };
+            let satellite = Satellite { date, position: Vector3::new(state[0], state[1], state[2]), velocity: Vector3::new(state[3], state[4], state[5]), acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT };
             let observer = Observer::new(wgs84, 0.5, i as f64, 100.0);
             let [a, b] = measure(kind, &earth, &observer, &satellite, date).unwrap();
             Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], bias: [None; 6], correction: None, outlier: None }

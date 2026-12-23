@@ -14,7 +14,7 @@ use crate::atmosphere::Drag;
 use crate::frames::Earth;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
-use crate::measurements::{emission, estimate, measure, Correction, Kind, Observer, Satellite};
+use crate::measurements::{Clock, emission, estimate, measure, Correction, Kind, Observer, Satellite};
 use crate::propagation::{Failure, Forces, Maneuvers, Parameter, Snapshot, State, Steps, Sunlight};
 use crate::time::Epoch;
 
@@ -55,8 +55,8 @@ impl Quantity {
     fn estimate(&self, earth: &Earth, satellite: &Satellite, date: Epoch) -> Option<([[f64; 7]; 6], f64)> {
         let mut rows = [[0.0; 7]; 6];
         if let Self::FromStation(kind, observer) = self {
-            let (values, dt) = estimate(*kind, earth, observer, satellite, date)?;
-            rows[..2].copy_from_slice(&values);
+            let (values, dt) = estimate::<6>(*kind, earth, observer, satellite, date, 0)?;
+            rows[..2].copy_from_slice(&values.map(|v| v.row()));
             return Some((rows, dt));
         }
         let (p, v) = (satellite.position, satellite.velocity);
@@ -224,7 +224,7 @@ impl Model<'_> {
 
     fn satellite(&self, date: Epoch, state: &State, slope: &State) -> Satellite {
         let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
-        Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu }
+        Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu, clock: Clock::PERFECT }
     }
 }
 

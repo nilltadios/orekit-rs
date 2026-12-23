@@ -21,7 +21,9 @@ public final class RustMeasurements {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
-    private static final int SIZE = 216, LINK_SIZE = 216, TURN_SIZE = 192;
+    private static final int SIZE = 392, LINK_SIZE = 304, TURN_SIZE = 192;
+    /** How many numbers besides the state a measurement may depend on, and one between satellites. */
+    static final int PARAMETERS = 16, LINK_PARAMETERS = 7;
 
     private RustMeasurements() { }
 
@@ -35,6 +37,28 @@ public final class RustMeasurements {
     /** How the signal gets to the first satellite: from the other one, from the first one by the other one, or from another one on a known orbit. */
     public enum Way { ONE, TWO, KNOWN }
 
+    /** The counterpart of {@code PolynomialClockModel}: a clock that is ahead by {@code offset + drift t + acceleration t²} (s), {@code t} seconds after the reference. */
+    public record Clock(AbsoluteDate reference, double offset, double drift, double acceleration) { }
+
+    /**
+     * What a measurement with real clocks and stations needs besides. Clocks may be null for perfect ones, offsets for none.
+     * @param clocks of the satellite, the station and the second station; between satellites, of the first and the other one
+     * @param offsets of both stations to the east, to the north and up (m); null between satellites
+     * @param chosen number of each parameter for which derivatives are wanted: 0 to 2 for the clock of the satellite, 3 to 5 for that of the station and 6 to 8 for its offset, 9 to 14 for the same of the second
+     *     station, 15 for the ambiguity; between satellites 0 to 5 for the clocks and 6 for the ambiguity
+     */
+    public record Details(List<Clock> clocks, List<Vector3D> offsets, int... chosen) {
+        long bits() { return Arrays.stream(chosen).mapToLong(i -> 1L << i).sum(); }
+        /** Clocks from byte {@code at} on. */
+        private void write(Arena arena, MemorySegment o, long at) {
+            for (int i = 0; i < clocks.size(); i++) if (clocks.get(i) != null) {
+                Clock c = clocks.get(i);
+                MemorySegment.copy(RustTles.epochs(arena, List.of(c.reference)), 0, o, at + 40 * i, 16);
+                MemorySegment.copy(new double[] {c.offset, c.drift, c.acceleration}, 0, o, JAVA_DOUBLE, at + 40 * i + 16, 3);
+            }
+        }
+    }
+
     /**
      * A measurement of a satellite whose state in GCRF is known at {@code stateDate}.
      * If its acceleration is not zero, what it has more than the central attraction goes on until the signal.
@@ -43,16 +67,18 @@ public final class RustMeasurements {
      * @param axes rotation from GCRF to the frame of right ascension and declination
      * @param second the second station of a turn-around range, the emitter of a bistatic one, or the second receiver, else null
      * @param signal the frequency of the satellite (Hz) for the difference of the frequencies at arrival, wavelength (m) and ambiguity for a phase, else null
+     * @param details null for perfect clocks and stations in place
      */
-    public record Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes, GeodeticPoint second, double[] signal) {
+    public record Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes, GeodeticPoint second, double[] signal,
+        Details details) {
         /** With one station. */
         public Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes) {
-            this(kind, twoWay, date, stateDate, state, station, near, axes, null, null);
+            this(kind, twoWay, date, stateDate, state, station, near, axes, null, null, null);
         }
     }
 
-    /** What the first of two satellites with states in GCRF measures; {@code date} is when the signal arrives there. */
-    public record Between(Link kind, Way way, AbsoluteDate date, List<TimeStampedPVCoordinates> states, double wavelength, double ambiguity) { }
+    /** What the first of two satellites with states in GCRF measures; {@code date} is when the signal arrives there. The details are null for perfect clocks. */
+    public record Between(Link kind, Way way, AbsoluteDate date, List<TimeStampedPVCoordinates> states, double wavelength, double ambiguity, Details details) { }
 
     /** Two ends of a signal, and the dipoles of the emitter and the receiver, in GCRF. If the receiver is a {@code station}, its dipoles are east and north there at {@code date}. */
     public record Turn(Vector3D[] ends, Vector3D[] emitter, Vector3D[] receiver, GeodeticPoint station, AbsoluteDate date) { }
@@ -60,7 +86,10 @@ public final class RustMeasurements {
     /** Two values for each measurement, the second one zero for ranges and their rates. */
     public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false); }
 
-    /** The same two values, each followed by its derivatives with respect to the position and velocity of the satellite; rounded differently, as in Orekit. */
+    /**
+     * The same two values, each followed by its derivatives with respect to the position and velocity of the satellite and to the 16 parameters of {@link Details}, which are zero for those not chosen.
+     * They are rounded differently, as in Orekit.
+     */
     public static double[][] valuesWithDerivatives(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, true); }
 
     static MemorySegment write(Arena arena, List<Measurement> all) {
@@ -81,12 +110,17 @@ public final class RustMeasurements {
             if (m.signal != null) System.arraycopy(m.signal, 0, values, 20, m.signal.length);
             if (m.second != null) System.arraycopy(new double[] {m.second.getLatitude(), m.second.getLongitude(), m.second.getAltitude()}, 0, values, 17, 3);
             MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
+            Details d = m.details;
+            if (d == null) continue;
+            d.write(arena, o, 216);
+            for (int k = 0; k < d.offsets.size(); k++) if (d.offsets.get(k) != null) MemorySegment.copy(d.offsets.get(k).toArray(), 0, o, JAVA_DOUBLE, 336 + 24 * k, 3);
+            o.set(JAVA_LONG, 384, d.bits());
         }
         return in;
     }
 
     private static double[][] run(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, boolean derivatives) {
-        int n = all.size(), size = derivatives ? 112 : 16;
+        int n = all.size(), size = derivatives ? 16 * (7 + PARAMETERS) : 16;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = write(arena, all), out = arena.allocate((long) size * n, 8);
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
@@ -101,9 +135,9 @@ public final class RustMeasurements {
         return result;
     }
 
-    /** One value for each measurement between satellites, or with {@code derivatives} each value followed by its derivatives with respect to position and velocity of the first satellite, then of the second. */
+    /** One value for each measurement between satellites, or with {@code derivatives} each value followed by its derivatives with respect to position and velocity of the first satellite, then of the second, then to the 7 parameters of {@link Details}. */
     public static double[][] links(double mu, List<Between> all, boolean derivatives) {
-        int n = all.size(), size = derivatives ? 104 : 8;
+        int n = all.size(), size = derivatives ? 8 * (13 + LINK_PARAMETERS) : 8;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate((long) LINK_SIZE * n, 8), out = arena.allocate((long) size * n, 8);
             MemorySegment dates = RustTles.epochs(arena, all.stream().flatMap(m -> Stream.of(m.date, m.states.get(0).getDate(), m.states.get(1).getDate())).toList());
@@ -117,6 +151,9 @@ public final class RustMeasurements {
                 MemorySegment.copy(states, 0, o, JAVA_DOUBLE, 56, states.length);
                 o.set(JAVA_DOUBLE, 200, m.wavelength);
                 o.set(JAVA_DOUBLE, 208, m.ambiguity);
+                if (m.details == null) continue;
+                m.details.write(arena, o, 216);
+                o.set(JAVA_LONG, 296, m.details.bits());
             }
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
             if ((int) LINKS.invokeExact(mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");

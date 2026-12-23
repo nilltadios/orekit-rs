@@ -1420,6 +1420,32 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Measurements by stations whose clocks are ahead, without and with derivatives, and a clock model that is changed. */
+    static void clocks() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        GeodeticPoint below = earth.transform(orbit.getPosition(), orbit.getFrame(), start);
+        var stations = new GroundStation[2];
+        for (int i = 0; i < 2; i++) stations[i] = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.05 - 0.1 * i, below.getLongitude(), 0), "station " + i));
+        var satellite = new ObservableSatellite(0);
+        SpacecraftState[] state = {new SpacecraftState(orbit)};
+        var around = new TurnAroundRange(stations[0], stations[1], start, 0, 1, 1, satellite);
+        var arrival = new TDOA(stations[0], stations[1], start, 0, 1, 1, satellite);
+        for (double[] terms : new double[][] {{0, 0}, {1e-3, 0}, {0, 1e-6}}) for (var m : List.of(around, arrival)) {
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            for (int i = 0; i < 2; i++) stations[0].getParametersDrivers().get(i).setValue(terms[i]);
+            double plain = m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0], full = m.estimate(0, 0, state).getEstimatedValue()[0];
+            System.out.printf("%s %s, clock of the first station ahead by %s s, faster by %s: %.12g, with derivatives %.12g, less by %.3g%n", m == around ? "NEW-5" : "NEW-6", m.getMeasurementType(), terms[0], terms[1], plain, full, plain - full);
+        }
+        var clock = new org.orekit.time.clocks.PolynomialClockModel(start, "clock", 1.0);
+        var date = new org.orekit.time.FieldAbsoluteDate<>(org.hipparchus.util.Binary64Field.getInstance(), start);
+        double before = clock.toField(org.hipparchus.util.Binary64::new).getOffset(date).getBias().getReal();
+        clock.getParametersDrivers().get(0).setValue(2.0);
+        System.out.println("NEW-7 a clock ahead by 1 s, as a field model: " + before + "; after a change to 2 s: " + clock.getOffset(start).getBias() + ", as a field model "
+            + clock.toField(org.hipparchus.util.Binary64::new).getOffset(date).getBias().getReal());
+    }
+
     /** A file of laser ranges of a pass over the leap second at the end of 2016, from a station and with a comment in which words start with "na". */
     static void laserRanges() throws java.io.IOException {
         String text = """
@@ -1532,6 +1558,7 @@ public final class UpstreamFindings {
         delayRate();
         twoStations();
         modifiersWithoutDerivatives();
+        clocks();
         laserRanges();
         propellant();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
