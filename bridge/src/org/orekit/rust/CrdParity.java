@@ -130,10 +130,10 @@ public final class CrdParity {
             for (Path path : files.filter(p -> !p.getFileName().toString().contains("cpf")).sorted().toList()) {
                 List<String> lines = Files.readAllLines(path);
                 long values = 0, bad = 0;
-                int both = 0, refused = 0, skipped = 0;
+                int both = 0, refused = 0;
                 for (int i = 0; i <= n; i++) {
                     byte[] file = (i == 0 ? String.join("\n", lines) + "\n" : changed(r, lines)).getBytes(StandardCharsets.UTF_8);
-                    String java = null, rust = null;
+                    String java = null, rust = null, why = "";
                     List<AbsoluteDate> dates = List.of();
                     try {
                         var weather = new CRDParser(TimeScalesFactory.getUTC()).parse(new DataSource("file", () -> new ByteArrayInputStream(file))).getDataBlocks().stream().flatMap(b -> b.getMeteoData().getData().stream()).toList();
@@ -141,8 +141,12 @@ public final class CrdParity {
                         if (!weather.isEmpty()) dates = r.ints(6, 0, weather.size()).mapToObj(k -> weather.get(k).getDate().shiftedBy(r.nextInt(3) == 0 ? 0 : 400 * (r.nextDouble() - 0.5))).toList();
                         java = orekit(file, dates);
                     } catch (RuntimeException | IOException e) { }
-                    try { rust = RustCrd.text(ctx, file, dates); } catch (IOException e) { if (i == 0 && java != null) System.out.println("  " + path.getFileName() + ": " + e.getMessage()); }
-                    if (rust == null) { if (java == null) refused++; else skipped++; continue; }
+                    try { rust = RustCrd.text(ctx, file, dates); } catch (IOException e) { why = e.getMessage(); }
+                    if (rust == null) {
+                        if (java == null) { refused++; continue; }
+                        if (bad++ < 3) System.out.println("  only Rust refuses " + path.getFileName() + " " + i + ": " + why);
+                        continue;
+                    }
                     both++;
                     if (java == null) { if (bad++ < 3) System.out.println("  only Orekit refuses " + path.getFileName() + " " + i); continue; }
                     String[] a = java.split("[|\n]", -1), b = rust.split("[|\n]", -1);
@@ -154,7 +158,7 @@ public final class CrdParity {
                     if (bad < 4) System.out.printf("  %s %d, value %d after %s: Orekit %s, Rust %s%n", path.getFileName(), i, k, Arrays.toString(Arrays.copyOfRange(a, Math.max(0, k - 4), k)), k < a.length ? a[k] : "", k < b.length ? b[k] : "");
                 }
                 failures += bad;
-                System.out.printf("%-4s %s: %d files, %,d values, %d files differ (%d refused by both, %d by Rust only, as Orekit skips lines)%n", bad == 0 ? "PASS" : "FAIL", path.getFileName(), both, values, bad, refused, skipped);
+                System.out.printf("%-4s %s: %d files, %,d values, %d files differ (%d refused by both)%n", bad == 0 ? "PASS" : "FAIL", path.getFileName(), both, values, bad, refused);
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

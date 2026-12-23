@@ -445,7 +445,8 @@ codes of 10 to 15 bits, and without block mode it takes the first new code for 2
 -1, which means the end of the stream. `java.util.zip` reads that way, so a `.gz.Z` file fails with "returned value out of range -1..255".
 
 **NEW-7. Leap seconds can be lost.** `UTCTAIHistoryFilesLoader` skips lines that it does not recognize. With `37 s` instead of `37s` in the last line of
-`UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same.
+`UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same. Both also read some damaged lines:
+the last day in a line of `UTC-TAI.history` may be missing or be several numbers, and `20.0 46137.1` in `LeapSecond.dat` is taken for three numbers.
 
 ## Small or internal
 

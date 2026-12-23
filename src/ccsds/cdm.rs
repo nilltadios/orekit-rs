@@ -288,7 +288,7 @@ impl Reader<'_> {
         self.open(n)?;
         let context = Context { utc: self.core.utc, system: Some("UTC"), origin: None };
         let block = self.blocks[n as usize].as_mut().ok_or("no object is open")?;
-        if t.name == "COV_CONFIDENCE_METHOD" { block.require(&["COV_CONFIDENCE"])?; }
+        if t.name == "COV_CONFIDENCE_METHOD" { block.present(&["COV_CONFIDENCE"])?; }
         block.take(t, &context)
     }
 

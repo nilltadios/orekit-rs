@@ -62,6 +62,11 @@ public final class OrbexParity {
         return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    /** The seconds of the last date with an exponent: Orekit skips such a line, and takes what follows for the date before. */
+    static byte[] exponent(byte[] file) {
+        return new String(file, StandardCharsets.UTF_8).replaceFirst("(?s)(.*\n## [^\n]*\\.\\d+)\\d{4}( +\\d+)", "$1e000$2").getBytes(StandardCharsets.UTF_8);
+    }
+
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
         Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/sinex/orbex");
@@ -73,13 +78,19 @@ public final class OrbexParity {
                 long values = 0, bad = 0;
                 Map<String, Integer> outcomes = new TreeMap<>();
                 for (int i = 0; i <= n; i++) {
-                    byte[] file = i == 0 ? original : i % 2 == 0 ? changed(r, original) : EphemerisFileParity.damaged(original, r, 400);
+                    byte[] file = i == 0 ? original : i == 1 ? exponent(original) : i == 3 ? new String(original, StandardCharsets.UTF_8).replaceFirst("(\n LIST_OF_REC_TYPES +)[A-Z][^\n]*", "$1").getBytes(StandardCharsets.UTF_8) : i % 2 == 0 ? changed(r, original) : EphemerisFileParity.damaged(original, r, 400);
                     String java = null, rust = null, why = "";
                     try { java = orekit(file); } catch (RuntimeException e) { }
                     try { rust = RustOrbex.text(ctx, file); } catch (IOException e) { why = e.getMessage(); }
                     String reason = why;
                     boolean stricter = STRICTER.stream().anyMatch(reason::contains);
-                    if (i == 0 && java != null && rust == null) System.out.println("note " + path.getFileName() + ": only Rust refuses it: " + why);
+                    // Orekit must skip the line that Rust cannot read; nothing else may be wrong in the files of the tests
+                    if (java != null && (reason.contains("cannot read the record") || reason.contains("not a date: ##"))) try { stricter = java.equals(orekit(EphemerisFileParity.withoutLine(file, reason))); } catch (RuntimeException e) { stricter = false; }
+                    // only for a file without a second line, which is empty for Orekit
+                    else if (java != null && reason.contains("not the second line")) stricter = java.equals(orekit(Arrays.copyOf(file, new String(file, StandardCharsets.ISO_8859_1).indexOf('\n') + 1)));
+                    // Orekit reads units with too large numbers wrongly
+                    else if (java != null && reason.contains("unknown unit")) stricter = reason.matches("(?s).*\\d{10}.*");
+                    else if (i == 0) stricter = false;
                     outcomes.merge(java == null ? rust == null ? "refused by both" : "refused by Orekit only" : rust == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
                     if (java == null && rust == null || java != null && rust == null && stricter) continue;
                     String[] a = String.valueOf(java).split("[|\n]", -1), b = String.valueOf(rust).split("[|\n]", -1);

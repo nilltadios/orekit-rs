@@ -202,6 +202,7 @@ try EphemerisFile $m "if v.day_of_year < last { year += 1; }" ""
 try EphemerisFile $m "whole(after)? as f64 / 10_i64.pow(places as u32) as f64" "whole(after)? as f64 * 0.1_f64.powi(places as i32)"
 m=src/orbex.rs
 try Orbex $m "Rotation { q0: -q.q0, ..q }" "Rotation { q1: -q.q1, q2: -q.q2, q3: -q.q3, ..q }"
+try Orbex $m "i == 5 && matches!(c, b'-' | b'.')" "i == 5"
 try Orbex $m "values[i] * u)" "values[i] / (1.0 / u))"
 try Orbex $m "t.get(..length)?" "t.get(..26)?"
 try Orbex $m ".all(|(c, flag)| c == b' ' || c == flag)" ".all(|(c, _)| c != b'-')"
