@@ -41,7 +41,7 @@ public final class RustMeanElements {
             MemorySegment s = arena.allocate(112, 8);
             s.set(JAVA_DOUBLE, 0, mu);
             UnnormalizedSphericalHarmonicsProvider[] fields = {zonal, tesseral, j2Squared};
-            for (int i = 0; i < 3; i++) s.set(ADDRESS, 8 + 8 * i, fields[i] == null ? MemorySegment.NULL : field(arena, fields[i]));
+            for (int i = 0; i < 3; i++) s.set(ADDRESS, 8 + 8 * i, fields[i] == null ? MemorySegment.NULL : RustMeanElements.write(arena, fields[i], fieldDate));
             s.set(ADDRESS, 32, ephemeris == null ? MemorySegment.NULL : ephemeris.handle);
             s.set(ADDRESS, 40, weather == null ? MemorySegment.NULL : weather.handle);
             MemorySegment.copy(new double[] {rate, radius, flattening, bulge, minStep, maxStep}, 0, s, JAVA_DOUBLE, 48, 6);
@@ -50,23 +50,24 @@ public final class RustMeanElements {
             s.set(JAVA_INT, 104, wanted == PropagationType.OSCULATING ? 1 : 0);
             return s;
         }
+    }
 
-        private MemorySegment field(Arena arena, UnnormalizedSphericalHarmonicsProvider f) {
-            int degree = f.getMaxDegree(), width = degree + 1;
-            var harmonics = f.onDate(fieldDate);
-            MemorySegment s = arena.allocate(40, 8), c = arena.allocate(JAVA_DOUBLE, (long) width * width), sn = arena.allocate(JAVA_DOUBLE, (long) width * width);
-            for (int n = 0; n <= degree; n++) for (int m = 0; m <= Math.min(n, f.getMaxOrder()); m++) {
-                c.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedCnm(n, m));
-                sn.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedSnm(n, m));
-            }
-            s.set(JAVA_DOUBLE, 0, f.getMu());
-            s.set(JAVA_DOUBLE, 8, f.getAe());
-            s.set(JAVA_INT, 16, degree);
-            s.set(JAVA_INT, 20, f.getMaxOrder());
-            s.set(ADDRESS, 24, c);
-            s.set(ADDRESS, 32, sn);
-            return s;
+    /** A gravity field as it is at a date. */
+    static MemorySegment write(Arena arena, UnnormalizedSphericalHarmonicsProvider f, AbsoluteDate date) {
+        int degree = f.getMaxDegree(), width = degree + 1;
+        var harmonics = f.onDate(date);
+        MemorySegment s = arena.allocate(40, 8), c = arena.allocate(JAVA_DOUBLE, (long) width * width), sn = arena.allocate(JAVA_DOUBLE, (long) width * width);
+        for (int n = 0; n <= degree; n++) for (int m = 0; m <= Math.min(n, f.getMaxOrder()); m++) {
+            c.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedCnm(n, m));
+            sn.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedSnm(n, m));
         }
+        s.set(JAVA_DOUBLE, 0, f.getMu());
+        s.set(JAVA_DOUBLE, 8, f.getAe());
+        s.set(JAVA_INT, 16, degree);
+        s.set(JAVA_INT, 20, f.getMaxOrder());
+        s.set(ADDRESS, 24, c);
+        s.set(ADDRESS, 32, sn);
+        return s;
     }
 
     /** Mean elements a, ex, ey, hx, hy, mean longitude argument, and mass, at a date. */

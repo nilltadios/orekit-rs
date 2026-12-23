@@ -286,6 +286,20 @@ impl Orbit {
         Some(Self::accept(variables, values, rates, self.mu))
     }
 
+    /// Equinoctial elements with the true longitude argument.
+    pub(crate) fn equinoctial(&self) -> Option<[f64; 6]> { self.common().map(|c| c.values) }
+
+    /// Mean longitude argument.
+    pub(crate) fn mean_longitude(&self) -> Option<f64> {
+        let y = &self.values;
+        Some(match self.variables {
+            Variables::Cartesian => { let q = self.equinoctial()?; Equinoctial::new(q, Anomaly::True).angle(Anomaly::Mean) }
+            Variables::Keplerian(_) => y[3] + y[4] + self.angle(Anomaly::Mean)?.0,
+            Variables::Circular(_) => self.angle(Anomaly::Mean)?.0 + y[4],
+            Variables::Equinoctial(_) => self.angle(Anomaly::Mean)?.0,
+        })
+    }
+
     fn common(&self) -> Option<Common> {
         let (y, d) = (self.values, self.rates);
         let zero = [0.0; 6];

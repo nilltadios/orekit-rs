@@ -1,6 +1,7 @@
 //! From mean to osculating elements by the short-period terms, and back.
 use super::tesseral::turn;
 use super::{to_inertial, Auxiliary, Averaged, Elements, Forces, State};
+use crate::analytical::Search;
 use crate::bodies::Moment;
 use crate::frames::Earth;
 use crate::math::fast::{hypot, normalize_angle, sin_cos};
@@ -38,7 +39,7 @@ enum Angle {
 
 /// Differences between osculating and mean elements, interpolated between a few dates.
 #[derive(Clone)]
-pub struct ShortPeriods<'a> { earth: &'a Earth, dates: Vec<Epoch>,
+pub struct ShortPeriods<'a> { earth: Option<&'a Earth>, dates: Vec<Epoch>,
     /// For each force the factors of its terms, for each date.
     terms: Vec<(Angle, Vec<Vec<Elements>>)> }
 
@@ -65,7 +66,7 @@ impl<'a> Averaged<'a> {
 }
 
 impl<'a> ShortPeriods<'a> {
-    pub(super) fn none(earth: &'a Earth) -> Self { Self { earth, dates: Vec::new(), terms: Vec::new() } }
+    pub(super) fn none(earth: Option<&'a Earth>) -> Self { Self { earth, dates: Vec::new(), terms: Vec::new() } }
 
     /// Osculating elements for mean ones.
     pub(super) fn add_to(&self, date: Epoch, orbit: &Orbit, mass: f64) -> State {
@@ -124,24 +125,31 @@ pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Option<
     Some(Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]))
 }
 
+/// When Orekit stops looking for mean elements, unless told otherwise.
+pub(super) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
+
 /// Mean elements for osculating ones, by iteration. `None` below the Earth's surface, or if it does not converge.
-pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> { converted(forces, date, osculating).map(|(orbit, _)| orbit.state(osculating[6])) }
+pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> {
+    Some(converted(forces, date, Orbit::mean(osculating), osculating[6], SEARCH)?.0.state(osculating[6]))
+}
+
+/// The same for elements with any longitude and another limit.
+pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, mass: f64, search: Search) -> Option<Equinoctial> {
+    Some(converted(forces, date, Orbit(osculating), mass, search)?.0.0)
+}
 
 /// The same as an orbit, with the averaged equations it was made with.
-pub(super) fn converted<'a>(forces: Forces<'a>, date: Epoch, osculating: &State) -> Option<(Orbit, Averaged<'a>)> {
-    const THRESHOLD: f64 = 1.0e-13;
+pub(super) fn converted<'a>(forces: Forces<'a>, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<(Orbit, Averaged<'a>)> {
     const RADIUS: f64 = 6378136.6;
-    if osculating[0] < RADIUS { return None; }
-    let mass = osculating[6];
-    let given = Orbit::mean(osculating);
+    if given.0.a < RADIUS { return None; }
     let longitude = given.longitude(Anomaly::True);
     let Equinoctial { a, ex, ey, hx, hy, .. } = given.0;
-    let (for_e, for_h) = (THRESHOLD * (1.0 + hypot(ex, ey)), THRESHOLD * (1.0 + hypot(hx, hy)));
-    let limits = [THRESHOLD * a.abs(), for_e, for_e, for_h, for_h, THRESHOLD * PI];
+    let (for_e, for_h) = (tolerance * (1.0 + hypot(ex, ey)), tolerance * (1.0 + hypot(hx, hy)));
+    let limits = [tolerance * a.abs(), for_e, for_e, for_h, for_h, tolerance * PI];
     let mut elements = [a, ex, ey, hx, hy, longitude];
     let mut mean = given;
-    let mut averaged = Averaged::new(forces, date, osculating, true)?;
-    for _ in 0..200 {
+    let mut averaged = Averaged::new(forces, date, &given.state(mass), true)?;
+    for _ in 0..limit {
         averaged = averaged.again(date, &mean.state(mass), true)?;
         let updated = averaged.short_periods(&[(date, mean, mass)]).add_to(date, &mean, mass);
         if !Auxiliary::of(&updated).is_elliptic() { return None; }

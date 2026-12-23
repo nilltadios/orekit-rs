@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of interpolation and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -249,4 +249,37 @@ m=src/orbits/orbit.rs
 try Stored $m "memory: Some([[y[1], y[2], x], [d[1], d[2], rate]])" "memory: None"
 try Stored $m "if is_fall(p, v) { return None; }
                 let mut values" "let mut values"
+m=src/analytical/glonass.rs
+try Almanac $m "let flattening = 1.0 / (a * (-(e * e) + 1.0) * (1.0 / RADIUS));" "let flattening = RADIUS / (a * (-(e * e) + 1.0));"
+try Almanac $m "1.0 / (period * (1.0 / (2.0 * ICD_PI)))" "(2.0 * ICD_PI) / period"
+try Almanac $m "const ICD_PI: f64 = 3.14159265358979;" "const ICD_PI: f64 = PI;"
+try Almanac $m "(t.v * (1.0 / mean_period)).floor()" "(t.v * (1.0 / mean_period)).trunc()"
+try Almanac $m "plus(-(orbit * orbit * self.period_rate))" "plus(0.0)"
+try Almanac $m "else if l.v == e.v { Second::constant(0.5 * ICD_PI) }" "else if l.v == e.v && h.v == 0.0 { Second::ZERO }"
+try Almanac $m "if self.day == 27 { 1460 } else { 1461 }" "1461"
+try Almanac $m "cycle as f32 + 0.5)" "cycle as f32 + 0.49)"
+try Almanac $m "if (a - last).abs() <= 0.01" "if (a - last).abs() <= 0.001"
+try Almanac $m "Second::combine([sa, ca], [cb, sb])" "sa * cb + ca * sb"
+try Almanac $m "x.compose([t, slope, 2.0 * slope * t])" "x.compose([t, slope, slope * t])"
+try Almanac $m "-1.0 / (4.5 * (c * c) * x.v)" "-1.0 / (4.5 * (c * (c * x.v)))"
+try Almanac $m "open.v + x.v * x.v / 6.0 >= 0.1" "open.v + x.v * x.v / 6.0 >= 0.4"
+try Almanac $m "for _ in 0..2 {
+        let (s, c) = x" "for _ in 0..3 {
+        let (s, c) = x"
+m=src/analytical/intelsat.rs
+try Almanac $m "const HALF_DEGREE: f64 = 0.0087266462;" "const HALF_DEGREE: f64 = std::f64::consts::PI / 360.0;"
+try Almanac $m "* (1.0 / 86400.0)" "* (1.0 / 86400.0 * (1.0 + f64::EPSILON))"
+try Almanac $m "3.0 * (rate - m1)" "3.0 * rate"
+try Almanac $m "* size * 1000.0" "* (size * 1000.0)"
+try Almanac $m "- c2 * (lat_c * lat_s)" "- c2 * lat_c * lat_s"
+m=src/analytical/averaged.rs
+try Almanac $m "(MU / (a * a * a)).sqrt()" "(MU / a).sqrt() / a"
+try Almanac $m "if let Some(x) = found {" "if let (Some(x), false) = (found, true) {"
+try Almanac $m ".convert(orbit.variables)?;
+                let [a, ex" ".convert(o.variables)?;
+                let [a, ex"
+m=src/dsst/osculating.rs
+try Almanac $m "for _ in 0..limit {" "for _ in 0..200 {"
+m=src/analytical/mod.rs
+try Almanac $m "for _ in 0..search.limit {" "for _ in 0..=search.limit {"
 exit $missed

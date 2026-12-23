@@ -13,7 +13,7 @@ use std::slice;
 pub struct Field { mu: f64, radius: f64, degree: i32, order: i32, c: *const f64, s: *const f64 }
 
 impl Field {
-    unsafe fn harmonics(&self) -> Harmonics {
+    pub(super) unsafe fn harmonics(&self) -> Harmonics {
         let width = self.degree as usize + 1;
         let rows = |all: *const f64| unsafe { slice::from_raw_parts(all, width * width) }.chunks(width).map(<[f64]>::to_vec).collect();
         Harmonics { mu: self.mu, radius: self.radius, degree: self.degree as usize, order: self.order as usize, c: rows(self.c), s: rows(self.s) }
@@ -57,7 +57,7 @@ impl<'a> Shared<'a> {
 
     fn forces(&self, job: &Job) -> Forces<'_> {
         let (earth, &Settings { mu, radius, flattening, ephemeris, rate, .. }) = (&self.ctx.earth, self.set);
-        Forces { mu, zonal: self.zonal.as_ref(), tesseral: self.tesseral.as_ref().map(|f| (f, rate)), j2_squared: self.j2_squared.as_ref(), earth,
+        Forces { mu, zonal: self.zonal.as_ref(), tesseral: self.tesseral.as_ref().map(|f| (f, rate)), j2_squared: self.j2_squared.as_ref(), earth: Some(earth),
             bodies: ephemeris.map(|e| (e, self.bodies.as_slice())),
             sunlight: ephemeris.filter(|_| job.area != 0.0).map(|e| (Sunlight { area: job.area, reflection: job.reflection, radius, flattening }, e)),
             drag: self.air.filter(|_| job.drag_area != 0.0).map(|atmosphere|

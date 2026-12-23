@@ -522,6 +522,14 @@ for a date half a second after the end (stopped waiting after 5 s). It returns f
 **NEW-6. `Ephemeris` accepts states in any order but reports wrong dates.** With states at 120, 0, 180 and 60 s, `getMinDate` gives 120 s and `getMaxDate` 60 s, although
 the state at 150 s is found.
 
+**NEW-7. `GLONASSAnalyticalPropagator` puts a perigee at the node a quarter turn away.** Where the corrected eccentricity vector points along the node to the last digit,
+the argument of perigee becomes pi/2, or -pi/2 if it points away from it. With an eccentricity of 0.01, the position is then 717 km from that for a perigee
+1e-9 rad before or after.
+
+**NEW-8. A GLONASS almanac of day 27 counts its days differently.** `GLONASSAnalyticalPropagator` takes an interval of 1460 days instead of 1461 if the number of the day
+within four years, not of the interval, is 27. The same elements dated 26, 27 and 28 January 2024 give the same Earth-fixed position 700 days later; 800 days later, that
+of 27 January is 20,000 km from the two others.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

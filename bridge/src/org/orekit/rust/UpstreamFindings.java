@@ -1500,6 +1500,33 @@ public final class UpstreamFindings {
             ephemeris.getMaxDate().durationFrom(date), ephemeris.propagate(date.shiftedBy(150)).getDate().durationFrom(date));
     }
 
+    private static org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagator glonass(int day, double pa) {
+        return new org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagatorBuilder(
+            new org.orekit.propagation.analytical.gnss.data.GLONASSAlmanac(1, 0, day, 1, 2024, 20000, 1, 0, pa, 0.01, 0, 0, 0, 0, 0)).eci(FramesFactory.getGCRF()).ecef(FramesFactory.getGCRF()).build();
+    }
+
+    /** NEW-7 and NEW-8: GLONASS satellites from almanacs. */
+    static void glonassAlmanacs() {
+        java.util.function.DoubleFunction<Vector3D> position = pa -> {
+            var propagator = glonass(1, pa);
+            return propagator.propagateInEcef(propagator.getGLONASSOrbitalElements().getDate().shiftedBy(5000)).getPosition();
+        };
+        // the corrections by J2 move the perigee, so the almanac's own is searched for
+        double at = java.util.stream.IntStream.range(0, 4_000_000).parallel().mapToObj(i -> -0.02 + i * 1e-8)
+            .map(pa -> new double[] {pa, position.apply(pa).distance(position.apply(pa - 1e-8))}).max(Comparator.comparingDouble(x -> x[1])).orElseThrow()[0];
+        System.out.printf("NEW-7 GLONASS almanac with eccentricity 0.01, 5000 s after the node:%n");
+        for (double pa : new double[] {at - 1e-6, at - 1e-9, at, at + 1e-9, at + 1e-6})
+            System.out.printf("NEW-7   perigee %.17g rad: %.3f km from the position for %.17g rad%n", pa, position.apply(pa).distance(position.apply(at - 2e-6)) / 1000, at - 2e-6);
+        for (int day : new int[] {26, 27, 28}) {
+            var propagator = glonass(day, 1);
+            var node = propagator.getGLONASSOrbitalElements().getDate();
+            System.out.printf("NEW-8 GLONASS almanac of %d January 2024, Earth-fixed position (km) after 700 days: %s, after 800 days: %s%n", day,
+                kilometres(propagator.propagateInEcef(node.shiftedBy(700 * 86400.0)).getPosition()), kilometres(propagator.propagateInEcef(node.shiftedBy(800 * 86400.0)).getPosition()));
+        }
+    }
+
+    private static String kilometres(Vector3D p) { return "%.0f %.0f %.0f".formatted(p.getX() / 1000, p.getY() / 1000, p.getZ() / 1000); }
+
     private static StateCovariance mapped(Orbit from, Orbit to, StateCovariance covariance) {
         var handler = new LinearKeplerianCovarianceHandler(covariance);
         handler.init(new SpacecraftState(from), to.getDate(), 60);
@@ -1514,6 +1541,7 @@ public final class UpstreamFindings {
         partials();
         covariancesBetweenDates();
         storedOrbits();
+        glonassAlmanacs();
         shadow();
         ccsdsMessages();
         ephemerisFiles();
