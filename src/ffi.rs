@@ -159,6 +159,31 @@ pub unsafe extern "C" fn orekit_rs_from_calendar(ctx: &Context, id: i32, n: usiz
     0
 }
 
+/// Makes element sets for `n` states in TEME. The lines (138 bytes each) are those of a template before and the result after; `states` holds
+/// positions and velocities before, and mean motion, e, i, argument of perigee, node and mean anomaly after. Returns how many failed: their
+/// numbers become NaN and their lines blank.
+/// # Safety
+/// All pointers must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tles_from_states(ctx: &Context, n: usize, epochs: *const Epoch, lines: *mut [u8; 138], states: *mut [f64; 6]) -> i64 {
+    let (epochs, lines, states) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(lines, n), slice::from_raw_parts_mut(states, n)) };
+    let utc = &ctx.earth.utc;
+    let mut failed = 0;
+    for ((&epoch, text), state) in epochs.iter().zip(lines).zip(states) {
+        let [x, y, z, vx, vy, vz] = *state;
+        let made = std::str::from_utf8(text).ok().filter(|s| s.is_ascii()).and_then(|s| {
+            let template = Tle::parse(&s[..69], &s[69..], utc).ok()?;
+            let t = Tle::from_state(&template, epoch, Vector3::new(x, y, z), Vector3::new(vx, vy, vz), utc, Tle::SEARCH).ok()?;
+            Some((t.lines(s)?.concat(), [t.mean_motion, t.e, t.i, t.pa, t.raan, t.mean_anomaly]))
+        });
+        match made {
+            Some((s, e)) => { text.copy_from_slice(s.as_bytes()); *state = e; }
+            None => { *text = [b' '; 138]; *state = [f64::NAN; 6]; failed += 1; }
+        }
+    }
+    failed
+}
+
 /// Parses `n` element sets, each given as 138 ASCII bytes (both 69-character lines), and prepares their models.
 /// On failure returns null and writes the index of the bad set to `bad`.
 /// # Safety

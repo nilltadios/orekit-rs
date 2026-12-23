@@ -40,7 +40,8 @@ propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTe
   DSSTJ2SquaredClosedForm=.5 DSSTJ2SquaredClosedFormContext=.6 ZeisModel=.4 DSSTNewtonianAttraction=.4 DSSTNewtonianAttractionContext=.6 ForceModelContext
 propagation/semianalytical/dsst/utilities: AuxiliaryElements=.6 CjSjCoefficient CoefficientsFactory=.6 GHmsjPolynomials GHIJjsPolynomials LnsCoefficients ShortPeriodicsInterpolatedCoefficient=.5 AbstractInterpolationGrid FixedNumberInterpolationGrid GammaMnsFunction JacobiPolynomials=.7 NewcombOperators UpperBounds=.6
 propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear=.8 HansenThirdBodyLinear=.8 HansenUtilities HansenZonalLinear=.8
-propagation/conversion/osc2mean: DSSTTheory=.5 FixedPointConverter=.6
+propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil=.5 TleGenerationAlgorithm=.2
+propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6
 propagation/conversion: NumericalPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7

@@ -19,7 +19,7 @@ pub struct Tle {
     pub mean_anomaly: f64,
     pub bstar: f64,
     pub element_number: u32,
-    pub revolution: u32,
+    pub revolution: i32,
 }
 
 /// Fixed-column reader; blanks inside a field stand for zeros.
@@ -59,11 +59,14 @@ impl Line<'_> {
         if !s.is_ascii() || s.len() != 69 || s.as_bytes()[0] != b'0' + self.1 as u8 {
             return Err(format!("TLE line {}: wrong length or line number", self.1));
         }
-        let sum: u32 = s.bytes().take(68).map(|c| match c { b'0'..=b'9' => (c - b'0') as u32, b'-' => 1, _ => 0 }).sum();
-        if s.as_bytes()[68] != b'0' + (sum % 10) as u8 { return Err(format!("TLE line {}: checksum should be {}", self.1, sum % 10)); }
+        let sum = checksum(s);
+        if s.as_bytes()[68] != b'0' + sum as u8 { return Err(format!("TLE line {}: checksum should be {sum}", self.1)); }
         Ok(())
     }
 }
+
+/// Of the first 68 characters.
+pub(super) fn checksum(line: &str) -> u32 { line.bytes().take(68).map(|c| match c { b'0'..=b'9' => (c - b'0') as u32, b'-' => 1, _ => 0 }).sum::<u32>() % 10 }
 
 impl Tle {
     pub fn parse(line1: &str, line2: &str, utc: &Utc) -> Result<Self, String> {
@@ -93,7 +96,7 @@ impl Tle {
             mean_anomaly: to_radians(l2.float(43, 8)?),
             bstar: l1.implied(53)?,
             element_number: l1.int(64, 4)?,
-            revolution: l2.int(63, 5)?,
+            revolution: l2.int(63, 5)? as i32,
         })
     }
 }

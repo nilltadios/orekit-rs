@@ -10,7 +10,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 |---|---|---|
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
-| Two-line elements, SGP4 and SDP4 (TEME output) | `src/tle` | `TleParity` |
+| Two-line elements, SGP4 and SDP4 (TEME output); elements for a state, and their text | `src/tle` | `TleParity` |
 | Earth orientation (`finals`, `finals2000A`, EOP C04 text files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity` |
 | GCRF, EME2000, MOD, TOD, GTOD, CIRF, TIRF, ITRF (from equinox or CIO) with IERS 1996, 2003 and 2010; TEME, Veis 1950, ecliptic, PZ-90.11 | `src/frames` | `FrameParity`, `EarthFramesParity` |
 | Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
@@ -113,7 +113,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits, collisions and mean elements |
+| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits, collisions, mean elements and two-line elements for states |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |

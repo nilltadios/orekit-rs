@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions and of mean elements notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -131,4 +131,11 @@ m=src/dsst/coefficients.rs
 try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
 try MeanElements src/math/polynomial.rs "slope * x + value" "linear_combination([slope, value], [x, 1.0])"
 try MeanElements src/dsst.rs "atan((x.q * x.q + x.p * x.p).sqrt())" "atan((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON))"
+m=src/tle/generation.rs
+try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
+try Tle $m "-w.y / (1.0 + w.z)" "-w.y * (1.0 / (1.0 + w.z))"
+try Tle $m "bstar: 0.0, ..template" "..template"
+try Tle $m "Anomaly::True).ok_or" "Anomaly::Mean).ok_or"
+try Tle $m "size < 1.0e-9 { -9 }" "size < 1.0e-6 { -6 }"
+try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"
 exit $missed

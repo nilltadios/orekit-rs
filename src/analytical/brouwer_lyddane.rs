@@ -247,21 +247,21 @@ impl Model for BrouwerLyddane {
 }
 
 /// Whether these are elements of an orbit.
-fn check(k: &Keplerian) -> Result<(), Rejected> {
+pub(crate) fn check(k: &Keplerian) -> Result<(), Rejected> {
     if k.a * (1.0 - k.e) < 0.0 { return Err(Rejected::ConicMismatch); }
     if k.e < 0.0 { return Err(Rejected::NegativeEccentricity); }
     if k.a <= 0.0 && 1.0 + k.e * cos(k.angle(Anomaly::True)) <= 0.0 { return Err(Rejected::AnomalyOutOfRange); }
     Ok(())
 }
 
-fn equinoctial(k: &Keplerian) -> [f64; 6] {
+pub(crate) fn equinoctial(k: &Keplerian) -> [f64; 6] {
     let perigee = k.perigee + k.node;
     let [hx, hy] = inclination_vector(k.i, k.node);
     [k.a, k.e * cos(perigee), k.e * sin(perigee), hx, hy, perigee + k.angle(Anomaly::True)]
 }
 
 /// Position and velocity for equinoctial elements with true longitude argument.
-fn state([a, ex, ey, hx, hy, l]: [f64; 6], mu: f64) -> (Vector3, Vector3) {
+pub(crate) fn state([a, ex, ey, hx, hy, l]: [f64; 6], mu: f64) -> (Vector3, Vector3) {
     let (hx2, hy2) = (hx * hx, hy * hy);
     let f = 1.0 / (1.0 + hx2 + hy2);
     let u = [(1.0 + hx2 - hy2) * f, 2.0 * hx * hy * f, -2.0 * hy * f];
