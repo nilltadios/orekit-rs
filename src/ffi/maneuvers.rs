@@ -1,6 +1,7 @@
 //! Manoeuvres and attitudes. An attitude is given by a number: 0 constant, 1 towards the point of the ellipsoid right
 //! below, 2 towards the Earth's centre, 3 and up for the local axes of `AXES`. A rotation is the constant
 //! attitude, or what follows the local axes.
+use super::events::Watched;
 use super::{propagate_batch, Context, Job, Settings};
 use crate::attitude::Attitude;
 use crate::lof::{Axes, Lof};
@@ -12,7 +13,7 @@ use crate::propagation::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 use crate::time::Epoch;
 use std::slice;
 
-fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<Attitude> {
+pub(super) fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<Attitude> {
     let q = Rotation::new(q[0], q[1], q[2], q[3]);
     Some(match id {
         0 => Attitude::Fixed(q),
@@ -53,8 +54,15 @@ pub struct Maneuver {
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_propagate_maneuvers(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver) -> i64 {
-    let Some(all) = collect(ctx, set, n, unsafe { slice::from_raw_parts(maneuvers, count) }) else { return -2 };
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, None) }
+    unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, count, maneuvers, None) }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn propagate_maneuvers(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
+    out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver, watch: Option<&Watched>) -> i64 {
+    let maneuvers = if count == 0 { &[] } else { unsafe { slice::from_raw_parts(maneuvers, count) } };
+    let Some(all) = collect(ctx, set, n, maneuvers) else { return -2 };
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, None, watch) }
 }
 
 /// The manoeuvres of each of `n` satellites, or nothing if there are none at all; `None` if one is not understood.

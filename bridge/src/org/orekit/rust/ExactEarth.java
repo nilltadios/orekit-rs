@@ -14,9 +14,18 @@ import org.orekit.utils.IERSConventions;
 final class ExactEarth implements TransformProvider {
     private final TransformProvider cirf, tirf, itrf;
     private final TimeScalarFunction era;
+    private final boolean direct;
     final TimeScale ut1;
 
-    ExactEarth(boolean tides) throws Exception {
+    ExactEarth(boolean tides) throws Exception { this(tides, false); }
+
+    /**
+     * @param direct whether transforms with derivatives are composed of those of the frames between, which works without tides
+     * only, or are the plain transform with its rates; the last bits differ
+     */
+    ExactEarth(boolean tides, boolean direct) throws Exception {
+        if (tides && direct) throw new IllegalArgumentException("with tides the angle of the original has no cache");
+        this.direct = direct;
         Frame f = FramesFactory.getITRF(IERSConventions.IERS_2010, !tides);
         itrf = peel(f); tirf = peel(f.getParent()); cirf = peel(f.getParent().getParent());
         EOPHistory h = FramesFactory.getEOPHistory(IERSConventions.IERS_2010, !tides);
@@ -43,6 +52,7 @@ final class ExactEarth implements TransformProvider {
     }
 
     @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) {
+        if (direct) return new FieldTransform<>(d, cirf.getTransform(d), new FieldTransform<>(d, tirf.getTransform(d), itrf.getTransform(d)));
         // the time derivative is that of the plain transform
         AbsoluteDate date = d.toAbsoluteDate();
         return new FieldTransform<>(d.getField(), getTransform(date)).shiftedBy(d.durationFrom(date));

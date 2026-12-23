@@ -1,7 +1,8 @@
 //! Equinoctial elements, regular for circular and equatorial orbits (except retrograde equatorial ones).
-use super::{argument, mean_motion, Anomaly, Elements, Partials, Response};
-use crate::math::fast::{atan2, sin_cos};
+use super::{argument, mean_motion, Anomaly, Elements, Keplerian, Partials, Response};
+use crate::math::fast::{atan2, sin_cos, tan};
 use crate::math::Vector3;
+use std::f64::consts::PI;
 
 /// Semi-major axis (m), eccentricity vector (ex, ey), inclination vector (hx, hy) and longitude argument (rad),
 /// for elliptic orbits.
@@ -12,6 +13,15 @@ impl Equinoctial {
     /// Converts a longitude argument.
     pub fn convert(from: Anomaly, x: f64, ex: f64, ey: f64, to: Anomaly) -> f64 {
         argument::convert(from, x, ex, ey, to, |x, ex_sin, ey_cos| x - ex_sin + ey_cos)
+    }
+
+    /// The same orbit from Keplerian elements, rounded as in Orekit; not a number for retrograde equatorial orbits.
+    pub fn from_keplerian(k: &Keplerian, kind: Anomaly) -> Self {
+        let ((s, c), (sn, cn)) = (sin_cos(k.perigee + k.node), sin_cos(k.node));
+        let t = if (k.i - PI).abs() < 1.0e-10 { f64::NAN } else { tan(0.5 * k.i) };
+        let (ex, ey) = (k.e * c, k.e * s);
+        let longitude = Self::convert(Anomaly::True, k.perigee + k.node + k.angle(Anomaly::True), ex, ey, kind);
+        Self { a: k.a, ex, ey, hx: cn * t, hy: sn * t, longitude, kind }
     }
 
     /// Position and velocity where the eccentric longitude argument has this sine and cosine.

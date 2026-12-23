@@ -3,15 +3,17 @@ package org.orekit.rust;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
-import org.hipparchus.util.FastMath;
 import org.orekit.bodies.*;
+import org.orekit.rust.RustEvents.*;
 import org.orekit.time.*;
+import org.orekit.utils.Constants;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Ground stations in Rust: the results of TopocentricFrame, and of ElevationDetector, EclipseDetector and NodeDetector
  * on a TLEPropagator or KeplerianPropagator, for many satellites and stations at once. Frames are the exact ones.
+ * {@link RustEvents} has the other detectors.
  */
 public final class RustGround {
     /** Frame of the satellite states; the order matches the Rust side. */
@@ -33,9 +35,6 @@ public final class RustGround {
 
     private static final MethodHandle LOOKS = Native.bind("orekit_rs_looks", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE,
         JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
-    private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE,
-        ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
-    private static final MethodHandle FREE = Native.bind("orekit_rs_events_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
 
     private RustGround() { }
 
@@ -65,40 +64,28 @@ public final class RustGround {
      */
     public static List<Event> events(RustContext c, OneAxisEllipsoid earth, RustEphemeris planets, RustTles tles, List<Watch> watches,
         AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
-        return find(c, earth, planets, tles.handle, 0, 0, MemorySegment.NULL, MemorySegment.NULL, watches, from, to, together, fast, threads);
+        return find(c, earth, planets, RustEvents.Fleet.of(tles), watches, from, to, together, fast, threads);
     }
 
     /** The same for n Keplerian orbits in GCRF: elements with mean anomaly at their own start, as in {@link RustKepler#propagate}. */
     public static List<Event> events(RustContext c, OneAxisEllipsoid earth, RustEphemeris planets, double mu, long n, MemorySegment elements,
         MemorySegment starts, List<Watch> watches, AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
-        if (elements.byteSize() < 48 * n || starts.byteSize() < 16 * n) throw new IllegalArgumentException("buffer too small");
-        return find(c, earth, planets, MemorySegment.NULL, mu, n, elements, starts, watches, from, to, together, fast, threads);
+        return find(c, earth, planets, RustEvents.Fleet.kepler(mu, n, elements, starts), watches, from, to, together, fast, threads);
     }
 
-    private static List<Event> find(RustContext c, OneAxisEllipsoid earth, RustEphemeris planets, MemorySegment tles, double mu, long n,
-        MemorySegment elements, MemorySegment starts, List<Watch> watches, AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment rows = arena.allocate(64L * watches.size(), 8), count = arena.allocate(JAVA_LONG);
-            for (int i = 0; i < watches.size(); i++) {
-                Watch w = watches.get(i);
-                GeodeticPoint p = w.station == null ? GeodeticPoint.NORTH_POLE : w.station;
-                double[] d = {p.getLatitude(), p.getLongitude(), p.getAltitude(), w.level, w.maxCheck, w.threshold};
-                rows.setAtIndex(JAVA_LONG, 8L * i, w.kind.ordinal());
-                MemorySegment.copy(d, 0, rows, JAVA_DOUBLE, 64L * i + 8, d.length);
-                rows.setAtIndex(JAVA_LONG, 8L * i + 7, w.maxIter);
-            }
-            MemorySegment bodies = planets == null ? MemorySegment.NULL : planets.handle;
-            MemorySegment found = (MemorySegment) FIND.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), bodies, tles,
-                mu, n, elements, starts, (long) watches.size(), rows, RustTles.epochs(arena, List.of(from, to)), together ? 1 : 0, fast ? 1 : 0, threads, count);
-            if (found.address() == 0) throw new IllegalArgumentException("shadows need an ephemeris");
-            long size = count.get(JAVA_LONG, 0);
-            MemorySegment e = found.reinterpret(40 * size);
-            List<Event> out = new ArrayList<>(FastMath.toIntExact(size));
-            for (long i = 0; i < size; i++) out.add(new Event((int) e.getAtIndex(JAVA_LONG, 5 * i), (int) e.getAtIndex(JAVA_LONG, 5 * i + 1),
-                new AbsoluteDate(new TimeOffset(e.getAtIndex(JAVA_LONG, 5 * i + 2), e.getAtIndex(JAVA_LONG, 5 * i + 3))),
-                Change.values()[(int) e.getAtIndex(JAVA_LONG, 5 * i + 4) + 1]));
-            FREE.invokeExact(found, size);
-            return out;
-        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    private static List<Event> find(RustContext c, OneAxisEllipsoid earth, RustEphemeris planets, RustEvents.Fleet fleet, List<Watch> watches,
+        AbsoluteDate from, AbsoluteDate to, boolean together, boolean fast, int threads) {
+        return RustEvents.find(new RustEvents.Scene(c, earth, planets), fleet, watches.stream().map(w -> detector(w, earth)).toList(), from, to, together, fast, threads)
+            .stream().map(e -> new Event(e.satellite(), e.detector(), e.date(), Change.values()[e.change().ordinal()])).toList();
+    }
+
+    private static RustEvents.Detector detector(Watch w, OneAxisEllipsoid earth) {
+        return new RustEvents.Detector(switch (w.kind) {
+            case ELEVATION -> Measure.elevation(w.station, w.level, Air.NONE);
+            case UMBRA, PENUMBRA -> Measure.eclipse(Target.SUN, Constants.SUN_RADIUS, Frame.ITRF, earth.getEquatorialRadius(), earth.getFlattening(), w.kind == Kind.UMBRA, w.level);
+            case NODE -> Measure.node(Frame.OWN);
+            case NODE_GCRF -> Measure.node(Frame.GCRF);
+            case NODE_ITRF -> Measure.node(Frame.ITRF);
+        }, w.maxCheck, w.threshold, w.maxIter);
     }
 }

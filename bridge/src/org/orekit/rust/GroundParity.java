@@ -40,12 +40,12 @@ public final class GroundParity {
         @Override public StaticTransform getStaticTransform(AbsoluteDate d) { return recent.get().computeIfAbsent(d, raw::getStaticTransform); }
         @Override public KinematicTransform getKinematicTransform(AbsoluteDate d) { return raw.getKinematicTransform(d); }
         @Override public Transform getTransform(AbsoluteDate d) { return raw.getTransform(d); }
-        @Override public <T extends CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) { throw new UnsupportedOperationException(); }
+        @Override public <T extends CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) { return raw.getTransform(d); }
     }
 
     static void frames() throws Exception {
         gcrf = FramesFactory.getGCRF();
-        itrf = new Frame(gcrf, new Memo(new ExactEarth(false)), "exact ITRF");
+        itrf = new Frame(gcrf, new Memo(new ExactEarth(false, true)), "exact ITRF");
         Method peel = FramesFactory.class.getDeclaredMethod("peel", TransformProvider.class);
         peel.setAccessible(true);
         Frame usual = FramesFactory.getTEME(), tod = usual.getParent(), mod = tod.getParent();

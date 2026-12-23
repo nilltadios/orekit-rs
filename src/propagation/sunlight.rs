@@ -1,5 +1,6 @@
 //! Pressure of sunlight, with the shadow of an ellipsoidal Earth.
 use super::{Action, Event};
+use crate::ellipsoid::Ellipsoid;
 use crate::math::gradient::{Real, Triple};
 use crate::math::Vector3;
 
@@ -12,7 +13,7 @@ pub struct Sunlight {
     pub radius: f64, pub flattening: f64,
 }
 
-const SUN_RADIUS: f64 = 6.957e8;
+pub(crate) const SUN_RADIUS: f64 = 6.957e8;
 /// Pressure 4.56e-6 N/m^2 at the reference distance.
 const REFERENCE: f64 = 4.56e-6 * 149597870000.0 * 149597870000.0;
 const MARGIN: f64 = 1.0e-10;
@@ -46,16 +47,23 @@ impl Sunlight {
     pub fn angles(&self, satellite: Vector3, sun: Vector3) -> Angles { self.angles_of(satellite.into(), sun.into()) }
 
     pub(super) fn angles_of<T: Real>(&self, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
-        let limb = self.limb(satellite, sun);
+        Self::hidden_of(&Ellipsoid { radius: self.radius, flattening: self.flattening }, SUN_RADIUS, satellite, sun)
+    }
+
+    /// The same for any ellipsoid that may hide a body of some radius; both positions are in the frame of the ellipsoid.
+    pub(crate) fn hidden(by: &Ellipsoid, radius: f64, satellite: Vector3, sun: Vector3) -> Angles { Self::hidden_of(by, radius, satellite.into(), sun.into()) }
+
+    fn hidden_of<T: Real>(by: &Ellipsoid, radius: f64, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
+        let limb = Self::limb(by, satellite, sun);
         let (to_sun, to_limb) = (satellite - sun, satellite - limb);
-        let radius = to_sun.norm().under(SUN_RADIUS).asin();
+        let radius = to_sun.norm().under(radius).asin();
         if radius.value().is_nan() { return Angles { separation: T::constant(std::f64::consts::PI), earth: T::ZERO, sun: T::ZERO }; }
         Angles { separation: to_sun.angle(satellite), earth: to_limb.angle(satellite), sun: radius }
     }
 
     /// Point of the Earth's limb seen by `observer` nearest to the direction of `outside`; NaN from inside the Earth.
-    fn limb<T: Real>(&self, observer: Triple<T>, outside: Triple<T>) -> Triple<T> {
-        let (a, c) = (self.radius, self.radius * (1.0 - self.flattening));
+    fn limb<T: Real>(body: &Ellipsoid, observer: Triple<T>, outside: Triple<T>) -> Triple<T> {
+        let (a, c) = (body.radius, body.radius * (1.0 - body.flattening));
         let scaled = |Triple([x, y, z]): Triple<T>| [x / a, y / a, z / c];
         let squares = |[x, y, z]: [T; 3]| x * x + y * y + z * z;
         if squares(scaled(observer)).value() <= 1.0 { return Triple([T::constant(f64::NAN); 3]); }

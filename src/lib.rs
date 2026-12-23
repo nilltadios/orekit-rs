@@ -10,6 +10,7 @@ pub mod displacement;
 pub mod covariance;
 pub mod ellipsoid;
 pub mod ephemeris;
+pub mod events;
 pub mod ffi;
 pub mod frames;
 pub mod geoid;

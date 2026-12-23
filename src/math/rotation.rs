@@ -1,4 +1,5 @@
 //! Unit-quaternion rotations with Hipparchus' sign conventions.
+use super::vector::linear_combination;
 use super::{fast, Vector3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +48,35 @@ impl Rotation {
         [[2.0 * (q0 * q0 + q1 * q1) - 1.0, 2.0 * (q1 * q2 + q0 * q3), 2.0 * (q1 * q3 - q0 * q2)],
             [2.0 * (q1 * q2 - q0 * q3), 2.0 * (q0 * q0 + q2 * q2) - 1.0, 2.0 * (q2 * q3 + q0 * q1)],
             [2.0 * (q1 * q3 + q0 * q2), 2.0 * (q2 * q3 - q0 * q1), 2.0 * (q0 * q0 + q3 * q3) - 1.0]]
+    }
+
+    /// The rotation that takes the plane of two vectors to that of two others, and the first vector to its counterpart.
+    pub fn aligning(from: [Vector3; 2], to: [Vector3; 2]) -> Self {
+        let base = |[a, b]: [Vector3; 2]| {
+            let c = a.cross(b).normalize();
+            [a.normalize(), c.cross(a).normalize(), c]
+        };
+        let (u, v) = (base(from), base(to));
+        let row = |v: [f64; 3]| [u.map(|u| u.x), u.map(|u| u.y), u.map(|u| u.z)].map(|u| linear_combination(u, v));
+        let m = [row(v.map(|v| v.x)), row(v.map(|v| v.y)), row(v.map(|v| v.z))];
+        // start from a component of the quaternion that is not small
+        let start = |s: f64| { let q = 0.5 * (s + 1.0).sqrt(); (q, 0.25 / q) };
+        let s = [m[0][0] + m[1][1] + m[2][2], m[0][0] - m[1][1] - m[2][2], m[1][1] - m[0][0] - m[2][2], m[2][2] - m[0][0] - m[1][1]];
+        let (d0, d1, d2) = (m[1][2] - m[2][1], m[2][0] - m[0][2], m[0][1] - m[1][0]);
+        let (s0, s1, s2) = (m[2][1] + m[1][2], m[0][2] + m[2][0], m[0][1] + m[1][0]);
+        if s[0] > -0.19 {
+            let (q, k) = start(s[0]);
+            Self::new(q, k * d0, k * d1, k * d2)
+        } else if s[1] > -0.19 {
+            let (q, k) = start(s[1]);
+            Self::new(k * d0, q, k * s2, k * s1)
+        } else if s[2] > -0.19 {
+            let (q, k) = start(s[2]);
+            Self::new(k * d1, k * s2, q, k * s0)
+        } else {
+            let (q, k) = start(s[3]);
+            Self::new(k * d2, k * s1, k * s0, q)
+        }
     }
 
     #[inline(always)] pub fn revert(self) -> Self { Self::new(-self.q0, self.q1, self.q2, self.q3) }

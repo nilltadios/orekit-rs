@@ -3,7 +3,6 @@
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Earth, Spin};
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
-use crate::math::vector::linear_combination;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 
@@ -27,7 +26,7 @@ impl Station {
         let p = Geodetic::normalized(latitude, longitude, altitude);
         let (s, c) = sin_cos(p.longitude);
         let (east, zenith) = (Vector3::new(-s, c, 0.0), p.zenith());
-        Self { offset: -earth.position(&p), rotation: align([east, zenith], [Vector3::PLUS_I, Vector3::PLUS_K]) }
+        Self { offset: -earth.position(&p), rotation: Rotation::aligning([east, zenith], [Vector3::PLUS_I, Vector3::PLUS_K]) }
     }
 
     /// The same station seen from a frame that `first` turns into the present one.
@@ -55,35 +54,6 @@ impl MovingStation {
     pub fn range_rate(&self, p: Vector3, v: Vector3) -> f64 {
         let (p, v) = self.spin.position_velocity(self.offset + p, v + self.drift);
         p.dot(v) / p.norm()
-    }
-}
-
-/// The rotation that takes the plane of two vectors to that of two others, and the first vector to its counterpart.
-fn align(from: [Vector3; 2], to: [Vector3; 2]) -> Rotation {
-    let base = |[a, b]: [Vector3; 2]| {
-        let c = a.cross(b).normalize();
-        [a.normalize(), c.cross(a).normalize(), c]
-    };
-    let (u, v) = (base(from), base(to));
-    let row = |v: [f64; 3]| [u.map(|u| u.x), u.map(|u| u.y), u.map(|u| u.z)].map(|u| linear_combination(u, v));
-    let m = [row(v.map(|v| v.x)), row(v.map(|v| v.y)), row(v.map(|v| v.z))];
-    // start from a component of the quaternion that is not small
-    let start = |s: f64| { let q = 0.5 * (s + 1.0).sqrt(); (q, 0.25 / q) };
-    let s = [m[0][0] + m[1][1] + m[2][2], m[0][0] - m[1][1] - m[2][2], m[1][1] - m[0][0] - m[2][2], m[2][2] - m[0][0] - m[1][1]];
-    let (d0, d1, d2) = (m[1][2] - m[2][1], m[2][0] - m[0][2], m[0][1] - m[1][0]);
-    let (s0, s1, s2) = (m[2][1] + m[1][2], m[0][2] + m[2][0], m[0][1] + m[1][0]);
-    if s[0] > -0.19 {
-        let (q, k) = start(s[0]);
-        Rotation::new(q, k * d0, k * d1, k * d2)
-    } else if s[1] > -0.19 {
-        let (q, k) = start(s[1]);
-        Rotation::new(k * d0, q, k * s2, k * s1)
-    } else if s[2] > -0.19 {
-        let (q, k) = start(s[2]);
-        Rotation::new(k * d1, k * s2, q, k * s0)
-    } else {
-        let (q, k) = start(s[3]);
-        Rotation::new(k * d2, k * s1, k * s0, q)
     }
 }
 

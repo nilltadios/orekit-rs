@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F74
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F77
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -17,6 +17,8 @@ F58 to F71 are about observation, clock, antenna and station files: the port cop
 of F59 to F62, F64 and F65, and avoids F66, F68 and F69, where it keeps all entries with their times.
 F72 to F74 are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the two
 values of F73 apart, as Orekit does without matrices.
+F75 to F77 are about event detectors: the port gives an attitude where Orekit throws (F75), forgets what filters hold as Orekit does but
+leaves counting to the caller (F76), and reports the propagation as failed instead of not ending (F77).
 
 ## Affects results
 
@@ -317,7 +319,7 @@ reads `NaN`.
 read without a message.
 
 **F37. `ClockCorrectionsProvider` gives a group delay of 0 for Galileo and BeiDou,** whatever the message says: 0 for a Galileo
-message with 2.3e-10 s for E5a/E1. These messages have two delays with their own getters, and `getTgd()` stays 0.
+message with 2.3e-10 s for E5a/F75. These messages have two delays with their own getters, and `getTgd()` stays 0.
 
 **F38. A RINEX header line shorter than 60 characters ends in a `StringIndexOutOfBoundsException`** rather than an
 `OrekitException` with the line and the file.
@@ -359,6 +361,20 @@ interpolates two days with their rates, the one for `FieldAbsoluteDate` four day
 along x and an acceleration, `LOFType.ENU.transformFromInertial` throws "cannot normalize a zero norm vector"; without
 acceleration it returns a frame with +y as east. `LOFType.east` uses `isZero`, which is false for a zero with a
 derivative. For the same reason `LofOffset.getAttitude` with ENU or NED throws there, although `getAttitudeRotation` works.
+
+**F75. Attitudes that point to the ground sometimes fail far from the Earth.** `NadirPointing.getAttitude` throws "0 is larger than the
+maximum (0)" at 10 of 2,000 places on an orbit with a semi-major axis of 10^9 m; `getAttitudeRotation` works at all of them. The message
+comes from `AngularCoordinates.inverseCrossProducts`. A propagator computes the full attitude for every state it hands out, so one such
+place ends the propagation, even if nothing uses the attitude.
+
+**F76. The handler of a `BooleanDetector` starts over after every change of the state.** `BooleanDetector.reset` calls `super.init`, which
+initializes the handler again. After an impulse, `RecallLastOccurrence` on a `BooleanDetector` returns the infinite past instead of the event
+100 s before; on a plain detector it keeps the event.
+
+**F77. A propagation does not end if a filtered detector is not a number at the start.** `EventSlopeFilter` returns 0 for a function that
+is NaN, and `EventState.reinitializeBegin` moves the start by half the threshold until the function is not 0. A `FieldOfViewDetector`
+whose target has a larger radius than its distance is NaN: alone, the propagation ends without an event; in an `EventSlopeFilter` it is
+still running after 5 s.
 
 **F2. `new TimeOffset(-1e-20)` is not normalized.** It holds -1 s + 10^18 as, so `toDouble()` is 0 but `isZero()` is
 false and it compares as less than zero.

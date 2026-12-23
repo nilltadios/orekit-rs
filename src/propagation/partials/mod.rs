@@ -36,7 +36,7 @@ impl Tangent<'_> {
 }
 
 /// Orbit, then the matrix by rows, then the columns of the parameters.
-struct Variation<'a> { motion: Motion<'a>, partials: Partials<'a> }
+struct Variation<'a> { motion: Motion<'a, 'a>, partials: Partials<'a> }
 
 const fn size(parameters: usize) -> usize { 7 + 36 + 6 * parameters }
 
@@ -64,7 +64,7 @@ impl<const N: usize> Problem<N> for Variation<'_> {
     }
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.motion.switch(event, t, orbit(y)) }
-    fn max_check(&self, event: usize, t: f64) -> Option<f64> { self.motion.max_check(event, t) }
+    fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
     /// The derivatives change at the edges of the Earth's shadow only. They go on as they were through an impulse, as in
     /// Orekit, though its direction may depend on the state.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
@@ -99,7 +99,7 @@ impl Variation<'_> {
     }
 }
 
-impl Motion<'_> {
+impl Motion<'_, '_> {
     /// What happens to the derivatives where an edge of the shadow is crossed, since a change of the start also changes when
     /// that is: the change of the acceleration, and how much sooner the edge comes for a change of the state (s/m).
     ///
@@ -153,7 +153,7 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-    let motion = Motion { forces, variables, start, forward, work, left_range: false };
+    let motion = Motion { forces, variables, start, forward, work, watching: None, left_range: false };
     let variation = Variation { motion, partials: Partials::new(parameters) };
     let span = end.since(start);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero

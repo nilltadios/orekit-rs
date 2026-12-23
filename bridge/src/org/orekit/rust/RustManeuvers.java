@@ -16,7 +16,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustManeuvers {
     private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_attitude", FunctionDescriptor.of(JAVA_INT,
         ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int SIZE = 144;
+    static final int SIZE = 144;
     private static final List<LOFType> AXES = List.of(LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED);
 
     private RustManeuvers() { }
@@ -91,13 +91,18 @@ public final class RustManeuvers {
     static RustPropagation.Result run(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<Maneuver>> maneuvers, List<AbsoluteDate> dates,
         int[] parameters, double[][] tangents) {
         if (maneuvers.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres per job");
-        int count = maneuvers.stream().mapToInt(List::size).sum();
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment all = arena.allocate((long) SIZE * count, 8);
-            int k = 0;
-            for (int i = 0; i < jobs.size(); i++) for (Maneuver m : maneuvers.get(i)) write(all.asSlice((long) SIZE * k++, SIZE), i, m);
-            return RustPropagation.run(c, set, jobs, dates, count, all, parameters, tangents);
+            MemorySegment all = write(arena, maneuvers);
+            return RustPropagation.run(c, set, jobs, dates, all.byteSize() / SIZE, all, parameters, tangents);
         }
+    }
+
+    /** The manoeuvres of each satellite, one after the other. */
+    static MemorySegment write(Arena arena, List<List<Maneuver>> maneuvers) {
+        MemorySegment all = arena.allocate((long) SIZE * maneuvers.stream().mapToInt(List::size).sum(), 8);
+        int k = 0;
+        for (int i = 0; i < maneuvers.size(); i++) for (Maneuver m : maneuvers.get(i)) write(all.asSlice((long) SIZE * k++, SIZE), i, m);
+        return all;
     }
 
     private static void write(MemorySegment o, int satellite, Maneuver m) {

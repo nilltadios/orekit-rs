@@ -37,6 +37,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
+| Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
+| The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
 | Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
 | Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
 | State transition matrices with all these forces, in Cartesian coordinates or elements; derivatives for the central attraction, drag and reflection coefficients and thrusts | `src/propagation/partials` | `PartialsParity` |
@@ -46,8 +48,11 @@ with Hipparchus 5.0. Orekit itself is not modified.
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
 bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, estimation, most file
-formats (among them the other CCSDS messages, OEM written as XML, and CPF and STK written at all) and event types. Station visibility has no refraction, terrain mask or antenna pattern, and events on numerically
-integrated orbits are limited to those of `src/propagation`. From navigation files, ionosphere models, time offsets, Earth
+formats (among them the other CCSDS messages, OEM written as XML, and CPF and STK written at all), geographic zones and footprints, magnetic field
+events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
+than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
+stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
+differ from Orekit's in the last digits. From navigation files, ionosphere models, time offsets, Earth
 orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
 there either.
@@ -87,18 +92,18 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/quick.sh TidesParity ...` | rebuild in seconds while working and compare the named parts with Java; same bits, slower library |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
+| `tools/check-event-tests.sh` | the same for event detectors |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
-| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `PiecesBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustGnss`,
-`RustTroposphere`, `RustIonosphere`, `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`,
-`RustGnssFiles` in `bridge/`, next to
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile` and `RustGnss` in `bridge/`, next to
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
+`RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 
@@ -146,6 +151,11 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Same with Moon, Sun, relativity, sunlight, drag, and derivatives for mu, Cd and Cr | 52 ms | 5.0 ms | 10 |
 | Passes of one satellite over 4 stations, 3 days, usual against `fast`, 8 threads | 2.2 ms | 0.49 ms | 4.4 |
 | Eclipses of one satellite, 3 days, usual against `fast`, 8 threads | 1.1 ms | 0.21 ms | 5.2 |
+| Passes of 128 satellites over 10 stations, one day, usual against `fast`, 8 threads | 8.7 ms/satellite | 1.4 ms | 6.1 |
+| Same, usual against `exact` | 8.7 ms/satellite | 3.7 ms | 2.3 |
+| Umbra; nodes, latitude and altitude; square views of 10 stations; same conditions | 1.4; 2.6; 8.4 ms | 0.31; 0.51; 1.5 ms | 4.6; 5.1; 5.7 |
+| All of these together, `fast`; `exact` | 23 ms | 3.7; 9.2 ms | 6.3; 2.5 |
+| Numerical, gravity 36x36, 32 satellites, 10 stations and umbra, `fast`; `exact` | 9.6 ms | 2.8; 14.3 ms | 3.4; 0.7 |
 | Brouwer-Lyddane, 1 thread | 3030 ns/point | 405 ns/point | 7.5 |
 | Eckstein-Hechler, 1 thread | 2070 ns/point | 288 ns/point | 7.2 |
 | Keplerian orbits, 1 thread | 401 ns/point | 118 ns/point | 3.4 |
@@ -164,10 +174,12 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
 | Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
 
-The rows from Keplerian orbits down are printed by the parity tests, those with matrices by `PartialsBench`, the ones above them by `PiecesBench`.
+The rows from Keplerian orbits down are printed by the parity tests, those with matrices by `PartialsBench`, those about 128 and 32
+satellites by `EventBench`, the ones above them by `PiecesBench`.
 
-**Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 8.4 against 2.2 ms for passes),
-because it evaluates 1,312 nutation terms at every date. Use `fast` unless matching bits matter.
+**Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 4.5 against 1.9 ms for passes),
+because it evaluates 1,312 nutation terms at every date it needs. Searches for events look for sign changes with interpolated frames and compute exact ones only around
+events and where a sign is in doubt, which gives the same bits. Use `fast` unless matching bits matter.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 
