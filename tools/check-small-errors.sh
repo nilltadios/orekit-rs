@@ -32,6 +32,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Crd ]] && cases=1000
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == ForcePartials ]] && cases=100
+  [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -421,7 +422,7 @@ try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y 
 try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
 m=src/propagation/partials/forces.rs
 try ForcePartials $m "let whole = self.parameters.contains(&Parameter::Epoch);" "let whole = true;"
-try ForcePartials $m "(Gradient::constant(f.v) * factor).d[0]" "f.v * light.area * light.reflection / mass"
+try ForcePartials $m "(1.0 / mass) * light.area * light.reflection" "(1.0 / mass) * (light.area * light.reflection)"
 m=src/propagation/partials/pointing.rs
 try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
 try ForcePartials $m "Attitude::Fixed(q) => [q.q0," "Attitude::Fixed(q) => [-q.q0,"
@@ -442,9 +443,26 @@ try ForcePartials $m "plus((p - towards.scale(along)).norm() / Gradient::constan
 m=src/forces/partials/mod.rs
 try ForcePartials $m "p.dot(j) * 3.0 / r2" "p.dot(j) * (3.0 / r2.v)"
 try ForcePartials $m "self.sizes.values().take(k)" "self.sizes.values().take(0)"
-try ForcePartials $m "vector.normalize().rotate_back(q).scale(norm / Gradient::constant(x.at.mass))" "vector.rotate_back(q).scale(Gradient::constant(1.0 / x.at.mass))"
+try ForcePartials $m "vector.normalize().rotate_back(q).scale(norm / x.mass())" "vector.rotate_back(q).scale(Gradient::constant(1.0 / x.at.mass))"
 try ForcePartials $m "if norm.v == 0.0 {" "if false {"
 try ForcePartials $m "Triple::from(turning).cross(x.v)" "Triple::from(turning).cross(x.at.v.into())"
+try ForcePartials $m "| Measure::Night { .. }" ""
+try ForceEstimation $m "+ (mass as usize) < 3" "< 3"
+try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
+try ForceEstimation $m "self.vector(x).norm() * flow" "Gradient::constant(self.flow(x.at.date) * flow.signum().abs())"
+m=src/forces/partials/craft.rs
+try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
+try ForceEstimation $m "(x.mass() * 2.0)" "Gradient::constant(x.at.mass * 2.0)"
+try ForceEstimation $m "force.scale(x.mass().inverse())" "force.scale(Gradient::constant(1.0 / x.at.mass))"
+m=src/propagation/partials/mod.rs
+try ForcePartials $m "v: v.scale(coasting(p, v, self.forces.mu))" "v"
+try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
+try ForceEstimation $m "matrix[6 * (3 + i) + j] += by_mass[i] * m[j];" ""
+try ForceEstimation $m "sum + jump[3] * gradient[k]" "sum + 0.0 * gradient[k]"
+m=src/propagation/partials/forces.rs
+try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
+try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
+try ForceEstimation $m "Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass)" "Gradient::constant(-norm.v) / Gradient::<1>::variable(0, mass)"
 m=src/events/driven.rs
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"

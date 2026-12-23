@@ -4,15 +4,16 @@ import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
-import org.orekit.attitudes.AttitudeProvider;
+import org.orekit.attitudes.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.measurements.*;
 import org.orekit.forces.ForceModel;
-import org.orekit.forces.drag.AbstractDragForceModel;
+import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
-import org.orekit.forces.maneuvers.Maneuver;
+import org.orekit.forces.maneuvers.*;
 import org.orekit.forces.radiation.*;
-import org.orekit.frames.Frame;
+import org.orekit.frames.*;
+import org.orekit.models.earth.atmosphere.NRLMSISE00;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.conversion.*;
@@ -32,11 +33,12 @@ public final class ForceEstimationParity {
 
     /** Forces with the parameters of one name bound to each other, as always in orbit determination; those that would change are left out. */
     record World(List<Both> forces, Names names, List<ForceModel> all) {
-        static World draw(List<String> kinds, long seed, Around around, boolean light) {
+        static World draw(List<String> kinds, long seed, Around around, boolean light, boolean air, RustManeuvers.Maneuver burn) {
             SplittableRandom r = new SplittableRandom(seed);
             var names = new Names();
             List<ForceModel> all = new ArrayList<>();
             if (light) all.add(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(12, 1.3)));
+            if (air) all.add(new DragForce(new NRLMSISE00(ForceParity.weather, sun, earth), new IsotropicDragBuilder(10).addDragCoeff(2.2).build()));
             for (ForceModel f : all) names.add(-1, f);
             List<Both> forces = new ArrayList<>();
             for (String kind : kinds) {
@@ -48,13 +50,14 @@ public final class ForceEstimationParity {
                 forces.add(b);
                 all.add(b.java());
             }
+            if (burn != null) all.add(EstimationParity.burn(burn, 0));
             return new World(forces, names, all);
         }
     }
 
     static void compare(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         long[] seeds = new SplittableRandom(77).longs(cases).toArray();
-        long[] bad = new long[WAYS.length], all = new long[WAYS.length], none = new long[WAYS.length], parameters = new long[2];
+        long[] bad = new long[WAYS.length], all = new long[WAYS.length], none = new long[WAYS.length], lost = new long[WAYS.length], parameters = new long[2];
         List<String> known = ForcePartialsParity.KNOWN;
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
@@ -63,12 +66,14 @@ public final class ForceEstimationParity {
             double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 3000, 2e4);
             List<String> kinds = new ArrayList<>(List.of(known.get(i % known.size())));
             if (r.nextBoolean()) kinds.add(known.get(r.nextInt(known.size())));
-            boolean light = r.nextInt(3) == 0;
+            boolean light = r.nextInt(3) == 0, air = r.nextInt(3) == 0;
+            var burn = r.nextInt(3) > 0 ? null : RustManeuvers.Maneuver.burn(start.shiftedBy(length * uniform(r, 0.1, 0.8)), uniform(r, 60, 600), uniform(r, 1, 10), 300, ManeuverParity.vector(r),
+                RustManeuvers.Law.of(new LofOffset(GCRF, LOFType.TNW)), Control3DVectorCostType.TWO_NORM);
             long seed = r.nextLong(), turned = r.nextLong();
             var around = new Around(truth, start, length);
-            World w = World.draw(kinds, seed, around, light);
-            // Rust does not look for the attraction, nor for factors of the usual sunlight, which its coefficient replaces
-            List<String> chosen = w.names.choose(r, 6, w.all, 1).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR))).limit(1 + r.nextInt(5)).sorted().toList();
+            World w = World.draw(kinds, seed, around, light, air, burn);
+            // Rust does not look for the attraction, nor for factors of the usual sunlight and drag, which their coefficients replace
+            List<String> chosen = w.names.choose(r, 6, w.all, 1).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR)) && !(air && n.equals(DragSensitive.GLOBAL_DRAG_FACTOR))).limit(1 + r.nextInt(5)).sorted().toList();
             if (chosen.isEmpty()) { synchronized (bad) { parameters[1]++; } return; }
 
             // positions along the true orbit
@@ -112,7 +117,7 @@ public final class ForceEstimationParity {
             double[][][] want = new double[WAYS.length][][], got = new double[WAYS.length][][];
             for (int way = 0; way < 3; way++) {
                 // forces that no estimator has touched
-                World fresh = World.draw(kinds, seed, around, light);
+                World fresh = World.draw(kinds, seed, around, light, air, burn);
                 var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
                 builder.setMass(500);
                 builder.setAttitudeProvider(law(new SplittableRandom(turned)));
@@ -128,8 +133,8 @@ public final class ForceEstimationParity {
             }
             var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING,
                 0.001, 300, false, 1).with(List.of(More.of(RustManeuvers.Law.of(law), w.forces.stream().map(Both::rust).toList())));
-            var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, light ? 12 : 0, 1.3, 0, 0);
-            var model = new Model(chosen.stream().map(w.names.ids::get).toList(), List.of(), new double[0][], scale, tolerance);
+            var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, light ? 12 : 0, 1.3, air ? 10 : 0, 2.2);
+            var model = new Model(chosen.stream().map(w.names.ids::get).toList(), burn == null ? List.of() : List.of(burn), new double[0][], scale, tolerance);
             got[0] = new double[][] {EstimationParity.numbers(RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 30, 50))};
             for (int way = 1; way < 3; way++) {
                 Smoothed s = RustEstimation.smooth(ctx, settings, job, model, way == 1 ? seen : seen.subList(0, 8), way == 1 ? null : spread, covariance, added);
@@ -140,12 +145,16 @@ public final class ForceEstimationParity {
                 parameters[0] += chosen.size();
                 String first = "";
                 for (int way = 0; way < WAYS.length; way++) {
-                    if (want[way] == null || Double.isNaN(want[way][0] == null ? Double.NaN : want[way][0][0])) none[way]++;
-                    for (int k = 0; k < got[way].length; k++) for (int j = 0; j < got[way][k].length; j++) {
+                    if (Arrays.asList(want[way < 3 ? way : way - 2]).contains(EstimationParity.LOST)) lost[way]++;
+                    if (way > 2 && Arrays.asList(want[way - 2]).contains(EstimationParity.LOST)) continue;
+                    if (want[way] == null || want[way][0] == null || want[way][0].length > 0 && Double.isNaN(want[way][0][0])) none[way]++;
+                    for (int k = 0; k < got[way].length && (want[way] == null || want[way][k] != EstimationParity.LOST); k++) for (int j = 0; j < got[way][k].length; j++) {
                         // where Orekit throws, Rust gives no numbers, or zeros for what was smoothed
                         double a = want[way] == null ? 0 : want[way][k] == null || want[way][k].length <= j ? Double.NaN : want[way][k][j], b = got[way][k][j];
                         // Orekit's estimates are not of the result if its last step was rejected
                         if (way == 0 && want[0][0].length > 1 && j >= want[0][0].length) break;
+                        // a state that is not a number has numbers next to it in Orekit only
+                        if (way > 0 && way < 3 && j > 0 && want[way][k] != null && Double.isNaN(want[way][k][0])) break;
                         all[way]++;
                         if (way == 0 && Double.isNaN(a) && Double.isNaN(b) && j == 0) break;
                         if (!PartialsParity.differ(a, b)) continue;
@@ -154,10 +163,10 @@ public final class ForceEstimationParity {
                         if (first.isEmpty()) first = String.format("%s, row %d value %d: want %s got %s", WAYS[way], k, j, a, b);
                     }
                 }
-                if (!first.isEmpty() && Arrays.stream(bad).sum() < 100000) System.out.printf("     case %d, %s %s, parameters %s: %s%n", i, w.forces.stream().map(Both::name).toList(), light ? "and usual sunlight" : "", chosen, first);
+                if (!first.isEmpty() && Arrays.stream(bad).sum() < 100000) System.out.printf("     case %d, %s %s, parameters %s: %s%n", i, w.forces.stream().map(Both::name).toList(), (light ? "and usual sunlight" : "") + (air ? " and usual drag" : "") + (burn == null ? "" : " and a usual burn"), chosen, first);
             }
         });
-        for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (cases - parameters[1]) + " cases", bad[way], all[way], String.format(" (Orekit throws in %d)", none[way]));
+        for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (cases - parameters[1]) + " cases", bad[way], all[way], String.format(" (Orekit throws in %d, and stops for the turning of the satellite in %d)", none[way], lost[way]));
     }
 
     /** Rust says so where it cannot give Orekit's derivatives, and in no other case. */

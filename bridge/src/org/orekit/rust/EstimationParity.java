@@ -343,6 +343,9 @@ public final class EstimationParity {
         } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
     }
 
+    /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */
+    static final double[] LOST = {};
+
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
     static Smoothed orekitFilter(Case c, List<ForceModel> forces, boolean unscented) {
         return orekitFilter(c.builder(forces), c.measurements(), c.filtered(unscented), c.covariance, c.noise, unscented ? c.spread : null);
@@ -387,7 +390,10 @@ public final class EstimationParity {
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
-        } catch (OrekitException | MathRuntimeException e) { return new Smoothed(out, null); }
+        } catch (OrekitException | MathRuntimeException e) {
+            if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
+            return new Smoothed(out, null);
+        }
     }
 
     static double[] six(double[] x) { return DoubleStream.concat(Arrays.stream(x), DoubleStream.generate(() -> Double.NaN)).limit(6).toArray(); }
@@ -448,13 +454,13 @@ public final class EstimationParity {
             Smoothed java = orekitFilter(c, forces.get(), way == 1);
             Smoothed rust = RustEstimation.smooth(ctx, settings, job(settings, c, area), model(settings, c), c.rust.subList(0, c.filtered(way == 1)), way == 1 ? c.spread : null, c.covariance, c.noise);
             double[][] steps = java.after(), same = rust.after(), smooth = java.smoothed(), better = rust.smoothed();
-            for (int k = 0; k < steps.length; k++) for (int j = 0; j < same[k].length; j++) {
+            for (int k = 0; k < steps.length && steps[k] != LOST; k++) for (int j = 0; j < same[k].length; j++) {
                 int m = k, value = j;
                 check(counts, way, steps[k] == null ? Double.NaN : steps[k][j], same[k][j], text, () -> name + FILTERS[f] + " %d, measurement %d, value %d".formatted(i, m, value));
             }
             if (steps[steps.length - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;
-            for (int k = 0; k < better.length; k++) for (int j = 0; j < better[k].length; j++) {
+            if (steps[steps.length - 1] != LOST) for (int k = 0; k < better.length; k++) for (int j = 0; j < better[k].length; j++) {
                 int m = k, value = j;
                 check(counts, 2, smooth == null ? 0 : smooth[k][j], better[k][j], text, () -> name + FILTERS[f] + " %d, smoothed %d, value %d".formatted(i, m, value));
             }
