@@ -28,6 +28,7 @@ pub mod lof;
 pub mod magnetic;
 pub mod math;
 pub mod measurements;
+pub mod orbex;
 pub mod orbits;
 pub mod passes;
 pub mod propagation;

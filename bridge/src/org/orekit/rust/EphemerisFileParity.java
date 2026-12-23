@@ -185,7 +185,7 @@ public final class EphemerisFileParity {
                 v.getOriginatorRoutingIndicator().toEncodedString()).map(String::valueOf).collect(Collectors.joining("|")));
             out.append('\n').append(v.getSequenceNumber().value()).append('|').append(v.getDayOfYear().value()).append('|').append(v.getVectorEpoch().toEncodedString());
             for (double x : new double[] {v.getMass().value(), v.getCrossSectionalArea().value(), v.getDragCoefficient().value(), v.getSolarReflectivityCoefficient().value()})
-                out.append('|').append(x == Math.rint(x) ? (1 / x < 0 ? "-" : "") + (long) Math.abs(x) : String.valueOf(x));
+                out.append('|').append(x == Math.rint(x) ? (1 / x < 0 ? "-" : "") + (long) Math.abs(x) : new java.math.BigDecimal(String.valueOf(x)).stripTrailingZeros().toPlainString());
         }
         return out.toString();
     }

@@ -52,7 +52,7 @@ impl Pass {
         let [year, month, day, hour] = h.production;
         let [id, number, occupancy, scale] = h.codes;
         let mut lines = vec![
-            format!("H1 CRD {:2} {year:04} {month:02} {day:02} {hour:02}", h.version),
+            format!("H1 {} {:2} {year:04} {month:02} {day:02} {hour:02}", h.format, h.version),
             format!("H2 {} {id:4} {number:02} {occupancy:02} {scale:2} {}", h.name, h.network),
             format!("H3 {} {:>7} {:>4} {:>5} {} {} {:>2}", t.name, t.ilrs_id, t.sic, t.norad_id, t.time_scale, t.class, known(t.location)),
         ];

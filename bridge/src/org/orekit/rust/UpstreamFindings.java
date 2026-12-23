@@ -1426,7 +1426,7 @@ public final class UpstreamFindings {
         WriterBuilder writers = new WriterBuilder();
         String head = "CREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n";
         String turning = "CCSDS_AEM_VERS = 1.0\n" + head + "META_START\nOBJECT_NAME = X\nOBJECT_ID = 2021-001A\nCENTER_NAME = EARTH\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nATTITUDE_DIR = A2B\nTIME_SYSTEM = UTC\n"
-            + "START_TIME = 2021-04-13T00:00:00\nSTOP_TIME = 2021-04-13T00:01:00\nATTITUDE_TYPE = QUATERNION/ANGVEL\nQUATERNION_TYPE = FIRST\nMETA_STOP\nDATA_START\n2021-04-13T00:00:00 0.8 0.6 0 0 0 0 0\n2021-04-13T00:01:00 0.8 0.6 0 0 0 0 0\nDATA_STOP\n";
+            + "START_TIME = 2021-04-13T00:00:00\nSTOP_TIME = 2021-04-13T00:01:00\nATTITUDE_TYPE = QUATERNION/ANGVEL\nQUATERNION_TYPE = FIRST\nANGVEL_FRAME = SC_BODY_1\nMETA_STOP\nDATA_START\n2021-04-13T00:00:00 0.8 0.6 0 0 0 0 0\n2021-04-13T00:01:00 0.8 0.6 0 0 0 0 0\nDATA_STOP\n";
         Reading quaternion = s -> {
             var r = parsers().buildAemParser().parseMessage(text(s)).getSegments().get(0).getData().getAngularCoordinates().get(0).getRotation();
             return r.getQ0() + " " + r.getQ1() + " " + r.getQ2() + " " + r.getQ3();
@@ -1446,8 +1446,52 @@ public final class UpstreamFindings {
         }, "");
 
         String burn = "CCSDS_OCM_VERS = 3.0\n" + head + "META_START\nTIME_SYSTEM = UTC\nEPOCH_TZERO = 2021-04-13T00:00:00\nMETA_STOP\nMAN_START\nMAN_ID = A\nMAN_DEVICE_ID = B\nMAN_PURPOSE = OTHER\nMAN_REF_FRAME = RTN\n"
-            + "MAN_COMPOSITION = TIME_ABSOLUTE,MAN_DURA\nMAN_UNITS = [n/a,s]\n2021-04-13T00:00:40.123456789012345678 1\nMAN_STOP\n";
+            + "MAN_COMPOSITION = TIME_ABSOLUTE,MAN_DURA\nMAN_UNITS = [s]\n2021-04-13T00:00:40.123456789012345678 1\nMAN_STOP\n";
         show("NEW-8  OCM with a manoeuvre at 40.123456789012345678 s, written", s -> xml(g -> writers.buildOcmWriter().writeMessage(g, parsers().buildOcmParser().parseMessage(text(s)))).replaceAll("(?s).*<manLine>|</manLine>.*", ""), burn);
+    }
+
+    static void writtenFiles() throws Exception {
+        String repo = System.getProperty("orekit.repo") + "/src/test/resources/";
+        UTCScale utc = TimeScalesFactory.getUTC();
+        String orbits = Files.readString(Path.of(repo, "sp3/example-a-1.sp3")).replaceFirst("(?m)^(P.{45}).{14}", "$1 999999.999999");
+        show("NEW-9  SP3 file whose first clock is not known, and that line written by SP3Writer", s -> {
+            StringBuilder out = new StringBuilder();
+            new org.orekit.files.sp3.SP3Writer(out, "x", TimeScalesFactory.getTimeScales()).write(new org.orekit.files.sp3.SP3Parser().parse(text(s)));
+            return java.util.stream.Stream.of(s, out.toString()).map(t -> t.lines().filter(l -> l.startsWith("P")).findFirst().get()).toList();
+        }, orbits);
+
+        AbsoluteDate late = new AbsoluteDate(2024, 3, 1, 23, 59, 59.9996, utc);
+        var builder = new org.orekit.files.iirv.IIRVBuilder(utc);
+        var made = builder.buildEphemerisFile(List.of(new TimeStampedPVCoordinates(late, new Vector3D(7e6, 0, 0), new Vector3D(0, 7500, 0))));
+        String vector = iirv(made.getIIRV());
+        show("NEW-10 IIRV of a state at " + late.toString(utc) + ", read again", s -> new org.orekit.files.iirv.IIRVParser(2024, utc).parse(text(s)).getIIRVEphemeris().getStart().toString(utc), vector);
+
+        String zero = vector.replace("-000000000000", " 000000000000");
+        String[] lines = zero.split("\\R", -1);
+        for (int i = 0; i < lines.length; i++) if (lines[i].contains(" 000000000000") && i == 6) {
+            String line = lines[i].substring(0, lines[i].length() - 3);
+            lines[i] = line + String.format("%03d", line.chars().map(c -> c == '-' ? 1 : Character.isDigit(c) ? c - '0' : 0).sum());
+        }
+        show("NEW-11 IIRV with a coordinate of 0 without a minus sign, read and written", s -> iirv(new org.orekit.files.iirv.IIRVParser(2024, utc).parse(text(s)).getIIRV()).length(), String.join("\n", lines));
+
+        String day = Files.readString(Path.of(repo, "iirv/Test-IIRV-Metadata-All-Vectors.iirv"));
+        Reading states = s -> new org.orekit.files.iirv.IIRVParser(2024, utc).parse(text(s)).getIIRV().getVectors().size();
+        show("NEW-12 Vectors of an IIRV", states, day);
+        String last = day.stripTrailing();
+        show("NEW-12 the same without its last line", states, last.substring(0, last.lastIndexOf('\n') + 1));
+
+        String speeds = Files.readString(Path.of(repo, "sinex/orbex/pos-vel-clk-crt-att.obx"));
+        Reading speed = s -> new org.orekit.files.sinex.orbex.OrbexParser(IGSUtils::guessFrame, PredefinedTimeSystem::parseTimeSystem, TimeScalesFactory.getTimeScales()).parse(text(s))
+            .getData().entrySet().stream().filter(e -> e.getKey().toString().equals("L06")).findFirst().get().getValue().orbit().get(0).getVelocity();
+        show("NEW-13 first velocity in an ORBEX file", speed, speeds);
+        show("NEW-13 the same with an exponent in one of its numbers", speed, speeds.replaceFirst("-816\\.9472", "-8.169472E2"));
+        show("NEW-13 the same with the flag P for a predicted velocity", speed, speeds.replaceFirst("VEL L06  {14}3 ", "VEL L06     P        3 "));
+    }
+
+    static String iirv(org.orekit.files.iirv.IIRVMessage message) throws Exception {
+        StringBuilder out = new StringBuilder();
+        new org.orekit.files.iirv.StreamingIIRVFileWriter(out, org.orekit.files.iirv.IIRVMessage.IncludeMessageMetadata.ALL_VECTORS).writeIIRVMessage(message);
+        return out.toString();
     }
 
     interface Writing { void write(org.orekit.files.ccsds.utils.generation.Generator g) throws Exception; }
@@ -1528,6 +1572,7 @@ public final class UpstreamFindings {
         ccsdsMessages();
         attitudeHistories();
         writtenMessages();
+        writtenFiles();
         ephemerisFiles();
         environment();
         spaceWeather();

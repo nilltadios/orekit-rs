@@ -107,8 +107,8 @@ impl Sp3 {
                     }
                     [b'+', b'+', ..] => {
                         let accuracies = &mut file.header.accuracies;
-                        for text in (9..line.len().saturating_sub(2)).step_by(3).map(|k| line.get(k..k + 3)).take(count - accuracies.len()) {
-                            if !text?.trim().is_empty() { accuracies.push(text?.trim().parse().ok()?); }
+                        for text in (9..line.len().saturating_sub(2)).step_by(3).map(|k| line.get(k..k + 3).map(str::trim)) {
+                            if accuracies.len() < count && !text?.is_empty() { accuracies.push(text?.parse().ok()?); }
                         }
                     }
                     [b'%', b'c', ..] => if clock.name.is_none() {
@@ -239,7 +239,7 @@ fn flags(line: &str) -> u8 {
 }
 
 /// Year, month, day, hour, minute as written, and seconds.
-type Calendar = ([i32; 5], f64);
+pub(crate) type Calendar = ([i32; 5], f64);
 
 fn calendar(text: &str) -> Option<Calendar> {
     let mut words = text.split_whitespace();
@@ -249,11 +249,11 @@ fn calendar(text: &str) -> Option<Calendar> {
 }
 
 /// The file's time system.
-struct Clock<'a> { utc: &'a Utc, name: Option<String>, first: Option<Calendar> }
+pub(crate) struct Clock<'a> { pub utc: &'a Utc, pub name: Option<String>, pub first: Option<Calendar> }
 
 impl Clock<'_> {
     /// The scale and what is to be added to get times in it.
-    fn scale(&self) -> Option<(Scale<'_>, i64)> {
+    pub fn scale(&self) -> Option<(Scale<'_>, i64)> {
         Some(match self.name.as_deref()? {
             "GPS" | "GAL" | "QZS" | "IRN" | "LCL" => (Scale::Gps, 0),
             "BDT" => (Scale::Beidou, 0),
@@ -265,7 +265,7 @@ impl Clock<'_> {
         })
     }
 
-    fn epoch(&self, ([year, month, day, hour, minute], second): Calendar) -> Option<Epoch> {
+    pub fn epoch(&self, ([year, month, day, hour, minute], second): Calendar) -> Option<Epoch> {
         let (scale, offset) = self.scale()?;
         if !(0..24).contains(&hour) || !(0..60).contains(&minute) || !(0.0..61.0).contains(&second) { return None; }
         let date = if day == 0 { Date::from_j2000_day(Date::new(year, month, 1)?.j2000_day() - 1) } else { Date::new(year, month, day)? };

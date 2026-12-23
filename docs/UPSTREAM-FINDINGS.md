@@ -26,6 +26,7 @@ F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all s
 table that threads share (F93).
 NEW-1 to NEW-8 are about more CCSDS messages: the port copies NEW-1, NEW-5 and NEW-8, refuses the files of NEW-2 and NEW-3 and text as in NEW-6,
 and avoids NEW-4 and NEW-7.
+NEW-9 to NEW-13 are about other files: the port copies NEW-9 and NEW-10, writes what fails in NEW-11, and refuses the files of NEW-12 and NEW-13.
 
 ## Affects results
 
@@ -349,6 +350,16 @@ the four numbers are written with the names Q1, Q2, Q3 and QC, in this order, al
 **NEW-7. The second conjunction data message from one `CdmWriter` lacks the relative metadata.** They are written only the first time.
 Without them, among others the time of closest approach and the miss distance are gone, and `CdmParser` refuses the message.
 
+**NEW-10. An IIRV can have a state a day too early.** The format has thousandths of seconds. A state at 2024-03-01T23:59:59.9996 is written with
+the time 00:00:00.000 and the day of 1 March, not of 2 March.
+
+**NEW-12. Lines of an IIRV that `IIRVParser` cannot read are skipped, and their state is lost.** `Test-IIRV-Metadata-All-Vectors.iirv` has two states;
+without its last line it is read without a message, with one state. The same happens to a line with a wrong checksum.
+
+**NEW-13. Records of an ORBEX file can be lost.** `OrbexParser` skips records in `EPHEMERIS/DATA` that it does not recognize. These are all with an
+exponent in a number, and velocities with flags, as for G30 in Orekit's own `ultra-rapid-igs.obx`. If the position of the satellite is
+there, its velocity then is 0.
+
 **F87. Yaw compensation of a fixed target gives a random yaw angle.** `YawCompensation` turns the satellite so that the target slides
 along its X axis, but accepts a `TargetPointing`, whose target does not slide. Its velocity over the ground is then a rounding error,
 and the yaw angles of six attitudes one second apart are -80.58, -83.00, -81.10, -80.51, 100.83 and -75.56 degrees, without a message. With
@@ -453,6 +464,11 @@ throw a `NullPointerException` if the message has no such value. The third value
 
 **NEW-8. The dates of manoeuvres in an OCM are written with rounded seconds.** With `TIME_ABSOLUTE`, 40.123456789012345678 s become
 40.123456789012344 s, while all other dates keep all of their digits.
+
+**NEW-9. `SP3Writer` writes `NaN` for a clock that is not known.** The format has 999999.999999 for it, which `SP3Parser` reads as NaN.
+
+**NEW-11. An IIRV with a coordinate of 0 can be read but not written** if the 0 follows a blank and not a minus sign. The writer puts a minus sign there,
+keeps the checksum of the line that was read, and ends in an `OrekitIllegalArgumentException`.
 
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.

@@ -80,7 +80,7 @@ impl Sp3 {
         push_fixed(out, h.bases[0], 10, 7);
         out.push(' ');
         push_fixed(out, h.bases[1], 12, 9);
-        out.push_str(&NO_ACCURACY[25..]);
+        out.push_str(&NO_ACCURACY[26..]);
         for line in [NO_ACCURACY, PARAMETERS, PARAMETERS] { out.push_str(line); }
         for i in 0..h.comments.len().max(4) { let _ = writeln!(out, "/* {}", h.comments.get(i).map_or("", |c| c)); }
         Ok(())
@@ -142,4 +142,23 @@ fn push_clock(out: &mut String, x: f64) {
     if after >= 1.0e6 { (before, after) = (before + 1.0, 0.0); }
     let sign = if x.is_sign_negative() { "-" } else { "" };
     let _ = write!(out, "{:>7}.{after:06}", format!("{sign}{before}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_written_file_is_read_again() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let rows = "/* made up\n*  2024  3  1  0  0  0.00000000\nPG01   7000.000000  -1234.567891      0.000001    -12.000000  5  6  7  80 E  M\n*  2024  3  1  0 15  0.00000000\nPG01   7001.000000  -1234.567891      0.000001 999999.999999\nEOF\n";
+        let text = format!("#cP2024  3  1  0  0  0.00000000       2 ORBIT IGS20 FIT  TST\n## 2303 432000.00000000   900.00000000 60370 0.0000000000000\n+    1   G01\n++         5\n\
+            %c G  cc GPS ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc\n%f  1.2500000  1.025000000  0.00000000000  0.000000000000000\n{rows}");
+        let file = Sp3::parse(&text, &utc).unwrap();
+        let written = file.write(&utc).unwrap();
+        assert!(written.contains("\nPG01   7000.000000  -1234.567891      0.000001    -12.000000  5  6  7  80 E  M\n"), "{written}");
+        // known to nobody, as in Orekit
+        assert!(written.contains("0.000001           NaN\nEOF\n"), "{written}");
+        assert_eq!(Sp3::parse(&written, &utc).unwrap().satellites[0].samples[1].value[..3], file.satellites[0].samples[1].value[..3]);
+    }
 }

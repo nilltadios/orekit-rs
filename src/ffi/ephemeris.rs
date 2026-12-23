@@ -52,7 +52,7 @@ unsafe fn hand_over(read: Result<Kind, String>, message: *mut u8, room: usize, m
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_iirv_new(ctx: &Context, like: &Kind, points: *const Point, n: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Kind {
     let made = match like {
-        Kind::Iirv(m) => Iirv::from_points(m.settings.clone(), m.vectors[0].satellite, unsafe { slice::from_raw_parts(points, n) }, 10, &ctx.earth.utc).map(Kind::Iirv),
+        Kind::Iirv(m) => Iirv::from_points(m.settings.clone(), m.vectors[0].satellite, unsafe { slice::from_raw_parts(points, n) }, 7, &ctx.earth.utc).map(Kind::Iirv),
         _ => Err("not an IIRV".into()),
     };
     unsafe { hand_over(made, message, room, message_len) }

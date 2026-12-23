@@ -237,3 +237,32 @@ fn clock(v: &Vector) -> String {
     let minutes = 60 * v.hour + v.minute + 1;
     format!("{:02}{:02}00000", minutes / 60 % 24, minutes % 60)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utc() -> Utc { Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap() }
+
+    #[test]
+    fn states_are_written_and_read_again() {
+        let start = Scale::Utc(&utc()).to_epoch(&DateTime { date: Date::new(2024, 12, 31).unwrap(), hour: 23, minute: 59, second: TimeOffset::ZERO });
+        let points: Vec<Point> = (0..3).map(|i| Point { date: start.shifted(60.0 * i as f64), state: [[7.0e6, -1.5, 0.0], [-0.0001, 7500.1234, -1.0], [0.0; 3]] }).collect();
+        let made = Iirv::from_points(Settings::default(), Body { mass: 1000.0, area: 1.25, drag: 2.2, reflectivity: -1.3 }, &points, 7, &utc()).unwrap();
+        let text = made.write(false);
+        assert_eq!(text.lines().next().unwrap().trim_end(), "030000000010GIIRV MANY");
+        // 366 is the last day of 2024
+        assert!(text.contains("1111000001000366235900000") && text.contains("1111000001001001000000000"), "{text}");
+        let again = Iirv::parse(&text, 2024, 7, &utc()).unwrap();
+        assert_eq!(again.write(false), text);
+        for (a, b) in again.file.segments[0].points.iter().zip(&points) { assert_eq!((a.date, a.state[0], a.state[1]), (b.date, [7.0e6, -1.0, 0.0], [0.0, 7500.123, -1.0])); }
+    }
+
+    #[test]
+    fn damage_is_an_error() {
+        let points = [Point { date: Scale::Utc(&utc()).to_epoch(&DateTime { date: Date::new(2024, 1, 1).unwrap(), hour: 0, minute: 0, second: TimeOffset::ZERO }), state: [[7.0e6; 3], [1.0; 3], [0.0; 3]] }];
+        let text = Iirv::from_points(Settings::default(), Body::default(), &points, 7, &utc()).unwrap().write(true);
+        assert!(Iirv::parse(&text.replace("7000000", "7000001"), 2024, 7, &utc()).is_err());
+        for i in 0..text.len() - BREAK.len() { assert!(Iirv::parse(&text[..i], 2024, 7, &utc()).is_err(), "{i}"); }
+    }
+}

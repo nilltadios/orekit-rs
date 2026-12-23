@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements of two-line elements for states and of files that are written or in ORBEX format notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -15,6 +15,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
+  [[ $test == EphemerisFile ]] && cases=40
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -24,7 +25,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1); [[ $result == *"VALUES DIFFER" ]]; then echo "CAUGHT $test, $result | $1: $3"
+  elif result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1); [[ $result =~ (DIFFER|FAILED)$ ]]; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
@@ -175,4 +176,28 @@ try Crd $m "if x == -unit { f64::NAN }" "if x == -1.0 { f64::NAN }"
 try Crd $m "pass.ranges.last()?.date" "pass.ranges.first()?.date"
 try Crd $m ".replace(\" -na\", \" NaN\")" ""
 try Crd $m "x * before + y * after" "x + (y - x) * after"
+m=src/crd/write.rs
+try Crd $m "t.second.attos >= 500_000_000_000_000_000" "t.second.attos > 500_000_000_000_000_000"
+try Crd $m "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (1, 1.0e-3)" "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (2, 1.0e-3)"
+try Crd $m "0 => line.replace(',', \".\")" "0 => line"
+try Crd $m "rounded_up(60, places as u32)" "rounded_up(61, places as u32)"
+m=src/sp3/write.rs
+try Sp3 $m "fast::log(accuracy / unit) / fast::log(base)" "(accuracy / unit).log(base)"
+try Sp3 $m "(date).abs() <= 0.001 * self.interval" "(date).abs() <= 0.0"
+try Sp3 $m "if after >= 1.0e6 { (before, after) = (before + 1.0, 0.0); }" ""
+try Sp3 $m "(x.abs() - before) * 1.0e6" "x.abs() * 1.0e6 - before * 1.0e6"
+try Sp3 $m "flag(4, 'M')" "flag(1, 'M')"
+m=src/ephemeris/cpf.rs
+try EphemerisFile $m ".rounded_up(60, 6)" ""
+try EphemerisFile $m "if h.version != 1" "if h.version == 1"
+m=src/ephemeris/iirv.rs
+try EphemerisFile $m "if *x > 0 { ' ' }" "if *x >= 0 { ' ' }"
+try EphemerisFile $m "if x >= 0.0 || n == 0 { \" \" }" "if x >= 0.0 { \" \" }"
+try EphemerisFile $m "if v.day_of_year < last { year += 1; }" ""
+try EphemerisFile $m "whole(after)? as f64 / 10_i64.pow(places as u32) as f64" "whole(after)? as f64 * 0.1_f64.powi(places as i32)"
+m=src/orbex.rs
+try Orbex $m "Rotation { q0: -q.q0, ..q }" "Rotation { q1: -q.q1, q2: -q.q2, q3: -q.q3, ..q }"
+try Orbex $m "values[i] * u)" "values[i] / (1.0 / u))"
+try Orbex $m "t.get(..length)?" "t.get(..26)?"
+try Orbex $m ".all(|(c, flag)| c == b' ' || c == flag)" ".all(|(c, _)| c != b'-')"
 exit $missed

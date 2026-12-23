@@ -1,6 +1,7 @@
-//! Laser ranging data.
+//! Laser ranging data and ORBEX files.
 use super::ccsds::Text;
 use super::Context;
+use crate::orbex::Orbex;
 use crate::crd::{Calibration, Crd, Detail, Value};
 use crate::time::{Epoch, Utc};
 use std::slice;
@@ -61,4 +62,31 @@ fn write(crd: &Crd, dates: &[Epoch], utc: &Utc) -> Result<String, String> {
         for line in p.records(utc)? { out.line("record").text(line); }
     }
     Ok(out.0)
+}
+
+/// Reads an ORBEX file and gives all its values as text, or an error, as `orekit_rs_crd` does. The satellites are sorted by their names.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_orbex(ctx: &Context, text: *const u8, len: usize) -> *mut Text {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
+    Box::into_raw(Box::new(Orbex::parse(&text, &ctx.earth.utc).map(|f| write_orbex(&f))))
+}
+
+fn write_orbex(file: &Orbex) -> String {
+    let mut out = Lines::default();
+    out.line("version").number(&[file.version, file.interval]);
+    let mut description: Vec<_> = file.description.iter().filter(|d| !d.0.contains("DATE") && !d.0.ends_with("_TIME") && !d.0.ends_with("UNITS") && d.0 != "EPOCH_INTERVAL").collect();
+    description.sort();
+    for (name, value) in description { out.line(name).text(value.split_whitespace().collect::<Vec<_>>().join(" ")); }
+    for (name, date) in [("created", file.created), ("start", file.start), ("end", file.end)] { if let Some(date) = date { out.line(name).date(date); } }
+    let mut satellites: Vec<_> = file.satellites.iter().collect();
+    satellites.sort_by_key(|s| s.id.to_string());
+    for s in satellites {
+        out.line("satellite").text(s.id).text(&s.description);
+        for p in &s.orbit { out.line("state").date(p.date).number(&p.position).number(&p.velocity.unwrap_or_default()); }
+        for c in &s.clock { out.line("clock").date(c.date).number(&[c.offset, c.rate.unwrap_or(0.0)]); }
+        for (date, q) in &s.attitude { out.line("attitude").date(*date).number(&[q.q0, q.q1, q.q2, q.q3]); }
+    }
+    out.0
 }
