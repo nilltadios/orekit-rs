@@ -5,7 +5,11 @@ import java.lang.invoke.MethodHandle;
 import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
-import org.orekit.time.AbsoluteDate;
+import org.orekit.forces.maneuvers.Control3DVectorCostType;
+import org.orekit.orbits.OrbitParamsType;
+import org.orekit.propagation.events.*;
+import org.orekit.propagation.events.intervals.DateDetectionAdaptableIntervalFactory;
+import org.orekit.time.*;
 import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -21,6 +25,9 @@ public final class RustForces {
     private static final MethodHandle ACCELERATIONS = Native.bind("orekit_rs_force_accelerations", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle INERTIAL = Native.bind("orekit_rs_inertial_forces", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+
+    private static final MethodHandle SMALL = Native.bind("orekit_rs_small_impulse", FunctionDescriptor.of(JAVA_INT,
+        JAVA_INT, ADDRESS, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     private RustForces() { }
 
@@ -137,20 +144,86 @@ public final class RustForces {
             return new Force(RustEvents.code(6, radius, waves(c, 2 * nB + 1, nD), c[2 * (nD + nB) + 2], waves(c, 0, nB)));
         }
         /** DragForce. */
-        public static Force drag(Air air, Hull hull) { return new Force(RustEvents.code(7, air, hull)); }
+        public static Force drag(Air air, Hull hull) { return new Force(RustEvents.code(7, air, hull, 0, false)); }
+        /** TimeSpanDragForce. In Orekit, drivers with the same name share the value of the first one; here each hull has its own. */
+        public static Force drag(Air air, Hull first, List<Later<Hull>> later) { return new Force(RustEvents.code(7, air, first, later, true)); }
+        /** Maneuver, with the attitude of the satellite or, unless it is null, another one. */
+        public static Force engine(Trigger trigger, Thrust thrust, RustManeuvers.Law attitude) {
+            return new Force(attitude == null ? RustEvents.code(8, trigger, thrust, false) : RustEvents.code(8, trigger, thrust, true, law(attitude)));
+        }
+        /** ParametricAcceleration, or TimeSpanParametricAcceleration, along a direction in GCRF or in the axes of the satellite. */
+        public static Force parametric(Vector3D direction, boolean inertial, Size first, List<Later<Size>> later) { return new Force(RustEvents.code(9, inertial ? 0 : 1, direction, first, later)); }
+        /** The same in the axes of another attitude. */
+        public static Force parametric(Vector3D direction, RustManeuvers.Law attitude, Size first, List<Later<Size>> later) {
+            return new Force(RustEvents.code(9, 2, direction, law(attitude), first, later));
+        }
         private static long[] waves(double[] c, int first, int n) {
             return RustEvents.code(c[first], IntStream.rangeClosed(1, n).mapToObj(i -> RustEvents.code(c[first + i], c[first + i + n])).toList());
         }
     }
 
+    /** A value that follows the one before at a date, as in a TimeSpanMap. */
+    public record Later<T>(AbsoluteDate date, T value) implements RustEvents.Part {
+        @Override public long[] code() { return RustEvents.code(date, value); }
+    }
+
+    /** The size (m/s2) of an empirical acceleration. Where Orekit takes null for the reference date, give the start of the propagation. */
+    public record Size(long[] code) implements RustEvents.Part {
+        /** PolynomialAccelerationModel, with its parameters. As in Orekit, this is not the polynomial with these coefficients, unless there is only one. */
+        public static Size polynomial(AbsoluteDate reference, double... parameters) { return new Size(RustEvents.code(0, reference, list(parameters))); }
+        /** HarmonicAccelerationModel. */
+        public static Size harmonic(AbsoluteDate reference, double period, int multiple, double amplitude, double phase) {
+            return new Size(RustEvents.code(1, reference, period, multiple, amplitude, phase));
+        }
+    }
+
+    /** When an engine burns. Detectors cannot compare the satellite with others here, and their response does not matter. */
+    public record Trigger(long[] code) implements RustEvents.Part {
+        /** IntervalEventTrigger: while the measure is positive. */
+        public static Trigger during(RustEvents.Detector d) { return new Trigger(RustEvents.code(0, d)); }
+        /** StartStopEventsTrigger: from increasing events of the first detector to those of the second. */
+        public static Trigger between(RustEvents.Detector start, RustEvents.Detector stop) { return new Trigger(RustEvents.code(1, start, stop)); }
+        /** TimeIntervalsManeuverTrigger. */
+        public static Trigger during(List<TimeInterval> intervals) {
+            var dates = intervals.stream().flatMap(i -> Stream.of(i.getStartDate(), i.getEndDate())).distinct().toArray(AbsoluteDate[]::new);
+            var measures = intervals.stream().map(i -> RustEvents.Measure.between(i.getStartDate(), i.getEndDate())).toArray(RustEvents.Measure[]::new);
+            return during(new RustEvents.Detector(RustEvents.Measure.or(measures), RustEvents.Interval.dates(DateDetectionAdaptableIntervalFactory.getMinGap(dates), List.of(dates)),
+                DateDetector.DEFAULT_THRESHOLD, 100, RustEvents.Response.CONTINUE));
+        }
+    }
+
+    /** PolynomialThrustSegment, or no thrust: the coefficients of each component (N) from the constant on. */
+    public record Segment(long[] code) implements RustEvents.Part {
+        public static final Segment NONE = new Segment(RustEvents.code(0));
+        public static Segment of(AbsoluteDate reference, double[] x, double[] y, double[] z) { return new Segment(RustEvents.code(1, list(x), list(y), list(z), reference)); }
+    }
+
+    /** The thrust of an engine (N) and its specific impulse (s). */
+    public record Thrust(long[] code) implements RustEvents.Part {
+        /** BasicConstantThrustPropulsionModel. */
+        public static Thrust basic(double thrust, double isp, Vector3D direction, Control3DVectorCostType cost) { return new Thrust(RustEvents.code(0, thrust, isp, direction, cost)); }
+        /** ScaledConstantThrustPropulsionModel, with its three factors. */
+        public static Thrust scaled(double thrust, double isp, Vector3D direction, Vector3D factors) { return new Thrust(RustEvents.code(1, thrust, isp, direction, factors)); }
+        /** SphericalConstantThrustPropulsionModel, with its three parameters. */
+        public static Thrust spherical(double isp, double thrust, double alpha, double delta) { return new Thrust(RustEvents.code(2, isp, thrust, alpha, delta)); }
+        /** ProfileThrustPropulsionModel. */
+        public static Thrust profile(double isp, Control3DVectorCostType cost, Segment first, List<Later<Segment>> later) { return new Thrust(RustEvents.code(3, isp, cost, first, later)); }
+    }
+
+    private static List<Double> list(double[] x) { return DoubleStream.of(x).boxed().toList(); }
+
     /** The less common forces on one satellite, and its attitude, which matters only for panels. */
     public record More(long[] code) implements RustEvents.Part {
         public static More of(RustManeuvers.Law law, List<Force> forces) {
-            Rotation q = law.rotation();
-            return new More(RustEvents.code(law.id(), q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), forces));
+            return new More(RustEvents.code(law(law), forces));
         }
         /** Without panels. */
         public static More of(List<Force> forces) { return of(new RustManeuvers.Law(0, Rotation.IDENTITY), forces); }
+    }
+
+    private static long[] law(RustManeuvers.Law law) {
+        Rotation q = law.rotation();
+        return RustEvents.code(law.id(), q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3());
     }
 
     /** Longest time between checks for a shadow and the accuracy of its dates (s). */
@@ -183,6 +256,34 @@ public final class RustForces {
             Vector3D[][] a = new Vector3D[n][m];
             for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) a[i][j] = vector(out, i * m + j);
             return a;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** States with a small impulse, and derivatives of their six coordinates (second index) by the three components of the impulse and by its date (third index). */
+    public record Changed(double[][] states, double[][][] derivatives) { }
+
+    /**
+     * SmallManeuverAnalyticalModel for states in GCRF: what an impulse changes in later states without it. Values that cannot be found are NaN.
+     * @param elements those that are changed: KEPLERIAN, CIRCULAR or EQUINOCTIAL; Orekit usually takes the last, and the first for eccentricities from 0.9
+     * @param state the satellite right before the impulse
+     * @param attitude from GCRF to the axes of the impulse (m/s)
+     * @param states x, y, z, vx, vy, vz, mass
+     */
+    public static Changed small(OrbitParamsType elements, AbsoluteDate date, PVCoordinates state, double mu, Rotation attitude, Vector3D deltaV, double isp,
+        List<AbsoluteDate> dates, double[][] states) {
+        int id = List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL).indexOf(elements), n = states.length;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(56L * n, 8), by = arena.allocate(192L * n, 8), q = arena.allocateFrom(JAVA_DOUBLE, attitude.getQ0(), attitude.getQ1(), attitude.getQ2(), attitude.getQ3());
+            int status = (int) SMALL.invokeExact(id, RustTles.epochs(arena, List.of(date)), arena.allocateFrom(JAVA_DOUBLE, PropagationParity.values(state)), mu, q,
+                arena.allocateFrom(JAVA_DOUBLE, deltaV.toArray()), isp, (long) n, RustTles.epochs(arena, dates), rows(arena, states, 7), out, by);
+            if (status != 0) throw new IllegalArgumentException("these elements do not describe the state");
+            double[][] with = new double[n][];
+            double[][][] derivatives = new double[n][6][];
+            for (int i = 0; i < n; i++) {
+                with[i] = out.asSlice(56L * i, 56).toArray(JAVA_DOUBLE);
+                for (int j = 0; j < 6; j++) derivatives[i][j] = by.asSlice(192L * i + 32L * j, 32).toArray(JAVA_DOUBLE);
+            }
+            return new Changed(with, derivatives);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

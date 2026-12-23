@@ -44,9 +44,11 @@ propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGener
 propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6
 propagation/conversion: NumericalPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
-forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7
-forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5
-forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3
+forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.5
+forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.4 SphericalConstantThrustPropulsionModel=.4
+  ThrustPropulsionModel=.4
+forces/empirical: AbstractParametricAcceleration=.5 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.5 TimeSpanParametricAcceleration=.4
+forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
 propagation/events: EventState AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
   AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
   ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8
@@ -65,7 +67,7 @@ forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 Abst
   OceanTides OceanTidesField
 forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
-forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3
+forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3 TimeSpanDragForce=.4
 forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.5 ConicallyShadowedLightFluxModel=.5 CylindricallyShadowedLightFluxModel=.5 AbstractSolarLightFluxModel=.5
   AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.5 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
 forces/inertia: InertialForces=.4

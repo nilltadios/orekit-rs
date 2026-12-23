@@ -1,12 +1,16 @@
 //! Less common forces. They arrive as a list of integers, as detectors do; an object stands there as its address.
 use super::events::Reader;
 use super::maneuvers::{attitude, collect, Maneuver};
+use crate::attitude::Attitude;
 use super::{propagate_batch, Context, Job, Settings};
 use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Atmosphere, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::forces::{gravity, Craft, Facing, Force, Ground, Hiding, Hull, Light, More, Panel, Panels, Place, Rediffused, Satellite, Shadow, Solar};
-use crate::math::Vector3;
+use crate::events::{Fleet, Scene};
+use crate::forces::{gravity, Changed, Craft, Direction, Empirical, Engine, Facing, Force, Ground, Hiding, Hull, Light, More, Panel, Panels, Place, Rediffused, Satellite,
+    Segment, Shadow, Size, SmallImpulse, Solar, Spans, Thrust, Trigger};
+use crate::math::{Rotation, Vector3};
+use crate::propagation::Cost;
 use crate::time::Epoch;
 use std::slice;
 
@@ -108,25 +112,87 @@ impl<'a> Forces<'a> {
             5 => Force::Rediffused(Rediffused { radius: self.code.double()?, resolution: self.code.double()?, reference: self.code.date()?,
                 craft: self.craft()?, ephemeris: ephemeris? }),
             6 => Force::Solar(Solar { radius: self.code.double()?, d: self.waves()?, y: self.code.double()?, b: self.waves()?, ephemeris: ephemeris? }),
-            7 => Force::Air { atmosphere: self.atmosphere()?, ellipsoid: self.ellipsoid, hull: self.hull()? },
+            7 => {
+                let (atmosphere, hull) = (self.atmosphere()?, self.spans(Self::hull)?);
+                // Orekit always looks for changes in a drag that may change
+                let changes = if self.code.flag()? { Some(hull.detector()?) } else { None };
+                Force::Air { atmosphere, ellipsoid: self.ellipsoid, hull, changes }
+            }
+            8 => Force::Engine(self.engine()?),
+            9 => {
+                let (kind, u) = (self.code.int()?, self.code.vector()?);
+                let direction = match kind { 0 => Direction::Inertial(u), 1 => Direction::Satellite(u), 2 => Direction::Following(u, self.law()?), _ => return None };
+                Force::Empirical(Empirical { direction, sizes: self.spans(Self::size)? })
+            }
             _ => return None,
         })
     }
 
-    /// The attitude of a satellite, as for manoeuvres, and its forces.
-    fn more(&mut self, ctx: &'a Context) -> Option<More<'a>> {
+    /// A value, then others that each follow at a date.
+    fn spans<T>(&mut self, mut value: impl FnMut(&mut Self) -> Option<T>) -> Option<Spans<T>> {
+        let first = value(self)?;
+        let n = self.code.int()?;
+        Spans::new(first, (0..n).map(|_| Some((self.code.date()?, value(self)?))).collect::<Option<_>>()?)
+    }
+
+    fn size(&mut self) -> Option<Size> {
+        let c = &mut self.code;
+        Some(match c.int()? {
+            0 => Size::Polynomial { reference: c.date()?, parameters: c.list(Reader::double)? },
+            1 => Size::harmonic(c.date()?, c.double()?, i32::try_from(c.int()?).ok()?, c.double()?, c.double()?),
+            _ => return None,
+        })
+    }
+
+    fn cost(&mut self) -> Option<Cost> { Cost::ALL.get(usize::try_from(self.code.int()?).ok()?).copied() }
+
+    fn engine(&mut self) -> Option<Engine> {
+        let trigger = match self.code.int()? {
+            0 => Trigger::While(self.code.detector()?),
+            1 => Trigger::Between(self.code.detector()?, self.code.detector()?),
+            _ => return None,
+        };
+        let kind = self.code.int()?;
+        let c = &mut self.code;
+        let thrust = match kind {
+            0 => Thrust::basic(c.double()?, c.double()?, c.vector()?, self.cost()?),
+            1 => Thrust::scaled(c.double()?, c.double()?, c.vector()?, c.vector()?),
+            2 => Thrust::spherical(c.double()?, c.double()?, c.double()?, c.double()?),
+            3 => {
+                let segment = |r: &mut Self| {
+                    let c = &mut r.code;
+                    if !c.flag()? { return Some(None); }
+                    let mut list = || c.list(Reader::double);
+                    let components = [list()?, list()?, list()?];
+                    Some(Some(Segment { reference: c.date()?, components }))
+                };
+                Thrust::Profile { isp: c.double()?, cost: self.cost()?, segments: self.spans(segment)? }
+            }
+            _ => return None,
+        };
+        let attitude = if self.code.flag()? { Some(self.law()?) } else { None };
+        Engine::new(trigger, thrust, attitude)
+    }
+
+    fn law(&mut self) -> Option<Attitude> {
         let id = i32::try_from(self.code.int()?).ok()?;
         let c = &mut self.code;
-        let attitude = attitude(id, &[c.double()?, c.double()?, c.double()?, c.double()?], self.ellipsoid)?;
+        attitude(id, &[c.double()?, c.double()?, c.double()?, c.double()?], self.ellipsoid)
+    }
+
+    /// The attitude of a satellite, as for manoeuvres, and its forces.
+    fn more(&mut self, ctx: &'a Context) -> Option<More<'a>> {
+        let attitude = self.law()?;
         let n = self.code.int()?;
-        Some(More { attitude, forces: (0..n).map(|_| self.force()).collect::<Option<_>>()?, earth: &ctx.earth })
+        let forces = (0..n).map(|_| self.force()).collect::<Option<_>>()?;
+        Some(More { forces, scene: Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude } })
     }
 
     /// The forces on each of `n` satellites.
     fn read(ctx: &'a Context, set: &Settings<'a>, code: &'a [i64], n: usize) -> Option<Vec<More<'a>>> {
         let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
         let mut reader = Self { code: Reader::new(code, ellipsoid), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
-        let all = (0..n).map(|_| reader.more(ctx)).collect::<Option<_>>()?;
+        let all: Vec<More> = (0..n).map(|_| reader.more(ctx)).collect::<Option<_>>()?;
         reader.code.at_end().then_some(all)
     }
 }
@@ -155,15 +221,36 @@ pub unsafe extern "C" fn orekit_rs_propagate_forces(ctx: &Context, set: &Setting
 pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Settings, length: usize, code: *const i64, n: usize, epochs: *const Epoch,
     states: *const [f64; 7], out: *mut Vector3) -> i64 {
     let Some(all) = Forces::read(ctx, set, unsafe { slice::from_raw_parts(code, length) }, 1) else { return -4 };
-    let More { forces, attitude, .. } = &all[0];
+    let More { forces, scene } = &all[0];
     let mut seasons = Seasons::default();
     if forces.is_empty() { return 0; }
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len())) };
     for ((&date, y), out) in epochs.iter().zip(states).zip(out.chunks_exact_mut(forces.len())) {
         let ground = Ground { earth: &ctx.earth, spin: ctx.earth.gcrf_to_itrf(date, None) };
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        let s = Satellite { date, p, v, mass: y[6], attitude: attitude.rotation(p, v, || ground.spin.rotation) };
+        let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation) };
         for (force, out) in forces.iter().zip(out) { *out = force.acceleration(&s, &ground, &mut seasons); }
+    }
+    0
+}
+
+/// What a small impulse `delta_v` (m/s, in the axes that `rotation` leads to) at a state changes in `n` later states without it: `out` gets the states
+/// with it, and `derivatives` a row for each coordinate with its derivatives by the impulse and by its date. `elements` are those
+/// changed: 0 Keplerian, 1 circular, 2 equinoctial. Values that cannot be found are NaN. Returns 1 if the elements do not describe the first state.
+/// # Safety
+/// `date`, `state`, `rotation` and `delta_v` must point to one value each, `epochs`, `states`, `out` and `derivatives` to `n`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_small_impulse(elements: i32, date: &Epoch, state: &[f64; 6], mu: f64, rotation: &[f64; 4], delta_v: &Vector3, isp: f64,
+    n: usize, epochs: *const Epoch, states: *const [f64; 7], out: *mut [f64; 7], derivatives: *mut [[f64; 4]; 6]) -> i32 {
+    let ([x, y, z, vx, vy, vz], [q0, q1, q2, q3]) = (*state, *rotation);
+    let delta_v = Rotation::new(q0, q1, q2, q3).apply_inverse(*delta_v);
+    let Some(impulse) = Changed::from_id(elements).and_then(|e| SmallImpulse::new(*date, Vector3::new(x, y, z), Vector3::new(vx, vy, vz), mu, e, delta_v, isp)) else { return 1 };
+    let (epochs, states) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n)) };
+    let (out, derivatives) = unsafe { (slice::from_raw_parts_mut(out, n), slice::from_raw_parts_mut(derivatives, n)) };
+    for i in 0..n {
+        out[i] = impulse.apply(epochs[i], &states[i]).unwrap_or([f64::NAN; 7]);
+        derivatives[i] = impulse.derivatives(epochs[i], &states[i]).unwrap_or([[f64::NAN; 4]; 6]);
     }
     0
 }

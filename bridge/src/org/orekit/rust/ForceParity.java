@@ -2,7 +2,9 @@ package org.orekit.rust;
 
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.*;
+import org.hipparchus.analysis.polynomials.PolynomialFunction;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
@@ -12,17 +14,25 @@ import org.orekit.data.DataSource;
 import org.orekit.errors.OrekitException;
 import org.orekit.forces.*;
 import org.orekit.forces.drag.*;
+import org.orekit.forces.empirical.*;
 import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.inertia.InertialForces;
+import org.orekit.forces.maneuvers.*;
+import org.orekit.forces.maneuvers.propulsion.*;
+import org.orekit.forces.maneuvers.trigger.*;
 import org.orekit.forces.radiation.*;
 import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
-import org.orekit.propagation.events.EventDetectionSettings;
+import org.orekit.propagation.events.*;
+import org.orekit.propagation.events.handlers.StopOnEvent;
+import org.orekit.rust.RustEvents.Detector;
+import org.orekit.rust.RustEvents.Measure;
 import org.orekit.rust.RustForces.*;
+import org.orekit.rust.RustForces.Segment;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
@@ -33,6 +43,8 @@ public final class ForceParity {
     static final int SAMPLES = 12;
     static AbsoluteDate DATE;
     static long failures = 0;
+    /** With -Dcase=7 only that propagation of each kind. */
+    static final int ONE = Integer.getInteger("case", -1);
 
     static CelestialBody sun, moon;
     static OneAxisEllipsoid earth;
@@ -49,7 +61,8 @@ public final class ForceParity {
     static double uniform(SplittableRandom r, double a, double b) { return a + (b - a) * r.nextDouble(); }
 
     /** One force for both sides. */
-    record Both(String name, Force rust, ForceModel java) {
+    record Both(String name, Force rust, ForceModel java, Air air) {
+        Both(String name, Force rust, ForceModel java) { this(name, rust, java, null); }
         Both(Force rust, ForceModel java) { this("", rust, java); }
     }
 
@@ -146,7 +159,7 @@ public final class ForceParity {
             case "DTM2000 from space weather" -> new One(Air.dtm2000(), new DTM2000(weather, sun, earth));
             default -> new One(Air.exponential(rho, h, scale), new SimpleExponentialAtmosphere(earth, rho, h, scale));
         };
-        return new Both(model, Force.drag(air.rust, hull), new DragForce(air.java, java));
+        return new Both(model, Force.drag(air.rust, hull), new DragForce(air.java, java), air.rust);
     }
 
     static AttitudeProvider law(SplittableRandom r) {
@@ -160,9 +173,10 @@ public final class ForceParity {
 
     /** The kinds of force below. */
     static final List<String> KINDS = List.of("Lense-Thirring", "de Sitter", "J2 only", "inertial forces", "sunlight with other bodies", "sunlight with the Moon's ellipsoid",
-        "sunlight with a cone", "sunlight with a cylinder", "light from the Earth", "ECOM2", "drag on a sphere", "drag on panels");
+        "sunlight with a cone", "sunlight with a cylinder", "light from the Earth", "ECOM2", "drag on a sphere", "drag on panels",
+        "drag that changes", "empirical acceleration", "empirical accelerations one after the other", "engine by events", "engine between events", "engine by dates", "engine with a profile");
 
-    static Both draw(String kind, SplittableRandom r) {
+    static Both draw(String kind, SplittableRandom r, Around w) {
         Crafts craft = craft(r);
         var settings = r.nextBoolean() ? null : new EventDetectionSettings(uniform(r, 20, 90), FastMath.pow(10, uniform(r, -9, -4)), 100);
         return switch (kind) {
@@ -218,8 +232,202 @@ public final class ForceParity {
                 Panelled p = panels(r);
                 yield drag(MODELS.get(r.nextInt(MODELS.size())), Hull.panels(p.rust), p.java, r);
             }
+            case "drag that changes" -> {
+                List<Later<Hull>> later = new ArrayList<>();
+                List<DragSensitive> java = new ArrayList<>();
+                Supplier<Hull> next = () -> {
+                    if (r.nextBoolean()) { Panelled p = panels(r); java.add(p.java); return Hull.panels(p.rust); }
+                    double area = uniform(r, 0.1, 30), cd = uniform(r, 1.5, 3);
+                    java.add(new IsotropicDragBuilder(area).addDragCoeff(cd).build());
+                    return Hull.sphere(area, cd);
+                };
+                Hull first = next.get();
+                List<AbsoluteDate> dates = w.dates(r, r.nextInt(5));
+                for (AbsoluteDate d : dates) later.add(new Later<>(d, next.get()));
+                Both constant = drag(MODELS.get(r.nextInt(MODELS.size())), first, java.getFirst(), r);
+                var force = new TimeSpanDragForce(((DragForce) constant.java).getAtmosphere(), java.getFirst());
+                for (int i = 0; i < dates.size(); i++) force.addDragSensitiveValidAfter(java.get(i + 1), dates.get(i));
+                yield new Both(constant.name, Force.drag(constant.air, first, later), force);
+            }
+            case "empirical acceleration", "empirical accelerations one after the other" -> {
+                Vector3D u = direction(r);
+                AttitudeProvider own = r.nextInt(3) == 0 ? law(r) : null;
+                boolean inertial = r.nextBoolean();
+                Sized first = size(r, w, 0);
+                List<AbsoluteDate> dates = kind.endsWith("other") ? w.dates(r, 1 + r.nextInt(4)) : List.of();
+                List<Later<Size>> later = new ArrayList<>();
+                ForceModel java;
+                if (dates.isEmpty()) java = own == null ? new ParametricAcceleration(u, inertial, first.java) : new ParametricAcceleration(u, own, first.java);
+                else {
+                    var spans = own == null ? new TimeSpanParametricAcceleration(u, inertial, first.java) : new TimeSpanParametricAcceleration(u, own, first.java);
+                    for (AbsoluteDate d : dates) { Sized s = size(r, w, later.size() + 1); later.add(new Later<>(d, s.rust)); spans.addAccelerationModelValidAfter(s.java, d); }
+                    java = spans;
+                }
+                yield new Both(own == null ? Force.parametric(u, inertial, first.rust, later) : Force.parametric(u, RustManeuvers.Law.of(own), first.rust, later), java);
+            }
+            case "engine by events", "engine between events", "engine by dates", "engine with a profile" -> {
+                Triggered t = trigger(kind, r, w);
+                Pushing p = kind.endsWith("profile") ? profile(r, w) : thrust(r);
+                AttitudeProvider own = r.nextInt(3) == 0 ? null : law(r);
+                yield new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own)), new Maneuver(own, t.java, p.java));
+            }
             default -> throw new IllegalArgumentException(kind);
         };
+    }
+
+    /** The propagation that a force is for. */
+    record Around(CartesianOrbit orbit, AbsoluteDate start, double length) {
+        /** Dates in order, sometimes with the start and the end. */
+        List<AbsoluteDate> dates(SplittableRandom r, int n) {
+            var all = new TreeSet<AbsoluteDate>();
+            while (all.size() < n) all.add(switch (r.nextInt(8)) { case 0 -> start; case 1 -> start.shiftedBy(length); default -> start.shiftedBy(uniform(r, -0.1, 1.1) * length); });
+            return List.copyOf(all);
+        }
+    }
+
+    record Sized(Size rust, AccelerationModel java) { }
+
+    /** The number makes the names of the parameters differ. */
+    static Sized size(SplittableRandom r, Around w, int number) {
+        // from the start of the propagation, for which Orekit takes null
+        boolean start = w.orbit != null && r.nextInt(3) == 0;
+        AbsoluteDate reference = start ? w.start : w.start.shiftedBy(uniform(r, -0.5, 1.5) * w.length);
+        if (r.nextBoolean()) {
+            double period = uniform(r, 1000, 9e4), a = uniform(r, -1e-5, 1e-5), phase = uniform(r, -3, 3);
+            int multiple = r.nextInt(1, 5);
+            var java = new HarmonicAccelerationModel("h" + number, start ? null : reference, period, multiple);
+            java.getParametersDrivers().get(0).setValue(a);
+            java.getParametersDrivers().get(1).setValue(phase);
+            return new Sized(Size.harmonic(reference, period, multiple, a, phase), java);
+        }
+        double[] c = new double[1 + r.nextInt(4)];
+        for (int i = 0; i < c.length; i++) c[i] = uniform(r, -1e-5, 1e-5) / FastMath.pow(FastMath.abs(w.length), i);
+        var java = new PolynomialAccelerationModel("p" + number, start ? null : reference, c.length - 1);
+        for (int i = 0; i < c.length; i++) java.getParametersDrivers().get(i).setValue(c[i]);
+        return new Sized(Size.polynomial(reference, c), java);
+    }
+
+    record Triggered(String name, Trigger rust, ManeuverTriggers java) { }
+
+    record Pushing(Thrust rust, PropulsionModel java) { }
+
+    /** Any detector that numerical propagation and engines allow. */
+    static EventParity.Asked detector(SplittableRandom r, Around w) {
+        List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
+        var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(w.orbit));
+        while (true) try { return EventParity.asked(r, s, List.of(), w.start, w.start.shiftedBy(w.length), kinds.get(r.nextInt(kinds.size()))); }
+        catch (IllegalArgumentException e) { /* it compares with another satellite */ }
+    }
+
+    static org.orekit.propagation.events.EventDetector java(EventParity.Asked a) { return a.both().java().apply(new StopOnEvent()); }
+
+    static Triggered trigger(String kind, SplittableRandom r, Around w) {
+        if (kind.equals("engine by events")) {
+            var d = detector(r, w);
+            return new Triggered("while " + d.kind(), Trigger.during(d.rust()), new IntervalEventTrigger<>(java(d)));
+        }
+        if (kind.equals("engine between events")) {
+            if (r.nextInt(3) == 0) {
+                AbsoluteDate a = w.dates(r, 1).getFirst(), b = w.dates(r, 1).getFirst();
+                return new Triggered("between dates", Trigger.between(on(a), on(b)), new StartStopEventsTrigger<>(new DateDetector(a), new DateDetector(b)));
+            }
+            var a = detector(r, w);
+            var b = detector(r, w);
+            return new Triggered("from " + a.kind() + " to " + b.kind(), Trigger.between(a.rust(), b.rust()), new StartStopEventsTrigger<>(java(a), java(b)));
+        }
+        List<AbsoluteDate> dates = w.dates(r, 2 * r.nextInt(1, 4));
+        List<TimeInterval> intervals = IntStream.range(0, dates.size() / 2).mapToObj(i -> TimeInterval.of(dates.get(2 * i), dates.get(2 * i + 1))).toList();
+        return new Triggered("in intervals", Trigger.during(intervals), TimeIntervalsManeuverTrigger.of(intervals));
+    }
+
+    static Detector on(AbsoluteDate d) { return new Detector(Measure.dates(1, List.of(d)), 1e10, 1e-10, 100); }
+
+    static Pushing thrust(SplittableRandom r) {
+        // seldom so much that the propellant runs out
+        double thrust = r.nextInt(10) == 0 ? 0 : FastMath.pow(10, uniform(r, -3, r.nextInt(12) == 0 ? 2.5 : 1)), isp = uniform(r, 200, 3000);
+        Vector3D u = direction(r);
+        return switch (r.nextInt(3)) {
+            case 0 -> {
+                var cost = Control3DVectorCostType.values()[r.nextInt(4)];
+                yield new Pushing(Thrust.basic(thrust, isp, u, cost), new BasicConstantThrustPropulsionModel(thrust, isp, u, cost, "basic"));
+            }
+            case 1 -> {
+                Vector3D f = new Vector3D(uniform(r, -0.5, 1.5), uniform(r, 0.5, 1.5), 1);
+                var java = new ScaledConstantThrustPropulsionModel(thrust, isp, u, "scaled");
+                for (int i = 0; i < 3; i++) java.getParametersDrivers().get(i).setValue(f.toArray()[i]);
+                yield new Pushing(Thrust.scaled(thrust, isp, u, f), java);
+            }
+            default -> {
+                double alpha = uniform(r, -4, 4), delta = uniform(r, -1.5, 1.5);
+                var java = new SphericalConstantThrustPropulsionModel(isp, 1, u, "spherical");
+                double[] x = {thrust, alpha, delta};
+                for (int i = 0; i < 3; i++) java.getParametersDrivers().get(i).setValue(x[i]);
+                yield new Pushing(Thrust.spherical(isp, thrust, alpha, delta), java);
+            }
+        };
+    }
+
+    static Pushing profile(SplittableRandom r, Around w) {
+        double isp = uniform(r, 200, 3000);
+        var cost = Control3DVectorCostType.values()[r.nextInt(4)];
+        var java = new TimeSpanMap<ThrustVectorProvider>(null);
+        List<Segment> rust = new ArrayList<>();
+        List<AbsoluteDate> dates = w.dates(r, r.nextInt(5));
+        for (int k = 0; k <= dates.size(); k++) {
+            AbsoluteDate reference = w.start.shiftedBy(uniform(r, 0, 1) * w.length);
+            double[][] c = Stream.generate(() -> r.doubles(1 + r.nextInt(4), -2, 2).toArray()).limit(3).toArray(double[][]::new);
+            for (double[] x : c) for (int i = 0; i < x.length; i++) x[i] /= FastMath.pow(FastMath.abs(w.length), i);
+            boolean none = r.nextInt(3) == 0;
+            rust.add(none ? Segment.NONE : Segment.of(reference, c[0], c[1], c[2]));
+            var segment = none ? null : new PolynomialThrustSegment(reference, new PolynomialFunction(c[0]), new PolynomialFunction(c[1]), new PolynomialFunction(c[2]));
+            if (k == 0) java = new TimeSpanMap<>(segment); else java.addValidAfter(segment, dates.get(k - 1), false);
+        }
+        List<Later<Segment>> later = IntStream.range(0, dates.size()).mapToObj(k -> new Later<>(dates.get(k), rust.get(k + 1))).toList();
+        return new Pushing(Thrust.profile(isp, cost, rust.getFirst(), later), new ProfileThrustPropulsionModel(java, isp, cost, "profile"));
+    }
+
+    /** What small impulses change in later states, and the derivatives of that. */
+    static void small(RustContext ctx, OrbitParamsType set, int cases) {
+        SplittableRandom r = new SplittableRandom(set.ordinal());
+        long[] bad = new long[2];
+        int states = 40, failed = 0;
+        for (int c = 0; c < cases; c++) {
+            CartesianOrbit o = PropagationParity.orbit(r, DATE.shiftedBy(uniform(r, 0, 1e6)), Constants.EIGEN5C_EARTH_MU);
+            AttitudeProvider law = law(r);
+            Attitude attitude = new Attitude(o.getDate(), GCRF, law.getAttitudeRotation(o, o.getDate(), GCRF), Vector3D.ZERO, Vector3D.ZERO);
+            Vector3D dv = direction(r).scalarMultiply(FastMath.pow(10, uniform(r, -3, 1)));
+            double isp = uniform(r, 200, 3000);
+            var java = new SmallManeuverAnalyticalModel(new SpacecraftState(o, attitude), set, dv, isp);
+            List<AbsoluteDate> dates = new ArrayList<>();
+            double[][] in = new double[states][];
+            List<SpacecraftState> later = new ArrayList<>();
+            for (int i = 0; i < states; i++) {
+                AbsoluteDate d = i == 0 ? o.getDate() : o.getDate().shiftedBy(uniform(r, -2e4, 1e5));
+                PVCoordinates pv = o.shiftedBy(d.durationFrom(o.getDate())).getPVCoordinates();
+                CartesianOrbit there = new CartesianOrbit(new PVCoordinates(pv.getPosition().add(new Vector3D(uniform(r, -1e3, 1e3), direction(r))), pv.getVelocity()), GCRF, d, o.getMu());
+                double mass = uniform(r, 100, 1000);
+                dates.add(d);
+                in[i] = values(there, mass);
+                later.add(new SpacecraftState(there).withMass(mass));
+            }
+            var got = RustForces.small(set, o.getDate(), o.getPVCoordinates(), o.getMu(), attitude.getRotation(), dv, isp, dates, in);
+            for (int i = 0; i < states; i++) {
+                double[] want = ElementsParity.nan(7);
+                double[][] by = new double[6][4];
+                try {
+                    want = ManeuverParity.result(java.apply(later.get(i)));
+                    java.getJacobian(later.get(i).getOrbit(), PositionAngleType.values()[r.nextInt(3)], by);
+                } catch (OrekitException | MathRuntimeException e) {
+                    // what was written until then means nothing
+                    for (double[] row : by) Arrays.fill(row, Double.NaN);
+                    failed++;
+                }
+                for (int j = 0; j < 7; j++) if (!MathParity.same(want[j], got.states()[i][j])) bad[0]++;
+                for (int j = 0; j < 6; j++) for (int k = 0; k < 4; k++) if (!MathParity.same(by[j][k], got.derivatives()[i][j][k])) bad[1]++;
+            }
+        }
+        report("small impulse in " + set + " elements", bad[0], 7L * states * cases, String.format(" (%d fail in Orekit)", failed));
+        report("small impulse in " + set + " elements, derivatives", bad[1], 24L * states * cases, "");
     }
 
     static Search search(EventDetectionSettings s, Search usual) {
@@ -255,12 +463,13 @@ public final class ForceParity {
     /** Each force alone. */
     static void accelerations(RustContext ctx, RustPropagation.Settings settings, int forces, int states) {
         for (String kind : KINDS) {
+            if (kind.startsWith("engine")) continue;
             int n = kind.equals("light from the Earth") ? states / 10 : states;
             SplittableRandom seeds = new SplittableRandom(KINDS.indexOf(kind));
             long[] bad = new long[3];
             seeds.longs(forces).parallel().forEach(seed -> {
                 SplittableRandom r = new SplittableRandom(seed);
-                Both both = draw(kind, r);
+                Both both = draw(kind, r, new Around(null, DATE.shiftedBy(-80 * 86400), 160 * 86400));
                 AttitudeProvider law = law(r);
                 List<CartesianOrbit> orbits = IntStream.range(0, n).mapToObj(i -> state(r, i)).toList();
                 double mass = uniform(r, 1, 5000);
@@ -324,17 +533,18 @@ public final class ForceParity {
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
         long[] seeds = new SplittableRandom(10 + set.ordinal()).longs(cases).toArray();
         long[] bad = new long[3];
-        IntStream.range(0, cases).parallel().forEach(i -> {
+        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             CartesianOrbit o = PropagationParity.orbit(r, start, field.getMu());
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 6e4);
             AbsoluteDate end = start.shiftedBy(length);
+            Around around = new Around(o, start, length);
             // one kind after the other, and others with it; half of the satellites also have the usual forces
             List<String> kinds = new ArrayList<>(List.of(KINDS.get(i % KINDS.size())));
             for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), KINDS.get(r.nextInt(KINDS.size())));
-            List<Both> forces = kinds.stream().map(k -> draw(k, r)).toList();
+            List<Both> forces = kinds.stream().map(k -> draw(k, r, around)).toList();
             boolean usual = r.nextBoolean();
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, usual ? 1 + 20 * r.nextDouble() : 0, 1.3, 0, 0);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
@@ -360,7 +570,7 @@ public final class ForceParity {
             synchronized (bad) {
                 long before = bad[0];
                 for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7; j++) if (!MathParity.same(want[k][j], k == SAMPLES ? got.last()[0][j] : got.sampled()[0][k][j])) bad[0]++;
-                if (bad[0] > before && bad[1]++ < 3) System.out.printf("     case %d, %s: %.3f s, want %s%s got %s%n", i, kinds, length, Arrays.toString(want[SAMPLES]), reason, Arrays.toString(got.last()[0]));
+                if (bad[0] > before && bad[1]++ < 3) System.out.printf("     case %d, %s " + forces.stream().map(Both::name).toList() + ": %.3f s, want %s%s got %s%n", i, kinds, length, Arrays.toString(want[SAMPLES]), reason, Arrays.toString(got.last()[0]));
                 if (Double.isNaN(want[SAMPLES][0])) bad[2]++;
             }
         });
@@ -380,6 +590,8 @@ public final class ForceParity {
         sun = CelestialBodyFactory.getSun();
         moon = CelestialBodyFactory.getMoon();
         earth = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
+        EventParity.frames();
+        EventParity.epoch = DATE;
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, DATE);
         Path sol = data.resolve("Space-Environment-Data/SOLFSMY.TXT"), dtc = data.resolve("Space-Environment-Data/DTCFILE.TXT");
         weather = new CssiSpaceWeatherData(new DataSource(Setup.weather(data).toFile()), TimeScalesFactory.getUTC());
@@ -389,9 +601,10 @@ public final class ForceParity {
             rustWeather = w;
             rustIndices = files;
             var settings = settings(planets, null, field.getMu());
-            accelerations(ctx, settings, cases / 5, 400);
+            if (ONE < 0) accelerations(ctx, settings, cases / 5, 400);
             overlaps(ctx, settings, 20 * cases);
             turning(ctx, 4000);
+            for (var set : List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL)) small(ctx, set, cases);
             propagation(ctx, planets, field, gravity, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, cases);
             propagation(ctx, planets, field, gravity, OrbitParamsType.EQUINOCTIAL, PositionAngleType.ECCENTRIC, cases);
             propagation(ctx, planets, field, gravity, OrbitParamsType.CIRCULAR, PositionAngleType.MEAN, cases / 2);

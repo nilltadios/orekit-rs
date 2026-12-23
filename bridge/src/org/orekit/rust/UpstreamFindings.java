@@ -1475,6 +1475,23 @@ public final class UpstreamFindings {
         System.out.printf("NEW-2 ECOM2 with D0 = -1e-7 m/s2: %.3g m/s2 in the middle of the Earth's shadow, %.3g in sunlight; it has %d event detectors for the shadow%n", sizes[0], sizes[1], ecom.getEventDetectors().count());
     }
 
+    /** Empirical accelerations: a polynomial of the time, and one that follows another. */
+    static void empiricalAccelerations() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var model = new org.orekit.forces.empirical.PolynomialAccelerationModel("a", date, 2);
+        double[] p = {0, 0, 1e-12};
+        java.util.function.DoubleUnaryOperator given = dt -> model.signedAmplitude(new SpacecraftState(new CartesianOrbit(
+            new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), date.shiftedBy(dt), Constants.EIGEN5C_EARTH_MU)), p);
+        System.out.printf("NEW-4 PolynomialAccelerationModel with the parameters 0, 0 and 1e-12: %.3e m/s2 at the reference date, %.3e after 10 s, where 1e-12 t^2 is 0 and 1.000e-10; after 1 s and 11 s that is 1.000e-12 and 1.210e-10%n",
+            given.applyAsDouble(0), given.applyAsDouble(10));
+        var spans = new org.orekit.forces.empirical.TimeSpanParametricAcceleration(Vector3D.PLUS_I, true, model);
+        spans.addAccelerationModelValidAfter(new org.orekit.forces.empirical.PolynomialAccelerationModel("b", date, 2), date.shiftedBy(3600));
+        var drag = new org.orekit.forces.drag.TimeSpanDragForce(null, new org.orekit.forces.drag.IsotropicDragBuilder(1).addDragCoeff(2).build());
+        drag.addDragSensitiveValidAfter(new org.orekit.forces.drag.IsotropicDragBuilder(1).addDragCoeff(3).build(), date.shiftedBy(3600));
+        System.out.printf("NEW-5 event detectors for a change after an hour: %d in TimeSpanParametricAcceleration, %d in TimeSpanDragForce%n",
+            spans.getEventDetectors().count(), drag.getEventDetectors().count());
+    }
+
     /** Solar indices for JB2008 from one table, for dates in several threads and in one. */
     static void sharedSolarIndices() {
         var files = Setup.orekitData().resolve("Space-Environment-Data");
@@ -1495,6 +1512,7 @@ public final class UpstreamFindings {
         if (args.length > 0) return;
         lessCommonForces();
         sharedSolarIndices();
+        empiricalAccelerations();
         partials();
         shadow();
         ccsdsMessages();

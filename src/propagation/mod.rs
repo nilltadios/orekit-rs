@@ -11,6 +11,7 @@ mod variables;
 pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::GravityFile;
+pub(crate) use maneuvers::G0;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Step, Steps};
 pub use partials::{propagate_with_partials, Parameter, Tangent};
@@ -21,9 +22,10 @@ pub use variables::Variables;
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::events::Watching;
-use crate::forces::{Ground, More, Satellite};
+use crate::forces::{Force, Ground, More, Satellite};
 use crate::frames::{Earth, EopValues, NutationGrid, Spin};
 use crate::math::{Rotation, Vector3};
+use crate::orbits::cartesian::shifted;
 use crate::tides::{TideWork, Tides};
 use crate::time::Epoch;
 use partials::Along;
@@ -56,7 +58,9 @@ pub struct Forces<'a> {
 #[derive(Default)]
 pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, seasons: Seasons, tides: TideWork,
     /// When each engine was on.
-    firing: Vec<maneuvers::Firing> }
+    firing: Vec<maneuvers::Firing>,
+    /// The same for those among the less common forces, by the number of the force.
+    engines: Vec<Option<maneuvers::Firing>> }
 
 /// Position (m), velocity (m/s) and mass (kg). Mass takes part in the step size control, as in Orekit.
 pub type State = [f64; 7];
@@ -109,9 +113,15 @@ impl Forces<'_> {
         }
         if let Some(more) = self.more {
             let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY };
-            if more.oriented() { s.attitude = more.attitude.rotation(p, v, || self.to_earth_fixed(more.earth, date, work).rotation); }
-            for force in &more.forces {
-                let ground = Ground { earth: more.earth, spin: self.spin_for(more, force.turns(), date, work) };
+            if more.oriented() { s.attitude = more.scene.attitude.rotation(p, v, || self.to_earth_fixed(more.scene.earth, date, work).rotation); }
+            for (i, force) in more.forces.iter().enumerate() {
+                if let Force::Engine(e) = force {
+                    if !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
+                    let q = e.attitude.as_ref().map_or(s.attitude, |law| law.rotation(p, v, || self.to_earth_fixed(more.scene.earth, date, work).rotation));
+                    a = a + e.acceleration(date, y[6], q);
+                    continue;
+                }
+                let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, force.turns(), date, work) };
                 a = a + force.acceleration(&s, &ground, &mut work.seasons);
             }
         }
@@ -121,7 +131,7 @@ impl Forces<'_> {
 
     /// The change from GCRF to Earth-fixed axes, for forces that need it.
     fn spin_for(&self, more: &More, needed: bool, date: Epoch, work: &mut Work) -> Spin {
-        if needed { self.to_earth_fixed(more.earth, date, work) } else { Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO } }
+        if needed { self.to_earth_fixed(more.scene.earth, date, work) } else { Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO } }
     }
 
     /// Acceleration of a GCRF state by all but the central attraction.
@@ -162,13 +172,52 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, variables: Variables, start: Epo
     watching: Option<&'w mut Watching<'a>>,
     /// The events of the less common forces, each by the number of the force and its own number there.
     more: Vec<(usize, usize)>,
+    /// What finds them, by the number of the force, if the force does not do so by itself.
+    watchers: Vec<Option<Watching<'a>>>,
+    /// Whether there are engines, so that the mass matters.
+    burns: bool,
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
     left_range: bool }
+
+impl<'a, 'w> Motion<'a, 'w> {
+    fn new(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
+        let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
+        let mut motion = Self { forces, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), left_range: false };
+        if let Some(more) = forces.more {
+            motion.more = more.events();
+            motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
+            motion.burns |= more.burns();
+        }
+        Ok(motion)
+    }
+
+    /// Gets the less common forces ready to start from a state.
+    fn begin(&mut self, state: &State) {
+        let Some(more) = self.forces.more else { return };
+        let (mu, start, forward) = (self.forces.mu, self.start, self.forward);
+        let restart = |all: &mut Vec<Option<Watching>>| for w in all.iter_mut().flatten() { w.begin(mu, start, forward); };
+        restart(&mut self.watchers);
+        if !more.burns() { return; }
+        let Some((y, a)) = self.cartesian(state) else { return };
+        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
+        self.work.engines = more.forces.iter().zip(&mut self.watchers).map(|(force, watcher)| {
+            let (Force::Engine(e), Some(w)) = (force, watcher) else { return None };
+            let on = e.burning(forward, |k, dt| {
+                if dt == 0.0 { return w.switch(k, 0.0, &y, a); }
+                let Some((p, v)) = shifted(p, v, mu, dt) else { return f64::NAN };
+                w.switch(k, dt, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None)
+            });
+            Some(maneuvers::Firing::starting(start, forward, on))
+        }).collect();
+        // Orekit gets the detectors ready again after that
+        restart(&mut self.watchers);
+    }
+}
 
 impl Motion<'_, '_> {
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
         let date = self.start.shifted(t);
-        if self.forces.maneuvers.is_some() && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
+        if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.variables == Variables::Cartesian { return self.forces.derivative_along(date, y, &mut self.work, along); }
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
@@ -199,6 +248,7 @@ impl Problem<7> for Motion<'_, '_> {
         let date = self.start.shifted(t);
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return m.burn_switch(i, date); }
+        if let Some((w, k, y, a)) = self.watcher(&source, y) { return y.map_or(f64::NAN, |y| w.switch(k, t, &y, a)); }
         let Some(y) = self.variables.to_cartesian(y, self.forces.mu) else { self.left_range = true; return f64::NAN };
         if let Source::Impulse(m, i) = source { return m.impulse_switch(i, date, &y); }
         if let Source::More(more, i, k) = source {
@@ -222,8 +272,9 @@ impl Problem<7> for Motion<'_, '_> {
             Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a)),
             Err(event) => event,
         };
-        let Source::Burn(m, i) = self.source(event) else { return None };
-        Some(m.burn_check(i, self.start.shifted(t), self.forward))
+        let source = self.source(event);
+        if let Source::Burn(m, i) = source { return Some(m.burn_check(i, self.start.shifted(t), self.forward)); }
+        self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a)))
     }
     fn respond(&mut self, event: &Occurrence, _y: &State, action: Action) -> Action {
         match (self.watched(event.event), &mut self.watching) { (Ok(k), Some(w)) => w.respond(k, event.t, event.increasing), _ => action }
@@ -231,6 +282,7 @@ impl Problem<7> for Motion<'_, '_> {
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
         if let Some(w) = &mut self.watching { w.restart(); }
+        for w in self.watchers.iter_mut().flatten() { w.restart(); }
         let source = self.watched(event.event).err().map(|event| self.source(event));
         match source {
             Some(Source::Impulse(_, i)) => {
@@ -240,12 +292,14 @@ impl Problem<7> for Motion<'_, '_> {
                 return (date.since(self.start), y.unwrap_or([f64::NAN; 7]));
             }
             Some(Source::Burn(_, i)) => self.work.switched(i, date, event.increasing),
+            Some(Source::More(more, i, k)) => if let (Force::Engine(e), Some(Some(firing))) = (&more.forces[i], self.work.engines.get_mut(i))
+                && let Some(on) = e.burns_after(k, event.increasing, self.forward) { firing.change(date, on); },
             _ => {}
         }
         (event.t, *y)
     }
     // elements that describe no orbit end the propagation
-    fn every_point(&self) -> bool { self.forces.maneuvers.is_some() && self.variables != Variables::Cartesian }
+    fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian }
 }
 
 /// Where an event comes from.
@@ -258,10 +312,22 @@ impl<'a> Motion<'a, '_> {
         if event < first { Err(event) } else if event < first + n { Ok(event - first) } else { Err(event - n) }
     }
     /// What detectors see of a state: its Cartesian form and the semi-major axis if that is integrated.
-    fn seen(&mut self, y: &State) -> Option<(&mut Watching<'a>, State, Option<f64>)> {
+    fn cartesian(&mut self, y: &State) -> Option<(State, Option<f64>)> {
         let cartesian = if y[6] <= 0.0 { None } else { self.variables.to_cartesian(y, self.forces.mu) };
         self.left_range |= cartesian.is_none();
-        Some((self.watching.as_deref_mut()?, cartesian?, (self.variables != Variables::Cartesian).then_some(y[0])))
+        Some((cartesian?, (self.variables != Variables::Cartesian).then_some(y[0])))
+    }
+    fn seen(&mut self, y: &State) -> Option<(&mut Watching<'a>, State, Option<f64>)> {
+        let (y, a) = self.cartesian(y)?;
+        Some((self.watching.as_deref_mut()?, y, a))
+    }
+    /// What finds the events of a less common force, with its number there and what it sees; `None` if the force does so by itself.
+    #[allow(clippy::type_complexity)]
+    fn watcher(&mut self, source: &Source, y: &State) -> Option<(&mut Watching<'a>, usize, Option<State>, Option<f64>)> {
+        let &Source::More(_, i, k) = source else { return None };
+        if self.watchers[i].is_none() { return None; }
+        let (y, a) = self.cartesian(y).unzip();
+        Some((self.watchers[i].as_mut()?, k, y, a.flatten()))
     }
     fn source(&self, event: usize) -> Source<'a> {
         let (light, impulses) = (if self.forces.sunlight.is_some() { Sunlight::EVENTS.len() } else { 0 }, self.forces.maneuvers.map_or(0, |m| m.impulses.len()));
@@ -289,12 +355,12 @@ pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, star
     mut output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
-    let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
-    let mut motion = Motion { forces, variables, start, forward, work, watching, more: forces.more.map_or(Vec::new(), More::events), left_range: false };
+    let mut motion = Motion::new(forces, variables, start, forward, watching)?;
+    motion.begin(state);
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
-    let Motion { left_range, watching, .. } = motion;
-    if left_range { return Err(Failure::Singular); }
+    let Motion { left_range, watching, watchers, .. } = motion;
+    if left_range || watchers.iter().flatten().any(Watching::broken) { return Err(Failure::Singular); }
     if let (Ok(o), Some(w)) = (&outcome, watching) {
         if w.broken() { return Err(Failure::Singular); }
         w.end(o.t);

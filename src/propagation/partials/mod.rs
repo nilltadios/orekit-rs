@@ -6,7 +6,7 @@ mod pointing;
 pub(super) use forces::Along;
 use forces::Partials;
 
-use super::{integrate, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, State, Steps, Sunlight, Variables, Work};
+use super::{integrate, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, State, Steps, Sunlight, Variables};
 use crate::bodies::{Body, Moment};
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::matrix::{Matrix6, IDENTITY};
@@ -153,8 +153,7 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
     if forces.more.is_some() { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
-    let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-    let motion = Motion { forces, variables, start, forward, work, watching: None, more: Vec::new(), left_range: false };
+    let motion = Motion::new(forces, variables, start, forward, None)?;
     let variation = Variation { motion, partials: Partials::new(parameters) };
     let span = end.since(start);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
@@ -205,8 +204,7 @@ impl<'a, const N: usize> Course<'a, N> {
         if self.forces.more.is_some() { return Err(Failure::NoDerivatives); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
-        let work = Work { firing: self.forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let motion = Motion { forces: self.forces, variables: Variables::Cartesian, start, forward, work, watching: None, more: Vec::new(), left_range: false };
+        let motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
         let mut variation = Variation { motion, partials: Partials::new(self.parameters) };
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {

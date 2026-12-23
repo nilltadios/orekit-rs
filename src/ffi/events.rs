@@ -129,7 +129,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn detector(&mut self) -> Option<Detector> {
+    pub fn detector(&mut self) -> Option<Detector> {
         const DEPTH: u32 = 50;
         Some(Detector { threshold: self.double()?, max_calls: u32::try_from(self.int()?).ok()?,
             response: *[Response::Continue, Response::Stop, Response::StopIncreasing, Response::StopDecreasing].get(usize::try_from(self.int()?).ok()?)?,

@@ -2,6 +2,7 @@
 use super::partials::Along;
 use super::{Action, Event, Forces, State, Variables, Work};
 use crate::attitude::Attitude;
+use crate::forces::Force;
 use crate::frames::Earth;
 use crate::math::fast::{exp, normalize_angle};
 use crate::math::{Rotation, Vector3};
@@ -10,7 +11,7 @@ use crate::time::Epoch;
 use std::ops::Add;
 
 /// Standard gravity (m/s^2), which relates specific impulse and exhaust speed.
-const G0: f64 = 9.80665;
+pub(crate) const G0: f64 = 9.80665;
 
 /// Which size of a thrust or velocity change sets the propellant used: the usual one is `Norm`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,7 +20,7 @@ pub enum Cost { Nothing, SumOfComponents, #[default] Norm, LargestComponent }
 impl Cost {
     pub const ALL: [Self; 4] = [Self::Nothing, Self::SumOfComponents, Self::Norm, Self::LargestComponent];
 
-    fn of(self, v: Vector3) -> f64 {
+    pub(crate) fn of(self, v: Vector3) -> f64 {
         match self {
             Self::Nothing => 0.0,
             Self::SumOfComponents => v.x.abs() + v.y.abs() + v.z.abs(),
@@ -88,10 +89,16 @@ impl Firing {
     fn new(burn: &Burn, start: Epoch, forward: bool) -> Self {
         let mut inside = burn.inside(start);
         if inside == 0.0 { inside = burn.inside(start.shifted(if forward { 2.0 } else { -2.0 } * THRESHOLD)); }
-        Self { forward, changes: if inside > 0.0 { vec![(start, true)] } else { Vec::new() } }
+        Self::starting(start, forward, inside > 0.0)
     }
 
-    fn on(&self, date: Epoch) -> bool {
+    /// `on` tells whether the engine burns from the start.
+    pub(super) fn starting(start: Epoch, forward: bool, on: bool) -> Self { Self { forward, changes: if on { vec![(start, true)] } else { Vec::new() } } }
+
+    /// Notes whether the engine burns after a date, in the direction of the propagation.
+    pub(super) fn change(&mut self, date: Epoch, on: bool) { self.changes.push((date, on)); }
+
+    pub(super) fn on(&self, date: Epoch) -> bool {
         self.changes.iter().rev().find(|c| if self.forward { c.0 <= date } else { date < c.0 }).is_some_and(|c| c.1)
     }
 }
@@ -173,7 +180,7 @@ impl Work {
     /// Notes that engine `i` was found to start or stop.
     pub(super) fn switched(&mut self, i: usize, date: Epoch, increasing: bool) {
         let firing = &mut self.firing[i];
-        firing.changes.push((date, increasing == firing.forward));
+        firing.change(date, increasing == firing.forward);
     }
 }
 
@@ -193,8 +200,14 @@ impl Forces<'_> {
 
     /// Rate of change of the mass (kg/s).
     pub(super) fn mass_rate(&self, date: Epoch, work: &Work) -> f64 {
-        let Some(m) = self.maneuvers else { return 0.0 };
-        m.burns.iter().zip(&work.firing).filter(|(_, f)| f.on(date)).fold(0.0, |sum, (b, _)| sum + b.flow)
+        let mut rate = 0.0;
+        if let Some(more) = self.more {
+            for (force, firing) in more.forces.iter().zip(&work.engines) {
+                if let (Force::Engine(e), Some(f)) = (force, firing) && f.on(date) { rate += e.flow(date); }
+            }
+        }
+        let Some(m) = self.maneuvers else { return rate };
+        m.burns.iter().zip(&work.firing).filter(|(_, f)| f.on(date)).fold(rate, |sum, (b, _)| sum + b.flow)
     }
 
     /// State right after impulse `i`; `None` if the variables cannot describe it.
