@@ -595,7 +595,7 @@ sorted by that date. `part-1.clk` without its last 30 lines, joined with the who
 so they fit `:finals2000A.daily.xml` but not `finals2000A.daily.xml`. A folder with that file and leap seconds only gives a history without any days, and no error.
 
 **NEW-14. Damaged files with Earth orientation are skipped without a message** if there is another format. `LazyLoadedEop.getEOPHistory` keeps an error only as long as there are no data. With EOP C04 files of 2003 to 2005 and a
-Bulletin B of 2006 that is cut off, the history ends with 2005.
+Bulletin B of 2006 that is cut off, the history ends with 2005. The whole bulletin is left out in the same way if one line of `itrf-versions.conf` cannot be read: then only EOP C04 files with columns are used.
 
 **F198. Calendar segmented time codes are read as binary numbers.** CCSDS 301.0-B-4 has two decimal digits in each byte. The code `20 24 12 31 23 59 58` (hexadecimal) for
 2024-12-31T23:59:58 is refused for its month, 18, and `07 E8 0C 1F 17 3B 3A` is read as that date.

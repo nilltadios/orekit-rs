@@ -71,7 +71,7 @@ impl Data {
     /// Without such files the result is an error; Orekit goes on without Earth orientation. As in Orekit, files with names like `finals2000A.daily.xml` are not used: [`Eop::parse_files`] can read them.
     pub fn earth(&self, conventions: Conventions, tides: bool) -> Outcome<Earth> {
         let (utc, versions) = (self.utc()?, self.first(|n| n == "itrf-versions.conf")?);
-        let versions = versions.map_or(Ok(ItrfVersions::default()), |file| ItrfVersions::parse(&file.text()))?;
+        let versions = versions.map_or(Ok(ItrfVersions::default()), |file| ItrfVersions::parse(&file.text()).map_err(|e| format!("{}: {e}", file.path)))?;
         let mut files = Vec::new();
         for format in [EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA, EopFormat::Csv] {
             files.extend(self.find(|n| orientation(n, conventions) == Some(format))?.into_iter().map(|file| (format, file.text().into_owned(), file.path)));

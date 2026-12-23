@@ -1823,6 +1823,12 @@ public final class UpstreamFindings {
             files.put(bulletin, Arrays.copyOf(all, size));
             System.out.println("NEW-14 last day with C04 files of 2003 to 2005 and " + size + " bytes of " + bulletin + ": " + attempt(() -> history(files).getEndDate().toString()));
         }
+        Map<String, byte[]> versions = new LinkedHashMap<>(files);
+        versions.put(bulletin, all);
+        for (String line : List.of("bulletinb ---------- ---------- ITRF-2005\n", "bulletinb ---------- ---------- ITRF-2088\n")) {
+            versions.put("itrf-versions.conf", line.getBytes(StandardCharsets.US_ASCII));
+            System.out.print("NEW-14 last day with the whole bulletin and " + line.strip() + " in itrf-versions.conf: " + attempt(() -> history(versions).getEndDate().toString()) + "\n");
+        }
         files.keySet().removeIf(name -> name.startsWith("eopc04"));
         System.out.println("NEW-14 the latter without the C04 files: " + attempt(() -> history(files).getEndDate().toString()));
     }

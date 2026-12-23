@@ -180,10 +180,29 @@ public final class DataParity {
                 if (left.stream().anyMatch(why -> EopFilesParity.MISREAD.stream().anyMatch(why::contains))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit misreads units)", 0, null);
                 return Arrays.equals(want, rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
             } catch (IOException e) {
+                // Orekit gives a history without any days then
+                if (want.length == 0 && e.getMessage().equals("there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
                 Path file = Path.of(e.getMessage().replaceFirst("(?s): .*", ""));
-                if (!file.startsWith(TREES) || !Files.isRegularFile(file)) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Orekit reads it, Rust: " + e.getMessage());
+                if (!file.startsWith(TREES) || !Files.isRegularFile(file)) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Orekit reads it (" + want.length + " bytes), Rust: " + e.getMessage() + ", without " + left);
                 left.add(e.getMessage());
+                // Orekit skips lines with leap seconds that it cannot read, but not the file, unless the two dates of a line differ
+                java.util.regex.Matcher line = Pattern.compile(" line (\\d+): cannot parse \"(?! \\d{4} [A-Z]{3} [ \\d]\\d =JD [ \\d.]{9} )").matcher(e.getMessage());
+                if (LEAPS.matcher(file.getFileName().toString()).matches() && line.find()) {
+                    int layers = file.getFileName().toString().split("\\.gz", -1).length - 1;
+                    byte[] content = Files.readAllBytes(file);
+                    for (int k = 0; k < layers; k++) content = new java.util.zip.GZIPInputStream(new ByteArrayInputStream(content)).readAllBytes();
+                    List<String> lines = new ArrayList<>(new String(content, StandardCharsets.ISO_8859_1).lines().toList());
+                    lines.remove(Integer.parseInt(line.group(1)) - 1);
+                    content = String.join("\n", lines).getBytes(StandardCharsets.ISO_8859_1);
+                    for (int k = 0; k < layers; k++) content = zipped(new SplittableRandom(k), content);
+                    Files.write(file, content);
+                    continue;
+                }
                 Files.delete(file);
+                // without the realizations of the ITRF, Orekit leaves out all files but those of EOP C04 with columns, which name it themselves
+                if (file.getFileName().toString().startsWith("itrf-versions")) for (Path place : places) try (Stream<Path> all = Files.walk(place)) {
+                    for (Path other : all.filter(f -> ORIENTATION.matcher(f.getFileName().toString()).matches() && !f.getFileName().toString().matches("eopc04.*\\.\\d\\d(\\.gz)*")).toList()) Files.delete(other);
+                }
             }
         } catch (IOException e) { throw new UncheckedIOException(e); }
     }
