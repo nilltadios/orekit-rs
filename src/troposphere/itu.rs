@@ -128,7 +128,7 @@ impl Itu {
         let season = cos((day - 28.0) * TWO_PI / 365.25 + phase);
         let c = 0.062 + ((season + 1.0) * c2 * 0.5 + c1) * (1.0 - cos(p.latitude));
         let (s, k) = sin_cos(TWO_PI * day / 365.25);
-        let (s2, k2) = (linear_combination([s, k], [k, s]), linear_combination([k, -s], [k, s]));
+        let (s2, k2) = (2.0 * s * k, linear_combination([k, -s], [k, s]));
 
         let (i, j) = (interval(&self.map_longitudes, p.longitude), interval(&self.map_latitudes, p.latitude));
         let corners = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(a, b)| &self.maps[(i + a) * MAP_ROWS + j + b]);
