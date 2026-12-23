@@ -5,7 +5,7 @@ mod circular;
 mod equinoctial;
 mod keplerian_partials;
 mod orbit;
-mod smooth;
+pub(crate) mod smooth;
 pub use circular::Circular;
 pub use equinoctial::Equinoctial;
 pub use orbit::Orbit;

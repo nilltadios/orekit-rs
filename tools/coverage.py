@@ -41,8 +41,9 @@ propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTe
 propagation/semianalytical/dsst/utilities: AuxiliaryElements=.6 CjSjCoefficient CoefficientsFactory=.6 GHmsjPolynomials GHIJjsPolynomials LnsCoefficients ShortPeriodicsInterpolatedCoefficient=.5 AbstractInterpolationGrid FixedNumberInterpolationGrid GammaMnsFunction JacobiPolynomials=.7 NewcombOperators UpperBounds=.6
 propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear=.8 HansenThirdBodyLinear=.8 HansenUtilities HansenZonalLinear=.8
 propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil=.5 TleGenerationAlgorithm=.2
-propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6
-propagation/conversion: NumericalPropagatorBuilder=.4
+propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6 LeastSquaresConverter=.7 BrouwerLyddaneTheory=.8 EcksteinHechlerTheory=.8
+propagation/conversion: NumericalPropagatorBuilder=.5 AbstractPropagatorConverter=.9 FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.8 AbstractPropagatorBuilder=.4 AbstractAnalyticalPropagatorBuilder=.4
+  KeplerianPropagatorBuilder=.6 BrouwerLyddanePropagatorBuilder=.6 EcksteinHechlerPropagatorBuilder=.6 TLEPropagatorBuilder=.6 DSSTPropagatorBuilder=.5 AbstractIntegratedPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5

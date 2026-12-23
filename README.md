@@ -32,6 +32,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
 | CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM and OCM (text and XML; all but APM and OCM written as text); attitudes between those of an AEM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
 | GLONASS almanacs (`GLONASSAnalyticalPropagator`), Intelsat's eleven elements, and mean elements by Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST (package `conversion.averaging`) | `src/analytical` | `AlmanacParity` |
+| Orbit models fitted to states of another one: two-body motion, Brouwer-Lyddane (also its M2), Eckstein-Hechler, DSST, numerical propagation and two-line elements (also their drag term), by finite differences (`FiniteDifferencePropagatorConverter`) or with integrated derivatives (`JacobianPropagatorConverter`); mean elements by least squares with Brouwer-Lyddane and Eckstein-Hechler (`LeastSquaresConverter`) | `src/conversion.rs`, `src/conversion` | `ConversionParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
@@ -68,6 +69,8 @@ differ from Orekit's in the last digits. From navigation files, ionosphere model
 orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
 it up with defaults; writing RINEX files and orbit fitting from broadcast elements are not there either. GLONASS almanacs and
 Intelsat's elements give positions without attitude and mass, in GCRF or ITRF.
+Orbit models are fitted without parameters of forces, impulses or a free attraction in DSST and numerical propagation; integrated derivatives need Cartesian
+coordinates and DSST the mean longitude argument. Mean elements by least squares are missing for SGP4 and DSST.
 Measurements have no corrections (modifiers) but those for the troposphere and refraction, which work only in orbit determination and with constant weather, no clock offsets or station offsets, nor derivatives for those, stations are not displaced by tides, and other forces than the central attraction are constant from the state given to the signal, as in Orekit.
 Orbit determination finds the orbit of one satellite, without noise of a Kalman filter that varies, or other parameters of forces or measurements than those named; parameters have no limits, where Orekit does not let reflection coefficients or thrusts become negative. The unscented filter copies two errors of Orekit: it can take good measurements for outliers, and burns the propellant of a manoeuvre many times (F96 and F100).
 Probabilities of collision need both orbits in one inertial frame; the duration of the encounter is missing.
@@ -130,7 +133,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustAlmanacs`, `RustAveraged`, `RustGround`,
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.

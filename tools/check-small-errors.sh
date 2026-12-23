@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -282,4 +282,27 @@ m=src/dsst/osculating.rs
 try Almanac $m "for _ in 0..limit {" "for _ in 0..200 {"
 m=src/analytical/mod.rs
 try Almanac $m "for _ in 0..search.limit {" "for _ in 0..=search.limit {"
+m=src/conversion.rs
+try Conversion $m "let w = (p.velocity.norm() * p.position.norm_sq() / p.mu).sqrt();" "let w = p.velocity.norm() * p.position.norm_sq() / p.mu;"
+try Conversion $m "div_ceil(self.width()).max(2)" "div_ceil(self.width()).max(3)"
+try Conversion $m "places[apart * i]" "places[i.min(apart * i)]"
+try Conversion $m "near[j] += 1.0;" "near[j] += 2.0;"
+try Conversion $m "(a - b).abs() > self.threshold" "(a - b).abs() > 2.0 * self.threshold"
+try Conversion $m "if value > self.most { self.most } else if value < self.least" "if value < self.least"
+try Conversion $m "iterations: self.iterations, evaluations" "iterations: self.iterations + 1, evaluations"
+try Conversion $m "orbit.variables.with_angle(Anomaly::True) };" "orbit.variables };"
+try Conversion $m "const M2: f64 = 1.0 / MU;" "const M2: f64 = 2.0 / MU;"
+try Conversion $m "relative: [self.tolerance / orbit.position.norm(); 7]" "relative: [0.0; 7]"
+try Conversion $m "others.next().unwrap_or(field)" "others.next().unwrap_or(self.orbit.mu)"
+try Conversion $m "(kind, from) = (*wanted, date);" "from = date;"
+try Conversion $m "shifted(10.0)" "shifted(1.0)"
+try Conversion $m "1.0 / (1u64 << 20) as f64" "1.0 / (1u64 << 21) as f64"
+try Conversion $m "normalize_angle(values[i], PI)" "normalize_angle(values[i], 0.0)"
+m=src/conversion/least_squares.rs
+try Conversion $m "Self(self.0 * b.0.inverse())" "Self(self.0 / b.0)"
+try Conversion $m "let over = |x: G, y: G| x * y.inverse();" "let over = |x: G, y: G| x / y;"
+try Conversion $m "let y = ey - eps2 + eps2;" "let y = ey;"
+try Conversion $m "s4 * 52.5" "s4 * 52.0"
+try Conversion $m "(xs4 - yc4) * fourth" "xs4 * fourth - yc4 * fourth"
+try Conversion $m "e34 * fs14 * cc * 0.3125" "e34 * fs14 * (cc * 0.3125)"
 exit $missed
