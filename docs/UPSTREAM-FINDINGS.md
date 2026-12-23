@@ -386,6 +386,12 @@ as the last point is 0.35 m/s off in vz. The extended filter accepts it. `getPre
 `RangeRateTroposphericDelayModifier` and `RangeRateIonosphericDelayModifier` multiply that by 2 for two-way measurements. For a satellite that sets, the correction of a two-way range by `RangeTroposphericDelayModifier`
 changes by 28.39 mm/s, while that of the range rate is 56.78 mm/s; both are 28.39 mm/s for one-way measurements.
 
+**NEW-12. `CRDParser` changes every word that starts with "na".** To read values that are not available, it replaces ` na` by ` NaN` in each line, but also in longer words:
+the station `nagoya` becomes `NaNgoya`, and a comment "the name of the station" becomes "the NaNme of the station".
+
+**NEW-13. After a leap second, laser ranges are 1 s early.** Times of the day after midnight are moved to the next day by adding 86400 s, but the day before may have 86401 s: a range at 60 s in a pass that started
+on 2016-12-31 gets the date 2017-01-01T00:00:59.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

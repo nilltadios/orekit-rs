@@ -111,7 +111,7 @@ files/ccsds/ndm/odm/ocm: ManeuverFieldType=.6 OcmData=.4 OcmDataSubStructureKey=
   OrbitManeuverHistoryMetadataKey=.7 Ordering=.5 TrajectoryState=.6 TrajectoryStateHistory=.5 TrajectoryStateHistoryMetadata=.6 TrajectoryStateHistoryMetadataKey=.7
 files/ccsds/ndm/tdm: IdentityConverter=.5 Observation=.6 ObservationsBlock=.6 ObservationsBlockWriter=.7 ObservationType=.6 TdmDataKey=.7 Tdm=.4 TdmMetadata=.5 TdmMetadataKey=.7
   TdmMetadataWriter=.8 TdmParser=.8 TdmWriter=.7
-files/ilrs: CPF=.4 CPFParser=.7 CPFHeader=.2
+files/ilrs: CPF=.4 CPFParser=.7 CPFHeader=.2 CRD=.6 CRDConfiguration=.5 CRDHeader=.5 CRDParser=.9
 files/stk: STKEphemerisFile=.5 STKEphemerisFileParser=.8
 files/general: EphemerisSegmentPropagator=.5
 propagation/analytical/gnss: GNSSPropagator=.6 ClockCorrectionsProvider SBASPropagator=.6

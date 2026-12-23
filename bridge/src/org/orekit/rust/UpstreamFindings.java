@@ -1361,6 +1361,26 @@ public final class UpstreamFindings {
         }
     }
 
+    /** A file of laser ranges of a pass over the leap second at the end of 2016, from a station and with a comment in which words start with "na". */
+    static void laserRanges() throws java.io.IOException {
+        String text = """
+            00 the name of the station
+            H1 CRD 2 2017 1 1 1
+            H2 nagoya 7000 1 1 4 ILRS
+            H3 lageos1 7603901 1155 8820 0 1 1
+            H4 0 2016 12 31 23 50 0 2017 1 1 0 10 0 0 0 0 0 0 0 2 0
+            C0 0 532.0 std
+            10 85800.0 0.05 std 2 0 0 0 -1 -1
+            10 60.0 0.05 std 2 0 0 0 -1 -1
+            H8
+            H9
+            """;
+        var crd = new org.orekit.files.ilrs.CRDParser(TimeScalesFactory.getUTC()).parse(new DataSource("pass", () -> new java.io.StringReader(text)));
+        var pass = crd.getDataBlocks().get(0);
+        System.out.println("NEW-12 the station nagoya is read as " + pass.getHeader().getStationName() + ", and the comment as: " + crd.getComments().get(0));
+        System.out.println("NEW-13 a range at 60 s after midnight, after a leap second, gets the date " + pass.getRangeData().get(1).getDate().toString(TimeScalesFactory.getUTC()));
+    }
+
     /** Fits from 12 noisy pairs of angles of one station with a bias of both, until one ends after a step that the optimizer rejects. */
     static void rejectedStep() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1427,6 +1447,7 @@ public final class UpstreamFindings {
         rejectedStep();
         outlier();
         delayRate();
+        laserRanges();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

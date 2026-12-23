@@ -160,4 +160,13 @@ try Tle $m "bstar: 0.0, ..template" "..template"
 try Tle $m "Anomaly::True).ok_or" "Anomaly::Mean).ok_or"
 try Tle $m "size < 1.0e-9 { -9 }" "size < 1.0e-6 { -6 }"
 try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"
+m=src/crd.rs
+try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"
+try Crd $m "known(f.number(7)? * PICO, -PICO)" "f.number(7)? * PICO"
+try Crd $m "f.number(2)? * 1.0e-3, temperature" "f.number(2)? / 1000.0, temperature"
+try Crd $m "partition_point(|w| w.date <= date)" "partition_point(|w| w.date < date)"
+try Crd $m "if x == -unit { f64::NAN }" "if x == -1.0 { f64::NAN }"
+try Crd $m "pass.ranges.last()?.date" "pass.ranges.first()?.date"
+try Crd $m ".replace(\" -na\", \" NaN\")" ""
+try Crd $m "x * before + y * after" "x + (y - x) * after"
 exit $missed
