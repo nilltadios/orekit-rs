@@ -105,7 +105,7 @@ impl Reader<'_> {
         match name {
             "TIME_SYSTEM" => self.clock(&value).scale().map(|_| ()).ok_or("unknown time system")?,
             "EPOCH_INTERVAL" => self.file.interval = if value.to_uppercase() == "IRREGULAR" { f64::NAN } else { number(&value).ok_or("not a number")? },
-            "LIST_OF_REC_TYPES" => if value.split_whitespace().any(|v| v != "TIME_TAG" && RECORDS.iter().all(|r| r.0 != v)) { return Err("unknown kind of record".into()); },
+            "LIST_OF_REC_TYPES" => if value.is_empty() || value.split_whitespace().any(|v| v != "TIME_TAG" && RECORDS.iter().all(|r| r.0 != v)) { return Err("unknown kind of record".into()); },
             _ => if let Some(i) = UNITS.iter().position(|u| *u == name) { self.units[i] = Some(unit(&value).ok_or("unknown unit")?); },
         }
         self.file.description.push((name, value));
@@ -133,11 +133,12 @@ impl Reader<'_> {
 
     fn data(&mut self, line: &str) -> Outcome {
         if let Some(rest) = line.strip_prefix("##") {
-            self.close()?;
             let words: Vec<&str> = rest.split(blank).filter(|w| !w.is_empty()).collect();
             let &[.., count] = &words[..] else { return Err("not a date".into()) };
-            let digits = words.len() == 7 && rest.starts_with(blank) && words[0].len() == 4 && words.iter().enumerate().all(|(i, w)| i == 5 || w.bytes().all(|c| c.is_ascii_digit()));
+            // Orekit skips other lines, and takes the records after them for the date before
+            let digits = words.len() == 7 && rest.starts_with(blank) && words[0].len() == 4 && words.iter().enumerate().all(|(i, w)| w.bytes().all(|c| c.is_ascii_digit() || i == 5 && matches!(c, b'-' | b'.')));
             if !digits { return Err("not a date".into()); }
+            self.close()?;
             let clock = self.clock(self.file.get("TIME_SYSTEM").unwrap_or("UTC"));
             self.date = Some((date(&clock, &words[..6]).ok_or("not a date")?, count.parse().map_err(|_| "not a date")?));
             return Ok(());

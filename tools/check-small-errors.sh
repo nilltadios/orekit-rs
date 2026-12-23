@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 only=${1:-} part=${2:-}
+missed=0 checked= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then
 run() { result=$(JAVA_LIMIT=600 tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
 compare() { # test, cases; true if something differs
@@ -34,12 +34,19 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == GnssFiles ]] && cases=20
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
-  [[ $test == TimeFiles ]] && cases=4000
+  [[ $test == TimeFiles ]] && cases=40000
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
   # an order of adding days that matters in few cases
   [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases=12000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
+  # without an error the comparison must pass, or it would seem to catch all of them
+  if [[ $checked != *" $test:$cases "* ]]; then
+    checked+=" $test:$cases "
+    SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1
+    run ${test}Parity $cases
+    [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
+  fi
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
 path, old = sys.argv[1], os.environ["OLD"]
@@ -454,6 +461,7 @@ try EphemerisFile $m "if v.day_of_year < last { year += 1; }" ""
 try EphemerisFile $m "whole(after)? as f64 / 10_i64.pow(places as u32) as f64" "whole(after)? as f64 * 0.1_f64.powi(places as i32)"
 m=src/orbex.rs
 try Orbex $m "Rotation { q0: -q.q0, ..q }" "Rotation { q1: -q.q1, q2: -q.q2, q3: -q.q3, ..q }"
+try Orbex $m "i == 5 && matches!(c, b'-' | b'.')" "i == 5"
 try Orbex $m "values[i] * u)" "values[i] / (1.0 / u))"
 try Orbex $m "t.get(..length)?" "t.get(..26)?"
 try Orbex $m ".all(|(c, flag)| c == b' ' || c == flag)" ".all(|(c, _)| c != b'-')"
