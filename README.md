@@ -39,6 +39,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Values of measurements from stations with the travel time of the signal: range and range rate (one-way or two-way), azimuth and elevation, right ascension and declination; also with their derivatives for the state of the satellite | `src/measurements.rs` | `MeasurementParity` |
 | Orbit determination by batch least squares (Gauss-Newton) or an extended Kalman filter, from these measurements and from positions and velocities, with a numerical propagation in Cartesian coordinates: the orbit and, if wanted, the drag and reflection coefficients and biases of measurements, with their covariance | `src/estimation` | `EstimationParity` |
+| First orbits from three positions (Gibbs, Herrick-Gibbs) or three directions (Laplace, Gauss, Gooding) | `src/estimation/initial.rs` | `InitialOrbitParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
 | The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
@@ -108,7 +109,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements and orbit determination |
+| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination and first orbits |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -118,7 +119,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustMeasurements`, `RustEstimation`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.

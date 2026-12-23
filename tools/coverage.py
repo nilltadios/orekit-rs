@@ -29,6 +29,7 @@ estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateMode
 estimation/leastsquares: BatchLSEstimator=.5 AbstractBatchLSModel=.6 BatchLSModel=.5 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias
 estimation/sequential: KalmanEstimator=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise MeasurementDecorator
+estimation/iod: IodGibbs=.8 IodHerrickGibbs=.6 IodLaplace=.8 IodGauss=.8 IodGooding=.7 ConstantRangeGuess GaussRangeGuess GoodingDefaultRangeGuess ProjectionRangeGuess CommonPerpendicularRangeGuess SmallValueRangeGuess
 propagation/conversion: NumericalPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7

@@ -340,6 +340,11 @@ looks for the selected columns among the first n of the six, where n is how many
 never set: after 600 s in a low orbit, y should change by 7.567 m for each m/s of vz, but the matrix says 0. All is right if only the last coordinates are left out.
 The port always estimates all six.
 
+**NEW-4. Gooding's method guesses the ranges with a wrong second observer, and fails with an unexpected exception.** `IodGooding.makeNextRangeGuess`
+passes the third position of the observer as the second one too. For an observer in a low orbit with 300 s between the observations that is 2243 km off,
+and `GaussRangeGuess` gives 20249 km for a range of 1118 km, instead of 1807 km. The port copies this. If no guess leads to an orbit and no full revolution
+is asked for, the search for a second solution throws an `IndexOutOfBoundsException` instead of the `OrekitException` for too many restarts.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.

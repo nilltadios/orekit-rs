@@ -1,7 +1,8 @@
 //! Orbit determination, as by Orekit with a numerical propagator in Cartesian coordinates: the orbit that fits measurements best
-//! ([`fit`]), or one that each measurement corrects ([`Filter`]).
+//! ([`fit`]), or one that each measurement corrects ([`Filter`]). First guesses come from [`initial`].
 mod batch;
 mod filter;
+pub mod initial;
 pub use batch::{fit, Fit};
 pub use filter::{Filter, Filtered};
 

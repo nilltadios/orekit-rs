@@ -8,6 +8,7 @@ pub mod hermite;
 pub mod lanes;
 pub mod matrix;
 pub(crate) mod quaternion;
+pub mod polynomial;
 pub mod roots;
 pub mod rotation;
 pub(crate) mod second;

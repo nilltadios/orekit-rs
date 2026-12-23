@@ -2,7 +2,10 @@
 use super::measurements::Measurement;
 use super::{Context, Job, Settings, Shared};
 use crate::ellipsoid::Ellipsoid;
+use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
 use crate::estimation::{fit, Filter, Guess, Model, Observation, Quantity, Unfit};
+use crate::math::Vector3;
+use crate::time::Epoch;
 use std::slice;
 
 /// Observed values, their standard deviations and weights, and the numbers of their biases, or -1. `direct` is 0 for a
@@ -101,4 +104,37 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &J
         }
         0
     }) }
+}
+
+/// Three observations: positions of the satellite for the methods 0 (Gibbs) and 1 (Herrick-Gibbs), otherwise the directions to it. `observers`
+/// are the positions of the observer, or for method 2 (Laplace) its position, velocity and acceleration at the second date.
+/// Methods 3 (Gauss) and 4 (Gooding), the latter with some full revolutions.
+#[repr(C)]
+pub struct Three { dates: [Epoch; 3], seen: [[f64; 3]; 3], observers: [[f64; 3]; 3], method: i32, posigrade: i32, revolutions: i32, unused: i32 }
+
+/// Position and velocity at the second date for each of `n` triples, then three distances and the number of iterations of method 4; not
+/// numbers where there is no orbit.
+/// # Safety
+/// `items` and `out` must point to `n` items each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_initial_orbits(mu: f64, n: usize, items: *const Three, out: *mut [f64; 10]) {
+    for (item, out) in unsafe { slice::from_raw_parts(items, n).iter().zip(slice::from_raw_parts_mut(out, n)) } {
+        let vectors = |v: [[f64; 3]; 3]| v.map(|[x, y, z]| Vector3::new(x, y, z));
+        let (dates, seen, observers) = (item.dates, vectors(item.seen), vectors(item.observers));
+        let mut more = [f64::NAN; 4];
+        let orbit = match item.method {
+            0 => gibbs(mu, dates, seen),
+            1 => herrick_gibbs(mu, dates, seen),
+            2 => laplace(mu, dates, seen, observers),
+            3 => gauss(mu, dates, seen, observers),
+            _ => gooding(mu, dates, seen, observers, item.revolutions.max(0) as u32, item.posigrade != 0, &RangeGuess::USUAL).map(|f| {
+                let [a, b, c] = f.ranges;
+                more = [a, b, c, f.iterations as f64];
+                (f.position, f.velocity)
+            }),
+        };
+        let numbers = orbit.into_iter().flat_map(|(p, v)| [p.x, p.y, p.z, v.x, v.y, v.z]);
+        write(&mut out[..6], numbers);
+        out[6..].copy_from_slice(&more);
+    }
 }

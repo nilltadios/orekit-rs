@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements and of orbit determination notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination and of first orbits notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -11,6 +11,7 @@ missed=0 only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=8
+  [[ $test == InitialOrbit ]] && cases=3000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -52,7 +53,7 @@ try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
 m=src/estimation/batch.rs
-try Estimation $m "<= threshold {" "<= 10.0 * threshold {"
+try Estimation $m "<= threshold)" "<= 10.0 * threshold)"
 try Estimation $m "*p = rounded(*p, u);" "let _ = (p, rounded(0.0, u));"
 try Estimation $m "o.date.since(date.shifted(estimate.dt))" "o.date.since(date)"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
@@ -71,4 +72,16 @@ try Estimation $m "&rest, dot_by_four)" "&rest, dot)"
 try Estimation $m "let from_noise = by_transposed(&gain, &gain, dot_by_four);" "let from_noise = by_transposed(&gain, &gain, dot);"
 try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
+m=src/estimation/initial.rs
+try InitialOrbit $m "let b = d.cross(r2);" "let b = r2.cross(d).scale(-1.0000000000000002);"
+try InitialOrbit $m "mu / 12.0 / (n * n * n)" "mu / (12.0 * n * n * n)"
+try InitialOrbit $m "- 4.0 * d1 * d1 / d_sq - r * r" "- 4.0 * d1 * d1 / d_sq - position.norm_sq()"
+try InitialOrbit $m "[o1, o3, o3])?" "[o1, self.observers[1], o3])?"
+try InitialOrbit $m "a.swap(max, col);" "let _ = &mut a;"
+try InitialOrbit $m "miss.abs() > 1e-14" "miss.abs() > 1e-13"
+try InitialOrbit $m "sights[1].cross(c).cross(sights[1]).normalize();" "sights[1].cross(c).cross(sights[1]);"
+try InitialOrbit $m "Self::CommonPerpendicular, Self::Near" "Self::Near, Self::CommonPerpendicular"
+m=src/math/polynomial.rs
+try InitialOrbit $m "if c.abs() < d.abs() {" "if true {"
+try InitialOrbit $m "let square = g * g;" "let square = Complex { re: g.re * g.re - g.im * g.im, im: 2.0 * g.re * g.im };"
 exit $missed

@@ -16,6 +16,7 @@ import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
 import org.orekit.data.*;
 import org.orekit.errors.OrekitException;
+import org.orekit.estimation.iod.*;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.MeasurementCombinationFactory;
@@ -1196,6 +1197,34 @@ public final class UpstreamFindings {
         }
     }
 
+    /** What Gooding's method gives to a guess of the ranges, and how it fails when no guess leads to an orbit. */
+    static void gooding() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        AbsoluteDate[] d = {start, start.shiftedBy(300), start.shiftedBy(600)};
+        // an observer in one low orbit and a satellite in another
+        var observer = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 7.5e3, 0)), gcrf, d[0], mu);
+        var satellite = new CartesianOrbit(new PVCoordinates(new Vector3D(7.5e6, 1e6, 0), new Vector3D(0, 5e3, 5e3)), gcrf, d[0], mu);
+        Vector3D[] o = new Vector3D[3], s = new Vector3D[3];
+        for (int i = 0; i < 3; i++) {
+            o[i] = observer.shiftedBy(300 * i).getPosition();
+            s[i] = satellite.shiftedBy(300 * i).getPosition().subtract(o[i]).normalize();
+        }
+        IodGoodingRangeGuess spy = (o1, o2, o3, s1, s2, s3) -> {
+            System.out.printf("NEW-4  a range guess gets the second observer %.0f km from its position, and %.0f km from the third one%n", o2.distance(o[1]) / 1e3, o2.distance(o3) / 1e3);
+            return new org.hipparchus.util.Pair<>(satellite.getPosition().distance(o[0]), satellite.shiftedBy(600).getPosition().distance(o[2]));
+        };
+        new IodGooding(mu).estimate(gcrf, o[0], o[1], o[2], s[0], d[0], s[1], d[1], s[2], d[2], List.of(spy));
+        // the Gauss guess, whose estimate at the second date should be about right
+        double right = new GaussRangeGuess(gcrf, mu, d[0], d[1], d[2]).getRangeGuess(o[0], o[1], o[2], s[0], s[1], s[2]).getFirst();
+        double given = new GaussRangeGuess(gcrf, mu, d[0], d[1], d[2]).getRangeGuess(o[0], o[2], o[2], s[0], s[1], s[2]).getFirst();
+        System.out.printf("NEW-4  first range %.0f km; GaussRangeGuess with the right second observer: %.0f km, with the third one twice: %.0f km%n", satellite.getPosition().distance(o[0]) / 1e3, right / 1e3, given / 1e3);
+        try {
+            new IodGooding(mu).estimate(gcrf, o[0], o[1], o[2], s[0], d[0], s[1], d[1], s[2], d[2], List.of(new GoodingDefaultRangeGuess()));
+        } catch (RuntimeException e) { System.out.println("NEW-4  no guess leads to an orbit: " + e); }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1216,6 +1245,7 @@ public final class UpstreamFindings {
         frames();
         estimation();
         filterWithFixedCoordinates();
+        gooding();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
