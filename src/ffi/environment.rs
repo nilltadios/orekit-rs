@@ -39,7 +39,7 @@ unsafe fn optional<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> { (!p.is_nul
 
 fn humidity(kind: i32) -> Option<Humidity> { [Humidity::Cipm2007, Humidity::Wang1988, Humidity::NbsNrc].get(usize::try_from(kind).ok()?).copied() }
 
-fn mapping(kind: i32) -> Option<Mapping> {
+pub(super) fn mapping(kind: i32) -> Option<Mapping> {
     [Mapping::Niell, Mapping::Global, Mapping::Chao, Mapping::RevisedChao, Mapping::ViennaOne, Mapping::ViennaThree].get(usize::try_from(kind).ok()?).copied()
 }
 

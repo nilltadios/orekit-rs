@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F206
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F207
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -50,6 +50,7 @@ F188 to F195 are about measurements and their corrections: the port copies F188,
 concern ways of calling that it does not have.
 F196 to F206 are about units, times, compressed files, SINEX and SPICE files: the port copies F198, F203, F204 and F205 and points as in F196, refuses the numbers of
 F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197 and F201.
+F207 is about delays with derivatives: the port copies it.
 
 ## Affects results
 
@@ -361,6 +362,9 @@ southernmost points are at -87.5 degrees, `getWeatherParameters` throws an `Arra
 **F51. Vienna grids (`ViennaModelCoefficientsLoader`) are not joined at the prime meridian.** Between the last longitude of the
 file and the first, values are extrapolated from one side, so they jump. At latitude 7.5 degrees, the zenith wet delay of
 the VMF1 file in the tests is 0.3204 m at longitude 359.9 degrees and 0.2920 m at 0. With the 5 degree VMF3 file it is 0.2396 and 0.2642 m.
+
+**F207. Ionospheric delays have no derivatives for a satellite exactly at the zenith.** `EstimatedIonosphericModel.pathDelay` with `Gradient` gives a delay of 1.624 m there, but NaN for all derivatives, also for the one
+with respect to the content of the layer, which is 0.162 m per TECU for a satellite 1000 m beside. The elevation comes from `FieldVector3D.getDelta`, whose arc sine has no derivative at 1. The other models take it from there too.
 
 **F52. In IONEX maps, 9999 is used as a measurement.** The files say "9999, if no value available". With 9999 in place of the
 values around the North Pole in `gpsg0150.19i`, `GlobalIonosphereMapModel` gives a vertical delay of 162 m there for L1, instead of 1.5 m.

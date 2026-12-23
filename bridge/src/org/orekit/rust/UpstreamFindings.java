@@ -2683,6 +2683,25 @@ public final class UpstreamFindings {
         return handler.getStatesCovariances().getLast();
     }
 
+
+    /** The delay of a satellite above a point of the equator, moved to the side, with derivatives with respect to its position and the content of the layer. */
+    static void delayAtZenith() {
+        var body = FramesFactory.getGCRF();
+        var earth = new OneAxisEllipsoid(6378137, 1 / 298.257223563, body);
+        var place = earth.transform(new GeodeticPoint(0, 0, 0));
+        PVCoordinatesProvider station = new PVCoordinatesProvider() {
+            @Override public TimeStampedPVCoordinates getPVCoordinates(AbsoluteDate date, Frame frame) { return new TimeStampedPVCoordinates(date, place, Vector3D.ZERO, Vector3D.ZERO); }
+        };
+        var model = new org.orekit.models.earth.ionosphere.EstimatedIonosphericModel(earth, new org.orekit.models.earth.ionosphere.SingleLayerModelMappingFunction(450e3), 10);
+        var field = GradientField.getField(4);
+        for (double aside : new double[] {0, 1000}) {
+            var p = new FieldVector3D<>(Gradient.variable(4, 0, 2.6e7), Gradient.variable(4, 1, aside), Gradient.variable(4, 2, 0));
+            var state = new FieldSpacecraftState<>(new FieldAbsolutePVCoordinates<>(body, new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH), new FieldPVCoordinates<>(p, FieldVector3D.getZero(field))));
+            var delay = model.pathDelay(state, station, 1575.42e6, new Gradient[] {Gradient.variable(4, 3, 10)});
+            System.out.println("F207  ionospheric delay of a satellite " + aside + " m beside the zenith: " + delay.getValue() + " m, derivatives by position and content " + Arrays.toString(delay.getGradient()));
+        }
+    }
+
     static void ambiguityCache() {
         int same = 0;
         for (int i = 0; i < 1000; i++) {
@@ -2743,6 +2762,7 @@ public final class UpstreamFindings {
         propellant();
         ambiguities();
         ambiguityCache();
+        delayAtZenith();
         processing();
         turns();
         messages();

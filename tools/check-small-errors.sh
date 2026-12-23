@@ -32,7 +32,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Units ]] && cases=50000
   [[ $test == TimeFiles ]] && cases=4000
   [[ $test == RelativeMotion ]] && cases=4000
-  [[ $test == Utilities ]] && cases=2000
+  [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
+  # an order of adding days that matters in few cases
+  [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases=12000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -139,7 +141,7 @@ try Correction $m "((x - (start + STEP)) + (x - start)) *" "((x - start) + (x - 
 try Correction $m "self.observer.ellipsoid.geodetic(self.observer.origin)" "self.observer.ellipsoid.geodetic(self.observer.base.rotation.apply_inverse(self.observer.center()))"
 try Correction src/measurements/correction.rs "rows[0].v = value; return Some(());" ""
 try Correction src/measurements/passage.rs "given.after(self.steps[0])?.after(self.steps[1])" "given.after(self.steps[0] + self.steps[1])"
-try Correction src/ionosphere/mod.rs "solve(|x| climb(&at(x)), 0.0, 1.0, 1.0e-14, 1000).map(at)" "Some(at(0.5))"
+try Correction src/ellipsoid/lines.rs "solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at)" "Some(at(0.5))"
 try Correction src/ionosphere/mod.rs "let axes = ToEarth::new(earth, &base).0.inverse();" "let axes = Station::new(earth, base.latitude, base.longitude, base.altitude);"
 m=src/ionosphere/klobuchar.rs
 try Correction $m "((turns + number(0.11)) / 0.0137).inverse()" "number(0.0137) / (turns + number(0.11))"
@@ -493,7 +495,7 @@ try EarthModels $m "[parabola(0, 0), parabola(1, 0)" "[parabola(0, 0), parabola(
 try EarthModels $m "x[1..4].iter().filter(|&&k| k <= v)" "x[1..4].iter().filter(|&&k| k < v)"
 m=src/ionosphere/vtec.rs
 try EarthModels $m "n.min(self.order)" "n.min(self.order - 1)"
-try EarthModels $m "let content = if content > 0.0 { content } else { 0.0 };" ""
+try EarthModels $m "let content = if content <= 0.0 { 0.0 } else { content };" ""
 try EarthModels $m "RADIUS: f64 = 6370000.0" "RADIUS: f64 = 6371000.0"
 try EarthModels $m "r < 0.0 && -across > tan(FRAC_PI_2 + r)" "false"
 try EarthModels src/troposphere/mod.rs "2.631308369336913E35" "2.6313083693369E35"
@@ -865,4 +867,40 @@ try GnssFiles $m "step <= SAME_DATE" "step < 0.0"
 try GnssFiles $m "step > max_gap" "step >= max_gap"
 try GnssFiles $m "header.satellites.retain(|s| everywhere(&s.to_string()));" ""
 try GnssFiles $m "filter(|s| !s.1.1.is_empty())" "filter(|_| true)"
+
+m=src/troposphere/delays.rs
+try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"
+try DelayPartials $m "a2 * a2 + a2 * 12.0 * b" "a2 * a2 + b * 12.0 * a2"
+try DelayPartials $m "tan * canonical_b(h) * tan * CANONICAL_L0" "tan * tan * canonical_b(h) * CANONICAL_L0"
+try DelayPartials $m "w.pressure * (pow(x, 5.225 - 1.0) * x)" "w.pressure * pow(x, 5.225)"
+try DelayPartials $m "(h * dry + w * (self.delay - dry), w.v)" "(h * dry + w * self.delay - w * dry, w.v)"
+try DelayPartials $m "Delay { zenith: [dry, wet], slant: [h * dry, w * wet] }" "Delay { zenith: [dry, self.delay], slant: [h * dry, w * wet] }"
+try DelayPartials src/troposphere/mapping.rs "day + (more - first)" "day + more - first"
+try DelayPartials src/troposphere/mapping.rs "(t + <G as Real>::constant(b)).inverse() * a)" "<G as Real>::constant(a) / (t + <G as Real>::constant(b)))"
+try DelayPartials src/troposphere/mapping.rs "if differentiable { legendre_with_derivatives" "if false { legendre_with_derivatives"
+try DelayPartials src/troposphere/mapping.rs "(self.point.altitude.max(0.0) / 1000.0)" "(self.point.altitude / 1000.0)"
+try DelayPartials src/troposphere/mod.rs "let square = -t.square() + Gradient::ONE;" "let square = (Gradient::ONE - t) * (Gradient::ONE + t);"
+try DelayPartials src/math/gradient.rs "let p = fast::powi(self.v, n - 1);
+        self.compose(p * self.v," "let p = fast::powi(self.v, n - 1);
+        self.compose(fast::powi(self.v, n),"
+m=src/ionosphere/klobuchar.rs
+try DelayPartials $m "((turns + number(0.11)) / 0.0137).inverse()" "number(0.0137) / (turns + number(0.11))"
+try DelayPartials $m ".at_least(-0.416).at_most(0.416)" ".at_least(-0.416)"
+try DelayPartials $m "at_least(72000.0)" "at_least(80000.0)"
+try DelayPartials $m "x.v.abs() < 1.570" "x.v.abs() < 1.575"
+m=src/ionosphere/partials.rs
+try DelayPartials $m "a + number(TWO_PI)" "a + number(PI)"
+try DelayPartials $m "Real::copysign(square.sqrt(), (from - closest).dot(direction))" "square.sqrt()"
+try DelayPartials $m "missing.v.abs() <= 1.0e-6" "missing.v.abs() <= 1.0e-3"
+try DelayPartials $m "/ number(dt[0] - dt[1])" "/ (dt[0] - dt[1])"
+try DelayPartials $m "if file.slanted { content }" "if !file.slanted { content }"
+try DelayPartials $m "content.at_least(0.0) / (elevation + psi)" "content / (elevation + psi)"
+try DelayPartials $m "+ p[n][m] * turns[m].0 * self.sin[n][m])" "+ p[n][m] * self.sin[n][m] * turns[m].0)"
+try DelayPartials $m "ratio.v * k + 0.0 / (1.0 - sine.v * sine.v).sqrt()" "ratio.v * k"
+try DelayPartials $m "let point = Geodetic::normalized(base.latitude, base.longitude, base.altitude);" "let point = Geodetic { longitude: base.longitude * (1.0 + 1e-15), ..base };"
+try DelayPartials src/ionosphere/mod.rs "elevation.abs() < 1.0e-5 &&" "false &&"
+try DelayPartials src/ionosphere/vtec.rs "r < 0.0 && -across > tan(FRAC_PI_2 + r)" "false"
+try DelayPartials src/ionosphere/vtec.rs "if content <= 0.0 { 0.0 }" "if !(content > 0.0) { 0.0 }"
+try DelayPartials src/ellipsoid/lines.rs "if climb(&last) <= 0.0 { return Some(last); }" ""
+try DelayPartials src/ellipsoid/lines.rs "Geodetic::normalized(g.latitude, g.longitude, g.altitude)" "g"
 exit $missed

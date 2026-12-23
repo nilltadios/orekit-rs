@@ -88,7 +88,7 @@ public final class RustIonosphere {
 
     /** Global ionosphere maps from IONEX files; where the dates of files overlap, the last one counts. */
     public static final class Maps implements AutoCloseable {
-        private final MemorySegment handle;
+        final MemorySegment handle;
 
         public Maps(RustContext context, Path... files) throws IOException {
             try { handle = (MemorySegment) IONEX_NEW.invokeExact(); } catch (Throwable t) { throw wrap(t); }

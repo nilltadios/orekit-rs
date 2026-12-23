@@ -7,7 +7,7 @@ mod tables;
 mod tabulated;
 mod vienna;
 mod weather;
-pub use delays::{slant, MendesPavlis, Model};
+pub use delays::{slant, MendesPavlis, Model, ZenithDelay};
 pub use gpt::{pressure_temperature, Climate, Gpt, Seasonal};
 pub use itu::{Itu, GRIDS};
 pub use mapping::{Mapping, Site};
@@ -16,7 +16,8 @@ pub use vienna::ViennaGrid;
 pub use weather::{Humidity, Weather};
 
 use crate::math::fast::{pow, powi};
-use crate::math::gradient::Real;
+use crate::math::gradient::{Gradient, Real};
+use crate::lof::Number;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 use std::sync::LazyLock;
 
@@ -76,13 +77,23 @@ const FACTORIALS: [f64; 6] = [1.1240007277776115E21, 6.20448401733248E23, 4.0329
 /// Legendre functions by degree and order, both below `N`.
 pub(crate) fn legendre<const N: usize>(t: f64) -> [[f64; N]; N] {
     let powers: [f64; N] = std::array::from_fn(|k| powi(t, k as i64));
-    let cosines: [f64; N] = std::array::from_fn(|m| pow(1.0 - t * t, 0.5 * m as f64));
-    let mut p = [[0.0; N]; N];
+    from_powers(powers, std::array::from_fn(|m| pow(1.0 - t * t, 0.5 * m as f64)))
+}
+
+/// The same with derivatives, for which Orekit rounds the powers differently.
+pub(crate) fn legendre_with_derivatives<const N: usize, const K: usize>(t: Gradient<K>) -> [[Gradient<K>; N]; N] {
+    let square = -t.square() + Gradient::ONE;
+    from_powers(std::array::from_fn(|k| t.powi(k as i64)), std::array::from_fn(|m| square.pow(0.5 * m as f64)))
+}
+
+/// From the powers of the argument and of its cosine.
+fn from_powers<T: Real, const N: usize>(powers: [T; N], cosines: [T; N]) -> [[T; N]; N] {
+    let mut p = [[T::ZERO; N]; N];
     for (n, (p, factors)) in p.iter_mut().zip(&*LEGENDRE).enumerate() {
         let half = powi(2.0, -(n as i64));
         for (m, (p, factors)) in p.iter_mut().zip(factors).enumerate().take(n + 1) {
-            let sum = (0..=(n - m) / 2).fold(0.0, |sum, k| sum + factors[k] * powers[n - m - 2 * k]);
-            *p = half * cosines[m] * sum;
+            let sum = (0..=(n - m) / 2).fold(T::ZERO, |sum, k| sum + powers[n - m - 2 * k] * factors[k]);
+            *p = cosines[m] * half * sum;
         }
     }
     p

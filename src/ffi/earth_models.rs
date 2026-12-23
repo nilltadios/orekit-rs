@@ -1,12 +1,14 @@
 //! Troposphere by ITU-R P.834 or from a table, ionosphere from SSR messages, and predicted solar activity for the C interface. Points and weather as in `environment`.
-use super::environment::{boxed, fill};
+use super::environment::{boxed, fill, mapping, troposphere};
 use super::Context;
 use crate::atmosphere::{Forecast, Strength};
-use crate::ellipsoid::Geodetic;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::gnss::rtcm::Content;
-use crate::ionosphere::Path;
+use crate::ionosphere::{Interpolation, Ionex, Klobuchar, Path, Source};
+use crate::math::gradient::{Gradient, Triple};
+use crate::math::Vector3;
 use crate::time::{Epoch, JULIAN_DAY};
-use crate::troposphere::{Delay, Itu, Table, Weather};
+use crate::troposphere::{day_of_year, Delay, Itu, Table, Weather, ZenithDelay};
 use std::slice;
 
 /// Reads the 17 files of ITU-R P.834, one after the other in `text`, in the order of `troposphere::GRIDS` and then the mapping factors. Null if one
@@ -74,6 +76,65 @@ pub unsafe extern "C" fn orekit_rs_vtec_path(data: *const u8, len: usize, freque
     let Ok((_, Content::Ionosphere(ionosphere))) = Content::igs(unsafe { slice::from_raw_parts(data, len) }) else { return 1 };
     let p = unsafe { slice::from_raw_parts(paths, n) };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| ionosphere.path_delay(&p[i], frequency));
+    0
+}
+
+/// What an ionosphere is given by: `kind` 0 for Klobuchar's eight coefficients in `source`, 1 for a layer with a content (TECU) and height (m), 2, 3 and 4 for the maps
+/// `source` with an interpolation as for `orekit_rs_ionex`, and 5 for the SSR message 201 of `length` bytes there.
+#[repr(C)]
+pub struct Given { kind: i32, source: *const u8, length: usize, content: f64, height: f64 }
+
+/// Delays (m) at some frequency (Hz) between satellites, whose Earth-fixed coordinates are each followed by six derivatives, and places `fixed` to the Earth: in `values`, and in `partials`
+/// rounded as Orekit does with derivatives, followed by these and that with respect to the content of a layer. They are not numbers where Orekit gives none. Returns 1 if the source cannot be used.
+/// # Safety
+/// `source` must point to what `kind` needs, and the others to `n` items.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_ionosphere_partials(given: &Given, radius: f64, flattening: f64, frequency: f64, n: usize, epochs: *const Epoch, satellites: *const [[f64; 7]; 3], fixed: *const Vector3,
+        values: *mut f64, partials: *mut [f64; 8], threads: i32) -> i32 {
+    let message;
+    let source = match given.kind {
+        0 => Source::Klobuchar(unsafe { *given.source.cast::<Klobuchar>() }),
+        1 => Source::Layer { height: given.height, content: given.content },
+        2..=4 => Source::Maps(unsafe { &*given.source.cast::<Ionex>() }, [Interpolation::Nearest, Interpolation::Linear, Interpolation::Rotated][given.kind as usize - 2]),
+        5 => {
+            let Ok((_, Content::Ionosphere(i))) = Content::igs(unsafe { slice::from_raw_parts(given.source, given.length) }) else { return 1 };
+            message = i;
+            Source::Message(&message)
+        }
+        _ => return 1,
+    };
+    let earth = Ellipsoid { radius, flattening };
+    let (d, s, f) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(satellites, n), slice::from_raw_parts(fixed, n)) };
+    fill(unsafe { slice::from_raw_parts_mut(values, n) }, threads, |i| source.delay(&earth, d[i], [Vector3::new(s[i][0][0], s[i][1][0], s[i][2][0]), f[i]], frequency).unwrap_or(f64::NAN));
+    fill(unsafe { slice::from_raw_parts_mut(partials, n) }, threads, |i| source.delay_with_derivatives(&earth, d[i], Triple(s[i].map(gradient)), f[i], frequency).map_or([f64::NAN; 8], row));
+    0
+}
+
+fn gradient([v, d @ ..]: [f64; 7]) -> Gradient<6> { Gradient { v, d } }
+
+fn row((g, other): (Gradient<6>, f64)) -> [f64; 8] { let [a, b, c, d, e, f] = g.d; [g.v, a, b, c, d, e, f, other] }
+
+/// Whole delays (m) along lines of sight, whose elevations are each followed by six derivatives: these too are followed by theirs, and by that with respect to the delay at zenith.
+/// `kind` is as for `orekit_rs_troposphere` with a wavelength in micrometres as `a[0]`. Or it is 10 and more for a delay at zenith that is brought to the line of sight by a mapping function, `kind` - 10
+/// as for `orekit_rs_mapping`; `a` then has the two coefficients of the Vienna functions, and `values` gets the same without derivatives. Returns 1 for an unknown kind.
+/// # Safety
+/// The pointers must point to `n` items; `epochs`, `zenith` and `values` matter only for mapping functions, and `values` to four doubles for each.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_troposphere_partials(ctx: &Context, kind: i32, a: &[f64; 2], n: usize, epochs: *const Epoch, elevations: *const [f64; 7], points: *const Geodetic, weather: *const Weather,
+        zenith: *const f64, values: *mut Delay, out: *mut [f64; 8], threads: i32) -> i32 {
+    let (e, p, w, out) = unsafe { (slice::from_raw_parts(elevations, n), slice::from_raw_parts(points, n), slice::from_raw_parts(weather, n), slice::from_raw_parts_mut(out, n)) };
+    if kind < 10 {
+        let Some(model) = troposphere(kind, a[0]) else { return 1 };
+        fill(out, threads, |i| model.slant_with_derivatives(gradient(e[i]), &p[i], &w[i]).map_or([f64::NAN; 8], |g| row((g, 0.0))));
+        return 0;
+    }
+    let Some(mapping) = mapping(kind - 10) else { return 1 };
+    let (d, zenith, values) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(zenith, n), slice::from_raw_parts_mut(values, n)) };
+    let of = |i: usize| (ZenithDelay { delay: zenith[i], mapping, a: *a, weather: w[i] }, day_of_year(&ctx.earth.utc, d[i]));
+    fill(values, threads, |i| { let (z, day) = of(i); z.delay(e[i][0], &p[i], day) });
+    fill(out, threads, |i| { let (z, day) = of(i); row(z.slant_with_derivatives(gradient(e[i]), &p[i], day)) });
     0
 }
 

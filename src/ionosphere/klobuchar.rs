@@ -65,6 +65,8 @@ impl Klobuchar {
         let [x, y, z] = satellite.0;
         let path = Path::between(earth, [Vector3::new(x.v, y.v, z.v), receiver])?;
         let axes = ToEarth::new(earth, &path.base).0.inverse();
+        // Orekit brings the coordinates to the usual ranges once more here
+        let base = Geodetic::normalized(path.base.latitude, path.base.longitude, path.base.altitude);
         let q = [axes.rotation.q0, axes.rotation.q1, axes.rotation.q2, axes.rotation.q3].map(Real::constant);
         let [a, b] = [satellite, receiver.into()].map(|p| {
             let p = Triple(apply(q, (Triple::from(axes.offset) + p).0));
@@ -72,12 +74,13 @@ impl Klobuchar {
             let elevation = Real::asin(z / p.norm());
             if !path.counts(Vector3::new(x.v, y.v, z.v), elevation.v) { return Gradient::ZERO; }
             let azimuth = x.atan2(y);
-            self.delay_with_derivatives(date, &path.base, if azimuth.v < 0.0 { azimuth + Real::constant(TWO_PI) } else { azimuth }, elevation, frequency)
+            self.with_derivatives(date, &base, if azimuth.v < 0.0 { azimuth + Real::constant(TWO_PI) } else { azimuth }, elevation, frequency)
         });
         Some(a + b)
     }
 
-    fn delay_with_derivatives<const N: usize>(&self, date: Epoch, point: &Geodetic, azimuth: Gradient<N>, elevation: Gradient<N>, frequency: f64) -> Gradient<N> {
+    /// See [`Self::delay`].
+    pub(super) fn with_derivatives<const N: usize>(&self, date: Epoch, point: &Geodetic, azimuth: Gradient<N>, elevation: Gradient<N>, frequency: f64) -> Gradient<N> {
         let number = <Gradient<N> as Real>::constant;
         let (s, c) = azimuth.sin_cos();
         let turns = elevation / number(PI);
