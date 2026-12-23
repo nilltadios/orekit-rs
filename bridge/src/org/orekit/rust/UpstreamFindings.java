@@ -1271,6 +1271,42 @@ public final class UpstreamFindings {
         System.out.printf("NEW-7  %d of 160000 Jacobi polynomials fail in several threads (varies): %s%n", failed, messages);
     }
 
+    /** Osculating elements of DSST against numerical propagation over one revolution, with forces so weak that their square does not matter. */
+    static void shortPeriods() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var sun = CelestialBodyFactory.getSun();
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
+        double[][] c = {{1}, {0, 0}, {0, 0, 0}, {1e-8, 0, 0, 0}}, zero = {{0}, {0, 0}, {0, 0, 0}, {0, 0, 0, 0}};
+        var field = GravityFieldFactory.getUnnormalizedProvider(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, mu, TideSystem.UNKNOWN, c, zero);
+        // an orbital plane that the shadow of the Earth never meets
+        Vector3D toSun = sun.getPosition(date, gcrf).normalize(), axis = toSun.add(0.8, toSun.orthogonal()).normalize();
+        double i = Vector3D.angle(axis, Vector3D.PLUS_K), node = Vector3D.PLUS_K.crossProduct(axis).getAlpha();
+        for (boolean light : new boolean[] {false, true}) for (double e : new double[] {0.01, 0.2, 0.4}) {
+            double a = 2e7 / (1 - e);
+            var mean = new EquinoctialOrbit(new KeplerianOrbit(a, e, i, 1, node, 0.5, PositionAngleType.MEAN, gcrf, date, mu));
+            double period = mean.getKeplerianPeriod();
+            var dsst = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(period / 100, period / 4, 1e-6, 1e-14), PropagationType.OSCULATING);
+            dsst.addForceModel(light ? new org.orekit.propagation.semianalytical.dsst.forces.DSSTSolarRadiationPressure(1.3, 1, sun, earth, mu) : new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(gcrf, field));
+            dsst.setInitialState(new SpacecraftState(mean).withMass(1000), PropagationType.MEAN);
+            var generator = dsst.getEphemerisGenerator();
+            dsst.propagate(date.shiftedBy(period));
+            var ephemeris = generator.getGeneratedEphemeris();
+            var numerical = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 60, 1e-7, 1e-15));
+            numerical.addForceModel(light ? new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(1, 1.3)) : new HolmesFeatherstoneAttractionModel(gcrf, GravityFieldFactory.getNormalizedProvider(field)));
+            numerical.setInitialState(ephemeris.propagate(date));
+            double error = 0, size = 0;
+            for (int k = 0; k <= 100; k++) {
+                AbsoluteDate t = date.shiftedBy(period * k / 100);
+                double right = numerical.propagate(t).getOrbit().getA();
+                error += FastMath.pow(right - ephemeris.propagate(t).getOrbit().getA(), 2);
+                size += FastMath.pow(right - a, 2);
+            }
+            System.out.printf("NEW-8  short-period terms of DSST for %s, e = %.2f: error of the semi-major axis %.1e of its variation%n", light ? "sunlight" : "J3", e, FastMath.sqrt(error / size));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1295,6 +1331,7 @@ public final class UpstreamFindings {
         collision();
         resonance();
         jacobi();
+        shortPeriods();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

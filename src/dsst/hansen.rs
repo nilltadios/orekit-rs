@@ -224,9 +224,10 @@ impl Tesseral {
 }
 
 impl TesseralAt<'_> {
-    /// The coefficient for -n - 1 and its derivative with respect to e^2.
+    /// The coefficient for -n - 1 and its derivative with respect to e^2; not numbers below the first n.
     pub fn get(&self, n: i32) -> (f64, f64) {
         let Tesseral { n0, offset, slices, .. } = *self.of;
+        if n + n0 + 4 < 0 { return (f64::NAN, f64::NAN); }
         let (slice, place) = ((n + n0 + 4) / SLICE, (n + n0 + 4) % SLICE);
         if slice < slices && place <= 3 { return (self.roots[slice as usize][place as usize], self.slopes[slice as usize][place as usize]); }
         let slice = slice.min(slices - 1) as usize;

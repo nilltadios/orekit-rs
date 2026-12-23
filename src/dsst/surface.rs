@@ -1,6 +1,7 @@
 //! Drag and sunlight, averaged over an orbit by Gauss quadrature, as `AbstractGaussianContribution`, `DSSTAtmosphericDrag` and
-//! `DSSTSolarRadiationPressure`.
+//! `DSSTSolarRadiationPressure`. The short-period terms have the errors of Orekit's, see NEW-8 in docs/UPSTREAM-FINDINGS.md.
 use super::quadrature::RULES;
+use super::zonal::rho_sigma;
 use super::{Auxiliary, Elements, State};
 use crate::bodies::{Body, Moment};
 use crate::math::fast::{acos, atan, atan2, normalize_angle, sin_cos};
@@ -14,6 +15,8 @@ use std::f64::consts::PI;
 
 /// Above this radius (m) there is no drag.
 const TOP: f64 = 1000000.0 + 6378137.0;
+/// Number of frequencies of the short-period terms.
+const LAST: usize = 12;
 
 /// One of the two forces, by itself.
 pub struct Surface<'a> { force: Forces<'a>, work: Work,
@@ -26,8 +29,10 @@ struct Orbit<'a> { x: &'a Auxiliary, date: Epoch, state: &'a State, mu: f64, n: 
 impl<'a> Surface<'a> {
     pub fn new(force: Forces<'a>) -> Self { Self { force, work: Work::default(), rule: None } }
 
+    pub fn undecided(&self) -> bool { self.rule.is_none() }
+
     pub fn rates(&mut self, x: &Auxiliary, date: Epoch, state: &State) -> Elements {
-        let [low, high] = self.limits(x, date, state);
+        let [low, high] = self.limits(x, date, Equinoctial::convert(Anomaly::Mean, state[5], x.k, x.h, Anomaly::True));
         if low.partial_cmp(&high) != Some(Ordering::Less) { return [0.0; 6]; }
         let orbit = Orbit::new(x, date, state, self.force.mu);
         let finest = RULES[RULES.len() - 1];
@@ -43,9 +48,89 @@ impl<'a> Surface<'a> {
         rates
     }
 
-    /// Between which true longitude arguments the force acts.
-    fn limits(&self, x: &Auxiliary, date: Epoch, state: &State) -> [f64; 2] {
-        let longitude = normalize_angle(Equinoctial::convert(Anomaly::Mean, state[5], x.k, x.h, Anomaly::True), 0.0);
+    /// Terms of the difference between osculating and mean elements: a constant one, the factors of the true less the mean longitude and of its square, and then the factors of the
+    /// cosine and the sine of j times the true longitude for j = 1, 2, ...
+    pub fn short_period(&mut self, x: &Auxiliary, date: Epoch, state: &State, longitude: f64) -> Vec<Elements> {
+        // Fourier coefficients of the rates
+        let (mut c, mut s) = ([[0.0; 6]; LAST + 1], [[0.0; 6]; LAST + 1]);
+        let orbit = Orbit::new(x, date, state, self.force.mu);
+        let [low, high] = self.limits(x, date, longitude);
+        if low < high {
+            let rule = self.rule.unwrap_or(RULES[RULES.len() - 1]);
+            let sum: [f64; 12 * (LAST + 1)] = integrate(rule, low, high, |l| {
+                let effect = orbit.effect(l, false, &self.force, &mut self.work);
+                let mut all = [0.0; 12 * (LAST + 1)];
+                for (j, part) in all.chunks_mut(12).enumerate() {
+                    let (sin, cos) = sin_cos(j as f64 * l);
+                    for i in 0..6 { (part[i], part[i + 6]) = (cos * effect[i], sin * effect[i]); }
+                }
+                all
+            });
+            for (j, part) in sum.chunks(12).enumerate() { for i in 0..6 { (c[j][i], s[j][i]) = (1.0 / PI * part[i], 1.0 / PI * part[i + 6]); } }
+        }
+
+        let rho_sigma = rho_sigma(x, 3 * LAST);
+        let (rho, sigma) = (|j: usize| rho_sigma[j][0], |j: usize| rho_sigma[j][1]);
+        // their integrals over the mean longitude, once, and twice for the semi-major axis
+        let (mut u1, mut v1) = ([[0.0; 2 * LAST + 1]; 6], [[0.0; 2 * LAST + 1]; 6]);
+        for j in 1..=2 * LAST {
+            for i in 0..if j <= LAST { 6 } else { 1 } {
+                let (mut u, mut v) = if j <= LAST { (s[j][i], c[j][i]) } else { (0.0, 0.0) };
+                for k in j.saturating_sub(LAST).max(1)..j {
+                    u += c[j - k][i] * sigma(k) + s[j - k][i] * rho(k);
+                    v += c[j - k][i] * rho(k) - s[j - k][i] * sigma(k);
+                }
+                for k in 1..=LAST.saturating_sub(j) {
+                    u += -c[j + k][i] * sigma(k) + s[j + k][i] * rho(k);
+                    v += c[j + k][i] * rho(k) + s[j + k][i] * sigma(k);
+                }
+                for k in 1..=LAST {
+                    u += -c[k][i] * sigma(j + k) - s[k][i] * rho(j + k);
+                    v += c[k][i] * rho(j + k) + s[k][i] * sigma(j + k);
+                }
+                (u1[i][j], v1[i][j]) = (u * -(1.0 / j as f64), v * (1.0 / j as f64));
+                if i == 0 && j <= LAST { u1[0][0] += -u1[0][j] * rho(j) - v1[0][j] * sigma(j); }
+            }
+        }
+        let (u, v) = (u1[0], v1[0]);
+        let twice: Vec<[f64; 2]> = (0..=LAST).map(|j| {
+            if j == 0 { return [0.0; 2]; }
+            let (mut u2, mut v2) = (v[j], u[j]);
+            for l in 1..j {
+                u2 += u[j - l] * sigma(l) + v[j - l] * rho(l);
+                v2 += u[j - l] * rho(l) - v[j - l] * sigma(l);
+            }
+            for l in 1..=LAST {
+                u2 += -u[j + l] * sigma(l) + u[l] * sigma(j + l) + v[j + l] * rho(l) - v[l] * rho(j + l);
+                // should be added to v2
+                u2 += u[j + l] * rho(l) + u[l] * rho(j + l) + v[j + l] * sigma(l) + v[l] * sigma(j + l);
+            }
+            [u2 * -(1.0 / j as f64), v2 * (1.0 / j as f64)]
+        }).collect();
+
+        let slower = 1.0 / orbit.n;
+        let to_longitude = 1.5 * slower / x.a;
+        let mut centre = c[0].map(|c| -slower * c);
+        centre[5] += to_longitude * u[0];
+        let mut square = [0.0; 6];
+        square[5] += -(to_longitude / 2.0) * c[0][0];
+        let k20 = (1..=LAST).fold(0.0, |k20, k| k20 + (sigma(k) * sigma(k) + rho(k) * rho(k)) * (2.0 / (k * k) as f64));
+        let mut constant = square.map(|s| -s * k20);
+        let mut all = vec![constant, centre, square];
+        for j in 1..=LAST {
+            let (mut by_cos, mut by_sin): (Elements, Elements) = (std::array::from_fn(|i| slower * u1[i][j]), std::array::from_fn(|i| slower * v1[i][j]));
+            by_cos[5] += -to_longitude * twice[j][0];
+            by_sin[5] += -to_longitude * twice[j][1];
+            for i in 0..6 { constant[i] -= by_cos[i] * rho(j) + by_sin[i] * sigma(j); }
+            all.extend([by_cos, by_sin]);
+        }
+        all[0] = constant;
+        all
+    }
+
+    /// Between which true longitude arguments the force acts; `longitude` is that of the satellite.
+    fn limits(&self, x: &Auxiliary, date: Epoch, longitude: f64) -> [f64; 2] {
+        let longitude = normalize_angle(longitude, 0.0);
         let all = [-PI + longitude, PI + longitude];
         let Some((light, ephemeris, _)) = &self.force.sunlight else {
             if x.a * (1.0 - x.e) > TOP { return [0.0; 2]; }

@@ -143,6 +143,19 @@ pub fn jacobi(degree: i32, v: i32, w: i32) -> Option<Polynomial> {
     Some(Polynomial::new(last.into_iter().map(Fraction::value).collect()))
 }
 
+/// Value and derivative, rounded as in Orekit.
+pub fn value_and_slope(p: &Polynomial, x: f64) -> (f64, f64) {
+    let c = p.coefficients();
+    let degree = c.len() - 1;
+    let (mut value, mut slope) = (c[degree], c[degree] * degree as f64);
+    for j in (1..degree).rev() {
+        value = value * x + c[j];
+        slope = slope * x + c[j] * j as f64;
+    }
+    if degree > 0 { value = value * x + c[0]; }
+    (value, slope)
+}
+
 /// (n + m)! (n - m)! / ((n + s)! (n - s)!). `None` if that is too large.
 pub fn factorials_ratio(m: i32, n: i32, s: i32) -> Option<f64> {
     let mut ratio = Fraction { n: 1, d: 1 };

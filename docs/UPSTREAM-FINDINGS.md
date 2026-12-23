@@ -359,6 +359,17 @@ at 23144 km with a 20x20 field. The type OSCULATING, which has all coefficients,
 static `HashMap` that is not protected, and `DSSTTesseral` calls it, through `JacobiPolynomials`, with a lock for each pair of parameters only. Threads that need new polynomials at the same time
 get a `NullPointerException` now and then: some 10 of 160,000 polynomials made in four threads, and once 47 of 200 orbits in `MeanElementsParity`, which fills the table in one thread since then.
 
+**NEW-8. The short-period terms of drag and sunlight in DSST are wrong.** Over one revolution with weak sunlight and no shadow, the osculating semi-major axis from `DSSTPropagator` differs from numerical
+propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3 the same comparison gives less than 0.01%. With an area of 1 m2 for 100 kg and a perigee at 20,000 km, the position along the orbit is wrong by
+0.2 m (e = 0.01), 2.3 m (0.4) and 11 m (0.6). There are five errors in `AbstractGaussianContribution`, and with all of them corrected the difference is 0.2 to 0.5%, and 0.004 m, 0.04 m and 0.2 m:
+1. The number of points of the quadrature is chosen for the mean rates, often 12, and then also used for the Fourier coefficients up to the 12th, which need more. This is most of the error for small eccentricities.
+2. `computeU1V1Coefficients` subtracts `getCij(i, kIndex) * currentRhoSigmaj[1][j + kIndex]` from `u1ij`, in both loops over j, but must add it.
+3. The coefficients C of j = 0 are those of 1/pi times the integral; the terms with the true less the mean longitude need half of that, less the mean rate.
+4. `computeU2V2Coefficients` adds the last line of its loop to `u2ij`, but it belongs to `v2ij`.
+5. The second integral lacks the terms that C(0, 0) gives: 2 C(0, 0) rho_j / j^2 must be subtracted from U2 of j, and 2 C(0, 0) sigma_j / j^2 from V2.
+
+The mean elements are not affected. The port copies all of this.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.

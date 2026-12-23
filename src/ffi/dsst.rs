@@ -2,7 +2,7 @@
 use super::{atmosphere, Context};
 use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
-use crate::dsst::{propagate, Averaged, Elements, Forces, Harmonics, State};
+use crate::dsst::{propagate, mean_elements, osculating_elements, Averaged, Elements, Forces, Harmonics, Kind, State};
 use crate::ellipsoid::Ellipsoid;
 use crate::propagation::{Steps, Sunlight};
 use crate::time::Epoch;
@@ -35,9 +35,11 @@ pub struct Settings<'a> {
     min_step: f64, max_step: f64,
     /// Attracting bodies, bit i for body i.
     bodies: i32,
+    /// Whether the elements given and wanted are osculating.
+    from_osculating: i32, to_osculating: i32,
 }
 
-/// One satellite; `state` (mean elements and mass) is replaced by the result.
+/// One satellite; `state` (elements and mass) is replaced by the result.
 #[repr(C)]
 pub struct Job { start: Epoch, end: Epoch, state: State, absolute: State, relative: State,
     /// Cross section (m^2) and coefficient for sunlight, and for drag; no such force if the area is zero.
@@ -72,11 +74,11 @@ pub unsafe extern "C" fn orekit_rs_mean_rates(ctx: &Context, set: &Settings, n: 
     let (jobs, at, out) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(at, n), slice::from_raw_parts_mut(out, n)) };
     let shared = unsafe { Shared::new(ctx, set) };
     for ((job, at), out) in jobs.iter().zip(at).zip(out) {
-        *out = Averaged::new(shared.forces(job), job.start, &job.state).map_or([f64::NAN; 6], |mut a| a.perturbations(at.0, &at.1));
+        *out = Averaged::new(shared.forces(job), job.start, &job.state, false).map_or([f64::NAN; 6], |mut a| a.perturbations(at.0, &at.1));
     }
 }
 
-/// Propagates mean elements, and gives them at `m` dates between start and end too, not numbers outside. Returns how many failed.
+/// Propagates mean elements, and gives them, or osculating ones, at `m` dates between start and end too, not numbers outside. Returns how many failed.
 /// # Safety
 /// `jobs` must point to `n` satellites, `dates` to `m` dates and `out` to `n * m` states, and the settings must be valid.
 #[unsafe(no_mangle)]
@@ -84,15 +86,28 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean(ctx: &Context, set: &Settings,
     let (jobs, dates, out) = unsafe { (slice::from_raw_parts_mut(jobs, n), slice::from_raw_parts(dates, m), slice::from_raw_parts_mut(out, n * m)) };
     out.fill([f64::NAN; 7]);
     let mut failed = 0;
+    let kinds = [set.from_osculating, set.to_osculating].map(|k| if k != 0 { Kind::Osculating } else { Kind::Mean });
     let shared = unsafe { Shared::new(ctx, set) };
     for (i, job) in jobs.iter_mut().enumerate().filter(|(_, j)| j.start != j.end) {
         let row = &mut out[i * m..][..m];
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-        job.state = propagate(shared.forces(job), job.start, &job.state, job.end, &steps, dates, |k, y| row[k] = *y).unwrap_or_else(|_| {
+        job.state = propagate(shared.forces(job), kinds, job.start, &job.state, job.end, &steps, dates, |k, y: &State| row[k] = *y).unwrap_or_else(|_| {
             row.fill([f64::NAN; 7]);
             failed += 1;
             [f64::NAN; 7]
         });
     }
     failed
+}
+
+/// Changes the states at the start of `n` jobs from osculating to mean elements, or back; not numbers where that fails.
+/// # Safety
+/// `jobs` must point to `n` satellites, and the settings must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_convert_mean(ctx: &Context, set: &Settings, to_osculating: i32, n: usize, jobs: *mut Job) {
+    let shared = unsafe { Shared::new(ctx, set) };
+    for job in unsafe { slice::from_raw_parts_mut(jobs, n) } {
+        let convert = if to_osculating != 0 { osculating_elements } else { mean_elements };
+        job.state = convert(shared.forces(job), job.start, &job.state).unwrap_or([f64::NAN; 7]);
+    }
 }

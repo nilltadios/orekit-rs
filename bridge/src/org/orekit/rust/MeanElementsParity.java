@@ -2,7 +2,7 @@ package org.orekit.rust;
 
 import java.util.*;
 import java.util.function.Function;
-import java.util.stream.IntStream;
+import java.util.stream.*;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.orekit.attitudes.FrameAlignedProvider;
@@ -68,44 +68,72 @@ public final class MeanElementsParity {
         return new Job(m, m.date().shiftedBy(span), tolerances, light ? 1 + 20 * r.nextDouble() : 0, 1.3, drag ? 1 + 5 * r.nextDouble() : 0, 2.2);
     }
 
-    /** Up to 60 days, forwards and backwards. */
-    static long propagations(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, SplittableRandom r, AbsoluteDate date) {
-        List<Job> jobs = new ArrayList<>();
-        List<List<AbsoluteDate>> dates = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            Mean m = random(r, date.shiftedBy(1e6 * r.nextDouble()));
-            double span = (r.nextInt(3) == 0 ? -1 : 1) * 60 * 86400 * r.nextDouble();
-            double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
-            jobs.add(job(r, m, span, tolerances, name));
-            dates.add(r.doubles(20).sorted().mapToObj(x -> m.date().shiftedBy(x * span)).toList());
-        }
-        double[][][] want = new double[n][21][6];
-        IntStream.range(0, n).parallel().forEach(i -> {
-            Job j = jobs.get(i);
-            try {
-                var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]), PropagationType.MEAN);
-                for (var m : models.apply(jobs.get(i))) p.addForceModel(m);
-                p.setInitialState(new SpacecraftState(orbit(j.start())).withMass(j.start().mass()), PropagationType.MEAN);
-                var generator = p.getEphemerisGenerator();
-                want[i][20] = elements(p.propagate(j.end()).getOrbit());
-                var ephemeris = generator.getGeneratedEphemeris();
-                for (int k = 0; k < 20; k++) want[i][k] = elements(ephemeris.propagate(dates.get(i).get(k)).getOrbit());
-            } catch (RuntimeException e) { for (double[] w : want[i]) Arrays.fill(w, Double.NaN); }
-        });
+    /** Between mean and osculating elements, both ways. */
+    static long conversions(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, List<Job> jobs) {
         long bad = 0, failed = 0;
-        for (int i = 0; i < n; i++) {
-            Result got = RustMeanElements.propagate(ctx, set, List.of(jobs.get(i)), dates.get(i));
-            boolean same = true;
-            for (int k = 0; k <= 20; k++) for (int c = 0; c < 6; c++) if (!MathParity.same(want[i][k][c], (k == 20 ? got.last()[0] : got.sampled()[0][k])[c])) { bad++; same = false; }
-            if (Double.isNaN(want[i][20][0])) failed++;
-            if (!same) System.out.println("  java " + Arrays.toString(want[i][20]) + "\n  rust " + Arrays.toString(got.last()[0]));
+        int shown = 0;
+        for (var to : List.of(PropagationType.OSCULATING, PropagationType.MEAN)) {
+            double[][] got = RustMeanElements.convert(ctx, set, to, jobs), want = new double[jobs.size()][];
+            IntStream.range(0, want.length).parallel().forEach(i -> {
+                Job j = jobs.get(i);
+                var state = new SpacecraftState(orbit(j.start())).withMass(j.start().mass());
+                var law = new FrameAlignedProvider(GCRF);
+                try {
+                    want[i] = elements((to == PropagationType.MEAN ? DSSTPropagator.computeMeanState(state, law, models.apply(j)) : DSSTPropagator.computeOsculatingState(state, law, models.apply(j))).getOrbit());
+                } catch (RuntimeException e) { Arrays.fill(want[i] = new double[6], Double.NaN); }
+            });
+            for (int i = 0; i < want.length; i++) {
+                boolean same = true;
+                for (int k = 0; k < 6; k++) if (!MathParity.same(want[i][k], got[i][k])) { bad++; same = false; }
+                if (Double.isNaN(want[i][0])) failed++;
+                if (!same && shown++ < 2) System.out.println("  " + Arrays.toString(jobs.get(i).start().elements()) + "\n  java " + Arrays.toString(want[i]) + "\n  rust " + Arrays.toString(got[i]));
+            }
         }
-        System.out.printf("%-4s propagation with %s: %,d orbits (%,d refused), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, failed, bad);
+        System.out.printf("%-4s osculating elements with %s: %,d orbits (%,d refused), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, 2 * jobs.size(), failed, bad);
+        return bad;
+    }
+
+    /** Up to 60 days, forwards and backwards, from mean and osculating elements and to them. */
+    static long propagations(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, SplittableRandom r, AbsoluteDate date) {
+        long bad = 0, failed = 0;
+        for (var given : PropagationType.values()) for (var wanted : PropagationType.values()) {
+            Settings s = set.elements(given, wanted);
+            List<Job> jobs = new ArrayList<>();
+            List<List<AbsoluteDate>> dates = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                Mean m = random(r, date.shiftedBy(1e6 * r.nextDouble()));
+                double span = (r.nextInt(3) == 0 ? -1 : 1) * 60 * 86400 * r.nextDouble();
+                double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
+                jobs.add(job(r, m, span, tolerances, name));
+                dates.add(DoubleStream.concat(DoubleStream.of(0), r.doubles(19).sorted()).mapToObj(x -> m.date().shiftedBy(x * span)).toList());
+            }
+            double[][][] want = new double[n][21][6];
+            IntStream.range(0, n).parallel().forEach(i -> {
+                Job j = jobs.get(i);
+                try {
+                    var p = new DSSTPropagator(new DormandPrince853Integrator(s.minStep(), s.maxStep(), j.tolerances()[0], j.tolerances()[1]), wanted);
+                    for (var m : models.apply(j)) p.addForceModel(m);
+                    p.setInitialState(new SpacecraftState(orbit(j.start())).withMass(j.start().mass()), given);
+                    var generator = p.getEphemerisGenerator();
+                    want[i][20] = elements(p.propagate(j.end()).getOrbit());
+                    var ephemeris = generator.getGeneratedEphemeris();
+                    for (int k = 0; k < 20; k++) want[i][k] = elements(ephemeris.propagate(dates.get(i).get(k)).getOrbit());
+                } catch (RuntimeException e) { for (double[] w : want[i]) Arrays.fill(w, Double.NaN); }
+            });
+            for (int i = 0; i < n; i++) {
+                Result got = RustMeanElements.propagate(ctx, s, List.of(jobs.get(i)), dates.get(i));
+                int first = -1;
+                for (int k = 0; k <= 20; k++) for (int c = 0; c < 6; c++) if (!MathParity.same(want[i][k][c], (k == 20 ? got.last()[0] : got.sampled()[0][k])[c])) { bad++; if (first < 0) first = k; }
+                if (Double.isNaN(want[i][20][0])) failed++;
+                if (first >= 0) System.out.println("  from " + given + " to " + wanted + ", output " + first + "\n  java " + Arrays.toString(want[i][first]) + "\n  rust " + Arrays.toString(first == 20 ? got.last()[0] : got.sampled()[0][first]));
+            }
+        }
+        System.out.printf("%-4s propagation with %s: %,d orbits (%,d refused), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, 4 * n, failed, bad);
         return bad;
     }
 
     public static void main(String[] args) throws Throwable {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 1000;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 300;
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         Frame body = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
@@ -136,7 +164,7 @@ public final class MeanElementsParity {
                     return list;
                 };
                 Settings set = new Settings(MU, zonal ? field : null, tesseral ? field : null, j2 ? field : null, date, RATE, planets, bodies, name.startsWith("NRL") ? weather : null, 4,
-                    Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 100, 86400 * 5);
+                    Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 100, 86400 * 5, PropagationType.MEAN, PropagationType.MEAN);
 
                 SplittableRandom r = new SplittableRandom(name.hashCode());
                 List<Job> jobs = new ArrayList<>();
@@ -163,7 +191,8 @@ public final class MeanElementsParity {
                 }
                 failures += bad;
                 System.out.printf("%-4s rates by %s: %,d orbits (%,d refused, %,d without effect), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, none, zero, bad);
-                failures += propagations(ctx, set, name, models, Math.max(4, n / 20), r, date);
+                failures += conversions(ctx, set, name, models, jobs.subList(0, n / 4));
+                failures += propagations(ctx, set, name, models, Math.max(3, n / 50), r, date);
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

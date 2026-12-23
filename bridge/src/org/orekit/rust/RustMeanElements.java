@@ -5,14 +5,16 @@ import java.lang.invoke.MethodHandle;
 import java.util.*;
 import java.util.stream.IntStream;
 import org.orekit.forces.gravity.potential.UnnormalizedSphericalHarmonicsProvider;
+import org.orekit.propagation.PropagationType;
 import org.orekit.time.AbsoluteDate;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** Semi-analytical propagation of mean elements in GCRF: the counterpart of a {@code DSSTPropagator} of type MEAN. */
+/** Semi-analytical propagation of mean elements in GCRF: the counterpart of {@code DSSTPropagator}. */
 public final class RustMeanElements {
     private static final MethodHandle RATES = Native.bind("orekit_rs_mean_rates", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle CONVERT = Native.bind("orekit_rs_convert_mean", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS));
     private static final int JOB = 32 + 25 * 8;
 
     private RustMeanElements() { }
@@ -20,6 +22,8 @@ public final class RustMeanElements {
     /**
      * Forces and limits of the steps (s). Fields, taken at one date, are null where they are not wanted; Orekit must add its models in this order, for the same bits,
      * and the bodies in that of {@link RustEphemeris.Body}.
+     * @param given whether the elements at the start of a propagation are mean or osculating
+     * @param wanted the same for its results
      * @param rate turning rate of the Earth (rad/s)
      * @param weather selects NRLMSISE-00 for drag; null for Harris-Priester
      * @param bulge exponent of the Harris-Priester day-night bulge
@@ -27,7 +31,12 @@ public final class RustMeanElements {
      * @param flattening Earth flattening, likewise
      */
     public record Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
-        AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep) {
+        AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted) {
+        /** The same with other kinds of elements. */
+        public Settings elements(PropagationType given, PropagationType wanted) {
+            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
+        }
+
         private MemorySegment write(Arena arena) {
             MemorySegment s = arena.allocate(112, 8);
             s.set(JAVA_DOUBLE, 0, mu);
@@ -37,6 +46,8 @@ public final class RustMeanElements {
             s.set(ADDRESS, 40, weather == null ? MemorySegment.NULL : weather.handle);
             MemorySegment.copy(new double[] {rate, radius, flattening, bulge, minStep, maxStep}, 0, s, JAVA_DOUBLE, 48, 6);
             s.set(JAVA_INT, 96, RustEphemeris.bits(bodies));
+            s.set(JAVA_INT, 100, given == PropagationType.OSCULATING ? 1 : 0);
+            s.set(JAVA_INT, 104, wanted == PropagationType.OSCULATING ? 1 : 0);
             return s;
         }
 
@@ -79,6 +90,15 @@ public final class RustMeanElements {
             MemorySegment out = arena.allocate(48L * n, 8);
             RATES.invokeExact(c.handle, set.write(arena), (long) n, writeJobs(arena, jobs), write(arena, at), out);
             return IntStream.range(0, n).mapToObj(i -> out.asSlice(48L * i, 48).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /** Osculating elements for the mean ones at the start of the jobs, or the other way round; not numbers where that fails. */
+    public static double[][] convert(RustContext c, Settings set, PropagationType to, List<Job> jobs) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment all = writeJobs(arena, jobs);
+            CONVERT.invokeExact(c.handle, set.write(arena), to == PropagationType.OSCULATING ? 1 : 0, (long) jobs.size(), all);
+            return IntStream.range(0, jobs.size()).mapToObj(i -> all.asSlice((long) JOB * i + 32, 48).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 

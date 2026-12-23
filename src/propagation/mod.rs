@@ -12,7 +12,7 @@ pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::GravityFile;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
-pub use ode::{integrate, Failure, Outcome, Problem, Steps};
+pub use ode::{integrate, Failure, Outcome, Problem, Step, Steps};
 pub use partials::{propagate_with_partials, Parameter, Tangent};
 pub(crate) use partials::{follow, reach, Snapshot};
 pub use sunlight::Sunlight;

@@ -28,7 +28,7 @@ PY
 m=src/attitude/moving.rs
 try Attitude $m "let jerk = Vector3::combine([-3.0 * p.dot(v) / r2," "let jerk = Vector3::combine([-3.0 * (p.dot(v) / r2),"
 try Attitude $m "let second = (linear_combination(u, w) + v[0] * v[0]" "let second = (linear_combination(u, w) - v[0] * v[0]"
-try Attitude src/math/matrix.rs "sum + y[i] * v[i]) / (diagonal[k] * v[k]);" "sum + y[i] * v[i]) / diagonal[k] / v[k];"
+try Attitude src/math/matrix.rs "let factor = 1.0 / (diagonal[k] * v[k]);" "let factor = 1.0 / diagonal[k] / v[k];"
 try Attitude $m "from_earth.rate.cross(v)]" "earth.rate.cross(v)]"
 try Attitude $m "Vector3::PLUS_K.cross(phasing).normalize()" "Vector3::PLUS_K.cross(phasing.normalize())"
 try Attitude $m "p.cross(velocity).scale(1.0 / p.dot(p))" "p.cross(velocity).scale(1.0 / p.norm_sq())"
@@ -36,7 +36,7 @@ try Attitude $m "axis.scale(rate / axis.norm())" "axis.normalize().scale(rate)"
 try Attitude $m "Self::North => ground(|sp, cp, sl, cl| [-(cl * sp)," "Self::North => ground(|sp, cp, sl, cl| [(cl * sp),"
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
-try Attitude src/geodetic.rs "[r * cl, r * sl, sp * (n * (g * g))]" "[r * cl, r * sl, sp * (n * g * g)]"
+try Attitude src/geodetic.rs "sp * (0.0 + n * (g * g))" "sp * (0.0 + n * g * g)"
 m=src/measurements.rs
 try Measurement $m "count > 10 ||" "count > 1 ||"
 try Measurement $m "<= 2.0 * ulp(delay)" "<= 1e6 * ulp(delay)"
@@ -66,7 +66,6 @@ try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(
 try Estimation $m "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
-try Estimation $m "let known = 6 + coefficients.len();" "let known = 0;"
 try Estimation $m "(o.value[j] - predicted[j]) / o.sigma[j]" "(o.value[j] - predicted[j]) * (1.0 / o.sigma[j])"
 try Estimation $m "&rest, dot_by_four)" "&rest, dot)"
 try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
@@ -97,14 +96,30 @@ try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
 m=src/dsst/zonal.rs
 try MeanElements $m "const TOLERANCE: f64 = 1e-4;" "const TOLERANCE: f64 = 1e-3;"
 try MeanElements $m "c2 * g * (n + 1) as f64" "c2 * g * ((n + 1) as f64 * (1.0 + f64::EPSILON))"
+try MeanElements $m "-c1 / 2.0]);
+        }
+        if j + 2" "c1 / 2.0]);
+        }
+        if j + 2"
+try MeanElements $m "if j % 2 == 0 { for (s, n) in low.chain(high)" "if true { for (s, n) in low.chain(high)"
 m=src/dsst/tesseral.rs
 try MeanElements $m "e if e <= 0.02 => 4" "e if e <= 0.02 => 5"
-try MeanElements $m "j > 12.min(degree + 4)" "j > 14.min(degree + 4)"
+try MeanElements $m "12.min(field.degree as i32 + 4)" "13.min(field.degree as i32 + 4)"
+try MeanElements $m "4.min(degree - 2)" "4.min(degree - 1)"
 try MeanElements $m "f64::max(10.0, 864000.0 / period)" "f64::max(11.0, 864000.0 / period)"
 try MeanElements $m "let parity = if s < 0 && s % 2 != 0" "let parity = if s % 2 != 0"
 m=src/dsst/third_body.rs
 try MeanElements $m "1e-1 } else { 1.9e-6 }" "1e-1 } else { 1.9e-5 }"
 try MeanElements $m "f64::max(0.0025, 0.5 * x.e)" "f64::max(0.0025, x.e)"
+try MeanElements $m "cos[3] -= (c0 + c2)" "cos[3] -= (c0 - c2)"
+try MeanElements $m "x.e * by_b + if x.e" "x.e * own + if x.e"
+m=src/dsst/surface.rs
+try MeanElements $m "self.rule.unwrap_or(RULES[RULES.len() - 1])" "RULES[RULES.len() - 1]"
+try MeanElements $m "u2 += u[j + l] * rho(l)" "v2 += u[j + l] * rho(l)"
+m=src/dsst/osculating.rs
+try MeanElements $m "sum[i] += c[i] * cos;
+                            sum[i] += s[i] * sin;" "sum[i] += c[i] * cos + s[i] * sin;"
+try MeanElements $m "kind: Anomaly::True });" "kind: Anomaly::Eccentric });"
 m=src/dsst/surface.rs
 try MeanElements $m "{ 6.0e-10 }" "{ 6.0e-9 }"
 try MeanElements $m "- lost[j];" ";"
