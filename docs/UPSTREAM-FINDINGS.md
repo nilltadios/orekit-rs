@@ -442,6 +442,9 @@ backwards take all the memory; forwards they give 51 dates. The port refuses suc
 propagator has seen until then. Positions every 10 s that are possible only in the first 100 s go on until 380 s if the propagator takes steps of up to 300 s; with steps of up to 20 s they end at 90 s. The port has no such case:
 it watches first.
 
+**NEW-5. After an error in a step handler, `PropagatorsParallelizer` leaves threads that wait for ever.** The exception of a handler for the common steps passes through `propagate`, but the threads of the propagators stay in
+`handOff`. They are not daemons, so a program whose `main` has ended goes on: after the `NullPointerException` of NEW-1 with two satellites, two threads are left, and Java does not end.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

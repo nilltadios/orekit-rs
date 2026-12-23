@@ -1497,6 +1497,9 @@ public final class UpstreamFindings {
             } catch (RuntimeException e) { result = e.toString(); }
             System.out.println("NEW-1 multiplexed " + new String[] {"positions of one satellite, twice", "positions of satellites 0 and 1", "position of satellite 0, range from 1 to 0, position of 1"}[form] + ": " + result);
         }
+        try { Thread.sleep(2000); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+        System.out.println("NEW-5 threads that still wait 2 s after the one that failed, and keep Java from ending: "
+            + Thread.getAllStackTraces().entrySet().stream().filter(x -> !x.getKey().isDaemon() && Arrays.stream(x.getValue()).anyMatch(at -> at.getClassName().contains("PropagatorsParallelizer"))).count());
         for (double[] ends : new double[][] {{0, 200}, {0, 100, 200}, {0, 100, 100, 200}}) {
             var bursts = new BurstSelector(3, 1, 40, null);
             List<Double> all = new ArrayList<>();
@@ -1614,7 +1617,8 @@ public final class UpstreamFindings {
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
-        if (args.length > 0) return;
+        // some leave threads behind
+        if (args.length > 0) System.exit(0);
         partials();
         shadow();
         ccsdsMessages();
