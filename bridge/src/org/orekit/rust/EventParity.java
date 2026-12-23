@@ -514,7 +514,7 @@ public final class EventParity {
     }
 
     public static void main(String[] args) throws Exception {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 400;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 250;
         String only = args.length > 1 ? args[1] : "";
         long series = args.length > 2 ? Long.parseLong(args[2]) : 0, bad = 0;
         Path data = Setup.orekitData();

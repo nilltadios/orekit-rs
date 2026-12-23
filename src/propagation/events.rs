@@ -93,8 +93,9 @@ pub(crate) fn next_check<T: Clock>(t: T, end: T, max_check: f64) -> Option<T> {
 pub(crate) struct EventState<T> {
     event: Event,
     forward: bool,
-    last: Option<(T, f64)>,
-    last_sign: Option<(T, f64)>,
+    /// The latest time asked for with its value, and whether that is the true one. Orekit remembers no earlier ones, which shows
+    /// when the state changes at an event.
+    last: Option<(T, f64, bool)>,
     /// Time and value already dealt with.
     t0: T, g0: f64, positive: bool,
     pending: Option<Pending<T>>,
@@ -107,20 +108,20 @@ struct Pending<T> { t: T, stop: T, after: (T, f64), increasing: bool }
 
 impl<T: Clock> EventState<T> {
     pub fn new(event: Event, forward: bool, start: T) -> Self {
-        Self { event, forward, last: None, last_sign: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
+        Self { event, forward, last: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
     }
 
     fn g<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
         match self.last {
-            Some((t, g)) if t == at.0 => g,
-            _ => { let g = track.switch(i, at); self.last = Some((at.0, g)); g }
+            Some((t, g, true)) if t == at.0 => g,
+            _ => { let g = track.switch(i, at); self.last = Some((at.0, g, true)); g }
         }
     }
     /// A value with the right sign.
     fn sign<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
-        if let Some((_, g)) = [self.last, self.last_sign].into_iter().flatten().find(|l| l.0 == at.0) { return g; }
+        if let Some((t, g, _)) = self.last && t == at.0 { return g; }
         let Some(g) = track.sign(i, at) else { return self.g(i, at, track) };
-        self.last_sign = Some((at.0, g));
+        self.last = Some((at.0, g, false));
         g
     }
     fn g_at(&mut self, i: usize, t: T, track: &mut impl Track<Time = T>) -> f64 {

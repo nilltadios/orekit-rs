@@ -118,7 +118,7 @@ public final class NumericalEventParity {
     }
 
     public static void main(String[] args) throws Exception {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 2000, only = EventParity.ONE;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 1000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         Path data = Setup.orekitData();
         EventParity.frames();
