@@ -9,7 +9,7 @@ use crate::math::polynomial::real_quartic_roots;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Equinoctial};
 use crate::propagation::{Forces, Variables, Work};
-use crate::time::{Epoch, TimeOffset};
+use crate::time::Epoch;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
@@ -201,7 +201,7 @@ impl<'a> Orbit<'a> {
     fn effect(&self, l: f64, mean: bool, force: &Forces, work: &mut Work) -> Elements {
         let x = self.x;
         // the satellite moves along its orbit, at the same date
-        let dt = TimeOffset::from_f64((self.true_to_mean(l) - x.longitude) / self.n).to_f64();
+        let dt = (self.true_to_mean(l) - x.longitude) / self.n;
         let mut there = *self.state;
         if dt != 0.0 { there[5] += dt * self.n; }
         let Some(there) = Variables::Equinoctial(Anomaly::Mean).to_cartesian(&there, self.mu) else { return [f64::NAN; 6] };

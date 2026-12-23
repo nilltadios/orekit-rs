@@ -1,7 +1,10 @@
 //! Delay models that need nothing but weather.
 use super::{bilinear, interval, linear, Delay, Humidity, Weather};
 use crate::ellipsoid::Geodetic;
-use crate::math::fast::{cos, sin, sin_cos, tan, to_radians};
+use crate::frames::dual::Timed;
+use crate::lof::Number;
+use crate::math::fast::{cos, exp, pow, sin, sin_cos, tan, to_radians};
+use crate::math::gradient::{Gradient, Real};
 use std::f64::consts::PI;
 use std::sync::LazyLock;
 
@@ -45,6 +48,51 @@ impl Model {
     }
 }
 
+type G = Gradient<6>;
+
+/// a / b by the inverse, as Orekit divides numbers with derivatives.
+fn over(a: f64, b: f64) -> f64 { a * (1.0 / b) }
+
+impl Model {
+    /// The whole delay along the line of sight with its derivatives, which come from the elevation. It is rounded differently from [`Self::delay`], as in Orekit.
+    /// `None` for models of which only the values are here.
+    pub(crate) fn slant_with_derivatives(&self, elevation: G, point: &Geodetic, w: &Weather) -> Option<G> {
+        let number = <G as Real>::constant;
+        let sine = elevation.sin_cos().0;
+        let (p, t, e, h) = (w.pressure, w.temperature, w.vapor, point.altitude);
+        match self {
+            Self::ModifiedSaastamoinen => {
+                let h = h.clamp(0.0, 5000.0);
+                let dh = h - w.altitude;
+                let (x, rh) = (1.0 - dh * 2.26e-5, over(e, Humidity::Wang1988.vapor(p, t, 1.0)) * exp(dh * -6.396e-4));
+                let (p, t) = (p * (pow(x, 5.225 - 1.0) * x), t - dh * 6.5e-3);
+                let z = (number(PI * 0.5) - elevation.at_least(LOW_ELEVATION)).abs();
+                let (inv_cos, tan) = (z.sin_cos().1.inverse(), z.tan());
+                let zw = (1.0 / t * 1255.0 + 0.05) * Humidity::Wang1988.vapor(p, t, rh) * L0;
+                Some(inv_cos * (p * L0) + ((number(zw) - tan * modified_b(h) * tan * L0) * inv_cos + slant_correction(h, z)))
+            }
+            Self::MariniMurray(factor) => {
+                let c = cos(point.latitude * 2.0);
+                let k = -(c * 0.00968) + 1.163 - t * 0.00104 + p * 0.0000001435;
+                let b = k * (t * p * 1.084e-10) + over(k * 2.0 * (over(p * p, t) * 4.734e-12), k * 3.0 - 1.0);
+                let scale = 1.0 / ((1.0 - (c * 0.0026 + h * 0.001 * 0.00031)) / factor);
+                let delay = |a: f64| number(scale * a) / (sine + ((sine + number(0.01)) * a / number(b)).inverse());
+                let dry = b + p * 0.00002357;
+                Some(delay(dry) + (delay(dry + e * 0.00000141) - delay(dry)))
+            }
+            Self::MendesPavlis(model) => {
+                let c = cos(point.latitude);
+                let site = 1.0 - (cos(point.latitude * 2.0) * 0.00266 + h * 0.00000028);
+                let [a1, a2, a3] = MAPPING.map(|k| h * k[3] + c * k[2] + ((t - 273.15) * k[1] + k[0]));
+                let factor = number(over(a1, over(a2, a3 + 1.0) + 1.0) + 1.0) / (number(a1) / (number(a2) / (sine + number(a3)) + sine) + sine);
+                let wet = over(e, site) * (0.000001 * (5.316 * model.wet - 3.759 * model.hydrostatic));
+                Some(factor * over(p * 0.00002416579 * model.hydrostatic, site) + factor * wet)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Slant delays from zenith delays and mapping factors, with gradients (north and east hydrostatic, north and east wet).
 pub fn slant(zenith: [f64; 2], factors: [f64; 2], gradients: Option<[f64; 4]>, azimuth: f64, elevation: f64) -> Delay {
     let [h, w] = gradients.map_or([0.0; 2], |[nh, eh, nw, ew]| {
@@ -70,16 +118,24 @@ fn canonical_saastamoinen(elevation: f64, altitude: f64, w: &Weather) -> Delay {
     saastamoinen(2.2768e-5, linear(&H, &B, altitude.clamp(0.0, 6000.0)), zenith_angle(elevation), w, 0.0)
 }
 
-fn modified_saastamoinen(elevation: f64, altitude: f64, w: &Weather) -> Delay {
+/// Factor of the zenith delays (m).
+const L0: f64 = 2.277e-5;
+
+/// B of the modified Saastamoinen model at an altitude up to 5000 m.
+fn modified_b(h: f64) -> f64 {
     static H: [f64; 9] = [0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0];
     static B: [f64; 9] = [115.6, 107.9, 100.6, 93.8, 87.4, 81.3, 75.7, 65.4, 56.3];
+    linear(&H, &B, h)
+}
+
+fn modified_saastamoinen(elevation: f64, altitude: f64, w: &Weather) -> Delay {
     let h = altitude.clamp(0.0, 5000.0);
     let z = zenith_angle(elevation);
-    saastamoinen(2.277e-5, linear(&H, &B, h), z, &w.at_altitude(h, Humidity::Wang1988), slant_correction(h, z))
+    saastamoinen(L0, modified_b(h), z, &w.at_altitude(h, Humidity::Wang1988), slant_correction(h, z))
 }
 
 /// Correction of the modified Saastamoinen model (m), by altitude and zenith angle.
-fn slant_correction(h: f64, z: f64) -> f64 {
+fn slant_correction<T: Real>(h: f64, z: T) -> T {
     static HEIGHTS: [f64; 8] = [0.0, 500.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0];
     static ANGLES: LazyLock<[f64; 15]> = LazyLock::new(|| {
         [0.0, 60.0, 66.0, 70.0, 73.0, 75.0, 76.0, 77.0, 78.0, 78.5, 79.0, 79.5, 79.75, 80.0, 90.0].map(to_radians)
@@ -95,8 +151,8 @@ fn slant_correction(h: f64, z: f64) -> f64 {
         [0.000, 0.001, 0.003, 0.005, 0.009, 0.014, 0.017, 0.022, 0.030, 0.034, 0.040, 0.047, 0.052, 0.056, 0.056],
         [0.000, 0.001, 0.002, 0.004, 0.007, 0.011, 0.014, 0.018, 0.024, 0.028, 0.033, 0.039, 0.043, 0.047, 0.047],
     ];
-    let z = z.min(0.5 * PI);
-    let (i, j) = (interval(&HEIGHTS, h), interval(&*ANGLES, z));
+    let z = z.at_most(0.5 * PI);
+    let (i, j) = (interval(&HEIGHTS, h), interval(&*ANGLES, z.value()));
     let (a, b) = (&VALUES[i], &VALUES[i + 1]);
     bilinear([HEIGHTS[i], HEIGHTS[i + 1]], [ANGLES[j], ANGLES[j + 1]], [a[j], a[j + 1], b[j], b[j + 1]], h, z)
 }
@@ -114,6 +170,9 @@ fn marini_murray(factor: f64, elevation: f64, point: &Geodetic, w: &Weather) -> 
     let (zenith, slant) = (delay(dry, 1.0), delay(dry, sine));
     Delay { zenith: [zenith, delay(total, 1.0) - zenith], slant: [slant, delay(total, sine) - slant] }
 }
+
+/// Coefficients of the mapping factor by Mendes and Pavlis: constant, for the temperature, the cosine of the latitude and the altitude.
+const MAPPING: [[f64; 4]; 3] = [[12100.8e-7, 1729.5e-9, 319.1e-7, -1847.8e-11], [30496.5e-7, 234.4e-8, -103.5e-6, -185.6e-10], [6877.7e-5, 197.2e-7, -345.8e-5, 106.0e-9]];
 
 impl MendesPavlis {
     pub fn new(micrometres: f64) -> Self {
@@ -137,8 +196,7 @@ impl MendesPavlis {
     /// The mapping factor, the same for hydrostatic and wet delays.
     pub fn mapping(elevation: f64, point: &Geodetic, temperature: f64) -> f64 {
         let (s, c, t) = (sin(elevation), cos(point.latitude), temperature - 273.15);
-        let [a1, a2, a3] = [[12100.8e-7, 1729.5e-9, 319.1e-7, -1847.8e-11], [30496.5e-7, 234.4e-8, -103.5e-6, -185.6e-10],
-            [6877.7e-5, 197.2e-7, -345.8e-5, 106.0e-9]].map(|k: [f64; 4]| k[0] + k[1] * t + k[2] * c + k[3] * point.altitude);
+        let [a1, a2, a3] = MAPPING.map(|k| k[0] + k[1] * t + k[2] * c + k[3] * point.altitude);
         super::mapping::fraction([a1, a2, a3], s)
     }
 }

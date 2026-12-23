@@ -382,6 +382,10 @@ estimated value replaced by the right one. So a perfect measurement of position 
 as the last point is 0.35 m/s off in vz. The extended filter accepts it. `getPredictedSpacecraftStates()` also gives the last point. `DynamicOutlierFilter` is not affected.
 `SemiAnalyticalUnscentedKalmanModel` uses the mean, as this should.
 
+**NEW-11. The delay rates of two-way range rates are twice what they should be.** A two-way `RangeRate` is half the sum of the rates of both ways, so the atmosphere changes it by the rate of the delay of one way.
+`RangeRateTroposphericDelayModifier` and `RangeRateIonosphericDelayModifier` multiply that by 2 for two-way measurements. For a satellite that sets, the correction of a two-way range by `RangeTroposphericDelayModifier`
+changes by 28.39 mm/s, while that of the range rate is 56.78 mm/s; both are 28.39 mm/s for one-way measurements.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

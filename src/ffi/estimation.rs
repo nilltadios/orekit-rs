@@ -1,19 +1,23 @@
 //! Orbit determination.
+use super::environment::{refraction, troposphere};
 use super::measurements::Measurement;
 use super::{Context, Job, Settings, Shared};
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
 use crate::estimation::{fit, Filter, Guess, Limits, Method, Model, Observation, Outlier, Quantity, Spread, Unfit};
 use crate::math::Vector3;
+use crate::measurements::Correction;
 use crate::time::Epoch;
+use crate::troposphere::Weather;
 use std::slice;
 
 /// Observed values, their standard deviations and weights, and the numbers of their biases, or -1. `direct` is 0 for a
 /// measurement from a station, 3 for a position in GCRF, 6 for position and velocity. `deviations` is that of an [`Outlier`], or 0 for none; `after` is negative if it is that of a filter
-/// with expected deviations, and then stands for -1 - `after`.
+/// with expected deviations, and then stands for -1 - `after`. `effect` is 0 for no correction, 1 for the troposphere with a `model` as for `orekit_rs_troposphere`, of which only 1, 2 and 3 are possible,
+/// and the wavelength in `given`, and 2 for refraction with `model` and `given` as for `orekit_rs_refraction`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, after: i32, deviations: f64 }
+pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, after: i32, deviations: f64, effect: i32, model: i32, given: [f64; 2], weather: Weather }
 
 /// Scale of positions, the error allowed in a step, whether to find the drag and reflection coefficients, and how many biases to
 /// find, with a first guess and the scale of each.
@@ -24,7 +28,7 @@ pub struct Wanted { scale: f64, tolerance: f64, drag: i32, reflection: i32, coun
 #[repr(C)]
 pub struct Observations { count: usize, items: *const Measurement, observed: *const Observed }
 
-/// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements or biases.
+/// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements, biases or corrections.
 /// # Safety
 /// The pointers must point to as many items as are counted.
 unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
@@ -41,7 +45,14 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
         let bias = o.bias.map(|b| usize::try_from(b).ok());
         if bias.iter().flatten().any(|&b| b >= biases.len()) { return None; }
         let outlier = (o.deviations > 0.0).then(|| Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
-        Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, bias, outlier })
+        let [a, b] = o.given;
+        let correction = match (o.effect, o.model) {
+            (0, _) => None,
+            (1, 1..=3) => Some(Correction::Troposphere(troposphere(o.model, a)?, o.weather)),
+            (2, _) => Some(Correction::Refraction(refraction(o.model, a, b)?)),
+            _ => return None,
+        };
+        Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, bias, correction, outlier })
     }).collect();
     let Some(observations) = observations else { return -5 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job)) else { return -1 };

@@ -1333,6 +1333,34 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Corrections of a range and a range rate for the troposphere: the second should be the rate of change of the first. */
+    static void delayRate() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        GeodeticPoint below = earth.transform(orbit.getPosition(), orbit.getFrame(), start);
+        var station = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.15, below.getLongitude(), 0), "station"));
+        var satellite = new ObservableSatellite(0);
+        var model = org.orekit.models.earth.troposphere.ModifiedSaastamoinenModel.getStandardModel();
+        for (boolean twoWay : new boolean[] {false, true}) {
+            double[] range = new double[2];
+            for (int i = 0; i < 2; i++) {
+                AbsoluteDate date = start.shiftedBy(10 * i);
+                var m = new Range(station, twoWay, date, 0, 1, 1, satellite);
+                m.addModifier(new org.orekit.estimation.measurements.modifiers.RangeTroposphericDelayModifier(model));
+                for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+                var e = m.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(orbit.shiftedBy(10 * i))});
+                range[i] = e.getEstimatedValue()[0] - e.getOriginalEstimatedValue()[0];
+            }
+            var m = new RangeRate(station, start, 0, 1, 1, twoWay, satellite);
+            m.addModifier(new org.orekit.estimation.measurements.modifiers.RangeRateTroposphericDelayModifier(model, twoWay));
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            var e = m.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(orbit)});
+            System.out.printf("NEW-11 %s way: the correction of the range changes by %.4f mm/s, that of the range rate is %.4f mm/s%n", twoWay ? "two" : "one", (range[1] - range[0]) * 100,
+                (e.getEstimatedValue()[0] - e.getOriginalEstimatedValue()[0]) * 1000);
+        }
+    }
+
     /** Fits from 12 noisy pairs of angles of one station with a bias of both, until one ends after a step that the optimizer rejects. */
     static void rejectedStep() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1398,6 +1426,7 @@ public final class UpstreamFindings {
         shortPeriods();
         rejectedStep();
         outlier();
+        delayRate();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

@@ -20,15 +20,32 @@ public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
+    /** Bytes of what Rust gets for each observation. */
+    private static final long SIZE = 256;
+
     private RustEstimation() { }
 
     /**
      * What was measured, as for Orekit's measurements.
      * @param kind null for a position in GCRF or, with six values, position and velocity; then station and axes are not used
      * @param bias number of the bias in each value, as with the modifier {@code Bias}, or -1
+     * @param correction effect of the atmosphere, or null
      * @param outlier when to leave the measurement out, or null for never
      */
-    public record Observation(Kind kind, boolean twoWay, AbsoluteDate date, GeodeticPoint station, Rotation axes, double[] value, double[] sigma, double[] weight, int[] bias, Outlier outlier) { }
+    public record Observation(Kind kind, boolean twoWay, AbsoluteDate date, GeodeticPoint station, Rotation axes, double[] value, double[] sigma, double[] weight, int[] bias, Correction correction, Outlier outlier) { }
+
+    /** An effect of the atmosphere, added before the bias. */
+    public sealed interface Correction { }
+
+    /**
+     * The counterpart of {@code RangeTroposphericDelayModifier} and {@code RangeRateTroposphericDelayModifier}. Works with the modified Saastamoinen model, Marini-Murray and Mendes-Pavlis.
+     * @param micrometres wavelength for the last two
+     * @param weather constant weather: altitude, pressure, temperature, pressure of water vapour (SI units)
+     */
+    public record Troposphere(RustTroposphere.Model model, double micrometres, double[] weather) implements Correction { }
+
+    /** The counterpart of {@code AngularRadioRefractionModifier} for azimuth and elevation, with an {@code EarthStandardAtmosphereRefraction} for this pressure (Pa) and temperature (K). */
+    public record Refraction(double pressure, double temperature) implements Correction { }
 
     /** The counterpart of {@code OutlierFilter} or, if {@code dynamic}, of {@code DynamicOutlierFilter}. */
     public record Outlier(int warmup, double maxSigma, boolean dynamic) { }
@@ -120,17 +137,31 @@ public final class RustEstimation {
         int n = all.size();
         MemorySegment items = RustMeasurements.write(arena, all.stream().map(o -> new Measurement(o.kind == null ? Kind.RANGE : o.kind, o.twoWay, o.date, o.date, PVCoordinates.ZERO,
             o.station == null ? new GeodeticPoint(0, 0, 0) : o.station, o.value[0], o.axes == null ? Rotation.IDENTITY : o.axes)).toList());
-        MemorySegment observed = arena.allocate(184L * n, 8), given = arena.allocate(24, 8);
+        MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(24, 8);
         for (int i = 0; i < n; i++) {
             Observation o = all.get(i);
             double[][] three = {o.value, o.sigma, o.weight};
-            for (int j = 0; j < 3; j++) MemorySegment.copy(three[j], 0, observed, JAVA_DOUBLE, 184L * i + 48 * j, three[j].length);
+            for (int j = 0; j < 3; j++) MemorySegment.copy(three[j], 0, observed, JAVA_DOUBLE, SIZE * i + 48 * j, three[j].length);
             int[] bias = Arrays.copyOf(o.bias, 8);
             Arrays.fill(bias, o.bias.length, 6, -1);
             bias[6] = o.kind == null ? o.value.length : 0;
             if (o.outlier != null) bias[7] = o.outlier.dynamic ? -1 - o.outlier.warmup : o.outlier.warmup;
-            MemorySegment.copy(bias, 0, observed, JAVA_INT, 184L * i + 144, 8);
-            observed.set(JAVA_DOUBLE, 184L * i + 176, o.outlier == null ? 0 : o.outlier.maxSigma);
+            MemorySegment.copy(bias, 0, observed, JAVA_INT, SIZE * i + 144, 8);
+            observed.set(JAVA_DOUBLE, SIZE * i + 176, o.outlier == null ? 0 : o.outlier.maxSigma);
+            switch (o.correction) {
+                case null -> { }
+                case Troposphere t -> {
+                    observed.set(JAVA_INT, SIZE * i + 184, 1);
+                    observed.set(JAVA_INT, SIZE * i + 188, t.model.ordinal());
+                    observed.set(JAVA_DOUBLE, SIZE * i + 192, t.micrometres);
+                    MemorySegment.copy(t.weather, 0, observed, JAVA_DOUBLE, SIZE * i + 208, 4);
+                }
+                case Refraction r -> {
+                    observed.set(JAVA_INT, SIZE * i + 184, 2);
+                    observed.set(JAVA_DOUBLE, SIZE * i + 192, r.pressure);
+                    observed.set(JAVA_DOUBLE, SIZE * i + 200, r.temperature);
+                }
+            }
         }
         given.set(JAVA_LONG, 0, n);
         given.set(ADDRESS, 8, items);

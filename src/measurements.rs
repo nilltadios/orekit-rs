@@ -1,6 +1,8 @@
 //! Measurements of a satellite from a station on the ground, with the time the signal travels: ranges, range rates and angles.
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
+mod correction;
 mod partials;
+pub use correction::Correction;
 pub(crate) use partials::estimate;
 pub use partials::measure_with_derivatives;
 
@@ -22,13 +24,18 @@ pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vec
 
 impl Satellite {
     /// Two-body motion, and what other forces add if their acceleration stays the same.
-    fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> {
-        let dt = date.since(self.date);
+    fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> { self.after(date.since(self.date)).map(|s| (s.position, s.velocity)) }
+
+    fn after(&self, dt: f64) -> Option<Self> {
+        let date = self.date.shifted(dt);
+        if dt == 0.0 { return Some(Self { date, ..*self }); }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
-        if dt == 0.0 || !has_other_forces(self.position, self.acceleration, self.mu) { return Some((p, v)); }
+        if !has_other_forces(self.position, self.acceleration, self.mu) { return Some(Self { date, position: p, velocity: v, acceleration: Vector3::ZERO, ..*self }); }
         let r = self.position.norm();
         let other = self.acceleration + self.position.scale(self.mu / (r * r * r));
-        Some((other.scale(dt * dt / 2.0) + p, other.scale(dt) + v))
+        let position = other.scale(dt * dt / 2.0) + p;
+        let r2 = position.norm_sq();
+        Some(Self { date, position, velocity: other.scale(dt) + v, acceleration: other + p.scale(-self.mu / (r2 * r2.sqrt())), ..*self })
     }
     /// The date a state has after a shift to `date`, which goes through a rounded number of seconds.
     fn stamp(&self, date: Epoch) -> Epoch { self.date.shifted(date.since(self.date)) }
@@ -154,6 +161,16 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             Some([wrap(sight.alpha(), near), sight.delta()])
         }
     }
+}
+
+/// Seconds from the date of the satellite's state to when it sent or returned the signal, first found without an estimate.
+pub(crate) fn emission(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<f64> {
+    let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
+    let delay = match kind {
+        Kind::Range { two_way: true } | Kind::RangeRate { two_way: true } => signal.return_trip(date, None, false, |d| observer.at(earth, d).0)?[1],
+        _ => signal.first()?,
+    };
+    Some(date.shifted(-delay).since(satellite.date))
 }
 
 impl Signal<'_> {

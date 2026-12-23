@@ -12,7 +12,7 @@ use crate::atmosphere::Drag;
 use crate::frames::Earth;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
-use crate::measurements::{estimate, measure, Kind, Observer, Satellite};
+use crate::measurements::{emission, estimate, measure, Correction, Kind, Observer, Satellite};
 use crate::propagation::{Failure, Forces, Parameter, Snapshot, State, Steps, Sunlight};
 use crate::time::Epoch;
 
@@ -74,6 +74,7 @@ pub struct Observation {
     pub weight: [f64; 6],
     /// Number of the bias in each value, if one is to be found.
     pub bias: [Option<usize>; 6],
+    pub correction: Option<Correction>,
     pub outlier: Option<Outlier>,
 }
 
@@ -167,7 +168,13 @@ impl Model<'_> {
 
     /// Estimates an observation from the state of the satellite at `date`. `None` if its signal cannot be followed.
     fn estimate(&self, o: &Observation, date: Epoch, state: &State, slope: &State, biases: &[f64]) -> Option<Estimate> {
-        let (rows, dt) = o.quantity.estimate(self.earth, &self.satellite(date, state, slope), o.date)?;
+        let satellite = self.satellite(date, state, slope);
+        let (mut rows, dt) = o.quantity.estimate(self.earth, &satellite, o.date)?;
+        if let (Some(correction), Quantity::FromStation(kind, observer)) = (&o.correction, &o.quantity) {
+            for (slope, change) in rows[0][1..].iter_mut().zip(correction.slopes(*kind, self.earth, observer, &satellite, dt)?) { *slope += change; }
+            let [first, second, ..] = &mut rows;
+            correction.apply(*kind, self.earth, observer, &satellite, dt, [&mut first[0], &mut second[0]])?;
+        }
         let mut value = [f64::NAN; 6];
         for ((value, row), bias) in value.iter_mut().zip(&rows).zip(&o.bias).take(o.quantity.width()) { *value = bias.map_or(row[0], |b| row[0] + biases[b]); }
         Some(Estimate { value, slopes: rows.map(|[_, slopes @ ..]| slopes), dt })
@@ -177,7 +184,15 @@ impl Model<'_> {
     fn value(&self, o: &Observation, state: &State, biases: &[f64]) -> Option<[f64; 6]> {
         let mut value = [f64::NAN; 6];
         match o.quantity {
-            Quantity::FromStation(kind, observer) => value[..2].copy_from_slice(&measure(kind, self.earth, &observer, &self.satellite(o.date, state, &[0.0; 7]), o.date)?),
+            Quantity::FromStation(kind, observer) => {
+                let satellite = self.satellite(o.date, state, &[0.0; 7]);
+                let [mut first, mut second] = measure(kind, self.earth, &observer, &satellite, o.date)?;
+                if let Some(correction) = &o.correction {
+                    let dt = emission(kind, self.earth, &observer, &satellite, o.date)?;
+                    correction.apply(kind, self.earth, &observer, &satellite, dt, [&mut first, &mut second])?;
+                }
+                value[..2].copy_from_slice(&[first, second]);
+            }
             _ => value.copy_from_slice(&state[..6]),
         }
         for (j, (value, bias)) in value.iter_mut().zip(&o.bias).enumerate() {

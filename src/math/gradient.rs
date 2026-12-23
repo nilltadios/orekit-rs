@@ -82,6 +82,7 @@ impl<const N: usize> Timed for Gradient<N> {
 }
 
 impl<const N: usize> Gradient<N> {
+    pub(crate) fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
     pub(crate) fn sinh(self) -> Self { self.compose(fast::sinh(self.v), fast::cosh(self.v)) }
     pub(crate) fn sinh_cosh(self) -> (Self, Self) {
         let (s, c) = fast::sinh_cosh(self.v);

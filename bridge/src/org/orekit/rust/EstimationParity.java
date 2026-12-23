@@ -21,7 +21,10 @@ import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.radiation.*;
 import org.orekit.frames.*;
+import org.orekit.models.earth.EarthStandardAtmosphereRefraction;
 import org.orekit.models.earth.atmosphere.HarrisPriester;
+import org.orekit.models.earth.troposphere.*;
+import org.orekit.models.earth.weather.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.conversion.*;
@@ -91,7 +94,7 @@ public final class EstimationParity {
             boolean twoWay = r.nextBoolean();
             GroundStation station = stations.get(s);
             Frame reference = twoWay ? GCRF : FramesFactory.getEME2000();
-            var o = new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), new double[sigma.length], sigma, weight, bias,
+            var o = new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), new double[sigma.length], sigma, weight, bias, correction(r, i),
                 i % 3 == 0 || k % 2 == 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
             double[] value = observed(o, station, biases).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
@@ -142,9 +145,36 @@ public final class EstimationParity {
                 case RA_DEC -> new AngularRaDec(station, o.twoWay() ? GCRF : FramesFactory.getEME2000(), o.date(), value, sigma, weight, satellite);
             };
         for (ParameterDriver d : m.getParametersDrivers()) d.setReferenceDate(o.date());
+        if (o.correction() != null) addCorrection(m, o.correction());
         if (Arrays.stream(o.bias()).anyMatch(b -> b >= 0)) addBias(m, biases, o.bias());
         if (o.outlier() != null) addFilter(m, o.outlier());
         return m;
+    }
+
+    /** For any kind of measurement: a delay does nothing to angles, and refraction nothing to a range. Orekit has no modifiers for that. */
+    static Correction correction(SplittableRandom r, int i) {
+        if (i % 4 == 3) return null;
+        double pressure = 1e5 - 3e4 * r.nextDouble(), temperature = 260 + 40 * r.nextDouble();
+        int model = r.nextInt(4);
+        return model == 0 ? new Refraction(pressure, temperature)
+            : new Troposphere(RustTroposphere.Model.values()[model], 0.4 + 0.8 * r.nextDouble(), new double[] {3000 * r.nextDouble(), pressure, temperature, 2000 * r.nextDouble()});
+    }
+
+    static void addCorrection(ObservedMeasurement<?> m, Correction correction) {
+        switch (correction) {
+            case Refraction c -> { if (m instanceof AngularAzEl a) a.addModifier(new AngularRadioRefractionModifier(new EarthStandardAtmosphereRefraction(c.pressure(), c.temperature()))); }
+            case Troposphere c -> {
+                double[] w = c.weather();
+                var weather = new ConstantPressureTemperatureHumidityProvider(new PressureTemperatureHumidity(w[0], w[1], w[2], w[3], Double.NaN, Double.NaN));
+                TroposphericModel model = switch (c.model()) {
+                    case MODIFIED_SAASTAMOINEN -> new ModifiedSaastamoinenModel(weather);
+                    case MARINI_MURRAY -> new MariniMurray(c.micrometres(), TroposphericModelUtils.MICRO_M, weather);
+                    default -> new MendesPavlisModel(weather, c.micrometres(), TroposphericModelUtils.MICRO_M);
+                };
+                if (m instanceof Range a) a.addModifier(new RangeTroposphericDelayModifier(model));
+                if (m instanceof RangeRate a) a.addModifier(new RangeRateTroposphericDelayModifier(model, a.isTwoWay()));
+            }
+        }
     }
 
     /** Orekit takes drivers of the same name in several measurements for one. */

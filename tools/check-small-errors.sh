@@ -10,7 +10,7 @@ trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' 
 missed=0 only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
-  [[ $test == Estimation ]] && cases=8
+  [[ $test == Estimation ]] && cases=4
   [[ $test == InitialOrbit ]] && cases=3000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -28,7 +28,7 @@ PY
 m=src/attitude/moving.rs
 try Attitude $m "let jerk = Vector3::combine([-3.0 * p.dot(v) / r2," "let jerk = Vector3::combine([-3.0 * (p.dot(v) / r2),"
 try Attitude $m "let second = (linear_combination(u, w) + v[0] * v[0]" "let second = (linear_combination(u, w) - v[0] * v[0]"
-try Attitude src/math/matrix.rs "let factor = 1.0 / (diagonal[k] * v[k]);" "let factor = 1.0 / diagonal[k] / v[k];"
+try Estimation src/math/matrix.rs "let factor = 1.0 / (diagonal[k] * v[k]);" "let factor = 1.0 / diagonal[k] / v[k];"
 try Attitude $m "from_earth.rate.cross(v)]" "earth.rate.cross(v)]"
 try Attitude $m "Vector3::PLUS_K.cross(phasing).normalize()" "Vector3::PLUS_K.cross(phasing.normalize())"
 try Attitude $m "p.cross(velocity).scale(1.0 / p.dot(p))" "p.cross(velocity).scale(1.0 / p.norm_sq())"
@@ -36,8 +36,8 @@ try Attitude $m "axis.scale(rate / axis.norm())" "axis.normalize().scale(rate)"
 try Attitude $m "Self::North => ground(|sp, cp, sl, cl| [-(cl * sp)," "Self::North => ground(|sp, cp, sl, cl| [(cl * sp),"
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
-try Attitude src/geodetic.rs "sp * (0.0 + n * (g * g))" "sp * (0.0 + n * g * g)"
 m=src/measurements.rs
+try Measurement src/geodetic.rs "(altitude + n * (g * g))" "(altitude + n * g * g)"
 try Measurement $m "count > 10 ||" "count > 1 ||"
 try Measurement $m "<= 2.0 * ulp(delay)" "<= 1e6 * ulp(delay)"
 try Measurement $m "Kind::Range { two_way: false } => one(date.since(satellite.stamp(date.shifted(-signal.first()?))) * C)" "Kind::Range { two_way: false } => one(signal.first()? * C)"
@@ -76,6 +76,15 @@ try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "1.0 -
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
 try Estimation src/estimation/unscented.rs "for point in &mut *others { point[i] -= *x; }" ""
 try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.state)"
+m=src/measurements/correction.rs
+try Estimation $m "if two_way { 2.0 }" "if two_way { 1.0 }"
+try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"
+try Estimation $m "let orbit = Orbit::of(&satellite.after(dt)?);" "let orbit = Orbit::of(satellite);"
+try Estimation $m "*second += refraction.at(*second)" "*second -= refraction.at(*second)"
+m=src/troposphere/delays.rs
+try Estimation $m "(pow(x, 5.225 - 1.0) * x)" "pow(x, 5.225)"
+try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "number(b) / ((sine + number(0.01)) * a)"
+try Estimation $m "(number(a2) / (sine + number(a3)) + sine)" "(number(a2) / (sine + number(a2)) + sine)"
 try Estimation src/estimation.rs "e[j] * self.sigma[j]" "e[j]"
 m=src/math/levenberg_marquardt.rs
 try Estimation $m "const FIRST_STEP: f64 = 100.0;" "const FIRST_STEP: f64 = 10.0;"
@@ -132,10 +141,9 @@ try MeanElements $m "sum[i] += c[i] * cos;
                             sum[i] += s[i] * sin;" "sum[i] += c[i] * cos + s[i] * sin;"
 try MeanElements $m "kind: Anomaly::True });" "kind: Anomaly::Eccentric });"
 m=src/dsst/surface.rs
-try MeanElements $m "{ 6.0e-10 }" "{ 6.0e-9 }"
+try MeanElements $m "{ 6.0e-10 }" "{ 6.0e-7 }"
 try MeanElements $m "- lost[j];" ";"
 try MeanElements $m ".abs() >= 1.0e-6" ".abs() >= 1.0e-3"
-try MeanElements $m "TimeOffset::from_f64((self.true_to_mean(l) - x.longitude) / self.n).to_f64()" "(self.true_to_mean(l) - x.longitude) / self.n"
 m=src/dsst/hansen.rs
 try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs

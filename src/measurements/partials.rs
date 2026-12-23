@@ -11,15 +11,15 @@ use crate::math::quaternion::{apply, revert, turned};
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 
-type G = Gradient<6>;
-type V = Triple<G>;
+pub(super) type G = Gradient<6>;
+pub(super) type V = Triple<G>;
 
-fn number(v: f64) -> G { Gradient { v, d: [0.0; 6] } }
-fn quaternion(q: Rotation) -> [G; 4] { [q.q0, q.q1, q.q2, q.q3].map(number) }
+pub(super) fn number(v: f64) -> G { Gradient { v, d: [0.0; 6] } }
+pub(super) fn quaternion(q: Rotation) -> [G; 4] { [q.q0, q.q1, q.q2, q.q3].map(number) }
 
 /// A date that depends on the state: `shift` holds the derivatives (s) and has no value.
 #[derive(Clone, Copy)]
-struct Moment { date: Epoch, shift: G }
+pub(super) struct Moment { pub date: Epoch, shift: G }
 
 impl Moment {
     fn later(self, dt: G) -> Self { Self { date: self.date.shifted(dt.v), shift: self.shift + Gradient { v: 0.0, ..dt } } }
@@ -28,10 +28,13 @@ impl Moment {
 
 /// Position, velocity and acceleration, at a date.
 #[derive(Clone, Copy)]
-struct Orbit { date: Moment, p: V, v: V, a: V, mu: f64 }
+pub(super) struct Orbit { pub date: Moment, pub p: V, v: V, a: V, mu: f64 }
 
 impl Orbit {
-    fn shifted(self, dt: G) -> Option<Self> {
+    pub fn of(s: &Satellite) -> Self {
+        Self { date: Moment { date: s.date, shift: G::ZERO }, p: V::variables(0, s.position), v: V::variables(3, s.velocity), a: s.acceleration.into(), mu: s.mu }
+    }
+    pub fn shifted(self, dt: G) -> Option<Self> {
         let date = self.date.later(dt);
         if dt == G::ZERO { return Some(Self { date, ..self }); }
         let mu = number(self.mu);
@@ -156,7 +159,7 @@ pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, 
 pub(crate) fn estimate(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<([[f64; 7]; 2], f64)> {
     let still = |date: Epoch| Moment { date, shift: G::ZERO };
     let date = still(date);
-    let orbit = Orbit { date: still(satellite.date), p: V::variables(0, satellite.position), v: V::variables(3, satellite.velocity), a: satellite.acceleration.into(), mu: satellite.mu };
+    let orbit = Orbit::of(satellite);
     let (receiver, receiver_velocity) = observer.moving(earth, date);
     let signal = Signal { orbit, date, receiver };
     let station = |d: Moment| observer.moving(earth, d).0;
