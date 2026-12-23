@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -20,6 +20,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
+  [[ $test == OtherTides ]] && cases=100
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -580,6 +581,25 @@ try FreeMotion $m "if dated[i + 1] { out[row][date] = 1.0; }" ""
 try FreeMotion $m "if key >= count" "if key > count"
 try FreeMotion $m "end.y[43 + k] / units[k / 3]" "end.y[43 + k] / units[0]"
 try FreeMotion $m "let units = [speed, speed / self.time];" "let units = [speed, self.length / (self.time * self.time)];"
+m=src/tides/solid.rs
+try OtherTides $m "if self.conventions == Conventions::Iers1996 { &SOLID_1996 } else { &SOLID }" "&SOLID"
+try OtherTides $m "const FACTOR: f64 = -1.348e-9 / ARC_SECOND;" ""
+try OtherTides $m "FACTOR * (0.0112 * e.x - e.y)]" "0.0112 * FACTOR * e.x - FACTOR * e.y]"
+try OtherTides $m "[FACTOR * (m1 - 0.0115 * m2), FACTOR * (m2 + 0.0115 * m1)]" "[FACTOR * (m1 + 0.0115 * m2), FACTOR * (m2 - 0.0115 * m1)]"
+try OtherTides $m "if date <= of(&ANNUAL_POLE[0])" "if date < of(&ANNUAL_POLE[0])"
+try OtherTides $m "if date > of(&ANNUAL_POLE[ANNUAL_POLE.len() - 1])" "if date >= of(&ANNUAL_POLE[ANNUAL_POLE.len() - 1])"
+try OtherTides $m "partition_point(|p| of(p) <= date) - 1).min" "partition_point(|p| of(p) <= date) - 1).max(1).min"
+try OtherTides $m "t * (0.00083 * ARC_SECOND / JULIAN_YEAR)" "t / JULIAN_YEAR * (0.00083 * ARC_SECOND)"
+try OtherTides $m "for m in 2..self.love.size {" "for m in 2..4 {"
+try OtherTides $m "let ratio = self.field.ae / r;" "let ratio = 1.0 / (r / self.field.ae);"
+m=src/tides/mod.rs
+try OtherTides $m "None => ephemeris.position_in(center, BodyFrame::GCRF, moment)," "None => Vector3::PLUS_I,"
+try OtherTides $m "solid.filter(|c| *c != ocean.conventions).map(|_| arguments(ocean.conventions))" "None"
+try OtherTides $m "other => Arguments::sidereal(other, date" "_ => Arguments::sidereal(Conventions::Iers2003, date"
+try OtherTides src/tides/ocean.rs "pole && conventions == Conventions::Iers2010" "pole"
+m=src/propagation/free.rs
+try OtherTides $m "tides.update_in(*frame, date, &mut work.tides_there);" "tides.update_in(self.frame, date, &mut work.tides_there);"
+try OtherTides $m "there.rotation, there.translation + p, &mut work.gravity" "there.rotation, p, &mut work.gravity"
 m=src/math/sphere.rs
 try Tessellation $m "(normalize_angle(limits[j], a) - a).abs() > tolerance" "(normalize_angle(limits[j], a) - a).abs() > 0.0"
 try Tessellation $m "[low, (low + width) - low]" "[low, PI]"

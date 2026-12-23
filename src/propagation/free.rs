@@ -6,11 +6,12 @@ use super::partials::{Along, EpochVariation};
 use super::{integrate, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
-use crate::frames::FullTransform;
+use crate::frames::{Chain, FullTransform};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::Vector3;
 use crate::three_body::restricted;
+use crate::tides::Tides;
 use crate::time::Epoch;
 use std::array::from_fn;
 
@@ -44,6 +45,8 @@ pub struct Free<'a> {
     /// Gravitational coefficient of an attraction by the origin, if there is one.
     central: Option<f64>,
     pub stop: Option<Plane>,
+    /// Tides of any body, in a frame that is fixed to it. They come after the pulls.
+    pub tides: Option<(Tides<'a>, BodyFrame)>,
 }
 
 impl<'a> Free<'a> {
@@ -55,7 +58,7 @@ impl<'a> Free<'a> {
         if near_earth && frame != BodyFrame::GCRF { return Err("forces near the Earth need GCRF"); }
         if pulls.iter().any(|p| matches!(p, Pull::Inertial(from) if !from.is_inertial())) { return Err("inertial forces need an inertial frame to refer to"); }
         if !frame.is_inertial() && !pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) { return Err("a frame that is not inertial needs inertial forces"); }
-        Ok(Self { ephemeris, frame, pulls, others, central, stop: None })
+        Ok(Self { ephemeris, frame, pulls, others, central, stop: None, tides: None })
     }
 
     pub(super) fn derivative_along(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along) -> State {
@@ -106,6 +109,11 @@ impl<'a> Free<'a> {
                     inertial(&change, p, v)
                 }
             };
+        }
+        if let Some((tides, frame)) = &self.tides {
+            tides.update_in(*frame, date, &mut work.tides_there);
+            let there = self.ephemeris.static_transform(*frame, self.frame, moment).inverse();
+            for (field, cs) in tides.fields(&work.tides_there) { a = a + along.field(field, cs, there.rotation, there.translation + p, &mut work.gravity); }
         }
         let mut a = self.others.add_accelerations(date, y, work, along, a);
         if let Some(mu) = self.central {

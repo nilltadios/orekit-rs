@@ -224,7 +224,7 @@ public final class FreeMotionParity {
             for (Constraint c : wanted) shooter.addConstraint(c.patch(), c.component(), c.value());
             return result(shooter.compute().stream().map(s -> new Patch(s.getDate(), s.getPVCoordinates(), s.getMass())).toList(), job.start());
         };
-        Callable<double[]> rust = () -> result(RustFreeMotion.shoot(Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted,
+        Callable<double[]> rust = () -> result(RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted,
             length, time, 1e-9, 4), job.start());
         return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), orRefusal(orekit), orRefusal(rust));
     }

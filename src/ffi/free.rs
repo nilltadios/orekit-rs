@@ -1,6 +1,7 @@
 //! Motion without a central body for the C interface.
 use super::bodies::{center, frame, FrameOf};
 use super::three_body::{status, Constraint};
+use super::tides::TideModels;
 use super::{Context, Job, Settings, Shared};
 use crate::propagation::{propagate_free, propagate_free_with_epoch, propagate_free_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
 use crate::time::Epoch;
@@ -11,12 +12,12 @@ use std::slice;
 #[repr(C)]
 pub struct PullOf { kind: i32, body: i32, value: f64, from: FrameOf }
 
-/// How to move. `central` is the gravitational coefficient of the origin, or not a number for none.
+/// How to move. `central` is the gravitational coefficient of the origin, or not a number for none. `tides` are those of the body to which the frame `tides_on` is fixed, or null.
 #[repr(C)]
-pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, count: usize, pulls: *const PullOf }
+pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, count: usize, pulls: *const PullOf, tides: Option<&'a TideModels>, tides_on: FrameOf }
 
 /// `None` if the settings have no ephemeris, or for anything unknown or that does not fit together.
-unsafe fn read<'a>(set: &'a Settings, free: &FreeOf, others: Forces<'a>) -> Option<Free<'a>> {
+unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, others: Forces<'a>) -> Option<Free<'a>> {
     let ephemeris = set.ephemeris?;
     let pulls = unsafe { slice::from_raw_parts(free.pulls, free.count) }.iter().map(|p| {
         let body = || center(p.body);
@@ -31,6 +32,7 @@ unsafe fn read<'a>(set: &'a Settings, free: &FreeOf, others: Forces<'a>) -> Opti
     }).collect::<Option<Vec<_>>>()?;
     let mut read = Free::new(ephemeris, frame(ephemeris, free.frame)?, pulls, others, Some(free.central).filter(|mu| !mu.is_nan())).ok()?;
     read.stop = free.stop.copied();
+    if let Some(tides) = free.tides { read.tides = Some((tides.with(&ctx.earth, Some(ephemeris)), frame(ephemeris, free.tides_on)?)); }
     Some(read)
 }
 
@@ -53,7 +55,7 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
     })).collect();
     let Some(parameters) = parameters else { return -1 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
-    let Some(free) = (unsafe { read(set, free, shared.forces(job, None)) }) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, shared.forces(job, None)) }) else { return -1 };
     let wanted = unsafe { slice::from_raw_parts(epochs, dates) };
     let width = 7 + match mode { 0 => 0, 1 => 36 + 6 * count, _ => 42 };
     let (sampled, last) = unsafe { slice::from_raw_parts_mut(out, width * dates + width + 8) }.split_at_mut(width * dates);
@@ -95,13 +97,13 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
 /// The pointers must point to as many items as the number before them says, `patches` to one more than `n`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_free_shoot(n: usize, settings: *const Settings, motions: *const FreeOf, tolerances: *const [[f64; 7]; 2], patches: *mut Patch, fixed_count: usize,
+pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings: *const Settings, motions: *const FreeOf, tolerances: *const [[f64; 7]; 2], patches: *mut Patch, fixed_count: usize,
         fixed: *const Constraint, wanted_count: usize, wanted: *const Constraint, units: &[f64; 2], tolerance: f64, iterations: i32) -> i32 {
     if n == 0 { return -1; }
     let (settings, motions, tolerances) = unsafe { (slice::from_raw_parts(settings, n), slice::from_raw_parts(motions, n), slice::from_raw_parts(tolerances, n)) };
     let (fixed, wanted) = unsafe { (slice::from_raw_parts(fixed, fixed_count), slice::from_raw_parts(wanted, wanted_count)) };
     if fixed.iter().any(|c| !c.fits(n, -1)) || wanted.iter().any(|c| !c.fits(n, 0)) { return -1; }
-    let Some(motions) = settings.iter().zip(motions).map(|(set, free)| unsafe { read(set, free, Forces::default()) }).collect::<Option<Vec<_>>>() else { return -1 };
+    let Some(motions) = settings.iter().zip(motions).map(|(set, free)| unsafe { read(ctx, set, free, Forces::default()) }).collect::<Option<Vec<_>>>() else { return -1 };
     let arcs: Vec<Arc> = motions.iter().zip(settings).zip(tolerances).map(|((motion, set), t)| Arc { motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: t[0], relative: t[1] } }).collect();
     let dates: Vec<usize> = fixed.iter().filter(|c| c.component < 0).map(|c| c.patch as usize).collect();
     let fixed: Vec<_> = fixed.iter().filter(|c| c.component >= 0).map(|c| (c.patch as usize, c.component as usize)).collect();
