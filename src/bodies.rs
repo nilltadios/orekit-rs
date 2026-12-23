@@ -1,4 +1,9 @@
-//! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files).
+//! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files), and frames that turn with them.
+mod frames;
+pub mod moon;
+pub mod poles;
+pub use frames::{BodyAxes, BodyFrame, Center};
+
 use crate::math::Vector3;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_DAY};
 
@@ -22,6 +27,23 @@ struct Track {
     starts: Vec<(Epoch, TimeOffset)>,
     /// For each piece, `terms` coefficients of x, then y, then z (m).
     coefficients: Vec<f64>,
+}
+
+const NOWHERE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+
+impl Track {
+    /// Time in the piece for a date, from -1 to 1, and its coefficients of x, y and z. `None` outside the span that was read.
+    #[inline(always)]
+    fn piece(&self, at: Moment) -> Option<(f64, [&[f64]; 3])> {
+        let i = self.starts.partition_point(|s| s.0 <= at.date);
+        if i == 0 { return None; }
+        let since = (at.tdb - self.starts[i - 1].1).to_f64();
+        if since > self.duration + 0.001 { return None; }
+        let n = self.terms;
+        let (x, rest) = self.coefficients[3 * n * (i - 1)..3 * n * i].split_at(n);
+        let (y, z) = rest.split_at(n);
+        Some(((2.0 * since - self.duration) / self.duration, [x, y, z]))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -131,16 +153,7 @@ impl Ephemeris {
     /// Returns NaN outside the span that was read.
     fn raw(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
         let track = &self.tracks[body as usize];
-        let i = track.starts.partition_point(|s| s.0 <= at.date);
-        let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-        if i == 0 { return (nan, nan); }
-        let since = (at.tdb - track.starts[i - 1].1).to_f64();
-        if since > track.duration + 0.001 { return (nan, nan); }
-        let t = (2.0 * since - track.duration) / track.duration;
-        let n = track.terms;
-        let c = &track.coefficients[3 * n * (i - 1)..3 * n * i];
-        let (x, rest) = c.split_at(n);
-        let (y, z) = rest.split_at(n);
+        let Some((t, [x, y, z])) = track.piece(at) else { return (NOWHERE, NOWHERE) };
         let (mut p, mut v) = ([x[0], y[0], z[0]], [0.0; 3]);
         let (mut p_old, mut p_now, mut q_old, mut q_now) = (1.0, t, 0.0, 1.0);
         for ((x, y), z) in x.iter().zip(y).zip(z).skip(1) {
@@ -154,6 +167,24 @@ impl Ephemeris {
         }
         let scale = 2.0 / track.duration;
         (Vector3::new(p[0], p[1], p[2]), Vector3::new(v[0] * scale, v[1] * scale, v[2] * scale))
+    }
+
+    /// The acceleration that goes with [`Self::raw`].
+    fn raw_acceleration(&self, body: Body, at: Moment) -> Vector3 {
+        let track = &self.tracks[body as usize];
+        let Some((t, coefficients)) = track.piece(at) else { return NOWHERE };
+        let twice = 2.0 * t;
+        let (mut p_old, mut p, mut q_old, mut q, mut r_old, mut r) = (1.0, t, 0.0, 1.0, 0.0, 0.0);
+        let mut a = [0.0; 3];
+        for i in 1..track.terms {
+            for (a, c) in a.iter_mut().zip(coefficients) { *a += c[i] * r; }
+            (r_old, r) = (r, twice * r + 4.0 * q - r_old);
+            (q_old, q) = (q, twice * q + 2.0 * p - q_old);
+            (p_old, p) = (p, twice * p - p_old);
+        }
+        let scale = 2.0 / track.duration;
+        let [x, y, z] = a.map(|a| a * (scale * scale));
+        Vector3::new(x, y, z)
     }
 
     /// Position and velocity in GCRF. Needs the Moon and the Earth-Moon barycenter as well, except for the Moon itself.

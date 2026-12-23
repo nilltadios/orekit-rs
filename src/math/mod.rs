@@ -6,6 +6,7 @@ pub mod gradient;
 pub mod hermite;
 #[allow(clippy::approx_constant)]
 pub mod lanes;
+pub mod line;
 pub mod levenberg_marquardt;
 pub mod matrix;
 pub(crate) mod quaternion;

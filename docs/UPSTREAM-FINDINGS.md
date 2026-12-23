@@ -24,8 +24,16 @@ and refuses the files of F81 and F83, messages that would lose parameters as in 
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
+NEW-1 and NEW-2 are about lines of constant azimuth: the port copies both.
 
 ## Affects results
+
+**NEW-1. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
+`LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
+the same arc is 9.9 km from its end. Along a meridian the end is reached to 4 mm. From (0 N, 0 E) to (60 N, 90 E) the miss is 28.9 km.
+
+**NEW-2. The first point of a line of constant azimuth is at another altitude than the others.** For a `Loxodrome` at 1000 m that starts from a point at
+0 m, `pointAtDistance(0)` is at 0 m and `pointAtDistance(1)` at 1000 m.
 
 **F66. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201

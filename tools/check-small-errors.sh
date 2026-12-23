@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -14,7 +14,7 @@ try() { # test, file, text to replace (must occur once), new text
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
-  [[ $test == Crd ]] && cases=1000
+  [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -175,4 +175,34 @@ try Crd $m "if x == -unit { f64::NAN }" "if x == -1.0 { f64::NAN }"
 try Crd $m "pass.ranges.last()?.date" "pass.ranges.first()?.date"
 try Crd $m ".replace(\" -na\", \" NaN\")" ""
 try Crd $m "x * before + y * after" "x + (y - x) * after"
+m=src/bodies/poles.rs
+try BodyFrames $m "Self { v: seconds, d: 1.0, dd: 0.0 } * (1.0 / unit)" "Self { v: seconds / unit, d: 1.0 / unit, dd: 0.0 }"
+try BodyFrames $m "normalize(pole)], T::root)" "normalize(pole)], T::sqrt)"
+try BodyFrames $m "normalize(cross(y, pole))" "normalize(cross(y, normalize(pole)))"
+try BodyFrames $m "(E[12], -0.0044)" "(E[12], -0.0043)"
+try BodyFrames $m "(d * -1.4e-12 + 13.17635815)" "13.17635815"
+try BodyFrames $m "(later - now) / 10.0" "(later - now) * 0.1"
+m=src/bodies/frames.rs
+try BodyFrames $m "STAY, rotation: quaternion(equator::<f64>(center, at))" "STAY, rotation: DualRotation(equator::<Dual>(center, at)).now()"
+try BodyFrames $m "self.earth_moon_ratio * self.gm(Body::Moon)" "self.gm(Body::EarthMoon) - self.gm(Body::Moon)"
+try BodyFrames src/bodies.rs "a.map(|a| a * (scale * scale))" "a.map(|a| a * scale * scale)"
+try BodyFrames src/bodies/moon.rs "481267.88088 * tt - 1.3972 * tt" "(481267.88088 - 1.3972) * tt"
+try BodyFrames src/frames/transform.rs "[1.0, 2.0, 1.0, 1.0]" "[1.0, 1.0, 1.0, 1.0]"
+m=src/ellipsoid/ellipse.rs
+try Shapes $m "(root - beta) / alpha" "(root - beta) * (1.0 / alpha)"
+try Shapes $m "+ ratio_rate * along" ""
+try Shapes $m "let sideways = center_rate[0] * tangent[1] - center_rate[1] * tangent[0];" "let sideways = 0.0;"
+m=src/ellipsoid/triaxial.rs
+try Shapes $m "(tan2 * cos2, tangent" "(1.0 - cos2, tangent"
+try Shapes $m "p.distance(outside) <= q" "p.distance(outside) >= q"
+m=src/ellipsoid/lines.rs
+try Shapes $m "let second = c / (a * first);" "let second = (b + s) / a;"
+try Shapes $m "r * meridian.b / meridian.a," "r * (meridian.b / meridian.a),"
+try Shapes $m "missing.abs() <= 1.0e-6" "missing.abs() <= 1.0e-5"
+try Shapes $m "0.0, 1.0, 1e-14, 1000" "0.0, 1.0, 1e-10, 1000"
+m=src/ellipsoid/loxodrome.rs
+try Shapes $m "c.abs() < 1e-6" "c.abs() < 1e-9"
+try Shapes $m "const THRESHOLD: f64 = 1e-6;" "const THRESHOLD: f64 = 1e-9;"
+try Shapes $m "body.isometric_latitude(latitude) - body.isometric_latitude(from)" "body.isometric_latitude(self.end.latitude) - body.isometric_latitude(from)"
+try Shapes src/math/line.rs "(point - self.origin).dot(self.direction)" "point.dot(self.direction)"
 exit $missed

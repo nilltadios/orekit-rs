@@ -1446,6 +1446,25 @@ public final class UpstreamFindings {
         System.out.println("F95  no fit ended after a rejected step");
     }
 
+    /** Lines of constant azimuth on the ellipsoid. */
+    static void loxodromes() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getGCRF());
+        for (double[] d : new double[][] {{10, 0, 40, 0}, {10, 0, 40, 60}, {0, 0, 60, 90}}) {
+            GeodeticPoint from = new GeodeticPoint(Math.toRadians(d[0]), Math.toRadians(d[1]), 0), to = new GeodeticPoint(Math.toRadians(d[2]), Math.toRadians(d[3]), 0);
+            LoxodromeArc arc = new LoxodromeArc(from, to, earth);
+            double length = 0, step = (to.getLatitude() - from.getLatitude()) / 100000, e2 = earth.getEccentricitySquared();
+            for (int i = 0; i < 100000; i++) {
+                double s = Math.sin(from.getLatitude() + (i + 0.5) * step);
+                length += step * earth.getEquatorialRadius() * (1 - e2) / Math.pow(1 - e2 * s * s, 1.5) / Math.cos(arc.getAzimuth());
+            }
+            double miss = earth.transform(arc.pointAtDistance(arc.getDistance())).distance(earth.transform(to));
+            System.out.printf("NEW-1 line of constant azimuth from (%.0f, %.0f) to (%.0f, %.0f): getDistance %.3f km, integrated %.3f km; the point at getDistance is %.3f m from the end%n",
+                d[0], d[1], d[2], d[3], arc.getDistance() / 1000, length / 1000, miss);
+        }
+        Loxodrome line = new Loxodrome(new GeodeticPoint(0.5, 0, 0), 1, earth, 1000);
+        System.out.println("NEW-2 altitudes of the points at 0 m and 1 m of a line at 1000 m that starts from a point at 0 m: " + line.pointAtDistance(0).getAltitude() + " and " + line.pointAtDistance(1).getAltitude());
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1477,6 +1496,7 @@ public final class UpstreamFindings {
         delayRate();
         laserRanges();
         propellant();
+        loxodromes();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
