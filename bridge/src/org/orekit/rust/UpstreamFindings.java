@@ -1307,6 +1307,32 @@ public final class UpstreamFindings {
         }
     }
 
+    /** A perfect measurement for a filter that starts from the true orbit, and is told to leave out what is more than five standard deviations off. */
+    static void outlier() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var covariance = org.hipparchus.linear.MatrixUtils.createRealDiagonalMatrix(new double[] {1e4, 1e4, 1e4, 0.01, 0.01, 0.01});
+        for (boolean unscented : new boolean[] {false, true}) {
+            var builder = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(truth, 1));
+            var noise = new ConstantProcessNoise(covariance);
+            var seen = new PVMeasurement(start, truth.getPosition(), truth.getVelocity(), 1, 0.01, 1, new ObservableSatellite(0));
+            seen.addModifier(new org.orekit.estimation.measurements.modifiers.OutlierFilter<>(0, 5));
+            KalmanEstimation[] last = new KalmanEstimation[1];
+            if (unscented) {
+                var filter = new UnscentedKalmanEstimatorBuilder().addPropagationConfiguration(builder, noise).unscentedTransformProvider(new org.hipparchus.util.JulierUnscentedTransform(6)).build();
+                filter.setObserver(e -> last[0] = e);
+                filter.estimationStep(seen);
+            } else {
+                var filter = new KalmanEstimatorBuilder().addPropagationConfiguration(builder, noise).build();
+                filter.setObserver(e -> last[0] = e);
+                filter.estimationStep(seen);
+            }
+            var predicted = last[0].getPredictedMeasurement();
+            System.out.printf("NEW-10 %s Kalman filter: vz %.4f measured, %.4f predicted, %.4f in the predicted state; the measurement is %s%n", unscented ? "unscented" : "extended", truth.getVelocity().getZ(),
+                predicted.getEstimatedValue()[5], last[0].getPredictedSpacecraftStates()[0].getVelocity().getZ(), predicted.getStatus());
+        }
+    }
+
     /** Fits from 12 noisy pairs of angles of one station with a bias of both, until one ends after a step that the optimizer rejects. */
     static void rejectedStep() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1371,6 +1397,7 @@ public final class UpstreamFindings {
         jacobi();
         shortPeriods();
         rejectedStep();
+        outlier();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

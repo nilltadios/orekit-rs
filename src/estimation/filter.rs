@@ -4,19 +4,19 @@ use crate::math::matrix::{by_transposed, dot, dot_by_four, identity, product, so
 use crate::propagation::{reach, State};
 use crate::time::Epoch;
 
-type Matrix = Vec<Vec<f64>>;
+pub(super) type Matrix = Vec<Vec<f64>>;
 
 /// The orbit after the last measurement, and how well it is known.
 pub struct Filter<'a> {
-    model: &'a Model<'a>,
-    date: Epoch, state: State,
+    pub(super) model: &'a Model<'a>,
+    pub(super) date: Epoch, pub(super) state: State,
     /// Coefficients and biases.
-    parameters: Vec<f64>,
+    pub(super) parameters: Vec<f64>,
     /// First guesses and scales; those of the orbit follow it.
-    unknowns: Vec<Guess>,
+    pub(super) unknowns: Vec<Guess>,
     /// Scaled unknowns, the covariance of their errors, and what a step adds to it.
-    point: Vec<f64>, covariance: Matrix, noise: Matrix,
-    count: usize,
+    pub(super) point: Vec<f64>, pub(super) covariance: Matrix, pub(super) noise: Matrix,
+    pub(super) count: usize,
 }
 
 /// What a filter makes of a measurement.
@@ -121,12 +121,12 @@ impl<'a> Filter<'a> {
 }
 
 /// The difference between prediction and measurement tells nothing below this.
-const SINGULAR: f64 = 1e-15;
+pub(super) const SINGULAR: f64 = 1e-15;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::estimation::Quantity;
+    use crate::estimation::{Quantity, Spread};
     use crate::frames::{Earth, Eop};
     use crate::propagation::{propagate, Forces, Steps, Variables};
     use crate::time::Utc;
@@ -139,17 +139,19 @@ mod tests {
         let truth = [7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0];
         let guess = std::array::from_fn(|i| truth[i] + [90.0, -50.0, 70.0, 0.05, -0.08, 0.03, 0.0][i]);
         let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();
-        let mut filter = Filter::new(&model, start, guess, &diagonal(100.0, 0.1), &diagonal(1e-3, 1e-6));
-        let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
-        for i in 1..20 {
-            let date = start.shifted(300.0 * i as f64);
-            let state = propagate(&forces, Variables::Cartesian, start, &truth, date, &steps, &[], |_, _| {}).unwrap().y;
-            let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], bias: [None; 6], outlier: None };
-            filter.update(&observation).unwrap();
-            assert_eq!(filter.date(), date);
-            if i > 10 { for j in 0..6 { assert!((filter.state()[j] - state[j]).abs() < [0.5, 5e-4][j / 3], "{i} {j}"); } }
+        for spread in [None, Some(Spread::julier(6, 0.0))] {
+            let mut filter = Filter::new(&model, start, guess, &diagonal(100.0, 0.1), &diagonal(1e-3, 1e-6));
+            let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
+            for i in 1..20 {
+                let date = start.shifted(300.0 * i as f64);
+                let state = propagate(&forces, Variables::Cartesian, start, &truth, date, &steps, &[], |_, _| {}).unwrap().y;
+                let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], bias: [None; 6], outlier: None };
+                if let Some(s) = &spread { filter.update_unscented(&observation, s) } else { filter.update(&observation) }.unwrap();
+                assert_eq!(filter.date(), date);
+                if i > 10 { for j in 0..6 { assert!((filter.state()[j] - state[j]).abs() < [0.5, 5e-4][j / 3], "{i} {j}"); } }
+            }
+            let covariance = filter.covariance();
+            assert!((0..6).all(|i| covariance[i][i] > 0.0 && covariance[i][i] < [1.0, 1e-5][i / 3]));
         }
-        let covariance = filter.covariance();
-        assert!((0..6).all(|i| covariance[i][i] > 0.0 && covariance[i][i] < [1.0, 1e-5][i / 3]));
     }
 }

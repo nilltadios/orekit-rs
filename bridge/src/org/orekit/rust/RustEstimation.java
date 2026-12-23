@@ -14,11 +14,11 @@ import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Orbit determination with a numerical propagator in Cartesian coordinates: {@link #fit} is the counterpart of {@code BatchLSEstimator}
- * with a {@code GaussNewtonOptimizer} or a {@code LevenbergMarquardtOptimizer}, {@link #filter} that of {@code KalmanEstimator} with {@code ConstantProcessNoise}.
+ * with a {@code GaussNewtonOptimizer} or a {@code LevenbergMarquardtOptimizer}, {@link #filter} that of {@code KalmanEstimator} and {@code UnscentedKalmanEstimator} with {@code ConstantProcessNoise}.
  */
 public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     private RustEstimation() { }
 
@@ -32,6 +32,9 @@ public final class RustEstimation {
 
     /** The counterpart of {@code OutlierFilter} or, if {@code dynamic}, of {@code DynamicOutlierFilter}. */
     public record Outlier(int warmup, double maxSigma, boolean dynamic) { }
+
+    /** The counterpart of {@code MerweUnscentedTransform}, or of {@code JulierUnscentedTransform} if {@code alpha} is 0. */
+    public record Spread(double alpha, double beta, double kappa) { }
 
     public enum Method { GAUSS_NEWTON, LEVENBERG_MARQUARDT }
 
@@ -76,19 +79,21 @@ public final class RustEstimation {
     }
 
     /**
-     * An extended Kalman filter over the measurements in the given order. Gives after each one position, velocity and mass, the drag and
+     * A Kalman filter over the measurements in the given order. Gives after each one position, velocity and mass, the drag and
      * reflection coefficients and biases as far as they are looked for, the covariance by rows, and the six values as predicted and as
      * corrected; not numbers from where the filter fails.
+     * @param spread null for an extended filter, or how an unscented one spreads its orbits
      * @param covariance of the first guess: position, velocity, coefficients, biases
      * @param noise what each measurement adds to it
      */
-    public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, double[][] covariance, double[][] noise) {
+    public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
         int k = model.parameters(), each = 19 + k + (6 + k) * (6 + k);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(8L * each * all.size(), 8);
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, IntStream.range(0, 2).mapToObj(i -> i == 0 ? covariance : noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
+            MemorySegment numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, first, out) == -5) throw new IllegalArgumentException("unknown measurement or bias");
+                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, out) == -5) throw new IllegalArgumentException("unknown measurement or bias");
                 return 0;
             });
             return rows(out, all.size(), each);

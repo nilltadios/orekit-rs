@@ -3,7 +3,7 @@ use super::measurements::Measurement;
 use super::{Context, Job, Settings, Shared};
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
-use crate::estimation::{fit, Filter, Guess, Limits, Method, Model, Observation, Outlier, Quantity, Unfit};
+use crate::estimation::{fit, Filter, Guess, Limits, Method, Model, Observation, Outlier, Quantity, Spread, Unfit};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use std::slice;
@@ -50,9 +50,9 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
 }
 
 /// -1 if there is no propagation, -2 if a signal cannot be followed, -3 if the measurements do not determine the orbit, -4 after too
-/// many iterations, -5 for unknown measurements or biases or no measurements, -6 if the method is stuck.
+/// many iterations, -5 for unknown measurements or biases or no measurements, -6 if the method is stuck, -7 if a covariance is negative.
 fn code(e: Unfit) -> i32 {
-    match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5, Unfit::Stuck => -6 }
+    match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5, Unfit::Stuck => -6, Unfit::Negative => -7 }
 }
 
 /// Writes numbers one after the other; those missing are not a number.
@@ -88,22 +88,24 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut 
     result
 }
 
-/// An extended Kalman filter over the measurements in the order given. `first` holds the covariance of the first guess by rows and then what
+/// A Kalman filter over the measurements in the order given: an extended one if `spread` is null, otherwise an unscented one by Merwe with these alpha, beta and kappa, or by Julier
+/// if alpha is 0. `first` holds the covariance of the first guess by rows and then what
 /// each measurement adds to it. With k coefficients and biases, `out` gets for each measurement position, velocity, mass, the k
 /// coefficients and biases, the covariance by rows, and six values as predicted and as corrected. Returns 0, or an error, see
 /// `code`; then what was not reached is not a number.
 /// # Safety
 /// The pointers must point to as many items as are counted, `first` to 2 (6 + k)^2 numbers and `out` to 19 + k + (6 + k)^2 for each measurement.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, first: *const f64, out: *mut f64) -> i32 {
+pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, out: *mut f64) -> i32 {
     unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
         let k = (wanted.drag != 0) as usize + (wanted.reflection != 0) as usize + wanted.count;
         let (n, each) = (6 + k, 19 + k + (6 + k) * (6 + k));
         let matrices: Vec<Vec<f64>> = slice::from_raw_parts(first, 2 * n * n).chunks(n).map(<[f64]>::to_vec).collect();
         let mut out = slice::from_raw_parts_mut(out, each * observations.len()).chunks_mut(each);
         let mut filter = Filter::new(model, job.start, job.state, &matrices[..n], &matrices[n..]);
+        let spread = spread.map(|&[alpha, beta, kappa]| if alpha == 0.0 { Spread::julier(n, kappa) } else { Spread::merwe(n, alpha, beta, kappa) });
         for o in observations {
-            let f = match filter.update(o) { Ok(f) => f, Err(e) => { out.for_each(|o| o.fill(f64::NAN)); return code(e) } };
+            let f = match if let Some(s) = &spread { filter.update_unscented(o, s) } else { filter.update(o) } { Ok(f) => f, Err(e) => { out.for_each(|o| o.fill(f64::NAN)); return code(e) } };
             let Some(out) = out.next() else { return 0 };
             write(out, filter.state().iter().chain(filter.parameters()).copied().chain(filter.covariance().into_iter().flatten()).chain(f.predicted).chain(f.corrected));
         }

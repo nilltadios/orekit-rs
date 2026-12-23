@@ -2,12 +2,13 @@ package org.orekit.rust;
 
 import java.nio.file.Path;
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.function.*;
 import java.util.stream.DoubleStream;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.MatrixUtils;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.*;
+import org.hipparchus.util.*;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
@@ -30,14 +31,15 @@ import org.orekit.time.*;
 import org.orekit.utils.*;
 import org.orekit.utils.drivers.*;
 
-/** Compares orbits found from simulated measurements with those that Orekit's BatchLSEstimator and KalmanEstimator find, bit for bit. */
+/** Compares orbits found from simulated measurements with those that Orekit's BatchLSEstimator, KalmanEstimator and UnscentedKalmanEstimator find, bit for bit. */
 public final class EstimationParity {
     static final Frame GCRF = FramesFactory.getGCRF();
+    static final String[] FILTERS = {"extended", "unscented"};
 
     record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, List<Supplier<ObservedMeasurement<?>>> java, List<Observation> rust,
-        double[][] biases, boolean coefficient, double first, double[][] covariance, double[][] noise, Method method) {
-        /** The filter takes much longer than the fit, so it sees at most 40 of the measurements. */
-        int filtered() { return Math.min(40, rust.size()); }
+        double[][] biases, boolean coefficient, double first, double[][] covariance, double[][] noise, Method method, Spread spread) {
+        /** A filter takes much longer than the fit, above all the unscented one with its many orbits, so it sees fewer measurements. */
+        int filtered(boolean unscented) { return Math.min(unscented ? 10 : 40, rust.size()); }
         /** With drivers that no estimator has touched. */
         List<ObservedMeasurement<?>> measurements() { return java.stream().<ObservedMeasurement<?>>map(Supplier::get).toList(); }
         /** What Orekit has as propagator. */
@@ -124,7 +126,8 @@ public final class EstimationParity {
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
         }
         return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, all, shown, coefficient,
-            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT);
+            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
+            r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()));
     }
 
     static ObservedMeasurement<?> observed(Observation o, GroundStation station, double[][] biases) {
@@ -211,19 +214,31 @@ public final class EstimationParity {
     }
 
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
-    static double[][] orekitFilter(Case c, List<ForceModel> forces) {
-        List<ObservedMeasurement<?>> given = c.measurements(), all = given.subList(0, c.filtered());
+    static double[][] orekitFilter(Case c, List<ForceModel> forces, boolean unscented) {
+        List<ObservedMeasurement<?>> given = c.measurements(), all = given.subList(0, c.filtered(unscented));
         var parameters = new ParameterDriversList();
         for (var m : given) for (var d : m.getParametersDrivers()) if (d.isSelected()) parameters.add(d);
         parameters.sort();
-        var estimator = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null)
-            .addPropagationConfiguration(c.builder(forces), new ConstantProcessNoise(MatrixUtils.createRealMatrix(c.covariance), MatrixUtils.createRealMatrix(c.noise))).build();
+        var noise = new ConstantProcessNoise(MatrixUtils.createRealMatrix(c.covariance), MatrixUtils.createRealMatrix(c.noise));
+        int n = c.covariance.length;
+        AbstractKalmanEstimator estimator;
+        Function<ObservedMeasurement<?>, Propagator[]> step;
+        if (unscented) {
+            var spread = c.spread.alpha() == 0 ? new JulierUnscentedTransform(n, c.spread.kappa()) : new MerweUnscentedTransform(n, c.spread.alpha(), c.spread.beta(), c.spread.kappa());
+            var filter = new UnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(c.builder(forces), noise).unscentedTransformProvider(spread).build();
+            estimator = filter;
+            step = filter::estimationStep;
+        } else {
+            var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(c.builder(forces), noise).build();
+            estimator = filter;
+            step = filter::estimationStep;
+        }
         KalmanEstimation[] last = new KalmanEstimation[1];
         estimator.setObserver(estimation -> last[0] = estimation);
         double[][] out = new double[all.size()][];
         try {
             for (int i = 0; i < out.length; i++) {
-                double mass = estimator.estimationStep(all.get(i))[0].getInitialState().getMass();
+                double mass = step.apply(all.get(i))[0].getInitialState().getMass();
                 double[] state = estimator.getPhysicalEstimatedState().toArray();
                 out[i] = join(Arrays.copyOf(state, 6), new double[] {mass}, Arrays.copyOfRange(state, 6, state.length),
                     Arrays.stream(estimator.getPhysicalEstimatedCovarianceMatrix().getData()).flatMapToDouble(Arrays::stream).toArray(),
@@ -283,22 +298,25 @@ public final class EstimationParity {
                 var settings = new RustPropagation.Settings(g, planets, light ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), light, null, 4, mu,
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
                 SplittableRandom r = new SplittableRandom(name.length());
-                long values = 0, bad = 0, filtered = 0, missing = 0, wrong = 0;
-                int stopped = 0;
+                long values = 0, bad = 0;
+                long[] filtered = new long[2], missing = new long[2], wrong = new long[2], stopped = new long[2];
                 int none = 0, iterations = 0;
                 double worst = 0;
                 Map<Integer, Integer> why = new TreeMap<>();
                 for (int i = 0; i < n; i++) {
                     Case c = make(r, i, start, mu, earth, forces(name, earth, field, mu, area, coefficient), coefficient);
                     double[] x = orekit(c, forces(name, earth, field, mu, area, c.first)), y = rust(ctx, settings, c, area);
-                    double[][] steps = orekitFilter(c, forces(name, earth, field, mu, area, c.first)), same = RustEstimation.filter(ctx, settings, job(settings, c, area), model(settings, c), c.rust.subList(0, c.filtered()), c.covariance, c.noise);
-                    for (int k = 0; k < steps.length; k++) for (int j = 0; j < same[k].length; j++) {
-                        double w = steps[k] == null ? Double.NaN : steps[k][j], v = same[k][j];
-                        filtered++;
-                        if (Double.isNaN(w)) missing++;
-                        if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && wrong++ < 5) System.out.printf("  %s, filter %d, measurement %d, value %d: Orekit %s, Rust %s%n", name, i, k, j, w, v);
+                    for (int way = 0; way < 2; way++) {
+                        double[][] steps = orekitFilter(c, forces(name, earth, field, mu, area, c.first), way == 1);
+                        double[][] same = RustEstimation.filter(ctx, settings, job(settings, c, area), model(settings, c), c.rust.subList(0, c.filtered(way == 1)), way == 1 ? c.spread : null, c.covariance, c.noise);
+                        for (int k = 0; k < steps.length; k++) for (int j = 0; j < same[k].length; j++) {
+                            double w = steps[k] == null ? Double.NaN : steps[k][j], v = same[k][j];
+                            filtered[way]++;
+                            if (Double.isNaN(w)) missing[way]++;
+                            if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && wrong[way]++ < 5) System.out.printf("  %s, %s filter %d, measurement %d, value %d: Orekit %s, Rust %s%n", name, FILTERS[way], i, k, j, w, v);
+                        }
+                        if (steps[steps.length - 1] == null) stopped[way]++;
                     }
-                    if (steps[steps.length - 1] == null) stopped++;
                     if (Double.isNaN(x[0])) none++; else { iterations += (int) x[0]; worst = Math.max(worst, x[8]); }
                     if (Double.isNaN(y[0])) why.merge((int) y[1], 1, Integer::sum);
                     for (int j = 0; j < x.length; j++) {
@@ -309,8 +327,8 @@ public final class EstimationParity {
                 }
                 if (g != null) g.close();
                 System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", bad == 0 ? "PASS" : "FAIL", name, n, iterations, values, bad, none, why, worst);
-                System.out.printf("%-4s %s, filter: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", wrong == 0 ? "PASS" : "FAIL", name, filtered, wrong, stopped, missing);
-                failures += bad + wrong;
+                for (int k = 0; k < 2; k++) System.out.printf("%-4s %s, %s filter: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", wrong[k] == 0 ? "PASS" : "FAIL", name, FILTERS[k], filtered[k], wrong[k], stopped[k], missing[k]);
+                failures += bad + wrong[0] + wrong[1];
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

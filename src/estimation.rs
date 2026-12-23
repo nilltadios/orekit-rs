@@ -3,14 +3,16 @@
 mod batch;
 mod filter;
 pub mod initial;
+mod unscented;
 pub use batch::{fit, Fit, Limits, Method};
 pub use filter::{Filter, Filtered};
+pub use unscented::Spread;
 
 use crate::atmosphere::Drag;
 use crate::frames::Earth;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
-use crate::measurements::{estimate, Kind, Observer, Satellite};
+use crate::measurements::{estimate, measure, Kind, Observer, Satellite};
 use crate::propagation::{Failure, Forces, Parameter, Snapshot, State, Steps, Sunlight};
 use crate::time::Epoch;
 
@@ -112,6 +114,8 @@ pub enum Unfit {
     TooManyIterations,
     /// The method cannot go on: something is not a number, or does not allow the accuracy.
     Stuck,
+    /// The covariance of a filter is negative.
+    Negative,
     NoMeasurements,
 }
 
@@ -163,12 +167,28 @@ impl Model<'_> {
 
     /// Estimates an observation from the state of the satellite at `date`. `None` if its signal cannot be followed.
     fn estimate(&self, o: &Observation, date: Epoch, state: &State, slope: &State, biases: &[f64]) -> Option<Estimate> {
-        let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
-        let satellite = Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu };
-        let (rows, dt) = o.quantity.estimate(self.earth, &satellite, o.date)?;
+        let (rows, dt) = o.quantity.estimate(self.earth, &self.satellite(date, state, slope), o.date)?;
         let mut value = [f64::NAN; 6];
         for ((value, row), bias) in value.iter_mut().zip(&rows).zip(&o.bias).take(o.quantity.width()) { *value = bias.map_or(row[0], |b| row[0] + biases[b]); }
         Some(Estimate { value, slopes: rows.map(|[_, slopes @ ..]| slopes), dt })
+    }
+
+    /// Only the values, from a state at the date of the observation. They differ in the last digits, as in Orekit.
+    fn value(&self, o: &Observation, state: &State, biases: &[f64]) -> Option<[f64; 6]> {
+        let mut value = [f64::NAN; 6];
+        match o.quantity {
+            Quantity::FromStation(kind, observer) => value[..2].copy_from_slice(&measure(kind, self.earth, &observer, &self.satellite(o.date, state, &[0.0; 7]), o.date)?),
+            _ => value.copy_from_slice(&state[..6]),
+        }
+        for (j, (value, bias)) in value.iter_mut().zip(&o.bias).enumerate() {
+            if j >= o.quantity.width() { *value = f64::NAN } else if let Some(b) = bias { *value += biases[*b]; }
+        }
+        Some(value)
+    }
+
+    fn satellite(&self, date: Epoch, state: &State, slope: &State) -> Satellite {
+        let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
+        Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu }
     }
 }
 

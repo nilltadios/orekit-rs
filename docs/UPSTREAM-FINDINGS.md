@@ -376,6 +376,12 @@ The mean elements are not affected. The port copies all of this.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.
 The last steps are small, so the effect is too: in one fit the bias is 7.22400767e-4 in the optimum and 7.22400816e-4 by its driver. The port gives the biases and estimates of the optimum, but the covariance of Orekit.
 
+**NEW-10. The unscented Kalman filter leaves out good measurements as outliers.** `UnscentedKalmanModel.getInnovation` takes the predicted state from the
+propagators, which `getPredictedMeasurements` left at the last sigma point, not at the mean. An `OutlierFilter` judges the measurement by the estimate from there; only afterwards is the
+estimated value replaced by the right one. So a perfect measurement of position and velocity from the true orbit is rejected with a limit of five standard deviations,
+as the last point is 0.35 m/s off in vz. The extended filter accepts it. `getPredictedSpacecraftStates()` also gives the last point. `DynamicOutlierFilter` is not affected.
+`SemiAnalyticalUnscentedKalmanModel` uses the mean, as this should.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`
