@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F187
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F195
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -46,6 +46,8 @@ an error after 4 million nodes.
 F179 to F182 are about covariances between dates: the port copies F180 to F182 and gives no covariance for F179. F183 to F186 are about stored orbits
 and GLONASS almanacs: the port copies F184 to F186 and answers for the dates of F183.
 F187 is about ambiguities: the port copies it.
+F188 to F195 are about measurements and their corrections: the port copies F188, F189 and F191 to F193, and takes the derivatives of F195 as zero; F190 and F194
+concern ways of calling that it does not have.
 
 ## Affects results
 
@@ -682,6 +684,10 @@ as the last point is 0.35 m/s off in vz. The extended filter accepts it. `getPre
 `RangeRateTroposphericDelayModifier` and `RangeRateIonosphericDelayModifier` multiply that by 2 for two-way measurements. For a satellite that sets, the correction of a two-way range by `RangeTroposphericDelayModifier`
 changes by 28.39 mm/s, while that of the range rate is 56.78 mm/s; both are 28.39 mm/s for one-way measurements.
 
+**F188. The sign of a difference of frequencies (FDOA) can be wrong.** `FDOA.theoreticalEvaluationWithoutDerivatives` takes the second and third participant of the `TDOA` estimate for the prime and the second
+station, but `TDOA` lists them in the order in which the signal arrives. If it arrives at the prime station last, the value has the wrong sign: of a satellite that moves away, the farther station should receive the
+lower frequency, by 4558.927 Hz in the example, and gets +4558.927 Hz from `estimateWithoutDerivatives` and -4558.927 Hz from `estimate`. The port copies both.
+
 **F98. `CRDParser` changes every word that starts with "na".** To read values that are not available, it replaces ` na` by ` NaN` in each line, but also in longer words:
 the station `nagoya` becomes `NaNgoya`, and a comment "the name of the station" becomes "the NaNme of the station".
 
@@ -691,6 +697,28 @@ on 2016-12-31 gets the date 2017-01-01T00:00:59.
 **F100. The unscented Kalman filter burns the propellant many times.** `UnscentedKalmanModel.predictState` follows one orbit for each sigma point. After each it sets the mass of the builder to that at the end, but
 resets only the orbit for the next one. So with six unknowns, each manoeuvre uses 13 times its propellant: after a burn that needs 10 of 1000 kg, the filter goes on with 870 kg.
 The acceleration by later burns, drag and sunlight is then wrong too. The extended filter gives 990 kg.
+
+**F189. A turn-around range is different with derivatives, if the state is not at the date of the measurement.** `TurnAroundRange` moves the satellite along its orbit without derivatives, but with a constant
+acceleration with them. For a satellite at 620 km, 10 s after the state the ranges differ by 0.70 m, after 60 s by 223 m. The estimators ask for states at the date of the measurement, where they agree. The port copies both.
+
+**F190. Wind-up and the relativity of clocks fail in estimates without derivatives.** `AbstractWindUp` and most of the `RelativisticClock...Modifier` classes use the participants of an estimate, but
+`dependsOnParticipantsStates` says that they do not, so `estimateWithoutDerivatives` gives them none. With a wind-up modifier on a `Phase`, or a `RelativisticClockRangeModifier` on a `Range`, it throws an
+`ArrayIndexOutOfBoundsException`; `estimate` works. The unscented Kalman filter calls the one that fails.
+
+**F191. Bistatic ranges get half of the Shapiro effect.** `ShapiroBistaticRangeModifier` adds half of the sum over both legs, as for a two-way `Range`, which is half of the way. But a `BistaticRange` is the whole way.
+With one station as emitter and receiver, a `Range` of 705533.737 m and a `BistaticRange` of 1411067.475 m both change by 0.9364 mm.
+
+**F192. A turn-around range with derivatives ignores the clock of the primary station.** `TurnAroundRange` corrects the date of the measurement by the clock offset in `estimateWithoutDerivatives`, but not in
+`estimate`. With a clock 1 ms ahead the ranges differ by 3.57 m, and `estimate` gives the same as with a perfect clock. The port copies both.
+
+**F193. A `TDOA` takes the clock offsets at different dates with derivatives.** Without them at the dates when the signal arrives at each station, with them at the date when the satellite sent it. With a clock that gains 1e-6 s per
+second, the results differ by 2.4 ns for a satellite at 620 km. The port copies both.
+
+**F194. `PolynomialClockModel.toField` keeps its first result.** After the parameters of the clock change, `getOffset` follows but `toField` still gives the old model: 1 s instead of 2 s. `ClockTimeScale` uses it for dates of
+type `FieldAbsoluteDate`; the estimators do not.
+
+**F195. An estimator that looks for the clock of a satellite cannot use its positions.** `PositionMeasurement` and `PVMeasurement` list the parameters of the clock as their own, but give no derivatives for them, so `BatchLSEstimator`
+ends with an `OrekitIllegalArgumentException`. With ranges only, it finds the clock. The port takes these derivatives as zero.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

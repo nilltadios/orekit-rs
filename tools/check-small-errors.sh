@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -8,12 +8,21 @@ export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
 missed=0 only=${1:-} part=${2:-}
+compare() { # test, cases; true if something differs
+  # orbit determination takes long: with all forces only if two-body motion shows nothing
+  if [[ $1 == Estimation ]]; then result=$(tools/java.sh EstimationParity $2 1 2>&1 | tail -1); [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
+  result=$(tools/java.sh ${1}Parity $2 2>&1 | tail -1)
+  [[ $result =~ (DIFFER|FAILED)$ ]]
+}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
+  # a thrust that would become negative
+  [[ $test == Estimation && $2 =~ least ]] && cases=12
   [[ $test == InitialOrbit ]] && cases=3000
+  [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000
@@ -29,7 +38,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1); [[ $result =~ (DIFFER|FAILED)$ ]]; then echo "CAUGHT $test, $result | $1: $3"
+  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
@@ -70,13 +79,19 @@ m=src/measurements.rs
 try Measurement src/geodetic.rs "(altitude + n * (g * g))" "(altitude + n * g * g)"
 try Measurement $m "count > 10 ||" "count > 1 ||"
 try Measurement $m "<= 2.0 * ulp(delay)" "<= 1e6 * ulp(delay)"
-try Measurement $m "Kind::Range { two_way: false } => one(date.since(satellite.stamp(date.shifted(-signal.first()?))) * C)" "Kind::Range { two_way: false } => one(signal.first()? * C)"
-try Measurement $m "let p = ellipsoid.geodetic(origin);" "let p = Geodetic { latitude, longitude, altitude };"
-try Measurement $m "(q - p).normalize().dot(w - v)" "(receiver - p).normalize().dot(w - v)"
+try Measurement $m "one((observer.clock.offset(date) - satellite.clock.offset(emission) + date.since(emission)) * C)" "one((date.since(emission) + observer.clock.offset(date) - satellite.clock.offset(emission)) * C)"
+try Measurement $m "let p = self.ellipsoid.geodetic(origin);" "let p = self.ellipsoid.geodetic(-self.base.offset);"
+try Measurement $m "(q - p).normalize().dot(w - v)) / 2.0)" "(receiver - p).normalize().dot(w - v)) / 2.0)"
+try Measurement $m "((down + up) + (out + start))" "(down + up + out + start)"
+try Measurement $m "let there = satellite.after(dt - up - out)?;" "let there = back.after(-up - out)?;"
+try Measurement $m "one((transit.since(start) + date.since(transit) + " "one((up + down + "
+try Measurement $m "emitter.at(earth, transit.shifted(-up))" "emitter.at(earth, transit)"
+try Measurement $m "one(later([observer, &second], date, sent, sent.shifted(time)))" "one(date.since(sent) + observer.clock.offset(date) - time - second.clock.offset(sent.shifted(time)))"
+try Measurement $m "one(change * (-frequency / C))" "one(-change * frequency / C)"
 try Measurement $m "Some([wrap(sight.alpha(), near), sight.delta()])" "Some([wrap(sight.alpha(), 0.0), sight.delta()])"
 try Measurement $m "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?.normalize());" "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?);"
 m=src/measurements/partials.rs
-try Measurement $m "let q = turned(quaternion(spin.rotation), rate.0, date.shift);" "let q = quaternion(spin.rotation);"
+try Measurement $m "let q = turned(quaternion(spin.rotation), rate.0, shift);" "let q = quaternion(spin.rotation);"
 try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a = (-(r * v.norm_sq() / mu) + number(2.0)).inverse() * r;"
 try Measurement $m "let there = orbit.at(date.later(-signal.from(emission, true)?))?;" "let there = orbit.shifted(-signal.from(emission, true)?)?;"
 try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))" "self.position.scale(self.mu / r / r / r)"
@@ -87,17 +102,75 @@ try Measurement $f "earth.gcrf_to_itrf(s.date, None)" "earth.gcrf_to_itrf(s.date
 try Measurement $f ".abs() > limits[i]" ".abs() >= limits[i]"
 try Measurement $f "(0..2).any" "(0..1).any"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
+try Measurement $m "let there = orbit.straight(dt - up - out);" "let there = back.straight(-up - out);"
+try Measurement $m "guess.since(date), false, |shift| receiver(guess.later(-shift))" "guess.since(date.fixed()), false, |shift| receiver(guess.later(-shift))"
+try Measurement $m "emitter.clock.offset(transit.later(-up).fixed())) * C" "emitter.clock.offset(transit.fixed())) * C"
+try Measurement src/measurements/links.rs "((up + down) / 2.0 * C, Traced" "(up * C / 2.0 + down * C / 2.0, Traced"
+try Measurement src/measurements/links.rs "Orbit::of(satellites[1], 6)" "Orbit::of(satellites[1], 0)"
+try Measurement src/measurements.rs "0.5 * dt * dt], [self.position, self.velocity, a]), V" "0.5 * dt * dt], [self.position, self.velocity, self.acceleration]), V"
+m=src/measurements/oneway.rs
+try Measurement $m "time * (C / wavelength)" "time * C * (1.0 / wavelength)"
+try Measurement $m "Orbit::fixed(&there).straight(d.shift)" "Orbit::fixed(&there)"
+try Measurement $m "normalize_angle(angle, previous)" "normalize_angle(angle, 0.0)"
+try Measurement $m "across(i) - sight.cross(j)" "across(i) + sight.cross(j)"
+try Measurement $m "across(k) + sight.cross(l)" "k + sight.cross(l)"
+try Measurement src/measurements/links.rs "|d| remote.position(d), |d|" "|d| Some(remote.at(d)?.p), |d|"
+try Measurement src/measurements/partials.rs "Signal { receiver: station.in_own_frame(date), ..signal }.from" "signal.from"
+m=src/measurements.rs
+try Measurement $m "T { (c * t + b) * t + a }" "T { c * t * t + (b * t + a) }"
+try Measurement $m "first.clock.offset(here)) - (there.since(sent)" "first.clock.offset(sent)) - (there.since(sent)"
+m=src/measurements/partials.rs
+try Measurement $m "date, swapped, [9, 3])?" "date, chosen, [9, 3])?"
+try Measurement $m "row.d[9..21].rotate_left(6);" "row.d[9..21].rotate_left(0);"
+try Measurement $m "unknowns.number(15, ambiguity)" "number(ambiguity)"
+try Measurement $m "Triple(unknowns.three(i + 3, [x, y, z]))" "Triple(unknowns.three(i + 3, [y, x, z]))"
+m=src/measurements/correction/atmosphere.rs
+try Correction $m "(Kind::Phase { .. }, Self::Ionosphere(_, f)) => C / f" "(Kind::Phase { wavelength, .. }, Self::Ionosphere(..)) => *wavelength"
+try Correction $m "Kind::ArrivalTime { second: o } => [own(1.0), second(o, -1.0)]" "Kind::ArrivalTime { second: o } => [own(1.0), second(o, 1.0)]"
+try Correction $m "whole + slope" "slope"
+try Correction $m "if let Kind::TurnAroundRange { .. } = kind { whole" "if let Kind::ArrivalFrequency { .. } = kind { whole"
+try Correction $m "if let Kind::OneWay(_) = kind { continue; }" ""
+try Correction $m "const STEP: f64 = 10.0;" "const STEP: f64 = 1.0;"
+try Correction $m "((x - (start + STEP)) + (x - start)) *" "((x - start) + (x - start)) *"
+try Correction $m "self.observer.ellipsoid.geodetic(self.observer.origin)" "self.observer.ellipsoid.geodetic(self.observer.base.rotation.apply_inverse(self.observer.center()))"
+try Correction src/measurements/correction.rs "rows[0].v = value; return Some(());" ""
+try Correction src/measurements/passage.rs "given.after(self.steps[0])?.after(self.steps[1])" "given.after(self.steps[0] + self.steps[1])"
+try Correction src/ionosphere/mod.rs "solve(|x| climb(&at(x)), 0.0, 1.0, 1.0e-14, 1000).map(at)" "Some(at(0.5))"
+try Correction src/ionosphere/mod.rs "let axes = ToEarth::new(earth, &base).0.inverse();" "let axes = Station::new(earth, base.latitude, base.longitude, base.altitude);"
+m=src/ionosphere/klobuchar.rs
+try Correction $m "((turns + number(0.11)) / 0.0137).inverse()" "number(0.0137) / (turns + number(0.11))"
+try Correction $m "number(50400.0)" "number(50400.1)"
+try Correction $m "(number(0.53) - turns).powi(3) * 16.0" "(number(0.53) - turns).square() * (number(0.53) - turns) * 16.0"
+m=src/measurements/correction/ends.rs
+try Correction $m "log((sum + d) / (sum - d))" "log(sum / (sum - d))"
+try Correction $m "Some(own * C)" "None"
+try Correction $m "[ends.len() - 2, ends.len() - 1].map" "[0, 1].map"
+try Correction $m "let End { position, velocity, .. } = ends[ends.len() - 2];" "let End { position, velocity, .. } = ends[ends.len() - 1];"
+try Correction $m "ends[0].velocity.norm());" "ends[1].velocity.norm());"
+try Correction $m "case.observer.clock.correct(dates[1 + two_way as usize])" "dates[1 + two_way as usize].shifted(1e-3)"
+try Correction $m "(satellite.after(dt)?, motion.shifted(dt))" "(satellite.after(dt)?, motion)"
+try Correction $m "if case.passage.with_derivatives && i != 0" "if case.passage.with_derivatives"
+m=src/measurements/correction/angles.rs
+try Correction $m "station.after(case.earth.gcrf_to_itrf(case.date, None).rotation)" "station.after(case.earth.gcrf_to_itrf(state.date, None).rotation)"
+try Correction $m "itrf(observer.clock.correct(case.date))" "itrf(case.date)"
+try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotient(direction.dot(v), slower + slower) + T::ONE"
+try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
+m=src/measurements/correction/links.rs
+try Correction $m "Some(traced.turn.since(s.date))" "None"
+try Correction $m "axes(0, own, first)?, axes(1, other, second)?], [own.center, other.center]" "axes(1, other, second)?, axes(0, own, first)?], [own.center, other.center]"
+try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
+try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
 m=src/estimation/batch.rs
 try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
-try Estimation $m "o.date.since(date.shifted(estimate.dt))" "o.date.since(date)"
+try Estimation $m "o.date.since(estimate.when(date))" "o.date.since(date)"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
 try Estimation $m "distance(first) <= distance(last)" "distance(first) >= distance(last)"
 try Estimation $m "next.sort_by_key(|n| n.0);" ""
 m=src/estimation.rs
 try Estimation $m "let speed = mu * position / (v.norm() * p.norm_sq());" "let speed = mu * position / v.norm() / p.norm_sq();"
-try Estimation $m "(column[r] + self.dt * rate[r])" "column[r]"
-try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&(k - coefficients))" "o.bias[j] == Some(k - coefficients)"
+try Estimation $m "(column[r] + first * rate[r] + second * rate[r])" "(column[r] + (first + second) * rate[r])"
+try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&other)" "o.bias[j] == Some(other)"
 try Estimation $m "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
@@ -107,7 +180,7 @@ try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
 try Estimation $m "let left_out = o.is_outlier(&predicted, self.count + 1, None)" "let left_out = o.is_outlier(&predicted, self.count, None)"
 try Estimation src/estimation/unscented.rs "o.is_outlier(&last, self.count + 1, None)" "o.is_outlier(&predicted, self.count + 1, None)"
-try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "1.0 - alpha * alpha + beta"
+try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "(1.0 - alpha * alpha)"
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
 try Estimation src/estimation/unscented.rs "for point in &mut *others { point[i] -= *x; }" ""
 try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.state)"
@@ -117,11 +190,22 @@ try Estimation src/estimation/filter.rs "if left_out { dot } else { dot_by_four 
 try Estimation src/estimation/unscented.rs "            state[6] = mass;" ""
 try Estimation src/estimation.rs "const THRUST: f64 = 0.03125;" "const THRUST: f64 = 0.03;"
 try Estimation src/propagation/maneuvers.rs "nominal: thrust, ..self }" "nominal: thrust, flow: self.flow * thrust / self.nominal, ..self }"
-m=src/measurements/correction.rs
-try Estimation $m "if two_way { 2.0 }" "if two_way { 1.0 }"
+m=src/measurements/correction/atmosphere.rs
+try Estimation $m "{ two_way: true } => Some(2.0)" "{ two_way: true } => Some(1.0)"
 try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"
-try Estimation $m "let orbit = Orbit::of(&satellite.after(dt)?);" "let orbit = Orbit::of(satellite);"
-try Estimation $m "*second += refraction.at(*second)" "*second -= refraction.at(*second)"
+try Estimation $m "let orbit = Orbit::of(&satellite, 0);" "let orbit = Orbit::of(case.satellite, 0);"
+try Estimation src/measurements/correction.rs "values[1] += refraction.at(values[1])" "values[1] -= refraction.at(values[1])"
+m=src/estimation.rs
+try Estimation $m "clock: self.clock.changed(0, &now)" "clock: self.clock"
+try Estimation $m "sender.clock.changed(3, &now)" "sender.clock"
+try Estimation $m "21 => d[12]" "20 => d[12]"
+try Estimation $m "if value < self.least { self.least } else { value }" "value"
+m=src/measurements.rs
+try Estimation $m "{ emitter: emitter.changed(9, now) },
+        Kind::BistaticRangeRate" "{ emitter },
+        Kind::BistaticRangeRate"
+try Estimation $m "if offset == self.offset { other } else { other.with_offset(offset) }" "other"
+try Estimation $m "Kind::Phase { wavelength, ambiguity: now(15, ambiguity) }" "kind"
 m=src/troposphere/delays.rs
 try Estimation $m "(pow(x, 5.225 - 1.0) * x)" "(pow(x, 5.225) * x)"
 try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "((sine + number(0.02)) * a / number(b)).inverse()"

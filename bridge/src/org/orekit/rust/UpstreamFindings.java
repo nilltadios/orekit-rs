@@ -1393,6 +1393,108 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Measurements with two stations, each estimated without and with derivatives. */
+    static void twoStations() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        GeodeticPoint below = earth.transform(orbit.getPosition(), orbit.getFrame(), start);
+        GroundStation[] stations = new GroundStation[2];
+        for (int i = 0; i < 2; i++) stations[i] = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.05 * (i + 1), below.getLongitude(), 0), "station " + i));
+        var satellite = new ObservableSatellite(0);
+        SpacecraftState[] state = {new SpacecraftState(orbit)};
+        for (int i = 0; i < 2; i++) {
+            var m = new FDOA(stations[i], stations[1 - i], 1e9, start, 0, 1, 1, satellite);
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            System.out.printf("F188 frequency at the %s station less that at the other one: %.3f Hz without derivatives, %.3f Hz with them%n", i == 0 ? "nearer" : "farther",
+                m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0], m.estimate(0, 0, state).getEstimatedValue()[0]);
+        }
+        for (double dt : new double[] {0, 10, 60}) {
+            var m = new TurnAroundRange(stations[0], stations[1], start.shiftedBy(dt), 0, 1, 1, satellite);
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            System.out.printf("F189 turn-around range %2.0f s after the state: %.3f m without derivatives, %.3f m with them%n", dt,
+                m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0], m.estimate(0, 0, state).getEstimatedValue()[0]);
+        }
+    }
+
+    /** Modifiers that need the ends of the signal, in an estimate without derivatives and in one with them. */
+    static void modifiersWithoutDerivatives() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        GeodeticPoint below = earth.transform(orbit.getPosition(), orbit.getFrame(), start);
+        var station = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.05, below.getLongitude(), 0), "station"));
+        var satellite = new ObservableSatellite(0);
+        SpacecraftState[] state = {new SpacecraftState(orbit)};
+        var phase = new org.orekit.estimation.measurements.gnss.Phase(station, start, 0, 0.19, 1, 1, satellite, new org.orekit.estimation.measurements.gnss.AmbiguityCache());
+        phase.addModifier(new org.orekit.estimation.measurements.gnss.WindUpFactory().getWindUp(org.orekit.gnss.SatelliteSystem.GPS, 1, org.orekit.estimation.measurements.gnss.Dipole.CANONICAL_I_J, "x"));
+        var range = new Range(station, false, start, 0, 1, 1, satellite);
+        range.addModifier(new org.orekit.estimation.measurements.modifiers.RelativisticClockRangeModifier());
+        for (var m : List.of(phase, range)) {
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            String plain;
+            try { plain = String.valueOf(m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0]); } catch (RuntimeException e) { plain = e.toString(); }
+            System.out.printf("F190 %s with %s: %s with derivatives; without: %s%n", m.getMeasurementType(), m.getModifiers().get(0).getEffectName(), m.estimate(0, 0, state).getEstimatedValue()[0], plain);
+        }
+        // the same way up and down, as half of it and as a whole
+        var there = new Range(station, true, start, 0, 1, 1, satellite);
+        there.addModifier(new org.orekit.estimation.measurements.modifiers.ShapiroRangeModifier(orbit.getMu()));
+        var whole = new BistaticRange(station, station, start, 0, 1, 1, satellite);
+        whole.addModifier(new org.orekit.estimation.measurements.modifiers.ShapiroBistaticRangeModifier(orbit.getMu()));
+        for (var m : List.of(there, whole)) {
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            var e = m.estimateWithoutDerivatives(0, 0, state);
+            System.out.printf("F191 %s %.3f m, Shapiro effect %.4f mm%n", m.getMeasurementType(), e.getOriginalEstimatedValue()[0], (e.getEstimatedValue()[0] - e.getOriginalEstimatedValue()[0]) * 1000);
+        }
+    }
+
+    /** Measurements by stations whose clocks are ahead, without and with derivatives, and a clock model that is changed. */
+    static void clocks() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        GeodeticPoint below = earth.transform(orbit.getPosition(), orbit.getFrame(), start);
+        var stations = new GroundStation[2];
+        for (int i = 0; i < 2; i++) stations[i] = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.05 - 0.1 * i, below.getLongitude(), 0), "station " + i));
+        var satellite = new ObservableSatellite(0);
+        SpacecraftState[] state = {new SpacecraftState(orbit)};
+        var around = new TurnAroundRange(stations[0], stations[1], start, 0, 1, 1, satellite);
+        var arrival = new TDOA(stations[0], stations[1], start, 0, 1, 1, satellite);
+        for (double[] terms : new double[][] {{0, 0}, {1e-3, 0}, {0, 1e-6}}) for (var m : List.of(around, arrival)) {
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            for (int i = 0; i < 2; i++) stations[0].getParametersDrivers().get(i).setValue(terms[i]);
+            double plain = m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0], full = m.estimate(0, 0, state).getEstimatedValue()[0];
+            System.out.printf("%s %s, clock of the first station ahead by %s s, faster by %s: %.12g, with derivatives %.12g, less by %.3g%n", m == around ? "F192" : "F193", m.getMeasurementType(), terms[0], terms[1], plain, full, plain - full);
+        }
+        var clock = new org.orekit.time.clocks.PolynomialClockModel(start, "clock", 1.0);
+        var date = new org.orekit.time.FieldAbsoluteDate<>(org.hipparchus.util.Binary64Field.getInstance(), start);
+        double before = clock.toField(org.hipparchus.util.Binary64::new).getOffset(date).getBias().getReal();
+        clock.getParametersDrivers().get(0).setValue(2.0);
+        System.out.println("F194 a clock ahead by 1 s, as a field model: " + before + "; after a change to 2 s: " + clock.getOffset(start).getBias() + ", as a field model "
+            + clock.toField(org.hipparchus.util.Binary64::new).getOffset(date).getBias().getReal());
+        for (boolean positions : new boolean[] {false, true}) {
+            var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new org.orekit.orbits.CartesianOrbitFactory(orbit, 1), new org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder(1e-3, 300, 1));
+            var estimator = new org.orekit.estimation.leastsquares.BatchLSEstimator(new org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer(), builder);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            estimator.setParametersConvergenceThreshold(1e-3);
+            var seen = new ObservableSatellite(0);
+            var bias = seen.getParametersDrivers().get(0);
+            bias.setSelected(true);
+            for (var s : stations) for (var d : s.getParametersDrivers()) d.setValue(0);
+            for (int i = 0; i < 30; i++) {
+                var s = new SpacecraftState(orbit.shiftedBy(20 * i));
+                // what a satellite whose clock is 1 microsecond ahead should give
+                estimator.addMeasurement(new Range(stations[i % 2], false, s.getDate(), new Range(stations[i % 2], false, s.getDate(), 0, 1, 1, satellite).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {s}).getEstimatedValue()[0]
+                    - 1e-6 * Constants.SPEED_OF_LIGHT, 1, 1, seen));
+                if (positions) estimator.addMeasurement(new PositionMeasurement(s.getDate(), s.getPosition(), 1, 1, seen));
+            }
+            String result;
+            try { estimator.estimate(); result = "%.3g s".formatted(bias.getValue()); } catch (RuntimeException e) { result = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+            System.out.println("F195 clock of a satellite found from ranges" + (positions ? " and positions: " : ": ") + result);
+        }
+    }
+
     /** A file of laser ranges of a pass over the leap second at the end of 2016, from a station and with a comment in which words start with "na". */
     static void laserRanges() throws java.io.IOException {
         String text = """
@@ -2562,6 +2664,9 @@ public final class UpstreamFindings {
         rejectedStep();
         outlier();
         delayRate();
+        twoStations();
+        modifiersWithoutDerivatives();
+        clocks();
         laserRanges();
         propellant();
         ambiguities();

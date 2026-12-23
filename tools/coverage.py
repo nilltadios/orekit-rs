@@ -31,10 +31,22 @@ attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPoi
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6
   AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.6 AbstractSwitchingAttitudeProvider=.4 FixedFrameBuilder=.5
 attitudes/transitions/models: AbstractFixedDurationTransitionModel=.5 FixedDurationTransitionModel TanyginTransitionModel=.6
-estimation/measurements: Range=.6 RangeRate=.6 AngularAzEl=.6 AngularRaDec=.6 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.3 PositionMeasurement=.7 PVMeasurement=.6
+estimation/measurements: Range=.8 RangeRate=.8 AngularAzEl=.8 AngularRaDec=.8 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.6 PositionMeasurement=.7 PVMeasurement=.8 TurnAroundRange=.8 BistaticRange=.8 BistaticRangeRate=.8 TDOA=.8 FDOA=.8 InterSatellitesRange=.8 AbstractParticipant=.5 Observer=.4 ObservableSatellite=.6 ObserverSatellite=.4
 estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8
 estimation/leastsquares: BatchLSEstimator=.5 AbstractBatchLSModel=.6 BatchLSModel=.5 MeasurementHandler=.7
-estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.6 RangeRateModifierUtil=.6
+estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.8 RangeRateModifierUtil=.8
+  AberrationModifier=.7 ParallacticRefractionModifier AbstractRelativisticClockModifier AbstractRelativisticClockOnBoardRangeRateModifier AbstractRelativisticJ2ClockModifier AbstractShapiroBaseModifier AbstractShapiroPhaseModifier
+  AbstractShapiroRangeModifier AngularIonosphericDelayModifier BaseOneWayGNSSRangeIonosphericDelayModifier=.8 BaseRangeIonosphericDelayModifier=.8 BaseRangeRateIonosphericDelayModifier=.8 BistaticModifierUtil=.8
+  BistaticRangeIonosphericDelayModifier BistaticRangeRateIonosphericDelayModifier BistaticRangeRateTroposphericDelayModifier BistaticRangeTroposphericDelayModifier ModifierGradientConverter=.8
+  OnBoardAntennaInterSatellitesPhaseModifier=.8 OnBoardAntennaInterSatellitesRangeModifier=.8 OnBoardAntennaOneWayGNSSPhaseModifier=.8 OnBoardAntennaOneWayGNSSRangeModifier=.8 OnBoardAntennaTurnAroundRangeModifier
+  OneWayGNSSRangeIonosphericDelayModifier OneWayGNSSRangeModifierUtil=.8 PhaseCentersGroundReceiverBaseModifier=.8 PhaseCentersInterSatellitesBaseModifier=.8 PhaseCentersOffsetComputer=.7
+  PhaseCentersOneWayGNSSBaseModifier=.8 PhaseCentersPhaseModifier=.8 PhaseCentersRangeModifier=.8 PhaseIonosphericDelayModifier=.8 PhaseTroposphericDelayModifier=.8 RangeIonosphericDelayModifier
+  RangeRateIonosphericDelayModifier RelativisticClockInterSatellitesOneWayRangeRateModifier RelativisticClockInterSatellitesPhaseModifier RelativisticClockInterSatellitesRangeModifier
+  RelativisticClockOneWayGNSSPhaseModifier RelativisticClockOneWayGNSSRangeModifier RelativisticClockOneWayGNSSRangeRateModifier RelativisticClockPhaseModifier RelativisticClockRangeModifier
+  RelativisticClockRangeRateModifier RelativisticJ2ClockInterSatellitesPhaseModifier RelativisticJ2ClockInterSatellitesRangeModifier RelativisticJ2ClockOneWayGNSSPhaseModifier
+  RelativisticJ2ClockOneWayGNSSRangeModifier RelativisticJ2ClockPhaseModifier RelativisticJ2ClockRangeModifier ShapiroBistaticRangeModifier ShapiroInterSatellitePhaseModifier
+  ShapiroInterSatelliteRangeModifier ShapiroModel=.7 ShapiroOneWayGNSSPhaseModifier ShapiroOneWayGNSSRangeModifier ShapiroPhaseModifier ShapiroRangeModifier TDOAIonosphericDelayModifier=.8
+  TDOAModifierUtil=.8 TDOATroposphericDelayModifier=.8 TurnAroundRangeIonosphericDelayModifier=.8 TurnAroundRangeTroposphericDelayModifier=.8
 estimation/sequential: KalmanEstimator=.8 UnscentedKalmanEstimator=.8 UnscentedKalmanEstimatorBuilder=.6 UnscentedKalmanModel=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise MeasurementDecorator RtsSmoother=.8 PhysicalEstimatedState
 ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.7 ShortTermEncounter2DPOCMethodType
   AbstractShortTermEncounter2DPOCMethod=.2
@@ -173,6 +185,8 @@ files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 Si
   StationObservableSpecificSignalBias SinexEopEntry=.7
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType AbstractSingleFrequencyCombination PhaseMinusCodeCombination GRAPHICCombination
+  Phase=.8 AbstractOneWayGNSS=.8 OneWayGNSSRange=.8 OneWayGNSSRangeRate=.8 OneWayGNSSPhase=.8 AbstractInterSatellitesMeasurement=.8 InterSatellitesPhase=.8 InterSatellitesOneWayRangeRate=.8
+  CommonParametersWithDerivatives=.6 CommonParametersWithoutDerivatives=.6 AbstractWindUp=.8 WindUp=.8 OneWayGNSSWindUp=.8 InterSatellitesWindUp=.8 Dipole=.8
   AbstractLambdaMethod=.9 LambdaMethod ModifiedLambdaMethod IntegerBootstrapping AlternatingSampler IntegerLeastSquareSolution AmbiguitySolver=.9 SimpleRatioAmbiguityAcceptance AmbiguityDriver AmbiguityCache
   AbstractCycleSlipDetector CycleSlipDetectorResults GeometryFreeCycleSlipDetector PhaseMinusCodeCycleSlipDetector
 estimation/measurements/filtering: HatchFilter=.8 SingleFrequencyHatchFilter=.9 DualFrequencyHatchFilter=.8 SingleFrequencySmoother=.9 DualFrequencySmoother=.9 SmoothedObservationDataSet ElevationFilter ResidualFilter

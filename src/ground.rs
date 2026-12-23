@@ -75,6 +75,9 @@ impl Station {
         to_ground.then(&Transform { translation: self.offset, velocity: Vector3::ZERO, spin: self.at_rest().spin }).inverse().position_velocity(Vector3::ZERO, Vector3::ZERO)
     }
 
+    /// The change of frame back.
+    pub fn inverse(&self) -> Self { Self { offset: -self.rotation.apply(self.offset), rotation: self.rotation.revert() } }
+
     /// East, north and zenith coordinates of a position.
     pub fn local(&self, p: Vector3) -> Vector3 { self.rotation.apply(self.offset + p) }
 

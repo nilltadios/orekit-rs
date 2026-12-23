@@ -31,6 +31,11 @@ public final class RustAttitudes {
 
     private RustAttitudes() { }
 
+    /** Local axes as the Rust side has them: their number, and 1 for inertial ones. */
+    static int[] axes(LOFType type) {
+        return new int[] {AXES.indexOf(AXES.contains(type) ? type : LOFType.valueOf(type.name().replace("_INERTIAL", ""))), type.isQuasiInertial() ? 1 : 0};
+    }
+
     /** A point the satellite looks at: fixed on the ground (Earth-fixed coordinates), or on the ellipsoid towards the centre or straight down. */
     public record Target(int kind, Vector3D point) {
         public static final Target CENTRE = new Target(1, Vector3D.ZERO), NADIR = new Target(2, Vector3D.ZERO);
@@ -48,9 +53,7 @@ public final class RustAttitudes {
 
         /** LofOffset, with {@code LofOffset.getOffset()}. */
         public static Law local(LOFType type, Rotation offset) {
-            boolean named = AXES.contains(type);
-            LOFType axes = named ? type : LOFType.valueOf(type.name().replace("_INERTIAL", ""));
-            return new Law(1, new int[] {AXES.indexOf(axes), type.isQuasiInertial() ? 1 : 0}, AbsoluteDate.J2000_EPOCH, new AngularCoordinates(offset), new Vector3D[0], 0);
+            return new Law(1, axes(type), AbsoluteDate.J2000_EPOCH, new AngularCoordinates(offset), new Vector3D[0], 0);
         }
 
         /** TargetPointing, BodyCenterPointing or NadirPointing. */
