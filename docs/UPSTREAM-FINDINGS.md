@@ -32,7 +32,7 @@ F115 to F118 are about subframes of GPS: the port copies them.
 NEW-1 to NEW-8 are about writing RINEX files: the port copies them, but gives an error instead of the exceptions of NEW-5 and NEW-7.
 NEW-9 to NEW-11 are about models of the Earth's environment: the port copies NEW-9, refuses the tables of NEW-10, and never has the mean of NEW-11.
 NEW-12 and NEW-13 are about ways of a chaser around its target: the port gives only the position and velocity of NEW-12, and copies NEW-13.
-NEW-14 to NEW-19 are about optimal control: the port copies them except NEW-14.
+NEW-14 to NEW-21 are about optimal control: the port copies them except NEW-14.
 
 ## Affects results
 
@@ -479,7 +479,7 @@ the acceleration by the thrust times the adjoint variables of the velocity. With
 
 **NEW-16. The thrust for the least time of flight is not divided by the mass.** `CartesianFlightDurationCost.getThrustAccelerationVector` and its Field version
 return the largest thrust as an acceleration: 1 m/s² for 1 N and 1000 kg, 1000 times too much. The rate of the adjoint variable of the mass in the
-same classes, and all other costs, divide by the mass.
+same classes divides by the mass, and so do all other costs that take a thrust in newtons.
 
 **NEW-17. With a logarithmic barrier, the thrust is the reverse of that of least fuel.** For at most 1 N, a weight of 0.001 and adjoint variables for which least fuel
 means no thrust, `LogarithmicBarrierCartesianFuel` gives 0.998 N; where it means full thrust, 0.001 N. The smaller the weight, the farther it is from
@@ -489,12 +489,18 @@ means no thrust, `LogarithmicBarrierCartesianFuel` gives 0.998 N; where it means
 the correction. With at most two iterations it returns the guess, reports one iteration, and has propagated the guess twice. A search
 that a single correction brings from 1000 m to 0.05 m needs three.
 
-**NEW-19. The search by shooting has wrong derivatives where the control changes.** The test for the direction in
-`updateStateWithTaylorMapInversion` compares the date at which the step began with the initial date, and the change of the slopes and that of the time get different
-signs. If the thrust starts in the first step of a propagation forward, or after it in one backward, the derivatives have the
-wrong sign: -18.7 instead of 13.7 m, and -469 instead of 471 m, for each unit of an adjoint variable. The function that changes sign is also differentiated a second
-after the change, since `Gradient.variable(increasedVariables, increasedVariables - 1, 1)` has the value 1. This gives 895 instead of 920 m in one case, and
-547 instead of 696 m in another.
+**NEW-19. The search by shooting has derivatives of the wrong sign where the control changes.** `computeDeltaRates` and `evaluateG` take their direction from the date at
+which the step began, one with `isAfter` and the other with `isAfterOrEqualTo`, and only when both agree on forward is the sign right.
+If the control changes in the first step of a propagation forward, a unit of an adjoint variable moves the end by -18.7 instead of 13.7 m. After the first
+step of a propagation backward, it is -469.0 instead of 469.3 m.
+
+**NEW-20. The same derivatives are those of a second after the control changes.** `evaluateG` shifts the state by
+`Gradient.variable(increasedVariables, increasedVariables - 1, 1)`, whose value is 1 and not 0. The end moves by 895.5 instead of 909.3 m
+for each unit of an adjoint variable, if the control changes after 790 s.
+
+**NEW-21. The same derivatives can miss that the control changes.** `computeDeltaRates` compares the slopes two thresholds before and after the change. The
+state there comes from a step made anew, which is not exactly at the change. With an accuracy of 1e-9 s for events, the second
+of two changes is not seen: the end moves by 546.5 instead of 690.5 m. With 1e-6 s it is 691.1 m.
 
 ## Small or internal
 

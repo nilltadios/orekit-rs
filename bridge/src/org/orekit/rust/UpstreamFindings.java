@@ -1895,13 +1895,15 @@ public final class UpstreamFindings {
                 shot.getInitialState().getAdditionalState("adjoint")[0], shot.getTerminalState().getPosition().distance(boundary.getTerminalOrbit().getPosition()));
         }
 
-        // derivatives of the end with respect to the adjoint variables at the start, if the thrust starts or stops on the way
-        var fuel = new ShootingPropagationSettings(List.of(new NewtonianAttraction(mu)),
-            CartesianAdjointDynamicsProviderFactory.buildBoundedFuelCostProvider("adjoint", 0, 10, new EventDetectionSettings(10, 1e-9, 100), attraction), frame, integration, new FrameAlignedProvider(frame));
-        for (double[] c : new double[][] {{1, -1, 999.99}, {1, -0.02, 990}, {1, 0.02, 1010}, {-1, -1, 999.99}, {-1, -0.02, 990}}) {
-            AbsoluteDate end = date.shiftedBy(c[0] * 3000);
-            var target = new FixedTimeBoundaryOrbits(orbit, new CartesianOrbit(orbit.shiftedBy(c[0] * 3000).getPVCoordinates(), frame, mu));
-            double[] start = {c[0] * c[1], 0, 0, c[2], 0, 0}, derivative = new double[1];
+        // derivatives of the end with respect to the adjoint variables at the start, if the thrust starts or stops on the way:
+        // number of the finding, direction, two adjoint variables, and accuracy of the time at which it does
+        for (double[] c : new double[][] {{19, 1, -1, 999.99, 1e-6}, {19, -1, -0.02, 990, 1e-6}, {20, 1, -0.02, 990, 1e-6}, {21, 1, 0.02, 1010, 1e-6}, {21, 1, 0.02, 1010, 1e-9}}) {
+            var events = new EventDetectionSettings(10, c[4], 100);
+            var fuel = new ShootingPropagationSettings(List.of(new NewtonianAttraction(mu)),
+                CartesianAdjointDynamicsProviderFactory.buildBoundedFuelCostProvider("adjoint", 0, 10, events, attraction), frame, integration, new FrameAlignedProvider(frame));
+            AbsoluteDate end = date.shiftedBy(c[1] * 3000);
+            var target = new FixedTimeBoundaryOrbits(orbit, new CartesianOrbit(orbit.shiftedBy(c[1] * 3000).getPVCoordinates(), frame, mu));
+            double[] start = {c[1] * c[2], 0, 0, c[3], 0, 0}, derivative = new double[1];
             var shooting = new NewtonFixedBoundaryCartesianSingleShooting(fuel, target, new NormBasedCartesianConditionChecker(2, 1e-3, 1e-6)) {
                 @Override protected double[] updateShootingVariables(double[] variables, FieldSpacecraftState<Gradient> state) {
                     derivative[0] = state.getPosition().getX().getGradient()[3];
@@ -1910,16 +1912,19 @@ public final class UpstreamFindings {
             };
             shooting.solve(1000, start);
             double[] x = new double[2];
+            // small enough to keep the change of the control after the start
+            double step = c[3] == 999.99 ? 1e-3 : 1e-1;
             EventsLogger logger = new EventsLogger();
             for (int k = 0; k < 2; k++) {
                 double[] changed = start.clone();
-                changed[3] += k == 0 ? 1e-3 : -1e-3;
+                changed[3] += k == 0 ? step : -step;
                 NumericalPropagator q = shooting.buildPropagator(changed, 1000);
-                new CartesianFuelCost("adjoint", 0, 10, new EventDetectionSettings(10, 1e-9, 100)).getEventDetectors().forEach(d -> q.addEventDetector(logger.monitorDetector(d)));
+                logger.clearLoggedEvents();
+                new CartesianFuelCost("adjoint", 0, 10, events).getEventDetectors().forEach(d -> q.addEventDetector(logger.monitorDetector(d)));
                 x[k] = q.propagate(end).getPosition().getX();
             }
-            System.out.printf("NEW-19 %s, control changes after %.2f s: the end moves by %.1f m along x for each unit of the fourth adjoint variable, by %.1f m according to the search%n",
-                c[0] > 0 ? "forward" : "backward", FastMath.abs(logger.getLoggedEvents().getFirst().getDate().durationFrom(date)), (x[0] - x[1]) / 2e-3, derivative[0]);
+            System.out.printf("NEW-%.0f %s, control changes after %s s, found to %.0e s: the end moves by %.1f m along x for each unit of the fourth adjoint variable, by %.1f m according to the search%n", c[0],
+                c[1] > 0 ? "forward" : "backward", String.join(" and ", logger.getLoggedEvents().stream().map(e -> String.format("%.2f", FastMath.abs(e.getDate().durationFrom(date)))).toList()), c[4], (x[0] - x[1]) / 2 / step, derivative[0]);
         }
     }
     public static void main(String[] args) throws Exception {

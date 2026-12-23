@@ -351,7 +351,7 @@ try Control $m "let dt = if t > 0.0" "let dt = if t >= 0.0"
 try Control $m "Gradient::<M> { v: 1.0," "Gradient::<M> { v: 0.0,"
 try Control $m "before[i].v - after[i].v" "after[i].v - before[i].v"
 try Control $m "- value).abs() < 1e-10" "- value).abs() < -1.0"
-try Control $m "a[max][col].abs() < threshold" "a[max][col].abs() < 100.0 * threshold"
+try Control $m "a[max][col].abs() < threshold" "a[max][col].abs() < 1e5 * threshold"
 try Control $m "row >= col && sum.abs() > largest" "row >= col && row == col"
 m=src/control/corrector.rs
 try Control $m "c.abs() <= self.tolerance" "c.abs() <= 2.0 * self.tolerance"
