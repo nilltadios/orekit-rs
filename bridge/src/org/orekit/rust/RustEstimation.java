@@ -6,8 +6,9 @@ import java.util.*;
 import java.util.stream.IntStream;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.GeodeticPoint;
+import org.orekit.frames.LOFType;
 import org.orekit.rust.RustMeasurements.*;
-import org.orekit.time.AbsoluteDate;
+import org.orekit.time.*;
 import org.orekit.utils.PVCoordinates;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -18,7 +19,8 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Bytes of what Rust gets for each observation. */
     private static final long SIZE = 248;
@@ -54,6 +56,22 @@ public final class RustEstimation {
 
     /** The counterpart of {@code MerweUnscentedTransform}, or of {@code JulierUnscentedTransform} if {@code alpha} is 0. */
     public record Spread(double alpha, double beta, double kappa) { }
+
+    /**
+     * The counterpart of {@code UnivariateProcessNoise}, for the mean longitude if it is about mean elements.
+     * @param coefficients for position and velocity in the local orbital frame and each parameter, those of the polynomial that gives the standard deviation after some seconds; as many for each
+     */
+    public record Growing(LOFType frame, double[][] coefficients) {
+        private MemorySegment write(Arena arena) {
+            MemorySegment s = arena.allocate(32, 8);
+            byte[] name = frame.name().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            s.set(ADDRESS, 0, arena.allocateFrom(JAVA_BYTE, name));
+            s.set(JAVA_LONG, 8, name.length);
+            s.set(ADDRESS, 16, arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(coefficients).flatMapToDouble(Arrays::stream).toArray()));
+            s.set(JAVA_LONG, 24, coefficients[0].length);
+            return s;
+        }
+    }
 
     public enum Method { GAUSS_NEWTON, LEVENBERG_MARQUARDT }
 
@@ -108,12 +126,49 @@ public final class RustEstimation {
      * @param noise what each measurement adds to it
      */
     public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
-        return run(c, set, guess, model, all, spread, covariance, noise, false).after;
+        return run(c, set, guess, model, all, spread, covariance, noise, null, false).after;
+    }
+
+    /** The same with noise that grows with time. */
+    public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, Growing noise) {
+        return run(c, set, guess, model, all, spread, covariance, covariance, noise, false).after;
+    }
+
+    /**
+     * What a filter over mean elements finds.
+     * @param code 0, or why it ended: -1 no propagation, -2 a signal cannot be followed, -3 a matrix is singular, -5 no measurements, or unknown ones or effects, -7 the covariance is negative
+     * @param last mean elements at the last measurement
+     * @param after for each measurement the osculating elements, the correction of the mean ones, its covariance by rows, and six values as predicted and as corrected
+     */
+    public record MeanFiltered(int code, AbsoluteDate date, double[] last, double[][] after) { }
+
+    /**
+     * The counterpart of {@code SemiAnalyticalUnscentedKalmanEstimator}, or without {@code spread} of {@code SemiAnalyticalKalmanEstimator}, with a builder that propagates mean elements. Takes the measurements in the order of time.
+     * The latter works with the attraction of bodies only, and fails with forces on the surface.
+     * @param guess its end is not used
+     * @param scale the position scale of the orbit factory (m)
+     * @param covariance of the mean elements
+     * @param noise what each measurement adds to it, unless {@code growing} is not null
+     */
+    public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment last = arena.allocate(64, 8), out = arena.allocate(480L * all.size(), 8), numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
+            MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, java.util.stream.Stream.of(covariance, noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
+            MemorySegment grows = growing == null ? MemorySegment.NULL : growing.write(arena);
+            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, observations(arena, all), numbers, first,
+                grows, last, out);
+            return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, last.asSlice(16, 48).toArray(JAVA_DOUBLE), rows(out, all.size(), 60));
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
     /** The same as {@link #filter}, and as after it by {@code RtsSmoother}. */
     public static Smoothed smooth(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
-        return run(c, set, guess, model, all, spread, covariance, noise, true);
+        return run(c, set, guess, model, all, spread, covariance, noise, null, true);
+    }
+
+    /** The same with noise that grows with time. */
+    public static Smoothed smooth(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, Growing noise) {
+        return run(c, set, guess, model, all, spread, covariance, covariance, noise, true);
     }
 
     /**
@@ -122,14 +177,14 @@ public final class RustEstimation {
      */
     public record Smoothed(double[][] after, double[][] smoothed) { }
 
-    private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, boolean smooth) {
+    private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing, boolean smooth) {
         int k = model.parameters(), each = 19 + k + (6 + k) * (6 + k), smoothed = (6 + k) * (7 + k);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(8L * each * all.size(), 8), better = smooth ? arena.allocate(8L * smoothed * (all.size() + 1), 8) : MemorySegment.NULL;
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, IntStream.range(0, 2).mapToObj(i -> i == 0 ? covariance : noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
-            MemorySegment numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
+            MemorySegment numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa), grows = growing == null ? MemorySegment.NULL : growing.write(arena);
             RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, out, better) == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
+                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, grows, out, better) == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
                 return 0;
             });
             return new Smoothed(rows(out, all.size(), each), smooth ? rows(better, all.size() + 1, smoothed) : null);

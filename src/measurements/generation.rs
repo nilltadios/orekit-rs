@@ -260,7 +260,7 @@ fn states(mover: &Mover, number: usize, dates: &[(Vec<usize>, Vec<Epoch>)], end:
         let (v, s) = (|k: usize| Vector3::new(y[k], y[k + 1], y[k + 2]), slope());
         // as in Orekit, the state has the date that it gets from the rounded number of seconds
         let date = start.shifted(wanted[i].since(*start));
-        all.push((wanted[i], Satellite { date, position: v(0), velocity: v(3), acceleration: Vector3::new(s[3], s[4], s[5]), mu: forces.mu, clock: *clock }));
+        all.push((wanted[i], Satellite { date, position: v(0), velocity: v(3), acceleration: Vector3::new(s[3], s[4], s[5]), mu: forces.mu, clock: *clock, elements: None }));
     }, None, None).map_err(|e| Unmade::Propagation(number, e))?;
     Ok(all)
 }

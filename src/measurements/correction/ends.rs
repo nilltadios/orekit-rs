@@ -87,7 +87,7 @@ impl Correction {
 /// How much faster the clock of a satellite is than on average.
 fn clock_rate(mu: f64, s: &Satellite) -> f64 {
     let r = s.position.norm();
-    clock_rate_at(mu, r / (2.0 - r * s.velocity.norm_sq() / s.mu), r)
+    clock_rate_at(mu, s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |[orbit, _]| orbit.a), r)
 }
 
 fn clock_rate_at(mu: f64, a: f64, r: f64) -> f64 { -mu * (-2.0 / (C * C)) * (1.0 / a - 1.0 / r) }

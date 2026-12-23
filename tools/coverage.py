@@ -53,13 +53,13 @@ estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseR
   RelativisticJ2ClockOneWayGNSSRangeModifier RelativisticJ2ClockPhaseModifier RelativisticJ2ClockRangeModifier ShapiroBistaticRangeModifier ShapiroInterSatellitePhaseModifier
   ShapiroInterSatelliteRangeModifier ShapiroModel=.7 ShapiroOneWayGNSSPhaseModifier ShapiroOneWayGNSSRangeModifier ShapiroPhaseModifier ShapiroRangeModifier TDOAIonosphericDelayModifier=.8
   TDOAModifierUtil=.8 TDOATroposphericDelayModifier=.8 TurnAroundRangeIonosphericDelayModifier=.8 TurnAroundRangeTroposphericDelayModifier=.8
-estimation/sequential: KalmanEstimator=.8 UnscentedKalmanEstimator=.8 UnscentedKalmanEstimatorBuilder=.6 UnscentedKalmanModel=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise MeasurementDecorator RtsSmoother=.8 PhysicalEstimatedState
+estimation/sequential: KalmanEstimator=.8 UnscentedKalmanEstimator=.8 UnscentedKalmanEstimatorBuilder=.6 UnscentedKalmanModel=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise UnivariateProcessNoise SemiAnalyticalKalmanEstimator SemiAnalyticalKalmanEstimatorBuilder=.6 SemiAnalyticalKalmanModel=.7 SemiAnalyticalUnscentedKalmanEstimator SemiAnalyticalUnscentedKalmanEstimatorBuilder=.6 SemiAnalyticalUnscentedKalmanModel=.7 SemiAnalyticalMeasurementHandler MeasurementDecorator RtsSmoother=.8 PhysicalEstimatedState
 ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.7 ShortTermEncounter2DPOCMethodType
   AbstractShortTermEncounter2DPOCMethod=.2
 frames/encounter: DefaultEncounterLOF=.5 ValsecchiEncounterFrame=.5 EncounterLOF=.3 EncounterLOFType=.6
 ssa/metrics: ProbabilityOfCollision
 estimation/iod: IodGibbs=.8 IodHerrickGibbs=.6 IodLaplace=.8 IodGauss=.8 IodGooding=.7 ConstantRangeGuess GaussRangeGuess GoodingDefaultRangeGuess ProjectionRangeGuess CommonPerpendicularRangeGuess SmallValueRangeGuess
-propagation/semianalytical/dsst: DSSTPropagator=.6
+propagation/semianalytical/dsst: DSSTPropagator=.6 DSSTHarvester=.6 DSSTStateTransitionMatrixGenerator=.6 DSSTGradientConverter=.6
 propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTesseral=.45 DSSTTesseralContext=.8 DSSTThirdBody=.4 DSSTThirdBodyDynamicContext=.6 DSSTThirdBodyStaticContext=.8 DSSTGravityContext=.7
   AbstractGaussianContribution=.45 AbstractGaussianContributionContext DSSTAtmosphericDrag=.4 DSSTSolarRadiationPressure=.5
   DSSTJ2SquaredClosedForm=.5 DSSTJ2SquaredClosedFormContext=.6 ZeisModel=.4 DSSTNewtonianAttraction=.4 DSSTNewtonianAttractionContext=.6 ForceModelContext

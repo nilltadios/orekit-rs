@@ -1,6 +1,7 @@
 //! Zonal harmonics, as `DSSTZonal`.
 use super::coefficients::{factorial, g_h, hansen_bound, inclination_bound, q, v, Powers};
-use super::{hansen, Auxiliary, Context, Elements, Harmonics};
+use super::term::Term;
+use super::{hansen, Auxiliary, Context, Harmonics};
 use crate::math::fast::hypot;
 use crate::math::Vector3;
 
@@ -8,7 +9,7 @@ use crate::math::Vector3;
 pub struct Zonal<'a> { field: &'a Harmonics, v: Vec<Vec<f64>>, powers: usize, hansen: Vec<hansen::Zonal> }
 
 /// The averaged potential and its derivatives.
-struct Potential { value: f64, a: f64, k: f64, h: f64, alpha: f64, beta: f64, gamma: f64 }
+struct Potential<T> { value: T, a: T, k: T, h: T, alpha: T, beta: T, gamma: T }
 
 impl<'a> Zonal<'a> {
     /// `pole` is the axis of the Earth in the frame of the orbit; `short` if short-period terms are wanted too.
@@ -18,27 +19,27 @@ impl<'a> Zonal<'a> {
         Self { field, v: v(field.degree + 1), powers, hansen: (0..=last).map(|s| hansen::Zonal::new(field.degree as i32, s as i32)).collect() }
     }
 
-    pub fn rates(&self, x: &Auxiliary, mu: f64, pole: Vector3) -> Elements {
+    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, mu: f64, pole: Vector3) -> [T; 6] {
         let c = Context::new(x, mu, self.field.radius, pole);
         rates(x, &c, &self.potential(x, &c))
     }
 
     /// Terms of the difference between osculating and mean elements: a constant one, the factor of the true less the mean longitude, and then the factors of the cosine and
     /// the sine of j times the true longitude for j = 1, 2, ...
-    pub fn short_period(&self, x: &Auxiliary, mu: f64, pole: Vector3) -> Vec<Elements> {
+    pub(crate) fn short_period<T: Term>(&self, x: &Auxiliary<T>, mu: f64, pole: Vector3) -> Vec<[T; 6]> {
         let c = Context::new(x, mu, self.field.radius, pole);
         let u = self.potential(x, &c);
-        let n = (mu / x.a.abs()).sqrt() / x.a.abs();
-        let one = 1.0 / ((mu * x.a.abs()).sqrt() * n);
+        let n = x.mean_motion(mu);
+        let one = ((x.a.abs() * mu).sqrt() * n).inverse();
         let mut centre = rates(x, &c, &u).map(|r| r / n);
-        centre[5] += -3.0 * u.value * one;
+        centre[5] = centre[5] + T::either(|| u.value * -3.0 * one, || one * u.value * 2.0 * -1.5);
         let fourier = self.fourier(x, &c);
         let rho_sigma = rho_sigma(x, fourier.len() - 1);
-        let mut constant = [0.0; 6];
+        let mut constant = [T::ZERO; 6];
         let mut all = vec![constant, centre];
         for j in 1..fourier.len() {
             let terms = self.terms(x, &c, &u, one, &fourier, j);
-            for i in 0..6 { constant[i] -= terms[0][i] * rho_sigma[j][0] + terms[1][i] * rho_sigma[j][1]; }
+            for i in 0..6 { constant[i] = constant[i] - (terms[0][i] * rho_sigma[j][0] + terms[1][i] * rho_sigma[j][1]); }
             all.extend(terms);
         }
         all[0] = constant;
@@ -46,7 +47,7 @@ impl<'a> Zonal<'a> {
     }
 
     /// Factors of the cosine and the sine of j times the true longitude; `one` is 1 / (n^2 a^2).
-    fn terms(&self, x: &Auxiliary, c: &Context, u: &Potential, one: f64, fourier: &[[[f64; 7]; 2]], j: usize) -> [Elements; 2] {
+    fn terms<T: Term>(&self, x: &Auxiliary<T>, c: &Context<T>, u: &Potential<T>, one: T, fourier: &[[[T; 7]; 2]], j: usize) -> [[T; 6]; 2] {
         let (degree, last) = (self.field.degree, fourier.len() - 1);
         let at = |j: usize| (fourier[j][0][0], fourier[j][1][0]);
         let u0 = u.value;
@@ -54,78 +55,78 @@ impl<'a> Zonal<'a> {
         let hk = h * k;
         let kk_hh = k * k - h * h;
         let half = kk_hh / 2.0;
-        let (mut by_cos, mut by_sin) = ([0.0; 6], [0.0; 6]);
-        let mut add = |cos: [f64; 4], sin: [f64; 4]| for (i, slot) in [0, 1, 2, 5].into_iter().enumerate() {
-            by_cos[slot] += cos[i];
-            by_sin[slot] += sin[i];
+        let (mut by_cos, mut by_sin) = ([T::ZERO; 6], [T::ZERO; 6]);
+        let mut add = |cos: [T; 4], sin: [T; 4]| for (i, slot) in [0, 1, 2, 5].into_iter().enumerate() {
+            by_cos[slot] = by_cos[slot] + cos[i];
+            by_sin[slot] = by_sin[slot] + sin[i];
         };
         if j == 1 {
             let (c, s) = at(1);
-            let c1 = 4.0 * k * u0 - hk * c + half * s;
-            let c2 = 4.0 * h * u0 + half * c + hk * s;
+            let c1 = k * 4.0 * u0 - hk * c + half * s;
+            let c2 = h * 4.0 * u0 + half * c + hk * s;
             let c3 = (k * c + h * s) / 4.0;
-            let c4 = (8.0 * u0 - h * c + k * s) / 4.0;
+            let c4 = (u0 * 8.0 - h * c + k * s) / 4.0;
             add([c1, c4, -c3, -(c2 / 2.0)], [c2, c3, c4, c1 / 2.0]);
         }
         if j == 2 {
-            let (c1, c2, c3, c4) = (kk_hh * u0, 2.0 * hk * u0, h * u0 / 2.0, k * u0 / 2.0);
+            let (c1, c2, c3, c4) = (kk_hh * u0, hk * 2.0 * u0, h * u0 / 2.0, k * u0 / 2.0);
             add([c1, c4, -c3, -(c2 / 2.0)], [c2, c3, c4, c1 / 2.0]);
         }
         if j + 3 <= 2 * degree && j + 2 < last {
             let ((c, s), n) = (at(j + 2), (j + 2) as f64);
-            let c1 = n * (-hk * c + half * s);
-            let c2 = n * (half * c + hk * s);
-            let c3 = n * (k * c + h * s) / 4.0;
-            let c4 = n * (h * c - k * s) / 4.0;
+            let c1 = (-hk * c + half * s) * n;
+            let c2 = (half * c + hk * s) * n;
+            let c3 = (k * c + h * s) * n / 4.0;
+            let c4 = (h * c - k * s) * n / 4.0;
             add([c1, -c4, -c3, -(c2 / 2.0)], [-c2, -c3, c4, -c1 / 2.0]);
         }
         if j + 2 <= 2 * degree && j + 1 < last {
             let ((c, s), n) = (at(j + 1), (j + 1) as f64);
-            let c1 = 2.0 * n * (-h * c + k * s);
-            let c2 = 2.0 * n * (k * c + h * s);
-            add([c1, n * s, -(n * c), -(c2 / 2.0)], [-c2, -(n * c), -(n * s), -c1 / 2.0]);
+            let c1 = (-h * c + k * s) * (2.0 * n);
+            let c2 = (k * c + h * s) * (2.0 * n);
+            add([c1, s * n, -(c * n), -(c2 / 2.0)], [-c2, -(c * n), -(s * n), -c1 / 2.0]);
         }
         if j >= 2 && j <= 2 * degree && j - 1 < last {
             let ((c, s), n) = (at(j - 1), (j - 1) as f64);
-            let c1 = 2.0 * n * (h * c + k * s);
-            let c2 = 2.0 * n * (k * c - h * s);
-            add([c1, n * s, n * c, c2 / 2.0], [-c2, -(n * c), n * s, c1 / 2.0]);
+            let c1 = (h * c + k * s) * (2.0 * n);
+            let c2 = (k * c - h * s) * (2.0 * n);
+            add([c1, s * n, c * n, c2 / 2.0], [-c2, -(c * n), s * n, c1 / 2.0]);
         }
         if j >= 3 && j <= 2 * degree + 1 && j - 2 < last {
             let ((c, s), n) = (at(j - 2), (j - 2) as f64);
-            let c1 = n * (hk * c + half * s);
-            let c2 = n * (-half * c + hk * s);
-            let c3 = n * (k * c - h * s) / 4.0;
-            let c4 = n * (h * c + k * s) / 4.0;
-            let c5 = n * (half * c - hk * s);
+            let c1 = (hk * c + half * s) * n;
+            let c2 = (-half * c + hk * s) * n;
+            let c3 = (k * c - h * s) * n / 4.0;
+            let c4 = (h * c + k * s) * n / 4.0;
+            let c5 = (half * c - hk * s) * n;
             add([c1, c4, c3, c5 / 2.0], [c2, -c3, c4, c1 / 2.0]);
         }
         let chi_one = chi * one;
         let first = chi * c.chi2 * (x.a * one);
-        let scale = [first, chi_one, chi_one, 1.0, 1.0, chi_one * chi / (chi + 1.0)];
+        let scale = [first, chi_one, chi_one, T::ONE, T::ONE, chi_one * chi / (chi + T::ONE)];
         for i in 0..6 {
-            by_cos[i] *= scale[i];
-            by_sin[i] *= scale[i];
+            by_cos[i] = by_cos[i] * scale[i];
+            by_sin[i] = by_sin[i] * scale[i];
         }
         if j < 2 * degree && j < last {
             let [[c0, ca, ch, ck, cal, cbe, cga], [s0, sa, sh, sk, sal, sbe, sga]] = fourier[j];
             let (n, b2) = (j as f64, x.b * x.b);
             let half_c = chi_one * x.c / 2.0;
-            let size = first * (3.0 - b2) * n;
+            let size = first * (T::constant(3.0) - b2) * n;
             // both parts are alike, up to the signs of what comes from the other part
-            let part = |out: &mut Elements, [a, h_, k_, al, be, ga]: [f64; 6], own: f64, other: f64| {
+            let part = |out: &mut [T; 6], [a, h_, k_, al, be, ga]: [T; 6], own: T, other: T| {
                 let ag = c.alpha * ga - c.gamma * al;
                 let ab = c.alpha * be - c.beta * al;
                 let bg = c.beta * ga - c.gamma * be;
                 let hk = h * k_ - k * h_;
                 let last = x.p * ag - x.q * bg;
-                out[0] += size * other;
-                out[1] -= chi_one * (h * last + b2 * h_ - 1.5 * k * n * other);
-                out[2] += chi_one * (k * last + b2 * k_ + 1.5 * h * n * other);
-                let rest = hk - ab - n * other;
+                out[0] = out[0] + size * other;
+                out[1] = out[1] - chi_one * (h * last + b2 * h_ - k * 1.5 * n * other);
+                out[2] = out[2] + chi_one * (k * last + b2 * k_ + h * 1.5 * n * other);
+                let rest = hk - ab - other * n;
                 out[3] = half_c * (-ag + x.q * rest);
                 out[4] = half_c * (-bg + x.p * rest);
-                out[5] += one * (-2.0 * x.a * a + (h * h_ + k * k_) / (chi + 1.0) + chi * last - 3.0 * own);
+                out[5] = out[5] + one * (x.a * -2.0 * a + (h * h_ + k * k_) / (chi + T::ONE) + chi * last - own * 3.0);
             };
             part(&mut by_cos, [ca, ch, ck, cal, cbe, cga], c0, s0);
             part(&mut by_sin, [sa, sh, sk, sal, sbe, sga], s0, -c0);
@@ -134,7 +135,7 @@ impl<'a> Zonal<'a> {
     }
 
     /// Fourier coefficients by the true longitude: for each j those of the cosine and the sine, and of each the value and the derivatives with respect to a, h, k, alpha, beta and gamma.
-    fn fourier(&self, x: &Auxiliary, c: &Context) -> Vec<[[f64; 7]; 2]> {
+    fn fourier<T: Term>(&self, x: &Auxiliary<T>, c: &Context<T>) -> Vec<[[T; 7]; 2]> {
         let degree = self.field.degree;
         let most = short_powers(self.field);
         let chi3 = c.chi * c.chi2;
@@ -143,12 +144,12 @@ impl<'a> Zonal<'a> {
         let ratio = ratios(c.r_a, degree);
         let hansen: Vec<_> = self.hansen[..=most].iter().map(|h| h.at(c.chi)).collect();
         let (kh, ab) = (Powers::new(x.k, x.h, degree + 1), Powers::new(c.alpha, c.beta, 2 * degree + 1));
-        let mut all = vec![[[0.0; 7]; 2]; 2 * degree + 2];
+        let mut all = vec![[[T::ZERO; 7]; 2]; 2 * degree + 2];
         for (j, sums) in all.iter_mut().enumerate().skip(1) {
             // terms with K^s and (alpha + i beta)^m; `opposite` if one of the two is conjugate, and `sign` is that of the cosine
             let mut add = |s: usize, n: usize, m: usize, opposite: bool, sign: f64| {
                 if (n + m) % 2 != 0 { return; }
-                let product = |[c, s]: [f64; 2], [ca, sa]: [f64; 2]| if opposite { [c * sa - s * ca, c * ca + s * sa] } else { [c * sa + s * ca, c * ca - s * sa] };
+                let product = |[c, s]: [T; 2], [ca, sa]: [T; 2]| if opposite { [c * sa - s * ca, c * ca + s * sa] } else { [c * sa + s * ca, c * ca - s * sa] };
                 let (si, mi) = (s as i32, m as i32);
                 let value = product(kh.get(si), ab.get(mi));
                 let (by_h, by_k) = (product(kh.by_h(si), ab.get(mi)), product(kh.by_k(si), ab.get(mi)));
@@ -156,13 +157,13 @@ impl<'a> Zonal<'a> {
                 let (kns, slope) = hansen[s].get(n as i32);
                 let l = ratio[n] * self.v[n][m];
                 let c0 = if m == 0 { 1.0 } else { 2.0 } * -self.field.c[n][0];
-                let c1 = c0 * (l * q[n][m]);
+                let c1 = l * q[n][m] * c0;
                 let c2 = c1 * kns;
                 for p in 0..2 {
                     let whole = c2 * value[p];
                     let terms = [whole, whole * (n + 1) as f64, c1 * (kns * by_h[p] + value[p] * hx * slope), c1 * (kns * by_k[p] + value[p] * kx * slope),
-                        c2 * by_alpha[p], c2 * by_beta[p], if n == m { 0.0 } else { c0 * (l * q[n][m + 1]) * kns * value[p] }];
-                    for (sum, t) in sums[p].iter_mut().zip(terms) { *sum += if p == 0 { sign * t } else { t }; }
+                        c2 * by_alpha[p], c2 * by_beta[p], if n == m { T::ZERO } else { l * q[n][m + 1] * c0 * kns * value[p] }];
+                    for (sum, t) in sums[p].iter_mut().zip(terms) { *sum = *sum + if p == 0 { t * sign } else { t }; }
                 }
             };
             if j < degree {
@@ -183,7 +184,7 @@ impl<'a> Zonal<'a> {
                 if j % 2 == 0 { for (s, n) in low.chain(high) { add(s, n, j - s, false, -1.0); } } else { for (s, n) in high.chain(low) { add(s, n, j - s, false, -1.0); } }
             }
             for sum in sums.as_flattened_mut().chunks_mut(7) {
-                for (i, s) in sum.iter_mut().enumerate() { *s *= if i == 1 { c.mu_a / (j as f64 * x.a) } else { -c.mu_a / j as f64 }; }
+                for (i, s) in sum.iter_mut().enumerate() { *s = *s * if i == 1 { c.mu_a / (x.a * j as f64) } else { -c.mu_a / j as f64 }; }
             }
         }
         all
@@ -194,40 +195,40 @@ impl<'a> Zonal<'a> {
 fn short_powers(field: &Harmonics) -> usize { 4.min(field.degree - 1) }
 
 /// Mean values of the cosine and the sine of -j times the true longitude, for j up to `last`.
-pub(super) fn rho_sigma(x: &Auxiliary, last: usize) -> Vec<[f64; 2]> {
+pub(super) fn rho_sigma<T: Term>(x: &Auxiliary<T>, last: usize) -> Vec<[T; 2]> {
     let powers = Powers::new(x.k, x.h, last);
-    let b = 1.0 / (1.0 + x.b);
-    let mut power = 1.0;
-    let mut all = vec![[0.0; 2]];
+    let b = (x.b + T::ONE).inverse();
+    let mut power = T::ONE;
+    let mut all = vec![[T::ZERO; 2]];
     for j in 1..=last {
-        power *= -b;
-        all.push(powers.get(j as i32).map(|p| (1.0 + j as f64 * x.b) * power * p));
+        power = power * -b;
+        all.push(powers.get(j as i32).map(|p| power * (x.b * j as f64 + T::ONE) * p));
     }
     all
 }
 
-fn rates(x: &Auxiliary, c: &Context, u: &Potential) -> Elements {
+fn rates<T: Term>(x: &Auxiliary<T>, c: &Context<T>, u: &Potential<T>) -> [T; 6] {
     let ag = c.alpha * u.gamma - c.gamma * u.alpha;
     let bg = c.beta * u.gamma - c.gamma * u.beta;
     let last = (x.p * ag - x.q * bg) * c.o_ab;
-    [0.0, -c.b_a * u.h - x.h * last, c.b_a * u.k + x.k * last, -c.c_2ab * ag, -c.c_2ab * bg,
-        -c.ax2_a * u.a + c.b_ab1 * (x.h * u.h + x.k * u.k) + last]
+    let (by_a, by_e) = (-c.ax2_a * u.a, c.b_ab1 * (x.h * u.h + x.k * u.k));
+    [T::ZERO, -c.b_a * u.h - x.h * last, c.b_a * u.k + x.k * last, -c.c_2ab * ag, -c.c_2ab * bg, T::either(|| by_a + by_e + last, || last + by_a + by_e)]
 }
 
 impl Zonal<'_> {
-    fn potential(&self, x: &Auxiliary, c: &Context) -> Potential {
+    fn potential<T: Term>(&self, x: &Auxiliary<T>, c: &Context<T>) -> Potential<T> {
         let degree = self.field.degree;
         let chi3 = c.chi * c.chi2;
         let gs = g_h([x.k, x.h], [c.alpha, c.beta], self.powers);
         let q = q(c.gamma, degree, self.powers);
         let ratio = ratios(c.r_a, degree);
-        let mut u = Potential { value: 0.0, a: 0.0, k: 0.0, h: 0.0, alpha: 0.0, beta: 0.0, gamma: 0.0 };
+        let mut u = Potential { value: T::ZERO, a: T::ZERO, k: T::ZERO, h: T::ZERO, alpha: T::ZERO, beta: T::ZERO, gamma: T::ZERO };
         for s in 0..=self.powers {
             let hansen = self.hansen[s].at(c.chi);
             let g = gs[s][0];
-            let (mut by_h, mut by_k, mut by_alpha, mut by_beta) = (0.0, 0.0, 0.0, 0.0);
+            let (mut by_h, mut by_k, mut by_alpha, mut by_beta) = (T::ZERO, T::ZERO, T::ZERO, T::ZERO);
             if s > 0 {
-                let [g, h] = gs[s - 1].map(|x| s as f64 * x);
+                let [g, h] = gs[s - 1].map(|x| x * s as f64);
                 by_h = c.beta * g - c.alpha * h;
                 by_k = c.alpha * g + c.beta * h;
                 by_alpha = x.k * g - x.h * h;
@@ -236,31 +237,34 @@ impl Zonal<'_> {
             let twice = if s == 0 { 1.0 } else { 2.0 };
             for n in (s + 2..=degree).step_by(2) {
                 let (kns, slope) = hansen.get(n as i32);
-                let c0 = twice * ratio[n] * self.v[n][s] * -self.field.c[n][0];
+                let c0 = ratio[n] * twice * self.v[n][s] * -self.field.c[n][0];
                 let c1 = c0 * q[n][s];
                 let c2 = c1 * kns;
-                u.value += c2 * g;
-                u.a += c2 * g * (n + 1) as f64;
-                u.k += c1 * (kns * by_k + x.k * chi3 * g * slope);
-                u.h += c1 * (kns * by_h + x.h * chi3 * g * slope);
-                u.alpha += c2 * by_alpha;
-                u.beta += c2 * by_beta;
-                u.gamma += c0 * kns * q[n][s + 1] * g;
+                let whole = c2 * g;
+                // the part by the eccentricity
+                let by_e = |e: T| T::either(|| e * chi3 * g * slope, || e * chi3 * slope * g);
+                u.value = u.value + whole;
+                u.a = u.a + whole * (n + 1) as f64;
+                u.k = u.k + c1 * (kns * by_k + by_e(x.k));
+                u.h = u.h + c1 * (kns * by_h + by_e(x.h));
+                u.alpha = u.alpha + c2 * by_alpha;
+                u.beta = u.beta + c2 * by_beta;
+                u.gamma = u.gamma + c0 * kns * q[n][s + 1] * g;
             }
         }
-        Potential { value: -c.mu_a * u.value, a: u.a * c.mu_a / x.a, k: u.k * -c.mu_a, h: u.h * -c.mu_a, alpha: u.alpha * -c.mu_a, beta: u.beta * -c.mu_a, gamma: u.gamma * -c.mu_a }
+        Potential { value: -c.mu_a * u.value, a: T::either(|| u.a * c.mu_a / x.a, || u.a * (c.mu_a / x.a)), k: u.k * -c.mu_a, h: u.h * -c.mu_a, alpha: u.alpha * -c.mu_a, beta: u.beta * -c.mu_a, gamma: u.gamma * -c.mu_a }
     }
 }
 
 /// Powers of the Earth's radius over the semi-major axis.
-pub(super) fn ratios(ratio: f64, degree: usize) -> Vec<f64> {
-    let mut all = vec![1.0];
+pub(super) fn ratios<T: Term>(ratio: T, degree: usize) -> Vec<T> {
+    let mut all = vec![T::ONE];
     for i in 0..degree { all.push(ratio * all[i]); }
     all
 }
 
 /// The largest power of the eccentricity that counts.
-fn powers(field: &Harmonics, x: &Auxiliary, c: &Context, mu: f64) -> usize {
+fn powers(field: &Harmonics, x: &Auxiliary, c: &Context<f64>, mu: f64) -> usize {
     /// Smallest term that counts.
     const TOLERANCE: f64 = 1e-4;
     let degree = field.degree as i32;

@@ -1,6 +1,7 @@
 //! Measurements of a satellite from one or two stations on the ground, or from another satellite, with the time the signal travels.
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
 mod correction;
+mod ellipse;
 mod filtering;
 pub mod generation;
 mod links;
@@ -21,7 +22,7 @@ use crate::ground::Station;
 use crate::math::fast::{asin, atan2, normalize_angle, sin_cos};
 use crate::math::gradient::Real;
 use crate::math::{Rotation, Vector3};
-use crate::orbits::cartesian;
+use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial};
 use crate::time::Epoch;
 
 /// Speed of light (m/s).
@@ -49,16 +50,29 @@ fn faster<T: Real>([_, b, c]: [T; 3], t: T) -> T { c * 2.0 * t + b }
 
 /// A satellite in GCRF. Its acceleration may be left at zero if there are no forces but the central attraction.
 #[derive(Clone, Copy, Debug)]
-pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64, pub clock: Clock }
+pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64, pub clock: Clock,
+    /// If it has these elements rather than a position and velocity: as given, and as found again from position and velocity. Orekit moves it with the first ones, and signals with the second ones.
+    pub elements: Option<[Equinoctial; 2]> }
 
 impl Satellite {
+    /// On an orbit with these elements.
+    pub(crate) fn on(orbit: Equinoctial, date: Epoch, mu: f64, clock: Clock) -> Self {
+        let (position, velocity) = orbit.position_velocity(mu);
+        let again = Equinoctial::from_cartesian_orbit(position, velocity, mu, Anomaly::True).unwrap_or(orbit);
+        Self { date, position, velocity, acceleration: Vector3::ZERO, mu, clock, elements: Some([orbit, again]) }
+    }
+
     /// Two-body motion, and what other forces add if their acceleration stays the same.
-    fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> { self.after(date.since(self.date)).map(|s| (s.position, s.velocity)) }
+    fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> {
+        let dt = date.since(self.date);
+        match self.elements { Some([_, orbit]) => Some(orbit.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+    }
 
     /// All of it `dt` seconds later.
     pub fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
         if dt == 0.0 { return Some(Self { date, ..*self }); }
+        if let Some([orbit, _]) = self.elements { return (!orbit.refused()).then(|| Self::on(orbit.shifted(self.mu, dt), date, self.mu, self.clock)); }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
         if !has_other_forces(self.position, self.acceleration, self.mu) { return Some(Self { date, position: p, velocity: v, acceleration: Vector3::ZERO, ..*self }); }
         let r = self.position.norm();
@@ -355,7 +369,7 @@ mod tests {
 
     #[test]
     fn signals_take_the_time_of_their_way() {
-        let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::new(0.0, 5e3, 5.5e3), acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT };
+        let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::new(0.0, 5e3, 5.5e3), acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT, elements: None };
         let receiver = Vector3::new(4e6, 4.9e6, 0.7e6);
         for date in [Epoch::J2000, Epoch::J2000.shifted(-4000.0), Epoch::J2000.shifted(500.0)] {
             let signal = Signal { satellite: &satellite, date, receiver };
@@ -380,7 +394,7 @@ mod tests {
     #[test]
     fn a_state_that_is_not_a_number_ends() {
         let nowhere = Vector3::new(f64::NAN, 0.0, 0.0);
-        let satellite = Satellite { date: Epoch::J2000, position: nowhere, velocity: nowhere, acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT };
+        let satellite = Satellite { date: Epoch::J2000, position: nowhere, velocity: nowhere, acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT, elements: None };
         assert!(Signal { satellite: &satellite, date: Epoch::J2000.shifted(9.0), receiver: Vector3::ZERO }.first().is_none_or(f64::is_nan));
     }
 }

@@ -4,6 +4,7 @@ use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::dsst::{propagate, mean_elements, osculating_elements, Averaged, Elements, Forces, Harmonics, Kind, State};
 use crate::ellipsoid::Ellipsoid;
+use crate::math::matrix::Matrix6;
 use crate::propagation::{Steps, Sunlight};
 use crate::time::Epoch;
 use std::slice;
@@ -23,13 +24,13 @@ impl Field {
 /// What all satellites have in common. Null for forces that are not wanted.
 #[repr(C)]
 pub struct Settings<'a> {
-    mu: f64, zonal: Option<&'a Field>, tesseral: Option<&'a Field>, j2_squared: Option<&'a Field>, ephemeris: Option<&'a Ephemeris>,
+    pub(super) mu: f64, zonal: Option<&'a Field>, tesseral: Option<&'a Field>, j2_squared: Option<&'a Field>, ephemeris: Option<&'a Ephemeris>,
     /// Selects NRLMSISE-00 for drag; null for Harris-Priester.
     weather: Option<&'a SpaceWeather>,
     /// Turning rate of the Earth (rad/s).
     rate: f64,
     /// Earth radius and flattening, for its shadow and for drag.
-    radius: f64, flattening: f64,
+    pub(super) radius: f64, pub(super) flattening: f64,
     /// Exponent of the Harris-Priester day-night bulge.
     bulge: f64,
     pub(super) min_step: f64, pub(super) max_step: f64,
@@ -41,7 +42,7 @@ pub struct Settings<'a> {
 
 /// One satellite; `state` (elements and mass) is replaced by the result.
 #[repr(C)]
-pub struct Job { start: Epoch, end: Epoch, state: State, absolute: State, relative: State,
+pub struct Job { pub(super) start: Epoch, end: Epoch, pub(super) state: State, pub(super) absolute: State, pub(super) relative: State,
     /// Cross section (m^2) and coefficient for sunlight, and for drag; no such force if the area is zero.
     area: f64, reflection: f64, drag_area: f64, drag_coefficient: f64 }
 
@@ -75,6 +76,20 @@ pub unsafe extern "C" fn orekit_rs_mean_rates(ctx: &Context, set: &Settings, n: 
     let shared = unsafe { Shared::new(ctx, set) };
     for ((job, at), out) in jobs.iter().zip(at).zip(out) {
         *out = Averaged::new(shared.forces(job), job.start, &job.state, false).map_or([f64::NAN; 6], |mut a| a.perturbations(at.0, &at.1));
+    }
+}
+
+/// Derivatives of these rates with the central attraction, and of the short-period terms made at the start of the jobs, with respect to the elements at `n` dates and states `at`. Forces on the
+/// surface are left out.
+/// # Safety
+/// As for the rates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_mean_partials(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, at: *const (Epoch, State), out: *mut [Matrix6; 2]) {
+    let (jobs, at, out) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(at, n), slice::from_raw_parts_mut(out, n)) };
+    let shared = unsafe { Shared::new(ctx, set) };
+    for ((job, (date, state)), out) in jobs.iter().zip(at).zip(out) {
+        let near = |short| Averaged::new(shared.forces(job), job.start, &job.state, short);
+        *out = near(false).zip(near(true)).map_or([[[f64::NAN; 6]; 6]; 2], |(mut mean, mut short)| [mean.partials(*date, state), short.changing_terms(job.start, &job.state).partials(*date, state)]);
     }
 }
 

@@ -150,6 +150,8 @@ pub(crate) struct Triple<T>(pub [T; 3]);
 
 impl<T: Real> From<Vector3> for Triple<T> { #[inline(always)] fn from(v: Vector3) -> Self { Self([v.x, v.y, v.z].map(T::constant)) } }
 
+impl From<Triple<f64>> for Vector3 { #[inline(always)] fn from(v: Triple<f64>) -> Self { let [x, y, z] = v.0; Self::new(x, y, z) } }
+
 impl<const N: usize> Triple<Gradient<N>> {
     /// Three variables, the first with number `first`.
     #[inline(always)]

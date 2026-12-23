@@ -1,4 +1,5 @@
 //! Numbers and polynomials that the averaged equations are made of.
+use super::term::Term;
 use crate::math::fast::{exp, powi};
 use crate::math::polynomial::Polynomial;
 use crate::math::special::log_gamma;
@@ -17,15 +18,17 @@ pub fn v(order: usize) -> Vec<Vec<f64>> {
 }
 
 /// Q_n^s(gamma) by n and s, for n up to `max` and s up to `order` + 1.
-pub fn q(gamma: f64, max: usize, order: usize) -> Vec<Vec<f64>> {
+pub(crate) fn q<T: Term>(gamma: T, max: usize, order: usize) -> Vec<Vec<T>> {
     let columns = (order + 1).min(max) + 1;
-    let mut q: Vec<Vec<f64>> = vec![vec![1.0]];
+    let mut q: Vec<Vec<T>> = vec![vec![T::ONE]];
     for n in 1..=max {
         let row = (0..(n + 1).min(columns)).map(|s| {
             let (nf, sf) = (n as f64, s as f64);
-            if n == s { (2.0 * sf - 1.0) * q[s - 1][s - 1] }
-            else if n == s + 1 { (2.0 * sf + 1.0) * gamma * q[s][s] }
-            else { ((2.0 * nf - 1.0) * gamma * q[n - 1][s] - (nf + sf - 1.0) * q[n - 2][s]) / (n - s) as f64 }
+            // a factor, gamma and an earlier one
+            let by = |f: f64, q: T| T::either(|| gamma * f * q, || q * gamma * f);
+            if n == s { q[s - 1][s - 1] * (2.0 * sf - 1.0) }
+            else if n == s + 1 { by(2.0 * sf + 1.0, q[s][s]) }
+            else { (by(2.0 * nf - 1.0, q[n - 1][s]) - q[n - 2][s] * (nf + sf - 1.0)) / (n - s) as f64 }
         }).collect();
         q.push(row);
     }
@@ -33,9 +36,9 @@ pub fn q(gamma: f64, max: usize, order: usize) -> Vec<Vec<f64>> {
 }
 
 /// G_s and H_s for s up to `order`.
-pub fn g_h([k, h]: [f64; 2], [alpha, beta]: [f64; 2], order: usize) -> Vec<[f64; 2]> {
+pub(crate) fn g_h<T: Term>([k, h]: [T; 2], [alpha, beta]: [T; 2], order: usize) -> Vec<[T; 2]> {
     let (a, b) = (h * alpha - k * beta, k * alpha + h * beta);
-    let mut all = vec![[1.0, 0.0]];
+    let mut all = vec![[T::ONE, T::ZERO]];
     for s in 0..order {
         let [g, h] = all[s];
         all.push([b * g - a * h, a * g + b * h]);
@@ -84,19 +87,21 @@ pub fn inclination_bound(gamma: f64, n: i32, l: i32, m: i32, sign: i32) -> f64 {
 }
 
 /// Real and imaginary part of the powers of k + i h, by exponent, and their derivatives.
-pub struct Powers(Vec<[f64; 2]>);
+pub struct Powers<T>(Vec<[T; 2]>);
 
-impl Powers {
-    pub fn new(k: f64, h: f64, max: usize) -> Self {
-        let mut all = vec![[1.0, 0.0], [k, h]];
-        for j in 1..max { let [c, s] = all[j]; all.push(crate::math::polynomial::times([c, s], [k, h])); }
+impl<T: Term> Powers<T> {
+    pub fn new(k: T, h: T, max: usize) -> Self {
+        let mut all = vec![[T::ONE, T::ZERO], [k, h]];
+        // Hipparchus compensates the products of plain numbers only
+        let sum = |a: [T; 2], b: [T; 2]| T::either(|| T::combine(a, b), || a[0] * b[0] + a[1] * b[1]);
+        for j in 1..max { let [c, s] = all[j]; all.push([sum([c, -s], [k, h]), sum([c, s], [h, k])]); }
         Self(all)
     }
-    pub fn get(&self, j: i32) -> [f64; 2] { self.0[j as usize] }
+    pub fn get(&self, j: i32) -> [T; 2] { self.0[j as usize] }
     /// Derivatives of both with respect to k.
-    pub fn by_k(&self, j: i32) -> [f64; 2] { if j == 0 { [0.0; 2] } else { self.get(j - 1).map(|x| j as f64 * x) } }
+    pub fn by_k(&self, j: i32) -> [T; 2] { if j == 0 { [T::ZERO; 2] } else { self.get(j - 1).map(|x| x * j as f64) } }
     /// Derivatives of both with respect to h.
-    pub fn by_h(&self, j: i32) -> [f64; 2] { if j == 0 { [0.0; 2] } else { let [c, s] = self.get(j - 1); [-j as f64 * s, j as f64 * c] } }
+    pub fn by_h(&self, j: i32) -> [T; 2] { if j == 0 { [T::ZERO; 2] } else { let [c, s] = self.get(j - 1); [s * -j as f64, c * j as f64] } }
 }
 
 /// Exact fraction with a positive denominator, in lowest terms.
@@ -144,15 +149,17 @@ pub fn jacobi(degree: i32, v: i32, w: i32) -> Option<Polynomial> {
 }
 
 /// Value and derivative, rounded as in Orekit.
-pub fn value_and_slope(p: &Polynomial, x: f64) -> (f64, f64) {
+pub(crate) fn value_and_slope<T: Term>(p: &Polynomial, x: T) -> (T, T) { T::either(|| plain_value_and_slope(p, x), || p.value_and_slope_at(x)) }
+
+fn plain_value_and_slope<T: Term>(p: &Polynomial, x: T) -> (T, T) {
     let c = p.coefficients();
     let degree = c.len() - 1;
-    let (mut value, mut slope) = (c[degree], c[degree] * degree as f64);
+    let (mut value, mut slope) = (T::constant(c[degree]), T::constant(c[degree] * degree as f64));
     for j in (1..degree).rev() {
-        value = value * x + c[j];
-        slope = slope * x + c[j] * j as f64;
+        value = value * x + T::constant(c[j]);
+        slope = slope * x + T::constant(c[j] * j as f64);
     }
-    if degree > 0 { value = value * x + c[0]; }
+    if degree > 0 { value = value * x + T::constant(c[0]); }
     (value, slope)
 }
 

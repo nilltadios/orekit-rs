@@ -129,7 +129,7 @@ impl<const N: usize> Step<N> {
         (t, y)
     }
     /// Slope of the interpolated state, once `at` was called for this step.
-    fn rates(&self, t: f64) -> [f64; N] {
+    pub(crate) fn rates(&self, t: f64) -> [f64; N] {
         if !self.dense || self.is_point() { return self.k[12]; }
         let length = self.t1 - self.t0;
         let theta = (t - self.t0) / length;

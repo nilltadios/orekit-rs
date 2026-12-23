@@ -4,6 +4,8 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.function.*;
 import java.util.stream.*;
+import org.hipparchus.analysis.UnivariateFunction;
+import org.hipparchus.analysis.polynomials.PolynomialFunction;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.MatrixUtils;
@@ -44,7 +46,7 @@ public final class EstimationParity {
     static final String[] FILTERS = {"extended filter", "unscented filter", "both smoothed"};
 
     record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, Supplier<List<ObservedMeasurement<?>>> java, List<Observation> rust,
-        double[][] others, boolean coefficient, double first, double[][] covariance, double[][] noise, Method method, Spread spread, List<Maneuver> maneuvers, int[] thrusts) {
+        double[][] others, boolean coefficient, double first, double[][] covariance, double[][] noise, Growing growing, Method method, Spread spread, List<Maneuver> maneuvers, int[] thrusts) {
         /** A filter takes much longer than the fit, above all the unscented one with its many orbits, so it sees fewer measurements. */
         int filtered(boolean unscented) { return Math.min(unscented ? 10 : 30, rust.size()); }
         /** With drivers that no estimator has touched. */
@@ -177,6 +179,39 @@ public final class EstimationParity {
         }
     }
 
+    /** Measurement {@code k} of case {@code i}, still without its values. */
+    static Plan plan(SplittableRandom r, int i, int k, AbsoluteDate date, boolean positions) {
+        // the first four kinds, position, position and velocity, the other kinds, signals from other satellites
+        int type = r.nextBoolean() ? r.nextInt(6) : r.nextInt(6, 18), s = r.nextInt(4);
+        if (!positions && (type == 4 || type == 5)) type -= 4;
+        Kind kind = type < 4 ? Kind.values()[type] : type > 5 && type < 15 ? Kind.values()[type - 2] : null;
+        Link link = type < 15 ? null : Link.values()[type - 15];
+        if (link != null) s = r.nextInt(3);
+        double noise = Math.pow(10, -2 * r.nextDouble()), x = 20 * noise, y = 0.02 * noise, c = Constants.SPEED_OF_LIGHT;
+        double[] sigma = type == 4 ? new double[] {x, x, x} : type == 5 ? new double[] {x, x, x, y, y, y} : link != null ? new double[] {link == Link.RANGE ? x : link == Link.RANGE_RATE ? y : x / WAVELENGTH}
+            : switch (kind) {
+                case AZIMUTH_ELEVATION, RA_DEC -> new double[] {1e-4 * noise, 2e-4 * noise};
+                case RANGE_RATE, BISTATIC_RANGE_RATE, ONE_WAY_RANGE_RATE -> new double[] {y};
+                case ARRIVAL_TIME -> new double[] {x / c};
+                case ARRIVAL_FREQUENCY -> new double[] {y / c * FREQUENCY};
+                case PHASE, ONE_WAY_PHASE -> new double[] {x / WAVELENGTH};
+                default -> new double[] {x};
+            };
+        double[] weight = r.doubles(sigma.length, 0.1, 3).toArray();
+        if (type == 4 || type == 5) Arrays.fill(weight, r.nextDouble());
+        // every other case looks for biases: of the ranges and range rates of each station, and of the angles, sometimes one of them only
+        String[] bias = null;
+        if (i % 2 == 1 && type < 2) bias = new String[] {"bias %02d".formatted(4 * type + s)};
+        if (i % 2 == 1 && (type == 2 || type == 3)) {
+            bias = new String[] {"bias %02d".formatted(4 + 2 * type), "bias %02d".formatted(5 + 2 * type)};
+            if (s == 1) bias[1] = "none"; else if (s == 2 && i % 8 == 7) bias[0] = "none";
+        }
+        List<CorrectionParity.Sort> sorts = new ArrayList<>(List.of(CorrectionParity.Sort.values()));
+        Collections.shuffle(sorts, new Random(r.nextLong()));
+        return new Plan(kind, r.nextBoolean(), link, date, s, (s + 1 + r.nextInt(3)) % 4, sorts.subList(0, i % 4 == 3 || type == 4 || type == 5 ? 0 : r.nextInt(5)), r.nextLong(), new double[sigma.length], sigma, weight, bias,
+            i % 4 == 2 ? new Outlier(0, 0.5 + 3 * r.nextDouble(), false) : i % 3 == 0 || k % 2 == 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
+    }
+
     static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double usual) {
         CartesianOrbit truth = PropagationParity.orbit(r, start.shiftedBy(1e6 * r.nextDouble()), mu);
         // measurements after the date of the orbit, before it, or on both sides, and sometimes too few of them
@@ -215,39 +250,12 @@ public final class EstimationParity {
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
             AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date : truth.getDate().shiftedBy(span * (side + when[k]));
-            // the first four kinds, position, position and velocity, the other kinds, signals from other satellites
-            int type = r.nextBoolean() ? r.nextInt(6) : r.nextInt(6, 18), s = r.nextInt(4);
-            if (!positions && (type == 4 || type == 5)) type -= 4;
-            Kind kind = type < 4 ? Kind.values()[type] : type > 5 && type < 15 ? Kind.values()[type - 2] : null;
-            Link link = type < 15 ? null : Link.values()[type - 15];
-            if (link != null) s = r.nextInt(3);
-            double noise = Math.pow(10, -2 * r.nextDouble()), x = 20 * noise, y = 0.02 * noise, c = Constants.SPEED_OF_LIGHT;
-            double[] sigma = type == 4 ? new double[] {x, x, x} : type == 5 ? new double[] {x, x, x, y, y, y} : link != null ? new double[] {link == Link.RANGE ? x : link == Link.RANGE_RATE ? y : x / WAVELENGTH}
-                : switch (kind) {
-                    case AZIMUTH_ELEVATION, RA_DEC -> new double[] {1e-4 * noise, 2e-4 * noise};
-                    case RANGE_RATE, BISTATIC_RANGE_RATE, ONE_WAY_RANGE_RATE -> new double[] {y};
-                    case ARRIVAL_TIME -> new double[] {x / c};
-                    case ARRIVAL_FREQUENCY -> new double[] {y / c * FREQUENCY};
-                    case PHASE, ONE_WAY_PHASE -> new double[] {x / WAVELENGTH};
-                    default -> new double[] {x};
-                };
-            double[] weight = r.doubles(sigma.length, 0.1, 3).toArray();
-            if (type == 4 || type == 5) Arrays.fill(weight, r.nextDouble());
-            // every other case looks for biases: of the ranges and range rates of each station, and of the angles, sometimes one of them only
-            String[] bias = null;
-            if (i % 2 == 1 && type < 2) bias = new String[] {"bias %02d".formatted(4 * type + s)};
-            if (i % 2 == 1 && (type == 2 || type == 3)) {
-                bias = new String[] {"bias %02d".formatted(4 + 2 * type), "bias %02d".formatted(5 + 2 * type)};
-                if (s == 1) bias[1] = "none"; else if (s == 2 && i % 8 == 7) bias[0] = "none";
-            }
-            List<CorrectionParity.Sort> sorts = new ArrayList<>(List.of(CorrectionParity.Sort.values()));
-            Collections.shuffle(sorts, new Random(r.nextLong()));
-            var plan = new Plan(kind, r.nextBoolean(), link, date, s, (s + 1 + r.nextInt(3)) % 4, sorts.subList(0, i % 4 == 3 || type == 4 || type == 5 ? 0 : r.nextInt(5)), r.nextLong(), new double[sigma.length], sigma, weight, bias,
-                i % 4 == 2 ? new Outlier(0, 0.5 + 3 * r.nextDouble(), false) : i % 3 == 0 || k % 2 == 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
+            Plan plan = plan(r, i, k, date, positions);
+            double[] sigma = plan.sigma;
             double[] value = plan.whole(real, earth, number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
                 plan.value[j] = value[j] + sigma[j] * (r.nextDouble() + r.nextDouble() - 1);
-                if (j == 0 && (type == 2 || type == 3)) plan.value[j] += 2 * Math.PI * (r.nextInt(3) - 1);
+                if (j == 0 && (plan.kind == Kind.AZIMUTH_ELEVATION || plan.kind == Kind.RA_DEC)) plan.value[j] += 2 * Math.PI * (r.nextInt(3) - 1);
             }
             plans.add(plan);
         }
@@ -276,8 +284,21 @@ public final class EstimationParity {
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
         }
         return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, seen, shown, coefficient,
-            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
+            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, i % 3 == 2 ? growing(new SplittableRandom(i), sigma) : null, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
             r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()), planned, thrusts);
+    }
+
+    /** Polynomials of degree 2 that reach some thousandth of {@code sigma} after an hour. */
+    static Growing growing(SplittableRandom r, double[] sigma) {
+        var frames = Stream.of(LOFType.values()).filter(f -> !f.name().equals("EQW")).toList();
+        return new Growing(frames.get(r.nextInt(frames.size())), Arrays.stream(sigma).mapToObj(s -> new double[] {1e-3 * s * r.nextDouble(), 1e-6 * s * r.nextDouble(), r.nextBoolean() ? 0 : 1e-10 * s * r.nextDouble()}).toArray(double[][]::new));
+    }
+
+    static CovarianceMatrixProvider provider(double[][] covariance, double[][] noise, Growing growing, int propagation) {
+        var first = MatrixUtils.createRealMatrix(covariance);
+        if (growing == null) return new ConstantProcessNoise(first, MatrixUtils.createRealMatrix(noise));
+        UnivariateFunction[] f = Arrays.stream(growing.coefficients()).map(PolynomialFunction::new).toArray(UnivariateFunction[]::new);
+        return new UnivariateProcessNoise(first, growing.frame(), PositionAngleType.MEAN, Arrays.copyOf(f, 6), Arrays.copyOfRange(f, 6, propagation), Arrays.copyOfRange(f, propagation, f.length));
     }
 
     static ConstantThrustManeuver burn(Maneuver m, int k) {
@@ -348,7 +369,7 @@ public final class EstimationParity {
         var parameters = new ParameterDriversList();
         for (var m : given) for (var d : m.getParametersDrivers()) if (d.isSelected()) parameters.add(d);
         parameters.sort();
-        var noise = new ConstantProcessNoise(MatrixUtils.createRealMatrix(c.covariance), MatrixUtils.createRealMatrix(c.noise));
+        var noise = provider(c.covariance, c.noise, c.growing, c.covariance.length - c.others.length);
         int n = c.covariance.length;
         AbstractKalmanEstimator estimator;
         Function<ObservedMeasurement<?>, Propagator[]> step;
@@ -436,7 +457,9 @@ public final class EstimationParity {
         for (int way = 0; way < 2; way++) {
             int f = way;
             Smoothed java = orekitFilter(c, forces.get(), way == 1);
-            Smoothed rust = RustEstimation.smooth(ctx, settings, job(settings, c, area), model(settings, c), c.rust.subList(0, c.filtered(way == 1)), way == 1 ? c.spread : null, c.covariance, c.noise);
+            var seen = c.rust.subList(0, c.filtered(way == 1));
+            Smoothed rust = c.growing == null ? RustEstimation.smooth(ctx, settings, job(settings, c, area), model(settings, c), seen, way == 1 ? c.spread : null, c.covariance, c.noise)
+                : RustEstimation.smooth(ctx, settings, job(settings, c, area), model(settings, c), seen, way == 1 ? c.spread : null, c.covariance, c.growing);
             double[][] steps = java.after(), same = rust.after(), smooth = java.smoothed(), better = rust.smoothed();
             for (int k = 0; k < steps.length; k++) for (int j = 0; j < same[k].length; j++) {
                 int m = k, value = j;

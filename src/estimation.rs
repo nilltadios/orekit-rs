@@ -3,10 +3,14 @@
 mod batch;
 mod filter;
 pub mod initial;
+mod mean;
+mod noise;
 mod smoother;
 mod unscented;
 pub use batch::{fit, Fit, Limits, Method};
 pub use filter::{Filter, Filtered};
+pub use mean::{MeanFiltered, MeanModel};
+pub use noise::Noise;
 pub use smoother::Smoothed;
 pub use unscented::Spread;
 
@@ -42,6 +46,12 @@ impl Observation<'_> {
             direct => direct,
         };
         Self { quantity, clock: self.clock.changed(0, &now), ..*self }
+    }
+
+    /// What should be observed of a satellite, which gets the clock that it has now.
+    fn value(&self, earth: &Earth, others: &[f64], satellite: impl FnOnce(Clock) -> Satellite) -> Option<[f64; 6]> {
+        let o = self.with(others);
+        Some(o.biased(o.quantity.value(earth, &satellite(o.clock), o.date, o.corrections)?, others))
     }
 
     /// Which of the parameters are to be found, as bits.
@@ -253,14 +263,12 @@ impl Model<'_> {
 
     /// Only the values, from a state at the date of the observation. They differ in the last digits, as in Orekit.
     fn value(&self, o: &Observation, state: &State, others: &[f64]) -> Option<[f64; 6]> {
-        let o = o.with(others);
-        let value = o.quantity.value(self.earth, &self.satellite(o.date, state, &[0.0; 7], o.clock), o.date, o.corrections)?;
-        Some(o.biased(value, others))
+        o.value(self.earth, others, |clock| self.satellite(o.date, state, &[0.0; 7], clock))
     }
 
     fn satellite(&self, date: Epoch, state: &State, slope: &State, clock: Clock) -> Satellite {
         let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
-        Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu, clock }
+        Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu, clock, elements: None }
     }
 }
 

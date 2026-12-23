@@ -1,12 +1,17 @@
 //! Orbit determination.
 use super::maneuvers::{collect, Maneuver};
 use super::measurements::{some, Effects, Measurement};
-use super::{Context, Job, Settings, Shared};
+use super::frames::text;
+use super::{dsst, Context, Job, Settings, Shared};
+use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
-use crate::estimation::{fit, Filter, Guess, Limits, Method, Model, Observation, Outlier, Quantity, Spread, Unfit};
+use crate::estimation::{fit, Filter, Guess, Limits, MeanModel, Method, Model, Noise, Observation, Outlier, Quantity, Spread, Unfit};
+use crate::lof::Lof;
+use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
-use crate::measurements::{Kind, PARAMETERS};
+use crate::measurements::{Correction, Kind, PARAMETERS};
+use crate::propagation::Steps;
 use crate::time::Epoch;
 use std::slice;
 
@@ -26,28 +31,49 @@ pub struct Wanted { scale: f64, tolerance: f64, drag: i32, reflection: i32, coun
 #[repr(C)]
 pub struct Observations { count: usize, items: *const Measurement, observed: *const Observed, effects: Effects }
 
+/// Noise that grows with the time since the measurement before: the name of a local orbital frame, and for each unknown the coefficients of a polynomial that gives the standard deviation.
+#[repr(C)]
+pub struct Growing { name: *const u8, length: usize, coefficients: *const f64, each: usize }
+
+impl Growing {
+    /// `None` for an unknown name.
+    /// # Safety
+    /// There must be so many coefficients for each of `n` unknowns.
+    unsafe fn read(&self, n: usize) -> Option<(Lof, Vec<Polynomial>)> {
+        let axes = Lof::from_name(&unsafe { text(self.name, self.length) })?;
+        Some((axes, unsafe { slice::from_raw_parts(self.coefficients, n * self.each) }.chunks(self.each).map(|c| Polynomial::new(c.to_vec())).collect()))
+    }
+}
+
+impl Observations {
+    /// `None` for unknown measurements, or numbers beyond `others`.
+    unsafe fn read<'a>(&self, corrections: &'a [Correction], others: usize, ellipsoid: Ellipsoid, mu: f64) -> Option<Vec<Observation<'a>>> {
+        let (items, observed) = unsafe { (slice::from_raw_parts(self.items, self.count), slice::from_raw_parts(self.observed, self.count)) };
+        items.iter().zip(observed).map(|(m, o)| {
+            let kind = || m.near(o.value[0]).kind(ellipsoid);
+            let quantity = match o.direct {
+                0 => Quantity::FromStation(kind()?, m.observer(ellipsoid)),
+                1 => if let Kind::OneWay(kind) = kind()? { Quantity::FromSatellite(kind, m.sender(mu), ellipsoid) } else { return None },
+                3 => Quantity::Position,
+                6 => Quantity::PositionVelocity,
+                _ => return None,
+            };
+            let (bias, found) = (o.bias.map(|b| usize::try_from(b).ok()), o.found.map(|f| usize::try_from(f).ok()));
+            if bias.iter().chain(&found).flatten().any(|&i| i >= others) { return None; }
+            let outlier = (o.deviations > 0.0).then(|| Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
+            Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, clock: m.clocks[0], bias, found, corrections: some(corrections, m.effects), outlier })
+        }).collect()
+    }
+}
+
 /// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements, biases, corrections or manoeuvres.
 /// # Safety
 /// The pointers must point to as many items as are counted.
 unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
-    let (items, observed) = unsafe { (slice::from_raw_parts(given.items, given.count), slice::from_raw_parts(given.observed, given.count)) };
     let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale]| Guess::new(value, scale)).collect();
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let Some(corrections) = (unsafe { given.effects.all() }) else { return -5 };
-    let observations: Option<Vec<Observation>> = items.iter().zip(observed).map(|(m, o)| {
-        let kind = || m.near(o.value[0]).kind(ellipsoid);
-        let quantity = match o.direct {
-            0 => Quantity::FromStation(kind()?, m.observer(ellipsoid)),
-            1 => if let Kind::OneWay(kind) = kind()? { Quantity::FromSatellite(kind, m.sender(set.mu), ellipsoid) } else { return None },
-            3 => Quantity::Position,
-            6 => Quantity::PositionVelocity,
-            _ => return None,
-        };
-        let (bias, found) = (o.bias.map(|b| usize::try_from(b).ok()), o.found.map(|f| usize::try_from(f).ok()));
-        if bias.iter().chain(&found).flatten().any(|&i| i >= others.len()) { return None; }
-        let outlier = (o.deviations > 0.0).then(|| Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
-        Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, clock: m.clocks[0], bias, found, corrections: some(&corrections, m.effects), outlier })
-    }).collect();
+    let observations = unsafe { given.read(&corrections, others.len(), ellipsoid, set.mu) };
     let Some(observations) = observations else { return -5 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
     let thrusts: Vec<usize> = wanted.thrusts.iter().filter_map(|&i| usize::try_from(i).ok()).collect();
@@ -98,24 +124,29 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut 
     result
 }
 
+/// As in `orekit_rs_filter`.
+fn spread(&[alpha, beta, kappa]: &[f64; 3], n: usize) -> Spread { if alpha == 0.0 { Spread::julier(n, kappa) } else { Spread::merwe(n, alpha, beta, kappa) } }
+
 /// A Kalman filter over the measurements in the order given: an extended one if `spread` is null, otherwise an unscented one by Merwe with these alpha, beta and kappa, or by Julier
 /// if alpha is 0. `first` holds the covariance of the first guess by rows and then what
-/// each measurement adds to it. With k coefficients, thrusts and numbers of the observations, `out` gets for each measurement position, velocity, mass, these k
+/// each measurement adds to it, unless `growing` is not null. With k coefficients, thrusts and numbers of the observations, `out` gets for each measurement position, velocity, mass, these k
 /// numbers, the covariance by rows, and six values as predicted and as corrected. Returns 0, or an error, see
 /// `code`; then what was not reached is not a number. If `smoothed` is not null and there is no error, it gets position, velocity, these numbers and their covariance at the
 /// start and at each measurement, by all measurements.
 /// # Safety
 /// The pointers must point to as many items as are counted, `first` to 2 (6 + k)^2 numbers `out` to 19 + k + (6 + k)^2 for each measurement, and `smoothed` to (6 + k) (7 + k) for each measurement and the start.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, out: *mut f64, smoothed: *mut f64) -> i32 {
+pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, growing: Option<&Growing>, out: *mut f64, smoothed: *mut f64) -> i32 {
     unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
         let k = model.unknown_parameters();
         let (n, each) = (6 + k, 19 + k + (6 + k) * (6 + k));
         let matrices: Vec<Vec<f64>> = slice::from_raw_parts(first, 2 * n * n).chunks(n).map(<[f64]>::to_vec).collect();
         let mut out = slice::from_raw_parts_mut(out, each * observations.len()).chunks_mut(each);
-        let mut filter = Filter::new(model, job.start, job.state, &matrices[..n], &matrices[n..]);
+        let growing = match growing.map(|g| g.read(n)) { None => None, Some(None) => return -5, Some(g) => g };
+        let noise = growing.as_ref().map_or(Noise::Constant(&matrices[n..]), |(axes, deviations)| Noise::Growing(*axes, deviations));
+        let mut filter = Filter::new(model, job.start, job.state, &matrices[..n], noise);
         if !smoothed.is_null() { filter.remember(); }
-        let spread = spread.map(|&[alpha, beta, kappa]| if alpha == 0.0 { Spread::julier(n, kappa) } else { Spread::merwe(n, alpha, beta, kappa) });
+        let spread = spread.map(|s| self::spread(s, n));
         for o in observations {
             let f = match if let Some(s) = &spread { filter.update_unscented(o, s) } else { filter.update(o) } { Ok(f) => f, Err(e) => { out.for_each(|o| o.fill(f64::NAN)); return code(e) } };
             let Some(out) = out.next() else { return 0 };
@@ -127,6 +158,32 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &J
         }
         0
     }) }
+}
+
+/// A Kalman filter over mean elements, by the measurements in the order of time; see `orekit_rs_filter` for `spread`, `first`, which is about the mean elements, and `growing`.
+/// `out` gets for each measurement the osculating elements, the correction of the mean ones, its covariance by rows, and six values as predicted and as corrected; `last` the date of the last one and the mean elements then.
+/// Returns 0, or an error, see `code`; then what was not reached is not a number.
+/// # Safety
+/// The settings must be valid, `first` must point to 72 numbers, and `out` to 60 for each measurement.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, scale: f64, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, growing: Option<&Growing>, last: &mut (Epoch, [f64; 6]), out: *mut [f64; 60]) -> i32 {
+    let (matrices, out) = unsafe { (slice::from_raw_parts(first, 72), slice::from_raw_parts_mut(out, given.count)) };
+    let matrices: Vec<Vec<f64>> = matrices.chunks(6).map(<[f64]>::to_vec).collect();
+    for o in &mut *out { o.fill(f64::NAN); }
+    let Some(corrections) = (unsafe { given.effects.all() }) else { return -5 };
+    let Some(observations) = (unsafe { given.read(&corrections, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
+    let growing = match growing.map(|g| unsafe { g.read(6) }) { None => None, Some(None) => return -5, Some(g) => g };
+    let shared = unsafe { dsst::Shared::new(ctx, set) };
+    let model = MeanModel {
+        earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
+        kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..6], scale,
+        noise: growing.as_ref().map_or(Noise::Constant(&matrices[6..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
+    };
+    let result = model.filter(&observations, spread.map(|s| self::spread(s, 6)).as_ref(), |i, f| {
+        write(&mut out[i], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
+    });
+    match result { Ok(l) => { *last = l; 0 } Err(e) => code(e) }
 }
 
 /// Three observations: positions of the satellite for the methods 0 (Gibbs) and 1 (Herrick-Gibbs), otherwise the directions to it. `observers`

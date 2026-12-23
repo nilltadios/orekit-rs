@@ -1,8 +1,10 @@
 //! Tesseral harmonics, as `DSSTTesseral`: the mean elements feel those in resonance with the orbit, the others give short-period terms.
 use super::coefficients::{self, factorial, v, value_and_slope, Newcomb, Powers};
 use super::zonal::ratios;
-use super::{hansen, Auxiliary, Context, Elements, Harmonics};
-use crate::math::fast::{atan2, powi, scalb, sin_cos};
+use super::term::Term;
+use super::{hansen, Auxiliary, Context, Harmonics};
+use crate::math::fast::scalb;
+use crate::math::gradient::Triple;
 use crate::math::polynomial::Polynomial;
 use crate::math::{Rotation, Vector3};
 use std::collections::HashMap;
@@ -26,16 +28,16 @@ pub struct Tesseral<'a> {
 struct Tables { v: Vec<Vec<f64>>, jacobi: HashMap<[i32; 3], Polynomial>, ratios: HashMap<[i32; 3], f64> }
 
 /// What the sums need to know about an orbit: radii holds the powers of the Earth's radius over a, and powers those of k + i h and alpha + i beta.
-struct Place<'a> { x: &'a Auxiliary, c: Context, radii: Vec<f64>, powers: [Powers; 2], field: &'a Harmonics }
+struct Place<'a, T> { x: &'a Auxiliary<T>, c: Context<T>, radii: Vec<T>, powers: [Powers<T>; 2], field: &'a Harmonics }
 
-impl<'a> Place<'a> {
-    fn new(field: &'a Harmonics, x: &'a Auxiliary, mu: f64, pole: Vector3) -> Self {
+impl<'a, T: Term> Place<'a, T> {
+    fn new(field: &'a Harmonics, x: &'a Auxiliary<T>, mu: f64, pole: Vector3) -> Self {
         let c = Context::new(x, mu, field.radius, pole);
         Self { x, c, radii: ratios(c.r_a, field.degree), field, powers: [Powers::new(x.k, x.h, 2 * field.degree + 13), Powers::new(c.alpha, c.beta, 2 * field.degree + 1)] }
     }
 
-    /// Rates by the derivatives of the potential that `Tables::sum` gives.
-    fn rates(&self, [ua, uh, uk, ul, ual, ube, uga]: [f64; 7]) -> Elements {
+    /// Rates by the derivatives of the potential that `Tables::sum` gives. `mean` if they are not for short-period terms, which Orekit rounds in another order.
+    fn rates(&self, [ua, uh, uk, ul, ual, ube, uga]: [T; 7], mean: bool) -> [T; 6] {
         let Self { x, c, .. } = self;
         let (ua, uh, uk, ul, ual, ube, uga) = (ua * (-c.mu_a / x.a), uh * c.mu_a, uk * c.mu_a, ul * c.mu_a, ual * c.mu_a, ube * c.mu_a, uga * c.mu_a);
         let ag = c.alpha * uga - c.gamma * ual;
@@ -44,15 +46,17 @@ impl<'a> Place<'a> {
         let hk = x.h * uk - x.k * uh;
         let last = (x.p * ag - x.q * bg) * c.o_ab;
         let rest = hk - ab - ul;
-        [c.ax2_a * ul, -(c.b_a * uh + x.h * last + x.k * c.b_ab1 * ul), c.b_a * uk + x.k * last - x.h * c.b_ab1 * ul,
-            c.c_2ab * (x.q * rest - ag), c.c_2ab * (x.p * rest - bg), -c.ax2_a * ua + c.b_ab1 * (x.h * uh + x.k * uk) + last]
+        let (by_a, by_e) = (-c.ax2_a * ua, c.b_ab1 * (x.h * uh + x.k * uk));
+        let whole = |plain: T, derived: T| if mean { T::either(|| plain, || derived) } else { plain };
+        [c.ax2_a * ul, -(c.b_a * uh + x.h * last + whole(x.k * c.b_ab1 * ul, ul * c.b_ab1 * x.k)), c.b_a * uk + x.k * last - whole(x.h * c.b_ab1 * ul, ul * x.h * c.b_ab1),
+            c.c_2ab * (x.q * rest - ag), c.c_2ab * (x.p * rest - bg), whole(by_a + by_e + last, last + by_a + by_e)]
     }
 }
 
 /// Angle between the Earth and the equinoctial frame.
-pub(super) fn turn(x: &Auxiliary, to_inertial: Rotation) -> f64 {
-    let [xb, yb] = [Vector3::PLUS_I, Vector3::PLUS_J].map(|v| to_inertial.apply(v));
-    atan2(-x.f.dot(yb) + x.g.dot(xb), x.f.dot(xb) + x.g.dot(yb))
+pub(super) fn turn<T: Term>(x: &Auxiliary<T>, to_inertial: Rotation) -> T {
+    let [xb, yb] = [Vector3::PLUS_I, Vector3::PLUS_J].map(|v| Triple::from(to_inertial.apply(v)));
+    (-x.f.dot(yb) + x.g.dot(xb)).atan2(x.f.dot(xb) + x.g.dot(yb))
 }
 
 impl<'a> Tesseral<'a> {
@@ -88,33 +92,33 @@ impl<'a> Tesseral<'a> {
     }
 
     /// Sum over s of the derivatives of the potential for one angle. `None` without Hansen coefficients.
-    fn sum(&mut self, m: i32, j: i32, range: &[i32], place: &Place) -> Option<[[f64; 2]; 7]> {
-        let mut sums = [[0.0; 2]; 7];
+    fn sum<T: Term>(&mut self, m: i32, j: i32, range: &[i32], place: &Place<T>) -> Option<[[T; 2]; 7]> {
+        let mut sums = [[T::ZERO; 2]; 7];
         for &s in range {
             let key = [if j < 0 { -s } else { s }, j.abs()];
             if self.short && key[1] <= frequencies(self.field) && !self.hansen.contains_key(&key) { self.add_hansen(key[0], key[1], 0); }
             let hansen = self.hansen.get(&key)?.at(place.x.e * place.x.e, place.c.chi);
             let part = self.tables.sum(m, j, s, &hansen, place);
-            for (sum, p) in sums.as_flattened_mut().iter_mut().zip(part.as_flattened()) { *sum += p; }
+            for (sum, p) in sums.as_flattened_mut().iter_mut().zip(part.as_flattened()) { *sum = *sum + *p; }
         }
         Some(sums)
     }
 
     /// `to_inertial` leads from the Earth-fixed frame to that of the orbit.
-    pub fn rates(&mut self, x: &Auxiliary, mu: f64, to_inertial: Rotation) -> Elements {
+    pub(crate) fn rates<T: Term>(&mut self, x: &Auxiliary<T>, mu: f64, to_inertial: Rotation) -> [T; 6] {
         let place = Place::new(self.field, x, mu, to_inertial.apply(Vector3::PLUS_K));
         let theta = turn(x, to_inertial);
         let ratio = period(x, mu) / (TAU / self.rate);
-        let mut u = [0.0; 7];
+        let mut u = [T::ZERO; 7];
         for i in 0..self.resonances.len() {
             let m = self.resonances[i].0;
             // if the resonance has become another one, Orekit may lack coefficients
             let j = ((ratio * m as f64 + 0.5).floor() as i32).max(1);
-            let Some(sums) = self.sum(m, j, &self.range(j), &place) else { return [f64::NAN; 6] };
-            let (sin, cos) = sin_cos(j as f64 * x.longitude - m as f64 * theta);
-            for (u, [with_cos, with_sin]) in u.iter_mut().zip(sums) { *u += cos * with_cos + sin * with_sin; }
+            let Some(sums) = self.sum(m, j, &self.range(j), &place) else { return [x.a * f64::NAN; 6] };
+            let (sin, cos) = (x.longitude * j as f64 - theta * m as f64).sin_cos();
+            for (u, [with_cos, with_sin]) in u.iter_mut().zip(sums) { *u = *u + (cos * with_cos + sin * with_sin); }
         }
-        place.rates(u)
+        place.rates(u, true)
     }
 
     /// Pairs (m, j) of the angles j L - m theta of the short-period terms, those that depend on the Earth's turning only first.
@@ -125,20 +129,20 @@ impl<'a> Tesseral<'a> {
     }
 
     /// Factors of the cosine and the sine of these angles, one after the other.
-    pub fn short_period(&mut self, x: &Auxiliary, mu: f64, pole: Vector3) -> Vec<Elements> {
+    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, mu: f64, pole: Vector3) -> Vec<[T; 6]> {
         let place = Place::new(self.field, x, mu, pole);
-        let n = (mu / x.a.abs()).sqrt() / x.a.abs();
-        let slower = 1.5 * n / x.a;
+        let n = x.mean_motion(mu);
+        let slower = n * 1.5 / x.a;
         let (degree, order) = (self.field.degree as i32, self.field.order as i32);
         self.angles().into_iter().flat_map(|(m, j)| {
             let last = if j == 0 { 4.min(degree - 2) } else { 4.min(order) };
             let range: Vec<i32> = (0..=last).flat_map(|s| [Some(s), Some(-s).filter(|_| s > 0)]).flatten().collect();
-            let Some(sums) = self.sum(m, j, &range, &place) else { return [[f64::NAN; 6]; 2] };
-            let [c, s] = [0, 1].map(|i| place.rates(sums.map(|u| u[i])));
-            let time = 1.0 / (j as f64 * n - m as f64 * self.rate);
+            let Some(sums) = self.sum(m, j, &range, &place) else { return [[x.a * f64::NAN; 6]; 2] };
+            let [c, s] = [0, 1].map(|i| place.rates(sums.map(|u| u[i]), false));
+            let time = (n * j as f64 - T::constant(m as f64 * self.rate)).inverse();
             let (mut by_cos, mut by_sin) = (s.map(|s| -s), c);
-            by_cos[5] += slower * time * c[0];
-            by_sin[5] += slower * time * s[0];
+            by_cos[5] = by_cos[5] + slower * time * c[0];
+            by_sin[5] = by_sin[5] + slower * time * s[0];
             [by_cos, by_sin].map(|by| by.map(|b| b * time))
         }).collect()
     }
@@ -149,17 +153,17 @@ fn frequencies(field: &Harmonics) -> i32 { 12.min(field.degree as i32 + 4) }
 
 impl Tables {
     /// Derivatives of the potential with respect to a, h, k, the mean longitude, alpha, beta and gamma, as factors of the cosine and the sine.
-    fn sum(&mut self, m: i32, j: i32, s: i32, hansen: &hansen::TesseralAt, place: &Place) -> [[f64; 2]; 7] {
+    fn sum<T: Term>(&mut self, m: i32, j: i32, s: i32, hansen: &hansen::TesseralAt<T>, place: &Place<T>) -> [[T; 2]; 7] {
         let Place { x, c, radii, powers: [kh, ab], field } = place;
-        let mut u = [[0.0; 2]; 7];
+        let mut u = [[T::ZERO; 2]; 7];
         // G and H from the powers of k + i h and of alpha + i beta
         let sign = |i: i32| if i < 0 { -1.0 } else { 1.0 };
         let to_j = (s - j).abs();
         let to_m = (s - m).abs();
-        let g_h = |[c, sn]: [f64; 2], [ca, sa]: [f64; 2]| if s.abs() <= m {
-            [c * ca - sign(s - j) * sn * sa, c * sa + sign(s - j) * sn * ca]
+        let g_h = |[c, sn]: [T; 2], [ca, sa]: [T; 2]| if s.abs() <= m {
+            [c * ca - sn * sa * sign(s - j), c * sa + sn * ca * sign(s - j)]
         } else {
-            [c * ca + sign(s - j) * sign(s - m) * sn * sa, -sign(s - m) * c * sa + sign(s - j) * sn * ca]
+            [c * ca + sn * sa * (sign(s - j) * sign(s - m)), c * sa * -sign(s - m) + sn * ca * sign(s - j)]
         };
         let [g, h] = g_h(kh.get(to_j), ab.get(to_m));
         let by = [g_h(kh.by_h(to_j), ab.get(to_m)), g_h(kh.by_k(to_j), ab.get(to_m)), g_h(kh.get(to_j), ab.by_k(to_m)), g_h(kh.get(to_j), ab.by_h(to_m))];
@@ -174,27 +178,20 @@ impl Tables {
             let c0 = radii[index] * vmns;
             let c1 = c0 * inclination * jacobi;
             let c2 = c1 * knj;
-            let mixed = |g: f64, h: f64| [g * cnm + h * snm, g * snm - h * cnm];
+            let mixed = |g: T, h: T| [g * cnm + h * snm, g * snm - h * cnm];
             let [with_cos, with_sin] = mixed(g, h);
-            let twice = [2.0 * slope * with_cos, 2.0 * slope * with_sin];
-            let of_a = (n + 1) as f64 * c2;
-            let of_l = j as f64 * c2;
+            let twice = [slope * with_cos * 2.0, slope * with_sin * 2.0];
+            let of_a = c2 * (n + 1) as f64;
+            let of_l = c2 * j as f64;
             let of_gamma = c0 * knj * (jacobi * inclination_slope + inclination * jacobi_slope);
-            u[0][0] += of_a * with_cos;
-            u[0][1] += of_a * with_sin;
-            u[1][0] += c1 * (knj * (cnm * by[0][0] + snm * by[0][1]) + x.h * twice[0]);
-            u[1][1] += c1 * (knj * (snm * by[0][0] - cnm * by[0][1]) + x.h * twice[1]);
-            u[2][0] += c1 * (knj * (cnm * by[1][0] + snm * by[1][1]) + x.k * twice[0]);
-            u[2][1] += c1 * (knj * (snm * by[1][0] - cnm * by[1][1]) + x.k * twice[1]);
-            u[3][0] += of_l * with_sin;
-            u[3][1] += -of_l * with_cos;
-            for (i, [g, h]) in [(4, by[2]), (5, by[3])] {
-                let [a, b] = mixed(g, h);
-                u[i][0] += c2 * a;
-                u[i][1] += c2 * b;
-            }
-            u[6][0] += of_gamma * with_cos;
-            u[6][1] += of_gamma * with_sin;
+            let [of_h, of_k, of_alpha, of_beta] = by.map(|[g, h]| mixed(g, h));
+            let terms = [[of_a * with_cos, of_a * with_sin],
+                [c1 * (knj * of_h[0] + x.h * twice[0]), c1 * (knj * of_h[1] + x.h * twice[1])],
+                [c1 * (knj * of_k[0] + x.k * twice[0]), c1 * (knj * of_k[1] + x.k * twice[1])],
+                [of_l * with_sin, -of_l * with_cos],
+                of_alpha.map(|a| c2 * a), of_beta.map(|b| c2 * b),
+                [of_gamma * with_cos, of_gamma * with_sin]];
+            for (u, t) in u.as_flattened_mut().iter_mut().zip(terms.as_flattened()) { *u = *u + *t; }
         }
         u
     }
@@ -204,14 +201,14 @@ impl Tables {
     }
 
     /// Function of the inclination and its derivative with respect to gamma.
-    fn inclination(&mut self, m: i32, n: i32, s: i32, gamma: f64) -> (f64, f64) {
-        let t = 1.0 + gamma;
+    fn inclination<T: Term>(&mut self, m: i32, n: i32, s: i32, gamma: T) -> (T, T) {
+        let t = gamma + T::ONE;
         let sign = if (m - s) & 1 == 0 { 1.0 } else { -1.0 };
-        let (value, power) = if s <= -m { (sign * scalb(powi(t, -m as i64), s), -m) }
-            else if s <= m { (sign * scalb(powi(t, s as i64), -m) * *self.ratios.entry([m, n, s]).or_insert_with(|| coefficients::factorials_ratio(m, n, s).unwrap_or(f64::NAN)), s) }
-            else { (scalb(powi(t, m as i64), -s), m) };
-        (value, power as f64 * value / t)
+        let (value, power) = if s <= -m { (t.powi(-m as i64) * scalb(sign, s), -m) }
+            else if s <= m { (t.powi(s as i64) * scalb(sign, -m) * *self.ratios.entry([m, n, s]).or_insert_with(|| coefficients::factorials_ratio(m, n, s).unwrap_or(f64::NAN)), s) }
+            else { (t.powi(m as i64) * scalb(1.0, -s), m) };
+        (value, value * power as f64 / t)
     }
 }
 
-fn period(x: &Auxiliary, mu: f64) -> f64 { if x.a < 0.0 { f64::INFINITY } else { TAU / ((mu / x.a.abs()).sqrt() / x.a.abs()) } }
+fn period<T: Term>(x: &Auxiliary<T>, mu: f64) -> f64 { if x.a.value() < 0.0 { f64::INFINITY } else { let n = x.mean_motion(mu); T::either(|| n.under(TAU), || n.inverse() * TAU).value() } }

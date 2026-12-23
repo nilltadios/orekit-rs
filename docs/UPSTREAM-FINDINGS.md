@@ -780,6 +780,33 @@ it watches first.
 **F212. After an error in a step handler, `PropagatorsParallelizer` leaves threads that wait for ever.** The exception of a handler for the common steps passes through `propagate`, but the threads of the propagators stay in
 `handOff`. They are not daemons, so a program whose `main` has ended goes on: after the `NullPointerException` of F208 with two satellites, two threads are left, and Java does not end.
 
+Findings about the filters over mean elements (`SemiAnalyticalKalmanEstimator` and `SemiAnalyticalUnscentedKalmanEstimator`), numbered anew:
+
+**NEW-1. The unscented filter over mean elements uses outliers.** `SemiAnalyticalUnscentedKalmanModel.estimateMeasurement` copies the value of an estimate but not its status, so what an `OutlierFilter` rejects is used all the same.
+And `KalmanEstimatorUtil.applyDynamicOutlierFilter` multiplies the expected deviation by that of the measurement, which suits a filter with scaled values, but this one has none. With a perfect orbit, a position that is 600 m off
+with a standard deviation of 10 m changes the semi-major axis by 280.407 m, with either limit at 5 standard deviations or without. The extended filter leaves it out. The port copies this.
+
+**NEW-2. Filters over mean elements ignore measurements that are all at one date,** also a single one, without an error. `SemiAnalyticalMeasurementHandler` uses those before the end of a step, and there is no step after the only date.
+One position or two at the same date change nothing; a position and two at a later date change the semi-major axis by 102.556 m. The port does the same.
+
+**NEW-3. The unscented filter over mean elements takes small uncertainties for none.** It does not scale the unknowns, and the Cholesky decomposition of their covariance, times the factor of the sigma points, takes values below 1e-15 for zero. If ex is 1e-8 too large, which is 7 cm, and has a standard
+deviation of 1e-8, 50 perfect positions do not change ex at all. With 2e-8 they correct it by 9.95e-9, and the extended filter corrects it in both cases. The port copies this.
+
+**NEW-4. Filters over mean elements cannot find parameters of measurements.** With a perfect orbit and 50 ranges that have a bias of 50 m, the unscented one ends with "inconsistent dimensions: 6 != 7". The extended one says that the bias
+is -629 m and changes the semi-major axis by 535 m: after each step `updateParameters` adds the whole correction to the bias again. The port has no such parameters there.
+
+**NEW-5. Filters over mean elements can apply the last correction twice.** They add it to the orbit after each step of the propagator, and only a measurement sets the orbit back to that without corrections. The last step should end just after
+the last measurement, but by rounding another, tiny one may follow. After a perfect position, one that is 100 m off changes the semi-major axis by 47.204 m if it comes 63.134945819 s later, but by 23.605 m if it comes one second after that.
+Both filters do this. The port copies this.
+
+**NEW-6. The extended filter over mean elements takes derivatives of the orbit at another date than that of the measurement.** `SemiAnalyticalKalmanModel.getMeasurementMatrix` multiplies the derivatives of the measurement for position and velocity
+by the Jacobian of `predictedMeasurement.getStates()[0]`, which is where the satellite was when it sent or returned the signal. For a two-way range to a satellite at 42,000 km its derivative with respect to ex at the date of the range
+is -42,169,259 m in the filter, and -42,169,313 m by finite differences. The port copies this.
+
+**NEW-7. Short-period terms with derivatives come from the beginning of a step, those without from its end.** If the coefficients are made for a single state, as `SemiAnalyticalMeasurementHandler` does after each step, `createSlot` uses them for all dates,
+but `createSlot` for fields only from the date of the state on. So within a step, `DSSTZonal` still uses those of the step before (`DSSTTesseral` and `DSSTThirdBody` have the same code). In the middle of a step of a day, the term of hx by J2 is 1.04e-5 for plain numbers,
+-7.58e-6 for those of a field, and 1.40e-6 with coefficients made for that date. The extended filter over mean elements thus takes derivatives of other terms than it uses. The port copies this.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

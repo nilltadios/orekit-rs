@@ -1,6 +1,7 @@
 //! Equinoctial elements, regular for circular and equatorial orbits (except retrograde equatorial ones).
 use super::{argument, mean_motion, Anomaly, Elements, Keplerian, Partials, Response};
 use crate::math::fast::{atan2, sin_cos, tan};
+use crate::math::matrix::least_squares;
 use crate::math::Vector3;
 use std::f64::consts::PI;
 
@@ -40,6 +41,21 @@ impl Equinoctial {
         let dx = factor * (-s + beta * ey * e_cos);
         let dy = factor * (c - beta * ex * e_cos);
         (u.scale(x) + v.scale(y), u.scale(dx) + v.scale(dy))
+    }
+
+    /// Acceleration if the elements have these rates, that of the mean longitude argument last.
+    pub(crate) fn acceleration(&self, mu: f64, rates: &[f64; 6]) -> Vector3 {
+        let (p, v) = self.position_velocity(mu);
+        let r2 = p.norm_sq();
+        let central = p.scale(-mu / (r2 * r2.sqrt()));
+        let mut other = *rates;
+        other[5] -= mean_motion(self.a, mu);
+        if other[..5].iter().all(|r| *r == 0.0) && other[5].abs() <= 1e-15 { return central; }
+        let partials = self.jacobian(Anomaly::Mean, mu, p, v).matrix();
+        let mut columns: [[f64; 6]; 6] = std::array::from_fn(|j| std::array::from_fn(|i| partials[i][j]));
+        let mut change = [0.0; 6];
+        if !least_squares(&mut columns, &mut other, &mut change, 0.0) { return central.scale(f64::NAN); }
+        central + Vector3::new(change[3], change[4], change[5])
     }
 
     /// Partial derivatives with the mean longitude argument.

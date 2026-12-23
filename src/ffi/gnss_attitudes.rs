@@ -63,7 +63,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_attitudes(ephemeris: &Ephemeris, law: &L
     };
     for ((&date, orbit), out) in dates.iter().zip(orbits).zip(out) {
         let [position, velocity, acceleration] = orbit.state;
-        let start = Satellite { date: orbit.date, position, velocity, acceleration, mu, clock: Clock::PERFECT };
+        let start = Satellite { date: orbit.date, position, velocity, acceleration, mu, clock: Clock::PERFECT, elements: None };
         let satellite = |date: Epoch| {
             let Satellite { position: p, velocity, acceleration, .. } = start.after(date.since(orbit.date))?;
             let r2 = p.norm_sq();
