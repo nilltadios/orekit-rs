@@ -108,6 +108,9 @@ impl Forces<'_> {
         a
     }
 
+    /// Acceleration of a GCRF state by all but the central attraction.
+    pub(crate) fn acceleration(&self, date: Epoch, y: &State, work: &mut Work) -> Vector3 { self.add_accelerations(date, y, work, &mut (), Vector3::ZERO) }
+
     /// Time derivative of a GCRF state.
     pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State { self.derivative_along(date, y, work, &mut ()) }
 

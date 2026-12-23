@@ -2,6 +2,8 @@
 //! orbit, can be integrated in steps of many hours.
 mod coefficients;
 mod hansen;
+mod quadrature;
+mod surface;
 mod tesseral;
 mod third_body;
 mod zonal;
@@ -9,13 +11,15 @@ pub use tesseral::Tesseral;
 pub use third_body::ThirdBody;
 pub use zonal::Zonal;
 
+use crate::atmosphere::Drag;
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::Earth;
 use crate::math::fast::{atan, normalize_angle, sin_cos};
 use crate::math::Vector3;
-use crate::propagation::{integrate, Failure, Problem, Steps};
+use crate::propagation::{self, integrate, Failure, Problem, Steps, Sunlight};
 use crate::time::Epoch;
 use std::f64::consts::PI;
+use surface::Surface;
 
 /// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
 /// hy) and mean longitude argument (rad), in this order.
@@ -37,31 +41,36 @@ pub struct Forces<'a> {
     pub earth: &'a Earth,
     /// Attraction of other bodies, with the gravitational coefficient of each.
     pub bodies: Option<(&'a Ephemeris, &'a [(Body, f64)])>,
+    /// Pressure of sunlight, with an ephemeris that has the Sun.
+    pub sunlight: Option<(Sunlight, &'a Ephemeris)>,
+    pub drag: Option<Drag<'a>>,
 }
 
 /// The averaged equations for orbits near one of them, which decides how many terms count.
-pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, bodies: Vec<(Body, ThirdBody)> }
+pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, bodies: Vec<(Body, ThirdBody)>, surface: Vec<Surface<'a>> }
 
 impl<'a> Averaged<'a> {
     /// `None` if the orbit is not an ellipse, or for tesseral harmonics of a very high degree.
-    pub fn new(forces: Forces<'a>, date: Epoch, first: Elements) -> Option<Self> {
-        let x = Auxiliary::new(first);
+    pub fn new(forces: Forces<'a>, date: Epoch, first: &State) -> Option<Self> {
+        let x = Auxiliary::of(first);
         if !x.is_elliptic() { return None; }
         Some(Self { forces, zonal: forces.zonal.map(|f| Zonal::new(f, &x, f.mu, to_inertial(forces.earth, date).apply(Vector3::PLUS_K))),
             tesseral: match forces.tesseral { Some((f, rate)) => Some(Tesseral::new(f, rate, &x, f.mu)?), None => None },
-            bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()) })
+            bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
+            surface: [forces.sunlight.map(|(light, e)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, forces.earth)), ..Default::default() }),
+                forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() })
     }
 
     /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse.
-    pub fn rates(&self, date: Epoch, elements: Elements) -> Elements {
-        let mut rates = self.perturbations(date, elements);
-        for (r, n) in rates.iter_mut().zip(newtonian(&Auxiliary::new(elements), self.forces.mu)) { *r += n; }
+    pub fn rates(&mut self, date: Epoch, state: &State) -> Elements {
+        let mut rates = self.perturbations(date, state);
+        for (r, n) in rates.iter_mut().zip(newtonian(&Auxiliary::of(state), self.forces.mu)) { *r += n; }
         rates
     }
 
     /// The same by all but the central attraction.
-    pub fn perturbations(&self, date: Epoch, elements: Elements) -> Elements {
-        let x = Auxiliary::new(elements);
+    pub fn perturbations(&mut self, date: Epoch, state: &State) -> Elements {
+        let x = Auxiliary::of(state);
         if !x.is_elliptic() { return [f64::NAN; 6]; }
         let Forces { mu, zonal, tesseral, .. } = self.forces;
         let mut sum = [0.0; 6];
@@ -76,6 +85,7 @@ impl<'a> Averaged<'a> {
             let moment = Moment::new(date);
             for (b, t) in &self.bodies { add(t.rates(&x, mu, e.position(*b, moment))); }
         }
+        for s in &mut self.surface { add(s.rates(&x, date, state)); }
         sum
     }
 }
@@ -89,14 +99,14 @@ struct Motion<'a> { averaged: Averaged<'a>, start: Epoch }
 
 impl Problem<7> for Motion<'_> {
     fn slope(&mut self, t: f64, y: &State) -> State {
-        let [a, k, h, q, p, l] = self.averaged.rates(self.start.shifted(t), std::array::from_fn(|i| y[i]));
+        let [a, k, h, q, p, l] = self.averaged.rates(self.start.shifted(t), y);
         [a, k, h, q, p, l, 0.0]
     }
 }
 
 /// Integrates mean elements (Dormand-Prince 8(5,3)); `output` gets those at the dates `wanted`, which go from the start towards the end.
 pub fn propagate(forces: Forces, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
-    let averaged = Averaged::new(forces, start, std::array::from_fn(|i| state[i])).ok_or(Failure::Singular)?;
+    let averaged = Averaged::new(forces, start, state).ok_or(Failure::Singular)?;
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     Ok(integrate(&mut Motion { averaged, start }, state, end.since(start), steps, &wanted, |i, y, _| output(i, y))?.y)
 }
@@ -122,6 +132,8 @@ impl Auxiliary {
         Self { a, k, h, q, p, longitude: normalize_angle(longitude, PI), e: (k * k + h * h).sqrt(), b: (1.0 - k2 - h2).sqrt(), c,
             f: axis(1.0 - p2 + q2, pq2, -px2), g: axis(pq2, 1.0 + p2 - q2, qx2), w: axis(px2, -qx2, 1.0 - p2 - q2) }
     }
+
+    fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
 
     fn is_elliptic(&self) -> bool { self.a > 0.0 && self.k * self.k + self.h * self.h < 1.0 }
 }

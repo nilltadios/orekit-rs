@@ -1,6 +1,7 @@
-//! Polynomials and their roots by Laguerre's method, with the rounding of Hipparchus' `PolynomialFunction`, `LaguerreSolver` and `Complex`.
-use super::fast::hypot;
+//! Polynomials and their roots, by Laguerre's method or by formulas, with the rounding of Hipparchus' `PolynomialFunction`, `LaguerreSolver` and `Complex`.
+use super::fast::{atan2, cbrt, cos, hypot};
 use super::vector::linear_combination;
+use std::f64::consts::PI;
 use std::ops::{Add, Div, Mul, Sub};
 
 /// Coefficients, the constant one first. The last one is not zero unless it is the only one.
@@ -141,6 +142,54 @@ fn root(c: &[Complex], initial: Complex, accuracy: f64, steps: &mut u32) -> Opti
         *steps += 1;
         if *steps > 100_000 { return None; }
     }
+}
+
+fn is_zero(x: f64) -> bool { x.abs() <= f64::from_bits(1) }
+
+/// Real roots of c[0] x^2 + c[1] x + c[2]. For these three functions, a leading zero makes the degree lower, and roots that are equal are repeated.
+fn real_quadratic_roots(c: [f64; 3]) -> Vec<f64> {
+    if is_zero(c[0]) { return if is_zero(c[1]) { vec![] } else { vec![-c[2] / c[1]] }; }
+    let (b, c) = (-0.5 * c[1] / c[0], c[2] / c[0]);
+    let d = b * b - c;
+    if d < 0.0 { return vec![]; }
+    if d > 0.0 {
+        let first = b + d.sqrt().copysign(b);
+        let second = c / first;
+        vec![f64::max(first, second), f64::min(first, second)]
+    } else { vec![b, b] }
+}
+
+fn real_cubic_roots([a, b, c, d]: [f64; 4]) -> Vec<f64> {
+    if is_zero(a) { return real_quadratic_roots([b, c, d]); }
+    let (b, c, d) = (-b / (3.0 * a), c / a, d / a);
+    let b2 = b * b;
+    let p = b2 - c / 3.0;
+    let q = b * (b2 - c * 0.5) - d * 0.5;
+    let discriminant = p * p * p - q * q;
+    if discriminant < 0.0 {
+        let first = cbrt(q + (-discriminant).sqrt().copysign(q));
+        let second = p / first;
+        vec![if p < 0.0 { b + 2.0 * q / (first * first + second * second - p) } else if p > 0.0 { b + first + second } else { b + first }]
+    } else if discriminant > 0.0 {
+        let (angle, size) = (atan2(discriminant.sqrt(), q) / 3.0, 2.0 * p.sqrt());
+        vec![b + size * cos(angle), b - size * cos(PI / 3.0 + angle), b - size * cos(PI / 3.0 - angle)]
+    } else {
+        let root = cbrt(q);
+        let (single, double) = (b + 2.0 * root, b - root);
+        if q < 0.0 { vec![double, double, single] } else { vec![single, double, double] }
+    }
+}
+
+pub fn real_quartic_roots([a, b, c, d, e]: [f64; 5]) -> Vec<f64> {
+    if is_zero(a) { return real_cubic_roots([b, c, d, e]); }
+    let (b, c, d, e) = (b / a, c / a, d / a, e / a);
+    let half = b * 0.5;
+    let Some(&z) = real_cubic_roots([1.0, -c, b * d - 4.0 * e, e * (4.0 * c - b * b) - d * d]).first() else { return vec![] };
+    let p = f64::max(z + half * half - c, 0.0).sqrt();
+    let q = f64::max(z * 0.5 * (z * 0.5) - e, 0.0).sqrt().copysign(half * z - d);
+    let mut roots = real_quadratic_roots([1.0, half - p, z * 0.5 - q]);
+    roots.extend(real_quadratic_roots([1.0, half + p, z * 0.5 + q]));
+    roots
 }
 
 #[cfg(test)]

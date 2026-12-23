@@ -49,7 +49,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | State transition matrices with all these forces, in Cartesian coordinates or elements; derivatives for the central attraction, drag and reflection coefficients and thrusts | `src/propagation/partials` | `PartialsParity` |
 | Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
 | Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
-| Mean equinoctial elements, propagated as by DSST: zonal harmonics, resonant tesseral harmonics, the square of J2, Moon and Sun | `src/dsst` | `MeanElementsParity` |
+| Mean equinoctial elements, propagated as by DSST: zonal harmonics, resonant tesseral harmonics, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
@@ -66,7 +66,7 @@ there either.
 Measurements have no corrections (modifiers), clock offsets or station offsets, nor derivatives for those, stations are not displaced by tides, and other forces than the central attraction are constant from the state given to the signal, as in Orekit.
 Orbit determination finds the orbit of one satellite, without manoeuvres, noise of a Kalman filter that varies, other parameters of forces or measurements than those named, outlier filters or the Levenberg-Marquardt optimizer.
 Probabilities of collision need both orbits in one inertial frame; the duration of the encounter is missing.
-Mean elements are propagated without drag, sunlight, manoeuvres and short-period terms, and gravity fields do not change with time.
+Mean elements are propagated without manoeuvres and short-period terms, and gravity fields do not change with time.
 Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration.
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only

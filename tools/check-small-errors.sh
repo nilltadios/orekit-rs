@@ -96,7 +96,7 @@ try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
 try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
 m=src/dsst/zonal.rs
 try MeanElements $m "const TOLERANCE: f64 = 1e-4;" "const TOLERANCE: f64 = 1e-3;"
-try MeanElements $m "c2 * g * (n + 1) as f64" "c2 * ((n + 1) as f64 * g)"
+try MeanElements $m "c2 * g * (n + 1) as f64" "c2 * g * ((n + 1) as f64 * (1.0 + f64::EPSILON))"
 m=src/dsst/tesseral.rs
 try MeanElements $m "e if e <= 0.02 => 4" "e if e <= 0.02 => 5"
 try MeanElements $m "j > 12.min(degree + 4)" "j > 14.min(degree + 4)"
@@ -104,7 +104,12 @@ try MeanElements $m "f64::max(10.0, 864000.0 / period)" "f64::max(11.0, 864000.0
 try MeanElements $m "let parity = if s < 0 && s % 2 != 0" "let parity = if s % 2 != 0"
 m=src/dsst/third_body.rs
 try MeanElements $m "1e-1 } else { 1.9e-6 }" "1e-1 } else { 1.9e-5 }"
-try MeanElements $m "e_powers.max(4)" "e_powers.min(2)"
+try MeanElements $m "f64::max(0.0025, 0.5 * x.e)" "f64::max(0.0025, x.e)"
+m=src/dsst/surface.rs
+try MeanElements $m "{ 6.0e-10 }" "{ 6.0e-9 }"
+try MeanElements $m "- lost[j];" ";"
+try MeanElements $m ".abs() >= 1.0e-6" ".abs() >= 1.0e-3"
+try MeanElements $m "TimeOffset::from_f64((self.true_to_mean(l) - x.longitude) / self.n).to_f64()" "(self.true_to_mean(l) - x.longitude) / self.n"
 m=src/dsst/hansen.rs
 try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs

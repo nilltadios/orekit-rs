@@ -1262,6 +1262,15 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Jacobi polynomials, each with other parameters, from several threads. */
+    static void jacobi() {
+        var messages = new java.util.concurrent.ConcurrentSkipListSet<String>();
+        long failed = java.util.stream.IntStream.range(0, 160000).parallel().filter(i -> {
+            try { org.hipparchus.analysis.polynomials.PolynomialsUtils.createJacobiPolynomial(1, i / 400, i % 400); return false; } catch (RuntimeException e) { return messages.add(e.toString()) || true; }
+        }).count();
+        System.out.printf("NEW-7  %d of 160000 Jacobi polynomials fail in several threads (varies): %s%n", failed, messages);
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1285,6 +1294,7 @@ public final class UpstreamFindings {
         gooding();
         collision();
         resonance();
+        jacobi();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

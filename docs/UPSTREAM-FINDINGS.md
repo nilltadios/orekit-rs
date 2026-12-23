@@ -355,6 +355,10 @@ looks for resonances between orbit and Earth once, at the start, and makes Hanse
 from the present period; if that rounds to another number, there are no coefficients. A transfer orbit with a perigee of 150 km, which drag lowers from a = 24346 km, fails after 53 days
 at 23144 km with a 20x20 field. The type OSCULATING, which has all coefficients, goes on. The port refuses such an orbit too, without the exception.
 
+**NEW-7. DSST with tesseral harmonics can fail when several propagators run in threads.** Hipparchus' `PolynomialsUtils.createJacobiPolynomial` keeps its coefficients in a
+static `HashMap` that is not protected, and `DSSTTesseral` calls it, through `JacobiPolynomials`, with a lock for each pair of parameters only. Threads that need new polynomials at the same time
+get a `NullPointerException` now and then: some 10 of 160,000 polynomials made in four threads, and once 47 of 200 orbits in `MeanElementsParity`, which fills the table in one thread since then.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
