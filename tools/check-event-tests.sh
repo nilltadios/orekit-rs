@@ -32,10 +32,11 @@ try src/events/geodetic.rs "< 1.0e-15" "< 1.0e-10" $e "highest latitude"
 try src/events/polygon.rs "low + width" "low + width * (1.0 + 1.0e-12)" $e "field of view,ground field"
 try src/events/live.rs "Same if up && g <= 0.0 => Positive" "Same if up && g < -1.0e-6 => Positive" $e "one direction"
 try src/events/live.rs "if up >= down { fast::max(a, b) } else { fast::min(a, b) }" "if up <= down { fast::max(a, b) } else { fast::min(a, b) }" $e "later or earlier"
-try src/events/live.rs "PI.copysign(delta)" "3.1f64.copysign(delta)" $e "position angle"
+try src/events/live.rs "fast::normalize_angle(raw, linear) - self.target" "fast::normalize_angle(raw - self.target, linear - self.target)" $e "position angle"
 try src/propagation/events.rs "(x <= 0.5 * d)" "(x <= 0.6 * d)" $e "date,node"
-try src/events/watching.rs "self.live { l.restart(); }" "self.live { let _ = l; }" $n
-try src/events/watching.rs "let rough = Some(self.rough?);
-        let frozen = self.detectors[k].measure.frozen();" "let rough = Some(self.rough?);
-        let frozen = false;" $n
+try src/events/watching.rs "live[k].value(&View { frozen, ..view })
+    }" "live[k].value(&View { frozen: false, ..view })
+    }" $n
+try src/propagation/events.rs "if let Some((t, g, _)) = self.last && t == at.0" "if let Some((t, g, _)) = self.last && (t == at.0 || t.since(at.0).abs() < 1.0e-6)" $n
+try src/events/watching.rs "self.live { l.restart(); }" "self.live { let _ = l; }" NumericalEventParity 8000 5
 exit $missed
