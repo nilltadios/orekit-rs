@@ -65,11 +65,15 @@ impl<'a> Averaged<'a> {
     }
 
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
-    fn again(self, date: Epoch, first: &State, short: bool) -> Option<Self> {
+    fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
+
+    fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool {
         let x = Auxiliary::of(first);
         let Forces { zonal, tesseral, earth, .. } = self.forces;
-        x.is_elliptic().then(|| Self { zonal: zonal.map(|f| Zonal::new(f, &x, f.mu, to_inertial(earth, date).apply(Vector3::PLUS_K), short)),
-            tesseral: tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, f.mu, short)), ..self })
+        if !x.is_elliptic() { return false; }
+        self.zonal = zonal.map(|f| Zonal::new(f, &x, f.mu, to_inertial(earth, date).apply(Vector3::PLUS_K), short));
+        self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, f.mu, short));
+        true
     }
 
     /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse.
@@ -136,13 +140,19 @@ pub(crate) type Interpolate<'s> = dyn FnMut(Epoch) -> (Epoch, State, State) + 's
 /// A mean orbit that can be followed step by step.
 pub(crate) struct Mean<'a> { motion: Motion<'a, 'a>, state: State }
 
-struct Walk<'a, F> { motion: Motion<'a, 'a>, see: F, stopped: bool }
+struct Walk<'a, F> { motion: Motion<'a, 'a>, see: F, begun: bool, stopped: bool }
 
 impl<F: FnMut(Epoch, &ShortPeriods, &mut Interpolate) -> bool> Problem<7> for Walk<'_, F> {
-    fn slope(&mut self, t: f64, y: &State) -> State { if self.stopped { [f64::NAN; 7] } else { self.motion.slope(t, y) } }
+    fn slope(&mut self, t: f64, y: &State) -> State {
+        if self.stopped { return [f64::NAN; 7]; }
+        let slope = self.motion.slope(t, y);
+        // Orekit's filters ask for the short-period terms only after the first slope, which changes the Hansen coefficients
+        if !self.begun { (self.begun, self.stopped) = (true, !self.motion.averaged.restart(self.motion.start, y, true)); }
+        slope
+    }
     fn every_point(&self) -> bool { self.motion.every_point() }
     fn accepted(&mut self, step: &mut Step<7>) {
-        let Self { motion, see, stopped } = self;
+        let Self { motion, see, stopped, .. } = self;
         if *stopped { return; }
         let start = motion.start;
         let end = start.shifted(step.t1);
@@ -174,8 +184,8 @@ impl<'a> Mean<'a> {
     /// Shows each step up to `end`: the date at which it ends, the short-period terms there, and the elements inside. Stops when `see` returns false.
     pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(Epoch, &ShortPeriods, &mut Interpolate) -> bool) -> Result<(), Failure> {
         let Motion { averaged, start, .. } = self.motion;
-        let averaged = averaged.again(start, &self.state, true).ok_or(Failure::Singular)?;
-        let mut walk = Walk { motion: Motion { averaged, start, short: None }, see, stopped: false };
+        let averaged = averaged.again(start, &self.state, false).ok_or(Failure::Singular)?;
+        let mut walk = Walk { motion: Motion { averaged, start, short: None }, see, begun: false, stopped: false };
         match integrate(&mut walk, &self.state, end.since(start), steps, &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
     }
 }
