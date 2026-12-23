@@ -513,7 +513,7 @@ try GravityFile $n "d * (1.0 / JULIAN_YEAR / factors[i])" "d * (1.0 / (JULIAN_YE
 try GravityFile $n "plain: !line.to_lowercase()" "plain: line.to_lowercase()"
 m=src/troposphere/delays.rs
 try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"
-try DelayPartials $m "a * 4.0 * b * (a2 + b * 3.0), b2" "b * 4.0 * a * (a2 + b * 3.0), b2"
+try DelayPartials $m "a2 * a2 + a2 * 12.0 * b" "a2 * a2 + b * 12.0 * a2"
 try DelayPartials $m "tan * canonical_b(h) * tan * CANONICAL_L0" "tan * tan * canonical_b(h) * CANONICAL_L0"
 try DelayPartials $m "w.pressure * (pow(x, 5.225 - 1.0) * x)" "w.pressure * pow(x, 5.225)"
 try DelayPartials $m "(h * dry + w * (self.delay - dry), w.v)" "(h * dry + w * self.delay - w * dry, w.v)"

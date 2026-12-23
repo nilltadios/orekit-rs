@@ -40,6 +40,7 @@ F150 to F152 are about models of the Earth's environment: the port copies F150, 
 F153 and F154 are about ways of a chaser around its target: the port gives only the position and velocity of F153, and copies F154.
 F155 to F162 are about optimal control: the port copies them except F155.
 NEW-1 is about ambiguities: the port copies it.
+NEW-2 is about delays with derivatives: the port copies it.
 
 ## Affects results
 
@@ -289,6 +290,9 @@ southernmost points are at -87.5 degrees, `getWeatherParameters` throws an `Arra
 **F51. Vienna grids (`ViennaModelCoefficientsLoader`) are not joined at the prime meridian.** Between the last longitude of the
 file and the first, values are extrapolated from one side, so they jump. At latitude 7.5 degrees, the zenith wet delay of
 the VMF1 file in the tests is 0.3204 m at longitude 359.9 degrees and 0.2920 m at 0. With the 5 degree VMF3 file it is 0.2396 and 0.2642 m.
+
+**NEW-2. Ionospheric delays have no derivatives for a satellite exactly at the zenith.** `EstimatedIonosphericModel.pathDelay` with `Gradient` gives a delay of 1.624 m there, but NaN for all derivatives, also for the one
+with respect to the content of the layer, which is 0.162 m per TECU for a satellite 1000 m beside. The elevation comes from `FieldVector3D.getDelta`, whose arc sine has no derivative at 1. The other models take it from there too.
 
 **F52. In IONEX maps, 9999 is used as a measurement.** The files say "9999, if no value available". With 9999 in place of the
 values around the North Pole in `gpsg0150.19i`, `GlobalIonosphereMapModel` gives a vertical delay of 162 m there for L1, instead of 1.5 m.
