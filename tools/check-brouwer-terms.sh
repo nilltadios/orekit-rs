@@ -14,6 +14,6 @@ changed=$(diff "$OREKIT_REPO/$file" "$dir/BrouwerLyddanePropagator.java" | rg -c
 javac -nowarn -d "$dir/out" -cp "$OREKIT_CP" "$dir/BrouwerLyddanePropagator.java"
 for with in "$dir/none" "$dir/out"; do
   [ "$with" = "$dir/out" ] && echo "--- with the three terms changed" || echo "--- Orekit as it is"
-  java --enable-native-access=ALL-UNNAMED -Dorekit.rs.lib="$PWD/target/release/liborekit_rs.so" -Dorekit.data="$OREKIT_DATA" \
+  java --enable-native-access=ALL-UNNAMED -Dorekit.rs.lib="$PWD/target/release/$OREKIT_RS_LIB" -Dorekit.data="$OREKIT_DATA" \
     -Dorekit.repo="$OREKIT_REPO" -cp "$with:bridge/out:$OREKIT_CP" org.orekit.rust.UpstreamFindings | rg '^F15'
 done

@@ -6,7 +6,7 @@ import java.nio.file.Path;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** Loads liborekit_rs.so and binds its functions (path from -Dorekit.rs.lib). */
+/** Loads the Rust library and binds its functions (path from -Dorekit.rs.lib). */
 public final class Native {
     static final int ABI = 31;
     private static final Linker LINKER = Linker.nativeLinker();
