@@ -105,6 +105,7 @@ pub enum Object {
 }
 
 /// The world in which satellites move.
+#[derive(Clone, Copy)]
 pub struct Scene<'a> {
     pub earth: &'a Earth,
     /// Speed up the frames; `None` for results bit-identical to Orekit's exact frames.
@@ -251,7 +252,7 @@ impl<'a> View<'a> {
             Object::Body(b) => {
                 if let (Frame::Moon, Some(e)) = (to, self.scene.ephemeris) {
                     // Orekit adds up the origins first
-                    let (origin, p) = e.about_origin(*b, Moment::new(self.date));
+                    let [origin, p] = e.about_origin(*b, Moment::new(self.date));
                     let t = self.sky.place(self.scene, Frame::Gcrf, to);
                     return Transform { translation: origin + t.translation, ..t }.position(p);
                 }

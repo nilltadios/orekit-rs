@@ -2,6 +2,7 @@
 //! attoseconds, and a choice as its number in the order of the `match` that reads it.
 use super::analytical::Models;
 use super::maneuvers::{attitude, propagate_maneuvers, Maneuver};
+use super::partials::Derivatives;
 use super::{Context, Job, Settings};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
@@ -266,13 +267,15 @@ impl Watched<'_> {
 
 /// Propagates like `orekit_rs_propagate_maneuvers` while the detectors in `watcher` look for events, which may stop a satellite: its
 /// job then holds the state there. Returns the events by satellite, in the order they were met, to be freed with
-/// `orekit_rs_events_free`; null if something is not understood or a detector cannot be used in numerical propagation.
+/// `orekit_rs_events_free`; null if something is not understood or a detector cannot be used in numerical propagation. Unless `tangents` is null, it gets the derivatives of
+/// `orekit_rs_propagate_partials` for `wanted` parameters.
 /// # Safety
-/// As for `orekit_rs_propagate_maneuvers` and `orekit_rs_events_find`.
+/// As for `orekit_rs_propagate_partials` and `orekit_rs_events_find`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
-    out: *mut [f64; 7], calls: *mut i64, maneuvers: usize, plan: *const Maneuver, watcher: &Watcher, count: &mut i64) -> *mut EventRow {
+    out: *mut [f64; 7], calls: *mut i64, maneuvers: usize, plan: *const Maneuver, watcher: &Watcher, count: &mut i64, wanted: usize, parameters: *const i32, tangents: *mut f64) -> *mut EventRow {
+    let Some(parameters) = (unsafe { super::partials::read(wanted, parameters) }) else { return std::ptr::null_mut() };
     let span = super::span(unsafe { slice::from_raw_parts(jobs, n) });
     let (orbits, grids) = (unsafe { watcher.others.orbits() }, span.and_then(|(a, b)| grids(set.fast != 0, a, b)));
     let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
@@ -282,7 +285,8 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
     let tables = quick.and_then(|(a, b)| self::grids(true, a, b));
     let rough = tables.as_ref().map(|g| Scene { grids: Some(g), ..scene });
     let watch = Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) };
-    if unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, Some(&watch)) } < 0 { return std::ptr::null_mut(); }
+    let derivatives = (!tangents.is_null()).then(|| unsafe { Derivatives::new(&parameters, n, dates, tangents) });
+    if unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, derivatives, Some(&watch)) } < 0 { return std::ptr::null_mut(); }
     let mut rows = watch.rows.into_inner().unwrap();
     rows.sort_by_key(|r| r.satellite);
     hand_over(rows, count)

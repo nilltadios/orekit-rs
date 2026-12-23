@@ -1,16 +1,16 @@
 //! Less common forces. They arrive as a list of integers, as detectors do; an object stands there as its address.
 use super::events::Reader;
-use super::maneuvers::{attitude, collect, Maneuver};
+use super::maneuvers::attitude;
 use crate::attitude::Attitude;
-use super::{propagate_batch, Context, Job, Settings};
+use super::{Context, Settings};
 use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Atmosphere, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Fleet, Scene};
 use crate::forces::{gravity, Changed, Craft, Direction, Empirical, Engine, Facing, Force, Ground, Hiding, Hull, Light, More, Panel, Panels, Place, Rediffused, Satellite,
-    Segment, Shadow, Size, SmallImpulse, Solar, Spans, Thrust, Trigger};
+    Segment, Shadow, Size, SmallImpulse, Solar, Spans, Surface, Thrust, Trigger};
 use crate::math::{Rotation, Vector3};
-use crate::propagation::Cost;
+use crate::propagation::{of_force, Cost};
 use crate::time::Epoch;
 use std::slice;
 
@@ -44,7 +44,7 @@ impl<'a> Forces<'a> {
 
     fn hull(&mut self) -> Option<Hull<'a>> {
         Some(match self.code.int()? {
-            0 => Hull::Sphere { area: self.code.double()?, coefficient: self.code.double()? },
+            0 => Hull::Sphere { factor: 1.0, area: self.code.double()?, coefficient: self.code.double()? },
             3 => Hull::Panels(self.panels()?),
             _ => return None,
         })
@@ -72,10 +72,11 @@ impl<'a> Forces<'a> {
     fn craft(&mut self) -> Option<Craft<'a>> {
         if let Some(3) = self.code.peek() { self.code.int(); return Some(Craft::Panels(self.panels()?)); }
         let c = &mut self.code;
+        let sphere = |area, surface| Craft::Sphere { factor: 1.0, area, surface };
         Some(match c.int()? {
-            0 => Craft::sphere(c.double()?, c.double()?),
-            1 => Craft::classical(c.double()?, c.double()?, c.double()?),
-            2 => Craft::cnes95(c.double()?, c.double()?, c.double()?),
+            0 => sphere(c.double()?, Surface::Single { reflection: c.double()? }),
+            1 => sphere(c.double()?, Surface::Classical { absorption: c.double()?, specular: c.double()? }),
+            2 => sphere(c.double()?, Surface::Cnes95 { absorption: c.double()?, specular: c.double()? }),
             _ => return None,
         })
     }
@@ -197,30 +198,25 @@ impl<'a> Forces<'a> {
     }
 }
 
-/// The same as `orekit_rs_propagate_maneuvers`, with less common forces for each satellite. Returns -4 if they are not
-/// understood.
+/// The less common forces on each of `n` satellites, or nothing if there are none at all; `None` if they are not understood.
 /// # Safety
-/// As for `orekit_rs_propagate_maneuvers`; `code` must point to `length` integers, and an address among them to solar indices.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_propagate_forces(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
-    out: *mut [f64; 7], calls: *mut i64, count: usize, maneuvers: *const Maneuver, length: usize, code: *const i64) -> i64 {
-    let maneuvers = if count == 0 { &[] } else { unsafe { slice::from_raw_parts(maneuvers, count) } };
-    let Some(all) = collect(ctx, set, n, maneuvers) else { return -2 };
-    let Some(more) = Forces::read(ctx, set, unsafe { slice::from_raw_parts(code, length) }, n) else { return -4 };
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, &more, None, None) }
+/// `set.forces` must point to as many integers as it says, and an address among them to solar indices.
+pub(super) unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings<'a>, n: usize) -> Option<Vec<More<'a>>> {
+    if set.forces_length == 0 { return Some(Vec::new()); }
+    Forces::read(ctx, set, unsafe { slice::from_raw_parts(set.forces, set.forces_length) }, n)
 }
 
-/// Accelerations (m/s^2) by each of the forces on one satellite, for `n` states (x, y, z, vx, vy, vz, mass) in GCRF. Returns
+/// Accelerations (m/s^2) by each of the less common forces on one satellite, for `n` states (x, y, z, vx, vy, vz, mass) in GCRF. Returns
 /// -4 if the forces are not understood.
 /// # Safety
-/// `code` must be as for `orekit_rs_propagate_forces`, `epochs` to `n` dates, `states` to `n` states and `out` to a vector for each state and
+/// `epochs` must point to `n` dates, `states` to `n` states and `out` to a vector for each state and
 /// force.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Settings, length: usize, code: *const i64, n: usize, epochs: *const Epoch,
+pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Settings, n: usize, epochs: *const Epoch,
     states: *const [f64; 7], out: *mut Vector3) -> i64 {
-    let Some(all) = Forces::read(ctx, set, unsafe { slice::from_raw_parts(code, length) }, 1) else { return -4 };
+    let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
+    if all.is_empty() { return 0; }
     let More { forces, scene } = &all[0];
     let mut seasons = Seasons::default();
     if forces.is_empty() { return 0; }
@@ -230,6 +226,33 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation) };
         for (force, out) in forces.iter().zip(out) { *out = force.acceleration(&s, &ground, &mut seasons); }
+    }
+    0
+}
+
+/// Derivatives of the same accelerations, for each state and force: 18 with respect to position and velocity, by rows for the components, and then 3 for each of
+/// `count` parameters, numbered as in `ffi::partials`. NaN where they are not known; -3 for unknown parameters.
+/// # Safety
+/// As above, with `parameters` pointing to `count` numbers and `out` to `(18 + 3 * count) * n` doubles for each force.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settings, n: usize, epochs: *const Epoch, states: *const [f64; 7],
+    count: usize, parameters: *const i32, out: *mut f64) -> i64 {
+    let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
+    let Some(parameters) = (unsafe { super::partials::read(count, parameters) }) else { return -3 };
+    let Some(More { forces, scene }) = all.first().filter(|m| !m.forces.is_empty()) else { return 0 };
+    let size = 18 + 3 * count;
+    let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len() * size)) };
+    let mut seasons = Seasons::default();
+    for ((&date, y), out) in epochs.iter().zip(states).zip(out.chunks_exact_mut(size * forces.len())) {
+        let ground = Ground { earth: &ctx.earth, spin: ctx.earth.gcrf_to_itrf(date, None) };
+        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
+        let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation) };
+        for (i, (force, out)) in forces.iter().zip(out.chunks_exact_mut(size)).enumerate() {
+            if !force.differentiable(i, &parameters, false) { out.fill(f64::NAN); continue; }
+            let (state, columns) = of_force(&parameters, i, force, &s, &scene.attitude, &ground, &mut seasons);
+            for (o, d) in out.iter_mut().zip(state.as_flattened().iter().chain(columns.as_flattened())) { *o = *d; }
+        }
     }
     0
 }

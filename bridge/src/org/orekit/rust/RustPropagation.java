@@ -16,7 +16,7 @@ public final class RustPropagation {
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE_MANEUVERS = Native.bind("orekit_rs_propagate_maneuvers", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
-    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4;
+    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4 + 16;
 
     /**
      * What all satellites have in common.
@@ -33,10 +33,11 @@ public final class RustPropagation {
      * @param angle the angle in it; Orekit's default is ECCENTRIC
      * @param elements the jobs and results hold these variables instead of Cartesian states; see {@link #pack}
      * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
+     * @param forces the less common ones on each job, or none at all
      */
     public record Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
         double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides,
-        OrbitParamsType variables, PositionAngleType angle, boolean elements) {
+        OrbitParamsType variables, PositionAngleType angle, boolean elements, List<RustForces.More> forces) {
         public Settings {
             if (tides != null && tides.solid && ephemeris == null) throw new IllegalArgumentException("solid tides need an ephemeris");
         }
@@ -44,7 +45,7 @@ public final class RustPropagation {
         /** Cartesian integration. */
         public Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
             double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides) {
-            this(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, false);
+            this(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, false, List.of());
         }
 
         /** Cartesian integration without tides. */
@@ -55,8 +56,14 @@ public final class RustPropagation {
 
         /** The same forces, integrating other variables. */
         public Settings integrating(OrbitParamsType variables, PositionAngleType angle, boolean elements) {
-            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements);
+            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces);
         }
+
+        /** The same with less common forces, those of each job. */
+        public Settings with(List<RustForces.More> forces) {
+            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces);
+        }
+
         /** Gravity field only. */
         public static Settings of(RustGravity gravity, double mu, boolean fast, int threads) {
             return new Settings(gravity, null, Set.of(), false, null, 4, mu, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 1000, fast, threads);
@@ -123,11 +130,15 @@ public final class RustPropagation {
         t.set(ADDRESS, 88, set.tides == null ? MemorySegment.NULL : set.tides.handle);
         int[] integrated = {RustElements.id(set.variables), RustElements.id(set.angle), set.elements ? 1 : 0};
         MemorySegment.copy(integrated, 0, t, JAVA_INT, 96, 3);
+        long[] code = set.forces.isEmpty() ? new long[0] : RustEvents.code(set.forces.toArray());
+        t.set(ADDRESS, 112, arena.allocateFrom(JAVA_LONG, code));
+        t.set(JAVA_LONG, 120, code.length);
         return t;
     }
 
     static Result run(Settings set, List<Job> jobs, List<AbsoluteDate> dates, Call call) {
         int n = jobs.size(), m = dates.size();
+        if (!set.forces.isEmpty() && set.forces.size() != n) throw new IllegalArgumentException("one list of forces per job");
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment s = arena.allocate((long) JOB * n, 8), calls = arena.allocate(JAVA_LONG), out = arena.allocate(56L * n * m, 8), t = write(arena, set);
             for (int i = 0; i < n; i++) {

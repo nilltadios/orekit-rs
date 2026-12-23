@@ -65,7 +65,7 @@ impl Filter<'_> {
     /// Like [`Filter::update`], by a spread of orbits.
     pub fn update_unscented(&mut self, o: &Observation, spread: &Spread) -> Result<Filtered, Unfit> {
         let model = self.model;
-        let (known, width) = (6 + model.coefficients().len(), o.quantity.width());
+        let (known, width) = (6 + model.parameters.len(), o.quantity.width());
         let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
         let prior = points.clone();
         // Orekit burns the propellant once for each orbit, as the mass after one of them is that before the next (F100 in docs/UPSTREAM-FINDINGS.md)
@@ -73,8 +73,8 @@ impl Filter<'_> {
         for point in points.iter_mut().rev() {
             let (mut state, parameters) = self.values(point, known);
             state[6] = mass;
-            let burns = model.maneuvers(&parameters);
-            let end = propagate(&model.forces(&parameters, burns.as_ref()), Variables::Cartesian, self.date, &state, o.date, &model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
+            let changed = model.changed(&parameters);
+            let end = propagate(&model.forces(&changed), Variables::Cartesian, self.date, &state, o.date, &model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
             mass = end[6];
             for ((x, y), u) in point.iter_mut().zip(end).zip(&self.unknowns).take(6) { *x = (y - u.value) / u.scale; }
         }
@@ -140,7 +140,7 @@ impl Filter<'_> {
             let given = *x;
             *x = rounded(given, u);
             // Orekit rounds once more when it makes a propagator
-            u.value + u.scale * if i < known { *x } else { given }
+            u.at(if i < known { *x } else { given })
         }).collect();
         let parameters = values.split_off(6);
         let mut state = self.state;

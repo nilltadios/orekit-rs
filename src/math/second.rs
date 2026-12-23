@@ -1,6 +1,6 @@
 //! Numbers that carry their first and second time derivatives, with the rounding of Hipparchus' `UnivariateDerivative2`.
 use super::fast::{acos, asin, atan, atan2, scalb, sin_cos};
-use super::gradient::Real;
+use super::gradient::{Real, Triple};
 use super::vector::{linear_combination, Vector3};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -93,6 +93,10 @@ impl Real for Second {
         }
     }
     fn under(self, c: f64) -> Self { self.inverse() * c }
+    fn polar(self, x: Self) -> Self { self.atan2(x) }
+    fn moved(Triple([x, y, z]): Triple<Self>, position: impl Fn(Vector3) -> Vector3, change: impl Fn(Vector3) -> Vector3) -> Triple<Self> {
+        Triple(Self::vector(position(Vector3::new(x.v, y.v, z.v)), change(Vector3::new(x.d, y.d, z.d)), change(Vector3::new(x.dd, y.dd, z.dd))))
+    }
     fn asin(self) -> Self {
         let inverse = 1.0 / (1.0 - self.v * self.v);
         let slope = inverse.sqrt();

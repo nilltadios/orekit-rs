@@ -10,12 +10,12 @@ pub enum Limit { Start, Stop, Median, Duration }
 /// The interval from a start to a stop, or around the middle. A change of one of the four that is selected moves the others
 /// that depend on it, by the same rules as in Orekit; the others can be set, too, but then nothing else changes.
 #[derive(Clone, Copy, Debug)]
-pub struct Driven { start: Epoch, stop: Epoch, median: Epoch, values: [f64; 4], selected: [bool; 4] }
+pub struct Driven { start: Epoch, stop: Epoch, values: [f64; 4], selected: [bool; 4] }
 
 impl Driven {
     pub fn new(start: Epoch, stop: Epoch) -> Self {
         let duration = stop.since(start);
-        Self { start, stop, median: start.shifted(0.5 * duration), values: [0.0, 0.0, 0.0, duration], selected: [false; 4] }
+        Self { start, stop, values: [0.0, 0.0, 0.0, duration], selected: [false; 4] }
     }
     pub fn around(median: Epoch, duration: f64) -> Self { Self::new(median.shifted(-0.5 * duration), median.shifted(0.5 * duration)) }
 

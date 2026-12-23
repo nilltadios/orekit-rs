@@ -27,8 +27,9 @@ impl Sunlight {
     pub const EVENTS: [Event; 2] = [Event { max_check: 60.0, threshold: 1.0e-7, max_calls: 100, action: Action::ResetDerivatives }; 2];
 
     /// Zero when event 0 (umbra) or 1 (penumbra) occurs.
-    pub fn switch(event: usize, a: &Angles) -> f64 {
-        if event == 0 { a.separation - a.earth + a.sun + -MARGIN } else { a.separation - a.earth - a.sun + MARGIN }
+    pub(crate) fn switch<T: Real>(event: usize, a: &Angles<T>) -> T {
+        let g = a.separation - a.earth;
+        if event == 0 { g + a.sun + T::constant(-MARGIN) } else { g - a.sun + T::constant(MARGIN) }
     }
 
     /// Acceleration for positions in an inertial frame.
@@ -47,13 +48,11 @@ impl Sunlight {
     pub fn angles(&self, satellite: Vector3, sun: Vector3) -> Angles { self.angles_of(satellite.into(), sun.into()) }
 
     pub(super) fn angles_of<T: Real>(&self, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
-        Self::hidden_of(&Ellipsoid { radius: self.radius, flattening: self.flattening }, SUN_RADIUS, satellite, sun)
+        Self::hidden(&Ellipsoid { radius: self.radius, flattening: self.flattening }, SUN_RADIUS, satellite, sun)
     }
 
     /// The same for any ellipsoid that may hide a body of some radius; both positions are in the frame of the ellipsoid.
-    pub(crate) fn hidden(by: &Ellipsoid, radius: f64, satellite: Vector3, sun: Vector3) -> Angles { Self::hidden_of(by, radius, satellite.into(), sun.into()) }
-
-    fn hidden_of<T: Real>(by: &Ellipsoid, radius: f64, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
+    pub(crate) fn hidden<T: Real>(by: &Ellipsoid, radius: f64, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
         let limb = Self::limb(by, satellite, sun);
         let (to_sun, to_limb) = (satellite - sun, satellite - limb);
         let radius = to_sun.norm().under(radius).asin();

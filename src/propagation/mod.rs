@@ -14,8 +14,8 @@ pub use icgem::GravityFile;
 pub(crate) use maneuvers::G0;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Step, Steps};
-pub use partials::{propagate_with_partials, Parameter, Tangent};
-pub(crate) use partials::{follow, reach, Snapshot};
+pub use partials::{propagate_watching_with_partials, propagate_with_partials, Parameter, Tangent};
+pub(crate) use partials::{air, follow, of_force, pointing, reach, Snapshot};
 pub use sunlight::Sunlight;
 pub use variables::Variables;
 
@@ -49,7 +49,7 @@ pub struct Forces<'a> {
     pub sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>,
     pub drag: Option<Drag<'a>>,
     pub tides: Option<Tides<'a>>,
-    /// Less common forces. Not for propagation with derivatives.
+    /// Less common forces.
     pub more: Option<&'a More<'a>>,
     pub maneuvers: Option<&'a Maneuvers<'a>>,
 }
@@ -89,7 +89,7 @@ impl Forces<'_> {
             for &(body, gm) in bodies {
                 let at = ephemeris.position(body, moment);
                 a = a + third_body(p, at, gm);
-                along.third_body(p, at, gm, || ephemeris.position_velocity(body, moment).1);
+                along.third_body(p, body, at, gm, || ephemeris.position_velocity(body, moment).1);
             }
         }
         if self.relativity {
@@ -115,14 +115,10 @@ impl Forces<'_> {
             let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY };
             if more.oriented() { s.attitude = more.scene.attitude.rotation(p, v, || self.to_earth_fixed(more.scene.earth, date, work).rotation); }
             for (i, force) in more.forces.iter().enumerate() {
-                if let Force::Engine(e) = force {
-                    if !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
-                    let q = e.attitude.as_ref().map_or(s.attitude, |law| law.rotation(p, v, || self.to_earth_fixed(more.scene.earth, date, work).rotation));
-                    a = a + e.acceleration(date, y[6], q);
-                    continue;
-                }
-                let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, force.turns(), date, work) };
+                if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
+                let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };
                 a = a + force.acceleration(&s, &ground, &mut work.seasons);
+                along.more(i, force, &s, &more.scene.attitude, &ground, &mut work.seasons);
             }
         }
         if let Some(m) = self.maneuvers { a = self.add_thrust(m, date, y, work, along, a); }
@@ -212,6 +208,9 @@ impl<'a, 'w> Motion<'a, 'w> {
         // Orekit gets the detectors ready again after that
         restart(&mut self.watchers);
     }
+
+    /// Whether the orbit cannot be followed, or a detector had no value somewhere.
+    fn lost(&self) -> bool { self.left_range || self.watchers.iter().flatten().any(Watching::broken) || self.watching.as_ref().is_some_and(|w| w.broken()) }
 }
 
 impl Motion<'_, '_> {
@@ -359,11 +358,7 @@ pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, star
     let mut motion = Motion::new(forces, variables, start, forward, watching)?;
     motion.begin(state);
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
-    let Motion { left_range, watching, watchers, .. } = motion;
-    if left_range || watchers.iter().flatten().any(Watching::broken) { return Err(Failure::Singular); }
-    if let (Ok(o), Some(w)) = (&outcome, watching) {
-        if w.broken() { return Err(Failure::Singular); }
-        w.end(o.t);
-    }
+    if motion.lost() { return Err(Failure::Singular); }
+    if let (Ok(o), Some(w)) = (&outcome, motion.watching) { w.end(o.t); }
     outcome
 }

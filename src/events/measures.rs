@@ -7,7 +7,7 @@ use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::ground::Station;
 use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, tan, to_degrees, to_radians, TWO_PI};
 use crate::math::{roots, Vector3};
-use crate::propagation::sunlight::Sunlight;
+use crate::propagation::sunlight::{Angles, Sunlight};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Bending of light by the air at sea level (`EarthStandardAtmosphereRefraction`).
@@ -162,7 +162,7 @@ impl Measure {
             }
             Self::Night { station, sun, dusk, air } => dusk - seen(s.station(station).elevation(s.object(sun, Frame::Own)), air),
             Self::Eclipse { light, radius, by, body, umbra, margin } => {
-                let a = Sunlight::hidden(body, *radius, s.position(*by), s.object(light, *by));
+                let a: Angles = Sunlight::hidden(body, *radius, s.position(*by).into(), s.object(light, *by).into());
                 // Orekit refuses points inside the body
                 let g = (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin;
                 if g.is_nan() { s.fail() } else { g }

@@ -1,8 +1,9 @@
 package org.orekit.rust;
 
-import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
+import java.util.stream.IntStream;
 import org.hipparchus.linear.*;
 import org.orekit.time.AbsoluteDate;
 
@@ -31,6 +32,13 @@ public final class RustPartials {
         public static final Parameter EPOCH = new Parameter(-1);
         /** Thrust of burn number {@code i} of each satellite, for a constant rate of change of the mass, as in Orekit. */
         public static Parameter thrust(int i) { return new Parameter(3 + i); }
+        /** Factors of drag and of light on panels, and the coefficient of absorption; as above, those of all forces that have it. */
+        public static final Parameter DRAG_FACTOR = new Parameter(-2), LIGHT_FACTOR = new Parameter(-3), ABSORPTION = new Parameter(-4);
+        /** Attraction coefficient of another body, in all forces that have it. */
+        public static Parameter attraction(RustEphemeris.Body body) { return new Parameter(-10 - body.ordinal()); }
+        /** Parameter {@code k} that only the less common force {@code i} of each satellite has: in the order of its parameters in Orekit, without the shared ones above.
+         * For hulls that follow each other in time, 2j is the drag factor of hull j and 2j + 1 its drag coefficient, but the first hull has the shared ones. */
+        public static Parameter of(int i, int k) { return new Parameter(1 << 30 | i << 16 | k); }
     }
 
     /**
@@ -61,6 +69,10 @@ public final class RustPartials {
         double[][] tangents = new double[jobs.size()][];
         var states = RustManeuvers.run(c, set, jobs, maneuvers, dates, parameters.stream().mapToInt(Parameter::id).toArray(), tangents);
         return new Result(states, parameters.size(), tangents);
+    }
+
+    static MemorySegment write(Arena arena, List<Parameter> parameters) {
+        return arena.allocateFrom(ValueLayout.JAVA_INT, IntStream.concat(parameters.stream().mapToInt(Parameter::id), IntStream.of(0)).toArray());
     }
 
     /** The same without manoeuvres. */

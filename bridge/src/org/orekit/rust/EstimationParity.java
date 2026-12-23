@@ -228,10 +228,11 @@ public final class EstimationParity {
     }
 
     /** State, root mean square, parameters, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
-    static double[] orekit(Case c, List<ForceModel> forces) {
-        var estimator = new BatchLSEstimator(c.method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), c.builder(forces));
-        List<ObservedMeasurement<?>> all = c.measurements();
-        estimator.setParametersConvergenceThreshold(c.threshold);
+    static double[] orekit(Case c, List<ForceModel> forces) { return orekit(c.builder(forces), c.measurements(), c.method, c.threshold); }
+
+    static double[] orekit(NumericalPropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold) {
+        var estimator = new BatchLSEstimator(method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), builder);
+        estimator.setParametersConvergenceThreshold(threshold);
         estimator.setMaxIterations(12);
         estimator.setMaxEvaluations(20);
         for (var m : all) estimator.addMeasurement(m);
@@ -271,21 +272,26 @@ public final class EstimationParity {
 
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
     static Smoothed orekitFilter(Case c, List<ForceModel> forces, boolean unscented) {
-        List<ObservedMeasurement<?>> given = c.measurements(), all = given.subList(0, c.filtered(unscented));
+        return orekitFilter(c.builder(forces), c.measurements(), c.filtered(unscented), c.covariance, c.noise, unscented ? c.spread : null);
+    }
+
+    /** @param spread null for an extended filter */
+    static Smoothed orekitFilter(NumericalPropagatorBuilder builder, List<ObservedMeasurement<?>> given, int first, double[][] covariance, double[][] added, Spread spread) {
+        List<ObservedMeasurement<?>> all = given.subList(0, first);
         var parameters = new ParameterDriversList();
         for (var m : given) for (var d : m.getParametersDrivers()) if (d.isSelected()) parameters.add(d);
         parameters.sort();
-        var noise = new ConstantProcessNoise(MatrixUtils.createRealMatrix(c.covariance), MatrixUtils.createRealMatrix(c.noise));
-        int n = c.covariance.length;
+        var noise = new ConstantProcessNoise(MatrixUtils.createRealMatrix(covariance), MatrixUtils.createRealMatrix(added));
+        int n = covariance.length;
         AbstractKalmanEstimator estimator;
         Function<ObservedMeasurement<?>, Propagator[]> step;
-        if (unscented) {
-            var spread = c.spread.alpha() == 0 ? new JulierUnscentedTransform(n, c.spread.kappa()) : new MerweUnscentedTransform(n, c.spread.alpha(), c.spread.beta(), c.spread.kappa());
-            var filter = new UnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(c.builder(forces), noise).unscentedTransformProvider(spread).build();
+        if (spread != null) {
+            var transform = spread.alpha() == 0 ? new JulierUnscentedTransform(n, spread.kappa()) : new MerweUnscentedTransform(n, spread.alpha(), spread.beta(), spread.kappa());
+            var filter = new UnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(builder, noise).unscentedTransformProvider(transform).build();
             estimator = filter;
             step = filter::estimationStep;
         } else {
-            var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(c.builder(forces), noise).build();
+            var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(builder, noise).build();
             estimator = filter;
             step = filter::estimationStep;
         }
@@ -316,7 +322,11 @@ public final class EstimationParity {
     static double[] join(double[]... parts) { return Arrays.stream(parts).flatMapToDouble(Arrays::stream).toArray(); }
 
     static double[] rust(RustContext ctx, RustPropagation.Settings set, Case c, double area) {
-        Fit f = RustEstimation.fit(ctx, set, job(set, c, area), model(set, c), c.rust, c.method, c.threshold, 12, 20);
+        return numbers(RustEstimation.fit(ctx, set, job(set, c, area), model(set, c), c.rust, c.method, c.threshold, 12, 20));
+    }
+
+    /** In the order of {@link #orekit}. */
+    static double[] numbers(Fit f) {
         if (f.iterations() < 0) return new double[] {Double.NaN, f.iterations()};
         return join(new double[] {f.iterations()}, f.state(), new double[] {f.rms()}, f.parameters(), f.covariance(), join(f.estimates()));
     }

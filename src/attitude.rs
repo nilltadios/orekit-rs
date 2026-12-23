@@ -61,14 +61,15 @@ pub(crate) fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotatio
 }
 
 fn pointing(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
-    let [q0, q1, q2, q3] = towards::<f64>(target.into(), p.into(), v.into());
+    let [q0, q1, q2, q3] = towards::<f64>(target.into(), p.into(), v.into(), false);
     Rotation::new(q0, q1, q2, q3)
 }
 
-/// Quaternion to axes with Z towards the target and the velocity in the XZ plane.
-pub(crate) fn towards<T: Real>(target: Triple<T>, p: Triple<T>, v: Triple<T>) -> [T; 4] {
-    let sight = (target - p).normalize();
-    let normal = sight.cross(v).normalize();
+/// Quaternion to axes with Z towards the target and the velocity in the XZ plane; `moving` as Orekit computes it together with its rate.
+pub(crate) fn towards<T: Real>(target: Triple<T>, p: Triple<T>, v: Triple<T>, moving: bool) -> [T; 4] {
+    let line = target - p;
+    let sight = line.normalize();
+    let normal = if moving { line } else { sight }.cross(v).normalize();
     let c = sight.cross(normal).normalize();
     let b = c.cross(sight).normalize();
     from_axes([c.0.map(|c| -c), b.0, sight.normalize().0])

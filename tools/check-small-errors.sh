@@ -16,6 +16,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
   [[ $test == Partials ]] && cases="epoch 12"
+  [[ $test == ForcePartials ]] && cases=100
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -271,13 +272,13 @@ try Force $m "let five = 5.0 * (p.z * p.z) / r2;" "let five = 5.0 * (p.z * p.z /
 try Force src/bodies.rs "2.0 * t * old[k] + (2 * k) as f64 * old[k - 1] - older[k]" "2.0 * (t * old[k] + k as f64 * old[k - 1]) - older[k] * (1.0 + f64::EPSILON)"
 try Force src/bodies.rs "-moon.0.scale(k) + (barycenter.0 - sun.0)" "(barycenter.0 - moon.0.scale(k)) - sun.0"
 m=src/forces/light.rs
-try Force $m "translation: origin + frame.translation, ..frame }.position(p)" "..frame }.position(origin + p)"
-try Force $m "sum -= (1.0 - lit_fraction(&both)) * (both.sun * both.sun) / sun;" "sum -= (1.0 - lit_fraction(&both)) * ((both.sun * both.sun) / sun);"
+try Force $m "translation: origin + frame.translation, ..frame }.position(sun)" "..frame }.position(origin + sun)"
+try Force $m "(T::ONE - lit_fraction(&both)) * (both.sun * both.sun) / sun;" "(T::ONE - lit_fraction(&both)) * ((both.sun * both.sun) / sun);"
 try Force $m "Place::Earth => Spin { rotation: earth, rate" "Place::Earth => Spin { rotation: Rotation::IDENTITY, rate"
 try Force $m "Sunlight::switch(k % 2," "Sunlight::switch(0,"
 try Force $m "let behind = -along;" "let behind = -along * (1.0 + 1e-9);"
 try Force $m ".norm() / radius.abs() - 1.0 }" ".norm() / radius.abs() - 0.9999 }"
-try Force $m "if a >= b && c + b <= a { return 1.0 - b2 / a2; }" ""
+try Force $m "if av >= bv && cv + bv <= av { return T::ONE - b2 / a2; }" ""
 try Force $m "inner + 1.5 * self.resolution < horizon" "inner + self.resolution < horizon"
 try Force $m "if day > 0.0 {" "if day > -0.01 {"
 try Force $m "sum + (c * cosine + s * sine)" "sum + c * cosine + s * sine"
@@ -300,7 +301,7 @@ m=src/forces/empirical.rs
 try Force $m "sum + (sum * dt + c)" "sum * dt + c"
 try Force $m "multiple as f64 * std::f64::consts::TAU / period" "multiple as f64 * (std::f64::consts::TAU / period)"
 m=src/forces/engine.rs
-try Force $m "vector.norm() * (-1.0 / (G0 * isp))" "-vector.norm() / (G0 * isp)"
+try Force $m "flow: -cost.of(unit.scale(thrust)) / (G0 * isp)" "flow: cost.of(unit.scale(thrust)) * (-1.0 / (G0 * isp))"
 try Force $m "q.apply_inverse(vector.normalize()).scale(size / mass)" "q.apply_inverse(vector).scale(1.0 / mass)"
 try Force $m "Some(increasing == forward)" "Some(increasing)"
 try Force $m "(true, 1) => Some(!forward)" "(true, 1) => Some(false)"
@@ -313,11 +314,38 @@ try Force $m "let dt = 1.0e-5 /" "let dt = 1.0e-4 /"
 try Force $m "self.drift * (by[0][3] * dt - self.along(&first))" "self.drift * by[0][3] * dt - self.drift * self.along(&first)"
 m=src/propagation/partials/mod.rs
 try Partials $m "(0..6).fold(extra[i], |sum, k| sum + factor[i][k] * c[k])" "extra[i] + (0..6).fold(0.0, |sum, k| sum + factor[i][k] * c[k])"
-try Partials $m "filter(|_| !self.epoch)" "filter(|_| true)"
+try Partials $m "if self.epoch { None } else {" "if false { None } else {"
 try Partials $m "if epoch || variables ==" "if variables =="
+try ForcePartials $m "((edge.v - g).abs() < 1.0e-11).then_some" "true.then_some"
 m=src/propagation/partials/forces.rs
 try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
 try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
+m=src/propagation/partials/forces.rs
+try ForcePartials $m "let whole = self.parameters.contains(&Parameter::Epoch);" "let whole = true;"
+try ForcePartials $m "(Gradient::constant(f.v) * factor).d[0]" "f.v * light.area * light.reflection / mass"
+m=src/propagation/partials/pointing.rs
+try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
+try ForcePartials $m "Attitude::Fixed(q) => [q.q0," "Attitude::Fixed(q) => [-q.q0,"
+m=src/forces/partials/craft.rs
+try ForcePartials $m "let k = f.sqrt().inverse();" "let k = Gradient::ONE / f.sqrt();"
+try ForcePartials $m "if f.v < f64::EPSILON / 2.0 { return axis.orthogonal().into(); }" ""
+try ForcePartials $m "plus(dot * panel.reflection / pressure, -(diffuse / 3.0))" "(dot * panel.reflection / pressure - Gradient::constant(diffuse) * (1.0 / 3.0))"
+try ForcePartials $m "k: 2 * span + i" "k: 2 * span + 1 - i"
+try ForcePartials $m "if span == 0 { [DragFactor, DragCoefficient] } else" "if true { [DragFactor, DragCoefficient] } else"
+try ForcePartials $m "f.abs() * (1.0 - panel.lift)" "f.abs() - f.abs() * panel.lift"
+m=src/forces/partials/light.rs
+try ForcePartials $m "let first = 2 * self.b.1.len() + 1;" "let first = 2 * self.b.1.len();"
+try ForcePartials $m "let cell = first.rotate(turn);" "let cell = first.rotate(turn.map(|q| Gradient::constant(q.v)));"
+try ForcePartials $m "moving + (turning - rate)" "moving"
+try ForcePartials $m "let radius = if k == 0 { -radius } else { radius };" ""
+try ForcePartials $m "plus(if k == 0 { edge.abs() } else { edge } / aside, -1.0)" "edge - aside"
+try ForcePartials $m "plus((p - towards.scale(along)).norm() / Gradient::constant(radius), -1.0)" "plus((p - towards.scale(along)).norm(), -radius)"
+m=src/forces/partials/mod.rs
+try ForcePartials $m "p.dot(j) * 3.0 / r2" "p.dot(j) * (3.0 / r2.v)"
+try ForcePartials $m "self.sizes.values().take(k)" "self.sizes.values().take(0)"
+try ForcePartials $m "vector.normalize().rotate_back(q).scale(norm / Gradient::constant(x.at.mass))" "vector.rotate_back(q).scale(Gradient::constant(1.0 / x.at.mass))"
+try ForcePartials $m "if norm.v == 0.0 {" "if false {"
+try ForcePartials $m "Triple::from(turning).cross(x.v)" "Triple::from(turning).cross(x.at.v.into())"
 m=src/events/driven.rs
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"

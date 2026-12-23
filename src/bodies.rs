@@ -1,4 +1,6 @@
 //! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files).
+use crate::lof::Number;
+use crate::math::gradient::Gradient;
 use crate::math::Vector3;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_DAY};
 
@@ -23,6 +25,23 @@ struct Track {
     /// For each piece, `terms` coefficients of x, then y, then z (m).
     coefficients: Vec<f64>,
 }
+
+impl Track {
+    /// Where a date is in its piece, from -1 to 1, and the coefficients of x, y and z there; `None` outside the span that was read.
+    #[inline(always)]
+    fn piece(&self, at: Moment) -> Option<(f64, [&[f64]; 3])> {
+        let i = self.starts.partition_point(|s| s.0 <= at.date);
+        if i == 0 { return None; }
+        let since = (at.tdb - self.starts[i - 1].1).to_f64();
+        if since > self.duration + 0.001 { return None; }
+        let n = self.terms;
+        let (x, rest) = self.coefficients[3 * n * (i - 1)..3 * n * i].split_at(n);
+        let (y, z) = rest.split_at(n);
+        Some(((2.0 * since - self.duration) / self.duration, [x, y, z]))
+    }
+}
+
+const NOWHERE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 
 #[derive(Clone, Debug)]
 pub struct Ephemeris { tracks: [Track; 11], earth_moon_ratio: f64, gm: [f64; 11] }
@@ -131,16 +150,7 @@ impl Ephemeris {
     /// position, velocity and acceleration, NaN outside the span that was read.
     fn raw<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] {
         let track = &self.tracks[body as usize];
-        let i = track.starts.partition_point(|s| s.0 <= at.date);
-        let nan = [Vector3::new(f64::NAN, f64::NAN, f64::NAN); N];
-        if i == 0 { return nan; }
-        let since = (at.tdb - track.starts[i - 1].1).to_f64();
-        if since > track.duration + 0.001 { return nan; }
-        let t = (2.0 * since - track.duration) / track.duration;
-        let n = track.terms;
-        let c = &track.coefficients[3 * n * (i - 1)..3 * n * i];
-        let (x, rest) = c.split_at(n);
-        let (y, z) = rest.split_at(n);
+        let Some((t, [x, y, z])) = track.piece(at) else { return [NOWHERE; N] };
         let mut sums = [[0.0; 3]; N];
         sums[0] = [x[0], y[0], z[0]];
         // the polynomials of the last two degrees and their derivatives
@@ -159,17 +169,39 @@ impl Ephemeris {
         sums.map(|[x, y, z]| { let v = Vector3::new(x * unit, y * unit, z * unit); unit *= scale; v })
     }
 
+    /// Position and velocity, the latter as the derivative that Orekit gets from a date with derivatives.
+    fn raw_varied(&self, body: Body, at: Moment) -> [Vector3; 2] {
+        let track = &self.tracks[body as usize];
+        let Some((t, [x, y, z])) = track.piece(at) else { return [NOWHERE; 2] };
+        let t = Gradient { v: t, d: [2.0 / track.duration] };
+        let mut sums = [x[0], y[0], z[0]].map(Gradient::<1>::constant);
+        let (mut old, mut now) = (Gradient::ONE, t);
+        for ((x, y), z) in x.iter().zip(y).zip(z).skip(1) {
+            for (s, &c) in sums.iter_mut().zip([x, y, z]) { *s = *s + now * c; }
+            (old, now) = (now, (t + t) * now - old);
+        }
+        let of = |part: fn(Gradient<1>) -> f64| { let [x, y, z] = sums.map(part); Vector3::new(x, y, z) };
+        [of(|s| s.v), of(|s| s.d[0])]
+    }
+
     /// Position, velocity and acceleration in GCRF, or the first `N` of them. Needs the Moon and the Earth-Moon barycenter as
     /// well, except for the Moon itself.
-    pub fn motion<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] {
-        let own = self.raw(body, at);
+    pub fn motion<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] { self.from_earth(body, |b| self.raw(b, at)) }
+
+    /// Position and velocity of a body from the Earth, given what the file has.
+    #[inline(always)]
+    fn from_earth<const N: usize>(&self, body: Body, raw: impl Fn(Body) -> [Vector3; N]) -> [Vector3; N] {
+        let own = raw(body);
         if body == Body::Moon { return own; }
         let k = 1.0 / (1.0 + self.earth_moon_ratio);
-        let barycenter = self.raw::<N>(Body::Moon, at).map(|m| m.scale(k));
+        let barycenter = raw(Body::Moon).map(|m| m.scale(k));
         if body == Body::EarthMoon { return barycenter; }
-        let sun_side = self.raw::<N>(Body::EarthMoon, at);
+        let sun_side = raw(Body::EarthMoon);
         std::array::from_fn(|i| (barycenter[i] - sun_side[i]) + own[i])
     }
+
+    /// Position and velocity in GCRF, the latter as the derivative that Orekit gets from a date with derivatives.
+    pub(crate) fn varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) { let [p, v] = self.from_earth(body, |b| self.raw_varied(b, at)); (p, v) }
 
     /// See [`Self::motion`].
     pub fn position_velocity(&self, body: Body, at: Moment) -> (Vector3, Vector3) { let [p, v] = self.motion(body, at); (p, v) }
@@ -190,10 +222,16 @@ impl Ephemeris {
     }
 
     /// The same position before the last sum: where the origin of the ephemeris of the body is, and the position from there.
-    pub(crate) fn about_origin(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
-        if matches!(body, Body::Moon | Body::EarthMoon) { return (Vector3::ZERO, self.position(body, at)); }
-        let barycenter = self.raw::<1>(Body::Moon, at)[0].scale(1.0 / (1.0 + self.earth_moon_ratio));
-        (barycenter - self.raw::<1>(Body::EarthMoon, at)[0], self.raw::<1>(body, at)[0])
+    pub(crate) fn about_origin(&self, body: Body, at: Moment) -> [Vector3; 2] { self.origin(body, |b| self.raw::<1>(b, at)).map(|[p]| p) }
+
+    /// The same with the velocities as in [`Self::varied`].
+    pub(crate) fn about_origin_varied(&self, body: Body, at: Moment) -> [[Vector3; 2]; 2] { self.origin(body, |b| self.raw_varied(b, at)) }
+
+    fn origin<const N: usize>(&self, body: Body, raw: impl Fn(Body) -> [Vector3; N]) -> [[Vector3; N]; 2] {
+        if matches!(body, Body::Moon | Body::EarthMoon) { return [[Vector3::ZERO; N], self.from_earth(body, raw)]; }
+        let (moon, sun_side) = (raw(Body::Moon), raw(Body::EarthMoon));
+        let k = 1.0 / (1.0 + self.earth_moon_ratio);
+        [std::array::from_fn(|i| moon[i].scale(k) - sun_side[i]), raw(body)]
     }
 }
 

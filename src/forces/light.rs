@@ -4,15 +4,16 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::moon;
 use crate::frames::{Spin, Transform};
-use crate::math::fast::{acos, asin, atan2, max, sin, sin_cos};
+use crate::math::fast::{acos, atan2, sin, sin_cos};
+use crate::math::gradient::{Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::propagation::sunlight::{lit_fraction, Angles, Sunlight, SUN_RADIUS};
 use crate::propagation::{Action, Event};
 use crate::time::{Epoch, JULIAN_YEAR};
 use std::f64::consts::PI;
 
-const LIGHT_SPEED: f64 = 299792458.0;
-const TWO_PI: f64 = 2.0 * PI;
+pub(super) const LIGHT_SPEED: f64 = 299792458.0;
+pub(super) const TWO_PI: f64 = 2.0 * PI;
 
 /// Where a body that hides the light is, and how it is oriented.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +24,7 @@ pub enum Place { Earth, /// Along the axes of GCRF.
 #[derive(Clone, Copy, Debug)]
 pub struct Hiding { pub place: Place, pub shape: Ellipsoid }
 
+#[derive(Clone, Debug)]
 pub enum Shadow {
     /// The Sun's disk behind the limbs of one or more ellipsoids, of which only two may overlap. The first one is the Earth.
     Limbs(Vec<Hiding>),
@@ -32,6 +34,7 @@ pub enum Shadow {
     Cylinder { radius: f64 },
 }
 
+#[derive(Clone)]
 pub struct Light<'a> {
     /// Pressure at a distance times the square of that distance (N).
     pub reference: f64,
@@ -50,21 +53,21 @@ impl Light<'_> {
         let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
         let from_sun = s.p - sun;
         let r2 = from_sun.norm_sq();
-        let flux = match &self.shadow {
+        let flux: Vector3 = match &self.shadow {
             Shadow::Limbs(all) => {
-                let lit = self.unhidden(all, s, earth);
+                let lit: f64 = self.unhidden(all, s.p.into(), s.date, earth);
                 // panels would make nothing of it
                 if lit.is_nan() { return Vector3::new(lit, lit, lit); }
                 from_sun.scale(lit * self.reference / r2 / r2.sqrt())
             }
-            Shadow::Cone { radius, sun: size } => self.dimmed(from_sun, r2, cone(s.p, sun, *radius, *size)),
-            Shadow::Cylinder { radius } => self.dimmed(from_sun, r2, if in_cylinder(s.p, sun, *radius) { 0.0 } else { 1.0 }),
+            Shadow::Cone { radius, sun: size } => self.dimmed(from_sun.into(), r2, cone(s.p.into(), sun, *radius, *size)).into(),
+            Shadow::Cylinder { radius } => self.dimmed(from_sun.into(), r2, if in_cylinder(s.p, sun, *radius) { 0.0 } else { 1.0 }).into(),
         };
         self.craft.pushed(s, flux)
     }
 
-    fn dimmed(&self, from_sun: Vector3, r2: f64, lit: f64) -> Vector3 {
-        if lit == 0.0 { Vector3::ZERO } else { from_sun.scale(self.reference / (r2 * r2.sqrt())).scale(lit) }
+    pub(super) fn dimmed<T: Real>(&self, from_sun: Triple<T>, r2: T, lit: T) -> Triple<T> {
+        if lit.value() == 0.0 { Vector3::ZERO.into() } else { from_sun.scale((r2 * r2.sqrt()).under(self.reference)).scale(lit) }
     }
 
     /// From GCRF to the frame of a body.
@@ -77,37 +80,37 @@ impl Light<'_> {
     }
 
     /// What the satellite sees of the Sun and of the edge of a body.
-    fn angles(&self, hiding: &Hiding, s: &Satellite, earth: Rotation) -> Angles {
-        let frame = self.frame(hiding.place, s.date, earth);
+    fn angles<T: Real>(&self, hiding: &Hiding, p: Triple<T>, date: Epoch, earth: Rotation) -> Angles<T> {
+        let frame = self.frame(hiding.place, date, earth);
         // Orekit adds up the origins first
-        let (origin, p) = self.ephemeris.about_origin(Body::Sun, Moment::new(s.date));
-        let sun = Transform { translation: origin + frame.translation, ..frame }.position(p);
-        Sunlight::hidden(&hiding.shape, SUN_RADIUS, frame.position(s.p), sun)
+        let [origin, sun] = self.ephemeris.about_origin(Body::Sun, Moment::new(date));
+        let sun = Transform { translation: origin + frame.translation, ..frame }.position(sun);
+        Sunlight::hidden(&hiding.shape, SUN_RADIUS, seen_from(&frame, p), sun.into())
     }
 
     /// Fraction of the Sun's disk that is visible.
-    fn unhidden(&self, all: &[Hiding], s: &Satellite, earth: Rotation) -> f64 {
-        let angles: Vec<Angles> = all.iter().map(|h| self.angles(h, s, earth)).collect();
+    pub(super) fn unhidden<T: Real>(&self, all: &[Hiding], p: Triple<T>, date: Epoch, earth: Rotation) -> T {
+        let angles: Vec<Angles<T>> = all.iter().map(|h| self.angles(h, p, date, earth)).collect();
         // inside a body
-        if angles.iter().any(|a| a.earth.is_nan()) { return f64::NAN; }
+        if angles.iter().any(|a| a.earth.value().is_nan()) { return T::constant(f64::NAN); }
         let sun = angles[0].sun * angles[0].sun;
-        let mut sum = 0.0;
+        let mut sum = T::ZERO;
         for (i, a) in angles.iter().enumerate() {
             let lit = lit_fraction(a);
-            if lit == 0.0 { return 0.0; }
-            sum += lit;
+            if lit.value() == 0.0 { return T::ZERO; }
+            sum = sum + lit;
             for (j, b) in angles.iter().enumerate().skip(i + 1) {
                 let other = lit_fraction(b);
-                if other == 0.0 { return 0.0; }
-                if other == 1.0 { continue; }
+                if other.value() == 0.0 { return T::ZERO; }
+                if other.value() == 1.0 { continue; }
                 // what the second body hides of the first one is not lost twice
-                let (from, to) = (self.frame(all[i].place, s.date, earth), self.frame(all[j].place, s.date, earth));
+                let (from, to) = (self.frame(all[i].place, date, earth), self.frame(all[j].place, date, earth));
                 let first = from.inverse().then(&to).position(Vector3::ZERO);
-                let both = Sunlight::hidden(&all[j].shape, all[i].shape.radius, to.position(s.p), first);
-                sum -= (1.0 - lit_fraction(&both)) * (both.sun * both.sun) / sun;
+                let both = Sunlight::hidden(&all[j].shape, all[i].shape.radius, seen_from(&to, p), first.into());
+                sum = sum - (T::ONE - lit_fraction(&both)) * (both.sun * both.sun) / sun;
             }
         }
-        sum - (all.len() - 1) as f64
+        sum - T::constant((all.len() - 1) as f64)
     }
 
     pub(super) fn events(&self) -> Vec<Event> {
@@ -117,7 +120,7 @@ impl Light<'_> {
 
     pub(super) fn switch(&self, k: usize, s: &Satellite, earth: Rotation) -> f64 {
         let (radius, size) = match &self.shadow {
-            Shadow::Limbs(all) => return Sunlight::switch(k % 2, &self.angles(&all[k / 2], s, earth)),
+            Shadow::Limbs(all) => return Sunlight::switch(k % 2, &self.angles(&all[k / 2], s.p.into(), s.date, earth)),
             Shadow::Cone { radius, sun } => (*radius, *sun),
             Shadow::Cylinder { radius } => (*radius, 0.0),
         };
@@ -140,30 +143,35 @@ impl Light<'_> {
     }
 }
 
-fn in_cylinder(p: Vector3, sun: Vector3, radius: f64) -> bool {
+/// A position in GCRF, in the frame of a body.
+fn seen_from<T: Real>(frame: &Transform, p: Triple<T>) -> Triple<T> { T::moved(p, |p| frame.position(p), |p| frame.spin.position(p)) }
+
+pub(super) fn in_cylinder(p: Vector3, sun: Vector3, radius: f64) -> bool {
     let towards = sun.normalize();
     let along = p.dot(towards);
     along < 0.0 && (p - towards.scale(along)).norm() <= radius
 }
 
 /// Fraction of a disk of radius `size` at `sun` that is visible behind a sphere around the origin (Montenbruck and Gill, 3.4).
-fn cone(p: Vector3, sun: Vector3, radius: f64, size: f64) -> f64 {
-    let to_sun = sun - p;
-    let a = asin(size / to_sun.norm());
-    let b = asin(radius / p.norm());
+pub(super) fn cone<T: Real>(p: Triple<T>, sun: Vector3, radius: f64, size: f64) -> T {
+    let to_sun = Triple::from(sun) - p;
+    let a = (T::constant(size) / to_sun.norm()).asin();
+    let b = (T::constant(radius) / p.norm()).asin();
     let c = (-to_sun).angle(p);
-    let (a2, b2, c2) = (a * a, b * b, c * c);
-    if a + b <= c { return 1.0; }
-    if a <= b && c + a <= b { return 0.0; }
-    if a >= b && c + b <= a { return 1.0 - b2 / a2; }
-    let x = (c2 + a2 - b2) / (2.0 * c);
-    let rest = (c2 + b2 - a2) / (2.0 * c);
-    let y = max(0.0, a2 - x * x).sqrt();
-    let (alpha, beta) = (atan2(y, x), atan2(y, rest));
+    let (a2, b2, c2) = (a.square(), b.square(), c.square());
+    let (av, bv, cv) = (a.value(), b.value(), c.value());
+    if av + bv <= cv { return T::ONE; }
+    if av <= bv && cv + av <= bv { return T::ZERO; }
+    if av >= bv && cv + bv <= av { return T::ONE - b2 / a2; }
+    let x = (c2 + a2 - b2) / (c * 2.0);
+    let rest = (c2 + b2 - a2) / (c * 2.0);
+    let y = (a2 - x.square()).at_least(0.0).sqrt();
+    let (alpha, beta) = (y.polar(x), y.polar(rest));
     let triangle = ((-c + a + b) * (c + a - b) * (c - a + b) * (c + a + b) / 4.0).sqrt();
-    1.0 - (alpha + (b2 * beta - triangle) / a2) / PI
+    T::ONE - (alpha + (b2 * beta - triangle) / a2) / PI
 }
 
+#[derive(Clone)]
 pub struct Rediffused<'a> {
     pub ephemeris: &'a Ephemeris, pub craft: Craft<'a>,
     /// Equatorial radius of the Earth (m).
@@ -190,8 +198,7 @@ impl Rediffused<'_> {
         let aside = s.p.orthogonal();
         let r = s.p.norm();
         let horizon = acos(self.radius / r);
-        let cells = ((TWO_PI / self.resolution + 0.5).floor() as i32).max(1);
-        let step = TWO_PI / cells as f64;
+        let (cells, step) = self.cells();
         let turns: Vec<Rotation> = (0..cells).map(|i| Rotation::from_axis_angle(below, (i as f64 + 0.5) * step, Convention::VectorOperator)).collect();
         let sun_distance = sun.norm();
         let mut sum = Vector3::ZERO;
@@ -220,6 +227,12 @@ impl Rediffused<'_> {
         self.craft.pushed(s, sum)
     }
 
+    /// How many cells make a ring, and the angle between them.
+    pub(super) fn cells(&self) -> (i32, f64) {
+        let cells = ((TWO_PI / self.resolution + 0.5).floor() as i32).max(1);
+        (cells, TWO_PI / cells as f64)
+    }
+
     /// Area of a cell between two rings around the point below the satellite.
     fn area(&self, r: f64, inner: f64, outer: f64, middle: f64, cells: i32) -> f64 {
         let radius = self.radius;
@@ -235,10 +248,24 @@ impl Rediffused<'_> {
 /// Accelerations towards the Sun (`d`), along the axis of the solar panels (`y`) and across both (`b`), as a constant and pairs of
 /// cosine and sine that turn with the satellite from the point below the Sun: twice as fast and so on for `d`, and once, three
 /// times and so on for `b`.
+#[derive(Clone)]
 pub struct Solar<'a> { pub ephemeris: &'a Ephemeris, /// Of the Earth, for its shadow (m).
     pub radius: f64, pub d: (f64, Vec<[f64; 2]>), pub b: (f64, Vec<[f64; 2]>), pub y: f64 }
 
 impl Solar<'_> {
+    /// In Orekit's order: `b` with all cosines before the sines, then `d` in the same way, then `y`.
+    pub(super) fn parameters_mut(&mut self) -> Vec<&mut f64> {
+        let mut all = Vec::new();
+        for (constant, waves) in [&mut self.b, &mut self.d] {
+            let (cosines, sines): (Vec<_>, Vec<_>) = waves.iter_mut().map(|[c, s]| (c, s)).unzip();
+            all.push(constant);
+            all.extend(cosines);
+            all.extend(sines);
+        }
+        all.push(&mut self.y);
+        all
+    }
+
     /// As in Orekit, the shadow does not matter here, though the integration stops at its edges.
     pub(super) fn acceleration(&self, s: &Satellite) -> Vector3 {
         let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
@@ -260,6 +287,6 @@ impl Solar<'_> {
 
     pub(super) fn switch(&self, k: usize, s: &Satellite) -> f64 {
         let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
-        Sunlight::switch(k, &Sunlight::hidden(&Ellipsoid { radius: self.radius, flattening: 0.0 }, SUN_RADIUS, s.p, sun))
+        Sunlight::switch(k, &Sunlight::hidden(&Ellipsoid { radius: self.radius, flattening: 0.0 }, SUN_RADIUS, s.p.into(), sun.into()))
     }
 }

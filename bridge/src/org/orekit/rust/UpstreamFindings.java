@@ -1845,6 +1845,43 @@ public final class UpstreamFindings {
             + Arrays.toString(java.util.stream.IntStream.range(0, 6).mapToDouble(i -> ends[1][37 + 2 * i]).toArray()));
     }
 
+    /** NEW-4 and NEW-5: what matrices change when parameters are selected, or have the same name. */
+    static void sharedParameters() {
+        var date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(6678000, 0, 0), new Vector3D(0, 5000, 5900)), FramesFactory.getGCRF(), date, mu);
+        var sun = CelestialBodyFactory.getSun();
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        RealMatrix[] matrices = new RealMatrix[3];
+        for (int n = 0; n < 3; n++) {
+            var hulls = new org.orekit.forces.drag.TimeSpanDragForce(new org.orekit.models.earth.atmosphere.HarrisPriester(sun, earth), new org.orekit.forces.drag.IsotropicDragBuilder(1000).addDragCoeff(2).build());
+            hulls.addDragSensitiveValidAfter(new org.orekit.forces.drag.IsotropicDragBuilder(1000).addDragCoeff(2).build(), date.shiftedBy(1e6));
+            for (int k = 0; k < 1 + n; k++) hulls.getParametersDrivers().get(k).setSelected(true);
+            var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 100, 1e-6, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.addForceModel(new NewtonianAttraction(mu));
+            p.addForceModel(hulls);
+            p.setInitialState(new SpacecraftState(orbit));
+            var harvester = p.setupMatricesComputation("stm", null, null);
+            matrices[n] = harvester.getStateTransitionMatrix(p.propagate(date.shiftedBy(6000)));
+        }
+        System.out.println("NEW-4 derivative of x by x after 6000 s with 1, 2 and 3 parameters of the drag selected: " + matrices[0].getEntry(0, 0) + ", " + matrices[1].getEntry(0, 0) + ", " + matrices[2].getEntry(0, 0));
+
+        Vector3D[] ends = new Vector3D[2];
+        for (int k = 0; k < 2; k++) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 100, 1e-6, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.addForceModel(new NewtonianAttraction(mu));
+            // a body that reflects much, and a sail that reflects little
+            p.addForceModel(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(10, 1.9)));
+            p.addForceModel(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(100, 1.1)));
+            p.setInitialState(new SpacecraftState(orbit));
+            if (k == 1) p.setupMatricesComputation("stm", null, null);
+            ends[k] = p.propagate(date.shiftedBy(86400)).getPosition();
+        }
+        System.out.println("NEW-5 position after a day with matrices, no parameter selected, " + ends[1].distance(ends[0]) + " m from that without");
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1855,6 +1892,7 @@ public final class UpstreamFindings {
         torqueFree();
         adjustableIntervals();
         partials();
+        sharedParameters();
         shadow();
         ccsdsMessages();
         ephemerisFiles();

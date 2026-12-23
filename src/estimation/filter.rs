@@ -31,19 +31,19 @@ pub struct Filtered {
 }
 
 impl<'a> Filter<'a> {
-    /// Starts from an orbit in GCRF with its mass. `covariance` is that of position, velocity, coefficients and biases, and `noise` what
+    /// Starts from an orbit in GCRF with its mass. `covariance` is that of position, velocity, parameters and biases, and `noise` what
     /// each measurement adds to it at its date.
     pub fn new(model: &'a Model<'a>, date: Epoch, state: State, covariance: &[Vec<f64>], noise: &[Vec<f64>]) -> Self {
         let unknowns = model.unknowns(&state);
         let scaled = |m: &[Vec<f64>]| m.iter().zip(&unknowns).map(|(row, a)| row.iter().zip(&unknowns).map(|(c, b)| c / (a.scale * b.scale)).collect()).collect();
         let (covariance, noise) = (scaled(covariance), scaled(noise));
-        Self { model, date, state, parameters: unknowns[6..].iter().map(|u| u.value).collect(), point: vec![0.0; unknowns.len()], unknowns, covariance, noise, count: 0, steps: None }
+        Self { model, date, state, parameters: unknowns[6..].iter().map(|u| u.at(u.start)).collect(), point: unknowns.iter().map(|u| u.start).collect(), unknowns, covariance, noise, count: 0, steps: None }
     }
 
     pub fn date(&self) -> Epoch { self.date }
     /// Position, velocity and mass.
     pub fn state(&self) -> &State { &self.state }
-    /// Drag coefficient, reflection coefficient, thrusts and biases, as far as they are looked for.
+    /// Parameters of the forces and biases.
     pub fn parameters(&self) -> &[f64] { &self.parameters }
     /// Covariance of the position, velocity and parameters.
     pub fn covariance(&self) -> Matrix { unscaled(&self.covariance, &self.unknowns) }
@@ -51,15 +51,14 @@ impl<'a> Filter<'a> {
     /// Goes on to the date of a measurement and corrects the orbit and the parameters by it. After an error, the filter is as before.
     pub fn update(&mut self, o: &Observation) -> Result<Filtered, Unfit> {
         let model = self.model;
-        let coefficients = model.coefficients();
-        let burns = model.maneuvers(&self.parameters);
-        let (forces, biases) = (model.forces(&self.parameters, burns.as_ref()), &self.parameters[coefficients.len()..]);
+        let changed = model.changed(&self.parameters);
+        let (coefficients, forces, biases) = (model.parameters, model.forces(&changed), &self.parameters[model.parameters.len()..]);
         let width = o.quantity.width();
         // how the errors of the unknowns grow, and what the measurement tells about them
         let mut transition = identity(self.unknowns.len());
         let mut sight: Matrix = Vec::new();
         let mut found = None;
-        reach(&forces, &coefficients, self.date, &self.state, o.date, &model.steps(&self.state), |date, at| {
+        reach(&forces, coefficients, self.date, &self.state, o.date, &model.steps(&self.state), |date, at| {
             let matrix = at.tangent.matrix();
             for (i, row) in transition.iter_mut().enumerate().take(6) {
                 row[..6].copy_from_slice(&matrix[i]);
@@ -116,7 +115,7 @@ impl<'a> Filter<'a> {
             let moved = *x + c;
             *x = rounded(moved, u);
             // Orekit rounds once more when it makes a propagator
-            values.push(u.value + u.scale * if i < known { *x } else { moved });
+            values.push(u.at(if i < known { *x } else { moved }));
         }
         state[..6].copy_from_slice(&values[..6]);
         self.parameters = values.split_off(6);
@@ -143,7 +142,7 @@ mod tests {
     fn positions_correct_the_orbit() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, forces, start) = (Earth { utc, eop: Eop::EMPTY }, Forces { mu: 3.986004415e14, ..Forces::default() }, Epoch::J2000);
-        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], biases: &[] };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 10.0, parameters: &[], biases: &[] };
         let truth = [7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0];
         let guess = std::array::from_fn(|i| truth[i] + [90.0, -50.0, 70.0, 0.05, -0.08, 0.03, 0.0][i]);
         let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();

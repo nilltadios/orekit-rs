@@ -221,7 +221,7 @@ public final class RustEvents {
     private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS,
         JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_events", FunctionDescriptor.of(ADDRESS,
-        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_events_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
 
     private RustEvents() { }
@@ -243,8 +243,8 @@ public final class RustEvents {
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** Numerical propagations and the events met on the way, by satellite and in the order of the search. */
-    public record Watched(RustPropagation.Result result, List<Event> events) { }
+    /** Numerical propagations and the events met on the way, by satellite and in the order of the search; and derivatives, or null. */
+    public record Watched(RustPropagation.Result result, List<Event> events, RustPartials.Result derivatives) { }
 
     /**
      * Propagates satellites numerically while all detectors watch each of them; if one of them stops a satellite, the last state is the one there. Shifted
@@ -255,15 +255,26 @@ public final class RustEvents {
      */
     public static Watched propagate(Scene scene, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
         List<Detector> detectors, List<AbsoluteDate> dates) {
+        return propagate(scene, set, jobs, maneuvers, detectors, dates, null);
+    }
+
+    /** The same with the derivatives of {@link RustPartials#run} for these parameters; with none of them ({@code null}) there are no derivatives. */
+    public static Watched propagate(Scene scene, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
+        List<Detector> detectors, List<AbsoluteDate> dates, List<RustPartials.Parameter> parameters) {
         if (maneuvers != null && maneuvers.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres per job");
         List<Event> events = new ArrayList<>();
+        int[] ids = parameters == null ? new int[0] : parameters.stream().mapToInt(RustPartials.Parameter::id).toArray();
+        long each = parameters == null ? 0 : 8 * (dates.size() + 1L) * (36 + 6L * ids.length);
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment count = arena.allocate(JAVA_LONG), watcher = watcher(arena, scene, detectors), plan = RustManeuvers.write(arena, maneuvers == null ? List.of() : maneuvers);
+            MemorySegment count = arena.allocate(JAVA_LONG), watcher = watcher(arena, scene, detectors), plan = RustManeuvers.write(arena, maneuvers == null ? List.of() : maneuvers),
+                wanted = arena.allocateFrom(JAVA_INT, ids), tangents = parameters == null ? MemorySegment.NULL : arena.allocate(each * jobs.size(), 8);
             var result = RustPropagation.run(set, jobs, dates, (s, n, all, m, epochs, out, calls) -> {
-                events.addAll(take((MemorySegment) PROPAGATE.invokeExact(scene.context.handle, s, n, all, m, epochs, out, calls, plan.byteSize() / RustManeuvers.SIZE, plan, watcher, count), count));
+                events.addAll(take((MemorySegment) PROPAGATE.invokeExact(scene.context.handle, s, n, all, m, epochs, out, calls, plan.byteSize() / RustManeuvers.SIZE, plan, watcher, count,
+                    (long) ids.length, wanted, tangents), count));
                 return 0;
             });
-            return new Watched(result, events);
+            double[][] by = parameters == null ? null : IntStream.range(0, jobs.size()).mapToObj(i -> tangents.asSlice(each * i, each).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
+            return new Watched(result, events, by == null ? null : new RustPartials.Result(result, ids.length, by));
         }
     }
 

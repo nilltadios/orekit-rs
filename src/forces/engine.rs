@@ -18,7 +18,12 @@ pub enum Trigger {
 /// Thrust (N) in the axes of the satellite, and the rate of change of the mass (kg/s), not positive.
 #[derive(Clone, Debug)]
 pub enum Thrust {
-    Constant { vector: Vector3, flow: f64 },
+    /// `BasicConstantThrustPropulsionModel`: the size of the thrust along a unit vector.
+    Basic { unit: Vector3, thrust: f64, flow: f64 },
+    /// `ScaledConstantThrustPropulsionModel`: each component is scaled, but the mass changes as without that.
+    Scaled { nominal: Vector3, factors: Vector3, flow: f64 },
+    /// `SphericalConstantThrustPropulsionModel`: the direction by right ascension and declination (rad); `flow` is that for 1 N.
+    Spherical { thrust: f64, alpha: f64, delta: f64, flow: f64 },
     /// `ProfileThrustPropulsionModel`: none in some spans.
     Profile { segments: Spans<Option<Segment>>, isp: f64, cost: Cost },
 }
@@ -39,41 +44,40 @@ impl Segment {
 }
 
 impl Thrust {
-    /// `BasicConstantThrustPropulsionModel`: thrust in N, specific impulse in s.
+    /// Thrust in N, specific impulse in s.
     pub fn basic(thrust: f64, isp: f64, direction: Vector3, cost: Cost) -> Self {
-        let vector = direction.normalize().scale(thrust);
-        Self::Constant { vector, flow: -cost.of(vector) / (G0 * isp) }
+        let unit = direction.normalize();
+        Self::Basic { unit, thrust, flow: -cost.of(unit.scale(thrust)) / (G0 * isp) }
     }
 
-    /// `ScaledConstantThrustPropulsionModel`: each component is scaled, but the mass changes as without that.
-    pub fn scaled(thrust: f64, isp: f64, direction: Vector3, scale: Vector3) -> Self {
-        let v = direction.normalize().scale(thrust);
-        Self::Constant { vector: Vector3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z), flow: -v.norm() / (G0 * isp) }
+    pub fn scaled(thrust: f64, isp: f64, direction: Vector3, factors: Vector3) -> Self {
+        let nominal = direction.normalize().scale(thrust);
+        Self::Scaled { nominal, factors, flow: -nominal.norm() / (G0 * isp) }
     }
 
-    /// `SphericalConstantThrustPropulsionModel`: the direction by right ascension and declination (rad).
-    pub fn spherical(isp: f64, thrust: f64, alpha: f64, delta: f64) -> Self {
-        let vector = Vector3::from_angles(alpha, delta).scale(thrust);
-        Self::Constant { vector, flow: vector.norm() * (-1.0 / (G0 * isp)) }
-    }
+    pub fn spherical(isp: f64, thrust: f64, alpha: f64, delta: f64) -> Self { Self::Spherical { thrust, alpha, delta, flow: -1.0 / (G0 * isp) } }
 
-    fn at(&self, date: Epoch) -> Vector3 {
+    pub(crate) fn at(&self, date: Epoch) -> Vector3 {
         match self {
-            Self::Constant { vector, .. } => *vector,
+            Self::Basic { unit, thrust, .. } => unit.scale(*thrust),
+            Self::Scaled { nominal: n, factors: f, .. } => Vector3::new(n.x * f.x, n.y * f.y, n.z * f.z),
+            Self::Spherical { thrust, alpha, delta, .. } => Vector3::from_angles(*alpha, *delta).scale(*thrust),
             Self::Profile { segments, .. } => segments.at(date).as_ref().map_or(Vector3::ZERO, |s| s.at(date)),
         }
     }
 
     fn flow(&self, date: Epoch) -> f64 {
         match self {
-            Self::Constant { flow, .. } => *flow,
+            Self::Basic { flow, .. } | Self::Scaled { flow, .. } => *flow,
+            Self::Spherical { flow, .. } => self.at(date).norm() * flow,
             Self::Profile { isp, cost, .. } => -cost.of(self.at(date)) / (G0 * isp),
         }
     }
 }
 
+#[derive(Clone)]
 pub struct Engine {
-    thrust: Thrust,
+    pub(crate) thrust: Thrust,
     /// If it is not that of the satellite.
     pub(crate) attitude: Option<Attitude>,
     /// Those of the trigger, then the one for changes of the profile.

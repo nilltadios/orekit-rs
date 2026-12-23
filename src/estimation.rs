@@ -11,6 +11,7 @@ pub use smoother::Smoothed;
 pub use unscented::Spread;
 
 use crate::atmosphere::Drag;
+use crate::forces::{More, COEFFICIENT};
 use crate::frames::Earth;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
@@ -88,9 +89,20 @@ pub struct Outlier {
     pub expected: bool,
 }
 
-/// A first guess of a parameter, and the size of a small change of it.
+/// A first guess of a parameter, the size of a small change of it, and between which limits it stays. Changes are counted from `value`, so the first one is `start` of them away.
 #[derive(Clone, Copy, Debug)]
-pub struct Guess { pub value: f64, pub scale: f64 }
+pub struct Guess { pub value: f64, pub scale: f64, pub limits: [f64; 2], pub start: f64 }
+
+impl Guess {
+    /// Of a parameter that can have any value.
+    pub fn new(value: f64, scale: f64) -> Self { Self { value, scale, limits: [f64::NEG_INFINITY, f64::INFINITY], start: 0.0 } }
+
+    /// The real value for a scaled one, or the nearest that is possible; what is not a number stays so.
+    fn at(&self, scaled: f64) -> f64 {
+        let (value, [least, most]) = (self.value + self.scale * scaled, self.limits);
+        if value < least { least } else if value > most { most } else { value }
+    }
+}
 
 /// The forces, how to integrate, and what to look for besides the orbit.
 #[derive(Clone, Copy)]
@@ -100,10 +112,9 @@ pub struct Model<'a> {
     pub min_step: f64, pub max_step: f64, pub tolerance: f64,
     /// Size of a small change of the position (m), by which the coordinates are scaled.
     pub scale: f64,
-    /// Find these coefficients too, starting from those of the forces.
-    pub drag_coefficient: bool, pub reflection_coefficient: bool,
-    /// Find the thrust of the burns with these numbers too, at most two, for the same change of the mass.
-    pub thrusts: &'a [usize],
+    /// Find these parameters of the forces too, starting from their values, at most 8 and not those of the attraction. Orekit takes them in the order of their
+    /// names. The thrust of a burn changes for the same change of the mass.
+    pub parameters: &'a [Parameter],
     /// What observations show too much.
     pub biases: &'a [Guess],
 }
@@ -124,8 +135,6 @@ pub enum Unfit {
     NoMeasurements,
 }
 
-/// Small change of a drag or reflection coefficient.
-const COEFFICIENT: f64 = 0.125;
 /// Small change of a thrust (N).
 const THRUST: f64 = 0.03125;
 
@@ -136,48 +145,63 @@ fn scales(state: &State, mu: f64, position: f64) -> [f64; 6] {
     [position, position, position, speed, speed, speed]
 }
 
+/// Values of the parameters, and the manoeuvres and less common forces with them, if they change.
+struct Changed<'a> { values: Vec<(Parameter, f64)>, maneuvers: Option<Maneuvers<'a>>, more: Option<More<'a>> }
+
 impl Model<'_> {
-    /// Of the forces, to be found.
-    fn coefficients(&self) -> Vec<Parameter> {
-        let wanted = [(self.drag_coefficient, Parameter::DragCoefficient), (self.reflection_coefficient, Parameter::ReflectionCoefficient)];
-        wanted.into_iter().filter(|w| w.0).map(|w| w.1).chain(self.thrusts.iter().map(|&i| Parameter::Thrust(i))).collect()
+    /// How many unknowns there are besides position and velocity.
+    pub fn unknown_parameters(&self) -> usize { self.parameters.len() + self.biases.len() }
+
+    /// The first guess of a parameter of the forces; `None` if they do not have it, or it cannot be found here.
+    pub fn guess(&self, parameter: Parameter) -> Option<Guess> {
+        let positive = |value, scale| Guess { limits: [0.0, f64::INFINITY], ..Guess::new(value, scale) };
+        let usual = match parameter {
+            Parameter::DragCoefficient => self.forces.drag.map(|d| Guess::new(d.coefficient, COEFFICIENT)),
+            Parameter::ReflectionCoefficient => self.forces.sunlight.map(|s| positive(s.0.reflection, COEFFICIENT)),
+            Parameter::Thrust(i) => return Some(positive(self.forces.maneuvers?.burns.get(i)?.thrust(), THRUST)),
+            Parameter::CentralAttraction | Parameter::Attraction(_) | Parameter::Epoch => return None,
+            // the usual forces have no factors, and all factors have one value
+            Parameter::DragFactor if self.forces.drag.is_some() => return None,
+            Parameter::LightFactor if self.forces.sunlight.is_some() => return None,
+            _ => None,
+        };
+        usual.or_else(|| self.forces.more?.adjustable(parameter).map(|a| Guess { value: a.reference, scale: a.scale, limits: a.limits, start: (a.value - a.reference) / a.scale }))
     }
 
-    /// How many unknowns there are besides position and velocity.
-    pub fn unknown_parameters(&self) -> usize { self.drag_coefficient as usize + self.reflection_coefficient as usize + self.thrusts.len() + self.biases.len() }
-
-    /// Position, velocity, coefficients, thrusts, biases.
+    /// Position, velocity, parameters of the forces, biases.
     fn unknowns(&self, state: &State) -> Vec<Guess> {
-        let orbit = state.iter().zip(scales(state, self.forces.mu, self.scale)).map(|(&value, scale)| Guess { value, scale });
-        let forces = self.coefficients().into_iter().map(|c| match c {
-            Parameter::DragCoefficient => Guess { value: self.forces.drag.map_or(0.0, |d| d.coefficient), scale: COEFFICIENT },
-            Parameter::Thrust(i) => Guess { value: self.forces.maneuvers.map_or(0.0, |m| m.burns[i].thrust()), scale: THRUST },
-            _ => Guess { value: self.forces.sunlight.map_or(0.0, |s| s.0.reflection), scale: COEFFICIENT },
-        });
+        let orbit = state.iter().zip(scales(state, self.forces.mu, self.scale)).map(|(&value, scale)| Guess::new(value, scale));
+        let forces = self.parameters.iter().map(|&p| self.guess(p).unwrap_or(Guess::new(0.0, 1.0)));
         orbit.chain(forces).chain(self.biases.iter().copied()).collect()
     }
 
-    /// The forces with other coefficients, in the order of [`Self::coefficients`].
-    /// `burns` are from [`Self::maneuvers`] for the same values.
-    fn forces<'b>(&'b self, values: &[f64], burns: Option<&'b Maneuvers<'b>>) -> Forces<'b> {
-        let mut values = values.iter();
-        let mut next = |wanted: bool| if wanted { values.next().copied() } else { None };
-        let (drag, reflection) = (next(self.drag_coefficient), next(self.reflection_coefficient));
-        Forces {
-            drag: self.forces.drag.map(|d| Drag { coefficient: drag.unwrap_or(d.coefficient), ..d }),
-            sunlight: self.forces.sunlight.map(|(s, e, earth)| (Sunlight { reflection: reflection.unwrap_or(s.reflection), ..s }, e, earth)),
-            maneuvers: burns.or(self.forces.maneuvers),
-            ..*self.forces
+    /// What it takes to have [`Self::forces`] with other values of the parameters.
+    fn changed(&self, values: &[f64]) -> Changed<'_> {
+        let values: Vec<_> = self.parameters.iter().copied().zip(values.iter().copied()).collect();
+        let mut maneuvers = None;
+        for &(p, thrust) in &values {
+            if let (Parameter::Thrust(i), Some(m)) = (p, self.forces.maneuvers) {
+                let all: &mut Maneuvers = maneuvers.get_or_insert_with(|| m.clone());
+                all.burns[i] = all.burns[i].with_thrust(thrust);
+            }
         }
+        let more = self.forces.more.filter(|_| values.iter().any(|v| !matches!(v.0, Parameter::Thrust(_)))).map(|m| {
+            let mut more = m.clone();
+            for &(p, value) in &values { more.adjust(p, value); }
+            more
+        });
+        Changed { values, maneuvers, more }
     }
 
-    /// The manoeuvres with other thrusts, if there are any to find.
-    fn maneuvers(&self, values: &[f64]) -> Option<Maneuvers<'_>> {
-        if self.thrusts.is_empty() { return None; }
-        let mut all = self.forces.maneuvers?.clone();
-        let before = self.drag_coefficient as usize + self.reflection_coefficient as usize;
-        for (&i, &thrust) in self.thrusts.iter().zip(&values[before..]) { all.burns[i] = all.burns[i].with_thrust(thrust); }
-        Some(all)
+    fn forces<'b>(&'b self, changed: &'b Changed<'b>) -> Forces<'b> {
+        let value = |wanted: Parameter, before: f64| changed.values.iter().find(|v| v.0 == wanted).map_or(before, |v| v.1);
+        Forces {
+            drag: self.forces.drag.map(|d| Drag { coefficient: value(Parameter::DragCoefficient, d.coefficient), ..d }),
+            sunlight: self.forces.sunlight.map(|(s, e, earth)| (Sunlight { reflection: value(Parameter::ReflectionCoefficient, s.reflection), ..s }, e, earth)),
+            maneuvers: changed.maneuvers.as_ref().or(self.forces.maneuvers),
+            more: changed.more.as_ref().or(self.forces.more),
+            ..*self.forces
+        }
     }
 
     fn steps(&self, state: &State) -> Steps<7> {
@@ -245,4 +269,4 @@ impl Estimate {
 }
 
 /// Turns a scaled value into a real one and back, to one that stands for the same.
-fn rounded(scaled: f64, u: &Guess) -> f64 { (u.value + u.scale * scaled - u.value) / u.scale }
+fn rounded(scaled: f64, u: &Guess) -> f64 { (u.at(scaled) - u.value) / u.scale }

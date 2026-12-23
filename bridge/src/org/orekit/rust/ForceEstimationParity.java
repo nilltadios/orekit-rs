@@ -1,0 +1,166 @@
+package org.orekit.rust;
+
+import java.util.*;
+import java.util.stream.*;
+import org.hipparchus.exception.MathRuntimeException;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.attitudes.AttitudeProvider;
+import org.orekit.errors.OrekitException;
+import org.orekit.estimation.measurements.ObservedMeasurement;
+import org.orekit.forces.ForceModel;
+import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
+import org.orekit.forces.radiation.*;
+import org.orekit.frames.Frame;
+import org.orekit.orbits.*;
+import org.orekit.propagation.*;
+import org.orekit.propagation.conversion.*;
+import org.orekit.rust.ForceParity.*;
+import org.orekit.rust.ForcePartialsParity.Names;
+import org.orekit.rust.RustEstimation.*;
+import org.orekit.rust.RustForces.More;
+import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.*;
+
+import static org.orekit.rust.ForceParity.*;
+
+/** Compares orbits and parameters of the less common forces, found from positions and velocities, with those of Orekit's estimators, bit for bit. */
+public final class ForceEstimationParity {
+    static final String[] WAYS = {"fits", "extended filters", "unscented filters", "smoothed after the extended", "smoothed after the unscented"};
+
+    /** Forces with the parameters of one name bound to each other, as always in orbit determination; those that would change are left out. */
+    record World(List<Both> forces, Names names, List<ForceModel> all) {
+        static World draw(List<String> kinds, long seed, Around around, boolean light) {
+            SplittableRandom r = new SplittableRandom(seed);
+            var names = new Names();
+            List<ForceModel> all = new ArrayList<>();
+            if (light) all.add(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(12, 1.3)));
+            for (ForceModel f : all) names.add(-1, f);
+            List<Both> forces = new ArrayList<>();
+            for (String kind : kinds) {
+                Both b = ForcePartialsParity.known(kind, r, around);
+                if (!names.fits(b.java())) continue;
+                names.add(forces.size(), b.java());
+                forces.add(b);
+                all.add(b.java());
+            }
+            return new World(forces, names, all);
+        }
+    }
+
+    static void compare(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
+        long[] seeds = new SplittableRandom(77).longs(cases).toArray();
+        long[] bad = new long[WAYS.length], all = new long[WAYS.length], none = new long[WAYS.length], parameters = new long[2];
+        List<String> known = ForcePartialsParity.KNOWN;
+        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+            SplittableRandom r = new SplittableRandom(seeds[i]);
+            CartesianOrbit truth = PropagationParity.orbit(r, DATE.shiftedBy(r.nextDouble() * 1e6), field.getMu());
+            AbsoluteDate start = truth.getDate();
+            double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 3000, 2e4);
+            List<String> kinds = new ArrayList<>(List.of(known.get(i % known.size())));
+            if (r.nextBoolean()) kinds.add(known.get(r.nextInt(known.size())));
+            boolean light = r.nextInt(3) == 0;
+            long seed = r.nextLong(), turned = r.nextLong();
+            var around = new Around(truth, start, length);
+            World w = World.draw(kinds, seed, around, light);
+            // Rust does not look for the attraction, nor for factors of the usual sunlight, which its coefficient replaces
+            List<String> chosen = w.names.choose(r, 6, w.all, 1).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR))).limit(1 + r.nextInt(5)).sorted().toList();
+            if (chosen.isEmpty()) { synchronized (bad) { parameters[1]++; } return; }
+
+            // positions along the true orbit
+            var p = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), (Frame) null, null, w.all.toArray(ForceModel[]::new));
+            AttitudeProvider law = law(new SplittableRandom(turned));
+            p.setAttitudeProvider(law);
+            p.setInitialState(new SpacecraftState(truth, law.getAttitude(truth, start, GCRF)).withMass(500));
+            var generator = p.getEphemerisGenerator();
+            // an orbit that meets the ground or leaves the air of a model has no measurements
+            try { p.propagate(start.shiftedBy(length * 1.01)); } catch (OrekitException | MathRuntimeException e) { synchronized (bad) { parameters[1]++; } return; }
+            var ephemeris = generator.getGeneratedEphemeris();
+            int n = 8 + r.nextInt(20);
+            double noise = Math.pow(10, -3 * r.nextDouble());
+            List<Observation> seen = new ArrayList<>();
+            for (double x : r.doubles(n).sorted().toArray()) {
+                AbsoluteDate date = start.shiftedBy(x * length);
+                double[] value = Arrays.copyOf(PropagationParity.values(ephemeris.propagate(date).getPVCoordinates()), r.nextBoolean() ? 3 : 6), sigma = new double[value.length], weight = new double[value.length];
+                for (int j = 0; j < value.length; j++) {
+                    sigma[j] = j < 3 ? noise : noise / 1000;
+                    value[j] += sigma[j] * (r.nextDouble() - 0.5);
+                }
+                Arrays.fill(weight, 1);
+                int[] bias = new int[value.length];
+                Arrays.fill(bias, -1);
+                seen.add(new Observation(null, false, date, null, null, value, sigma, weight, bias, null, r.nextInt(6) == 0 ? new Outlier(3, 5, false) : null));
+            }
+            PVCoordinates pv = truth.getPVCoordinates();
+            double error = Math.pow(10, 3 * r.nextDouble()), scale = Math.pow(10, 2 * r.nextDouble()), tolerance = r.nextBoolean() ? 0.01 : 1;
+            var guess = new CartesianOrbit(new PVCoordinates(new Vector3D(1, pv.getPosition(), error, ManeuverParity.vector(r)), new Vector3D(1, pv.getVelocity(), error / 1000, ManeuverParity.vector(r))), GCRF, start, field.getMu());
+            int size = 6 + chosen.size();
+            double[] sigma = new double[size];
+            for (int j = 0; j < size; j++) sigma[j] = j < 3 ? error : j < 6 ? error / 1000 : 4 * uniform(r, 0.1, 1) * scale(w.all, chosen.get(j - 6));
+            double[][] covariance = new double[size][size], added = new double[size][size];
+            for (int j = 0; j < size; j++) for (int k = 0; k <= j; k++) {
+                covariance[j][k] = covariance[k][j] = sigma[j] * sigma[k] * (j == k ? 1 : 0.1 * (r.nextDouble() - 0.5));
+                added[j][k] = added[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
+            }
+            Method method = r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT;
+            Spread spread = r.nextBoolean() ? new Spread(0, 0, r.nextInt(2)) : new Spread(uniform(r, 0.1, 1), 2, 0);
+
+            double[][][] want = new double[WAYS.length][][], got = new double[WAYS.length][][];
+            for (int way = 0; way < 3; way++) {
+                // forces that no estimator has touched
+                World fresh = World.draw(kinds, seed, around, light);
+                var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
+                builder.setMass(500);
+                builder.setAttitudeProvider(law(new SplittableRandom(turned)));
+                for (ForceModel f : fresh.all) builder.addForceModel(f);
+                for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(chosen.contains(d.getName()));
+                List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(o -> EstimationParity.observed(o, null, new double[0][])).toList();
+                if (way == 0) want[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
+                else {
+                    Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : 8, covariance, added, way == 1 ? null : spread);
+                    want[way] = s.after();
+                    want[way + 2] = s.smoothed();
+                }
+            }
+            var settings = new RustPropagation.Settings(null, planets, Set.of(), false, null, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING,
+                0.001, 300, false, 1).with(List.of(More.of(RustManeuvers.Law.of(law), w.forces.stream().map(Both::rust).toList())));
+            var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, light ? 12 : 0, 1.3, 0, 0);
+            var model = new Model(chosen.stream().map(w.names.ids::get).toList(), List.of(), new double[0][], scale, tolerance);
+            got[0] = new double[][] {EstimationParity.numbers(RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 12, 20))};
+            for (int way = 1; way < 3; way++) {
+                Smoothed s = RustEstimation.smooth(ctx, settings, job, model, way == 1 ? seen : seen.subList(0, 8), way == 1 ? null : spread, covariance, added);
+                got[way] = s.after();
+                got[way + 2] = s.smoothed();
+            }
+            synchronized (bad) {
+                parameters[0] += chosen.size();
+                String first = "";
+                for (int way = 0; way < WAYS.length; way++) {
+                    if (want[way] == null || Double.isNaN(want[way][0] == null ? Double.NaN : want[way][0][0])) none[way]++;
+                    for (int k = 0; k < got[way].length; k++) for (int j = 0; j < got[way][k].length; j++) {
+                        // where Orekit throws, Rust gives no numbers, or zeros for what was smoothed
+                        double a = want[way] == null ? 0 : want[way][k] == null || want[way][k].length <= j ? Double.NaN : want[way][k][j], b = got[way][k][j];
+                        // Orekit's estimates are not of the result if its last step was rejected
+                        if (way == 0 && want[0][0].length > 1 && j >= want[0][0].length) break;
+                        all[way]++;
+                        if (way == 0 && Double.isNaN(a) && Double.isNaN(b) && j == 0) break;
+                        if (!PartialsParity.differ(a, b)) continue;
+                        if (ONE >= 0) System.out.printf("%s, row %d value %d: want %s got %s%n", WAYS[way], k, j, a, b);
+                        bad[way]++;
+                        if (first.isEmpty()) first = String.format("%s, row %d value %d: want %s got %s", WAYS[way], k, j, a, b);
+                    }
+                }
+                if (!first.isEmpty() && Arrays.stream(bad).sum() < 100000) System.out.printf("     case %d, %s %s, parameters %s: %s%n", i, w.forces.stream().map(Both::name).toList(), light ? "and usual sunlight" : "", chosen, first);
+            }
+        });
+        for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (cases - parameters[1]) + " cases", bad[way], all[way], String.format(" (Orekit throws in %d)", none[way]));
+    }
+
+    static double scale(List<ForceModel> forces, String name) {
+        return forces.stream().flatMap(f -> f.getParametersDrivers().stream()).filter(d -> d.getName().equals(name)).findFirst().orElseThrow().getScale();
+    }
+
+    public static void main(String[] args) throws Exception {
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
+        ForceParity.compare((ctx, planets, field, gravity) -> compare(ctx, planets, field, cases));
+    }
+}

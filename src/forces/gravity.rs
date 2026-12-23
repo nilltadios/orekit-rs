@@ -18,12 +18,18 @@ pub(super) fn lense_thirring(gm: f64, s: &Satellite, earth: Rotation) -> Vector3
 /// Third term. As in Orekit, the motion of the Earth is taken along axes that turn with the Sun's equator, but the velocity
 /// of the satellite along those of GCRF.
 pub(super) fn de_sitter(gm: f64, ephemeris: &Ephemeris, s: &Satellite) -> Vector3 {
+    let (turning, r3) = turning_of_earth(ephemeris, s.date);
+    turning.cross(s.v).scale(-3.0 * gm / (C2 * r3))
+}
+
+/// The opposite of the angular momentum of the Earth around the Sun per unit of mass, and the cube of its distance.
+pub(super) fn turning_of_earth(ephemeris: &Ephemeris, date: Epoch) -> (Vector3, f64) {
     let pole = Vector3::from_angles(to_radians(286.13), to_radians(63.87));
     let axes = Rotation::aligning([pole, Vector3::PLUS_K.cross(pole)], [Vector3::PLUS_K, Vector3::PLUS_I]);
-    let (p, v) = ephemeris.earth_from_sun(Moment::new(s.date));
+    let (p, v) = ephemeris.earth_from_sun(Moment::new(date));
     let (p, v) = (axes.apply(p), axes.apply(v));
     let r = p.norm();
-    v.cross(p).cross(s.v).scale(-3.0 * gm / (C2 * (r * r * r)))
+    (v.cross(p), r * r * r)
 }
 
 /// In Earth-fixed axes.
