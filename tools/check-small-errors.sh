@@ -437,7 +437,7 @@ m=src/forces/partials/craft.rs
 try ForcePartials $m "-(k * d)]" "-(k * d.v)]"
 try ForcePartials $m "plus(dot * panel.reflection / pressure, -(diffuse / 3.0))" "(dot * panel.reflection / pressure - Gradient::constant(diffuse) * (1.0 / 3.0))"
 try ForcePartials $m "k: 2 * span + i" "k: 2 * span + 1 - i"
-try ForcePartials $m "if span == 0 { [DragFactor, DragCoefficient] } else" "if true { [DragFactor, DragCoefficient] } else"
+try ForcePartials $m "{ [DragFactor, DragCoefficient] }" "{ [DragCoefficient, DragFactor] }"
 try ForcePartials $m "f.abs() * (1.0 - panel.lift)" "f.abs() - f.abs() * panel.lift"
 m=src/forces/partials/light.rs
 try ForcePartials $m "let first = 2 * self.b.1.len() + 1;" "let first = 2 * self.b.1.len();"
