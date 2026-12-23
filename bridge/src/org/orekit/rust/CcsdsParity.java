@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.orekit.attitudes.*;
@@ -532,6 +533,25 @@ public final class CcsdsParity {
         return new Input(Kind.AEM, "made-up", s.append("DATA_STOP\n").toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    private static final Pattern NUMBER = Pattern.compile("(?<![\\w.:+-])-?\\d+\\.\\d+(?:[eE][-+]?\\d+)?(?![\\w.:-])");
+    private static final Pattern FRACTION = Pattern.compile("(?<=T\\d\\d:\\d\\d:\\d\\d)(?:\\.\\d+)?");
+
+    /** Other numbers of about the same size and other fractions of seconds, with any count of digits: the examples have few. */
+    static byte[] renumbered(byte[] text) {
+        StringBuilder out = new StringBuilder();
+        for (String line : new String(text, StandardCharsets.UTF_8).split("(?<=\n)")) {
+            if (!line.contains("_VERS")) {
+                line = NUMBER.matcher(line).replaceAll(m -> {
+                    double v = Double.parseDouble(m.group()) * random.nextDouble(0.999, 1.001);
+                    return random.nextBoolean() ? Double.toString(v) : String.format("%." + random.nextInt(3, 17) + "e", v);
+                });
+                line = FRACTION.matcher(line).replaceAll(m -> random.nextInt(4) == 0 ? "" : "." + String.format("%018d", random.nextLong(1_000_000_000_000_000_000L)).substring(0, random.nextInt(1, 19)));
+            }
+            out.append(line);
+        }
+        return out.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
     /** A trajectory with elements of some type and covariances of the same type. */
     static Input orbits(OrbitElementsType type) {
         int n = type.getUnits().size();
@@ -590,12 +610,12 @@ public final class CcsdsParity {
         String only = args.length > 2 ? args[2] : "";
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
         if (only.isEmpty() || only.equals("OCM")) for (OrbitElementsType type : OrbitElementsType.values()) failed += madeUp("orbits of type " + type.name(), copies, () -> orbits(type));
-        for (Kind kind : Kind.values()) {
+        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered")) {
             compared = differ = 0;
             int shown = 0;
             Map<String, Integer> outcomes = new TreeMap<>();
             for (Input f : files) for (int i = 0; f.kind == kind && i < copies; i++) {
-                Input d = new Input(f.kind, f.name, EphemerisFileParity.damaged(f.text, random, 400));
+                Input d = new Input(f.kind, f.name, change.equals("damaged") ? EphemerisFileParity.damaged(f.text, random, 400) : renumbered(f.text));
                 long before = differ;
                 if (args.length > 1) differ = 0;
                 String outcome = compare(d);
@@ -604,7 +624,7 @@ public final class CcsdsParity {
                 outcomes.merge(outcome.replaceAll("(?s): .*", "") + (outcome.startsWith("only") ? STRICTER.stream().filter(outcome::contains).findFirst().map(r -> " (" + r + ")").orElse("") : ""), 1, Integer::sum);
             }
             if (differ > 0) failed++;
-            System.out.printf("%s damaged %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", kind, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
+            System.out.printf("%s %s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", change, kind, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
         System.exit(failed == 0 && read > 0 ? 0 : 1);
