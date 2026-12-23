@@ -21,69 +21,70 @@ pub fn transform_covariance(a: &Matrix6, c: &Matrix6) -> Matrix6 {
 
 /// Inverse by a QR decomposition; `None` if a diagonal element of R is not larger than `threshold`.
 pub fn inverse(m: &Matrix6, threshold: f64) -> Option<Matrix6> {
-    // columns, turned into Householder vectors with the upper triangle of R before them
-    let mut q: Matrix6 = from_fn(|j| from_fn(|i| m[i][j]));
-    let mut diagonal = [0.0; 6];
-    for k in 0..6 {
-        let norm = q[k][k..].iter().fold(0.0, |sum, c| sum + c * c).sqrt();
-        let a = if q[k][k] > 0.0 { -norm } else { norm };
-        diagonal[k] = a;
-        if a == 0.0 { continue; }
-        q[k][k] -= a;
-        let v = q[k];
-        for column in &mut q[k + 1..] {
-            let alpha = (k..6).fold(0.0, |sum, i| sum - column[i] * v[i]) / (a * v[k]);
-            for i in k..6 { column[i] -= alpha * v[i]; }
-        }
-    }
-    if diagonal.iter().any(|d| d.abs() <= threshold) { return None; }
-    let mut y = IDENTITY;
-    for (k, v) in q.iter().enumerate() {
-        let factor = 1.0 / (diagonal[k] * v[k]);
-        let alpha: [f64; 6] = from_fn(|j| (k..6).fold(0.0, |sum, i| sum + v[i] * y[i][j]) * factor);
-        for i in k..6 { for j in 0..6 { y[i][j] += alpha[j] * v[i]; } }
-    }
-    for k in (0..6).rev() {
-        let factor = 1.0 / diagonal[k];
-        y[k] = y[k].map(|c| c * factor);
-        let row = y[k];
-        for i in 0..k { for j in 0..6 { y[i][j] -= row[j] * q[k][i]; } }
-    }
-    Some(y)
+    let (mut q, mut y): (Matrix6, _) = (from_fn(|j| from_fn(|i| m[i][j])), IDENTITY);
+    invert(&mut q, &mut y, threshold).then_some(y)
 }
 
-/// Solves q x = y by Householder reflections; `None` if a column depends on the others.
-/// With fewer equations than unknowns, the last unknowns are 0.
-pub(crate) fn least_squares<const N: usize>(mut q: [impl AsMut<[f64]> + AsRef<[f64]>; N], mut y: impl AsMut<[f64]>, threshold: f64) -> Option<[f64; N]> {
-    let y = y.as_mut();
-    let m = y.len();
-    let known = N.min(m);
-    let mut diagonal = [0.0; N];
-    for k in 0..known {
+/// The same for a matrix of any size, given by its columns, which are overwritten. `y` starts as the identity.
+pub(crate) fn invert(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>], threshold: f64) -> bool {
+    let n = q.len();
+    let mut diagonal = vec![0.0; n];
+    if !decompose(q, &mut diagonal, threshold) { return false; }
+    for (k, v) in q.iter().enumerate() {
+        let v = v.as_ref();
+        let factor = 1.0 / (diagonal[k] * v[k]);
+        for j in 0..n {
+            let alpha = (k..n).fold(0.0, |sum, i| sum + v[i] * y[i].as_ref()[j]) * factor;
+            for i in k..n { y[i].as_mut()[j] += alpha * v[i]; }
+        }
+    }
+    for k in (0..n).rev() {
+        let factor = 1.0 / diagonal[k];
+        let (above, row) = y.split_at_mut(k);
+        let row = row[0].as_mut();
+        for c in row.iter_mut() { *c *= factor; }
+        for (above, r) in above.iter_mut().zip(q[k].as_ref()) { for (a, c) in above.as_mut().iter_mut().zip(&*row) { *a -= c * r; } }
+    }
+    true
+}
+
+/// Turns columns into Householder vectors with the upper triangle of R before them. False if one depends on the others.
+fn decompose(q: &mut [impl AsMut<[f64]>], diagonal: &mut [f64], threshold: f64) -> bool {
+    for (k, d) in diagonal.iter_mut().enumerate() {
         let (done, rest) = q.split_at_mut(k + 1);
         let v = done[k].as_mut();
         let norm = v[k..].iter().fold(0.0, |sum, c| sum + c * c).sqrt();
         let a = if v[k] > 0.0 { -norm } else { norm };
-        diagonal[k] = a;
+        *d = a;
         if a == 0.0 { continue; }
         v[k] -= a;
         for column in rest {
             let column = column.as_mut();
-            let alpha = (k..m).fold(0.0, |sum, i| sum - column[i] * v[i]) / (a * v[k]);
-            for i in k..m { column[i] -= alpha * v[i]; }
+            let alpha = (k..v.len()).fold(0.0, |sum, i| sum - column[i] * v[i]) / (a * v[k]);
+            for i in k..v.len() { column[i] -= alpha * v[i]; }
         }
     }
-    if diagonal[..known].iter().any(|d| d.abs() <= threshold) { return None; }
-    for (k, v) in q.iter().enumerate().take(known) {
+    diagonal.iter().all(|d| d.abs() > threshold)
+}
+
+/// Finds the `x` for which the columns `q` times `x` come closest to `y`. False if a column depends on the others.
+/// With fewer equations than unknowns, the last unknowns are 0. Overwrites `q` and `y`.
+pub(crate) fn least_squares(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [f64], x: &mut [f64], threshold: f64) -> bool {
+    let known = q.len().min(y.len());
+    let (x, unknown) = x.split_at_mut(known);
+    unknown.fill(0.0);
+    // `x` holds the diagonal at first
+    if !decompose(q, x, threshold) { return false; }
+    for (k, v) in q[..known].iter().enumerate() {
         let v = v.as_ref();
-        let dot = (k..m).fold(0.0, |sum, i| sum + y[i] * v[i]) / (diagonal[k] * v[k]);
-        for i in k..m { y[i] += dot * v[i]; }
+        let dot = (k..y.len()).fold(0.0, |sum, i| sum + y[i] * v[i]) / (x[k] * v[k]);
+        for i in k..y.len() { y[i] += dot * v[i]; }
     }
     for k in (0..known).rev() {
-        y[k] /= diagonal[k];
-        for i in 0..k { y[i] -= y[k] * q[k].as_ref()[i]; }
+        x[k] = y[k] / x[k];
+        for i in 0..k { y[i] -= x[k] * q[k].as_ref()[i]; }
     }
-    Some(std::array::from_fn(|i| if i < known { y[i] } else { 0.0 }))
+    true
 }
 
 #[cfg(test)]

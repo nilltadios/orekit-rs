@@ -10,11 +10,16 @@ import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
+import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
 import org.hipparchus.util.*;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
 import org.orekit.data.*;
+import org.orekit.errors.OrekitException;
+import org.orekit.estimation.leastsquares.BatchLSEstimator;
+import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.MeasurementCombinationFactory;
+import org.orekit.estimation.measurements.modifiers.Bias;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.cdm.Cdm;
 import org.orekit.files.ccsds.ndm.odm.ocm.*;
@@ -49,6 +54,7 @@ import org.orekit.propagation.analytical.*;
 import org.orekit.propagation.analytical.gnss.*;
 import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
+import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
 import org.orekit.propagation.numerical.NumericalPropagator;
@@ -1124,6 +1130,47 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Finds an orbit from 20 pairs of angles, all without error except that the elevation is 1 mrad too high. */
+    static void estimation() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var satellite = new ObservableSatellite(0);
+        for (boolean both : new boolean[] {true, false}) {
+            var builder = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(new PVCoordinates(truth.getPosition().add(new Vector3D(100, 100, 100)), truth.getVelocity()), gcrf, start, truth.getMu()), 1));
+            var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builder);
+            estimator.setMaxIterations(50);
+            estimator.setMaxEvaluations(50);
+            estimator.setParametersConvergenceThreshold(1e-3);
+            double[] one = {1, 1}, sigma = {1e-5, 1e-5}, zero = {0, 0}, scale = {1e-5, 1e-5}, least = {-1, -1};
+            AngularAzEl last = null;
+            Bias<AngularAzEl> bias = null;
+            for (int i = 0; i < 20; i++) {
+                var station = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(0.5, i, 100), "station " + i));
+                AbsoluteDate date = start.shiftedBy(300 * i);
+                for (var d : station.getParametersDrivers()) d.setReferenceDate(start);
+                for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+                double[] value = new AngularAzEl(station, date, zero, sigma, one, satellite)
+                    .estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(truth.shiftedBy(300 * i))}).getEstimatedValue();
+                last = new AngularAzEl(station, date, new double[] {value[0], value[1] + 1e-3}, sigma, one, satellite);
+                bias = new Bias<>(new String[] {"azimuth bias", "elevation bias"}, zero, scale, least, one);
+                bias.getParametersDrivers().get(0).setSelected(both);
+                bias.getParametersDrivers().get(1).setSelected(true);
+                last.addModifier(bias);
+                estimator.addMeasurement(last);
+            }
+            var elevation = bias.getParametersDrivers().get(1);
+            String derivatives = Arrays.toString(last.estimate(0, 0, new SpacecraftState[] {new SpacecraftState(truth.shiftedBy(300 * 19))}).getParameterDerivatives(elevation));
+            String found;
+            try {
+                Vector3D p = estimator.estimate()[0].getInitialState().getPosition();
+                found = String.format("elevation bias %.6f, orbit %.3f m off after %d iterations", elevation.getValue(), p.distance(truth.getPosition()), estimator.getIterationsCount());
+            } catch (OrekitException e) { found = e.getMessage(); }
+            System.out.println("NEW-2  selected: " + (both ? "both biases" : "the elevation bias only") + "; derivatives of azimuth and elevation with respect to the elevation bias " + derivatives + "; " + found);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1142,6 +1189,7 @@ public final class UpstreamFindings {
         tides();
         gnss();
         frames();
+        estimation();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

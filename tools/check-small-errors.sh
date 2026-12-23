@@ -10,7 +10,7 @@ trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' 
 missed=0 only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
-  [[ $test == Estimation ]] && cases=7
+  [[ $test == Estimation ]] && cases=8
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -52,18 +52,18 @@ try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
 m=src/estimation.rs
-try Estimation $m "previous.is_some_and" "iterations > 1 && previous.is_none_or"
+try Estimation $m "<= search.threshold" "<= 10.0 * search.threshold"
 try Estimation $m "let speed = mu * position / (v.norm() * p.norm_sq());" "let speed = mu * position / v.norm() / p.norm_sq();"
-try Estimation $m "point = std::array::from_fn(|i| (model.coordinate(i, point[i]) - guess[i]) / model.scales[i]);" ""
+try Estimation $m "*p = (u.value + u.scale * *p - u.value) / u.scale;" "let _ = (p, u);"
 try Estimation $m "o.date.since(date.shifted(dt))" "o.date.since(date)"
-try Estimation $m "(matrix[r][c] + dt * slope[r][c])" "matrix[r][c]"
-try Estimation $m "_ => 1e-6 })" "_ => 1e-3 })"
-try Estimation $m "let state = self.state(point);
-        let [_, _, _, speed, ..] = scales(&state," "let state = self.state(point);
-        let [_, _, _, speed, ..] = scales(self.guess,"
-try Estimation $m "let large = columns[0].len() * 6 > 4096;" "let large = false;"
+try Estimation $m "(state[r] + dt * rate[r])" "state[r]"
+try Estimation $m "along(at.tangent.column(c - 6), at.tangent_slope.column(c - 6))" "along(at.tangent.column(c - 6), [0.0; 6])"
+try Estimation $m "biases.iter().flatten().nth(j) == Some(&bias)" "biases[j] == Some(bias)"
+try Estimation $m "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
+try Estimation $m "] = scales(&state, self" "] = scales(&self.state(&self.unknowns.iter().map(|u| u.value).collect::<Vec<f64>>()), self"
+try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
 try Estimation $m "sum + (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3])" "sum + a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]"
 try Estimation $m "distance(first) <= distance(last)" "distance(first) >= distance(last)"
 try Estimation $m "next.sort_by_key(|n| n.0);" ""
-try Estimation src/propagation/ode.rs "theta * (2.0 - 3.0 * theta)," "2.0 * theta - 3.0 * theta * theta,"
+try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
 exit $missed

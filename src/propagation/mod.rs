@@ -14,7 +14,7 @@ pub use icgem::GravityFile;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Steps};
 pub use partials::{propagate_with_partials, Parameter, Tangent};
-pub(crate) use partials::Course;
+pub(crate) use partials::follow;
 pub use sunlight::Sunlight;
 pub use variables::Variables;
 

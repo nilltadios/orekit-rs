@@ -330,6 +330,11 @@ along its X axis, but accepts a `TargetPointing`, whose target does not slide. I
 and the yaw angles of six attitudes one second apart are -80.58, -83.00, -81.10, -80.51, 100.83 and -75.56 degrees, without a message. With
 `NadirPointing` they are all within 0.01 degrees of -3.33. The port copies this.
 
+**NEW-2. A bias of the second angle alone cannot be estimated.** `Bias.modify` counts only the selected drivers when it picks the
+derivatives, so with the elevation bias selected but not that of the azimuth, it gives those of the azimuth: 1 for the azimuth and 0 for the
+elevation. With 20 perfect pairs of angles whose elevation is 1 mrad too high, `BatchLSEstimator` finds the bias and the orbit in 4 iterations if
+both biases are selected, and does not finish in 50 if only that of the elevation is. The port copies this.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.

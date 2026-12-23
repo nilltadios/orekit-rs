@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.DoubleStream;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
@@ -9,10 +10,11 @@ import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
+import org.orekit.estimation.measurements.modifiers.Bias;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
-import org.orekit.forces.gravity.potential.GravityFieldFactory;
+import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.radiation.*;
 import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.HarrisPriester;
@@ -29,9 +31,10 @@ import org.orekit.utils.drivers.ParameterDriver;
 public final class EstimationParity {
     static final Frame GCRF = FramesFactory.getGCRF();
 
-    record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, List<ObservedMeasurement<?>> java, List<Observation> rust) { }
+    record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, List<ObservedMeasurement<?>> java, List<Observation> rust,
+        double[][] biases, boolean coefficient, double first) { }
 
-    static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces) {
+    static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double coefficient) {
         CartesianOrbit truth = PropagationParity.orbit(r, start.shiftedBy(1e6 * r.nextDouble()), mu);
         // measurements after the date of the orbit, before it, or on both sides, and sometimes too few of them
         double span = 3600 * (1 + 8 * r.nextDouble()), from = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
@@ -53,6 +56,10 @@ public final class EstimationParity {
         List<ObservedMeasurement<?>> java = new ArrayList<>();
         List<Observation> rust = new ArrayList<>();
         double[] zero = {0, 0};
+        // every other case looks for biases: of the ranges and range rates of each station, and of the angles, sometimes one of them only
+        double[][] biases = new double[i % 2 == 0 ? 0 : 12][];
+        for (int k = 0; k < biases.length; k++) biases[k] = new double[] {(k < 4 ? 10 : k < 8 ? 0.01 : 1e-4) * (r.nextDouble() - 0.5), k < 4 ? 4 : k < 8 ? 0.01 : 1e-5};
+        double[] shift = r.doubles(biases.length).map(x -> x - 0.5).toArray();
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
             AbsoluteDate date = k % 7 == 6 ? rust.get(k - 1).date() : truth.getDate().shiftedBy(span * (from + r.nextDouble()));
@@ -66,14 +73,41 @@ public final class EstimationParity {
             double[] value = observed(kind, station, reference, date, zero, sigma, weight, twoWay, satellite)
                 .estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue().clone();
             for (int j = 0; j < value.length; j++) value[j] += sigma[j] * (r.nextDouble() + r.nextDouble() - 1) + (j == 0 && kind.ordinal() > 1 ? 2 * Math.PI * (r.nextInt(3) - 1) : 0);
+            int s = stations.indexOf(station), b = kind.ordinal() < 2 ? 4 * kind.ordinal() + s : 4 + 2 * kind.ordinal();
+            int[] bias = biases.length == 0 ? new int[] {-1, -1} : kind.ordinal() < 2 ? new int[] {b, -1} : s == 1 ? new int[] {b, -1} : s == 2 && i % 8 == 7 ? new int[] {-1, b + 1} : new int[] {b, b + 1};
+            for (int j = 0; j < value.length; j++) if (bias[j] >= 0) value[j] += biases[bias[j]][0] + 3 * biases[bias[j]][1] * shift[bias[j]];
             java.add(observed(kind, station, reference, date, value, sigma, weight, twoWay, satellite));
-            rust.add(new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), value, sigma, weight));
+            rust.add(new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), value, sigma, weight, bias));
+            if (biases.length > 0) addBias(java.getLast(), biases, bias);
         }
+        // biases that no measurement shows do not exist for Orekit
+        int[] used = rust.stream().flatMapToInt(o -> Arrays.stream(o.bias())).filter(b -> b >= 0).distinct().sorted().toArray();
+        for (Observation o : rust) for (int j = 0; j < o.bias().length; j++) if (o.bias()[j] >= 0) o.bias()[j] = Arrays.binarySearch(used, o.bias()[j]);
+        double[][] shown = Arrays.stream(used).mapToObj(b -> biases[b]).toArray(double[][]::new);
         double error = Math.pow(10, 4 * r.nextDouble());
         Vector3D dp = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5), dv = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);
         PVCoordinates pv = truth.getPVCoordinates();
         var guess = new CartesianOrbit(new PVCoordinates(new Vector3D(1, pv.getPosition(), error, dp), new Vector3D(1, pv.getVelocity(), error / 1000, dv)), GCRF, truth.getDate(), mu);
-        return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, rust);
+        return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, rust, shown, coefficient > 0 && i % 4 < 2, i % 4 < 2 ? coefficient + r.nextDouble() - 0.5 : coefficient);
+    }
+
+    /** Orekit takes drivers of the same name in several measurements for one. */
+    @SuppressWarnings("unchecked")
+    static <T extends ObservedMeasurement<T>> void addBias(ObservedMeasurement<?> m, double[][] biases, int[] numbers) {
+        int n = m.getDimension();
+        String[] names = new String[n];
+        double[] first = new double[n], scale = new double[n], least = new double[n], most = new double[n];
+        for (int j = 0; j < n; j++) {
+            int k = numbers[j];
+            names[j] = k < 0 ? "none" : "bias %02d".formatted(k);
+            first[j] = k < 0 ? 0 : biases[k][0];
+            scale[j] = k < 0 ? 1 : biases[k][1];
+            least[j] = Double.NEGATIVE_INFINITY;
+            most[j] = Double.POSITIVE_INFINITY;
+        }
+        var bias = new Bias<T>(names, first, scale, least, most);
+        for (int j = 0; j < n; j++) bias.getParametersDrivers().get(j).setSelected(numbers[j] >= 0);
+        ((T) m).addModifier(bias);
     }
 
     static ObservedMeasurement<?> observed(Kind kind, GroundStation station, Frame reference, AbsoluteDate date, double[] value, double[] sigma, double[] weight, boolean twoWay, ObservableSatellite satellite) {
@@ -85,11 +119,12 @@ public final class EstimationParity {
         };
     }
 
-    /** State, root mean square, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
+    /** State, root mean square, parameters, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
     static double[] orekit(Case c, List<ForceModel> forces) {
         var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(c.guess, c.scale), new DormandPrince853IntegratorBuilder(0.001, 300, c.tolerance));
         builder.setMass(c.mass);
         for (ForceModel f : forces) builder.addForceModel(f);
+        for (var d : builder.getPropagationParametersDrivers().getDrivers()) if (c.coefficient && d.getName().matches("(drag|reflection) coefficient")) d.setSelected(true);
         var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builder);
         estimator.setParametersConvergenceThreshold(c.threshold);
         estimator.setMaxIterations(12);
@@ -102,8 +137,10 @@ public final class EstimationParity {
             for (double x : PropagationParity.values(state.getPVCoordinates())) out.add(x);
             out.add(state.getMass());
             out.add(estimator.getOptimum().getRMS());
+            for (var list : List.of(estimator.getPropagationParametersDrivers(true), estimator.getMeasurementsParametersDrivers(true))) for (var d : list.getDrivers()) out.add(d.getValue());
+            int size = out.size() - 3;
             double[][] covariance;
-            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[6][6]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
+            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
             for (var m : c.java) {
                 double[] value = estimator.getLastEstimations().get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
@@ -115,16 +152,25 @@ public final class EstimationParity {
     }
 
     static double[] rust(RustContext ctx, RustPropagation.Settings set, Case c, double area) {
-        var job = new RustPropagation.Job(c.guess.getDate(), c.guess.getPVCoordinates(), c.mass, new double[2][7], c.guess.getDate(), set.bodies().isEmpty() ? 0 : area, 1.3, set.bodies().isEmpty() ? area : 0, 2.2);
-        Fit f = RustEstimation.run(ctx, set, job, new Search(c.scale, c.tolerance, c.threshold, 12), c.rust);
+        boolean light = !set.bodies().isEmpty();
+        var job = new RustPropagation.Job(c.guess.getDate(), c.guess.getPVCoordinates(), c.mass, new double[2][7], c.guess.getDate(), light ? area : 0, c.first, light ? 0 : area, c.first);
+        Fit f = RustEstimation.run(ctx, set, job, new Search(c.coefficient && !light, c.coefficient && light, c.biases, c.scale, c.tolerance, c.threshold, 12), c.rust);
         if (f.iterations() < 0) return new double[] {Double.NaN, f.iterations()};
-        double[] all = new double[1 + 7 + 1 + 36 + 4 * c.rust.size()];
-        all[0] = f.iterations();
-        System.arraycopy(f.state(), 0, all, 1, 7);
-        all[8] = f.rms();
-        System.arraycopy(f.covariance(), 0, all, 9, 36);
-        for (int i = 0; i < c.rust.size(); i++) System.arraycopy(f.estimates()[i], 0, all, 45 + 4 * i, 4);
-        return all;
+        var out = DoubleStream.concat(DoubleStream.of(f.iterations()), Arrays.stream(f.state()));
+        for (double[] x : new double[][] {{f.rms()}, f.parameters(), f.covariance(), Arrays.stream(f.estimates()).flatMapToDouble(Arrays::stream).toArray()}) out = DoubleStream.concat(out, Arrays.stream(x));
+        return out.toArray();
+    }
+
+    /** All forces of a case; {@code coefficient} is that of drag or reflection. */
+    static List<ForceModel> forces(String name, OneAxisEllipsoid earth, NormalizedSphericalHarmonicsProvider field, double mu, double area, double coefficient) {
+        List<ForceModel> forces = new ArrayList<>();
+        if (field != null) forces.add(new HolmesFeatherstoneAttractionModel(earth.getBodyFrame(), field));
+        if (name.contains("sunlight")) {
+            forces.addAll(List.of(PropagationParity.extra(mu)));
+            forces.add(new SolarRadiationPressure(CelestialBodyFactory.getSun(), earth, new IsotropicRadiationSingleCoefficient(area, coefficient)));
+        }
+        if (name.contains("drag")) forces.add(new DragForce(new HarrisPriester(CelestialBodyFactory.getSun(), earth), new IsotropicDragBuilder(area).addDragCoeff(coefficient).build()));
+        return forces;
     }
 
     public static void main(String[] args) throws Throwable {
@@ -138,16 +184,9 @@ public final class EstimationParity {
             for (String name : new String[] {"two-body", "gravity 8x8", "gravity 12x12, Moon, Sun, relativity, sunlight", "gravity 4x4, Harris-Priester drag"}) {
                 int degree = name.equals("two-body") ? 0 : Integer.parseInt(name.replaceAll("gravity (\\d+)x.*", "$1"));
                 boolean light = name.contains("sunlight"), drag = name.contains("drag");
-                double area = light ? 15 : drag ? 4 : 0;
+                double area = light ? 15 : drag ? 4 : 0, coefficient = light ? 1.3 : drag ? 2.2 : 0;
                 var field = degree == 0 ? null : GravityFieldFactory.getConstantNormalizedProvider(degree, degree, start);
                 double mu = degree == 0 ? 3.986004418e14 : field.getMu();
-                List<ForceModel> forces = new ArrayList<>();
-                if (degree > 0) forces.add(new HolmesFeatherstoneAttractionModel(earth.getBodyFrame(), field));
-                if (light) {
-                    forces.addAll(List.of(PropagationParity.extra(mu)));
-                    forces.add(new SolarRadiationPressure(CelestialBodyFactory.getSun(), earth, new IsotropicRadiationSingleCoefficient(area, 1.3)));
-                }
-                if (drag) forces.add(new DragForce(new HarrisPriester(CelestialBodyFactory.getSun(), earth), new IsotropicDragBuilder(area).addDragCoeff(2.2).build()));
                 RustGravity g = degree == 0 ? null : new RustGravity(field, start);
                 var settings = new RustPropagation.Settings(g, planets, light ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), light, null, 4, mu,
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
@@ -157,8 +196,8 @@ public final class EstimationParity {
                 double worst = 0;
                 Map<Integer, Integer> why = new TreeMap<>();
                 for (int i = 0; i < n; i++) {
-                    Case c = make(r, i, start, mu, earth, forces);
-                    double[] x = orekit(c, forces), y = rust(ctx, settings, c, area);
+                    Case c = make(r, i, start, mu, earth, forces(name, earth, field, mu, area, coefficient), coefficient);
+                    double[] x = orekit(c, forces(name, earth, field, mu, area, c.first)), y = rust(ctx, settings, c, area);
                     if (Double.isNaN(x[0])) none++; else { iterations += (int) x[0]; worst = Math.max(worst, x[8]); }
                     if (Double.isNaN(y[0])) why.merge((int) y[1], 1, Integer::sum);
                     for (int j = 0; j < x.length; j++) {

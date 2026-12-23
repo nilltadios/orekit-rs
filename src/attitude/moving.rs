@@ -76,16 +76,16 @@ fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Option<Vector3> 
     let sizes = squares.map(f64::sqrt);
     let threshold = tolerance * f64::max(sizes[0], sizes[1]);
     let [a, b] = v;
-    let columns = [[0.0, -a.z, a.y, 0.0, -b.z, b.y], [a.z, 0.0, -a.x, b.z, 0.0, -b.x], [-a.y, a.x, 0.0, -b.y, b.x, 0.0]];
-    let found = match least_squares(columns, [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z], threshold) {
-        Some([x, y, z]) => Vector3::new(x, y, z),
-        None => {
-            let wanted = c.map(Vector3::norm);
-            if wanted.iter().all(|&n| n <= threshold) { return Some(Vector3::ZERO); }
-            if (0..2).any(|i| sizes[i] <= threshold && wanted[i] >= threshold) { return None; }
-            if !(a.cross(b).norm() <= threshold && squares[0] > threshold) { return None; }
-            a.cross(c[0]).scale(1.0 / squares[0])
-        }
+    let mut columns = [[0.0, -a.z, a.y, 0.0, -b.z, b.y], [a.z, 0.0, -a.x, b.z, 0.0, -b.x], [-a.y, a.x, 0.0, -b.y, b.x, 0.0]];
+    let mut found = [0.0; 3];
+    let found = if least_squares(&mut columns, &mut [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z], &mut found, threshold) {
+        Vector3::new(found[0], found[1], found[2])
+    } else {
+        let wanted = c.map(Vector3::norm);
+        if wanted.iter().all(|&n| n <= threshold) { return Some(Vector3::ZERO); }
+        if (0..2).any(|i| sizes[i] <= threshold && wanted[i] >= threshold) { return None; }
+        if !(a.cross(b).norm() <= threshold && squares[0] > threshold) { return None; }
+        a.cross(c[0]).scale(1.0 / squares[0])
     };
     if (0..2).any(|i| found.cross(v[i]).distance(c[i]) > threshold) { None } else { Some(found) }
 }

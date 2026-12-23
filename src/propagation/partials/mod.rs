@@ -9,7 +9,7 @@ use forces::Partials;
 use super::{integrate, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
 use crate::math::gradient::{Gradient, Triple};
-use crate::math::matrix::Matrix6;
+use crate::math::matrix::{Matrix6, IDENTITY};
 use crate::math::Vector3;
 use crate::time::Epoch;
 
@@ -171,16 +171,10 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
 #[allow(clippy::too_many_arguments)]
 fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6, end: f64, steps: &Steps<7>, wanted: &[f64],
     mut output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
-    let mut y = [0.0; N];
-    y[..7].copy_from_slice(state);
-    y[7..43].copy_from_slice(first.as_flattened());
-    let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; N], relative: [0.0; N] };
-    limits.absolute[..7].copy_from_slice(&steps.absolute);
-    limits.relative[..7].copy_from_slice(&steps.relative);
     // Cartesian derivatives are integrated whatever the variables
     let (variables, mu) = (variation.motion.variables, variation.motion.forces.mu);
     let mut outside = false;
-    let outcome = integrate(&mut variation, &y, end, &limits, wanted, |i, y, _| match in_variables(variables, mu, y) {
+    let outcome = integrate(&mut variation, &with_derivatives(state, first), end, &widened::<N>(steps), wanted, |i, y, _| match in_variables(variables, mu, y) {
         Some(y) => output(i, orbit(&y), Tangent(&y[7..])),
         None => outside = true,
     });
@@ -192,44 +186,70 @@ fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6,
     Ok(Outcome { t, y: *orbit(&y), calls, events })
 }
 
-/// An orbit in Cartesian coordinates with its state transition matrix, which can be followed in several parts.
-#[derive(Clone, Copy)]
-pub(crate) struct Course { pub date: Epoch, y: [f64; size(0)] }
+/// Values and their rates of change: position, velocity and mass, and the derivatives.
+pub(crate) struct Rates<'a> { pub state: &'a State, pub slope: &'a State, pub tangent: Tangent<'a>, pub tangent_slope: Tangent<'a> }
 
-/// Values and their rates of change: position, velocity and mass, and the matrix.
-pub(crate) struct Rates<'a> { pub state: &'a State, pub slope: &'a State, pub matrix: Tangent<'a>, pub matrix_slope: Tangent<'a> }
+/// An orbit in Cartesian coordinates with its derivatives, which can be followed in several parts.
+struct Course<'a, const N: usize> { forces: &'a Forces<'a>, parameters: &'a [Parameter], limits: Steps<N>, date: Epoch, y: [f64; N] }
 
-impl Course {
-    pub fn new(date: Epoch, state: State) -> Self {
-        let mut y = [0.0; size(0)];
-        y[..7].copy_from_slice(&state);
-        for i in 0..6 { y[7 + 7 * i] = 1.0; }
-        Self { date, y }
-    }
-
-    /// Goes on to `end`, starting with the first step anew as Orekit does. `output` gets the date by which Orekit calls the state
-    /// at each of the dates `wanted`.
-    pub fn follow(&mut self, forces: &Forces, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
+impl<const N: usize> Course<'_, N> {
+    /// Goes on to `end`, starting with the first step anew as Orekit does.
+    fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
         let start = self.date;
         if start == end { return Ok(()); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
-        let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let motion = Motion { forces, variables: Variables::Cartesian, start, forward, work, watching: None, left_range: false };
-        let mut variation = Variation { motion, partials: Partials::new(&[]) };
-        let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; size(0)], relative: [0.0; size(0)] };
-        limits.absolute[..7].copy_from_slice(&steps.absolute);
-        limits.relative[..7].copy_from_slice(&steps.relative);
+        let work = Work { firing: self.forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
+        let motion = Motion { forces: self.forces, variables: Variables::Cartesian, start, forward, work, watching: None, left_range: false };
+        let mut variation = Variation { motion, partials: Partials::new(self.parameters) };
         let span = end.since(start);
-        let outcome = integrate(&mut variation, &self.y, span, &limits, &wanted, |i, y, slope| {
+        let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
             let slope = slope();
-            output(i, start.shifted(wanted[i]), Rates { state: orbit(y), slope: orbit(&slope), matrix: Tangent(&y[7..]), matrix_slope: Tangent(&slope[7..]) });
+            output(i, start.shifted(wanted[i]), Rates { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
         });
         if variation.motion.left_range { return Err(Failure::Singular); }
         let Outcome { t, y, .. } = outcome?;
-        *self = Self { date: if t == span { end } else { start.shifted(t) }, y };
+        self.date = if t == span { end } else { start.shifted(t) };
+        self.y = y;
         Ok(())
     }
+}
+
+/// Follows an orbit from `start` over all dates `wanted`, for which it goes to `from` first and then to `to`. `output` gets the date by
+/// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most two parameters.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
+    match parameters.len() {
+        0 => follow_with::<{ size(0) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
+        1 => follow_with::<{ size(1) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
+        2 => follow_with::<{ size(2) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
+        _ => Err(Failure::TooManyParameters),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
+    let mut course = Course::<N> { forces, parameters, limits: widened(steps), date: start, y: with_derivatives(state, &IDENTITY) };
+    course.follow(from, &[], |_, _, _| {})?;
+    course.follow(to, wanted, output)
+}
+
+/// The state, the matrix and zeros for the parameters.
+fn with_derivatives<const N: usize>(state: &State, matrix: &Matrix6) -> [f64; N] {
+    let mut y = [0.0; N];
+    y[..7].copy_from_slice(state);
+    y[7..43].copy_from_slice(matrix.as_flattened());
+    y
+}
+
+/// The derivatives have no tolerances.
+fn widened<const N: usize>(steps: &Steps<7>) -> Steps<N> {
+    let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; N], relative: [0.0; N] };
+    limits.absolute[..7].copy_from_slice(&steps.absolute);
+    limits.relative[..7].copy_from_slice(&steps.relative);
+    limits
 }
 
 /// Turns derivatives of Cartesian coordinates into those of the variables.
