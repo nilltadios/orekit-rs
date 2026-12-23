@@ -30,6 +30,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases=2000
   # these show only in one of some hundred filters
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
+  [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
