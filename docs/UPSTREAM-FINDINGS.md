@@ -350,6 +350,11 @@ converts the second covariance to the frame of the first orbit, which changes no
 For one encounter with the same covariance given in three ways, the second object gives 4.8233e-3 with Cartesian coordinates and with a local orbital
 frame, but 3.4031e-3 with Keplerian elements, without a message. The first object gives 4.8233e-3 for all three. The port copies this.
 
+**NEW-6. DSST with tesseral harmonics stops with a `NullPointerException` when the orbit has changed enough.** In a propagation of type MEAN, `DSSTTesseral`
+looks for resonances between orbit and Earth once, at the start, and makes Hansen coefficients for the pairs (j, m) it finds. Later it takes the same m but computes j anew
+from the present period; if that rounds to another number, there are no coefficients. A transfer orbit with a perigee of 150 km, which drag lowers from a = 24346 km, fails after 53 days
+at 23144 km with a 20x20 field. The type OSCULATING, which has all coefficients, goes on. The port refuses such an orbit too, without the exception.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits and of collisions notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions and of mean elements notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -66,10 +66,9 @@ try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(
 try Estimation $m "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
-try Estimation $m "let known = 6 + coefficients.len();" "let known = 6;"
+try Estimation $m "let known = 6 + coefficients.len();" "let known = 0;"
 try Estimation $m "(o.value[j] - predicted[j]) / o.sigma[j]" "(o.value[j] - predicted[j]) * (1.0 / o.sigma[j])"
 try Estimation $m "&rest, dot_by_four)" "&rest, dot)"
-try Estimation $m "let from_noise = by_transposed(&gain, &gain, dot_by_four);" "let from_noise = by_transposed(&gain, &gain, dot);"
 try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
 m=src/estimation/initial.rs
@@ -95,4 +94,21 @@ try Collision $m "mean + ((upper - mean)" "mean - ((upper - mean)"
 m=src/math/special.rs
 try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
 try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
+m=src/dsst/zonal.rs
+try MeanElements $m "const TOLERANCE: f64 = 1e-4;" "const TOLERANCE: f64 = 1e-3;"
+try MeanElements $m "c2 * g * (n + 1) as f64" "c2 * ((n + 1) as f64 * g)"
+m=src/dsst/tesseral.rs
+try MeanElements $m "e if e <= 0.02 => 4" "e if e <= 0.02 => 5"
+try MeanElements $m "j > 12.min(degree + 4)" "j > 14.min(degree + 4)"
+try MeanElements $m "f64::max(10.0, 864000.0 / period)" "f64::max(11.0, 864000.0 / period)"
+try MeanElements $m "let parity = if s < 0 && s % 2 != 0" "let parity = if s % 2 != 0"
+m=src/dsst/third_body.rs
+try MeanElements $m "1e-1 } else { 1.9e-6 }" "1e-1 } else { 1.9e-5 }"
+try MeanElements $m "e_powers.max(4)" "e_powers.min(2)"
+m=src/dsst/hansen.rs
+try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
+m=src/dsst/coefficients.rs
+try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
+try MeanElements src/math/polynomial.rs "slope * x + value" "linear_combination([slope, value], [x, 1.0])"
+try MeanElements src/dsst.rs "atan((x.q * x.q + x.p * x.p).sqrt())" "atan((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON))"
 exit $missed

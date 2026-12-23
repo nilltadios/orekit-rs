@@ -10,6 +10,7 @@ pub mod ccsds;
 pub mod collision;
 pub mod covariance;
 pub mod displacement;
+pub mod dsst;
 pub mod ellipsoid;
 pub mod ephemeris;
 pub mod estimation;

@@ -22,6 +22,7 @@ mod attitudes;
 mod ccsds;
 mod collision;
 mod covariance;
+mod dsst;
 mod elements;
 mod environment;
 mod ephemeris;

@@ -1,7 +1,41 @@
-//! Roots of polynomials by Laguerre's method, with the rounding of Hipparchus' `LaguerreSolver` and `Complex`.
+//! Polynomials and their roots by Laguerre's method, with the rounding of Hipparchus' `PolynomialFunction`, `LaguerreSolver` and `Complex`.
 use super::fast::hypot;
 use super::vector::linear_combination;
 use std::ops::{Add, Div, Mul, Sub};
+
+/// Coefficients, the constant one first. The last one is not zero unless it is the only one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Polynomial(Vec<f64>);
+
+impl Polynomial {
+    pub fn new(mut coefficients: Vec<f64>) -> Self {
+        while coefficients.len() > 1 && coefficients.last() == Some(&0.0) { coefficients.pop(); }
+        Self(coefficients)
+    }
+    pub fn constant(c: f64) -> Self { Self(vec![c]) }
+    pub fn coefficients(&self) -> &[f64] { &self.0 }
+
+    pub fn value(&self, x: f64) -> f64 { self.0[..self.0.len() - 1].iter().rev().fold(self.0[self.0.len() - 1], |sum, c| x * sum + c) }
+
+    /// With the derivative.
+    pub fn value_and_slope(&self, x: f64) -> (f64, f64) {
+        let (&last, rest) = self.0.split_last().expect("there is always one coefficient");
+        rest.iter().rev().fold((0.0 + last, 0.0), |(value, slope), c| (value * x + c, slope * x + value))
+    }
+
+    pub fn plus(&self, o: &Self) -> Self {
+        let (short, long) = if self.0.len() < o.0.len() { (self, o) } else { (o, self) };
+        let mut sum = long.0.clone();
+        for (a, b) in sum.iter_mut().zip(&short.0) { *a += b; }
+        Self::new(sum)
+    }
+
+    pub fn times(&self, o: &Self) -> Self {
+        let mut product = vec![0.0; self.0.len() + o.0.len() - 1];
+        for (i, a) in self.0.iter().enumerate() { for (j, b) in o.0.iter().enumerate() { product[i + j] += a * b; } }
+        Self::new(product)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Complex { pub re: f64, pub im: f64 }
@@ -50,6 +84,12 @@ impl Div for Complex {
             Self { re: (im * q + re) / scale, im: (im - re * q) / scale }
         }
     }
+}
+
+/// Product of two complex numbers given by their parts.
+pub fn times(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    let Complex { re, im } = Complex { re: a[0], im: a[1] } * Complex { re: b[0], im: b[1] };
+    [re, im]
 }
 
 /// All roots of a polynomial, whose coefficients start with the constant one, each searched from `initial`. `accuracy` is that of the

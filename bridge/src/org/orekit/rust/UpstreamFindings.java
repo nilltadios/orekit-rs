@@ -1241,6 +1241,27 @@ public final class UpstreamFindings {
         }
     }
 
+    /** A transfer orbit whose perigee is so low that its period falls by some percent. */
+    static void resonance() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var field = GravityFieldFactory.getConstantUnnormalizedProvider(20, 20, date);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        double perigee = 6378e3 + 150e3, apogee = 6378e3 + 35786e3, a = (perigee + apogee) / 2;
+        var start = new SpacecraftState(new EquinoctialOrbit(new KeplerianOrbit(a, (apogee - perigee) / (apogee + perigee), 0.1, 1, 1, 1, PositionAngleType.MEAN, gcrf, date, field.getMu()))).withMass(1000);
+        for (var type : List.of(PropagationType.OSCULATING, PropagationType.MEAN)) {
+            var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(100, 86400, 1, 1e-9), type);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTTesseral(itrf, Constants.WGS84_EARTH_ANGULAR_VELOCITY, field));
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTAtmosphericDrag(new org.orekit.models.earth.atmosphere.HarrisPriester(CelestialBodyFactory.getSun(), earth), 2.2, 10, field.getMu()));
+            p.setInitialState(start, PropagationType.MEAN);
+            double[] last = {0, a};
+            p.getMultiplexer().add(5000, s -> { last[0] = s.getDate().durationFrom(date) / 86400; last[1] = s.getOrbit().getA(); });
+            String end;
+            try { end = String.format("ends at %.0f km", p.propagate(date.shiftedBy(90 * 86400)).getOrbit().getA() / 1e3); } catch (RuntimeException e) { end = e.getClass().getSimpleName() + String.format(" after %.1f days at %.0f km", last[0], last[1] / 1e3); }
+            System.out.printf("NEW-6  DSST of type %s with tesseral harmonics and drag, from a = %.0f km: %s%n", type, a / 1e3, end);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1263,6 +1284,7 @@ public final class UpstreamFindings {
         filterWithFixedCoordinates();
         gooding();
         collision();
+        resonance();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
