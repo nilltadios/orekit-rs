@@ -2,7 +2,7 @@
 # Runs every Java comparison (four at a time) against the current build; exit 0 only if all match.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-. tools/lock.sh; lock java
+. tools/lock.sh; lock java all
 export OREKIT_RS_LOCKED=1
 export JAVA_OPTS=${JAVA_OPTS:--Xmx1g}
 one() {
