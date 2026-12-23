@@ -79,7 +79,9 @@ public final class OrbexParity {
                     try { rust = RustOrbex.text(ctx, file); } catch (IOException e) { why = e.getMessage(); }
                     String reason = why;
                     boolean stricter = STRICTER.stream().anyMatch(reason::contains);
-                    if (i == 0 && java != null && rust == null) System.out.println("note " + path.getFileName() + ": only Rust refuses it: " + why);
+                    // Orekit must skip the line that Rust cannot read; nothing else may be wrong in the files of the tests
+                    if (java != null && reason.contains("cannot read the record")) try { stricter = java.equals(orekit(EphemerisFileParity.withoutLine(file, reason))); } catch (RuntimeException e) { stricter = false; }
+                    else if (i == 0) stricter = false;
                     outcomes.merge(java == null ? rust == null ? "refused by both" : "refused by Orekit only" : rust == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
                     if (java == null && rust == null || java != null && rust == null && stricter) continue;
                     String[] a = String.valueOf(java).split("[|\n]", -1), b = String.valueOf(rust).split("[|\n]", -1);

@@ -768,7 +768,11 @@ public final class CcsdsParity {
     static int madeUp(String what, int n, Supplier<Input> input) {
         compared = differ = 0;
         Map<String, Integer> outcomes = new TreeMap<>();
-        for (int i = 0; i < n; i++) outcomes.merge(compare(input.get()).replaceAll("line \\d+: ", ""), 1, Integer::sum);
+        for (int i = 0; i < n; i++) {
+            String outcome = compare(input.get());
+            if (outcome.startsWith("only Rust") && !outcome.contains("is not supported") && differ++ == 0) first = outcome;
+            outcomes.merge(outcome.replaceAll("line \\d+: ", ""), 1, Integer::sum);
+        }
         System.out.printf("%s made-up %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", what, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         return differ == 0 ? 0 : 1;
     }

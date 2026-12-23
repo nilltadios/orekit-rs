@@ -18,6 +18,8 @@ import org.orekit.utils.IERSConventions;
  * several together, and from copies with other digits or with damage.
  */
 public final class EopFilesParity {
+    /** Units in the files of the tests that Orekit misreads. */
+    static final List<String> MISREAD = List.of("thousandths of a second", "which Orekit misreads");
     /** Reasons why only Rust refuses files: Orekit loses or invents data there without a message. */
     static final List<String> STRICTER = List.of("thousandths of a second", "before the date of publication", "there are no final values", "there is no column", "which Orekit misreads", "no line between two tables", "final values are missing", "has no length", "but no other values", "fewer than four days",
         "consistent dates", "has the date", "cannot read", "wrong value of", "unexpected end", "are not separated");
@@ -70,14 +72,14 @@ public final class EopFilesParity {
 
     static long failures;
 
-    static void compare(Path data, byte[] versions, IERSConventions c, EopFormat format, Map<String, byte[]> files, String name, Map<String, Integer> outcomes, long[] counts) throws Exception {
+    static void compare(Path data, byte[] versions, IERSConventions c, EopFormat format, Map<String, byte[]> files, String name, boolean damaged, Map<String, Integer> outcomes, long[] counts) throws Exception {
         List<EOPEntry> want = orekit(versions, c, format, files);
         long[] got = null;
         String why = "";
         try (RustContext ctx = RustEarthFrames.files(data, c, false, format, files)) { got = RustEarthFrames.entries(ctx); } catch (IOException e) { why = e.getMessage(); }
         outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
         String reason = why;
-        if (want == null && got == null || want != null && got == null && STRICTER.stream().anyMatch(reason::contains)) return;
+        if (want == null && got == null || want != null && got == null && (damaged ? STRICTER : MISREAD).stream().anyMatch(reason::contains)) return;
         long[] java = want == null ? new long[0] : flat(want);
         counts[0] += java.length;
         if (want != null && Arrays.equals(java, got)) return;
@@ -103,14 +105,14 @@ public final class EopFilesParity {
             byte[] text = bytes(file);
             Map<String, Integer> outcomes = new TreeMap<>();
             long[] counts = new long[2];
-            for (IERSConventions c : IERSConventions.values()) compare(data, versions, c, format, Map.of(name, text), name, outcomes, counts);
+            for (IERSConventions c : IERSConventions.values()) compare(data, versions, c, format, Map.of(name, text), name, false, outcomes, counts);
             if (format == EopFormat.XML) {
                 // the units that Orekit takes, whatever the file has
                 String s = new String(text, StandardCharsets.UTF_8);
                 for (String[] u : new String[][] {{"X|Y|x_rate|y_rate", "arcsec"}, {"dX|dY|dPsi|dEpsilon", "marcsec"}, {"LOD", "msec"}, {"UT1-UTC", "sec"}}) s = s.replaceAll("<(" + u[0] + ")>m?(arc)?sec<", "<$1>" + u[1] + "<");
                 s = s.replaceAll("([0-9])</Y>", "$1</Y><x_rate>0.001234</x_rate><y_rate>-0.000987</y_rate>");
                 text = s.getBytes(StandardCharsets.UTF_8);
-                for (IERSConventions c : IERSConventions.values()) compare(data, versions, c, format, Map.of(name, text), name, outcomes, counts);
+                for (IERSConventions c : IERSConventions.values()) compare(data, versions, c, format, Map.of(name, text), name, false, outcomes, counts);
             }
             if (format == EopFormat.CSV) {
                 // corrections of the nutation in the columns of the pole offsets
@@ -118,11 +120,11 @@ public final class EopFilesParity {
                 int end = s.indexOf('\n');
                 byte[] other = (s.substring(0, end).replace("dX", "_x").replace("dY", "_y").replace("dPsi", "dX").replace("dEpsilon", "dY").replace("_x", "dPsi").replace("_y", "dEpsilon") + s.substring(end)).getBytes(StandardCharsets.UTF_8);
                 other = new String(other, StandardCharsets.UTF_8).replaceFirst(";dX;", ";-;").getBytes(StandardCharsets.UTF_8);
-                for (IERSConventions c : IERSConventions.values()) compare(data, versions, c, format, Map.of(name, other), name, outcomes, counts);
+                for (IERSConventions c : IERSConventions.values()) compare(data, versions, c, format, Map.of(name, other), name, false, outcomes, counts);
             }
             if (outcomes.containsKey("read by both")) sets.computeIfAbsent(format, f -> new LinkedHashMap<>()).put(name, text);
             for (int i = 0; i < copies * 20_000L / Math.max(20_000, text.length); i++)
-                compare(data, versions, IERSConventions.IERS_2010, format, Map.of(name, i % 2 == 0 ? changed(r, text) : EphemerisFileParity.damaged(text, r, 400)), name + " " + i, outcomes, counts);
+                compare(data, versions, IERSConventions.IERS_2010, format, Map.of(name, i % 2 == 0 ? changed(r, text) : EphemerisFileParity.damaged(text, r, 400)), name + " " + i, true, outcomes, counts);
             System.out.printf("%-4s %s: %s, %,d values, %d differ%n", counts[1] == 0 ? "PASS" : "FAIL", resources.relativize(file), outcomes, counts[0], counts[1]);
         }
         for (var set : sets.entrySet()) {
@@ -132,7 +134,7 @@ public final class EopFilesParity {
             for (int i = 0; i < copies / 2; i++) {
                 Map<String, byte[]> some = new LinkedHashMap<>();
                 for (int k = r.nextInt(2, 7); k > 0; k--) { String name = names.get(r.nextInt(names.size())); some.put(name, set.getValue().get(name)); }
-                compare(data, versions, IERSConventions.values()[r.nextInt(3)], set.getKey(), some, some.keySet().toString(), outcomes, counts);
+                compare(data, versions, IERSConventions.values()[r.nextInt(3)], set.getKey(), some, some.keySet().toString(), false, outcomes, counts);
             }
             System.out.printf("%-4s several files of format %s: %s, %,d values, %d differ%n", counts[1] == 0 ? "PASS" : "FAIL", set.getKey(), outcomes, counts[0], counts[1]);
         }

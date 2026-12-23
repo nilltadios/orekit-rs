@@ -333,6 +333,13 @@ public final class EphemerisFileParity {
         } catch (RuntimeException e) { return false; }
     }
 
+    /** A file without the line whose number is the first one in a message. */
+    static byte[] withoutLine(byte[] file, String message) {
+        List<String> lines = new ArrayList<>(List.of(new String(file, StandardCharsets.UTF_8).split("(?<=\n)|(?<=\r)(?!\n)")));
+        lines.remove(Integer.parseInt(message.replaceAll("(?s)\\D*(\\d+).*", "$1")) - 1);
+        return String.join("", lines).getBytes(StandardCharsets.UTF_8);
+    }
+
     static String summary(CPF f) {
         return header(f.getHeader()) + segments(f).stream().flatMap(s -> s.getCoordinates().stream()).map(p -> p.getDate() + " " + p).toList();
     }
@@ -405,7 +412,12 @@ public final class EphemerisFileParity {
             compared = differ = 0;
             String outcome = compare(f, 40);
             if (outcome.equals("read by both")) read++;
-            for (int i = 0; i < 7; i++) outcomes.merge(f.format + " " + compare(converted(f, i), 10).replaceAll("(?s): .*", ""), 1, Integer::sum);
+            if (outcome.startsWith("only Rust") && differ++ == 0) first = outcome;
+            for (int i = 0; i < 7; i++) {
+                String other = compare(converted(f, i), 10);
+                if (outcome.equals("read by both") && other.startsWith("only Rust") && differ++ == 0) first = other;
+                outcomes.merge(f.format + " " + other.replaceAll("(?s): .*", ""), 1, Integer::sum);
+            }
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
