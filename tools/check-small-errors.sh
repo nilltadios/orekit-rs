@@ -18,6 +18,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
+  # an order of adding days that matters in few cases
+  [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases=12000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys

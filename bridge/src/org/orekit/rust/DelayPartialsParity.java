@@ -59,8 +59,8 @@ public final class DelayPartialsParity {
     static void troposphere(int n) {
         GeodeticPoint[] points = c.points(n, -300, 9000);
         List<AbsoluteDate> dates = c.dates(n, 1998, 2030, utc);
-        // the days where the order of adding to them matters
-        for (int i = 3; i < n; i += 4) dates.set(i, new AbsoluteDate(1998 + c.random.nextInt(32), 9, 12, utc).shiftedBy(c.uniform(0, 86400)));
+        // the days where the order of adding to them matters most, for the lowest elevations
+        for (int i = 2; i < n; i += 4) dates.set(i, new AbsoluteDate(1998 + c.random.nextInt(32), 9, 12, utc).shiftedBy(c.uniform(0, 86400)));
         double[] plain = c.elevations(n);
         double[][] elevations = new double[n][], weather = new double[n][];
         double[] zenith = new double[n];
