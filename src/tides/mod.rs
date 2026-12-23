@@ -14,8 +14,8 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::poisson::{polynomial, Arguments};
 use crate::frames::{Earth, EopValues};
 use crate::math::fast::TWO_PI;
-use crate::math::{Rotation, Vector3};
-use crate::propagation::GravityWork;
+use crate::math::Rotation;
+use crate::propagation::Gravity;
 use crate::time::{Epoch, TimeOffset, JULIAN_YEAR};
 
 /// The tides that act on a satellite.
@@ -47,12 +47,9 @@ impl Tides<'_> {
         if let Some(ocean) = self.ocean { ocean.coefficients(&arguments, wobble, &mut work.ocean); }
     }
 
-    /// Accelerations due to solid and ocean tides, zero for those left out, at a GCRF position.
-    pub fn accelerations(&self, date: Epoch, p: Vector3, e: &EopValues, to_earth_fixed: Rotation, work: &mut TideWork, gravity: &mut GravityWork) -> [Vector3; 2] {
-        self.update(date, e, to_earth_fixed, work);
-        let fixed = to_earth_fixed.apply(p);
-        [self.solid.map(|(s, _)| (&s.field, &work.solid[..])), self.ocean.map(|o| (&o.field, &work.ocean[..]))]
-            .map(|f| f.map_or(Vector3::ZERO, |(field, cs)| to_earth_fixed.apply_inverse(field.acceleration_with(cs, fixed, gravity))))
+    /// The gravity fields of the solid and ocean tides, with their coefficients at the date of `work`.
+    pub fn fields<'a>(&'a self, work: &'a TideWork) -> impl Iterator<Item = (&'a Gravity, &'a [[f64; 2]])> {
+        self.solid.iter().map(|(s, _)| (&s.field, &work.solid[..])).chain(self.ocean.iter().map(|o| (&o.field, &work.ocean[..])))
     }
 }
 

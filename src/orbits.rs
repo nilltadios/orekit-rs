@@ -163,6 +163,34 @@ pub trait Elements: Copy {
     /// The same orbit `dt` seconds later, with the kind of angle Orekit then uses.
     fn shifted(&self, mu: f64, dt: f64) -> Self;
     fn response(&self, mu: f64) -> Response;
+    /// Partial derivatives with this kind of angle, given the position and velocity of these elements.
+    fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials;
+    /// The same for the orbit through a position and velocity, rounded as when Orekit converts a `CartesianOrbit`.
+    fn jacobian_from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Partials> {
+        let k = Self::from_cartesian_orbit(p, v, mu, Anomaly::True)?;
+        let (p, v) = k.position_velocity(mu);
+        Some(k.jacobian(kind, mu, p, v))
+    }
+}
+
+/// Partial derivatives of each element with respect to position and to velocity.
+#[derive(Clone, Copy, Debug)]
+pub struct Partials { pub position: [Vector3; 6], pub velocity: [Vector3; 6] }
+
+impl Partials {
+    /// Replaces the mean argument by another kind; `at` gives the sine and cosine of the eccentric one.
+    fn with_argument(mut self, kind: Anomaly, ex: f64, ey: f64, at: impl FnOnce() -> (f64, f64)) -> Self {
+        if kind != Anomaly::Mean {
+            let at = at();
+            for half in [&mut self.position, &mut self.velocity] { half[5] = argument::partials(kind, ex, ey, at, [half[1], half[2], half[5]]); }
+        }
+        self
+    }
+
+    /// One row for each element; columns for x, y, z, vx, vy, vz.
+    pub fn matrix(&self) -> [[f64; 6]; 6] {
+        std::array::from_fn(|i| { let (p, v) = (self.position[i], self.velocity[i]); [p.x, p.y, p.z, v.x, v.y, v.z] })
+    }
 }
 
 /// What integrating elements needs to know at one point of an orbit.
@@ -247,6 +275,24 @@ impl Elements for Keplerian {
         Some(Self { a, e, i, perigee: atan2(y, x) - truth, node, anomaly, kind })
     }
 
+    fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {
+        let ellipse = self.a > 0.0;
+        let mut partials = if ellipse { keplerian_partials::ellipse(self, mu, p, v, sin_cos(self.i), sin_cos(self.perigee)) }
+            else { keplerian_partials::hyperbola::<true>(self, mu, p, v, sin_cos(self.i)) };
+        if kind == Anomaly::Mean { return partials; }
+        let eccentric = self.angle(Anomaly::Eccentric);
+        for half in [&mut partials.position, &mut partials.velocity] {
+            let [e, t] = if ellipse { keplerian_partials::ellipse_anomalies(self.e, sin_cos(eccentric), half[5], half[1]) }
+                else { keplerian_partials::hyperbola_anomalies(self.e, eccentric, half[5], half[1]) };
+            half[5] = if kind == Anomaly::Eccentric { e } else { t };
+        }
+        partials
+    }
+
+    fn jacobian_from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Partials> {
+        Some(Self::from_state(p, v, mu, Anomaly::Eccentric)?.jacobian(kind, mu, p, v))
+    }
+
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) {
         let kind = if self.a > 0.0 { Anomaly::Eccentric } else { Anomaly::True };
         self.place(mu, self.directions(), sin_cos(self.angle(kind)))
@@ -265,8 +311,8 @@ impl Elements for Keplerian {
         let at = if ellipse { sin_cos(eccentric) } else { truth };
         let (position, velocity) = self.place(mu, directions, at);
         let [_, perigee, inclination] = directions;
-        let mut partials = if ellipse { keplerian_partials::ellipse(self, mu, position, velocity, inclination, perigee) }
-            else { keplerian_partials::hyperbola(self, mu, position, velocity, inclination) };
+        let mut partials = if ellipse { keplerian_partials::ellipse(self, mu, position, velocity, inclination, perigee).velocity }
+            else { keplerian_partials::hyperbola::<false>(self, mu, position, velocity, inclination).velocity };
         let n = mean_motion(self.a, mu);
         if kind == Anomaly::Mean { return Response { position, velocity, partials, rate: n }; }
         let anomalies = if ellipse { keplerian_partials::ellipse_anomalies(e, at, partials[5], partials[1]) }

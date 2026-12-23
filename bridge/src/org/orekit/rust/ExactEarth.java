@@ -43,6 +43,8 @@ final class ExactEarth implements TransformProvider {
     }
 
     @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) {
-        throw new UnsupportedOperationException();
+        // the time derivative is that of the plain transform
+        AbsoluteDate date = d.toAbsoluteDate();
+        return new FieldTransform<>(d.getField(), getTransform(date)).shiftedBy(d.durationFrom(date));
     }
 }

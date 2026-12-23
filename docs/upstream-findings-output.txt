@@ -1,3 +1,31 @@
+F72    state transition matrix over 8000 s, impulse of 100 m/s: no impulse: off by 2.7e-09, 4.4e-09, 2.2e-09, 5.1e-09 of the largest value (position by position, position by velocity, velocity by position, velocity by velocity)
+F72    state transition matrix over 8000 s, impulse of 100 m/s: fixed direction, fixed date: off by 3.1e-08, 3.3e-08, 2.9e-08, 3.3e-08 of the largest value (position by position, position by velocity, velocity by position, velocity by velocity)
+F72    state transition matrix over 8000 s, impulse of 100 m/s: along the velocity, fixed date: off by 2.9e-03, 3.6e-03, 4.9e-03, 6.5e-03 of the largest value (position by position, position by velocity, velocity by position, velocity by velocity)
+F72    state transition matrix over 8000 s, impulse of 100 m/s: fixed direction, at the ascending node: off by 9.4e-02, 8.9e-02, 8.6e-02, 8.5e-02 of the largest value (position by position, position by velocity, velocity by position, velocity by velocity)
+F73    matrices asked for: never; position after a day {6,238,196.608477183; 1,790,436.0497978465; 2,601,407.325218709}, mu of the force models 3.986004415E14 3.9860084010044144E14
+F73    matrices asked for: after; position after a day {6,238,196.124974337; 1,790,436.3844565435; 2,601,408.2396505587}, mu of the force models 3.9860084010044144E14 3.9860084010044144E14
+F73    matrices asked for: before; position after a day {6,238,196.124974337; 1,790,436.3844565435; 2,601,408.2396505587}, mu of the force models 3.9860084010044144E14 3.9860084010044144E14
+F74    1e+02 m inside the penumbra from the edge of the umbra (66 km wide): derivative of the lighting ratio 1.497e-06 /m by SolarRadiationPressure, 1.497e-06 /m by ConicallyShadowedLightFluxModel, expected 1.496e-06 /m
+F74    1e+00 m inside the penumbra from the edge of the umbra (66 km wide): derivative of the lighting ratio 1.404e-07 /m by SolarRadiationPressure, 1.497e-07 /m by ConicallyShadowedLightFluxModel, expected 1.496e-07 /m
+F74    1e-02 m inside the penumbra from the edge of the umbra (66 km wide): derivative of the lighting ratio -3.763e-05 /m by SolarRadiationPressure, 1.031e-07 /m by ConicallyShadowedLightFluxModel, expected 1.496e-08 /m
+F74    1e-03 m inside the penumbra from the edge of the umbra (66 km wide): derivative of the lighting ratio 2.680e-04 /m by SolarRadiationPressure, 6.661e-07 /m by ConicallyShadowedLightFluxModel, expected 4.731e-09 /m
+F74    1e-04 m inside the penumbra from the edge of the umbra (66 km wide): derivative of the lighting ratio -1.654e-05 /m by SolarRadiationPressure, 7.877e-07 /m by ConicallyShadowedLightFluxModel, expected 1.496e-09 /m
+F74    1e-05 m inside the penumbra from the edge of the umbra (66 km wide): derivative of the lighting ratio -5.031e-04 /m by SolarRadiationPressure, 1.065e-07 /m by ConicallyShadowedLightFluxModel, expected 4.731e-10 /m
+F74    1e+02 m inside the penumbra from the edge of the light (66 km wide): derivative of the lighting ratio 1.490e-06 /m by SolarRadiationPressure, 1.491e-06 /m by ConicallyShadowedLightFluxModel, expected 1.490e-06 /m
+F74    1e+00 m inside the penumbra from the edge of the light (66 km wide): derivative of the lighting ratio 1.515e-07 /m by SolarRadiationPressure, 1.494e-07 /m by ConicallyShadowedLightFluxModel, expected 1.490e-07 /m
+F74    1e-02 m inside the penumbra from the edge of the light (66 km wide): derivative of the lighting ratio -6.276e-07 /m by SolarRadiationPressure, -2.524e-08 /m by ConicallyShadowedLightFluxModel, expected 1.490e-08 /m
+F74    1e-03 m inside the penumbra from the edge of the light (66 km wide): derivative of the lighting ratio -3.737e-06 /m by SolarRadiationPressure, -4.433e-07 /m by ConicallyShadowedLightFluxModel, expected 4.711e-09 /m
+F74    1e-04 m inside the penumbra from the edge of the light (66 km wide): derivative of the lighting ratio 9.643e-06 /m by SolarRadiationPressure, 3.177e-07 /m by ConicallyShadowedLightFluxModel, expected 1.490e-09 /m
+F74    1e-05 m inside the penumbra from the edge of the light (66 km wide): derivative of the lighting ratio 6.646e-05 /m by SolarRadiationPressure, 6.408e-07 /m by ConicallyShadowedLightFluxModel, expected 4.711e-10 /m
+F74    no sunlight, tolerance 1e+00 m: starting 0.1 mm away changes the matrix after a day by 5.3e-09 of its largest value (position by position); it is off by 4.0e-06 from differences
+F74    no sunlight, tolerance 1e-03 m: starting 0.1 mm away changes the matrix after a day by 5.3e-09 of its largest value (position by position); it is off by 6.6e-09 from differences
+F74    no sunlight, tolerance 1e-05 m: starting 0.1 mm away changes the matrix after a day by 5.3e-09 of its largest value (position by position); it is off by 1.1e-08 from differences
+F74    SolarRadiationPressure, tolerance 1e+00 m: starting 0.1 mm away changes the matrix after a day by 3.6e-04 of its largest value (position by position); it is off by 1.5e-04 from differences
+F74    SolarRadiationPressure, tolerance 1e-03 m: starting 0.1 mm away changes the matrix after a day by 9.8e-06 of its largest value (position by position); it is off by 1.4e-04 from differences
+F74    SolarRadiationPressure, tolerance 1e-05 m: starting 0.1 mm away changes the matrix after a day by 4.9e-06 of its largest value (position by position); it is off by 2.7e-05 from differences
+F74    ConicallyShadowedLightFluxModel, tolerance 1e+00 m: starting 0.1 mm away changes the matrix after a day by 5.8e-01 of its largest value (position by position); it is off by 3.6e+01 from differences
+F74    ConicallyShadowedLightFluxModel, tolerance 1e-03 m: starting 0.1 mm away changes the matrix after a day by 2.7e-01 of its largest value (position by position); it is off by 1.4e+02 from differences
+F74    ConicallyShadowedLightFluxModel, tolerance 1e-05 m: starting 0.1 mm away changes the matrix after a day by 2.1e+00 of its largest value (position by position); it is off by 2.1e+01 from differences
 F24   OEM with 2 segments: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 1 covariances] [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
 F24   without the states of the first: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
 F24   cut off within the covariance: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
@@ -202,4 +230,4 @@ F71   wide lane combination of C5X, C7X, -30.69 MHz
 F71   wide lane combination of C5X, C8X, -15.345 MHz
 F71   wide lane combination of C7X, C5X, 30.69 MHz
 F71   wide lane combination of C7X, C8X, 15.345 MHz
-F64    compressed file with a blank third line: still reading after 5 s, at java.base/java.lang.StringBuilder.append(StringBuilder.java:91)
+F64    compressed file with a blank third line: still reading after 5 s, at java.base/java.lang.StringBuilder.append(StringBuilder.java:179)

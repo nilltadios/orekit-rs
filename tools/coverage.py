@@ -13,10 +13,13 @@ frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvi
 utils: IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.3 GeodeticPoint=.3
-orbits: CartesianOrbit=.4 KeplerianOrbit=.6 CircularOrbit=.6 EquinoctialOrbit=.6 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
+orbits: CartesianOrbit=.4 KeplerianOrbit=.7 CircularOrbit=.7 EquinoctialOrbit=.7 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility
 propagation/integration: AbstractIntegratedPropagator=.3
-propagation/numerical: NumericalPropagator=.4 NumericalTimeDerivativesEquations
+propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 IntegrableJacobianColumnGenerator=.7
+  NumericalPropagationHarvester=.6 NumericalGradientConverter
+propagation: AbstractMatricesHarvester=.5
+propagation/covariance: StateCovariance=.6
 propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
 attitudes: FrameAlignedProvider=.5 LofOffset=.5 NadirPointing=.5 BodyCenterPointing=.5 GroundPointing=.3
@@ -25,7 +28,7 @@ forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConst
 forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3
 propagation/events: EventState ElevationDetector=.5 EclipseDetector NodeDetector
 forces: ForceModel=.3
-forces/gravity: HolmesFeatherstoneAttractionModel=.4 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 SolidTides SolidTidesField
+forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 SolidTides SolidTidesField
   OceanTides OceanTidesField
 forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics

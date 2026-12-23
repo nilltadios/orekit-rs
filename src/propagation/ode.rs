@@ -16,12 +16,16 @@ pub enum Failure {
     NotANumber(f64),
     /// An event before this time could not be located.
     Event(f64),
+    /// More parameters to differentiate for than `propagate_with_partials` can take.
+    TooManyParameters,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }
 
 /// What to integrate: y' = slope(t, y), with functions whose sign changes are events.
 pub trait Problem<const N: usize> {
+    /// How many components, from the first, decide the size of the steps; the others follow.
+    const CONTROLLED: usize = N;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N];
     fn events(&self) -> Vec<Event> { Vec::new() }
     /// The function of event number `event`.
@@ -109,7 +113,7 @@ const ORDER: f64 = 8.0;
 
 /// Integrates from 0 to `end`. `output` is called with the index and state for each of the times `wanted`, which
 /// must be in the order of integration; those beyond the end are skipped.
-pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], end: f64, steps: &Steps<N>, wanted: &[f64],
+pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, steps: &Steps<N>, wanted: &[f64],
     mut output: impl FnMut(usize, &[f64; N])) -> Result<Outcome<N>, Failure> {
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
@@ -148,7 +152,7 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
             }
-            let error = error(&step.k, &step.y0, &step.y1, h, tolerance);
+            let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
             next = limit(h * growth(error))?;
@@ -191,6 +195,7 @@ pub fn integrate<const N: usize>(problem: &mut impl Problem<N>, y0: &[f64; N], e
 struct Counted<'a, P> { problem: &'a mut P, calls: u32 }
 
 impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
+    const CONTROLLED: usize = P::CONTROLLED;
     #[inline(always)]
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] { self.calls += 1; self.problem.slope(t, y) }
     fn events(&self) -> Vec<Event> { self.problem.events() }
@@ -209,23 +214,23 @@ fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f6
 }
 
 #[inline(always)]
-fn error<const N: usize>(k: &[[f64; N]; 16], y0: &[f64; N], y1: &[f64; N], h: f64, tolerance: impl Fn(usize, f64) -> f64) -> f64 {
+fn error<const N: usize>(controlled: usize, k: &[[f64; N]; 16], y0: &[f64; N], y1: &[f64; N], h: f64, tolerance: impl Fn(usize, f64) -> f64) -> f64 {
     let (mut e1, mut e2) = (0.0, 0.0);
     let sum = |e: &[(usize, f64); 8], i: usize| e[1..].iter().fold(e[0].1 * k[0][i], |a, &(s, w)| a + w * k[s][i]);
-    for i in 0..N {
+    for i in 0..controlled {
         let tol = tolerance(i, y0[i].abs().max(y1[i].abs()));
         let (a, b) = (sum(&E1, i) / tol, sum(&E2, i) / tol);
         e1 += a * a;
         e2 += b * b;
     }
     let den = e1 + 0.01 * e2;
-    h.abs() * e1 / (N as f64 * if den <= 0.0 { 1.0 } else { den }).sqrt()
+    h.abs() * e1 / (controlled as f64 * if den <= 0.0 { 1.0 } else { den }).sqrt()
 }
 
 /// First step size, from the sizes of the first and second derivatives relative to the tolerances.
-fn first_step<const N: usize>(problem: &mut impl Problem<N>, y: &[f64; N], dy: &[f64; N], forward: bool,
+fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: &[f64; N], forward: bool,
     steps: &Steps<N>, scale: [f64; N]) -> f64 {
-    let size = |v: &[f64; N]| (0..N).fold(0.0, |a, i| { let r = v[i] / scale[i]; a + r * r });
+    let size = |v: &[f64; N]| (0..P::CONTROLLED).fold(0.0, |a, i| { let r = v[i] / scale[i]; a + r * r });
     let sign = |h: f64| if forward { h } else { -h };
     let (y2, dy2) = (size(y), size(dy));
     let h = if y2 < 1.0e-10 || dy2 < 1.0e-10 { 1.0e-6 } else { 0.01 * (y2 / dy2).sqrt() };

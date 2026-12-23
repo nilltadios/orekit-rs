@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F71
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F74
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -15,6 +15,8 @@ F49 to F57 are about models of the Earth's environment: the port copies F49 and 
 F56 and F57; F55 was not compared.
 F58 to F71 are about observation, clock, antenna and station files: the port copies F58, F63, F67, F70 and F71, refuses the files
 of F59 to F62, F64 and F65, and avoids F66, F68 and F69, where it keeps all entries with their times.
+F72 to F74 are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the two
+values of F73 apart, as Orekit does without matrices.
 
 ## Affects results
 
@@ -25,7 +27,7 @@ for 2016 and C102 for 2030.
 **F68. After a second earthquake, the deformation from the first one is dropped.** `ITRF2020-psd-gnss.snx` lists
 corrections of TSKB for earthquakes in 2008 and 2011. Together they are 15.74 mm one second before the second
 earthquake and 0.00 mm one second after it, because `getPsdTimeSpanMap()` then only has the four of the second one.
-TSK2, SOLO, SIN1 and P101 in the same file also have two earthquakes.
+TSK2, SOLO, SIN1 and F172 in the same file also have two earthquakes.
 
 **F69. Entries of a SINEX station are given at times they are not for, or lost.** With eccentricities for 1988 to 1991 and
 for 1995, those of 1995 are also given in 1993. Of several solutions for a station only the last one is kept: station 7839 has three
@@ -49,6 +51,38 @@ strength 7, is missing at the next epoch and then starts again without flags, it
 
 **F59. Observation files that are cut are read without a message.** A file that ends within its header gives no observations, and one
 cut after the first of two satellites of an epoch gives that satellite only.
+F72 to F74, reproduced by the same command, are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the two
+values of F73 apart, as Orekit does without matrices.
+
+## Affects results
+
+**F74. State transition matrices are wrong with sunlight pressure and the Earth's shadow, hugely with `ConicallyShadowedLightFluxModel`.**
+For a satellite of 500 kg and 5 m^2 at 7,000 km, a day long, compared with differences of propagations started 1 m or 1 mm/s
+apart (largest error over largest value, position by position):
+
+| Tolerance | no sunlight | `SolarRadiationPressure` | `ConicallyShadowedLightFluxModel` |
+|---|---|---|---|
+| 1 m | 4.0e-6 | 1.5e-4 | 36 |
+| 1 mm | 6.6e-9 | 1.4e-4 | 140 |
+| 0.01 mm | 1.1e-8 | 2.7e-5 | 21 |
+
+Starting 0.1 mm away changes the matrix by 5.3e-9 without sunlight, by up to 3.6e-4 with `SolarRadiationPressure` and by 0.3 to 2 times its largest value with the other model.
+The trajectories themselves are not affected. (For sixteen low orbits, `PartialsBench` finds matrices up to 2.8e-3 apart between
+Orekit's usual Earth frame and the exact one of the port.) One source of error is the derivative of the lighting ratio next to the edges of the
+shadow, where it should fall to zero with the square root of the distance: 1 mm from the edge of the umbra it is 2.7e-4 per metre
+in `SolarRadiationPressure` and 6.7e-7 in the other model instead of 4.7e-9, and at 100 m both are right. The steps
+after an edge start on it. That this explains the errors of the matrices was not shown, and for
+`ConicallyShadowedLightFluxModel`, which the port does not have, the cause was not traced.
+
+**F72. State transition matrices ignore how an impulse depends on the state.** Compared with differences over 8,000 s, the
+matrix is right to 3e-8 when an impulse of 100 m/s has a fixed direction and date. It is off by 0.3 to 0.7% of its largest values
+when the impulse is along the velocity (`LofOffset`), and by 9% when it is set off by the ascending node. The matrix is
+carried through `ImpulseManeuver` unchanged, without a warning, and the documentation of `setupMatricesComputation` does not mention it.
+
+**F73. Asking for matrices can change the trajectory.** With an orbit whose mu is 1e-6 larger than that of the gravity field, the
+propagator uses both values. After `setupMatricesComputation`, the gravity field takes the mu of the orbit, even if no parameter
+is selected, and the satellite is 1.1 m away after a day. `setUpRegularParametersJacobiansColumns` puts all parameters in a
+`ParameterDriversList`, which gives those of the same name the same value.
 
 **F33. A GNSS propagator made through a message's factory is thousands of kilometres off after two hours.**
 For a GPS message with a mean motion correction deltaN0 = 3.79e-9 rad/s and no rate deltaN0Dot, the propagator from

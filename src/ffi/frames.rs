@@ -15,7 +15,7 @@ fn flat(t: Transform) -> Flat {
     [q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z, p.x, p.y, p.z, v.x, v.y, v.z]
 }
 
-unsafe fn text<'a>(p: *const u8, n: usize) -> std::borrow::Cow<'a, str> { String::from_utf8_lossy(unsafe { slice::from_raw_parts(p, n) }) }
+pub(super) unsafe fn text<'a>(p: *const u8, n: usize) -> std::borrow::Cow<'a, str> { String::from_utf8_lossy(unsafe { slice::from_raw_parts(p, n) }) }
 
 /// Creates a context for the conventions of `year` (1996, 2003 or 2010) from the texts of `tai-utc.dat`, of an Earth
 /// orientation file (`finals.all` for 1996, else `finals2000A.all`) and of `itrf-versions.conf` (may be empty). The file

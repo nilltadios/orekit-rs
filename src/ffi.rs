@@ -7,6 +7,7 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
+use crate::math::matrix::inverse;
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
@@ -17,6 +18,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 
 mod analytical;
+mod covariance;
 mod elements;
 mod environment;
 mod ephemeris;
@@ -24,11 +26,12 @@ mod frames;
 mod gnss;
 mod maneuvers;
 mod gnss_files;
+mod partials;
 mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 23;
+pub const ABI_VERSION: i32 = 24;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -326,13 +329,13 @@ fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephem
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64) -> i64 {
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[]) }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[], None) }
 }
 
-/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty.
+/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, and derivatives if wanted.
 #[allow(clippy::too_many_arguments)]
 unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch, out: *mut [f64; 7],
-    calls: *mut i64, maneuvers: &[Maneuvers]) -> i64 {
+    calls: *mut i64, maneuvers: &[Maneuvers], derivatives: Option<partials::Derivatives>) -> i64 {
     let Some(variables) = Variables::from_ids(set.variables, set.angle) else { return -1 };
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
@@ -351,12 +354,13 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
     let grid = span.filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some())).map(|(a, b)| NutationGrid::new(a, b));
     let bodies: Vec<(Body, f64)> = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
     let rows: Vec<&mut [[f64; 7]]> = if dates == 0 { jobs.iter().map(|_| &mut [][..]).collect() } else { out.chunks_mut(dates).collect() };
-    let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows).enumerate());
+    let (parameters, tangents) = partials::Derivatives::split(derivatives, n);
+    let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows).zip(tangents).enumerate());
     let work = || {
         let (mut failed, mut total) = (0, 0);
         loop {
             // taken one at a time, because satellites need very different numbers of steps
-            let Some((i, (job, row))) = next.lock().unwrap().next() else { return (failed, total) };
+            let Some((i, ((job, row), tangents))) = next.lock().unwrap().next() else { return (failed, total) };
             row.fill([f64::NAN; 7]);
             let forces = Forces { mu: set.mu, gravity: set.gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref(),
                 bodies: set.ephemeris.map(|e| (e, bodies.as_slice())), relativity: set.relativity != 0,
@@ -369,7 +373,16 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu) };
             let back = |y: &[f64; 7]| if set.elements != 0 { *y } else { variables.to_cartesian(y, set.mu).unwrap_or([f64::NAN; 7]) };
             let result = first.ok_or(Failure::Singular)
-                .and_then(|y| propagate(&forces, variables, job.start, &y, job.end, &steps, wanted, |i, y| row[i] = back(y)));
+                .and_then(|y| match parameters {
+                    None => propagate(&forces, variables, job.start, &y, job.end, &steps, wanted, |i, y| row[i] = back(y)),
+                    Some(p) => {
+                        let [x, y0, z, vx, vy, vz, _] = job.state;
+                        let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) }
+                            else { variables.jacobian_from_cartesian(Vector3::new(x, y0, z), Vector3::new(vx, vy, vz), set.mu) };
+                        let first = jacobian.and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular)?;
+                        partials::propagate(&forces, variables, job.start, &y, &first, p, job.end, &steps, wanted, tangents, |i, y| row[i] = back(y))
+                    }
+                });
             match result {
                 _ if job.start == job.end => {}
                 Ok(o) => { job.state = back(&o.y); total += o.calls as i64; }

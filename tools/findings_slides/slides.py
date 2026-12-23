@@ -157,6 +157,36 @@ slide("F47", "wrong", "Propagation", "Ephemeris at an impulse: state before or a
             [("15,600 s", INK), ("483.29 kg", INK), ("after", INK)], [("30,600 s", INK), ("500.00 kg", INK), ("before", BAD)]),
       [r"of 600\.0 s.*: 483\.29", r"of 3600\.0 s.*: 500\.0", r"of 15600\.0 s.*: 483\.29", r"of 30600\.0 s.*: 500\.0"])
 
+slide("F72", "wrong", "Propagation", "Transition matrices ignore how an impulse depends on the state",
+      "State transition matrices ignore how an impulse depends on the state",
+      ["The matrix over 8,000 s, with an impulse of 100 m/s, was compared with the differences between propagations.",
+       "It is right if the direction and the date of the impulse are fixed. If the impulse follows the velocity, or is set off at a node, a change of the start also changes the impulse. No warning is given."],
+      "Orbit determination and covariances across impulses that depend on the orbit.",
+      bars("Largest error of the matrix, position by position (% of its largest value)", ("fixed direction and date", 0.0000031, OK, "0.000003 %"), ("along the velocity", 0.29, BAD, "0.29 %"), ("at the ascending node", 9.4, BAD, "9.4 %")),
+      [r"fixed direction, fixed date: off by 3\.1e-08", r"along the velocity, fixed date: off by 2\.9e-03", r"at the ascending node: off by 9\.4e-02"],
+      (P + "forces/maneuvers/ImpulseManeuver.java", 266, 271, [270]))
+
+slide("F74", "wrong", "Propagation", "Transition matrices wrong with sunlight and shadow",
+      "State transition matrices are wrong with sunlight pressure and the Earth’s shadow",
+      ["A satellite of 500 kg and 5 m² at 7,000 km, for one day, with `SolarRadiationPressure` (default) and `ConicallyShadowedLightFluxModel` (conical). The matrix was compared with the differences between propagations.",
+       "The trajectories themselves are right. The derivative of the lighting ratio is wrong within about a centimetre of the edges of the shadow. It was not shown that this causes the whole error."],
+      "Orbit determination and covariances with sunlight pressure in low orbits.",
+      table("Error of the matrix, position by position (relative to its largest value)", ["Tolerance", "No sunlight", "Default model", "Conical model"],
+            [("1 m", INK), ("4·10⁻⁶", OK), ("1.5·10⁻⁴", BAD), ("36", BAD)], [("1 mm", INK), ("7·10⁻⁹", OK), ("1.4·10⁻⁴", BAD), ("140", BAD)], [("0.01 mm", INK), ("1.1·10⁻⁸", OK), ("2.7·10⁻⁵", BAD), ("21", BAD)]),
+      [r"no sunlight, tolerance 1e\+00 m: .* off by 4\.0e-06", r"no sunlight, tolerance 1e-03 m: .* off by 6\.6e-09", r"no sunlight, tolerance 1e-05 m: .* off by 1\.1e-08",
+       r"SolarRadiationPressure, tolerance 1e\+00 m: .* off by 1\.5e-04", r"SolarRadiationPressure, tolerance 1e-03 m: .* off by 1\.4e-04", r"SolarRadiationPressure, tolerance 1e-05 m: .* off by 2\.7e-05",
+       r"ConicallyShadowedLightFluxModel, tolerance 1e\+00 m: .* off by 3\.6e\+01", r"ConicallyShadowedLightFluxModel, tolerance 1e-03 m: .* off by 1\.4e\+02", r"ConicallyShadowedLightFluxModel, tolerance 1e-05 m: .* off by 2\.1e\+01",
+       r"1e-02 m inside the penumbra from the edge of the umbra .* -3\.763e-05 /m by SolarRadiationPressure, 1\.031e-07 /m by Conically.*expected 1\.496e-08", r"1e\+00 m inside the penumbra from the edge of the umbra .* 1\.404e-07 /m by SolarRadiationPressure, 1\.497e-07"])
+
+slide("F73", "wrong", "Propagation", "Asking for matrices can change the trajectory",
+      "Asking for state transition matrices can change the trajectory",
+      ["The central attraction μ of the orbit is larger by a millionth than that of the gravity field. The propagator uses each where it belongs.",
+       "After `setupMatricesComputation` the gravity field takes the μ of the orbit, even if no parameter is selected."],
+      "Propagations with matrices, if the orbit and the gravity field have different values of μ.",
+      pair("μ of the gravity field (m³/s²)", ("without matrices", "3.986004415·10¹⁴", OK, ""), ("with matrices", "3.986008401·10¹⁴", BAD, "the satellite is 1.1 m away after a day")),
+      [r"asked for: never; .* mu of the force models 3\.986004415E14 3\.98600840100", r"asked for: before; .* mu of the force models 3\.98600840100\d+E14 3\.98600840100", r"never; position after a day \{6,238,196\.608\d+; 1,790,436\.0497\d+; 2,601,407\.325", r"before; position after a day \{6,238,196\.124\d+; 1,790,436\.3844\d+; 2,601,408\.239"],
+      (P + "propagation/numerical/NumericalPropagator.java", 735, 741, [741]))
+
 slide("F23", "wrong", "Propagation", "Default tolerances: elements far less accurate",
       "With the default tolerances, integrating orbital elements is far less accurate than coordinates",
       ["A tolerance of 1 m applies to each step, and errors in the semi-major axis then grow along the orbit.",
@@ -699,6 +729,8 @@ WHY = {
     "F6": "Line 74 removes the cache from the Earth orientation data, but passes the old `ut1`, which still uses it.",
     "F2": "The tiny fraction rounds to 0, so `attoSeconds` becomes a full second. It is not carried over to `seconds`.",
     "F48": "`1 << p` is a 32-bit number. For p = 32 it is 1 again, so the weight is 0.",
+    "F72": "The new state gets the matrix as it was before the impulse: it is among the values of `getAdditionalDataValues()`.",
+    "F73": "The list ties parameters of the same name together and gives them one value. Here these are the μ of the orbit and that of the gravity field.",
     "F1": "For −0.5, `y` is −1. Adding 1.0 gives 0.0, without the minus sign.",
 }
 for s in SLIDES: s["why"] = WHY.get(s["id"])

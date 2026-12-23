@@ -7,6 +7,7 @@ pub mod atmosphere;
 pub mod attitude;
 pub mod bodies;
 pub mod displacement;
+pub mod covariance;
 pub mod ellipsoid;
 pub mod ephemeris;
 pub mod ffi;

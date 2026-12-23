@@ -1,0 +1,189 @@
+//! Numbers that carry a fixed number of partial derivatives, with the rounding of Hipparchus' `Gradient`, and code that
+//! works on them as well as on plain numbers.
+use super::fast;
+use super::vector::{linear_combination, Vector3};
+use crate::lof::Number;
+use std::array::from_fn;
+use std::ops::{Add, Div, Mul, Neg, Sub};
+
+/// A value and its derivatives with respect to `N` variables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gradient<const N: usize> { pub v: f64, pub d: [f64; N] }
+
+impl<const N: usize> Gradient<N> {
+    /// Variable number `i`.
+    pub fn variable(i: usize, v: f64) -> Self { Self { v, d: from_fn(|k| if k == i { 1.0 } else { 0.0 }) } }
+    /// Function of this number, given its value and derivative here.
+    #[inline(always)]
+    fn compose(self, value: f64, slope: f64) -> Self { Self { v: value, d: self.d.map(|d| slope * d) } }
+}
+
+impl<const N: usize> Add for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn add(self, b: Self) -> Self { Self { v: self.v + b.v, d: from_fn(|i| self.d[i] + b.d[i]) } }
+}
+impl<const N: usize> Sub for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn sub(self, b: Self) -> Self { Self { v: self.v - b.v, d: from_fn(|i| self.d[i] - b.d[i]) } }
+}
+impl<const N: usize> Neg for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn neg(self) -> Self { Self { v: -self.v, d: self.d.map(|d| -d) } }
+}
+impl<const N: usize> Mul for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn mul(self, b: Self) -> Self { Self { v: self.v * b.v, d: from_fn(|i| self.d[i] * b.v + self.v * b.d[i]) } }
+}
+impl<const N: usize> Mul<f64> for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn mul(self, b: f64) -> Self { Self { v: self.v * b, d: self.d.map(|d| d * b) } }
+}
+impl<const N: usize> Div for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn div(self, b: Self) -> Self {
+        let inverse = 1.0 / b.v;
+        let square = inverse * inverse;
+        Self { v: self.v * inverse, d: from_fn(|i| (self.d[i] * b.v - self.v * b.d[i]) * square) }
+    }
+}
+impl<const N: usize> Div<f64> for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn div(self, b: f64) -> Self { Self { v: self.v / b, d: self.d.map(|d| d / b) } }
+}
+
+impl<const N: usize> Number for Gradient<N> {
+    const ZERO: Self = Self { v: 0.0, d: [0.0; N] };
+    const ONE: Self = Self { v: 1.0, d: [0.0; N] };
+    #[inline(always)] fn value(self) -> f64 { self.v }
+    #[inline(always)]
+    fn combine([a, b]: [Self; 2], [x, y]: [Self; 2]) -> Self {
+        Self { v: linear_combination([a.v, b.v], [x.v, y.v]), d: from_fn(|i| linear_combination([a.v, a.d[i], b.v, b.d[i]], [x.d[i], x.v, y.d[i], y.v])) }
+    }
+    #[inline(always)] fn square(self) -> Self { self.compose(self.v * self.v, 2.0 * self.v) }
+    #[inline(always)] fn sqrt(self) -> Self { let s = self.v.sqrt(); self.compose(s, 1.0 / (2.0 * s)) }
+    #[inline(always)] fn inverse(self) -> Self { let v = 1.0 / self.v; self.compose(v, -v * v) }
+}
+
+/// Numbers with the functions that forces need.
+pub(crate) trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
+    fn constant(v: f64) -> Self;
+    /// a[0] * b[0] + a[1] * b[1] + a[2] * b[2], compensated.
+    fn combine3(a: [Self; 3], b: [Self; 3]) -> Self;
+    /// c / self
+    fn under(self, c: f64) -> Self;
+    fn asin(self) -> Self;
+    fn acos(self) -> Self;
+    fn abs(self) -> Self { if self.value().is_sign_negative() { -self } else { self } }
+    fn copysign(self, sign: Self) -> Self { if self.value().is_sign_negative() == sign.value().is_sign_negative() { self } else { -self } }
+    /// The larger of this and a constant, and the smaller.
+    fn at_least(self, c: f64) -> Self { if self.value() <= c { Self::constant(c) } else { self } }
+    fn at_most(self, c: f64) -> Self { if self.value() > c { Self::constant(c) } else { self } }
+}
+
+impl Real for f64 {
+    #[inline(always)] fn constant(v: f64) -> Self { v }
+    #[inline(always)] fn combine3(a: [Self; 3], b: [Self; 3]) -> Self { linear_combination(a, b) }
+    #[inline(always)] fn under(self, c: f64) -> Self { c / self }
+    fn asin(self) -> Self { fast::asin(self) }
+    fn acos(self) -> Self { fast::acos(self) }
+}
+
+impl<const N: usize> Real for Gradient<N> {
+    #[inline(always)] fn constant(v: f64) -> Self { Self { v, d: [0.0; N] } }
+    #[inline(always)]
+    fn combine3([a, b, c]: [Self; 3], [x, y, z]: [Self; 3]) -> Self {
+        Self { v: linear_combination([a.v, b.v, c.v], [x.v, y.v, z.v]),
+            d: from_fn(|i| linear_combination([a.v, a.d[i], b.v, b.d[i], c.v, c.d[i]], [x.d[i], x.v, y.d[i], y.v, z.d[i], z.v])) }
+    }
+    #[inline(always)] fn under(self, c: f64) -> Self { self.inverse() * c }
+    fn asin(self) -> Self { self.compose(fast::asin(self.v), 1.0 / (1.0 - self.v * self.v).sqrt()) }
+    fn acos(self) -> Self { self.compose(fast::acos(self.v), -1.0 / (1.0 - self.v * self.v).sqrt()) }
+}
+
+/// Vector of numbers of one kind.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Triple<T>(pub [T; 3]);
+
+impl<T: Real> From<Vector3> for Triple<T> { #[inline(always)] fn from(v: Vector3) -> Self { Self([v.x, v.y, v.z].map(T::constant)) } }
+
+impl<const N: usize> Triple<Gradient<N>> {
+    /// Three variables, the first with number `first`.
+    #[inline(always)]
+    pub fn variables(first: usize, v: Vector3) -> Self {
+        Self([Gradient::variable(first, v.x), Gradient::variable(first + 1, v.y), Gradient::variable(first + 2, v.z)])
+    }
+}
+
+impl<T: Real> Triple<T> {
+    #[inline(always)] pub fn scale(self, a: T) -> Self { Self(self.0.map(|c| c * a)) }
+    #[inline(always)] pub fn norm_sq(self) -> T { let [x, y, z] = self.0; x.square() + y.square() + z.square() }
+    #[inline(always)] pub fn norm(self) -> T { self.norm_sq().sqrt() }
+    #[inline(always)] pub fn normalize(self) -> Self { self.scale(self.norm().inverse()) }
+    #[inline(always)] pub fn dot(self, b: Self) -> T { T::combine3(self.0, b.0) }
+    #[inline(always)] pub fn cross(self, b: Self) -> Self {
+        let ([ax, ay, az], [bx, by, bz]) = (self.0, b.0);
+        Self([T::combine([ay, -az], [bz, by]), T::combine([az, -ax], [bx, bz]), T::combine([ax, -ay], [by, bx])])
+    }
+    /// a u + b v, compensated.
+    #[inline(always)] pub fn combine(a: [T; 2], [u, v]: [Self; 2]) -> Self { Self(from_fn(|i| T::combine(a, [u.0[i], v.0[i]]))) }
+    pub fn distance(self, b: Self) -> T { (b - self).norm() }
+
+    /// See [`Vector3::orthogonal`].
+    pub fn orthogonal(self) -> Self {
+        let [x, y, z] = self.0;
+        let threshold = 0.6 * self.norm().value();
+        if x.value().abs() <= threshold {
+            let inverse = (y.square() + z.square()).sqrt().inverse();
+            Self([T::ZERO, inverse * z, -(inverse * y)])
+        } else if y.value().abs() <= threshold {
+            let inverse = (x.square() + z.square()).sqrt().inverse();
+            Self([-(inverse * z), T::ZERO, inverse * x])
+        } else {
+            let inverse = (x.square() + y.square()).sqrt().inverse();
+            Self([inverse * y, -(inverse * x), T::ZERO])
+        }
+    }
+
+    /// See [`Vector3::angle`].
+    pub fn angle(self, b: Self) -> T {
+        let n = self.norm() * b.norm();
+        let dot = self.dot(b);
+        if dot.value().abs() > n.value() * 0.9999 {
+            let a = (self.cross(b).norm() / n).asin();
+            return if dot.value() >= 0.0 { a } else { -(a - T::constant(std::f64::consts::PI)) };
+        }
+        (dot / n).acos()
+    }
+
+    /// Applies the inverse of the rotation with quaternion `q`.
+    pub fn rotate_back(self, [q0, q1, q2, q3]: [T; 4]) -> Self {
+        let [x, y, z] = self.0;
+        let s = q1 * x + q2 * y + q3 * z;
+        let m0 = -q0;
+        Self([(m0 * (x * m0 - (q2 * z - q3 * y)) + s * q1) * 2.0 - x,
+              (m0 * (y * m0 - (q3 * x - q1 * z)) + s * q2) * 2.0 - y,
+              (m0 * (z * m0 - (q1 * y - q2 * x)) + s * q3) * 2.0 - z])
+    }
+}
+
+impl<T: Real> Add for Triple<T> { type Output = Self; #[inline(always)] fn add(self, b: Self) -> Self { Self(from_fn(|i| self.0[i] + b.0[i])) } }
+impl<T: Real> Sub for Triple<T> { type Output = Self; #[inline(always)] fn sub(self, b: Self) -> Self { Self(from_fn(|i| self.0[i] - b.0[i])) } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derivatives_match_differences() {
+        let f = |x: Gradient<2>, y: Gradient<2>| {
+            let (u, v) = (Triple([x, y, x * y]), Triple([y, x.square(), Gradient::constant(0.3)]));
+            u.cross(v).normalize().dot(u.orthogonal()) + u.angle(v) * (x / y).asin() + (y * 0.1).acos().sqrt() + x.under(2.0)
+        };
+        let at = |x: f64, y: f64| f(Gradient::variable(0, x), Gradient::variable(1, y));
+        let (x, y, h) = (0.7, 1.9, 1e-6);
+        let g = at(x, y);
+        for (d, (a, b)) in g.d.iter().zip([(at(x + h, y), at(x - h, y)), (at(x, y + h), at(x, y - h))]) {
+            assert!((d - (a.v - b.v) / (2.0 * h)).abs() < 1e-8);
+        }
+    }
+}

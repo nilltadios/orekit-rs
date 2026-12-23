@@ -1,5 +1,5 @@
 //! Circular elements, regular for circular orbits that are not equatorial.
-use super::{argument, mean_motion, Anomaly, Elements, Equinoctial, Response};
+use super::{argument, mean_motion, Anomaly, Elements, Equinoctial, Partials, Response};
 use crate::frames::dual::Dual;
 use crate::math::fast::{atan, atan2, sin_cos, tan};
 use crate::math::Vector3;
@@ -23,8 +23,9 @@ impl Circular {
         Equinoctial { a, ex: ex * c - ey * s, ey: ey * c + ex * s, hx: c * t, hy: s * t, longitude: f64::NAN, kind: Anomaly::Eccentric }
     }
 
-    /// Partial derivatives with respect to velocity, with the mean latitude argument.
-    fn mean_partials(&self, mu: f64, p: Vector3, vel: Vector3, (sr, cr): (f64, f64)) -> [Vector3; 6] {
+    /// Partial derivatives with the mean latitude argument; those for the position are zero unless `BOTH`.
+    #[inline(always)]
+    fn mean_partials<const BOTH: bool>(&self, mu: f64, p: Vector3, vel: Vector3, (sr, cr): (f64, f64)) -> Partials {
         let Self { a, ex, ey, .. } = *self;
         let pv = p.dot(vel);
         let r2 = p.norm_sq();
@@ -36,26 +37,13 @@ impl Circular {
         let beta = 1.0 / (1.0 + epsilon);
         let (e_cos, e_sin) = (1.0 - r / a, pv * k);
         let (si, ci) = sin_cos(self.i);
-        // unit momentum
-        let dn = Vector3::combine([r2, -pv], [vel, p]);
         let m = 1.0 / p.cross(vel).norm();
-        let m2 = m * m;
-        let dwx = Vector3::combine([m, -m2 * sr * si], [Vector3::new(0.0, -p.z, p.y), dn]);
-        let dwy = Vector3::combine([m, m2 * cr * si], [Vector3::new(p.z, 0.0, -p.x), dn]);
-        let dwz = Vector3::combine([m, -m2 * ci], [Vector3::new(-p.y, p.x, 0.0), dn]);
-        let di = Vector3::combine([sr * ci, -cr * ci, -si], [dwx, dwy, dwz]);
-        let dnode = Vector3::combine([sr / si, cr / si], [dwy, dwx]);
+        let msq = m * m;
         // position (u, v) in the orbital plane, from the ascending node
         let u = p.x * cr + p.y * sr;
         let cv = -p.x * sr + p.y * cr;
         let v = cv * ci + p.z * si;
-        let du = Vector3::combine([cv * cr / si, cv * sr / si], [dwx, dwy]);
-        let dv = Vector3::combine([-u * cr * ci / si + sr * p.z, -u * sr * ci / si - cr * p.z, cv], [dwx, dwy, dwz]);
-        let dc1 = Vector3::combine([-2.0 * a_r2 * e_sin * k, 2.0 / mu], [p, vel]);
-        let dc2 = Vector3::combine([a_r2 * (1.0 - e2 - e_sin * e_sin) * k / epsilon, e_sin / (mu * epsilon)], [p, vel]);
         let (cof1, cof2) = (a_r2 * (e_cos - e2), a_r2 * epsilon * e_sin);
-        let dex = Vector3::combine([u, v, cof1, cof2], [dc1, dc2, du, dv]);
-        let dey = Vector3::combine([v, -u, cof1, -cof2], [dc1, dc2, dv, du]);
         let cle = u / a + ex - e_sin * beta * ey;
         let sle = v / a + ey + e_sin * beta * ex;
         let m1 = beta * e_cos;
@@ -63,10 +51,36 @@ impl Circular {
         let m3 = (u * ey - v * ex) + e_sin * beta * (u * ex + v * ey);
         let m4 = -sle + cle * e_sin * beta;
         let m5 = cle + sle * e_sin * beta;
-        let latitude = Vector3::combine([(m1 * m2 / epsilon - 1.0) * k,
-            (2.0 * m3 + e_sin * a + m1 * e_sin * r * (e_cos * beta * 2.0 - a_r * m2) / epsilon) / mu, m4, m5, -sle / a, cle / a],
-            [p, vel, dex, dey, du, dv]);
-        [vel.scale(2.0 * (a * a) / mu), dex, dey, di, dnode, latitude]
+        // terms of p and vel in the position in the orbital plane and in the latitude argument, for either half
+        let cross = -2.0 * a_r2 * e_sin * k;
+        let c1 = [[a_r2 * (2.0 * e_sin * e_sin + 1.0 - e_cos) / r2, cross], [cross, 2.0 / mu]];
+        let cross = a_r2 * (1.0 - e2 - e_sin * e_sin) * k / epsilon;
+        let c2 = [[a_r2 * e_sin * (e_sin * e_sin - (1.0 - e2)) / (r2 * epsilon), cross], [cross, e_sin / (mu * epsilon)]];
+        let cross = (m1 * m2 / epsilon - 1.0) * k;
+        let c3 = [[(2.0 * m3 / r + a_r * e_sin + m1 * e_sin * (1.0 + m1 - (1.0 + a_r) * m2) / epsilon) / r2, cross],
+            [cross, (2.0 * m3 + e_sin * a + m1 * e_sin * r * (e_cos * beta * 2.0 - a_r * m2) / epsilon) / mu]];
+        let half_rows = |position: bool, da: Vector3| {
+            let (x, dn) = if position { (vel, Vector3::combine([vel.norm_sq(), -pv], [p, vel])) } else { (-p, Vector3::combine([r2, -pv], [vel, p])) };
+            // unit momentum
+            let dwx = Vector3::combine([m, -msq * sr * si], [Vector3::new(0.0, x.z, -x.y), dn]);
+            let dwy = Vector3::combine([m, msq * cr * si], [Vector3::new(-x.z, 0.0, x.x), dn]);
+            let dwz = Vector3::combine([m, -msq * ci], [Vector3::new(x.y, -x.x, 0.0), dn]);
+            let di = Vector3::combine([sr * ci, -cr * ci, -si], [dwx, dwy, dwz]);
+            let dnode = Vector3::combine([sr / si, cr / si], [dwy, dwx]);
+            let (u1, u2) = (cv * cr / si, cv * sr / si);
+            let (v1, v2) = (-u * cr * ci / si + sr * p.z, -u * sr * ci / si - cr * p.z);
+            let (du, dv) = if position {
+                (Vector3::combine([u1, u2, 1.0], [dwx, dwy, Vector3::new(cr, sr, 0.0)]),
+                    Vector3::combine([v1, v2, cv, 1.0], [dwx, dwy, dwz, Vector3::new(-sr * ci, cr * ci, si)]))
+            } else { (Vector3::combine([u1, u2], [dwx, dwy]), Vector3::combine([v1, v2, cv], [dwx, dwy, dwz])) };
+            let row = usize::from(!position);
+            let (dc1, dc2) = (Vector3::combine(c1[row], [p, vel]), Vector3::combine(c2[row], [p, vel]));
+            let dex = Vector3::combine([u, v, cof1, cof2], [dc1, dc2, du, dv]);
+            let dey = Vector3::combine([v, -u, cof1, -cof2], [dc1, dc2, dv, du]);
+            let latitude = Vector3::combine([c3[row][0], c3[row][1], m4, m5, -sle / a, cle / a], [p, vel, dex, dey, du, dv]);
+            [da, dex, dey, di, dnode, latitude]
+        };
+        Partials { position: if BOTH { half_rows(true, p.scale(2.0 * a_r * a_r2)) } else { [Vector3::ZERO; 6] }, velocity: half_rows(false, vel.scale(2.0 * (a * a) / mu)) }
     }
 
     /// The latitude argument from the mean one, which grows at `rate`.
@@ -137,6 +151,10 @@ impl Elements for Circular {
         Some(Self { a: q.a, ex, ey, i: Vector3::PLUS_K.angle(p.cross(v)), node, latitude, kind })
     }
 
+    fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {
+        self.mean_partials::<true>(mu, p, v, sin_cos(self.node)).with_argument(kind, self.ex, self.ey, || sin_cos(self.angle(Anomaly::Eccentric)))
+    }
+
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) {
         let longitude = self.angle(Anomaly::Eccentric) + self.node;
         Equinoctial { longitude, ..self.equinoctial(sin_cos(self.node)) }.position_velocity(mu)
@@ -152,7 +170,7 @@ impl Elements for Circular {
         let node = sin_cos(self.node);
         let (eccentric, at, rate) = argument::locate(self.kind, self.latitude, self.ex, self.ey, (mu / self.a).sqrt() / self.a);
         let (position, velocity) = Equinoctial { longitude: eccentric + self.node, ..self.equinoctial(node) }.position_velocity(mu);
-        let mut partials = self.mean_partials(mu, position, velocity, node);
+        let mut partials = self.mean_partials::<false>(mu, position, velocity, node).velocity;
         partials[5] = argument::partials(self.kind, self.ex, self.ey, at, [partials[1], partials[2], partials[5]]);
         Response { position, velocity, partials, rate }
     }

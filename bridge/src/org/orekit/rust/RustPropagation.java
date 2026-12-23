@@ -88,6 +88,11 @@ public final class RustPropagation {
 
     /** The same with manoeuvres, as {@link RustManeuvers} writes them. */
     static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates, long count, MemorySegment maneuvers) {
+        return run(c, set, jobs, dates, count, maneuvers, null, null);
+    }
+
+    /** The same with derivatives, unless {@code parameters} is null; {@code tangents} gets those of each satellite, see {@link RustPartials}. */
+    static Result run(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates, long count, MemorySegment maneuvers, int[] parameters, double[][] tangents) {
         int n = jobs.size(), m = dates.size();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment s = arena.allocate((long) JOB * n, 8), calls = arena.allocate(JAVA_LONG), out = arena.allocate(56L * n * m, 8), t = arena.allocate(SETTINGS, 8);
@@ -117,9 +122,14 @@ public final class RustPropagation {
             int[] integrated = {RustElements.id(set.variables), RustElements.id(set.angle), set.elements ? 1 : 0};
             MemorySegment.copy(integrated, 0, t, JAVA_INT, 96, 3);
             MemorySegment epochs = RustTles.epochs(arena, dates);
-            long failed = count == 0 ? (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls)
+            long each = parameters == null ? 0 : (m + 1L) * (36 + 6L * parameters.length);
+            MemorySegment tangent = arena.allocate(8 * each * n, 8);
+            long failed = parameters != null ? (long) RustPartials.PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls, count, maneuvers,
+                    (long) parameters.length, arena.allocateFrom(JAVA_INT, parameters), tangent)
+                : count == 0 ? (long) PROPAGATE.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls)
                 : (long) PROPAGATE_MANEUVERS.invokeExact(c.handle, t, (long) n, s, (long) m, epochs, out, calls, count, maneuvers);
-            if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : "unknown manoeuvre");
+            if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : failed == -2 ? "unknown manoeuvre" : "unknown or too many parameters");
+            for (int i = 0; parameters != null && i < n; i++) tangents[i] = tangent.asSlice(8 * each * i, 8 * each).toArray(JAVA_DOUBLE);
             double[][] last = new double[n][];
             double[][][] sampled = new double[n][m][];
             for (int i = 0; i < n; i++) {

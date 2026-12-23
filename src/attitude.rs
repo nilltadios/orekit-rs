@@ -1,13 +1,8 @@
 //! Attitude laws: how a satellite is oriented, as rotations from the frame of its state to its own axes.
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::lof::{from_axes, Lof};
+use crate::math::gradient::{Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
-
-/// Unit vectors along `u`, along the part of `v` orthogonal to it, and along their cross product.
-fn orthonormal(u: Vector3, v: Vector3) -> [Vector3; 3] {
-    let c = u.cross(v).normalize();
-    [u.normalize(), c.cross(u).normalize(), c]
-}
 
 /// How the satellite is oriented.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,22 +27,29 @@ impl Attitude {
             Self::Nadir(earth) => {
                 let q = to_earth();
                 let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };
-                towards(q.apply_inverse(earth.position(&below)), p, v)
+                pointing(q.apply_inverse(earth.position(&below)), p, v)
             }
             Self::Centre(earth) => {
                 let q = to_earth();
                 let f = q.apply(p);
                 let polar = earth.radius * (1.0 - earth.flattening);
                 let scaled = Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar);
-                towards(q.apply_inverse(f.scale(1.0 / scaled.norm())), p, v)
+                pointing(q.apply_inverse(f.scale(1.0 / scaled.norm())), p, v)
             }
         }
     }
 }
 
-fn towards(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
-    let sight = (target - p).normalize();
-    let [a, b, c] = orthonormal(sight, sight.cross(v).normalize());
-    let [q0, q1, q2, q3] = from_axes([-c, b, a].map(|v| [v.x, v.y, v.z]));
+fn pointing(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+    let [q0, q1, q2, q3] = towards::<f64>(target.into(), p.into(), v.into());
     Rotation::new(q0, q1, q2, q3)
+}
+
+/// Quaternion to axes with Z towards the target and the velocity in the XZ plane.
+pub(crate) fn towards<T: Real>(target: Triple<T>, p: Triple<T>, v: Triple<T>) -> [T; 4] {
+    let sight = (target - p).normalize();
+    let normal = sight.cross(v).normalize();
+    let c = sight.cross(normal).normalize();
+    let b = c.cross(sight).normalize();
+    from_axes([c.0.map(|c| -c), b.0, sight.normalize().0])
 }

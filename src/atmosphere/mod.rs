@@ -86,7 +86,16 @@ impl Drag<'_> {
     /// Acceleration for a GCRF state.
     pub fn acceleration(&self, date: Epoch, p: Vector3, v: Vector3, mass: f64, spin: &Spin, seasons: &mut msis::Seasons) -> Vector3 {
         let fixed = spin.position(p);
-        let density = self.atmosphere.density(self.earth, &self.ellipsoid, date, fixed, spin, seasons);
+        self.push(self.density(date, fixed, spin, seasons), fixed, v, mass, spin)
+    }
+
+    /// Density at an Earth-fixed position.
+    pub fn density(&self, date: Epoch, fixed: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
+        self.atmosphere.density(self.earth, &self.ellipsoid, date, fixed, spin, seasons)
+    }
+
+    /// Acceleration for a known density, at an Earth-fixed position but with the velocity `v` in GCRF.
+    pub fn push(&self, density: f64, fixed: Vector3, v: Vector3, mass: f64, spin: &Spin) -> Vector3 {
         // the air turns with the Earth
         let (_, wind) = spin.inverse().position_velocity(fixed, Vector3::ZERO);
         let relative = wind - v;

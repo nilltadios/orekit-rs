@@ -75,7 +75,8 @@ public final class ProcessBench {
                 }
                 System.out.printf("%d points, checksum %.6e%n", (long) n * m, total);
             }
-            case "orbits-orekit", "orbits-bridge" -> {
+            case "orbits-orekit", "orbits-bridge", "partials-orekit", "partials-bridge" -> {
+                boolean partials = args[0].startsWith("partials"); // with the state transition matrix
                 var field = GravityFieldFactory.getConstantNormalizedProvider(36, 36, epoch);
                 SplittableRandom r = new SplittableRandom(1);
                 List<CartesianOrbit> orbits = new ArrayList<>();
@@ -87,14 +88,21 @@ public final class ProcessBench {
                     jobs.add(new RustPropagation.Job(epoch, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, OrbitParamsType.CARTESIAN), epoch.shiftedBy(3 * 86400)));
                 }
                 double total = 0;
-                if (args[0].equals("orbits-orekit")) {
+                if (args[0].endsWith("orekit")) {
                     Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
-                    double[] x = IntStream.range(0, orbits.size()).parallel().mapToDouble(i ->
-                        PropagationParity.java(orbits.get(i), jobs.get(i).tolerances(), jobs.get(i).end(), itrf, field).getPosition().getX()).toArray();
+                    double[] x = IntStream.range(0, orbits.size()).parallel().mapToDouble(i -> {
+                        if (partials) {
+                            var p = PropagationParity.java(orbits.get(i), jobs.get(i).tolerances(), itrf, field);
+                            var h = p.setupMatricesComputation("stm", null, null);
+                            return h.getStateTransitionMatrix(p.propagate(jobs.get(i).end())).getEntry(0, 0);
+                        }
+                        return PropagationParity.java(orbits.get(i), jobs.get(i).tolerances(), jobs.get(i).end(), itrf, field).getPosition().getX();
+                    }).toArray();
                     for (double v : x) total += v;
                 } else try (RustContext ctx = new RustContext(data); RustGravity g = new RustGravity(field, epoch)) {
-                    double[][] out = RustPropagation.run(ctx, RustPropagation.Settings.of(g, field.getMu(), true, threads), jobs, List.of()).last();
-                    for (int i = 0; i < jobs.size(); i++) total += out[i][0];
+                    var settings = RustPropagation.Settings.of(g, field.getMu(), true, threads);
+                    if (partials) for (double[] m : RustPartials.run(ctx, settings, jobs, List.of(), List.of()).tangents()) total += m[0];
+                    else for (double[] y : RustPropagation.run(ctx, settings, jobs, List.of()).last()) total += y[0];
                 }
                 System.out.printf("%d satellites, checksum %.6e%n", jobs.size(), total);
             }
