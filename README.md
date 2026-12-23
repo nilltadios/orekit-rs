@@ -34,6 +34,10 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
+| Integer ambiguities (LAMBDA, modified LAMBDA, bootstrapping, ratio test), cycle slips (geometry-free, phase minus code), ranges smoothed by phases or Doppler shifts (Hatch), combinations of phase and range on one signal, dilution of precision | `src/gnss/ambiguity.rs`, `slips.rs`, `smoothing.rs`, `combination.rs`, `dop.rs` | `GnssProcessingParity`, `GnssFilesParity` |
+| Attitudes of navigation satellites (GPS IIA, IIR, IIF, GLONASS, Galileo, BeiDou, others) with their turns near noon and midnight of the orbit | `src/gnss/attitude.rs` | `GnssAttitudeParity` |
+| Messages of receivers and correction services: RTCM 3 (ephemerides, MSM7 observations, orbit and clock corrections) and IGS SSR (also biases, yaw, accuracy, ionosphere) | `src/gnss/rtcm.rs` | `GnssMessageParity` |
+| Subframes of the navigation message of GPS on L1 C/A | `src/gnss/subframe.rs` | `GpsSubFrameParity` |
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
@@ -68,7 +72,7 @@ Measurements have no corrections (modifiers) but those for the troposphere and r
 Orbit determination finds the orbit of one satellite, without noise of a Kalman filter that varies, or other parameters of forces or measurements than those named; parameters have no limits, where Orekit does not let reflection coefficients or thrusts become negative. The unscented filter copies two errors of Orekit: it can take good measurements for outliers, and burns the propellant of a manoeuvre many times (F96 and F100).
 Probabilities of collision need both orbits in one inertial frame; the duration of the encounter is missing.
 Mean elements are propagated without manoeuvres and derivatives, with Orekit's default limits for the short-period terms (whose errors for drag and sunlight are copied, see F94), and gravity fields do not change with time.
-Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration.
+Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration. Those of navigation satellites are relative to GCRF only; as in Orekit, they depend on the dates asked for before (NEW-10).
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
 good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
@@ -83,9 +87,11 @@ below the lowest altitude of a model are NaN, where Orekit throws an exception. 
 
 Of the observation, clock, antenna and station files, these parts are not there: writing them, `.gz` and `.Z` (uncompress in Java first),
 observation types, signals and time systems defined by the user, joining several clock or SINEX files, EOP series made from
-SINEX, changes of the header in event records (skipped, or refused where Orekit fails), and the combinations of phase and range on one frequency.
+SINEX, and changes of the header in event records (skipped, or refused where Orekit fails).
 Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
+Integer ambiguities are fixed at values, not in the parameters of an estimation; other orders of candidates than by distance, acceptance tests of one's own, phase wind-up, and the filters of measurements by elevation or residual are missing. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (NEW-15 to NEW-18); use RTCM messages or RINEX files for orbits.
+Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (NEW-1 to NEW-3 and NEW-6 to NEW-9).
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
@@ -114,7 +120,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits, collisions, mean elements and two-line elements for states |
+| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits, collisions, mean elements, two-line elements for states, what is made of GNSS observations and how navigation satellites turn |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -125,7 +131,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
-`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
+`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages` and `RustGpsSubFrames` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

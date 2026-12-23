@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, and of messages notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
-# test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
+# test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 only=${1:-}
+missed=0 only=${1:-} part=${2:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
@@ -15,7 +15,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
-  [[ -z $only || $only == "$test" ]] || return
+  [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
 path, old = sys.argv[1], os.environ["OLD"]
@@ -175,4 +175,67 @@ try Crd $m "if x == -unit { f64::NAN }" "if x == -1.0 { f64::NAN }"
 try Crd $m "pass.ranges.last()?.date" "pass.ranges.first()?.date"
 try Crd $m ".replace(\" -na\", \" NaN\")" ""
 try Crd $m "x * before + y * after" "x + (y - x) * after"
+m=src/gnss/ambiguity.rs
+try GnssProcessing $m "diagonal[i] -= l * l * inverse;" "diagonal[i] -= l * (l * inverse);"
+try GnssProcessing $m "diagonal[i] -= l * l * d;" "diagonal[i] -= l * l * d * (1.0 + f64::EPSILON);"
+try GnssProcessing $m "if times > 0.0 {" "if times != 0.0 {"
+try GnssProcessing $m "distances[count - 1] * 1.1" "distances[count - 1] * 1.2"
+try GnssProcessing $m "radius = distance;" "radius = found[found.len().min(count) - 1].distance;"
+try GnssProcessing $m "if seen >= count { found.pop(); }" "if seen > count { found.pop(); }"
+try GnssProcessing $m "1.0 / (2.0 * d[0]) - 1.0)" "1.0 / (2.0 * d[0])) - 1.0"
+try GnssProcessing $m ".distance <= ratio)" ".distance < ratio)"
+m=src/gnss/slips.rs
+try GnssProcessing $m "track.last = (track.last + 1) % self.count;" "track.last = track.last % self.count;"
+try GnssProcessing $m ".abs() > self.gap" ".abs() >= self.gap"
+try GnssProcessing $m "a.wavelength() * phase - range" "phase - range"
+m=src/gnss/smoothing.rs
+try GnssProcessing $m "broken: true" "broken: false"
+try GnssProcessing $m "{ -metres } else" "{ metres } else"
+try GnssProcessing $m "if self.weight > window" "if self.weight >= window"
+try GnssProcessing $m "0 | 4.." "0 | 5.."
+try GnssProcessing src/gnss/dop.rs "(x + y + z + t).sqrt()" "(x + y + (z + t)).sqrt()"
+try GnssProcessing src/gnss/header.rs "7D:B2B" "7D:B02"
+m=src/gnss/attitude.rs
+try GnssAttitude $m "if distance <= self.trust[0]" "if distance <= 2.0 * self.trust[0]"
+try GnssAttitude $m "end.shifted(margin).since(self.date).abs()]" "end.since(self.date).abs()]"
+try GnssAttitude $m "self.nodes[middle].red = false;" "self.nodes[parent].red = false;"
+try GnssAttitude $m "to_radians(0.07)" "to_radians(0.06)"
+try GnssAttitude $m "beta > 0.0 && beta < bias" "beta < bias"
+try GnssAttitude $m "last / angle < 0.0 || last / angle > 1.0" "last / angle > 1.0"
+try GnssAttitude $m "a, b, 1.0e-8, 50" "a, b, 1.0e-6, 50"
+try GnssAttitude $m "acceleration: across(s.dd, c.dd)" "acceleration: Vector3::ZERO"
+try GnssAttitude $m "-3.0 * p.dot(v) / r2" "-3.0 * (p.dot(v) / r2)"
+try GnssAttitude $m "if approach(found[0]) <= 0.0" "if approach(found[1]) <= 0.0"
+try GnssAttitude $m "let closing = beta * change <= 0.0;" "let closing = beta * change >= 0.0;"
+try GnssAttitude $m "0.1990, 0.2000, 0.0815" "0.1990, 0.2000, 0.0816"
+try GnssAttitude src/bodies.rs "+ (2 * k) as f64 * old[k - 1]" "+ 2.0 * old[k - 1]"
+m=src/gnss/rtcm.rs
+try GnssMessage $m "if x == top { NAN } else" "if false { NAN } else"
+try GnssMessage $m "if x >= top { top - x } else" "if x > top { top - x } else"
+try GnssMessage $m "scalb(b.unsigned(10)?, -10) * 1.0e-3" "scalb(b.unsigned(10)?, -10) / 1000.0"
+try GnssMessage $m "self.signed(n)? * step * 1.0e-3" "self.signed(n)? * (step * 1.0e-3)"
+try GnssMessage $m "BEIDOU: Packing = [(18, -6), (18, -31)" "BEIDOU: Packing = [(18, -6), (18, -30)"
+try GnssMessage $m "3 => 5.7" "3 => 5.6"
+try GnssMessage $m "100..126 => 2.0" "100..127 => 2.0"
+try GnssMessage $m "ids.iter().rposition(" "ids.iter().position("
+try GnssMessage $m "1117 => (b'J', 192, 10)" "1117 => (b'J', 192, 11)"
+try GnssMessage $m "e5b_data << 6" "e5b_data << 5"
+try GnssMessage $m "1461 * (n4 - 1) + nt - 1" "1461 * (n4 - 1) + nt"
+try GnssMessage $m "if minutes <= 1440" "if minutes < 1440"
+try GnssMessage $m "date(date(week, time)?.week as i32," "date(week,"
+try GnssMessage $m "t.iter_mut().skip(m)" "t.iter_mut().skip(first)"
+try GnssMessage src/gnss/date.rs "Self::Galileo => 4096" "Self::Galileo => 1024"
+m=src/gnss/subframe.rs
+try GpsSubFrame $m "(1, 0x2BB1F340)" "(2, 0x2BB1F340)"
+try GpsSubFrame $m "0x0B7A89C0" "0x0B7A88C0"
+try GpsSubFrame $m "root: w.long(8, -19)" "root: w.long(8, -19).abs()"
+try GpsSubFrame $m "cuc: w.scaled(6, 14, 16, -29) * PI" "cuc: w.scaled(6, 14, 16, -29)"
+try GpsSubFrame $m "[-30, -27, -24, -24]" "[-30, -27, -24, -23]"
+try GpsSubFrame $m "(word + 1, shift + 24)" "(word + 1, shift + 18)"
+try GpsSubFrame $m "if shift >= 12" "if shift >= 8"
+try GpsSubFrame $m "health(i + 1))" "health(i))"
+try GpsSubFrame $m "w.int(10, 22, 8) << 3" "w.int(10, 22, 8) << 2"
+try GpsSubFrame $m "(4, 53..=55)" "(4, 53..=54)"
+try GpsSubFrame $m "24 - 6 * (i as u32 % 4 + 1)" "18 - 6 * ((i as u32 + 1) % 4)"
+try GpsSubFrame $m "Err(Failure::Invalid(page))" "Err(Failure::Invalid(number))"
 exit $missed

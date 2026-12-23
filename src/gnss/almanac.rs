@@ -6,7 +6,7 @@ use super::{limited_elements, Broadcast, Calendar, GnssDate, Lines, Message, Mes
 
 /// As the interface document gives it.
 #[allow(clippy::approx_constant)]
-const PI: f64 = 3.1415926535898;
+pub(super) const PI: f64 = 3.1415926535898;
 
 /// A number as Java's `Double.parseDouble` reads it.
 fn real(s: &str) -> Option<f64> { super::rinex::number(s.strip_suffix('D').unwrap_or(s)) }

@@ -26,7 +26,7 @@ impl Satellite {
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> { self.after(date.since(self.date)).map(|s| (s.position, s.velocity)) }
 
-    fn after(&self, dt: f64) -> Option<Self> {
+    pub(crate) fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
         if dt == 0.0 { return Some(Self { date, ..*self }); }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;

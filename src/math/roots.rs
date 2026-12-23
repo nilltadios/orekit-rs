@@ -15,6 +15,28 @@ pub fn solve(f: impl FnMut(f64) -> f64, min: f64, max: f64, absolute: f64, max_c
     Some(if a.1.abs() < b.1.abs() { a.0 } else { b.0 })
 }
 
+/// Two points around a zero of `f` between `limits`, looked for on both sides of `start` in equal steps, as Hipparchus's
+/// `UnivariateSolverUtils.bracket` does. `None` if there is none.
+pub fn surround(mut f: impl FnMut(f64) -> f64, start: f64, [lower, upper]: [f64; 2], step: f64, max_steps: u32) -> Option<[f64; 2]> {
+    if lower >= start || start >= upper { return None; }
+    let (mut a, mut b, mut reach) = ((start, f64::NAN), (start, f64::NAN), 0.0);
+    for i in 0..max_steps {
+        if !(a.0 > lower || b.0 < upper) { break; }
+        let (near_a, near_b) = (a, b);
+        reach += step;
+        (a.0, b.0) = ((start - reach).max(lower), (start + reach).min(upper));
+        (a.1, b.1) = (f(a.0), f(b.0));
+        if i == 0 {
+            if a.1 * b.1 <= 0.0 { return Some([a.0, b.0]); }
+        } else if a.1 * near_a.1 <= 0.0 {
+            return Some([a.0, near_a.0]);
+        } else if b.1 * near_b.1 <= 0.0 {
+            return Some([near_b.0, b.0]);
+        }
+    }
+    None
+}
+
 /// Bracketing Brent solver of order 5, the same steps as Hipparchus's `BracketingNthOrderBrentSolver`. `f` must
 /// change sign between `min` and `max`. Returns the ends of an interval no wider than `accuracy` around the root,
 /// or `None` if there is no sign change or `max_calls` is exceeded.

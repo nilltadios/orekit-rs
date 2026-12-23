@@ -211,6 +211,8 @@ public final class GnssFilesParity {
                             case NARROW_LANE -> MeasurementCombinationFactory.getNarrowLaneCombination(system);
                             case WIDE_LANE -> MeasurementCombinationFactory.getWideLaneCombination(system);
                             case MELBOURNE_WUBBENA -> MeasurementCombinationFactory.getMelbourneWubbenaCombination(system);
+                            case PHASE_MINUS_CODE -> MeasurementCombinationFactory.getPhaseMinusCodeCombination(system);
+                            case GRAPHIC -> MeasurementCombinationFactory.getGRAPHICCombination(system);
                         };
                         List<CombinedObservationData> want = null;
                         try { want = combination.combine(set).getObservationData(); } catch (NullPointerException e) { unknown++; }
