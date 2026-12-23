@@ -1,4 +1,4 @@
-//! Propagation with derivatives. A parameter is given by a number: 0 central attraction, 1 drag coefficient, 2 reflection
+//! Propagation with derivatives. A parameter is given by a number: -1 the date of the start, 0 central attraction, 1 drag coefficient, 2 reflection
 //! coefficient, 3 and up the thrust of burn 0 and up of each satellite.
 use super::maneuvers::{collect, Maneuver};
 use super::{propagate_batch, Context, Job, Settings};
@@ -39,7 +39,7 @@ pub(super) fn propagate(forces: &Forces, variables: Variables, start: Epoch, sta
 
 /// The same as `orekit_rs_propagate_maneuvers`, with derivatives of the variables that are integrated with respect to their
 /// starting values and to `count` parameters. For each satellite, `tangents` gets those at its end and at each date: a matrix of 36 values by rows, then
-/// 6 values for each parameter. Returns -3 for an unknown parameter or more than 16.
+/// 6 values for each parameter. With the date of the start among the parameters, they are those of the Cartesian state instead. Returns -3 for an unknown parameter or more than 16.
 /// # Safety
 /// As for `orekit_rs_propagate_maneuvers`; `parameters` must point to `count` numbers and `tangents` to
 /// `n * (dates + 1) * (36 + 6 * count)` doubles.
@@ -49,6 +49,7 @@ pub unsafe extern "C" fn orekit_rs_propagate_partials(ctx: &Context, set: &Setti
     out: *mut [f64; 7], calls: *mut i64, maneuver_count: usize, maneuvers: *const Maneuver, count: usize, parameters: *const i32, tangents: *mut f64) -> i64 {
     if count > MOST { return -3; }
     let wanted: Option<Vec<Parameter>> = unsafe { slice::from_raw_parts(parameters, count) }.iter().map(|&p| Some(match p {
+        -1 => Parameter::Epoch,
         0 => Parameter::CentralAttraction,
         1 => Parameter::DragCoefficient,
         2 => Parameter::ReflectionCoefficient,

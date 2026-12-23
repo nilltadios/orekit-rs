@@ -6,6 +6,7 @@
 //! with its function in `measures.rs`.
 //!
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
+mod driven;
 mod live;
 mod measures;
 pub(crate) mod moon;
@@ -15,6 +16,7 @@ mod search;
 #[cfg(test)]
 mod tests;
 mod watching;
+pub use driven::{Driven, Limit};
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Scene};
@@ -120,6 +122,9 @@ pub enum Measure {
     /// Negative while the satellite is in the field of view of a station, or of the Earth's centre
     /// (`GroundFieldOfViewDetector`).
     Seen { from: Option<Station>, field: Field },
+    /// Strength of the Earth's magnetic field in the present year (T), by a model of [`Scene::magnetic`], at the satellite or `below` it at sea level,
+    /// less a limit (`MagneticFieldDetector`).
+    Magnetic { model: usize, below: bool, limit: f64 },
     /// Angle along the orbit, less a value (`PositionAngleDetector`).
     Angle(Turn),
     /// The opposite (`NegateDetector`).

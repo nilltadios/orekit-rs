@@ -185,7 +185,7 @@ impl<'a> Forces<'a> {
         let attitude = self.law()?;
         let n = self.code.int()?;
         let forces = (0..n).map(|_| self.force()).collect::<Option<_>>()?;
-        Some(More { forces, scene: Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude } })
+        Some(More { forces, scene: Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] } })
     }
 
     /// The forces on each of `n` satellites.

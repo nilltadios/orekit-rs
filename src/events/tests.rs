@@ -16,7 +16,7 @@ fn earth() -> Earth {
     Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) }
 }
 fn scene(earth: &Earth) -> Scene<'_> {
-    Scene { earth, grids: None, ellipsoid: WGS84, ephemeris: None, others: Fleet::NONE, attitude: Attitude::Fixed(Rotation::IDENTITY) }
+    Scene { earth, grids: None, ellipsoid: WGS84, ephemeris: None, others: Fleet::NONE, attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] }
 }
 fn orbit(mean: f64) -> Keplerian { Keplerian::new([7.0e6, 0.01, 1.0, 0.0, 0.3, mean], Anomaly::Mean) }
 fn period() -> f64 { 2.0 * PI * (7.0e6f64.powi(3) / MU).sqrt() }

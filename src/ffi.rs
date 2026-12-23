@@ -8,11 +8,11 @@ use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::forces::More;
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
-use crate::math::matrix::inverse;
+use crate::math::matrix::{inverse, IDENTITY};
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
-use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityWork, Maneuvers, Steps, Sunlight, Variables};
+use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityWork, Maneuvers, Parameter, Steps, Sunlight, Variables};
 use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
@@ -41,7 +41,7 @@ mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 32;
+pub const ABI_VERSION: i32 = 33;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -432,6 +432,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
                 .and_then(|y| {
                     let output = |i: usize, y: &[f64; 7]| row[i] = back(y);
                     if let Some(p) = parameters {
+                        if p.contains(&Parameter::Epoch) { return partials::propagate(&forces, variables, job.start, &y, &IDENTITY, p, job.end, &steps, wanted, tangents, output); }
                         let [x, y0, z, vx, vy, vz, _] = job.state;
                         let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) }
                             else { variables.jacobian_from_cartesian(Vector3::new(x, y0, z), Vector3::new(vx, vy, vz), set.mu) };

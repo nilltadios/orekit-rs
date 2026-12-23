@@ -87,9 +87,9 @@ impl Forces<'_> {
         if let Some((ephemeris, bodies)) = self.bodies {
             let moment = Moment::new(date);
             for &(body, gm) in bodies {
-                let body = ephemeris.position(body, moment);
-                a = a + third_body(p, body, gm);
-                along.third_body(p, body, gm);
+                let at = ephemeris.position(body, moment);
+                a = a + third_body(p, at, gm);
+                along.third_body(p, at, gm, || ephemeris.position_velocity(body, moment).1);
             }
         }
         if self.relativity {

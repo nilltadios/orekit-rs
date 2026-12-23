@@ -9,6 +9,7 @@ use crate::frames::dual::{Dual, DualRotation};
 use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, TemeGrid, Transform};
 use crate::geodetic;
 use crate::ground::Station;
+use crate::magnetic::MagneticModels;
 use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
@@ -116,6 +117,8 @@ pub struct Scene<'a> {
     pub others: Fleet<'a>,
     /// How the watched satellites are oriented, for fields of view.
     pub attitude: Attitude,
+    /// Models of the magnetic field.
+    pub magnetic: [Option<&'a MagneticModels>; 2],
 }
 
 /// What depends on the date only.

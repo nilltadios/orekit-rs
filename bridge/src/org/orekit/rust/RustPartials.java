@@ -23,6 +23,12 @@ public final class RustPartials {
         /** Of all forces that have it: Newtonian attraction, gravity field, tides and relativity. Their values must agree. */
         public static final Parameter CENTRAL_ATTRACTION = new Parameter(0);
         public static final Parameter DRAG_COEFFICIENT = new Parameter(1), REFLECTION_COEFFICIENT = new Parameter(2);
+        /**
+         * Date of the start, on which the attraction of other bodies depends since they move. With it, all derivatives are those of
+         * {@code EpochDerivativesEquations} with {@code ThirdBodyAttractionEpoch} for each body: of the Cartesian state whatever the variables, and without
+         * the jumps at the edges of the Earth's shadow.
+         */
+        public static final Parameter EPOCH = new Parameter(-1);
         /** Thrust of burn number {@code i} of each satellite, for a constant rate of change of the mass, as in Orekit. */
         public static Parameter thrust(int i) { return new Parameter(3 + i); }
     }

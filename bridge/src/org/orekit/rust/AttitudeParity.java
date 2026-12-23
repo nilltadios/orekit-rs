@@ -267,13 +267,13 @@ public final class AttitudeParity {
 
     static void sequences(RustContext ctx, RustEphemeris planets, OneAxisEllipsoid earth, int cases, int n) throws Exception {
         Tally t = new Tally("laws that follow each other");
-        List<String> kinds = List.copyOf(EventParity.KINDS.keySet());
+        List<String> kinds = EventParity.common();
         int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0;
         for (int k = 0; k < cases; k++) {
             if (ONE >= 0 && k != ONE) continue;
             SplittableRandom r = new SplittableRandom(1000 + k);
-            var satellite = EventParity.satellite(r, EventParity.Motion.KEPLER, null);
-            List<EventParity.Satellite> others = List.of(EventParity.satellite(r, EventParity.Motion.KEPLER, satellite));
+            var satellite = EventParity.satellite(r, EventParity.Motion.KEPLER, null, EventParity.epoch);
+            List<EventParity.Satellite> others = List.of(EventParity.satellite(r, EventParity.Motion.KEPLER, satellite, EventParity.epoch));
             AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * (r.nextInt(3) == 0 ? 30000 : 12345.678));
             boolean back = to.isBefore(from);
             List<Both> laws = new ArrayList<>();

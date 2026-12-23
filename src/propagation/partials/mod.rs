@@ -22,6 +22,10 @@ pub enum Parameter {
     ReflectionCoefficient,
     /// Thrust (N) of the burn with this number, for a constant rate of change of the mass.
     Thrust(usize),
+    /// Date of the start, on which the attraction of other bodies depends since they move. If it is one of the parameters, all derivatives are
+    /// those of Orekit's `EpochDerivativesEquations`: of the Cartesian state whatever the variables, and without the jumps at the
+    /// edges of the Earth's shadow.
+    Epoch,
 }
 
 /// Derivatives at one date: how the variables that are integrated change with the start and with the parameters.
@@ -36,7 +40,13 @@ impl Tangent<'_> {
 }
 
 /// Orbit, then the matrix by rows, then the columns of the parameters.
-struct Variation<'a> { motion: Motion<'a, 'a>, partials: Partials<'a> }
+struct Variation<'a> { motion: Motion<'a, 'a>, partials: Partials<'a>, epoch: bool }
+
+impl<'a> Variation<'a> {
+    fn new(motion: Motion<'a, 'a>, parameters: &'a [Parameter]) -> Self {
+        Self { motion, partials: Partials::new(parameters), epoch: parameters.contains(&Parameter::Epoch) }
+    }
+}
 
 const fn size(parameters: usize) -> usize { 7 + 36 + 6 * parameters }
 
@@ -57,6 +67,11 @@ impl<const N: usize> Problem<N> for Variation<'_> {
         let (m, c) = y[7..].split_at(36);
         multiply::<6>(factor, m, matrix);
         for ((c, slope), extra) in c.chunks_exact(6).zip(columns.chunks_exact_mut(6)).zip(&self.partials.columns) {
+            if self.epoch {
+                slope[..3].copy_from_slice(&c[3..]);
+                for i in 0..3 { slope[3 + i] = (0..6).fold(extra[i], |sum, k| sum + factor[i][k] * c[k]); }
+                continue;
+            }
             multiply::<1>(factor, c, slope);
             for i in 0..3 { slope[3 + i] += extra[i]; }
         }
@@ -94,7 +109,7 @@ impl<const N: usize> Problem<N> for Variation<'_> {
 impl Variation<'_> {
     /// Which edge of the shadow an event is, if any: 0 for the umbra or 1 for the penumbra.
     fn shadow_edge(&self, event: usize) -> Option<usize> {
-        self.motion.forces.sunlight.as_ref()?;
+        self.motion.forces.sunlight.as_ref().filter(|_| !self.epoch)?;
         event.checked_sub(self.motion.forces.maneuvers.map_or(0, |m| m.impulses.len())).filter(|&i| i < Sunlight::EVENTS.len())
     }
 }
@@ -154,7 +169,7 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let motion = Motion::new(forces, variables, start, forward, None)?;
-    let variation = Variation { motion, partials: Partials::new(parameters) };
+    let variation = Variation::new(motion, parameters);
     let span = end.since(start);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
     match parameters.len() {
@@ -172,16 +187,16 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
 fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6, end: f64, steps: &Steps<7>, wanted: &[f64],
     mut output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     // Cartesian derivatives are integrated whatever the variables
-    let (variables, mu) = (variation.motion.variables, variation.motion.forces.mu);
+    let (variables, mu, epoch) = (variation.motion.variables, variation.motion.forces.mu, variation.epoch);
     let mut outside = false;
-    let outcome = integrate(&mut variation, &with_derivatives(state, first), end, &widened::<N>(steps), wanted, |i, y, _| match in_variables(variables, mu, y) {
+    let outcome = integrate(&mut variation, &with_derivatives(state, first), end, &widened::<N>(steps), wanted, |i, y, _| match in_variables(variables, mu, epoch, y) {
         Some(y) => output(i, orbit(&y), Tangent(&y[7..])),
         None => outside = true,
     });
     if outside { return Err(Failure::Singular); }
     if variation.motion.left_range { return Err(Failure::Singular); }
     let Outcome { t, y, slope, calls, events } = outcome?;
-    let y = in_variables(variables, mu, &y).ok_or(Failure::Singular)?;
+    let y = in_variables(variables, mu, epoch, &y).ok_or(Failure::Singular)?;
     last(orbit(&y), Tangent(&y[7..]));
     Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events })
 }
@@ -205,7 +220,7 @@ impl<'a, const N: usize> Course<'a, N> {
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
-        let mut variation = Variation { motion, partials: Partials::new(self.parameters) };
+        let mut variation = Variation::new(motion, self.parameters);
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
             let slope = slope();
@@ -277,9 +292,9 @@ fn widened<const N: usize>(steps: &Steps<7>) -> Steps<N> {
     limits
 }
 
-/// Turns derivatives of Cartesian coordinates into those of the variables.
-fn in_variables<const N: usize>(variables: Variables, mu: f64, y: &[f64; N]) -> Option<[f64; N]> {
-    if variables == Variables::Cartesian { return Some(*y); }
+/// Turns derivatives of Cartesian coordinates into those of the variables, unless they are wanted as they are.
+fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &[f64; N]) -> Option<[f64; N]> {
+    if epoch || variables == Variables::Cartesian { return Some(*y); }
     let jacobian = variables.jacobian(orbit(y), mu)?;
     let mut out = *y;
     for (from, width) in columns::<N>() {

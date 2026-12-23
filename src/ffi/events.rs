@@ -5,9 +5,10 @@ use super::maneuvers::{attitude, propagate_maneuvers, Maneuver};
 use super::{Context, Job, Settings};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{Angle, Dates, Detector, Field, Fleet, Frame, Interval, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching};
+use crate::events::{Angle, Dates, Detector, Driven, Field, Fleet, Frame, Interval, Limit, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching};
 use crate::frames::{Earth, EarthFrame, NutationGrid, TemeGrid};
 use crate::ground::Station;
+use crate::magnetic::MagneticModels;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::propagation::{Failure, Outcome};
@@ -125,6 +126,7 @@ impl<'a> Reader<'a> {
             33 => Measure::Enabled { of: boxed(self)?, when: boxed(self)? },
             34 => Measure::LatitudeRate,
             35 => Measure::LongitudeRate,
+            36 => Measure::Magnetic { model: usize::try_from(self.int()?).ok()?, below: self.flag()?, limit: self.double()? },
             _ => return None,
         })
     }
@@ -135,6 +137,32 @@ impl<'a> Reader<'a> {
             response: *[Response::Continue, Response::Stop, Response::StopIncreasing, Response::StopDecreasing].get(usize::try_from(self.int()?).ok()?)?,
             interval: self.interval(DEPTH)?, measure: self.measure(DEPTH)? })
     }
+
+    /// An interval by its limits, or its middle and duration, and what is done to it: a number from 0 to 3 is set, or selected or not.
+    fn driven(&mut self) -> Option<Driven> {
+        let mut driven = if self.flag()? { Driven::around(self.date()?, self.double()?) } else { Driven::new(self.date()?, self.date()?) };
+        self.list(|r| {
+            let limit = *[Limit::Start, Limit::Stop, Limit::Median, Limit::Duration].get(usize::try_from(r.int()?).ok()?)?;
+            if r.flag()? { let value = r.double()?; driven.set(limit, value); Some(()) } else { let on = r.flag()?; driven.select(limit, on).then_some(()) }
+        })?;
+        Some(driven)
+    }
+}
+
+/// Describes an interval as its start, its stop, the seconds by which these and the middle have moved from their first dates and the
+/// duration, with the settings of its detector: accuracy (s), number of calls and shortest gap (s). Returns 1 if it makes no sense or something
+/// is selected that Orekit refuses.
+/// # Safety
+/// `code` must point to `length` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_driven_interval(length: usize, code: *const i64, dates: &mut [Epoch; 2], values: &mut [f64; 4], settings: &mut [f64; 3]) -> i32 {
+    let mut reader = Reader::new(unsafe { slice::from_raw_parts(code, length) }, Ellipsoid { radius: 0.0, flattening: 0.0 });
+    let Some(driven) = reader.driven().filter(|_| reader.at_end()) else { return 1 };
+    let detector = driven.detector();
+    *dates = driven.dates();
+    *values = [Limit::Start, Limit::Stop, Limit::Median, Limit::Duration].map(|l| driven.value(l));
+    *settings = [detector.threshold, detector.max_calls.into(), if let Interval::Dates { gap, .. } = detector.interval { gap } else { f64::NAN }];
+    0
 }
 
 /// All detectors in a list that starts with their number, or `None` if it makes no sense.
@@ -174,7 +202,7 @@ impl Moving {
 /// and the attitude of those that they watch.
 #[repr(C)]
 pub struct Watcher<'a> { radius: f64, flattening: f64, ephemeris: Option<&'a Ephemeris>, pub(super) others: &'a Moving, attitude: i64, axes: [f64; 4],
-    length: usize, code: *const i64 }
+    magnetic: [Option<&'a MagneticModels>; 2], length: usize, code: *const i64 }
 
 pub(super) type Grids = Option<(NutationGrid, TemeGrid)>;
 
@@ -185,7 +213,7 @@ impl<'a> Watcher<'a> {
         let attitude = attitude(i32::try_from(self.attitude).ok()?, &self.axes, ellipsoid)?;
         let others = unsafe { self.others.fleet(orbits) };
         Some((detectors(unsafe { slice::from_raw_parts(self.code, self.length) }, ellipsoid)?,
-            Scene { earth, grids: grids.as_ref(), ellipsoid, ephemeris: self.ephemeris, others, attitude }))
+            Scene { earth, grids: grids.as_ref(), ellipsoid, ephemeris: self.ephemeris, others, attitude, magnetic: self.magnetic }))
     }
 }
 

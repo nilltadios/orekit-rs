@@ -10,7 +10,7 @@ use crate::attitude::Attitude;
 use crate::frames::Spin;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
-use crate::math::{Convention, Rotation, Vector3};
+use crate::math::{vector::linear_combination, Convention, Rotation, Vector3};
 use crate::time::Epoch;
 use std::array::from_fn;
 
@@ -24,7 +24,8 @@ pub(crate) trait Along {
     fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
         drag.acceleration(date, p, v, mass, spin, seasons)
     }
-    fn third_body(&mut self, _p: Vector3, _body: Vector3, _gm: f64) {}
+    /// `moving` gives the velocity of the body.
+    fn third_body(&mut self, _p: Vector3, _body: Vector3, _gm: f64, _moving: impl FnOnce() -> Vector3) {}
     fn relativity(&mut self, _p: Vector3, _v: Vector3, _gm: f64) {}
     fn sunlight(&mut self, _light: &Sunlight, _p: Vector3, _sun: Vector3, _q: Rotation, _mass: f64) {}
     /// Thrust of burn number `i`; `to_earth` leads to the Earth-fixed frame, if its attitude depends on that.
@@ -100,13 +101,22 @@ impl Along for Partials<'_> {
         drag.push(density, fixed, v, mass, spin)
     }
 
-    fn third_body(&mut self, p: Vector3, body: Vector3, gm: f64) {
+    fn third_body(&mut self, p: Vector3, body: Vector3, gm: f64, moving: impl FnOnce() -> Vector3) {
         let to_body = Triple::from(body) - Triple::<Gradient<3>>::variables(0, p);
         let r2 = to_body.norm_sq();
         let r2_earth = body.norm_sq();
         let k = [(r2 * r2.sqrt()).inverse() * gm, Gradient::constant(-(1.0 / (r2_earth * r2_earth.sqrt()) * gm))];
         let a = Triple::combine(k, [to_body, body.into()]);
         for (row, a) in self.factor.iter_mut().zip(&a.0) { for i in 0..3 { row[i] += a.d[i]; } }
+        self.add_column(Parameter::Epoch, || {
+            let (body, v) = (Triple::<Gradient<3>>::variables(0, body), moving());
+            let to_body = body - p.into();
+            let [sat, earth] = [to_body, body].map(|r| { let r2 = r.norm_sq(); r.scale((r2 * r2.sqrt()).inverse()) });
+            from_fn(|i| {
+                let d: [f64; 3] = from_fn(|k| linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]]));
+                d[0] * v.x + d[1] * v.y + d[2] * v.z
+            })
+        });
     }
 
     fn relativity(&mut self, p: Vector3, v: Vector3, gm: f64) {

@@ -21,7 +21,7 @@ import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.covariance.StateCovariance;
 import org.orekit.propagation.events.*;
-import org.orekit.propagation.numerical.NumericalPropagator;
+import org.orekit.propagation.numerical.*;
 import org.orekit.rust.RustManeuvers.*;
 import org.orekit.rust.RustManeuvers.Maneuver;
 import org.orekit.rust.RustPartials.Parameter;
@@ -68,6 +68,7 @@ public final class PartialsParity {
         List<Parameter> parameters() {
             List<Parameter> p = new ArrayList<>();
             if (has("thrust")) { p.add(Parameter.thrust(1)); p.add(Parameter.thrust(0)); }
+            if (has("epoch")) p.add(Parameter.EPOCH);
             if (has("mu")) p.add(Parameter.CENTRAL_ATTRACTION);
             if (has("Cd")) p.add(Parameter.DRAG_COEFFICIENT);
             if (has("Cr")) p.add(Parameter.REFLECTION_COEFFICIENT);
@@ -76,7 +77,7 @@ public final class PartialsParity {
     }
 
     static String name(Parameter p) {
-        return switch (p.id()) { case 0 -> NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT; case 1 -> DragSensitive.DRAG_COEFFICIENT; case 2 -> RadiationSensitive.REFLECTION_COEFFICIENT;
+        return switch (p.id()) { case -1 -> "epoch"; case 0 -> NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT; case 1 -> DragSensitive.DRAG_COEFFICIENT; case 2 -> RadiationSensitive.REFLECTION_COEFFICIENT;
             default -> "burn " + (p.id() - 3) + "thrust"; };
     }
 
@@ -136,11 +137,13 @@ public final class PartialsParity {
         return s;
     }
 
+    static ForceModel attraction(Case c, CelestialBody body) { return c.has("epoch") ? new ThirdBodyAttractionEpoch(body) : new ThirdBodyAttraction(body); }
+
     static NumericalPropagator java(World w, Case c, Satellite s, NormalizedSphericalHarmonicsProvider field, double mu) throws Exception {
         RustPropagation.Job j = s.job;
         List<ForceModel> more = new ArrayList<>();
-        if (c.has("Moon")) more.add(new ThirdBodyAttraction(CelestialBodyFactory.getMoon()));
-        if (c.has("Sun")) more.add(new ThirdBodyAttraction(CelestialBodyFactory.getSun()));
+        if (c.has("Moon")) more.add(attraction(c, CelestialBodyFactory.getMoon()));
+        if (c.has("Sun")) more.add(attraction(c, CelestialBodyFactory.getSun()));
         if (c.has("relativity")) more.add(new Relativity(mu));
         if (c.has("sunlight")) more.add(new SolarRadiationPressure(CelestialBodyFactory.getSun(), w.earth, new IsotropicRadiationSingleCoefficient(j.area(), j.reflection())));
         if (c.has("drag")) more.add(new DragForce(c.has("NRLMSISE") ? w.msis : w.harris, new IsotropicDragBuilder(j.dragArea()).addDragCoeff(j.dragCoefficient()).build()));
@@ -154,9 +157,33 @@ public final class PartialsParity {
         return p;
     }
 
-    static MatricesHarvester harvester(NumericalPropagator p, List<Parameter> parameters) {
+    /** What gives the values below for the states of a propagator. */
+    static java.util.function.Function<SpacecraftState, double[]> derivatives(NumericalPropagator p, Case c, List<Parameter> parameters) {
+        if (!c.has("epoch")) {
+            MatricesHarvester h = harvester(p, parameters);
+            return state -> values(h, parameters, state);
+        }
+        select(p, parameters);
+        EpochDerivativesEquations equations = new EpochDerivativesEquations("epoch", p);
+        p.setInitialState(equations.setInitialJacobians(p.getInitialState()));
+        // the parameters by name, and then the date
+        List<String> names = new ArrayList<>(parameters.stream().map(PartialsParity::name).filter(n -> !n.equals("epoch")).sorted().toList());
+        names.add("epoch");
+        return state -> {
+            double[] all = state.getAdditionalState("epoch"), v = Arrays.copyOf(PropagationParity.values(state.getPVCoordinates()), 42 + 6 * names.size());
+            System.arraycopy(all, 0, v, 6, 36);
+            for (int k = 0; k < names.size(); k++) for (int i = 0; i < 6; i++) v[42 + 6 * k + i] = all[36 + i * names.size() + names.indexOf(name(parameters.get(k)))];
+            return v;
+        };
+    }
+
+    static void select(NumericalPropagator p, List<Parameter> parameters) {
         Set<String> names = new HashSet<>(parameters.stream().map(PartialsParity::name).toList());
         for (ForceModel f : p.getAllForceModels()) for (ParameterDriver d : f.getParametersDrivers()) d.setSelected(names.contains(d.getName()));
+    }
+
+    static MatricesHarvester harvester(NumericalPropagator p, List<Parameter> parameters) {
+        select(p, parameters);
         return p.setupMatricesComputation("stm", null, null);
     }
 
@@ -198,13 +225,13 @@ public final class PartialsParity {
         all.parallelStream().forEach(s -> {
             try {
                 NumericalPropagator p = java(w, c, s, field, mu);
-                MatricesHarvester h = harvester(p, parameters);
+                var values = derivatives(p, c, parameters);
                 EphemerisGenerator generator = p.getEphemerisGenerator();
-                double[] last = values(h, parameters, p.propagate(s.job.end()));
+                double[] last = values.apply(p.propagate(s.job.end()));
                 var ephemeris = generator.getGeneratedEphemeris();
                 s.want = new double[SAMPLES + 1][];
                 s.want[0] = last;
-                for (int k = 0; k < SAMPLES; k++) s.want[k + 1] = values(h, parameters, ephemeris.propagate(s.dates.get(k)));
+                for (int k = 0; k < SAMPLES; k++) s.want[k + 1] = values.apply(ephemeris.propagate(s.dates.get(k)));
             } catch (org.orekit.errors.OrekitException e) {
                 // elements that cannot describe the orbit, or a satellite that hits something: both must refuse it
                 refused.incrementAndGet();
@@ -246,6 +273,8 @@ public final class PartialsParity {
     }
 
     static final int[] STEPS = {-1, 1};
+    /** Seconds by which the start is moved to see what that changes. */
+    static final double LATE = 100;
 
     /** Derivatives against differences of the plain propagation, to the accuracy that these allow. */
     static void differences(World w, Case c, int sats, double longest, double accuracy) throws Exception {
@@ -270,8 +299,8 @@ public final class PartialsParity {
                 if (k >= 0 && k < 6) x[k] += sign * h[k];
                 int id = k < 6 ? -1 : parameters.get(k - 6).id();
                 double shift = 1 + sign * part;
-                double newMu = id == 0 ? mu * (1 + sign * 1e-8) : mu;
-                var job = new RustPropagation.Job(j.start(), new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])), 500, tol, j.end(), j.area(),
+                double newMu = id == 0 ? mu * (1 + sign * 1e-8) : mu, late = k >= 6 && id == -1 ? sign * LATE : 0;
+                var job = new RustPropagation.Job(j.start().shiftedBy(late), new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])), 500, tol, j.end().shiftedBy(late), j.area(),
                     id == 2 ? j.reflection() * shift : j.reflection(), j.dragArea(), id == 1 ? j.dragCoefficient() * shift : j.dragCoefficient());
                 List<Maneuver> burns = new ArrayList<>(s.maneuvers);
                 // more thrust from the same flow of propellant
@@ -288,7 +317,7 @@ public final class PartialsParity {
             }
             for (int k = 0; k < 6 + parameters.size(); k++) {
                 int id = k < 6 ? -1 : parameters.get(k - 6).id();
-                double step = k < 6 ? h[k] : id == 0 ? mu * 1e-8 : id == 1 ? j.dragCoefficient() * part : id == 2 ? j.reflection() * part : ((ConstantThrustManeuver) s.burns.get(id - 3)).getThrustMagnitude() * 1e-3;
+                double step = k < 6 ? h[k] : id == -1 ? LATE : id == 0 ? mu * 1e-8 : id == 1 ? j.dragCoefficient() * part : id == 2 ? j.reflection() * part : ((ConstantThrustManeuver) s.burns.get(id - 3)).getThrustMagnitude() * 1e-3;
                 if (step == 0) continue;
                 for (int half = 0; half < 6; half += 3) {
                     double size = 0, error = 0, changes = 0;
@@ -415,6 +444,7 @@ public final class PartialsParity {
 
     static final List<Case> CASES = List.of(
         new Case("two-body, mu", 0), new Case("gravity alone, mu", 8), new Case("gravity alone", 36), new Case("near the Moon", 0), new Case("near the Moon, Sun", 8), new Case("relativity in a strong field, mu", 0),
+        new Case("epoch near the Moon", 0), new Case("epoch near the Moon, Sun, mu", 8), new Case("epoch, Moon, Sun, sunlight, thrust, mu, Cr", 4), new Case("epoch, Moon, sunlight in elements", 0, OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN),
         new Case("solid tides, mu", 2), new Case("ocean tides, mu", 2), new Case("Harris-Priester drag of a balloon, Cd", 0), new Case("Harris-Priester drag", 8), new Case("NRLMSISE-00 drag of a balloon, Cd", 8),
         new Case("sunlight on a balloon, Cr", 0), new Case("sunlight", 8), new Case("thrust", 0), new Case("thrust, mu", 8), new Case("thrust, impulses, sunlight, Cr", 8),
         new Case("Moon, Sun, relativity, sunlight, NRLMSISE-00 drag, solid and ocean tides, thrust, mu, Cd, Cr", 12));
@@ -426,7 +456,8 @@ public final class PartialsParity {
             if ("covariances".contains(only)) { covariances(200); propagated(w, 24); }
             for (Case c : inElements()) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 30 ? 20000 : 50000);
             for (Case c : CASES) if (c.name.contains(only)) compare(w, c, sats, c.name.length() > 60 ? 20000 : 50000);
-            for (Case c : CASES) if (("differences " + c.name).contains(only) && !c.has("impulses")) {
+            // moving the start also turns the Earth, which these derivatives leave out: they are compared where only the bodies matter
+            for (Case c : CASES) if (("differences " + c.name).contains(only) && !c.has("impulses") && !(c.has("epoch") && (c.degree > 0 || c.has("sunlight")))) {
                 // the steps are chosen for the orbit alone, which leaves larger errors in the derivatives where a force changes fast
                 differences(w, c, 4, 10000, c.has("balloon") ? 1e-3 : 1e-4);
             }
