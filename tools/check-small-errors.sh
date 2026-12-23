@@ -150,7 +150,7 @@ try MeanElements $m "sum[i] += c[i] * cos;
                             sum[i] += s[i] * sin;" "sum[i] += c[i] * cos + s[i] * sin;"
 try MeanElements $m "kind: Anomaly::True });" "kind: Anomaly::Eccentric });"
 m=src/dsst/surface.rs
-try MeanElements $m "{ 6.0e-10 }" "{ 6.0e-7 }"
+try MeanElements $m "{ 6.0e-10 }" "{ 6.0e-12 }"
 try MeanElements $m "- lost[j];" ";"
 try MeanElements $m ".abs() >= 1.0e-6" ".abs() >= 1.0e-3"
 m=src/dsst/hansen.rs
