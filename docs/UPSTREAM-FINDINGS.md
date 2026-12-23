@@ -475,7 +475,8 @@ throw a `NullPointerException` if the message has no such value. The third value
 `EOPHistory` computes them from the days around: -0.001617 instead of -0.001480 arcseconds per day on the first day. The same data in `eopc04_20.2022-now.csv` give the rate in the file.
 
 **NEW-16. A table of a Bulletin A is skipped if its title directly follows the last line of the table before.** `BulletinAFilesLoader` has then read the title as the end
-of the first table. Without the blank lines before "IERS Final Values", `bulletina-xix-001.txt` is read without a message, but UT1-UTC on the first day of the final values, MJD 53680, is NaN instead of -0.62828 s.
+of the first table. Without the blank lines before "IERS Final Values", `bulletina-xix-001.txt` is read without a message, but UT1-UTC
+on the first day of the final values, MJD 53680, is NaN instead of -0.62828 s.
 
 **NEW-9. `SP3Writer` writes `NaN` for a clock that is not known.** The format has 999999.999999 for it, which `SP3Parser` reads as NaN.
 

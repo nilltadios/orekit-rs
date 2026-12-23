@@ -84,7 +84,7 @@ public final class CrdParity {
         CRDHeader h = b.getHeader();
         List<String> all = new ArrayList<>(List.of(h.getH1CrdString(), h.getH2CrdString(), h.getH3CrdString(), h.getH4CrdString()));
         if (h.getPredictionProvider() != null) all.add(h.getH5CrdString());
-        new TreeMap<>(b.getConfigurationRecords().getConfigurationRecordMap()).values().forEach(c -> all.add(c.toCrdString()));
+        new TreeMap<>(b.getConfigurationRecords().getConfigurationRecordMap()).values().stream().map(c -> c.toCrdString()).sorted(Comparator.comparing(c -> c.substring(0, 2))).forEach(all::add);
         b.getRangeData().forEach(r -> all.add(r.toCrdString()));
         b.getRangeSupplementData().forEach(r -> all.add(r.toCrdString()));
         b.getMeteoData().getData().forEach(r -> all.add(r.toCrdString()));

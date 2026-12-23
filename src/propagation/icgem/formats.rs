@@ -229,7 +229,7 @@ mod tests {
     fn missing_and_repeated_coefficients_are_errors() {
         let read = |format, text: &str| GravityFile::parse_as(format, text.as_bytes(), 9, 9).is_ok();
         let all = "2 0 -4.8D-04 0.0 0.0 0.0\n2 1 0.0 0.0 0.0 0.0\n2 2 2.4D-06 -1.4D-06 0.0 0.0\n";
-        assert!(read(GravityFormat::Egm, all) && read(GravityFormat::Sha, &format!("0.49D+13 0.17D+07 2 2\n{all}")));
+        assert!(read(GravityFormat::Egm, all) && read(GravityFormat::Sha, " .49E+13 .17E+07 2 2\n2 0 -4.8E-04 0.0E+00 .0E+00 .0E+00\n2 1 .0E+00 .0E+00 .0E+00 .0E+00\n2 2 2.4E-06 -1.4E-06 .0E+00 .0E+00\n"));
         assert!(!read(GravityFormat::Egm, &format!("{all}{all}")) && !read(GravityFormat::Egm, &all.replace("2 1", "2 3")) && !read(GravityFormat::Egm, &all.replace("2 1 0.0", "2 0 0.0")));
         assert!(!read(GravityFormat::Shm, &SHM.replace("GRCOF2 2 2", "GRCOF2 2 1")) && !read(GravityFormat::Grgs, &GRGS.replace("1997.00", "1997.50")));
         for n in 0..GRGS.len() { let _ = (read(GravityFormat::Grgs, &GRGS[..n]), read(GravityFormat::Shm, &SHM[..n.min(SHM.len())])); }

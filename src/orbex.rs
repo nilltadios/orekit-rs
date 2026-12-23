@@ -250,7 +250,7 @@ mod tests {
 -SATELLITE/ID_AND_DESCRIPTION
 +EPHEMERIS/DATA
 ## 2002 12 29  0  0  0.500000000000  1
- PCS G02     P  M    4        -1.5000  2.0  3.0  40.0
+ PCS G02     P  M     4       -1.5000  2.0  3.0  40.0
  VEL G02              3  1.0 2.0 3.0
  ATT G02              4  2.0 0.0 0.0 0.0
 -EPHEMERIS/DATA

@@ -35,7 +35,10 @@ impl Pass {
     /// All records but H8.
     pub fn records(&self, utc: &Utc) -> Result<Vec<String>, String> {
         let mut lines = self.header(utc)?;
-        lines.extend(self.configurations().iter().map(|c| c.record()));
+        let mut configurations = self.configurations();
+        // readers do not take C0 after C1
+        configurations.sort_by_key(|c| c.kind);
+        lines.extend(configurations.iter().map(|c| c.record()));
         lines.extend(self.ranges.iter().map(|r| r.record(utc)));
         lines.extend(self.supplements.iter().map(|s| s.record(utc)));
         lines.extend(self.weather.iter().map(|w| w.record(utc)));
