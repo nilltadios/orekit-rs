@@ -1,5 +1,6 @@
 //! Numbers that carry their time derivative, and rotations made of them.
 use super::Spin;
+use crate::lof::Number;
 use crate::math::fast::{asin, atan, atan2, scalb, sin_cos};
 use crate::math::vector::linear_combination;
 use crate::math::{Rotation, Vector3};
@@ -45,6 +46,31 @@ impl Mul<f64> for Dual { type Output = Self; fn mul(self, b: f64) -> Self { Self
 impl Mul for Dual {
     type Output = Self;
     fn mul(self, b: Self) -> Self { Self { v: self.v * b.v, d: linear_combination([self.d, self.v], [b.v, b.d]) } }
+}
+
+/// Numbers with one or more time derivatives, and the functions that geodetic coordinates need.
+pub(crate) trait Timed: Number {
+    fn constant(v: f64) -> Self;
+    /// self / b
+    fn over(self, b: Self) -> Self;
+    fn atan(self) -> Self;
+    fn atan2(self, x: Self) -> Self;
+    fn sin_cos(self) -> (Self, Self);
+    fn copysign(self, sign: f64) -> Self;
+    fn scalb(self, n: i32) -> Self;
+    /// The square root as in geodetic coordinates, which for one derivative is rounded differently from [`Number::sqrt`].
+    fn root(self) -> Self { self.sqrt() }
+}
+
+impl Timed for Dual {
+    fn constant(v: f64) -> Self { Self::constant(v) }
+    fn over(self, b: Self) -> Self { self.over(b) }
+    fn atan(self) -> Self { self.atan() }
+    fn atan2(self, x: Self) -> Self { self.atan2(x) }
+    fn sin_cos(self) -> (Self, Self) { self.sin_cos() }
+    fn copysign(self, sign: f64) -> Self { self.copysign(sign) }
+    fn scalb(self, n: i32) -> Self { self.scalb(n) }
+    fn root(self) -> Self { self.sqrt() }
 }
 
 /// Rotation between frames that varies with time.

@@ -10,7 +10,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 |---|---|---|
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
-| Two-line elements, SGP4 and SDP4 (TEME output) | `src/tle` | `TleParity` |
+| Two-line elements, SGP4 and SDP4 (TEME output); elements for a state, and their text | `src/tle` | `TleParity` |
 | Earth orientation (`finals`, `finals2000A`, EOP C04 text files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity` |
 | GCRF, EME2000, MOD, TOD, GTOD, CIRF, TIRF, ITRF (from equinox or CIO) with IERS 1996, 2003 and 2010; TEME, Veis 1950, ecliptic, PZ-90.11 | `src/frames` | `FrameParity`, `EarthFramesParity` |
 | Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
@@ -37,19 +37,26 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
+| Values of measurements from stations with the travel time of the signal: range and range rate (one-way or two-way), azimuth and elevation, right ascension and declination; also with their derivatives for the state of the satellite | `src/measurements.rs` | `MeasurementParity` |
+| Orbit determination by batch least squares (Gauss-Newton or Levenberg-Marquardt) or an extended or unscented Kalman filter, with outlier filters, and the Rauch-Tung-Striebel smoother, from these measurements and from positions and velocities, with a numerical propagation in Cartesian coordinates: the orbit and, if wanted, the drag and reflection coefficients, the thrusts of up to two manoeuvres and biases of measurements, with their covariance. Ranges and range rates can be corrected for the troposphere (modified Saastamoinen, Marini-Murray, Mendes-Pavlis), and elevations for refraction | `src/estimation` | `EstimationParity` |
+| Laser ranging data (CRD, versions 1 and 2) with the weather at any time of a pass | `src/crd.rs` | `CrdParity` |
+| First orbits from three positions (Gibbs, Herrick-Gibbs) or three directions (Laplace, Gauss, Gooding) | `src/estimation/initial.rs` | `InitialOrbitParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
 | The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
 | Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
 | Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
+| Attitudes with their rate and acceleration: constant rate, local orbital axes with an offset, spin, towards a ground point, the nadir, the Earth's centre or a body, yaw compensation and steering, axes along two of seven directions (`AlignedAndConstrained`) | `src/attitude` | `AttitudeParity` |
 | State transition matrices with all these forces, in Cartesian coordinates or elements; derivatives for the central attraction, drag and reflection coefficients and thrusts | `src/propagation/partials` | `PartialsParity` |
 | Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
+| Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
+| Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
-bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, estimation, most file
-formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF and STK written at all), geographic zones and footprints, magnetic field
+bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
+formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF, CRD and STK written at all), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
@@ -57,7 +64,11 @@ differ from Orekit's in the last digits. From navigation files, ionosphere model
 orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
 there either.
-Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Attitudes are rotations without rates, seen from GCRF, and sequences of laws are missing.
+Measurements have no corrections (modifiers) but those for the troposphere and refraction, which work only in orbit determination and with constant weather, no clock offsets or station offsets, nor derivatives for those, stations are not displaced by tides, and other forces than the central attraction are constant from the state given to the signal, as in Orekit.
+Orbit determination finds the orbit of one satellite, without noise of a Kalman filter that varies, or other parameters of forces or measurements than those named; parameters have no limits, where Orekit does not let reflection coefficients or thrusts become negative. The unscented filter copies two errors of Orekit: it can take good measurements for outliers, and burns the propellant of a manoeuvre many times (F96 and F100).
+Probabilities of collision need both orbits in one inertial frame; the duration of the encounter is missing.
+Mean elements are propagated without manoeuvres and derivatives, with Orekit's default limits for the short-period terms (whose errors for drag and sunlight are copied, see F94), and gravity fields do not change with time.
+Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration.
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
 good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
@@ -103,6 +114,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
+| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits, collisions, mean elements and two-line elements for states |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -111,8 +123,8 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
+`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.

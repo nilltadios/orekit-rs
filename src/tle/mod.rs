@@ -1,6 +1,7 @@
 //! Two-line elements and the SGP4/SDP4 models, in the TEME frame.
 mod deep;
 mod elements;
+mod generation;
 mod model;
 pub use deep::ResonanceCursor;
 pub use elements::Tle;

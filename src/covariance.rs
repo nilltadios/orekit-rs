@@ -59,7 +59,7 @@ fn with_respect_to_variables(variables: Variables, at: &Place, mu: f64) -> Optio
 }
 
 impl Place {
-    fn transform(&self, axes: Lof, mu: f64) -> crate::frames::Transform {
+    pub(crate) fn transform(&self, axes: Lof, mu: f64) -> crate::frames::Transform {
         let p = self.position;
         let r2 = p.norm_sq();
         let a = if self.acceleration.norm_sq() == 0.0 { p.scale(-mu / (r2 * r2.sqrt())) } else { self.acceleration };

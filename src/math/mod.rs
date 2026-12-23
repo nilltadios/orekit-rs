@@ -6,9 +6,14 @@ pub mod gradient;
 pub mod hermite;
 #[allow(clippy::approx_constant)]
 pub mod lanes;
+pub mod levenberg_marquardt;
 pub mod matrix;
+pub(crate) mod quaternion;
+pub mod polynomial;
 pub mod roots;
 pub mod rotation;
+pub mod special;
+pub(crate) mod second;
 mod tables;
 pub mod vector;
 

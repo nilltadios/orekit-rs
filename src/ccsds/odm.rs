@@ -214,7 +214,7 @@ impl Omm {
             mean_motion: number(elements, "MEAN_MOTION"), mean_motion_dot: number(tle, "MEAN_MOTION_DOT") / 2.0, mean_motion_ddot: number(tle, "MEAN_MOTION_DDOT") / 6.0,
             e: number(elements, "ECCENTRICITY"), i: number(elements, "INCLINATION"), pa: angle("ARG_OF_PERICENTER"), raan: angle("RA_OF_ASC_NODE"),
             mean_anomaly: if elements.number("TRUE_ANOMALY").is_some() { angle("TRUE_ANOMALY") } else { angle("MEAN_ANOMALY") },
-            bstar: number(tle, "BSTAR"), element_number: id("ELEMENT_SET_NO"), revolution: id("REV_AT_EPOCH"),
+            bstar: number(tle, "BSTAR"), element_number: id("ELEMENT_SET_NO"), revolution: id("REV_AT_EPOCH") as i32,
         })
     }
 }

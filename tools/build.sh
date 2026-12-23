@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 . tools/lock.sh; lock build
 dir=target
 if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU ${OREKIT_RS_FLAGS:-}"; dir=target/$OREKIT_RS_CPU; fi
-systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=2G nice -n 10 cargo build --profile "${OREKIT_RS_PROFILE:-release}" -j 4 --target-dir "$dir" "$@"
+capped cargo build --profile "${OREKIT_RS_PROFILE:-release}" -j 4 --target-dir "$dir" "$@"
 [ -n "${SKIP_JAVA:-}" ] && exit 0
 rm -rf bridge/out && mkdir -p bridge/out
 javac -d bridge/out -cp "$OREKIT_CP" $(find bridge/src -name '*.java')

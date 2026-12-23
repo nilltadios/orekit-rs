@@ -1,0 +1,266 @@
+//! Semi-analytical propagation as by Orekit's `DSSTPropagator`: mean equinoctial elements change slowly, so their rates, averaged over an
+//! orbit, can be integrated in steps of many hours.
+mod coefficients;
+mod hansen;
+mod osculating;
+mod quadrature;
+mod surface;
+mod tesseral;
+mod third_body;
+mod zonal;
+pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
+pub use tesseral::Tesseral;
+pub use third_body::ThirdBody;
+pub use zonal::Zonal;
+
+use crate::atmosphere::Drag;
+use crate::bodies::{Body, Ephemeris, Moment};
+use crate::frames::Earth;
+use crate::math::fast::{atan, normalize_angle, sin_cos};
+use crate::math::Vector3;
+use crate::propagation::{self, integrate, Failure, Problem, Step, Steps, Sunlight};
+use crate::time::Epoch;
+use osculating::Orbit;
+use std::cell::RefCell;
+use std::f64::consts::PI;
+use surface::Surface;
+
+/// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
+/// hy) and mean longitude argument (rad), in this order.
+pub type Elements = [f64; 6];
+
+/// Spherical harmonics of the gravity field without normalization, by degree and order.
+#[derive(Clone, Debug)]
+pub struct Harmonics { pub mu: f64, pub radius: f64, pub degree: usize, pub order: usize, pub c: Vec<Vec<f64>>, pub s: Vec<Vec<f64>> }
+
+/// Forces on a satellite in GCRF. Of the Earth's gravity, besides the attraction of its centre, those parts that a field is given for.
+#[derive(Clone, Copy)]
+pub struct Forces<'a> {
+    pub mu: f64,
+    pub zonal: Option<&'a Harmonics>,
+    /// With the turning rate of the Earth (rad/s), which decides what is in resonance.
+    pub tesseral: Option<(&'a Harmonics, f64)>,
+    /// Effect of the square of J2 of this field.
+    pub j2_squared: Option<&'a Harmonics>,
+    pub earth: &'a Earth,
+    /// Attraction of other bodies, with the gravitational coefficient of each.
+    pub bodies: Option<(&'a Ephemeris, &'a [(Body, f64)])>,
+    /// Pressure of sunlight, with an ephemeris that has the Sun.
+    pub sunlight: Option<(Sunlight, &'a Ephemeris)>,
+    pub drag: Option<Drag<'a>>,
+}
+
+/// The averaged equations for orbits near one of them, which decides how many terms count.
+pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, bodies: Vec<(Body, ThirdBody)>, surface: Vec<Surface<'a>> }
+
+impl<'a> Averaged<'a> {
+    /// `short` if osculating elements are wanted too. `None` if the orbit is not an ellipse.
+    pub fn new(forces: Forces<'a>, date: Epoch, first: &State, short: bool) -> Option<Self> {
+        let x = Auxiliary::of(first);
+        let new = Self { forces, zonal: None, tesseral: None,
+            bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
+            surface: [forces.sunlight.map(|(light, e)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, forces.earth)), ..Default::default() }),
+                forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() };
+        new.again(date, first, short)
+    }
+
+    /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
+    fn again(self, date: Epoch, first: &State, short: bool) -> Option<Self> {
+        let x = Auxiliary::of(first);
+        let Forces { zonal, tesseral, earth, .. } = self.forces;
+        x.is_elliptic().then(|| Self { zonal: zonal.map(|f| Zonal::new(f, &x, f.mu, to_inertial(earth, date).apply(Vector3::PLUS_K), short)),
+            tesseral: tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, f.mu, short)), ..self })
+    }
+
+    /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse.
+    pub fn rates(&mut self, date: Epoch, state: &State) -> Elements {
+        let mut rates = self.perturbations(date, state);
+        for (r, n) in rates.iter_mut().zip(newtonian(&Auxiliary::of(state), self.forces.mu)) { *r += n; }
+        rates
+    }
+
+    /// The same by all but the central attraction.
+    pub fn perturbations(&mut self, date: Epoch, state: &State) -> Elements {
+        let x = Auxiliary::of(state);
+        if !x.is_elliptic() { return [f64::NAN; 6]; }
+        let Forces { mu, zonal, tesseral, .. } = self.forces;
+        let mut sum = [0.0; 6];
+        let mut add = |rates: Elements| for (s, r) in sum.iter_mut().zip(rates) { *s += r; };
+        if self.zonal.is_some() || self.tesseral.is_some() {
+            let axes = to_inertial(self.forces.earth, date);
+            if let (Some(z), Some(f)) = (&self.zonal, zonal) { add(z.rates(&x, f.mu, axes.apply(Vector3::PLUS_K))); }
+            if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { add(t.rates(&x, f.mu, axes)); }
+        }
+        if let Some(f) = self.forces.j2_squared { add(j2_squared(&x, f.mu, f)); }
+        if let Some((e, _)) = self.forces.bodies {
+            let moment = Moment::new(date);
+            for (b, t) in &self.bodies { add(t.rates(&x, mu, e.position(*b, moment))); }
+        }
+        for s in &mut self.surface { add(s.rates(&x, date, state)); }
+        sum
+    }
+}
+
+fn to_inertial(earth: &Earth, date: Epoch) -> crate::math::Rotation { earth.gcrf_to_itrf(date, None).rotation.revert() }
+
+/// Mean elements and mass after propagation.
+pub type State = [f64; 7];
+
+/// Whether elements are averaged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind { Mean, Osculating }
+
+struct Motion<'a, 's> { averaged: Averaged<'a>, start: Epoch, short: Option<&'s RefCell<ShortPeriods<'a>>> }
+
+impl Problem<7> for Motion<'_, '_> {
+    fn slope(&mut self, t: f64, y: &State) -> State {
+        let [a, k, h, q, p, l] = self.averaged.rates(self.start.shifted(t), y);
+        [a, k, h, q, p, l, 0.0]
+    }
+    /// The quadrature depends on where a force acts for the first time.
+    fn every_point(&self) -> bool { self.averaged.surface.iter().any(Surface::undecided) }
+    fn accepted(&mut self, step: &mut Step<7>) {
+        let Some(short) = self.short else { return };
+        let half = (step.t1 - step.t0) / 2.0;
+        let points = [0.0, 1.0, 2.0].map(|i| {
+            let t = half * i + step.t0;
+            (self.start.shifted(t), step.at(t, self).1)
+        });
+        short.replace(self.averaged.short_periods(&points.map(|(date, y)| (date, Orbit::mean(&y), y[6]))));
+    }
+}
+
+/// Integrates mean elements (Dormand-Prince 8(5,3)). The state holds elements of the first kind; the result, and those `output` gets at the dates `wanted`, which go from the
+/// start towards the end, are of the second.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate(forces: Forces, [given, kind]: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
+    let short = kind == Kind::Osculating;
+    let (first, averaged) = if given == Kind::Osculating {
+        let (orbit, averaged) = osculating::converted(forces, start, state).ok_or(Failure::Singular)?;
+        let averaged = averaged.again(start, &orbit.state(state[6]), short);
+        (orbit, averaged)
+    } else { (Orbit::mean(state), Averaged::new(forces, start, state, short)) };
+    let mut averaged = averaged.ok_or(Failure::Singular)?;
+    let at_start = if short { averaged.short_periods(&[(start, first, state[6])]) } else { ShortPeriods::none(forces.earth) };
+    let near = RefCell::new(at_start.clone());
+    let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    let duration = end.since(start);
+    let done = integrate(&mut Motion { averaged, start, short: short.then_some(&near) }, &first.state(state[6]), duration, steps, &times, |i, y, _| {
+        if !short { return output(i, y); }
+        // the terms of the first step are not used at the start if time goes backwards
+        let terms = near.borrow();
+        output(i, &if times[i] == 0.0 && duration < 0.0 { &at_start } else { &terms }.add_to(wanted[i], &Orbit::mean(y), y[6]));
+    })?;
+    Ok(if short { near.borrow().add_to(end, &Orbit::mean(&done.y), done.y[6]) } else { done.y })
+}
+
+/// Numbers that depend on the elements only.
+#[derive(Clone, Copy, Debug)]
+pub struct Auxiliary {
+    pub a: f64, pub k: f64, pub h: f64, pub q: f64, pub p: f64, pub longitude: f64,
+    pub e: f64,
+    /// sqrt(1 - e^2) and 1 + p^2 + q^2.
+    pub b: f64, pub c: f64,
+    /// Equinoctial frame.
+    pub f: Vector3, pub g: Vector3, pub w: Vector3,
+}
+
+impl Auxiliary {
+    pub fn new([a, k, h, q, p, longitude]: Elements) -> Self {
+        let (k2, h2, q2, p2) = (k * k, h * h, q * q, p * p);
+        let c = 1.0 + q2 + p2;
+        let (px2, qx2) = (2.0 * p, 2.0 * q);
+        let pq2 = px2 * q;
+        let axis = |x, y, z| Vector3::new(x, y, z).scale(1.0 / c);
+        Self { a, k, h, q, p, longitude: normalize_angle(longitude, PI), e: (k * k + h * h).sqrt(), b: (1.0 - k2 - h2).sqrt(), c,
+            f: axis(1.0 - p2 + q2, pq2, -px2), g: axis(pq2, 1.0 + p2 - q2, qx2), w: axis(px2, -qx2, 1.0 - p2 - q2) }
+    }
+
+    fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
+
+    fn is_elliptic(&self) -> bool { self.a > 0.0 && self.k * self.k + self.h * self.h < 1.0 }
+}
+
+/// What the models of the Earth's gravity need besides.
+#[derive(Clone, Copy, Debug)]
+struct Context {
+    chi: f64, chi2: f64,
+    ax2_a: f64, b_a: f64, o_ab: f64, c_2ab: f64, b_ab1: f64, mu_a: f64, r_a: f64,
+    /// Direction of the Earth's axis in the equinoctial frame.
+    alpha: f64, beta: f64, gamma: f64,
+}
+
+impl Context {
+    fn new(x: &Auxiliary, mu: f64, radius: f64, pole: Vector3) -> Self {
+        let (big_a, chi) = ((mu * x.a.abs()).sqrt(), 1.0 / x.b);
+        let (b_a, o_ab) = (x.b / big_a, 1.0 / (big_a * x.b));
+        Self { chi, chi2: chi * chi, ax2_a: 2.0 * x.a / big_a, b_a, o_ab, c_2ab: x.c * o_ab / 2.0,
+            b_ab1: b_a / (1.0 + x.b), mu_a: mu / x.a, r_a: radius / x.a, alpha: pole.dot(x.f), beta: pole.dot(x.g), gamma: pole.dot(x.w) }
+    }
+}
+
+/// Rates by the central attraction alone.
+pub fn newtonian(x: &Auxiliary, mu: f64) -> Elements { [0.0, 0.0, 0.0, 0.0, 0.0, (mu / x.a.abs()).sqrt() / x.a.abs()] }
+
+/// Rates by the square of J2, by Zeis' model.
+pub fn j2_squared(x: &Auxiliary, mu: f64, field: &Harmonics) -> Elements {
+    let (s, c) = sin_cos(2.0 * atan((x.q * x.q + x.p * x.p).sqrt()));
+    let s2 = s * s;
+    let (r2, a2) = (field.radius * field.radius, x.a * x.a);
+    let eta = (1.0 - x.e * x.e).sqrt();
+    let n = (mu / x.a.abs()).sqrt() / x.a.abs();
+    let size = 0.75 * (r2 * r2) * n / ((a2 * a2) * eta);
+    let (m, i) = (19.0 * s2 - 15.0, s2 + c - 1.0);
+    let last = 19.0 * s2 * s2 - 30.0 * s2 + 12.0;
+    let j2 = -field.c[2][0];
+    let half = 0.5 * j2 * j2;
+    [0.0, half * (-size * x.h * m * i), half * (size * x.k * m * i), half * (-size * c * x.p * m), half * (size * c * x.q * m),
+        half * (0.5 * size * (2.0 * m * i + 5.0 * last * eta))]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frames::{Conventions, Eop};
+    use crate::time::Utc;
+
+    #[test]
+    fn j2_turns_the_node_and_the_perigee_as_textbooks_say() {
+        let (mu, radius, j2) = (3.986e14, 6378e3, 1.0826e-3);
+        let mut c = vec![vec![0.0; 3]; 3];
+        c[2][0] = -j2;
+        let field = Harmonics { mu, radius, degree: 2, order: 0, s: vec![vec![0.0; 3]; 3], c };
+        let (a, e, i, perigee, node): (f64, f64, f64, f64, f64) = (7.8e6, 0.1, 1.1, 0.7, 2.0);
+        let t = (i / 2.0).tan();
+        let x = Auxiliary::new([a, e * (perigee + node).cos(), e * (perigee + node).sin(), t * node.cos(), t * node.sin(), 0.3]);
+        let [da, dk, dh, dq, dp, _] = Zonal::new(&field, &x, mu, Vector3::PLUS_K, false).rates(&x, mu, Vector3::PLUS_K);
+        let size = 1.5 * (mu / a).sqrt() / a * j2 * (radius / (a * (1.0 - e * e))).powi(2);
+        let (node_rate, perigee_rate) = ((x.q * dp - x.p * dq) / (t * t), (x.k * dh - x.h * dk) / (e * e));
+        assert_eq!(da, 0.0);
+        assert!((node_rate / (-size * i.cos()) - 1.0).abs() < 1e-12);
+        assert!((perigee_rate / (size * (2.0 - 2.5 * i.sin().powi(2)) - size * i.cos()) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn osculating_elements_come_back_from_mean_ones() {
+        let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
+        let mut c: Vec<Vec<f64>> = (0..5).map(|n| vec![0.0; n + 1]).collect();
+        let mut s = c.clone();
+        (c[2][0], c[2][2], s[3][1], c[4][0]) = (-1.08e-3, 1.6e-6, 2.7e-7, 1.6e-6);
+        let field = Harmonics { mu: 3.986e14, radius: 6378e3, degree: 4, order: 4, c, s };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: &earth, bodies: None, sunlight: None, drag: None };
+        let osculating = [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0];
+        let mean = mean_elements(forces, Epoch::J2000, &osculating).unwrap();
+        assert!((1e3..2e4).contains(&(mean[0] - osculating[0]).abs()));
+        let again = osculating_elements(forces, Epoch::J2000, &mean).unwrap();
+        for (a, b) in again.iter().zip(osculating) { assert!((a - b).abs() < 1e-12 * b.abs().max(1.0)); }
+    }
+
+    #[test]
+    fn unusable_orbits_give_no_numbers() {
+        assert!(!Auxiliary::new([7e6, 0.8, 0.7, 0.0, 0.0, 0.0]).is_elliptic());
+        assert!(!Auxiliary::new([-7e6, 0.0, 0.0, 0.0, 0.0, 0.0]).is_elliptic());
+        assert!(coefficients::jacobi(200, 3, 4).is_none());
+    }
+}

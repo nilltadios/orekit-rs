@@ -75,6 +75,13 @@ pub unsafe extern "C" fn orekit_rs_zenith_delay(n: usize, weather: *const Weathe
     fill(out, 1, |i| weather[i].zenith_delay());
 }
 
+pub(super) fn troposphere(model: i32, micrometres: f64) -> Option<Model> {
+    Some(match model {
+        0 => Model::CanonicalSaastamoinen, 1 => Model::ModifiedSaastamoinen, 2 => Model::marini_murray(micrometres),
+        3 => Model::mendes_pavlis(micrometres), 4 => Model::ModifiedHopfield, _ => return None,
+    })
+}
+
 /// Delays (zenith hydrostatic and wet, slant hydrostatic and wet) of the canonical (0) or modified (1) Saastamoinen
 /// model, Marini-Murray (2), Mendes-Pavlis (3) or modified Hopfield (4). The wavelength, in micrometres, matters for 2 and 3.
 /// # Safety
@@ -82,10 +89,7 @@ pub unsafe extern "C" fn orekit_rs_zenith_delay(n: usize, weather: *const Weathe
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_troposphere(model: i32, micrometres: f64, n: usize, elevations: *const f64, points: *const Geodetic,
         weather: *const Weather, out: *mut Delay, threads: i32) -> i32 {
-    let model = match model {
-        0 => Model::CanonicalSaastamoinen, 1 => Model::ModifiedSaastamoinen, 2 => Model::marini_murray(micrometres),
-        3 => Model::mendes_pavlis(micrometres), 4 => Model::ModifiedHopfield, _ => return 1,
-    };
+    let Some(model) = troposphere(model, micrometres) else { return 1 };
     let (e, p, w) = unsafe { (slice::from_raw_parts(elevations, n), slice::from_raw_parts(points, n), slice::from_raw_parts(weather, n)) };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| model.delay(e[i], &p[i], &w[i]));
     0
@@ -305,13 +309,15 @@ pub unsafe extern "C" fn orekit_rs_nequick_path(ctx: &Context, version: i32, par
     0
 }
 
+pub(super) fn refraction(model: i32, a: f64, b: f64) -> Option<Refraction> { Some(match model { 0 => Refraction::standard(a, b), 1 => Refraction::itu_p834(a), _ => return None }) }
+
 /// Refraction (rad) at true elevations (rad): for light (0) with a pressure (Pa) and a temperature (K), or for radio
 /// waves by ITU-R P.834 (1) at an altitude (m).
 /// # Safety
 /// `elevations` and `out` must point to `n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_refraction(model: i32, a: f64, b: f64, n: usize, elevations: *const f64, out: *mut f64) -> i32 {
-    let model = match model { 0 => Refraction::standard(a, b), 1 => Refraction::itu_p834(a), _ => return 1 };
+    let Some(model) = refraction(model, a, b) else { return 1 };
     let (e, out) = unsafe { (slice::from_raw_parts(elevations, n), slice::from_raw_parts_mut(out, n)) };
     for (o, &e) in out.iter_mut().zip(e) { *o = model.at(e); }
     0

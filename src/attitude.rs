@@ -1,4 +1,9 @@
-//! Attitude laws: how a satellite is oriented, as rotations from the frame of its state to its own axes.
+//! Attitude laws: how a satellite is oriented, as rotations from the frame of its state to its own axes. [`Attitude`] gives
+//! the rotation alone, and the functions the rotation with its rate and acceleration, a [`Motion`].
+mod moving;
+pub use crate::ccsds::Motion;
+pub use moving::{aligned, celestial, compensated, facing, spinning, steered, Direction, State, Target};
+
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::lof::{from_axes, Lof};
 use crate::math::gradient::{Real, Triple};

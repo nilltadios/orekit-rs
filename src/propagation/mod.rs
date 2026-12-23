@@ -12,8 +12,9 @@ pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::GravityFile;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
-pub use ode::{integrate, Failure, Outcome, Problem, Steps};
+pub use ode::{integrate, Failure, Outcome, Problem, Step, Steps};
 pub use partials::{propagate_with_partials, Parameter, Tangent};
+pub(crate) use partials::{follow, reach, Snapshot};
 pub use sunlight::Sunlight;
 pub use variables::Variables;
 
@@ -106,6 +107,9 @@ impl Forces<'_> {
         if let Some(m) = self.maneuvers { a = self.add_thrust(m, date, y, work, along, a); }
         a
     }
+
+    /// Acceleration of a GCRF state by all but the central attraction.
+    pub(crate) fn acceleration(&self, date: Epoch, y: &State, work: &mut Work) -> Vector3 { self.add_accelerations(date, y, work, &mut (), Vector3::ZERO) }
 
     /// Time derivative of a GCRF state.
     pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State { self.derivative_along(date, y, work, &mut ()) }
@@ -256,13 +260,13 @@ pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &St
 /// result counts events of impulses first, then those of the detectors, then those of the other forces.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
-    output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
+    mut output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
     let mut motion = Motion { forces, variables, start, forward, work, watching, left_range: false };
-    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
+    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
     let Motion { left_range, watching, .. } = motion;
     if left_range { return Err(Failure::Singular); }
     if let (Ok(o), Some(w)) = (&outcome, watching) {

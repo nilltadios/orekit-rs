@@ -94,10 +94,15 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     private byte[] text(int what) throws IOException {
+        try { return take((MemorySegment) TEXT.invokeExact(context.handle, handle, what)); }
+        catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Takes over a text from Rust, or throws the error that is there instead. */
+    static byte[] take(MemorySegment made) throws IOException {
         byte[] text;
         long length;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment made = (MemorySegment) TEXT.invokeExact(context.handle, handle, what);
             length = (long) LENGTH.invokeExact(made);
             MemorySegment out = arena.allocate(length < 0 ? -1 - length : length);
             TAKE.invokeExact(made, out);

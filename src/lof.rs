@@ -1,6 +1,8 @@
 //! Local orbital frames, whose axes follow the position and velocity of a satellite.
+use crate::ccsds::Motion;
 use crate::frames::dual::{Dual, DualRotation};
 use crate::frames::{Spin, Transform};
+use crate::math::second::Second;
 use crate::math::vector::linear_combination;
 use crate::math::{Convention, Rotation, Vector3};
 use std::ops::{Add, Mul, Neg, Sub};
@@ -72,6 +74,18 @@ impl Lof {
         Transform { translation: -p, velocity: -v, spin }
     }
 
+    /// Rotation from the inertial frame of `p`, `v` and `a` with its rate and acceleration, those of a Keplerian orbit. A zero
+    /// acceleration counts as unknown, see [`Lof::transform`].
+    pub fn motion(self, p: Vector3, v: Vector3, a: Vector3) -> Motion {
+        if self.inertial { return Motion::still(self.rotation(p, v)); }
+        if a == Vector3::ZERO {
+            let Spin { rotation, rate } = self.transform(p, v, a).spin;
+            return Motion::uniform(rotation, rate);
+        }
+        let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+        Motion::of(quaternion(self.axes, Axis(Second::vector(p, v, a)), Axis(Second::vector(v, a, keplerian_jerk(p, v, a))), at_pole))
+    }
+
     /// Change of frame between two local orbital frames of one satellite.
     pub fn to(self, other: Self, p: Vector3, v: Vector3, a: Vector3) -> Transform {
         if self == other { Transform::IDENTITY } else { self.transform(p, v, a).inverse().then(&other.transform(p, v, a)) }
@@ -81,6 +95,12 @@ impl Lof {
     pub fn rotation_to(self, other: Self, p: Vector3, v: Vector3) -> Rotation {
         if self == other { Rotation::IDENTITY } else { self.rotation(p, v).revert().compose(other.rotation(p, v), Convention::FrameTransform) }
     }
+}
+
+/// Derivative of the acceleration in two-body motion.
+pub(crate) fn keplerian_jerk(p: Vector3, v: Vector3, a: Vector3) -> Vector3 {
+    let r2 = p.norm_sq();
+    Vector3::combine([-3.0 * (p.dot(v) / r2), -(a.norm() / r2.sqrt())], [a, v])
 }
 
 /// Plain numbers and numbers with their time derivative.
@@ -124,21 +144,21 @@ impl Number for Dual {
 }
 
 #[derive(Clone, Copy)]
-struct Axis<T>([T; 3]);
+pub(crate) struct Axis<T>(pub [T; 3]);
 
 impl From<Vector3> for Axis<f64> { fn from(v: Vector3) -> Self { Self([v.x, v.y, v.z]) } }
 
 impl<T: Number> Axis<T> {
-    fn cross(self, b: Self) -> Self {
+    pub fn cross(self, b: Self) -> Self {
         let (Self([ax, ay, az]), Self([bx, by, bz])) = (self, b);
         Self([T::combine([ay, -az], [bz, by]), T::combine([az, -ax], [bx, bz]), T::combine([ax, -ay], [by, bx])])
     }
-    fn normalize(self) -> Self {
+    pub fn normalize(self) -> Self {
         let [x, y, z] = self.0;
         let k = (x.square() + y.square() + z.square()).sqrt().inverse();
         Self(self.0.map(|c| c * k))
     }
-    fn opposite(self) -> Self { Self(self.0.map(|c| -c)) }
+    pub fn opposite(self) -> Self { Self(self.0.map(|c| -c)) }
 }
 
 /// Quaternion from the inertial frame to the local one; `at_pole` if east is undefined.

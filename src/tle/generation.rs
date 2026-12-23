@@ -1,0 +1,92 @@
+//! Two-line elements for a state, and their text.
+use super::{Sgp4, Tle, MU};
+use crate::analytical::brouwer_lyddane::{equinoctial, state};
+use crate::analytical::{mean_elements, Rejected, Search};
+use crate::math::fast::{log10, normalize_angle, pow, rint, to_degrees};
+use crate::math::Vector3;
+use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
+use crate::time::{Date, Epoch, Scale, TimeOffset, Utc};
+use std::f64::consts::{PI, TAU};
+
+impl Tle {
+    /// When Orekit's `FixedPointTleGenerationAlgorithm` stops.
+    pub const SEARCH: Search = Search { tolerance: 1.0e-10, limit: 100 };
+
+    /// Elements whose position (m) and velocity (m/s) in TEME are these at `epoch`; the drag term and the numbers of the element set come from `template`. Drag has no effect at the epoch itself.
+    pub fn from_state(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
+        let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
+        let given = kepler(p, v)?;
+        let theory = |mean: Keplerian| {
+            let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch).map_err(|_| Rejected::TooEccentric)?;
+            let r = p.norm();
+            let w = p.cross(v).normalize();
+            let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok_or(Rejected::NotElliptic)?;
+            Ok([r / (2.0 - r * v.norm_sq() / MU), e.ex, e.ey, -w.y / (1.0 + w.z), w.x / (1.0 + w.z), e.longitude])
+        };
+        let mean = mean_elements(given, equinoctial(&given), 6378135.0, search, theory, |x| {
+            let (p, v) = state(x, MU);
+            Keplerian::from_state(p, v, MU, Anomaly::Eccentric).expect("Keplerian elements describe any orbit")
+        })?;
+        Ok(template.with_elements(&mean, epoch, utc))
+    }
+
+    /// The same satellite with other mean elements.
+    fn with_elements(&self, k: &Keplerian, epoch: Epoch, utc: &Utc) -> Self {
+        let n = (MU / k.a.abs()).sqrt() / k.a.abs();
+        let anomaly = k.angle(Anomaly::Mean);
+        let turns = ((normalize_angle(anomaly, PI) + epoch.since(self.epoch) * n) / TAU).floor();
+        let [pa, raan, mean_anomaly] = [k.perigee, k.node, anomaly].map(|x| normalize_angle(x, PI));
+        Self { epoch, epoch_utc: Scale::Utc(utc).to_date_time(epoch), mean_motion: n, e: k.e, i: k.i, pa, raan, mean_anomaly, revolution: (self.revolution as f64 + turns) as i32, ..self.clone() }
+    }
+
+    /// Both lines, with the satellite's designations and the type of ephemeris from another first line. `None` if something does not fit.
+    pub fn lines(&self, first: &str) -> Option<[String; 2]> {
+        let t = self.epoch_utc;
+        let seconds = TimeOffset { seconds: (t.hour * 3600 + t.minute * 60) as i64 + t.second.seconds, attos: t.second.attos }.to_f64();
+        let (mut day, mut fraction) = (t.date.j2000_day(), rint(31250.0 * seconds / 27.0) as i64);
+        if fraction >= 100_000_000 { (day, fraction) = (day + 1, fraction - 100_000_000); }
+        let date = Date::from_j2000_day(day);
+        let of_year = day - Date { year: date.year - 1, month: 12, day: 31 }.j2000_day();
+        let slope = format!("{:.8}", self.mean_motion_dot * 1.86624e9 / PI);
+        // no zero before the point
+        let slope = if let Some(rest) = slope.strip_prefix("-0.") { format!("-.{rest}") } else if slope.starts_with("0.") { slope[1..].to_string() } else { slope };
+        let one = format!("{}{:02}{:03}.{:08} {slope:>10} {} {} {} {:>4}", first.get(..18)?, date.year % 100, of_year, fraction, exponential(self.mean_motion_ddot * 5.3747712e13 / PI),
+            exponential(self.bstar), first.get(62..63)?, self.element_number);
+        let two = format!("2 {} {:>8.4} {:>8.4} {:07} {:>8.4} {:>8.4} {:>11.8}{:>5}", first.get(2..7)?, to_degrees(self.i), to_degrees(self.raan), rint(self.e * 1.0e7) as i64,
+            to_degrees(self.pa), to_degrees(self.mean_anomaly), self.mean_motion * 43200.0 / PI, self.revolution);
+        let finish = |line: String| (line.len() == 68).then(|| format!("{line}{}", super::elements::checksum(&line)));
+        Some([finish(one)?, finish(two)?])
+    }
+}
+
+/// Five digits with an implied leading point, and the exponent.
+fn exponential(d: f64) -> String {
+    let size = d.abs();
+    let digits = |exponent: i32| (size * pow(10.0, (5 - exponent) as f64) + 0.5).floor() as i64;
+    let mut exponent = if size < 1.0e-9 { -9 } else { log10(size).ceil() as i32 };
+    let mut mantissa = digits(exponent);
+    if mantissa == 0 { exponent = 0; } else if mantissa > 99999 {
+        exponent += 1;
+        mantissa = digits(exponent);
+    }
+    format!("{}{mantissa:05}{}{}", if d < 0.0 { '-' } else { ' ' }, if exponent <= 0 { '-' } else { '+' }, exponent.abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elements_come_back_from_their_state_and_lines() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let lines = ["1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927", "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537"];
+        let tle = Tle::parse(lines[0], lines[1], &utc).unwrap();
+        assert_eq!(tle.lines(lines[0]).unwrap(), lines);
+        let without_drag = Tle { bstar: 0.0, ..tle.clone() };
+        let (p, v) = Sgp4::new(without_drag).at(tle.epoch).unwrap();
+        let again = Tle::from_state(&tle, tle.epoch, p, v, &utc, Tle::SEARCH).unwrap();
+        assert_eq!(again.lines(lines[0]).unwrap(), lines);
+        assert!((again.mean_motion / tle.mean_motion - 1.0).abs() < 1e-9 && (again.e - tle.e).abs() < 1e-9);
+        assert!(Tle::from_state(&tle, tle.epoch, p.scale(0.5), v, &utc, Tle::SEARCH).is_err());
+    }
+}

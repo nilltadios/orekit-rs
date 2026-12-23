@@ -4,4 +4,4 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/lock.sh; lock build
 command=$1; shift
-exec systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=2G nice -n 10 cargo "$command" -j 4 "$@"
+capped cargo "$command" -j 4 "$@"

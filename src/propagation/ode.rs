@@ -41,6 +41,8 @@ pub trait Problem<const N: usize> {
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
     /// Points that serve only output or a rejected step are skipped otherwise.
     fn every_point(&self) -> bool { false }
+    /// Called with each step that is accepted, before the output inside it.
+    fn accepted(&mut self, _step: &mut Step<N>) {}
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +50,8 @@ pub struct Outcome<const N: usize> {
     /// Where integration ended, before the requested end if an event stopped it.
     pub t: f64,
     pub y: [f64; N],
+    /// Slope there, unless an event stopped the integration.
+    pub slope: [f64; N],
     /// Number of calls to `slope`.
     pub calls: u32,
     pub events: Vec<Occurrence>,
@@ -115,18 +119,36 @@ impl<const N: usize> Step<N> {
         }
         (t, y)
     }
+    /// Slope of the interpolated state, once `at` was called for this step.
+    fn rates(&self, t: f64) -> [f64; N] {
+        let length = self.t1 - self.t0;
+        if !self.dense || length.abs() <= self.t1.abs().next_up() - self.t1.abs() { return self.k[12]; }
+        let theta = (t - self.t0) / length;
+        let (twice, square) = (2.0 * theta, theta * theta);
+        let f = [
+            1.0 - twice, theta * (2.0 - 3.0 * theta), twice * (theta * (twice - 3.0) + 1.0), square * (theta * (5.0 * theta - 8.0) + 3.0),
+            square * (theta * (theta * (15.0 - 6.0 * theta) - 12.0) + 3.0), square * (theta * (theta * (theta * (18.0 - 7.0 * theta) - 15.0) + 4.0)),
+        ];
+        let mut rates = [0.0; N];
+        for (s, d) in &D {
+            let q = (1..7).fold(d[0], |q, j| q + f[j - 1] * d[j]);
+            for (r, k) in rates.iter_mut().zip(&self.k[*s]) { *r += q * k; }
+        }
+        rates
+    }
 }
 
 const ORDER: f64 = 8.0;
 
 /// Integrates from 0 to `end`. `output` is called with the index and state for each of the times `wanted`, which
-/// must be in the order of integration; those beyond the end are skipped.
+/// must be in the order of integration; those beyond the end are skipped. It also gets a function for the slope there, as
+/// interpolated.
 pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, steps: &Steps<N>, wanted: &[f64],
-    mut output: impl FnMut(usize, &[f64; N])) -> Result<Outcome<N>, Failure> {
+    mut output: impl FnMut(usize, &[f64; N], &dyn Fn() -> [f64; N])) -> Result<Outcome<N>, Failure> {
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
-        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0); }
-        return Ok(Outcome { t: 0.0, y: *y0, calls: 0, events: Vec::new() });
+        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
+        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new() });
     }
     let forward = end > 0.0;
     let past_end = |t: f64| if forward { t >= end } else { t <= end };
@@ -188,12 +210,14 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             }
         }
         started = true;
+        problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
         while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && !restarted) {
-            output(i, &step.at(w, &mut problem).1);
+            let (t, y) = step.at(w, &mut problem);
+            output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
-        if stop || reached { return Ok(Outcome { t, y, calls: problem.calls, events: occurred }); }
+        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred }); }
         let scaled = step.h * growth(error);
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
         if past_end(t + next) { next = end - t; }
@@ -214,6 +238,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
+    fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }
 
 /// y + h * (weighted sum of slopes).

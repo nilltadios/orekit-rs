@@ -1,5 +1,6 @@
 //! Rotations with their rate and acceleration, and the ways in which attitude messages write them.
 use crate::math::hermite::Hermite;
+use crate::math::second::Second;
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -202,8 +203,8 @@ fn angles(q: Rotation, order: Order) -> [f64; 3] { Turn::<0>([q.q0, q.q1, q.q2, 
 pub struct Motion { pub rotation: Rotation, pub rate: Vector3, pub acceleration: Vector3 }
 
 impl Motion {
-    fn still(rotation: Rotation) -> Self { Self::uniform(rotation, Vector3::ZERO) }
-    fn uniform(rotation: Rotation, rate: Vector3) -> Self { Self { rotation, rate, acceleration: Vector3::ZERO } }
+    pub fn still(rotation: Rotation) -> Self { Self::uniform(rotation, Vector3::ZERO) }
+    pub fn uniform(rotation: Rotation, rate: Vector3) -> Self { Self { rotation, rate, acceleration: Vector3::ZERO } }
 
     pub fn to_array(self) -> [f64; 10] {
         let Self { rotation: q, rate: r, acceleration: a } = self;
@@ -221,7 +222,7 @@ impl Motion {
     }
 
     /// This motion after another one.
-    fn after(self, b: Self) -> Self {
+    pub fn after(self, b: Self) -> Self {
         let (rate, acceleration) = (self.rotation.apply(b.rate), self.rotation.apply(b.acceleration));
         Self {
             rotation: self.rotation.compose(b.rotation, Convention::VectorOperator), rate: self.rate + rate,
@@ -230,7 +231,7 @@ impl Motion {
     }
 
     /// The motion some seconds later if its acceleration, or its rate if that is zero, stays the same.
-    fn shifted(self, dt: f64) -> Self {
+    pub fn shifted(self, dt: f64) -> Self {
         let turn = |axis: Vector3, angle: f64| Rotation::from_axis_angle(axis, angle, Convention::FrameTransform);
         let (rate, acceleration) = (self.rate.norm(), self.acceleration.norm());
         let first = if rate == 0.0 { Rotation::IDENTITY } else { turn(self.rate, rate * dt) };
@@ -265,6 +266,12 @@ impl Motion {
             rotation: Rotation::new(q0, q1, q2, q3), rate: if N > 0 { rate(at(0), at(1)) } else { Vector3::ZERO },
             acceleration: if N > 1 { rate(at(0), at(2)) } else { Vector3::ZERO },
         }
+    }
+
+    /// The motion of a rotation with its derivatives.
+    pub(crate) fn of(q: [Second; 4]) -> Self {
+        let now = q.map(|q| q.v);
+        Self { rotation: Rotation::new(now[0], now[1], now[2], now[3]), rate: rate(now, q.map(|q| q.d)), acceleration: rate(now, q.map(|q| q.dd)) }
     }
 
     /// Modified Rodrigues vector, or that of the opposite quaternion if `sign` is -1, and its derivatives.

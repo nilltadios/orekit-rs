@@ -1,7 +1,7 @@
 //! Orbit models that give the state at any date by formula: Brouwer-Lyddane and Eckstein-Hechler.
 //!
 //! A model holds everything that depends only on the orbit, so a state costs no more than its own terms.
-mod brouwer_lyddane;
+pub(crate) mod brouwer_lyddane;
 pub(crate) mod dual;
 mod eckstein_hechler;
 pub use brouwer_lyddane::BrouwerLyddane;
@@ -98,7 +98,7 @@ pub(crate) fn one_orbit<M: Model>(model: &M, dates: &[Epoch], out: &mut [[f64; 6
 
 /// Mean elements for which `theory` gives the osculating ones, by fixed-point iteration on equinoctial elements
 /// (a, ex, ey, hx, hy, true longitude argument).
-fn mean_elements<E: Copy>(osculating: E, target: [f64; 6], radius: f64, search: Search,
+pub(crate) fn mean_elements<E: Copy>(osculating: E, target: [f64; 6], radius: f64, search: Search,
     theory: impl Fn(E) -> Result<[f64; 6], Rejected>, convert: impl Fn([f64; 6]) -> E) -> Result<E, Rejected> {
     let [a, ex, ey, hx, hy, _] = target;
     if a < radius { return Err(Rejected::BelowReferenceRadius); }
