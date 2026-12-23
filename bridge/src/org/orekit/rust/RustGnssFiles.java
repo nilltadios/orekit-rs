@@ -54,6 +54,7 @@ public final class RustGnssFiles implements AutoCloseable {
     private static final MethodHandle SINEX_FIND = Native.bind("orekit_rs_sinex_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG));
     private static final MethodHandle EOP = Native.bind("orekit_rs_context_sinex",
         FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle SPLICE = Native.bind("orekit_rs_clock_splice", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, JAVA_DOUBLE, ADDRESS, JAVA_LONG));
     private static final MethodHandle COMBINE = Native.bind("orekit_rs_combinations",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG));
 
@@ -69,6 +70,22 @@ public final class RustGnssFiles implements AutoCloseable {
             if (handle.address() == 0) reason = text.getString(0, StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (reason != null) { arena.close(); throw new IOException(reason); }
+    }
+
+    private RustGnssFiles(MemorySegment handle) { this.handle = handle; }
+
+    /**
+     * Clock files joined into one, as by {@code RinexClock.splice}.
+     * @throws IOException if there is a longer gap, and if files start at the same date or overlap, for which Orekit leaves out data
+     */
+    public static RustGnssFiles splice(List<RustGnssFiles> files, double maxGap) throws IOException {
+        try (Arena local = Arena.ofConfined()) {
+            MemorySegment all = local.allocate(ADDRESS, Math.max(1, files.size())), text = local.allocate(400);
+            for (int i = 0; i < files.size(); i++) all.setAtIndex(ADDRESS, i, files.get(i).handle);
+            MemorySegment made = (MemorySegment) SPLICE.invokeExact(all, (long) files.size(), maxGap, text, text.byteSize());
+            if (made.address() == 0) throw new IOException(text.getString(0, StandardCharsets.UTF_8));
+            return new RustGnssFiles(made);
+        } catch (IOException | RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /**

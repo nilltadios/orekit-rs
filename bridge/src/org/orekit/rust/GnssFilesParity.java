@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
+import java.util.regex.Pattern;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.data.*;
@@ -325,6 +326,63 @@ public final class GnssFilesParity {
         }
     }
 
+    /** Clock files cut at some lines and joined again: with an epoch in both parts, a gap, or without some clock. */
+    static void spliced(List<Path> files, int rounds) throws IOException {
+        List<String> texts = new ArrayList<>();
+        for (Path file : files) {
+            String text = text(file);
+            try { if (text.length() < 3_000_000 && Clocks.java(text).getTotalNumberOfDataLines() > 20) texts.add(text); } catch (RuntimeException e) { }
+        }
+        Map<String, Integer> outcomes = new TreeMap<>();
+        for (int round = 0; round < rounds; round++) {
+            String text = texts.get(round % texts.size());
+            int body = text.indexOf('\n', text.indexOf("END OF HEADER")) + 1;
+            String[] lines = text.substring(body).split("(?<=\n)(?=(AR|AS|CR|DR) )");
+            // enough epochs of a part of the file
+            int from = R.nextInt(lines.length), most = Math.min(lines.length, from + 4000);
+            List<String> parts = new ArrayList<>();
+            for (int n = R.nextInt(2, 4); n > 0; n--) {
+                int end = n == 1 ? most : R.nextInt(from, most + 1), back = 0;
+                String without = R.nextInt(3) == 0 && from < most ? lines[R.nextInt(from, most)].substring(0, 8) : "-";
+                StringBuilder part = new StringBuilder(text.substring(0, body));
+                for (int i = from; i < end; i++) if (!lines[i].startsWith(without)) part.append(lines[i]);
+                // the clocks of the next epoch, or of the last one of this part again
+                while (back < 300 && end - back > from + 1 && epoch(lines[end - back - 1]).equals(epoch(lines[end - 1]))) back++;
+                from = Math.min(most, Math.max(0, end + (R.nextInt(6) == 0 ? R.nextInt(200) : R.nextInt(8) == 0 ? -R.nextInt(400) : -back)));
+                parts.add(part.toString());
+            }
+            Collections.shuffle(parts, new Random(round));
+            double gap = new double[] {1, 30, 301, 901, 1e9}[R.nextInt(5)];
+            context = "joined clocks " + round;
+            outcomes.merge(spliced(parts, gap), 1, Integer::sum);
+        }
+        report("joined clock files, " + outcomes);
+        if (!outcomes.containsKey("joined")) failures++;
+    }
+
+    static String epoch(String line) { return line.length() < 40 ? line : line.substring(8, 34); }
+
+    static String spliced(List<String> parts, double gap) {
+        RinexClock want = null;
+        String why = "";
+        List<RustGnssFiles> read = new ArrayList<>();
+        compared++;
+        try {
+            for (String part : parts) read.add(new RustGnssFiles(ctx, RustGnssFiles.Kind.CLOCKS, part.getBytes(StandardCharsets.UTF_8)));
+            try { want = RinexClock.splice(parts.stream().map(Clocks::java).toList(), gap); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); }
+            try (RustGnssFiles got = RustGnssFiles.splice(read, gap)) {
+                if (want == null) { fail("only Orekit does not join them: " + why); return "different"; }
+                Clocks.compare(want, got);
+                return want.getClockData().isEmpty() ? "joined, without any clock" : "joined";
+            }
+        } catch (IOException e) {
+            if (want == null) return why.isEmpty() ? "not read" : "too long a gap";
+            for (String reason : List.of("start at the same date", "overlap", "for the same date")) if (e.getMessage().contains(reason)) return "refused by Rust only (" + reason + ")";
+            fail("only Rust does not join them: " + e.getMessage());
+            return "different";
+        } finally { read.forEach(RustGnssFiles::close); }
+    }
+
     static final class Antennas {
         /** Antennas that Orekit gives for a date when they are not valid, and dates looked at. */
         static int invalid, looked;
@@ -619,6 +677,14 @@ public final class GnssFilesParity {
     static DataSource[] sources(String text) { return Arrays.stream(text.split("\0")).map(t -> source("x", t)).toArray(DataSource[]::new); }
 
     /** Several files read as one: different ones, and the same with other digits. */
+    static final Pattern POLE = Pattern.compile("\\bXPO +\\S+ +\\S+ +\\S+ +(\\d\\d:\\d{3}):\\d{5}");
+
+    /** The same file if it has no Earth orientation, else one that ends up to six seconds after midnight of the day of the last estimate. */
+    static String endingSoon(String text) {
+        String last = POLE.matcher(text).results().map(m -> m.group(1)).max(Comparator.naturalOrder()).orElse(null);
+        return last == null ? text : text.replaceFirst("^(%=SNX(?: +\\S+){5} )\\S{12}", "$1" + last + ":0000" + R.nextInt(7));
+    }
+
     static <T> void joined(Kind<T> kind, String what, List<Path> files, int rounds) throws IOException {
         List<String> texts = new ArrayList<>();
         for (Path file : files) if (text(file).length() < 400_000) texts.add(text(file));
@@ -629,7 +695,8 @@ public final class GnssFilesParity {
                 char[] one = (some.isEmpty() || R.nextInt(3) > 0 ? texts.get(R.nextInt(texts.size())) : some.getFirst()).toCharArray();
                 // values only, not names
                 if (R.nextBoolean()) for (int i = R.nextInt(2000); i < one.length - 1; i += R.nextInt(1, 2000)) if (one[i] == '.' && Character.isDigit(one[i + 1])) one[i + 1] = (char) ('0' + R.nextInt(10));
-                some.add(new String(one));
+                String text = R.nextInt(3) == 0 ? endingSoon(new String(one)) : new String(one);
+                some.add(R.nextInt(3) == 0 ? text.replaceAll("(?m)^ +\\d+ " + List.of("NUT_LN", "NUT_OB", "NUT_X", "NUT_Y").get(R.nextInt(4)) + " .*\\n", "") : text);
             }
             outcome[both(kind, what + " " + round, String.join("\0", some), false)]++;
         }
@@ -821,6 +888,7 @@ public final class GnssFilesParity {
         Kind<RinexClock> clocks = new Kind<>(RustGnssFiles.Kind.CLOCKS, Clocks::java, Clocks::compare);
         files(clocks, "clock files", find("gnss/clock/*"));
         damaged(clocks, "clock files", find("gnss/clock/*"), 4 * rounds, 90);
+        spliced(find("gnss/clock/*"), 4 * rounds);
         Kind<AntexLoader> antennas = new Kind<>(RustGnssFiles.Kind.ANTENNAS, Antennas::java, Antennas::compare);
         files(antennas, "antenna files", find("antex/*"));
         System.out.printf("     Orekit gave an antenna that is not valid at %d of %d dates%n", Antennas.invalid, Antennas.looked);

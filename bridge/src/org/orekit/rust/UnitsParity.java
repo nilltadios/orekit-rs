@@ -16,6 +16,9 @@ public final class UnitsParity {
     static final List<String> PREFIXES = List.of("", "Y", "Z", "E", "P", "T", "G", "M", "k", "h", "da", "d", "c", "m", "µ", "μ", "n", "p", "f", "a", "z", "y");
     static final List<String> SPOILERS = List.of("", " ", "\u00a0", "\u2003", "\u001c", "\t", "(", ")", "*", ".", "/", "^", "√", "0", "1", "2", "-", "+", "²", "⁻", "½", "é", "𝑎", "0.5", "1.5", "2147483648");
 
+    /** Numbers whose square root is not the same as their power of a half. */
+    static final List<Integer> ROOTS = List.of(2100, 2435, 2921, 9740, 12060);
+
     static <T> T pick(SplittableRandom r, List<T> all) { return all.get(r.nextInt(all.size())); }
 
     static String power(SplittableRandom r) {
@@ -36,7 +39,7 @@ public final class UnitsParity {
         StringBuilder out = new StringBuilder();
         for (int k = 0, n = r.nextInt(1, 4); k < n; k++) {
             if (k > 0) out.append(pick(r, List.of("*", "×", ".", "·", "/", "⁄", " / ")));
-            if (r.nextInt(6) == 0) out.append(r.nextInt(1, 100));
+            if (r.nextInt(6) == 0) out.append((int) (r.nextInt(5) == 0 ? pick(r, ROOTS) : r.nextInt(1, 100)));
             boolean root = r.nextInt(8) == 0;
             if (root) out.append('√');
             out.append(depth < 3 && r.nextInt(5) == 0 ? "(" + expression(r, depth + 1) + ")" : (r.nextInt(3) == 0 ? pick(r, PREFIXES) : "") + pick(r, NAMES));

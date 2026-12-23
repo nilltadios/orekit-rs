@@ -236,7 +236,7 @@ try TimeFiles $m ".div_ceil(group) * group" ".div_ceil(8) * 8"
 try TimeFiles $m "table.entries.len() < table.room" "table.entries.len() + 1 < table.room"
 m=src/daf.rs
 try Daf $m "128.. => char::from_u32(0xFF00 | b as u32).unwrap()," ""
-try Daf $m "if part.len() < COMMENT { out.push(END_OF_COMMENT); }" "if part.len() <= COMMENT { out.push(END_OF_COMMENT); }"
+try Daf $m "if part.len() < COMMENT { out.push(END_OF_COMMENT); }" "if part.len() < COMMENT && i + 1 == records { out.push(END_OF_COMMENT); }"
 try Daf $m "(start / RECORD + 2) * NUMBERS + 1" "(start / RECORD + 2) * NUMBERS"
 try Daf $m "COMMENT.max(arrays.len() * size)" "arrays.len() * size"
 try Daf $m "sum::<usize>().div_ceil(NUMBERS))" "sum::<usize>() / NUMBERS + 1)"
@@ -248,4 +248,9 @@ m=src/frames/eop_files.rs
 try GnssFiles $m "found.iter().map(|o| (o.date, o.values)).chain(ends)" "ends.chain(found.iter().map(|o| (o.date, o.values)))"
 try GnssFiles $m "TimeOffset::new(0, -1)" "TimeOffset::new(0, 0)"
 try GnssFiles $m "if psi != 0.0 && epsilon != 0.0" "if psi != 0.0"
+m=src/gnss/clock.rs
+try GnssFiles $m "step <= SAME_DATE" "step < 0.0"
+try GnssFiles $m "step > max_gap" "step >= max_gap"
+try GnssFiles $m "header.satellites.retain(|s| everywhere(&s.to_string()));" ""
+try GnssFiles $m "filter(|s| !s.1.1.is_empty())" "filter(|_| true)"
 exit $missed

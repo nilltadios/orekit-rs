@@ -113,6 +113,18 @@ pub unsafe extern "C" fn orekit_rs_clock_offsets(file: &GnssFile, clock: usize, 
     0
 }
 
+/// Joins `n` files with clocks into one, see `ClockFile::splice`. On failure returns null and writes the reason like `orekit_rs_gnss_file_read`.
+/// # Safety
+/// `files` must point to `n` files and `reason` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_clock_splice(files: *const &GnssFile, n: usize, max_gap: f64, reason: *mut u8, room: usize) -> *mut GnssFile {
+    let clocks = unsafe { slice::from_raw_parts(files, n) }.iter().map(|f| if let GnssFile::Clocks(f) = f { Some(ClockFile::clone(f)) } else { None });
+    match clocks.collect::<Option<Vec<_>>>().ok_or("not a file with clocks".to_string()).and_then(|files| ClockFile::splice(&files, max_gap)) {
+        Ok(file) => Box::into_raw(Box::new(GnssFile::Clocks(Box::new(file)))),
+        Err(why) => { unsafe { explain(&why, reason, room); } std::ptr::null_mut() }
+    }
+}
+
 /// Phase center variations of pattern number `pattern` in `n` directions (x, y, z); NaN where there is none. Returns 0, or -1 if there is no
 /// such pattern.
 /// # Safety

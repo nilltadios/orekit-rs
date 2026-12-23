@@ -28,13 +28,15 @@ public final class TimeFilesParity {
 
     static Outcome compare(String name, List<String> stricter, Reader<byte[]> orekit, Reader<byte[]> rust) {
         byte[] want = null, got = null;
-        String why = "", wrong = "";
+        String wrong = "";
         try { want = orekit.read(); } catch (Exception e) { wrong = e.toString(); }
-        try { got = rust.read(); } catch (IOException e) { why = e.getMessage(); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
+        String message = "";
+        try { got = rust.read(); } catch (IOException e) { message = e.getMessage(); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
+        String why = message;
         if (want == null && got == null) return new Outcome("refused by both", 0, null);
         if (want != null && got != null) return Arrays.equals(want, got) ? new Outcome("same", want.length, null) : new Outcome("different", 0, name + "\n  Orekit " + excerpt(want, got) + "\n  Rust   " + excerpt(got, want));
-        String reason = why;
-        if (want != null && stricter.stream().anyMatch(reason::contains)) return new Outcome("refused by Rust only", 0, null);
+        Optional<String> reason = stricter.stream().filter(why::contains).findFirst();
+        if (want != null && reason.isPresent()) return new Outcome("refused by Rust only (" + reason.get() + ")", 0, null);
         return new Outcome("different", 0, name + (want == null ? ": only Rust reads it, Orekit: " + wrong : ": only Orekit reads it, Rust: " + why));
     }
 
@@ -94,7 +96,11 @@ public final class TimeFilesParity {
 
     static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 
-    static List<DateComponents> days(SplittableRandom r, int first, int last) { return r.ints(r.nextInt(1, 30), first, last).distinct().sorted().mapToObj(mjd -> new DateComponents(DateComponents.MODIFIED_JULIAN_EPOCH, mjd)).toList(); }
+    /** Some days, now and then many in a few years. */
+    static List<DateComponents> days(SplittableRandom r, int from, int to) {
+        int first = r.nextInt(3) > 0 ? from : r.nextInt(from, to - 1000), last = first == from ? to : first + 1000;
+        return r.ints(r.nextInt(1, 30), first, last).distinct().sorted().mapToObj(mjd -> new DateComponents(DateComponents.MODIFIED_JULIAN_EPOCH, mjd)).toList();
+    }
 
     static byte[] history(SplittableRandom r) {
         List<DateComponents> days = days(r, 41317, 62000);
@@ -124,6 +130,8 @@ public final class TimeFilesParity {
     static List<byte[]> bulletins(SplittableRandom r) {
         int mjd = r.nextInt(48000, 62000), offset = r.nextInt(20, 40);
         double ut1 = r.nextDouble() - 0.5;
+        // a leap second may come on the day of the first value of TAI-UTC, the eighth
+        if (r.nextInt(4) == 0) mjd = new DateComponents(r.nextInt(1991, 2027), 3 * r.nextInt(4) + 1, 1).getMJD() - 7;
         List<byte[]> files = new ArrayList<>();
         for (int k = r.nextInt(1, 9); k > 0; k--) {
             StringBuilder text = new StringBuilder("  COMBINED EARTH ORIENTATION PARAMETERS:\n\n  MJD      x    error     y    error   UT1-UTC   error\n");
@@ -194,7 +202,7 @@ public final class TimeFilesParity {
         try (InputStream in = new UnixCompressFilter().filter(new DataSource("file.Z", () -> new ByteArrayInputStream(file))).getOpener().openStreamOnce()) { return in.readAllBytes(); }
     }
 
-    /** A file as made by {@code compress}, with codes of up to {@code longest} bits. When its table is full, or before that with some chance, it begins anew. */
+    /** A file as made by {@code compress}, with codes of up to {@code longest} bits. It begins anew with some chance, soon after its table is full; never for a {@code chance} of 0. */
     static byte[] compressed(byte[] content, int longest, SplittableRandom r, int chance) { return compressed(content, longest, r, chance, 257); }
 
     /** The first code of a string is 257, or 256 without block mode ({@code compress -C}), which never begins anew. */
@@ -215,7 +223,7 @@ public final class TimeFilesParity {
             if (next < 1 << longest) table.put(List.of(code, b), next++);
             boolean full = next == 1 << longest;
             if (++made > 1 && next - 1 > (1 << width) - 1 && width < longest) { bit = start + Math.ceilDiv(bit - start, 8 * width) * 8 * width; width++; start = bit; }
-            if (first == 257 && r.nextInt(full ? 40 : chance) == 0) {
+            if (first == 257 && chance > 0 && r.nextInt(full ? 40 : chance) == 0) {
                 for (int k = 0; k < width; k++) bits.set(bit + k, (256 >> k & 1) != 0);
                 bit += width;
                 bit = start + Math.ceilDiv(bit - start, 8 * width) * 8 * width;
@@ -266,7 +274,7 @@ public final class TimeFilesParity {
         report(".Z files of the tests", compressed.parallelStream().map(f -> compare("file", () -> orekitContent(f), () -> RustDates.uncompress(f))));
         report(".Z files, random", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
             SplittableRandom q = new SplittableRandom(i);
-            byte[] content = content(q), file = compressed(content, q.nextInt(9, 17), q, List.of(200, 5000, 1_000_000).get(i % 3));
+            byte[] content = content(q), file = compressed(content, q.nextInt(9, 17), q, List.of(200, 5000, 0).get(i % 3));
             Outcome o = compare(".Z " + i, () -> orekitContent(file), () -> RustDates.uncompress(file));
             try { return Arrays.equals(RustDates.uncompress(file), content) ? o : new Outcome("different", 0, ".Z " + i + " is not the content that was compressed"); } catch (IOException e) { return o; }
         }));

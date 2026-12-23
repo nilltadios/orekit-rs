@@ -65,7 +65,8 @@ impl Utc {
                 let month = f.next()?;
                 let month = MONTHS.iter().position(|m| *m == month)? as i32 + 1;
                 let date = Date::new(year, month, f.next()?.parse().ok()?)?;
-                let (_, rest) = rest.split_once("TAI-UTC=")?;
+                let (day, rest) = rest.split_once("TAI-UTC=")?;
+                if day.trim().parse::<f64>().ok()?.ceil() as i32 - 2_400_001 != date.mjd() { return None; }
                 let offset = TimeOffset::parse(rest.split_whitespace().next()?)?;
                 let (_, rest) = rest.split_once("(MJD")?;
                 let (mjd, rest) = rest.split_once(')')?;
