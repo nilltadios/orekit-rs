@@ -3,23 +3,31 @@ package org.orekit.rust;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
+import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
 import org.orekit.time.AbsoluteDate;
-import org.orekit.utils.PVCoordinates;
+import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** Measurements from stations: the counterpart of {@code estimateWithoutDerivatives} and {@code estimate} for Range, RangeRate, AngularAzEl and AngularRaDec. */
+/**
+ * Measurements from stations and between satellites: the counterpart of {@code estimateWithoutDerivatives} and {@code estimate} for Range, RangeRate, AngularAzEl, AngularRaDec, TurnAroundRange,
+ * BistaticRange, BistaticRangeRate, TDOA, FDOA and InterSatellitesRange.
+ */
 public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int SIZE = 176;
+    private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final int SIZE = 208, LINK_SIZE = 200;
 
     private RustMeasurements() { }
 
     /** The order matches the Rust side. */
-    public enum Kind { RANGE, RANGE_RATE, AZIMUTH_ELEVATION, RA_DEC }
+    public enum Kind { RANGE, RANGE_RATE, AZIMUTH_ELEVATION, RA_DEC, TURN_AROUND_RANGE, BISTATIC_RANGE, BISTATIC_RANGE_RATE, ARRIVAL_TIME, ARRIVAL_FREQUENCY }
+
+    /** The order matches the Rust side. */
+    public enum Link { RANGE }
 
     /**
      * A measurement of a satellite whose state in GCRF is known at {@code stateDate}.
@@ -27,8 +35,18 @@ public final class RustMeasurements {
      * @param date when the signal arrives at the station
      * @param near the first angle is given within half a turn of this one (rad)
      * @param axes rotation from GCRF to the frame of right ascension and declination
+     * @param second the second station of a turn-around range, the emitter of a bistatic one, or the second receiver, else null
+     * @param frequency of the satellite (Hz), for the difference of the frequencies at arrival
      */
-    public record Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes) { }
+    public record Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes, GeodeticPoint second, double frequency) {
+        /** With one station. */
+        public Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes) {
+            this(kind, twoWay, date, stateDate, state, station, near, axes, null, 0);
+        }
+    }
+
+    /** What the first of two satellites with states in GCRF measures; {@code date} is when the signal arrives there. */
+    public record Between(Link kind, boolean twoWay, AbsoluteDate date, List<TimeStampedPVCoordinates> states) { }
 
     /** Two values for each measurement, the second one zero for ranges and their rates. */
     public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false); }
@@ -50,7 +68,8 @@ public final class RustMeasurements {
             Vector3D p = m.state.getPosition(), v = m.state.getVelocity(), a = m.state.getAcceleration();
             Rotation q = m.axes;
             double[] values = {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), a.getX(), a.getY(), a.getZ(), m.station.getLatitude(), m.station.getLongitude(), m.station.getAltitude(),
-                m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()};
+                m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), 0, 0, 0, m.frequency};
+            if (m.second != null) System.arraycopy(new double[] {m.second.getLatitude(), m.second.getLongitude(), m.second.getAltitude()}, 0, values, 17, 3);
             MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
         }
         return in;
@@ -62,9 +81,34 @@ public final class RustMeasurements {
             MemorySegment in = write(arena, all), out = arena.allocate((long) size * n, 8);
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
             if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");
-            double[][] result = new double[n][];
-            for (int i = 0; i < n; i++) result[i] = out.asSlice((long) size * i, size).toArray(JAVA_DOUBLE);
-            return result;
+            return rows(out, n, size);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    private static double[][] rows(MemorySegment out, int n, int size) {
+        double[][] result = new double[n][];
+        for (int i = 0; i < n; i++) result[i] = out.asSlice((long) size * i, size).toArray(JAVA_DOUBLE);
+        return result;
+    }
+
+    /** One value for each measurement between satellites, or with {@code derivatives} each value followed by its derivatives with respect to position and velocity of the first satellite, then of the second. */
+    public static double[][] links(double mu, List<Between> all, boolean derivatives) {
+        int n = all.size(), size = derivatives ? 104 : 8;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate((long) LINK_SIZE * n, 8), out = arena.allocate((long) size * n, 8);
+            MemorySegment dates = RustTles.epochs(arena, all.stream().flatMap(m -> Stream.of(m.date, m.states.get(0).getDate(), m.states.get(1).getDate())).toList());
+            for (int i = 0; i < n; i++) {
+                Between m = all.get(i);
+                MemorySegment o = in.asSlice((long) LINK_SIZE * i, LINK_SIZE);
+                o.set(JAVA_INT, 0, m.kind.ordinal());
+                o.set(JAVA_INT, 4, m.twoWay ? 1 : 0);
+                MemorySegment.copy(dates, 48L * i, o, 8, 48);
+                double[] states = m.states.stream().flatMap(s -> Stream.of(s.getPosition(), s.getVelocity(), s.getAcceleration())).flatMapToDouble(v -> DoubleStream.of(v.toArray())).toArray();
+                MemorySegment.copy(states, 0, o, JAVA_DOUBLE, 56, states.length);
+            }
+            MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
+            if ((int) LINKS.invokeExact(mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");
+            return rows(out, n, size);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 }

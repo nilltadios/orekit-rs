@@ -169,6 +169,7 @@ public final class EstimationParity {
                 case RANGE_RATE -> new RangeRate(station, o.date(), value[0], sigma[0], weight[0], o.twoWay(), satellite);
                 case AZIMUTH_ELEVATION -> new AngularAzEl(station, o.date(), value, sigma, weight, satellite);
                 case RA_DEC -> new AngularRaDec(station, o.twoWay() ? GCRF : FramesFactory.getEME2000(), o.date(), value, sigma, weight, satellite);
+                default -> throw new IllegalArgumentException(o.kind() + " needs a second station");
             };
         for (ParameterDriver d : m.getParametersDrivers()) d.setReferenceDate(o.date());
         if (o.correction() != null) addCorrection(m, o.correction());

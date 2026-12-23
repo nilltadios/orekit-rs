@@ -46,7 +46,7 @@ impl Correction {
     pub(crate) fn slopes(&self, kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, dt: f64) -> Option<[f64; 6]> {
         let Self::Troposphere(model, weather) = self else { return Some([0.0; 6]) };
         let path = Path { model, weather, earth, observer };
-        let orbit = Orbit::of(&satellite.after(dt)?);
+        let orbit = Orbit::of(&satellite.after(dt)?, 0);
         let change = match kind {
             Kind::Range { .. } => path.slope(orbit, 0.0)?,
             Kind::RangeRate { two_way } => match path.slope(orbit, 0.0)? {
@@ -72,7 +72,7 @@ impl Path<'_> {
     }
 
     /// The same with its derivatives.
-    fn slope(&self, orbit: Orbit, dt: f64) -> Option<Option<G>> {
+    fn slope(&self, orbit: Orbit<6>, dt: f64) -> Option<Option<G>> {
         let there = orbit.shifted(number(dt))?;
         let station = self.observer.station.after(self.earth.gcrf_to_itrf(there.date.date, None).rotation);
         let local = Triple(apply(quaternion(station.rotation), (V::from(station.offset) + there.p).0));

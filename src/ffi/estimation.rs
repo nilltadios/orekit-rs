@@ -38,7 +38,7 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let observations: Option<Vec<Observation>> = items.iter().zip(observed).map(|(m, o)| {
         let quantity = match o.direct {
-            0 => Quantity::FromStation(m.kind()?, m.observer(ellipsoid)),
+            0 => Quantity::FromStation(m.kind(ellipsoid)?, m.observer(ellipsoid)),
             3 => Quantity::Position,
             6 => Quantity::PositionVelocity,
             _ => return None,

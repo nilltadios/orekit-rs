@@ -44,8 +44,8 @@ impl From<Stopped> for Unfit {
 impl Quantity {
     pub fn width(&self) -> usize {
         match self {
-            Self::FromStation(Kind::Range { .. } | Kind::RangeRate { .. }, _) => 1,
-            Self::FromStation(..) => 2,
+            Self::FromStation(Kind::AzimuthElevation { .. } | Kind::RaDec { .. }, _) => 2,
+            Self::FromStation(..) => 1,
             Self::Position => 3,
             Self::PositionVelocity => 6,
         }

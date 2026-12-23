@@ -1361,6 +1361,30 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Measurements with two stations, each estimated without and with derivatives. */
+    static void twoStations() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        GeodeticPoint below = earth.transform(orbit.getPosition(), orbit.getFrame(), start);
+        GroundStation[] stations = new GroundStation[2];
+        for (int i = 0; i < 2; i++) stations[i] = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.05 * (i + 1), below.getLongitude(), 0), "station " + i));
+        var satellite = new ObservableSatellite(0);
+        SpacecraftState[] state = {new SpacecraftState(orbit)};
+        for (int i = 0; i < 2; i++) {
+            var m = new FDOA(stations[i], stations[1 - i], 1e9, start, 0, 1, 1, satellite);
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            System.out.printf("NEW-1 frequency at the %s station less that at the other one: %.3f Hz without derivatives, %.3f Hz with them%n", i == 0 ? "nearer" : "farther",
+                m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0], m.estimate(0, 0, state).getEstimatedValue()[0]);
+        }
+        for (double dt : new double[] {0, 10, 60}) {
+            var m = new TurnAroundRange(stations[0], stations[1], start.shiftedBy(dt), 0, 1, 1, satellite);
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            System.out.printf("NEW-2 turn-around range %2.0f s after the state: %.3f m without derivatives, %.3f m with them%n", dt,
+                m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0], m.estimate(0, 0, state).getEstimatedValue()[0]);
+        }
+    }
+
     /** A file of laser ranges of a pass over the leap second at the end of 2016, from a station and with a comment in which words start with "na". */
     static void laserRanges() throws java.io.IOException {
         String text = """
@@ -1470,6 +1494,7 @@ public final class UpstreamFindings {
         rejectedStep();
         outlier();
         delayRate();
+        twoStations();
         laserRanges();
         propellant();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

@@ -1,24 +1,37 @@
-//! Measurements from stations.
+//! Measurements from stations and between satellites.
 use super::Context;
 use crate::ellipsoid::Ellipsoid;
 use crate::math::{Rotation, Vector3};
-use crate::measurements::{measure, measure_with_derivatives, Kind, Observer, Satellite};
+use crate::measurements::{measure, measure_link, measure_link_with_derivatives, measure_with_derivatives, Kind, Link, Observer, Satellite};
 use crate::time::Epoch;
 
-/// A measurement of a satellite in GCRF: `kind` 0 range, 1 range rate, 2 azimuth and elevation, 3 right ascension and declination.
+/// A measurement of a satellite in GCRF: `kind` 0 range, 1 range rate, 2 azimuth and elevation, 3 right ascension and declination,
+/// 4 turn-around range, 5 bistatic range, 6 its rate, 7 difference of arrival times, 8 of frequencies. From 4 on there is a `second` station.
 #[repr(C)]
-pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4] }
+pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], frequency: f64 }
+
+fn observer(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3]) -> Observer { Observer::new(earth, latitude, longitude, altitude) }
+
+fn satellite(date: Epoch, s: &[f64; 9], mu: f64) -> Satellite {
+    let part = |j: usize| Vector3::new(s[j], s[j + 1], s[j + 2]);
+    Satellite { date, position: part(0), velocity: part(3), acceleration: part(6), mu }
+}
 
 impl Measurement {
-    pub(super) fn kind(&self) -> Option<Kind> {
+    pub(super) fn kind(&self, earth: Ellipsoid) -> Option<Kind> {
         let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
         Some(match self.kind {
             0 => Kind::Range { two_way }, 1 => Kind::RangeRate { two_way }, 2 => Kind::AzimuthElevation { near },
             3 => Kind::RaDec { near, axes: Rotation::new(q[0], q[1], q[2], q[3]) },
+            4 => Kind::TurnAroundRange { second: observer(earth, self.second) },
+            5 => Kind::BistaticRange { emitter: observer(earth, self.second) },
+            6 => Kind::BistaticRangeRate { emitter: observer(earth, self.second) },
+            7 => Kind::ArrivalTime { second: observer(earth, self.second) },
+            8 => Kind::ArrivalFrequency { second: observer(earth, self.second), frequency: self.frequency },
             _ => return None,
         })
     }
-    pub(super) fn observer(&self, earth: Ellipsoid) -> Observer { Observer::new(earth, self.station[0], self.station[1], self.station[2]) }
+    pub(super) fn observer(&self, earth: Ellipsoid) -> Observer { observer(earth, self.station) }
 }
 
 /// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
@@ -31,14 +44,36 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
     partials: *mut [[f64; 7]; 2]) -> i32 {
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
-        let Some(kind) = m.kind() else { return 1 };
-        let observer = m.observer(Ellipsoid { radius, flattening });
-        let s = &m.state;
-        let satellite = Satellite { date: m.state_date, position: Vector3::new(s[0], s[1], s[2]), velocity: Vector3::new(s[3], s[4], s[5]), acceleration: Vector3::new(s[6], s[7], s[8]), mu };
+        let earth = Ellipsoid { radius, flattening };
+        let Some(kind) = m.kind(earth) else { return 1 };
+        let (observer, satellite) = (m.observer(earth), satellite(m.state_date, &m.state, mu));
         if partials.is_null() {
             unsafe { *out.add(i) = measure(kind, &ctx.earth, &observer, &satellite, m.date).unwrap_or([f64::NAN; 2]) };
         } else {
             unsafe { *partials.add(i) = measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).unwrap_or([[f64::NAN; 7]; 2]) };
+        }
+    }
+    0
+}
+
+/// What the first of two satellites in GCRF measures: `kind` 0 range.
+#[repr(C)]
+pub struct Between { kind: i32, two_way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2] }
+
+/// The values of `n` measurements between satellites, which are not numbers where Orekit finds no orbit. Or in `partials`, each value followed by its derivatives with
+/// respect to the position and velocity of both satellites. Returns 1 for an unknown kind.
+/// # Safety
+/// `items` must point to `n` items, and so must `partials`, or `out` if that is null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_measure_links(mu: f64, n: usize, items: *const Between, out: *mut f64, partials: *mut [f64; 13]) -> i32 {
+    for i in 0..n {
+        let m = unsafe { &*items.add(i) };
+        let kind = match m.kind { 0 => Link::Range { two_way: m.two_way != 0 }, _ => return 1 };
+        let [local, remote] = [0, 1].map(|k| satellite(m.state_dates[k], &m.states[k], mu));
+        if partials.is_null() {
+            unsafe { *out.add(i) = measure_link(kind, [&local, &remote], m.date).unwrap_or(f64::NAN) };
+        } else {
+            unsafe { *partials.add(i) = measure_link_with_derivatives(kind, [&local, &remote], m.date).unwrap_or([f64::NAN; 13]) };
         }
     }
     0

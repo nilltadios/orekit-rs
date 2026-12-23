@@ -389,6 +389,10 @@ as the last point is 0.35 m/s off in vz. The extended filter accepts it. `getPre
 `RangeRateTroposphericDelayModifier` and `RangeRateIonosphericDelayModifier` multiply that by 2 for two-way measurements. For a satellite that sets, the correction of a two-way range by `RangeTroposphericDelayModifier`
 changes by 28.39 mm/s, while that of the range rate is 56.78 mm/s; both are 28.39 mm/s for one-way measurements.
 
+**NEW-1. The sign of a difference of frequencies (FDOA) can be wrong.** `FDOA.theoreticalEvaluationWithoutDerivatives` takes the second and third participant of the `TDOA` estimate for the prime and the second
+station, but `TDOA` lists them in the order in which the signal arrives. If it arrives at the prime station last, the value has the wrong sign: of a satellite that moves away, the farther station should receive the
+lower frequency, by 4558.927 Hz in the example, and gets +4558.927 Hz from `estimateWithoutDerivatives` and -4558.927 Hz from `estimate`. The port copies both.
+
 **F98. `CRDParser` changes every word that starts with "na".** To read values that are not available, it replaces ` na` by ` NaN` in each line, but also in longer words:
 the station `nagoya` becomes `NaNgoya`, and a comment "the name of the station" becomes "the NaNme of the station".
 
@@ -398,6 +402,9 @@ on 2016-12-31 gets the date 2017-01-01T00:00:59.
 **F100. The unscented Kalman filter burns the propellant many times.** `UnscentedKalmanModel.predictState` follows one orbit for each sigma point. After each it sets the mass of the builder to that at the end, but
 resets only the orbit for the next one. So with six unknowns, each manoeuvre uses 13 times its propellant: after a burn that needs 10 of 1000 kg, the filter goes on with 870 kg.
 The acceleration by later burns, drag and sunlight is then wrong too. The extended filter gives 990 kg.
+
+**NEW-2. A turn-around range is different with derivatives, if the state is not at the date of the measurement.** `TurnAroundRange` moves the satellite along its orbit without derivatives, but with a constant
+acceleration with them. For a satellite at 620 km, 10 s after the state the ranges differ by 0.70 m, after 60 s by 223 m. The estimators ask for states at the date of the measurement, where they agree. The port copies both.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
