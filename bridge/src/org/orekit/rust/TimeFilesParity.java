@@ -24,7 +24,9 @@ public final class TimeFilesParity {
     record Outcome(String kind, long values, String difference) { }
 
     /** Compares two texts or arrays of bytes. */
-    static Outcome compare(String name, Reader<byte[]> orekit, Reader<byte[]> rust) {
+    static Outcome compare(String name, Reader<byte[]> orekit, Reader<byte[]> rust) { return compare(name, STRICTER, orekit, rust); }
+
+    static Outcome compare(String name, List<String> stricter, Reader<byte[]> orekit, Reader<byte[]> rust) {
         byte[] want = null, got = null;
         String why = "", wrong = "";
         try { want = orekit.read(); } catch (Exception e) { wrong = e.toString(); }
@@ -32,7 +34,7 @@ public final class TimeFilesParity {
         if (want == null && got == null) return new Outcome("refused by both", 0, null);
         if (want != null && got != null) return Arrays.equals(want, got) ? new Outcome("same", want.length, null) : new Outcome("different", 0, name + "\n  Orekit " + excerpt(want, got) + "\n  Rust   " + excerpt(got, want));
         String reason = why;
-        if (want != null && STRICTER.stream().anyMatch(reason::contains)) return new Outcome("refused by Rust only", 0, null);
+        if (want != null && stricter.stream().anyMatch(reason::contains)) return new Outcome("refused by Rust only", 0, null);
         return new Outcome("different", 0, name + (want == null ? ": only Rust reads it, Orekit: " + wrong : ": only Orekit reads it, Rust: " + why));
     }
 

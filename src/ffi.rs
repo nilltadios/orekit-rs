@@ -23,6 +23,7 @@ mod ccsds;
 mod collision;
 mod crd;
 mod covariance;
+mod daf;
 mod dates;
 mod dsst;
 mod elements;

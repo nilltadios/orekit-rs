@@ -11,6 +11,7 @@ pub mod collision;
 pub mod compress;
 pub mod covariance;
 pub mod crd;
+pub mod daf;
 pub mod displacement;
 pub mod dsst;
 pub mod ellipsoid;

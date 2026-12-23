@@ -53,6 +53,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
 | Orbits, clocks and attitudes of ORBEX files | `src/orbex.rs` | `OrbexParity` |
 | Gravity files in the formats ICGEM, SHM, GRGS, EGM and SHA | `src/propagation/icgem.rs` | `GravityFileParity` |
+| Array files of SPICE (DAF, such as SPK and binary PCK), read and written: the numbers, not the ephemerides in them | `src/daf.rs` | `DafParity` |
 | Units as text, their products, quotients and powers, and conversions | `src/units.rs` | `UnitsParity` |
 | Leap seconds from `UTC-TAI.history`, `LeapSecond.dat` and Bulletins A; binary time codes of CCSDS (CUC, CDS, CCS); `.Z` files | `src/time`, `src/compress.rs` | `TimeFilesParity` |
 
@@ -92,6 +93,8 @@ Antennas, eccentricities and biases are only given when they are valid, unlike i
 
 Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (NEW-14 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
 and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format without normalization.
+
+SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused.
 
 Units with numbers of more than 31 bits are refused, and so are files with leap seconds that have a line which cannot be read; Orekit takes other numbers, and skips the line. A point
 in a unit is a multiplication, as in Orekit: `2.5m` is 10 m. `.Z` files made with `compress -C`, or with `-b` below 16 and a cleared table, cannot be read by either.
@@ -134,7 +137,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.

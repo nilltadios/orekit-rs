@@ -16,6 +16,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
   [[ $test == EphemerisFile ]] && cases=40
+  [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
   [[ $test == TimeFiles ]] && cases=4000
   [[ -z $only || $only == "$test" ]] || return
@@ -232,4 +233,10 @@ m=src/compress.rs
 try TimeFiles $m "FIRST + table.entries.len() >= 1 << codes.width" "FIRST + table.entries.len() > 1 << codes.width"
 try TimeFiles $m ".div_ceil(group) * group" ".div_ceil(8) * 8"
 try TimeFiles $m "table.entries.len() < table.room" "table.entries.len() + 1 < table.room"
+m=src/daf.rs
+try Daf $m "128.. => char::from_u32(0xFF00 | b as u32).unwrap()," ""
+try Daf $m "if part.len() < COMMENT { out.push(END_OF_COMMENT); }" "if part.len() <= COMMENT { out.push(END_OF_COMMENT); }"
+try Daf $m "(start / RECORD + 2) * NUMBERS + 1" "(start / RECORD + 2) * NUMBERS"
+try Daf $m "COMMENT.max(arrays.len() * size)" "arrays.len() * size"
+try Daf $m "sum::<usize>().div_ceil(NUMBERS))" "sum::<usize>() / NUMBERS + 1)"
 exit $missed
