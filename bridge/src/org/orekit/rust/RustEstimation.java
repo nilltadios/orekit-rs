@@ -37,13 +37,16 @@ public final class RustEstimation {
     public record Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier) {
         /** As a measurement with a station; a satellite on a known orbit has the state, and its clock is in the place of that of the station. */
         private Measurement measurement() {
-            if (station != null) return station;
-            if (link == null) return new Measurement(Kind.RANGE, false, date, date, PVCoordinates.ZERO, NOWHERE, 0, Rotation.IDENTITY);
-            var sender = link.states().get(1);
-            Details d = link.details();
-            return new Measurement(Kind.values()[Kind.ONE_WAY_RANGE.ordinal() + link.kind().ordinal()], false, date, sender.getDate(), sender, NOWHERE, 0, Rotation.IDENTITY, null,
-                new double[] {link.wavelength(), link.ambiguity()}, d == null ? null : new Details(d.clocks(), List.of(), d.effects()));
+            return station != null ? station : link != null ? received(link) : new Measurement(Kind.RANGE, false, date, date, PVCoordinates.ZERO, NOWHERE, 0, Rotation.IDENTITY);
         }
+    }
+
+    /** What a satellite measures of a signal from another one, in the form of a measurement with a station. */
+    static Measurement received(Between link) {
+        var sender = link.states().get(1);
+        Details d = link.details();
+        return new Measurement(Kind.values()[Kind.ONE_WAY_RANGE.ordinal() + link.kind().ordinal()], link.way() == Way.TWO, link.date(), sender.getDate(), sender, NOWHERE, 0, Rotation.IDENTITY, null,
+            new double[] {link.wavelength(), link.ambiguity()}, d == null ? null : new Details(d.clocks(), List.of(), d.effects()));
     }
 
     /** The counterpart of {@code OutlierFilter} or, if {@code dynamic}, of {@code DynamicOutlierFilter}. */

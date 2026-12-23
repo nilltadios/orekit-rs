@@ -145,7 +145,9 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
 struct Motion<'a, 'w> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, work: Work,
     watching: Option<&'w mut Watching<'a>>,
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
-    left_range: bool }
+    left_range: bool,
+    /// When each step starts, if that is wanted.
+    begins: Option<Vec<f64>> }
 
 impl Motion<'_, '_> {
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
@@ -222,6 +224,7 @@ impl Problem<7> for Motion<'_, '_> {
     }
     // elements that describe no orbit end the propagation
     fn every_point(&self) -> bool { self.forces.maneuvers.is_some() && self.variables != Variables::Cartesian }
+    fn accepted(&mut self, step: &mut Step<7>) { if let Some(b) = &mut self.begins { b.push(step.t0); } }
 }
 
 /// Where an event comes from.
@@ -260,18 +263,30 @@ pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &St
 /// result counts events of impulses first, then those of the detectors, then those of the other forces.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
-    mut output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
+    mut output: impl FnMut(usize, &State), watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
+    propagate_in_steps(forces, variables, start, state, end, steps, wanted, |i, y, _| output(i, y), watching, None)
+}
+
+/// The same with the slope of the states, as interpolated. `ends` gets when each step ends, where one with an event counts as two.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn propagate_in_steps<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    mut output: impl FnMut(usize, &State, &dyn Fn() -> State), mut watching: Option<&mut Watching<'a>>, ends: Option<&mut Vec<f64>>) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
-    let mut motion = Motion { forces, variables, start, forward, work, watching, left_range: false };
-    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
-    let Motion { left_range, watching, .. } = motion;
+    let mut motion = Motion { forces, variables, start, forward, work, watching, left_range: false, begins: ends.is_some().then(Vec::new) };
+    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, &mut output);
+    let Motion { left_range, watching, begins, .. } = motion;
     if left_range { return Err(Failure::Singular); }
     if let (Ok(o), Some(w)) = (&outcome, watching) {
         if w.broken() { return Err(Failure::Singular); }
         w.end(o.t);
+    }
+    if let (Ok(o), Some(ends)) = (&outcome, ends) {
+        *ends = begins.into_iter().flatten().skip(1).chain(o.events.iter().map(|e| e.t)).chain([o.t]).collect();
+        ends.sort_by(|a, b| if forward { a.total_cmp(b) } else { b.total_cmp(a) });
+        ends.dedup();
     }
     outcome
 }

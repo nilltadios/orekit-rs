@@ -30,6 +30,7 @@ mod ephemeris;
 mod estimation;
 mod events;
 mod frames;
+mod generation;
 mod gnss;
 mod maneuvers;
 mod measurements;
@@ -39,7 +40,7 @@ mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 36;
+pub const ABI_VERSION: i32 = 37;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

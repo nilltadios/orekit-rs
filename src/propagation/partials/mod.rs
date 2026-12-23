@@ -153,7 +153,7 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-    let motion = Motion { forces, variables, start, forward, work, watching: None, left_range: false };
+    let motion = Motion { forces, variables, start, forward, work, watching: None, left_range: false, begins: None };
     let variation = Variation { motion, partials: Partials::new(parameters) };
     let span = end.since(start);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
@@ -204,7 +204,7 @@ impl<'a, const N: usize> Course<'a, N> {
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let work = Work { firing: self.forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let motion = Motion { forces: self.forces, variables: Variables::Cartesian, start, forward, work, watching: None, left_range: false };
+        let motion = Motion { forces: self.forces, variables: Variables::Cartesian, start, forward, work, watching: None, left_range: false, begins: None };
         let mut variation = Variation { motion, partials: Partials::new(self.parameters) };
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {

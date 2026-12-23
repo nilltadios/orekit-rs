@@ -96,7 +96,7 @@ impl Quantity {
     }
 
     /// Only the value.
-    fn value(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: &[Correction]) -> Option<[f64; 6]> {
+    pub(crate) fn value(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: &[Correction]) -> Option<[f64; 6]> {
         let mut value = [0.0; 6];
         match self {
             Self::FromStation(kind, observer) => value[..2].copy_from_slice(&measure_corrected(*kind, earth, observer, satellite, date, corrections)?),

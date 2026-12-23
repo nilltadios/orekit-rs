@@ -19,6 +19,7 @@ import org.orekit.errors.OrekitException;
 import org.orekit.estimation.iod.*;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
+import org.orekit.estimation.measurements.generation.*;
 import org.orekit.estimation.measurements.gnss.MeasurementCombinationFactory;
 import org.orekit.estimation.measurements.modifiers.Bias;
 import org.orekit.estimation.sequential.*;
@@ -1467,6 +1468,68 @@ public final class UpstreamFindings {
         }
     }
 
+    private static NumericalPropagator twoBody(AbsoluteDate start, double y, double longest) {
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, y, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, longest, 1e-3, 1e-9));
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit));
+        return p;
+    }
+
+    /** Simulated measurements. */
+    static void generation() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        for (int form = 0; form < 3; form++) {
+            var g = new Generator();
+            var one = g.addPropagator(twoBody(start, 1e5, 300));
+            var two = g.addPropagator(twoBody(start, 2e5, 300));
+            var seen = new GatheringSubscriber();
+            g.addSubscriber(seen);
+            var first = new PositionBuilder(1, 1, one);
+            var second = new PositionBuilder(1, 1, two);
+            var range = new InterSatellitesRangeBuilder(two, one, true, 1, 1);
+            List<MeasurementBuilder<?>> parts = form == 0 ? List.of(first, first) : form == 1 ? List.of(first, second) : List.of(first, range, second);
+            g.addScheduler(new ContinuousScheduler<>(new MultiplexedMeasurementBuilder(parts), new FixedStepSelector(60, null)));
+            String result;
+            try {
+                g.generate(start, start.shiftedBy(30));
+                result = Arrays.toString(seen.getGeneratedMeasurements().first().getEstimatedValue());
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("NEW-1 multiplexed " + new String[] {"positions of one satellite, twice", "positions of satellites 0 and 1", "position of satellite 0, range from 1 to 0, position of 1"}[form] + ": " + result);
+        }
+        for (double[] ends : new double[][] {{0, 200}, {0, 100, 200}, {0, 100, 100, 200}}) {
+            var bursts = new BurstSelector(3, 1, 40, null);
+            List<Double> all = new ArrayList<>();
+            for (int i = 1; i < ends.length; i++) for (var d : bursts.selectDates(start.shiftedBy(ends[i - 1]), start.shiftedBy(ends[i]))) all.add(d.durationFrom(start));
+            System.out.println("NEW-2 bursts of 3 dates 1 s apart, every 40 s, for steps that end at " + Arrays.toString(ends) + ": " + all);
+        }
+        for (boolean forward : new boolean[] {true, false}) {
+            int[] asked = {0};
+            var utc = TimeScalesFactory.getUTC();
+            var limited = new TimeScale() {
+                @Override public TimeOffset offsetFromTAI(AbsoluteDate d) { if (++asked[0] > 100000) throw new IllegalStateException("still choosing dates after 100000 bursts"); return utc.offsetFromTAI(d); }
+                @Override public <T extends org.hipparchus.CalculusFieldElement<T>> T offsetFromTAI(org.orekit.time.FieldAbsoluteDate<T> d) { return utc.offsetFromTAI(d); }
+                @Override public String getName() { return "UTC"; }
+            };
+            String result;
+            try { result = new BurstSelector(5, 10, 60, limited).selectDates(start.shiftedBy(600), start.shiftedBy(forward ? 1200 : 0)).size() + " dates"; } catch (IllegalStateException e) { result = e.getMessage(); }
+            System.out.println("NEW-3 bursts of 5 dates 10 s apart, every 60 s, aligned with UTC, over 10 minutes " + (forward ? "forwards" : "backwards") + ": " + result);
+        }
+        for (double longest : new double[] {300, 20}) {
+            var g = new Generator();
+            var one = g.addPropagator(twoBody(start, 1e5, longest));
+            var watched = twoBody(start, 2e5, 300);
+            g.addPropagator(watched);
+            var seen = new GatheringSubscriber();
+            g.addSubscriber(seen);
+            g.addScheduler(new EventBasedScheduler<>(new PositionBuilder(1, 1, one), new FixedStepSelector(10, null), watched,
+                new DateDetector(start.shiftedBy(100)).withHandler(new ContinueOnEvent()), SignSemantic.FEASIBLE_MEASUREMENT_WHEN_NEGATIVE));
+            g.generate(start, start.shiftedBy(600));
+            System.out.println("NEW-4 positions of a satellite every 10 s that are possible for 100 s, by a detector on the propagator of another satellite, with steps up to " + longest + " s: " + seen.getGeneratedMeasurements().size()
+                + ", the last after " + (seen.getGeneratedMeasurements().isEmpty() ? "-" : seen.getGeneratedMeasurements().last().getDate().durationFrom(start)) + " s");
+        }
+    }
+
     /** A file of laser ranges of a pass over the leap second at the end of 2016, from a station and with a comment in which words start with "na". */
     static void laserRanges() throws java.io.IOException {
         String text = """
@@ -1580,6 +1643,7 @@ public final class UpstreamFindings {
         twoStations();
         modifiersWithoutDerivatives();
         clocks();
+        generation();
         laserRanges();
         propellant();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

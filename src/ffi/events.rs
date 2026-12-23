@@ -149,7 +149,7 @@ pub struct Moving { kind: i64, models: *const std::ffi::c_void, mu: f64, n: usiz
 type Orbits = Vec<(Epoch, Keplerian)>;
 
 impl Moving {
-    unsafe fn orbits(&self) -> Orbits {
+    pub(super) unsafe fn orbits(&self) -> Orbits {
         if self.kind != 2 || self.n == 0 { return Vec::new(); }
         let (elements, starts) = unsafe { (slice::from_raw_parts(self.elements, self.n), slice::from_raw_parts(self.starts, self.n)) };
         starts.iter().zip(elements).map(|(&d, &e)| (d, Keplerian::new(e, Anomaly::Mean))).collect()
@@ -170,14 +170,14 @@ impl Moving {
 /// Detectors in `code` and what they need: the shape of the Earth, bodies, the satellites that they compare the watched ones with,
 /// and the attitude of those that they watch.
 #[repr(C)]
-pub struct Watcher<'a> { radius: f64, flattening: f64, ephemeris: Option<&'a Ephemeris>, others: &'a Moving, attitude: i64, axes: [f64; 4],
+pub struct Watcher<'a> { radius: f64, flattening: f64, ephemeris: Option<&'a Ephemeris>, pub(super) others: &'a Moving, attitude: i64, axes: [f64; 4],
     length: usize, code: *const i64 }
 
 type Grids = Option<(NutationGrid, TemeGrid)>;
 
 impl<'a> Watcher<'a> {
     /// `orbits` are those of the others.
-    unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
+    pub(super) unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
         let ellipsoid = Ellipsoid { radius: self.radius, flattening: self.flattening };
         let attitude = attitude(i32::try_from(self.attitude).ok()?, &self.axes, ellipsoid)?;
         let others = unsafe { self.others.fleet(orbits) };

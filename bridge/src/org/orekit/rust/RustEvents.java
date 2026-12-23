@@ -264,7 +264,7 @@ public final class RustEvents {
     }
 
     /** The scene without the satellites that are watched, and the detectors. */
-    private static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) {
+    static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) {
         MemorySegment s = arena.allocate(88, 8);
         long[] code = code(detectors);
         Rotation q = scene.attitude.rotation();
