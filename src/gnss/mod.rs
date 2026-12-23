@@ -4,10 +4,11 @@
 //! position with its derivatives ([`StateMessage`]). Almanacs give the same as the first kind, without corrections. Positions are Earth-fixed. Like Orekit, this takes the Earth-fixed frame of
 //! each system as ITRF and treats geostationary BeiDou satellites like all others (finding F30).
 //!
-//! Also what goes with their signals: observations ([`observation`]), clocks ([`clock`]), antennas ([`antenna`]), stations and biases ([`sinex`]), and what is made of them: [`ambiguity`], [`slips`], [`smoothing`] and [`dop`].
+//! Also what goes with their signals: observations ([`observation`]), clocks ([`clock`]), antennas ([`antenna`]), how satellites turn ([`attitude`]), stations and biases ([`sinex`]), and what is made of them: [`ambiguity`], [`slips`], [`smoothing`] and [`dop`].
 mod almanac;
 pub mod ambiguity;
 pub mod antenna;
+pub mod attitude;
 pub mod clock;
 pub mod combination;
 mod date;

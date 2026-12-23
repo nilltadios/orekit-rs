@@ -1,5 +1,6 @@
 //! Numbers that carry their first and second time derivatives, with the rounding of Hipparchus' `UnivariateDerivative2`.
-use super::fast::{atan, atan2, scalb, sin_cos};
+use super::fast::{acos, asin, atan, atan2, scalb, sin_cos};
+use super::gradient::Real;
 use super::vector::{linear_combination, Vector3};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -41,6 +42,8 @@ impl Div for Second {
     }
 }
 
+impl Div<f64> for Second { type Output = Self; fn div(self, b: f64) -> Self { self * (1.0 / b) } }
+
 impl Number for Second {
     const ZERO: Self = Self { v: 0.0, d: 0.0, dd: 0.0 };
     const ONE: Self = Self { v: 1.0, d: 0.0, dd: 0.0 };
@@ -79,4 +82,25 @@ impl Timed for Second {
     }
     fn copysign(self, sign: f64) -> Self { if self.v.is_sign_negative() == sign.is_sign_negative() { self } else { -self } }
     fn scalb(self, n: i32) -> Self { Self { v: scalb(self.v, n), d: scalb(self.d, n), dd: scalb(self.dd, n) } }
+}
+
+impl Real for Second {
+    fn constant(v: f64) -> Self { Self { v, d: 0.0, dd: 0.0 } }
+    fn combine3([a, b, c]: [Self; 3], [x, y, z]: [Self; 3]) -> Self {
+        Self {
+            v: linear_combination([a.v, b.v, c.v], [x.v, y.v, z.v]), d: linear_combination([a.v, a.d, b.v, b.d, c.v, c.d], [x.d, x.v, y.d, y.v, z.d, z.v]),
+            dd: linear_combination([a.v, 2.0 * a.d, a.dd, b.v, 2.0 * b.d, b.dd, c.v, 2.0 * c.d, c.dd], [x.dd, x.d, x.v, y.dd, y.d, y.v, z.dd, z.d, z.v]),
+        }
+    }
+    fn under(self, c: f64) -> Self { self.inverse() * c }
+    fn asin(self) -> Self {
+        let inverse = 1.0 / (1.0 - self.v * self.v);
+        let slope = inverse.sqrt();
+        self.compose([asin(self.v), slope, slope * self.v * inverse])
+    }
+    fn acos(self) -> Self {
+        let inverse = 1.0 / (1.0 - self.v * self.v);
+        let slope = -inverse.sqrt();
+        self.compose([acos(self.v), slope, slope * self.v * inverse])
+    }
 }

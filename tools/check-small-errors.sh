@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states and of what is made of GNSS observations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations and of how navigation satellites turn notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -195,4 +195,18 @@ try GnssProcessing $m "if self.weight > window" "if self.weight >= window"
 try GnssProcessing $m "0 | 4.." "0 | 5.."
 try GnssProcessing src/gnss/dop.rs "(x + y + z + t).sqrt()" "(x + y + (z + t)).sqrt()"
 try GnssProcessing src/gnss/header.rs "7D:B2B" "7D:B02"
+m=src/gnss/attitude.rs
+try GnssAttitude $m "if distance <= self.trust[0]" "if distance < self.trust[0]"
+try GnssAttitude $m "end.shifted(margin).since(self.date).abs()]" "end.since(self.date).abs()]"
+try GnssAttitude $m "self.nodes[middle].red = false;" "self.nodes[parent].red = false;"
+try GnssAttitude $m "to_radians(0.07)" "to_radians(0.06)"
+try GnssAttitude $m "beta > 0.0 && beta < bias" "beta < bias"
+try GnssAttitude $m "last / angle < 0.0 || last / angle > 1.0" "last / angle > 1.0"
+try GnssAttitude $m "a, b, 1.0e-8, 50" "a, b, 1.0e-6, 50"
+try GnssAttitude $m "acceleration: across(s.dd, c.dd)" "acceleration: Vector3::ZERO"
+try GnssAttitude $m "-3.0 * p.dot(v) / r2" "-3.0 * (p.dot(v) / r2)"
+try GnssAttitude $m "if approach(found[0]) <= 0.0" "if approach(found[1]) <= 0.0"
+try GnssAttitude $m "let closing = beta * change <= 0.0;" "let closing = beta * change >= 0.0;"
+try GnssAttitude $m "0.1990, 0.2000, 0.0815" "0.1990, 0.2000, 0.0816"
+try GnssAttitude src/bodies.rs "+ (2 * k) as f64 * old[k - 1]" "+ 2.0 * old[k - 1]"
 exit $missed

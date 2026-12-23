@@ -127,53 +127,60 @@ impl Ephemeris {
     /// Gravitational coefficient (m^3/s^2).
     pub fn gm(&self, body: Body) -> f64 { self.gm[body as usize] }
 
-    /// Coordinates as stored in the file: the Moon from the Earth, the others from the solar system barycenter.
-    /// Returns NaN outside the span that was read.
-    fn raw(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
+    /// Coordinates as stored in the file: the Moon from the Earth, the others from the solar system barycenter. The first `N` of
+    /// position, velocity and acceleration, NaN outside the span that was read.
+    fn raw<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] {
         let track = &self.tracks[body as usize];
         let i = track.starts.partition_point(|s| s.0 <= at.date);
-        let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-        if i == 0 { return (nan, nan); }
+        let nan = [Vector3::new(f64::NAN, f64::NAN, f64::NAN); N];
+        if i == 0 { return nan; }
         let since = (at.tdb - track.starts[i - 1].1).to_f64();
-        if since > track.duration + 0.001 { return (nan, nan); }
+        if since > track.duration + 0.001 { return nan; }
         let t = (2.0 * since - track.duration) / track.duration;
         let n = track.terms;
         let c = &track.coefficients[3 * n * (i - 1)..3 * n * i];
         let (x, rest) = c.split_at(n);
         let (y, z) = rest.split_at(n);
-        let (mut p, mut v) = ([x[0], y[0], z[0]], [0.0; 3]);
-        let (mut p_old, mut p_now, mut q_old, mut q_now) = (1.0, t, 0.0, 1.0);
+        let mut sums = [[0.0; 3]; N];
+        sums[0] = [x[0], y[0], z[0]];
+        // the polynomials of the last two degrees and their derivatives
+        let (mut old, mut now) = ([0.0; N], [0.0; N]);
+        (old[0], now[0]) = (1.0, t);
+        if N > 1 { now[1] = 1.0; }
         for ((x, y), z) in x.iter().zip(y).zip(z).skip(1) {
-            for (k, c) in [x, y, z].into_iter().enumerate() { p[k] += c * p_now; v[k] += c * q_now; }
-            let p_older = p_old;
-            p_old = p_now;
-            p_now = 2.0 * t * p_old - p_older;
-            let q_older = q_old;
-            q_old = q_now;
-            q_now = 2.0 * t * q_old + 2.0 * p_old - q_older;
+            for (sum, p) in sums.iter_mut().zip(now) { for (s, c) in sum.iter_mut().zip([x, y, z]) { *s += c * p; } }
+            let older = old;
+            old = now;
+            now[0] = 2.0 * t * old[0] - older[0];
+            for k in 1..N { now[k] = 2.0 * t * old[k] + (2 * k) as f64 * old[k - 1] - older[k]; }
         }
         let scale = 2.0 / track.duration;
-        (Vector3::new(p[0], p[1], p[2]), Vector3::new(v[0] * scale, v[1] * scale, v[2] * scale))
+        let mut unit = 1.0;
+        sums.map(|[x, y, z]| { let v = Vector3::new(x * unit, y * unit, z * unit); unit *= scale; v })
     }
 
-    /// Position and velocity in GCRF. Needs the Moon and the Earth-Moon barycenter as well, except for the Moon itself.
-    pub fn position_velocity(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
-        let (p, v) = self.raw(body, at);
-        if body == Body::Moon { return (p, v); }
-        let (barycenter, sun_side) = (self.raw(Body::Moon, at), if body == Body::EarthMoon { (p, v) } else { self.raw(Body::EarthMoon, at) });
+    /// Position, velocity and acceleration in GCRF, or the first `N` of them. Needs the Moon and the Earth-Moon barycenter as
+    /// well, except for the Moon itself.
+    pub fn motion<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] {
+        let own = self.raw(body, at);
+        if body == Body::Moon { return own; }
         let k = 1.0 / (1.0 + self.earth_moon_ratio);
-        let (bp, bv) = (barycenter.0.scale(k), barycenter.1.scale(k));
-        if body == Body::EarthMoon { return (bp, bv); }
-        ((bp - sun_side.0) + p, (bv - sun_side.1) + v)
+        let barycenter = self.raw::<N>(Body::Moon, at).map(|m| m.scale(k));
+        if body == Body::EarthMoon { return barycenter; }
+        let sun_side = self.raw::<N>(Body::EarthMoon, at);
+        std::array::from_fn(|i| (barycenter[i] - sun_side[i]) + own[i])
     }
 
-    pub fn position(&self, body: Body, at: Moment) -> Vector3 { self.position_velocity(body, at).0 }
+    /// See [`Self::motion`].
+    pub fn position_velocity(&self, body: Body, at: Moment) -> (Vector3, Vector3) { let [p, v] = self.motion(body, at); (p, v) }
+
+    pub fn position(&self, body: Body, at: Moment) -> Vector3 { self.motion::<1>(body, at)[0] }
 
     /// The same position before the last sum: where the origin of the ephemeris of the body is, and the position from there.
     pub(crate) fn about_origin(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
         if matches!(body, Body::Moon | Body::EarthMoon) { return (Vector3::ZERO, self.position(body, at)); }
-        let barycenter = self.raw(Body::Moon, at).0.scale(1.0 / (1.0 + self.earth_moon_ratio));
-        (barycenter - self.raw(Body::EarthMoon, at).0, self.raw(body, at).0)
+        let barycenter = self.raw::<1>(Body::Moon, at)[0].scale(1.0 / (1.0 + self.earth_moon_ratio));
+        (barycenter - self.raw::<1>(Body::EarthMoon, at)[0], self.raw::<1>(body, at)[0])
     }
 }
 
