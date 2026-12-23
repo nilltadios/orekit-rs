@@ -1,7 +1,6 @@
 package org.orekit.rust;
 
 import java.io.*;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -120,7 +119,10 @@ public final class DataParity {
 
     static final Path TREES = Path.of("target/data-parity").toAbsolutePath();
 
+    static boolean kept;
+
     static void clear(Path at) {
+        if (kept) return;
         try (Stream<Path> all = Files.walk(at)) { for (Path p : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(p); } catch (IOException e) { throw new UncheckedIOException(e); }
     }
 
@@ -149,10 +151,11 @@ public final class DataParity {
         } catch (IOException e) { throw new UncheckedIOException(e); } finally { try { Files.deleteIfExists(file); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
 
+    /** A line for each day. */
     static byte[] bytes(long[] values) {
-        ByteBuffer out = ByteBuffer.allocate(8 * values.length);
-        out.asLongBuffer().put(values);
-        return out.array();
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < values.length; i++) out.append(i % RustEarthFrames.ENTRY == 0 ? '\n' : '|').append(i % RustEarthFrames.ENTRY < 3 ? "" + values[i] : Long.toHexString(values[i]));
+        return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     static TimeFilesParity.Outcome orientation(String name, List<Path> places, IERSConventions c) {
@@ -197,6 +200,7 @@ public final class DataParity {
         } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
     }
 
+    /** {@code DataParity 1000 359} runs only case 359 of the Earth orientation and leaves its files in {@code target/data-parity}. */
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources").toAbsolutePath();
@@ -204,11 +208,16 @@ public final class DataParity {
         List<Path> folders, tests;
         try (Stream<Path> all = Files.list(resources)) { folders = all.filter(Files::isDirectory).sorted().toList(); }
         TimeFilesParity.report("folders of the tests", folders.stream().flatMap(f -> Stream.of("", ".history", ".all", ".dat").map(end -> compare(f.getFileName().toString(), List.of(f), end, true))));
+        try (Stream<Path> all = Files.walk(resources)) { tests = all.filter(Files::isRegularFile).sorted().toList(); }
         Files.createDirectories(TREES);
+        if (args.length > 1) {
+            kept = true;
+            TimeFilesParity.report("Earth orientation", Stream.of(orientation(Integer.parseInt(args[1]), data, tests)));
+            return;
+        }
         TimeFilesParity.report("random trees", IntStream.range(0, n).parallel().boxed().flatMap(DataParity::tree));
         TimeFilesParity.report("archives of other programs", IntStream.range(0, OTHERS.size()).mapToObj(DataParity::other));
         TimeFilesParity.report("damaged files", IntStream.range(0, 10 * n).parallel().mapToObj(DataParity::damaged));
-        try (Stream<Path> all = Files.walk(resources)) { tests = all.filter(Files::isRegularFile).sorted().toList(); }
         TimeFilesParity.report("Earth orientation", IntStream.range(0, n).parallel().mapToObj(i -> orientation(i, data, tests)));
         TimeFilesParity.report("Earth orientation, orekit-data", Stream.of(IERSConventions.values()).map(c -> orientation("orekit-data", List.of(data), c)));
         clear(TREES);

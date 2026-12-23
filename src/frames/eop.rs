@@ -51,6 +51,7 @@ pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str
         };
         if !line.is_ascii() || line.len() < 15 { return Err(format!("finals2000A line {}: too short", n + 1)); }
         let date = Date::from_mjd(num(part(7, 15))? as i32);
+        if [part(0, 2), part(2, 4), part(4, 6)].map(|s| s.parse().ok()) != [date.year % 100, date.month, date.day].map(Some) { return Err(format!("finals2000A line {}: the date does not fit the day", n + 1)); }
         let time = DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
         let lod = part(79, 86);
         let epoch = Scale::Utc(utc).to_epoch(&time);
