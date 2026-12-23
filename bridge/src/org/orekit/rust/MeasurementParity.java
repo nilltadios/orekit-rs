@@ -14,7 +14,10 @@ import org.orekit.time.*;
 import org.orekit.utils.*;
 import org.orekit.utils.drivers.ParameterDriver;
 
-/** Compares measurements and their derivatives with Orekit, bit for bit. */
+/**
+ * Compares measurements and their derivatives with Orekit, bit for bit. Run it with 60000 cases (some minutes) after a change to the
+ * derivatives: how often their iterations repeat shows in a few values out of a million only.
+ */
 public final class MeasurementParity {
     static final Frame GCRF = FramesFactory.getGCRF();
     static final double MU = Constants.EIGEN5C_EARTH_MU;
@@ -34,7 +37,7 @@ public final class MeasurementParity {
     }
 
     public static void main(String[] args) throws Throwable {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 4000;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 10_000;
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
