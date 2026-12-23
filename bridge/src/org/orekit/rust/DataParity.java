@@ -12,8 +12,8 @@ import org.orekit.utils.IERSConventions;
 
 /** Compares the files with data that Rust finds with those of Orekit, by place and content: in the folders of Orekit's tests, in random trees of folders, archives and compressed files, and in damaged ones. */
 public final class DataParity {
-    /** Orekit skips such a file if there are others. */
-    static final List<String> STRICTER = List.of("/data-parity/orientation", "there is no file with Earth orientation", "ITRF versions line", ".zip: ", "not a supported Hatanaka", "cannot uncompress");
+    /** Orekit skips the rest of a damaged archive, and a file that it cannot uncompress, if there are others. */
+    static final List<String> DAMAGED = List.of(".zip: ", "not a supported Hatanaka");
 
     static byte[] orekit(List<Path> places, String ending, boolean all) {
         DataProvidersManager manager = new DataProvidersManager();
@@ -32,13 +32,16 @@ public final class DataParity {
         return l.all.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    static TimeFilesParity.Outcome compare(String name, List<Path> places, String ending, boolean all) {
-        return TimeFilesParity.compare(name + " " + ending, STRICTER, () -> orekit(places, ending, all), () -> RustData.find(places, ending, all).getBytes(StandardCharsets.UTF_8));
+    static TimeFilesParity.Outcome compare(String name, List<Path> places, String ending, boolean all, List<String> stricter) {
+        return TimeFilesParity.compare(name + " " + ending, stricter, () -> orekit(places, ending, all), () -> RustData.find(places, ending, all).getBytes(StandardCharsets.UTF_8));
     }
 
     static <T> T pick(SplittableRandom r, List<T> all) { return all.get(r.nextInt(all.size())); }
 
     static final List<String> NAMES = List.of("tai-utc.dat", "finals2000A.all", "Finals.all", "finals.ALL", "\u00e9op", "\uff5e.all", "\ud83d\udef0.all", "a b", "x", "X", "eopc04.05", "zimm0320.19d", ".all", "all");
+
+    static final byte[] HATANAKA;
+    static { try { HATANAKA = Files.readAllBytes(Path.of(System.getProperty("orekit.repo"), "src/test/resources/rinex/clckReset_U_20190320000_10M_10M_MO.crx")); } catch (IOException e) { throw new UncheckedIOException(e); } }
 
     static byte[] content(SplittableRandom r) {
         byte[] out = new byte[r.nextInt(4) == 0 ? r.nextInt(200_000) : r.nextInt(300)];
@@ -85,7 +88,7 @@ public final class DataParity {
     static Map.Entry<String, byte[]> file(SplittableRandom r, int depth) throws IOException {
         if (depth < 3 && r.nextInt(4) == 0) return Map.entry(pick(r, List.of("a.zip", "B.zip", "c.jar", ".zip")), archive(r, depth));
         String name = pick(r, NAMES);
-        byte[] content = content(r);
+        byte[] content = name.endsWith("d") ? HATANAKA : content(r);
         for (int k = r.nextInt(3); k > 0; k--) {
             // Orekit cannot read the gzip file in a .gz.Z
             boolean unix = r.nextInt(3) == 0 && content.length > 0 && !name.endsWith(".gz");
@@ -104,7 +107,7 @@ public final class DataParity {
     static TimeFilesParity.Outcome other(int i) {
         Path file = TREES.resolve("other" + i + ".zip");
         try { Files.write(file, Base64.getDecoder().decode(OTHERS.get(i))); } catch (IOException e) { throw new UncheckedIOException(e); }
-        return compare("archive " + i, List.of(file), "", true);
+        return compare("archive " + i, List.of(file), "", true, List.of());
     }
 
     static void fill(SplittableRandom r, Path folder, int depth) throws IOException {
@@ -135,7 +138,7 @@ public final class DataParity {
             Files.write(root.resolve("three.zip"), archive(r, 0));
             List<Path> places = new ArrayList<>(List.of(root.resolve("one"), root.resolve("two"), root.resolve("three.zip")));
             Collections.shuffle(places, new Random(i));
-            return Stream.of("", ".all", "finals2000A.all", "x", "nothing").flatMap(end -> Stream.of(true, false).map(all -> compare("tree " + i, places, end, all))).toList().stream();
+            return Stream.of("", ".all", "finals2000A.all", "x", "nothing").flatMap(end -> Stream.of(true, false).map(all -> compare("tree " + i, places, end, all, List.of()))).toList().stream();
         } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
     }
 
@@ -147,7 +150,7 @@ public final class DataParity {
             // no line ends, which no pattern for names fits
             for (int k = r.nextInt(1, 4); k > 0; k--) copy[r.nextBoolean() ? r.nextInt(Math.min(copy.length, 60)) : r.nextInt(copy.length)] = (byte) r.nextInt(14, 256);
             Files.write(file, r.nextInt(6) == 0 ? Arrays.copyOf(copy, r.nextInt(copy.length)) : copy);
-            return compare("damaged " + i, List.of(file), "", true);
+            return compare("damaged " + i, List.of(file), "", true, DAMAGED);
         } catch (IOException e) { throw new UncheckedIOException(e); } finally { try { Files.deleteIfExists(file); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
 
@@ -158,12 +161,31 @@ public final class DataParity {
         return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    static byte[] orekit(List<Path> places, IERSConventions c) {
+        LazyLoadedDataContext context = new LazyLoadedDataContext();
+        for (Path p : places) context.getDataProvidersManager().addProvider(new DirectoryCrawler(p.toFile()));
+        return bytes(EopFilesParity.flat(context.getFrames().getEOPHistory(c, true).getEntries()));
+    }
+
+    static byte[] rust(List<Path> places, IERSConventions c) throws IOException { try (RustContext context = RustEarthFrames.data(places, c, false)) { return bytes(RustEarthFrames.entries(context)); } }
+
+    /** Orekit leaves out files that it cannot read. Rust refuses them by name, and must read what Orekit does once they are deleted. */
     static TimeFilesParity.Outcome orientation(String name, List<Path> places, IERSConventions c) {
-        return TimeFilesParity.compare(name + " " + c, STRICTER, () -> {
-            LazyLoadedDataContext context = new LazyLoadedDataContext();
-            for (Path p : places) context.getDataProvidersManager().addProvider(new DirectoryCrawler(p.toFile()));
-            return bytes(EopFilesParity.flat(context.getFrames().getEOPHistory(c, true).getEntries()));
-        }, () -> { try (RustContext context = RustEarthFrames.data(places, c, false)) { return bytes(RustEarthFrames.entries(context)); } });
+        TimeFilesParity.Outcome o = TimeFilesParity.compare(name + " " + c, List.of(""), () -> orekit(places, c), () -> rust(places, c));
+        if (!o.kind().contains("Rust only")) return o;
+        try {
+            byte[] want = orekit(places, c);
+            List<String> left = new ArrayList<>();
+            while (true) try {
+                if (left.stream().anyMatch(why -> EopFilesParity.MISREAD.stream().anyMatch(why::contains))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit misreads units)", 0, null);
+                return Arrays.equals(want, rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
+            } catch (IOException e) {
+                Path file = Path.of(e.getMessage().replaceFirst("(?s): .*", ""));
+                if (!file.startsWith(TREES) || !Files.isRegularFile(file)) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Orekit reads it, Rust: " + e.getMessage());
+                left.add(e.getMessage());
+                Files.delete(file);
+            }
+        } catch (IOException e) { throw new UncheckedIOException(e); }
     }
 
     static final Pattern LEAPS = Pattern.compile("(tai-utc.*\\.dat|UTC-TAI.*\\.history|LeapSecond.*\\.dat)(\\.gz)?"), ORIENTATION = Pattern.compile("(finals|eopc04|bulletin[ab]).*");
@@ -207,7 +229,7 @@ public final class DataParity {
         Path data = Setup.orekitData();
         List<Path> folders, tests;
         try (Stream<Path> all = Files.list(resources)) { folders = all.filter(Files::isDirectory).sorted().toList(); }
-        TimeFilesParity.report("folders of the tests", folders.stream().flatMap(f -> Stream.of("", ".history", ".all", ".dat").map(end -> compare(f.getFileName().toString(), List.of(f), end, true))));
+        TimeFilesParity.report("folders of the tests", folders.stream().flatMap(f -> Stream.of("", ".history", ".all", ".dat").map(end -> compare(f.getFileName().toString(), List.of(f), end, true, List.of("badclkrst_U")))));
         try (Stream<Path> all = Files.walk(resources)) { tests = all.filter(Files::isRegularFile).sorted().toList(); }
         Files.createDirectories(TREES);
         if (args.length > 1) {
