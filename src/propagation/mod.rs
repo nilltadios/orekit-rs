@@ -12,7 +12,7 @@ pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::GravityFile;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
-pub use ode::{integrate, Failure, Outcome, Problem, Step, Steps};
+pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
 pub use partials::{propagate_with_partials, Parameter, Tangent};
 pub(crate) use partials::{follow, reach, Snapshot};
 pub use sunlight::Sunlight;
@@ -144,6 +144,7 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
 /// One propagation, with times in seconds from its start.
 struct Motion<'a, 'w> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, work: Work,
     watching: Option<&'w mut Watching<'a>>,
+    recording: Option<Recording<7>>,
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
     left_range: bool }
 
@@ -202,10 +203,12 @@ impl Problem<7> for Motion<'_, '_> {
         Some(m.burn_check(i, self.start.shifted(t), self.forward))
     }
     fn respond(&mut self, event: &Occurrence, _y: &State, action: Action) -> Action {
+        if let Some(r) = &mut self.recording { r.event(event.t); }
         match (self.watched(event.event), &mut self.watching) { (Ok(k), Some(w)) => w.respond(k, event.t, event.increasing), _ => action }
     }
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
+        if let Some(r) = &mut self.recording { r.cut(); }
         if let Some(w) = &mut self.watching { w.restart(); }
         let source = self.watched(event.event).err().and_then(|event| self.source(event));
         match source {
@@ -222,6 +225,11 @@ impl Problem<7> for Motion<'_, '_> {
     }
     // elements that describe no orbit end the propagation
     fn every_point(&self) -> bool { self.forces.maneuvers.is_some() && self.variables != Variables::Cartesian }
+    fn accepted(&mut self, step: &mut Step<7>) {
+        let Some(mut recording) = self.recording.take() else { return };
+        recording.accept(step, self);
+        self.recording = Some(recording);
+    }
 }
 
 /// Where an event comes from.
@@ -260,18 +268,30 @@ pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &St
 /// result counts events of impulses first, then those of the detectors, then those of the other forces.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
-    mut output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
+    output: impl FnMut(usize, &State), watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
+    run(forces, variables, start, state, end, steps, wanted, output, watching, None).map(|(outcome, _)| outcome)
+}
+
+/// The same as `propagate`, keeping all steps instead of the states at chosen dates.
+pub fn record(forces: &Forces, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>) -> Result<(Outcome<7>, Recording<7>), Failure> {
+    let (outcome, recording) = run(forces, variables, start, state, end, steps, &[], |_, _| (), None, Some(Recording::default()))?;
+    Ok((outcome, recording.unwrap_or_default()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    mut output: impl FnMut(usize, &State), mut watching: Option<&mut Watching<'a>>, recording: Option<Recording<7>>) -> Result<(Outcome<7>, Option<Recording<7>>), Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
-    let mut motion = Motion { forces, variables, start, forward, work, watching, left_range: false };
+    let mut motion = Motion { forces, variables, start, forward, work, watching, recording, left_range: false };
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
-    let Motion { left_range, watching, .. } = motion;
+    let Motion { left_range, watching, recording, .. } = motion;
     if left_range { return Err(Failure::Singular); }
     if let (Ok(o), Some(w)) = (&outcome, watching) {
         if w.broken() { return Err(Failure::Singular); }
         w.end(o.t);
     }
-    outcome
+    outcome.map(|o| (o, recording))
 }

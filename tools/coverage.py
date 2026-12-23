@@ -15,12 +15,12 @@ data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation Polynomial
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.3 GeodeticPoint=.3
 orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 EquinoctialOrbit=.8 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility
-propagation/integration: AbstractIntegratedPropagator=.3
+propagation/integration: AbstractIntegratedPropagator=.3 IntegratedEphemeris=.6
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
 propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
 propagation/covariance: StateCovariance=.6 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6
-propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
+propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.6 J2DifferentialEffect=.9 KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
 attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4

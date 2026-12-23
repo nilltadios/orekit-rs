@@ -516,6 +516,12 @@ is taken from the orbit, and a `CartesianOrbit` has none.
 **NEW-4. The interpolators of covariances cannot use more covariances than orbits.** The samples are first reduced to the number of points of the orbit
 interpolator. With 10 covariances, 3 points for covariances and 2 for orbits, `StateCovarianceKeplerianHermiteInterpolator` throws "not enough data (sample size = 2)".
 
+**NEW-5. A generated ephemeris may never answer.** After an impulse at the end date of a numerical propagation, `propagate` on the generated ephemeris does not return
+for a date half a second after the end (stopped waiting after 5 s). It returns for the end date itself and for a date before, and for all three dates if the impulse comes 300 s earlier.
+
+**NEW-6. `Ephemeris` accepts states in any order but reports wrong dates.** With states at 120, 0, 180 and 60 s, `getMinDate` gives 120 s and `getMaxDate` 60 s, although
+the state at 150 s is found.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

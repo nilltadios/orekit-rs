@@ -217,4 +217,36 @@ m=src/covariance/mapper.rs
 try Interpolation $m 'Lof::from_name("QSW")' 'Lof::from_name("TNW")'
 try Interpolation $m "convert_at(&local, to," "convert_at(&local, &ahead,"
 try Interpolation $m "Inertial(with_kind(to.variables)?)" "Inertial(from.variables)"
+m=src/stored.rs
+try Stored $m "span: (dates[0], dates[n - 1])" "span: (dates[order[0]], dates[order[n - 1]])"
+try Stored $m "masses: sorted(&order, masses)" "masses: masses.to_vec()"
+try Stored $m "matrices: sorted(&order, &c.matrices), ..c" "..c"
+try Stored $m "first.since(date) > self.interpolator.threshold" "first.since(date) > 0.0"
+try Stored $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.0;"
+try Stored $m "date > self.span.1.shifted(BEYOND)" "date > self.span.1"
+try Stored $m "std::array::from_fn(|i| d[i])" "[0.0; 6]"
+try Stored $m "parts[i] = part;" ""
+try Stored $m "p.span().0 <= date" "p.span().0 < date"
+try Stored $m "self.parts[self.parts.len() - 1].span().1" "self.parts[0].span().1"
+try Stored $m "((mu / a0).sqrt() / a0)" "(1.001 * (mu / a0).sqrt() / a0)"
+try Stored $m "-node * tan(i0)" "node * tan(i0)"
+try Stored $m "4.0 * node * e0 / open" "3.0 * node * e0 / open"
+try Stored $m "date.shifted(0.001), orbit.shifted(0.001)?)?.shifted(-0.001)?" "date, *orbit)?"
+try Stored $m "if date <= self.date && !self.before { return Some(*orbit); }" ""
+try Stored $m "ex * s + ey * c, hx * cn" "ex * s - ey * c, hx * cn"
+try Stored $m "date <= effect.date && !effect.before { s.mass_rate }" "effect.before { s.mass_rate }"
+m=src/propagation/ode.rs
+try Stored $m "if side(low) <= 0 { return Some(low); }" "if side(low) < 0 { return Some(low); }"
+try Stored $m "if side(high) >= 0 { return Some(high); }" "if side(high) > 0 { return Some(high); }"
+try Stored $m "x.round_ties_even() as usize" "half"
+try Stored $m "let mut i = self.near;" "let mut i = self.pieces.len() - 1;"
+try Stored $m "let before = |x: f64, y: f64| if forward { x < y } else { x > y };" "let before = |x: f64, y: f64| x < y;"
+try Stored $m "(from, to, self.steps.len())" "(from, step.t1, self.steps.len())"
+m=src/propagation/mod.rs
+try Stored $m "r.event(event.t);" ""
+try Stored $m "r.cut();" ""
+m=src/orbits/orbit.rs
+try Stored $m "memory: Some([[y[1], y[2], x], [d[1], d[2], rate]])" "memory: None"
+try Stored $m "if is_fall(p, v) { return None; }
+                let mut values" "let mut values"
 exit $missed

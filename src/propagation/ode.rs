@@ -58,6 +58,7 @@ pub struct Outcome<const N: usize> {
 }
 
 /// An accepted step.
+#[derive(Clone)]
 pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool }
 
 type At<const N: usize> = (f64, [f64; N]);
@@ -91,9 +92,15 @@ impl<const N: usize> Step<N> {
     }
     /// State inside the step.
     pub fn at(&mut self, t: f64, problem: &mut impl Problem<N>) -> At<N> {
+        if !self.is_point() && !self.dense { self.prepare(problem); }
+        self.inside(t)
+    }
+    /// Whether the step is too short to interpolate.
+    fn is_point(&self) -> bool { (self.t1 - self.t0).abs() <= self.t1.abs().next_up() - self.t1.abs() }
+    /// The same as `at`, for a step that is prepared.
+    fn inside(&self, t: f64) -> At<N> {
+        if self.is_point() { return (self.t1, self.y1); }
         let length = self.t1 - self.t0;
-        if length.abs() <= self.t1.abs().next_up() - self.t1.abs() { return (self.t1, self.y1); }
-        if !self.dense { self.prepare(problem); }
         let (since, left) = (t - self.t0, self.t1 - t);
         let theta = since / length;
         let eta = 1.0 - theta;
@@ -121,8 +128,8 @@ impl<const N: usize> Step<N> {
     }
     /// Slope of the interpolated state, once `at` was called for this step.
     fn rates(&self, t: f64) -> [f64; N] {
+        if !self.dense || self.is_point() { return self.k[12]; }
         let length = self.t1 - self.t0;
-        if !self.dense || length.abs() <= self.t1.abs().next_up() - self.t1.abs() { return self.k[12]; }
         let theta = (t - self.t0) / length;
         let (twice, square) = (2.0 * theta, theta * theta);
         let f = [
@@ -135,6 +142,81 @@ impl<const N: usize> Step<N> {
             for (r, k) in rates.iter_mut().zip(&self.k[*s]) { *r += q * k; }
         }
         rates
+    }
+}
+
+/// The steps of an integration, from which the state at any time can be interpolated later, as Hipparchus'
+/// `DenseOutputModel`. An event splits a step into pieces.
+#[derive(Clone, Default)]
+pub struct Recording<const N: usize> {
+    steps: Vec<Step<N>>,
+    /// Start, end and number of the step.
+    pieces: Vec<(f64, f64, usize)>,
+    /// Where the search starts, which decides between pieces that meet.
+    near: usize,
+    /// Events in the step that is not yet accepted, and whether the last of them ends it.
+    marks: Vec<f64>,
+    cut: bool,
+}
+
+impl<const N: usize> Recording<N> {
+    pub(super) fn event(&mut self, t: f64) { self.marks.push(t); }
+    pub(super) fn cut(&mut self) { self.cut = true; }
+    pub(super) fn accept(&mut self, step: &mut Step<N>, problem: &mut impl Problem<N>) {
+        if !step.is_point() && !step.dense { step.prepare(problem); }
+        let mut from = step.t0;
+        for to in self.marks.drain(..).chain((!std::mem::take(&mut self.cut)).then_some(step.t1)) {
+            self.pieces.push((from, to, self.steps.len()));
+            from = to;
+        }
+        self.steps.push(step.clone());
+    }
+    /// Start and end.
+    fn span(&self) -> Option<(f64, f64)> { Some((self.pieces.first()?.0, self.pieces.last()?.1)) }
+
+    /// State and slope at a time, extrapolated outside.
+    pub fn at(&self, t: f64) -> Option<([f64; N], [f64; N])> {
+        let step = &self.steps[self.pieces[self.find(t)?].2];
+        Some((step.inside(t).1, step.rates(t)))
+    }
+
+    /// Starts the search as Orekit does, which first asks for the earliest time.
+    pub fn ready(&mut self, earliest: f64) {
+        self.near = self.pieces.len().saturating_sub(1);
+        self.near = self.find(earliest).unwrap_or(self.near);
+    }
+
+    /// The piece with a time. Where pieces meet, which one that is depends on the search, so it takes the way of Hipparchus.
+    fn find(&self, t: f64) -> Option<usize> {
+        let (start, end) = self.span()?;
+        let forward = end >= start;
+        let before = |x: f64, y: f64| if forward { x < y } else { x > y };
+        let side = |i: usize| { let (a, b, _) = self.pieces[i]; if before(t, a) { -1 } else if before(b, t) { 1 } else { 0 } };
+        let middle = |i: usize| 0.5 * (self.pieces[i].0 + self.pieces[i].1);
+        let (mut low, mut high) = (0, self.pieces.len() - 1);
+        if side(low) <= 0 { return Some(low); }
+        if side(high) >= 0 { return Some(high); }
+        let (mut t_low, mut t_high) = (middle(low), middle(high));
+        let mut i = self.near;
+        while high - low > 5 {
+            match side(i) {
+                -1 => (high, t_high) = (i, middle(i)),
+                1 => (low, t_low) = (i, middle(i)),
+                _ => return Some(i),
+            }
+            let half = (low + high) / 2;
+            let t_half = middle(half);
+            i = if (t_half - t_low).abs() < 1e-6 || (t_high - t_half).abs() < 1e-6 { half } else {
+                // where a parabola through the three times puts this one
+                let (d12, d23, d13) = (t_high - t_half, t_half - t_low, t_high - t_low);
+                let (dt1, dt2, dt3) = (t - t_high, t - t_half, t - t_low);
+                let x = ((dt2 * dt3 * d23) * high as f64 - (dt1 * dt3 * d13) * half as f64 + (dt1 * dt2 * d12) * low as f64) / (d12 * d23 * d13);
+                x.round_ties_even() as usize
+            };
+            // keeps off the ends
+            i = i.max((low + 1).max((9 * low + high) / 10)).min((high - 1).min((low + 9 * high) / 10));
+        }
+        (low..=high).find(|&i| side(i) <= 0)
     }
 }
 

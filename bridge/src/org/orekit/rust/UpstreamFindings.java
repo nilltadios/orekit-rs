@@ -1473,6 +1473,33 @@ public final class UpstreamFindings {
         } catch (RuntimeException e) { System.out.println("NEW-4 10 covariances, " + points + " points for covariances and 2 for orbits: " + e.getMessage()); }
     }
 
+    /** NEW-5 and NEW-6: ephemerides. */
+    static void storedOrbits() throws Exception {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), end = date.shiftedBy(600);
+        CartesianOrbit orbit = new CartesianOrbit(new KeplerianOrbit(7.2e6, 0.01, 1, 0.5, 1.5, 0.3, PositionAngleType.TRUE, gcrf, date, Constants.EIGEN5C_EARTH_MU));
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(orbit, OrbitParamsType.CARTESIAN);
+        for (AbsoluteDate at : List.of(end.shiftedBy(-300), end)) {
+            var p = new org.orekit.propagation.numerical.NumericalPropagator(new DormandPrince853Integrator(0.001, 300, tol[0], tol[1]));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.setInitialState(new SpacecraftState(orbit));
+            p.addEventDetector(new ImpulseManeuver(new DateDetector(at), new Vector3D(1, 0, 0), 300));
+            var generator = p.getEphemerisGenerator();
+            p.propagate(end);
+            BoundedPropagator ephemeris = generator.getGeneratedEphemeris();
+            for (double late : new double[] {-0.5, 0, 0.5}) {
+                Thread run = Thread.ofPlatform().daemon().start(() -> ephemeris.propagate(end.shiftedBy(late)));
+                run.join(5000);
+                System.out.printf("NEW-5 impulse %.0f s before the end, ephemeris asked %.1f s after the end: %s%n", end.durationFrom(at), late, run.isAlive() ? "no answer within 5 s" : "answers");
+            }
+        }
+        List<SpacecraftState> states = new ArrayList<>();
+        for (double t : new double[] {120, 0, 180, 60}) states.add(new SpacecraftState(orbit.shiftedBy(t)));
+        Ephemeris ephemeris = new Ephemeris(states, 2);
+        System.out.printf("NEW-6 Ephemeris of states at 120, 0, 180 and 60 s: dates from %.0f to %.0f s, state at 150 s found at %.0f s%n", ephemeris.getMinDate().durationFrom(date),
+            ephemeris.getMaxDate().durationFrom(date), ephemeris.propagate(date.shiftedBy(150)).getDate().durationFrom(date));
+    }
+
     private static StateCovariance mapped(Orbit from, Orbit to, StateCovariance covariance) {
         var handler = new LinearKeplerianCovarianceHandler(covariance);
         handler.init(new SpacecraftState(from), to.getDate(), 60);
@@ -1486,6 +1513,7 @@ public final class UpstreamFindings {
         if (args.length > 0) return;
         partials();
         covariancesBetweenDates();
+        storedOrbits();
         shadow();
         ccsdsMessages();
         ephemerisFiles();

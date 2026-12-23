@@ -51,6 +51,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
 | Orbits with the rates of their elements, converted and moved under a constant force; interpolation of orbits, positions, attitudes, masses and other values between dates (`SpacecraftStateInterpolator` with the Hermite interpolators) | `src/orbits/orbit.rs`, `src/interpolation.rs` | `InterpolationParity` |
 | Covariances between dates (`StateCovarianceBlender`, `StateCovarianceKeplerianHermiteInterpolator`) and along a trajectory with two-body motion (`LinearKeplerianCovarianceHandler`) | `src/covariance` | `InterpolationParity` |
+| Orbits kept to be asked at any date: tables of states with covariances (`Ephemeris`), the steps of a numerical propagation (`IntegratedEphemeris`), several one after the other (`AggregateBoundedPropagator`), and corrected for manoeuvres with the drift by J2 (`AdapterPropagator`, `J2DifferentialEffect`) | `src/stored.rs` | `StoredParity` |
 | Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
 | Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
@@ -76,6 +77,8 @@ durations of manoeuvres and for the gravity coefficients, are missing. As in Ore
 good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
 velocity, not between other frames.
 Interpolation works in the frame of its samples, whose results can then be converted, and carries no additional data that are not numbers. Covariances along a trajectory need Cartesian orbits, or orbits given by elements on which only the central body acts.
+Kept orbits have no attitude of their own but in tables, no matrices or additional data, and none are kept of mean elements or while detectors watch. At a date where
+two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.
 
 Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters, the
@@ -126,7 +129,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
+`RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
