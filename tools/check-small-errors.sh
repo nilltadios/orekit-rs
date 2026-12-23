@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 only=${1:-}
+missed=0 checked= only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
@@ -20,8 +20,15 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Data ]] && cases=300
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
-  [[ $test == TimeFiles ]] && cases=4000
+  [[ $test == TimeFiles ]] && cases=40000
   [[ -z $only || $only == "$test" ]] || return
+  # without an error the comparison must pass, or it would seem to catch all of them
+  if [[ $checked != *" $test:$cases "* ]]; then
+    checked+=" $test:$cases "
+    SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1
+    result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1)
+    [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
+  fi
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
 path, old = sys.argv[1], os.environ["OLD"]

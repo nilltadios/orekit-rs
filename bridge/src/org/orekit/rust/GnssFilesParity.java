@@ -716,7 +716,7 @@ public final class GnssFilesParity {
             for (int k = R.nextInt(2, 5); k > 0; k--) {
                 char[] one = (some.isEmpty() || R.nextInt(3) > 0 ? texts.get(R.nextInt(texts.size())) : some.getFirst()).toCharArray();
                 // values only, not names
-                if (R.nextBoolean()) for (int i = R.nextInt(1, 2000); i < one.length - 1; i += R.nextInt(1, 2000)) if (one[i] == '.' && " 0-".indexOf(one[i - 1]) >= 0 && Character.isDigit(one[i + 1])) one[i + 1] = (char) ('0' + R.nextInt(10));
+                if (R.nextBoolean()) for (int i = R.nextInt(2, 2000); i < one.length - 1; i += R.nextInt(1, 2000)) if (one[i] == '.' && " -".indexOf(one[one[i - 1] == '0' ? i - 2 : i - 1]) >= 0 && Character.isDigit(one[i + 1])) one[i + 1] = (char) ('0' + R.nextInt(10));
                 String text = R.nextInt(3) == 0 ? endingSoon(new String(one)) : new String(one);
                 some.add(R.nextInt(3) == 0 ? text.replaceAll("(?m)^ +\\d+ " + List.of("NUT_LN", "NUT_OB", "NUT_X", "NUT_Y").get(R.nextInt(4)) + " .*\\n", "") : text);
             }
