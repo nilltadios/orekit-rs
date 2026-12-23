@@ -22,6 +22,7 @@ mod geodetic;
 pub mod geoid;
 pub mod gnss;
 pub mod ground;
+pub mod interpolation;
 pub mod ionosphere;
 pub mod lambert;
 pub mod lof;

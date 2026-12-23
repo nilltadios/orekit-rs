@@ -374,6 +374,15 @@ propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3
 
 The mean elements are not affected. The port copies all of this.
 
+**NEW-2. `LinearKeplerianCovarianceHandler` gives a wrong covariance if the next orbit has another type.** The mapper moves the covariance
+in the variables of the first orbit, but labels it with the type of the second one. With a diagonal covariance of 100 m and 0.1 m/s at a Keplerian
+orbit and the next orbit 60 s later, the sigma of x is 100.05 m if that orbit is Keplerian, 282 m if it is Cartesian and 14 281 m if it is equinoctial,
+though all three are the same orbit.
+
+**NEW-3. Smooth steps from order 3 on do not go from 0 to 1.** `SmoothStepFactory.getGeneralOrder` of Hipparchus computes binomial coefficients with integer
+divisions that round. At 1 the steps of orders 1 and 2 give 1, those of orders 3, 4 and 5 give -23, 42 and -12, and at 0.5 they give -0.56, -0.09 and -1.9
+instead of 0.5. `StateCovarianceBlender` with such a step throws where the weight is outside of 0 to 1, and is wrong elsewhere.
+
 ## Small or internal
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
@@ -500,6 +509,12 @@ when the root lies almost at one end of a bracket more than 2^34 times wider tha
 to 0 with its root at -1e-13 takes 47 evaluations. The port met it with impulses that set off the next ones.
 
 **F1. `FastMath.rint(-0.5)` returns 0.0,** where `Math.rint` returns -0.0.
+
+**NEW-1. `LinearKeplerianCovarianceHandler` throws a `NullPointerException` for a covariance of elements at a Cartesian orbit.** The kind of position angle
+is taken from the orbit, and a `CartesianOrbit` has none.
+
+**NEW-4. The interpolators of covariances cannot use more covariances than orbits.** The samples are first reduced to the number of points of the orbit
+interpolator. With 10 covariances, 3 points for covariances and 2 for orbits, `StateCovarianceKeplerianHermiteInterpolator` throws "not enough data (sample size = 2)".
 
 ## Wasted work (seen in the source, not timed separately)
 

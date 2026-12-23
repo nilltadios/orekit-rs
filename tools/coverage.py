@@ -6,23 +6,23 @@ a class is an estimate, by hand, of the share of it that is ported; the rest cou
 import collections, pathlib, re, sys
 
 PORTED = """
-time: AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
+time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
   RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.4 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 TopocentricFrame=.4 TopocentricTransformProvider
-utils: IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
+utils: IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator TimeStampedAngularCoordinatesHermiteInterpolator AbsolutePVCoordinatesHermiteInterpolator=.8 SortedListTrimmer OccultationEngine TrackingCoordinates
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.3 GeodeticPoint=.3
-orbits: CartesianOrbit=.4 KeplerianOrbit=.7 CircularOrbit=.7 EquinoctialOrbit=.7 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
+orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 EquinoctialOrbit=.8 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility
 propagation/integration: AbstractIntegratedPropagator=.3
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
-propagation: AbstractMatricesHarvester=.5
-propagation/covariance: StateCovariance=.6
+propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
+propagation/covariance: StateCovariance=.6 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6
 propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
-attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
+attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4
 estimation/measurements: Range=.6 RangeRate=.6 AngularAzEl=.6 AngularRaDec=.6 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.3 PositionMeasurement=.7 PVMeasurement=.6
 estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8

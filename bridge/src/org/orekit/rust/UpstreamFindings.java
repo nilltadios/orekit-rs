@@ -4,9 +4,10 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
 import org.hipparchus.analysis.differentiation.*;
+import org.hipparchus.analysis.polynomials.SmoothStepFactory;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
-import org.hipparchus.linear.RealMatrix;
+import org.hipparchus.linear.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
@@ -57,6 +58,7 @@ import org.orekit.propagation.analytical.gnss.*;
 import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
+import org.orekit.propagation.covariance.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
 import org.orekit.propagation.numerical.NumericalPropagator;
@@ -1446,11 +1448,44 @@ public final class UpstreamFindings {
         System.out.println("F95  no fit ended after a rejected step");
     }
 
+    /** NEW-1 to NEW-4: covariances along a trajectory and between dates. */
+    static void covariancesBetweenDates() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        KeplerianOrbit first = new KeplerianOrbit(7.2e6, 0.01, 1, 0.5, 1.5, 0.3, PositionAngleType.TRUE, gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        KeplerianOrbit next = first.shiftedBy(60.0);
+        // 100 m in position, 0.1 m/s in velocity
+        RealMatrix m = MatrixUtils.createRealDiagonalMatrix(new double[] {1e4, 1e4, 1e4, 1e-2, 1e-2, 1e-2});
+        StateCovariance cartesian = new StateCovariance(m, date, gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        StateCovariance elements = cartesian.changeCovarianceType(first, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE);
+        try {
+            mapped(new CartesianOrbit(first), new CartesianOrbit(next), elements);
+        } catch (RuntimeException e) { System.out.println("NEW-1 LinearKeplerianCovarianceHandler, covariance of Keplerian elements, Cartesian orbits: " + e); }
+        for (Orbit to : List.of(next, new CartesianOrbit(next), new EquinoctialOrbit(next)))
+            System.out.printf("NEW-2 LinearKeplerianCovarianceHandler from a Keplerian orbit to a %s one: sigma of x %.6g m%n", to.getType(), Math.sqrt(mapped(first, to, cartesian).getMatrix().getEntry(0, 0)));
+        for (int k = 1; k <= 5; k++)
+            System.out.printf("NEW-3 SmoothStepFactory.getGeneralOrder(%d): %s at 0.5, %s at 1%n", k, SmoothStepFactory.getGeneralOrder(k).value(0.5), SmoothStepFactory.getGeneralOrder(k).value(1));
+        List<TimeStampedPair<Orbit, StateCovariance>> samples = new ArrayList<>();
+        for (int i = 0; i < 10; i++) samples.add(new TimeStampedPair<>(first.shiftedBy(60.0 * i), new StateCovariance(m, date.shiftedBy(60.0 * i), gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE)));
+        for (int points = 2; points <= 4; points++) try {
+            var found = new StateCovarianceKeplerianHermiteInterpolator(points, new OrbitHermiteInterpolator(2, gcrf), gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE).interpolate(date.shiftedBy(200), samples);
+            System.out.printf("NEW-4 10 covariances, %d points for covariances and 2 for orbits: sigma of x %.6g m%n", points, Math.sqrt(found.getSecond().getMatrix().getEntry(0, 0)));
+        } catch (RuntimeException e) { System.out.println("NEW-4 10 covariances, " + points + " points for covariances and 2 for orbits: " + e.getMessage()); }
+    }
+
+    private static StateCovariance mapped(Orbit from, Orbit to, StateCovariance covariance) {
+        var handler = new LinearKeplerianCovarianceHandler(covariance);
+        handler.init(new SpacecraftState(from), to.getDate(), 60);
+        handler.handleStep(new SpacecraftState(to));
+        return handler.getStatesCovariances().getLast();
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) return;
         partials();
+        covariancesBetweenDates();
         shadow();
         ccsdsMessages();
         ephemerisFiles();

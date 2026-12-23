@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of interpolation and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -15,6 +15,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
+  [[ $test == Interpolation ]] && cases=1000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -175,4 +176,45 @@ try Crd $m "if x == -unit { f64::NAN }" "if x == -1.0 { f64::NAN }"
 try Crd $m "pass.ranges.last()?.date" "pass.ranges.first()?.date"
 try Crd $m ".replace(\" -na\", \" NaN\")" ""
 try Crd $m "x * before + y * after" "x + (y - x) * after"
+m=src/orbits/smooth.rs
+try Interpolation $m "1.0 / (3.0 * c * c)" "1.0 / (3.0 * (c * c))"
+try Interpolation $m "- (ex * s - ey * c)," "- ex * s + ey * c,"
+try Interpolation $m "self.compose(sinh(v), cosh(v))" "self.compose(sinh(v), cosh(v) * (1.0 + f64::EPSILON))"
+try Interpolation $m "open + (ex * c + ey * s) }" "open + ex * c + ey * s }"
+try Interpolation $m "f0 * f12" "f12 * (f0 * (1.0 + f64::EPSILON))"
+try Interpolation $m "e1.value() + x.value() * x.value() / 6.0 >= 0.1" "e1.value() + x.value() * x.value() / 6.0 >= 0.4"
+m=src/orbits/orbit.rs
+try Interpolation $m "pow(r2, 1.5)" "r2.sqrt() * r2"
+try Interpolation $m "let tolerance = mu * 1e-9;" "let tolerance = mu * 1e-7;"
+try Interpolation $m ".abs() > 1e-15" ".abs() > 1e-8"
+try Interpolation $m "return n * (1.0 / (1.0 - y[1] * c - y[2] * s));" "return n / (1.0 - y[1] * c - y[2] * s);"
+try Interpolation $m "if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] / h) }" "sin_cos(values[4])"
+try Interpolation $m "return Some(Self::accept(self.variables, self.values, self.rates, mu));" "return Some(*self);"
+try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
+try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
+try Interpolation $m "if let Variables::Circular(kind) = self.variables {" "if let (Variables::Circular(kind), true) = (self.variables, dt < 0.0) {"
+try Interpolation $m "(size.inverse() * self.mu).sqrt() / size" "(size.inverse() * self.mu).sqrt() * size.inverse()"
+try Interpolation $m "-(r * square(v) * (1.0 / mu) - constant(2.0))" "(constant(2.0) - r * square(v) / constant(mu))"
+m=src/interpolation.rs
+try Interpolation $m "(self.points - 1) / 2" "self.points / 2"
+try Interpolation $m "date.since(end).abs() <= self.threshold" "date.since(end).abs() < 0.0"
+try Interpolation $m "a.map(|a| a * 0.5)" "a"
+try Interpolation $m "orbits.iter().all(|o| o.forced)" "orbits.iter().any(|o| o.forced)"
+try Interpolation $m "Variables::Circular(_) => 4..5" "Variables::Circular(_) => 0..0"
+try Interpolation $m "previous[5] + o.mean_motion() * dates[i].since(dates[i - 1])" "previous[5]"
+try Interpolation $m "let near = part(self.path)?;" "let near = self.path.around(states.dates, date)?;"
+m=src/ccsds/turn.rs
+try Interpolation $m "[inv, -2.0 * inv * d[0], -inv * r[i]]" "[inv, -inv * d[0], -inv * r[i]]"
+try Interpolation $m "&fixed.rodrigues(sign, derivatives > 1)" "&fixed.rodrigues(sign, false)"
+m=src/covariance/interpolation.rs
+try Interpolation $m "a[i][j] * (1.0 - w) + b[i][j] * w" "a[i][j] + (b[i][j] - a[i][j]) * w"
+try Interpolation $m "(k - i) / (i + 1)" "(k - i) * c / (i + 1) / c.max(1)"
+try Interpolation $m "4.0 * x - 2.0 * x * x - 1.0" "1.0 - 2.0 * (1.0 - x) * (1.0 - x)"
+try Interpolation $m "(5, 5) => 2.0 * c[0][5] * m" "(5, 5) => c[0][5] * m"
+try Interpolation $m "2.0 * c[0][0] * m * m * 0.5" "2.0 * c[0][0] * m * m"
+try Interpolation $m "Nodes { threshold: self.nodes.threshold, ..self.orbit }" "self.orbit"
+m=src/covariance/mapper.rs
+try Interpolation $m 'Lof::from_name("QSW")' 'Lof::from_name("TNW")'
+try Interpolation $m "convert_at(&local, to," "convert_at(&local, &ahead,"
+try Interpolation $m "Inertial(with_kind(to.variables)?)" "Inertial(from.variables)"
 exit $missed
