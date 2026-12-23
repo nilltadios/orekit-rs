@@ -142,10 +142,10 @@ files/rinex/observation: RinexObservationParser RinexObservation=.4 RinexObserva
   GlonassSatelliteChannel
 files/rinex/clock: RinexClockParser=.9 RinexClock=.5 RinexClockHeader=.4 ClockDataLine ClockDataType ClockLabel Receiver ReferenceClock
 files/rinex/utils: ParsingUtils=.8
-files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 SinexBiasParser SinexBiasParseInfo SinexBias BiasDescription BiasDescriptionPredicate BiasSolutionPredicate
+files/sinex: SinexParser Sinex AbstractSinexParser SinexParseInfo SinexBiasParser SinexBiasParseInfo SinexBias BiasDescription BiasDescriptionPredicate BiasSolutionPredicate
   EopPredicate PsdPredicate SingleLineBlockPredicate StationPredicate Station=.7 ParseInfo=.7 LineParser BlockParser VersionParser FooterParser IgnoredBlockParser IgnoredBlockContentPredicate
   AntennaKey DifferentialSignalBias ObservableSpecificSignalBias SatelliteDifferentialSignalBias SatelliteObservableSpecificSignalBias StationDifferentialSignalBias
-  StationObservableSpecificSignalBias SinexEopEntry=.7
+  StationObservableSpecificSignalBias SinexEopEntry
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale

@@ -270,12 +270,15 @@ struct Reader<'a> {
 }
 
 impl Sinex {
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_files([text], utc) }
+
+    /// Reads several files into one. Where they differ, the later one counts, also for the version and the date of creation; the time covered is that of all.
+    pub fn parse_files<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc) -> Result<Self, String> {
         let header = Header { version: f64::NAN, created: Epoch(TimeOffset::NAN), start: None, end: None };
         let file = Self { header, stations: Vec::new(), satellites: Vec::new(), orientation: Vec::new() };
         let mut reader = Reader { dates: Dates { scale: FileScale::Utc(utc), start: None }, file, index: HashMap::new(), centers: HashMap::new(), galileo: None,
             position: Pending::default(), velocity: Pending::default(), motion: None };
-        blocks(text, "SNX", "%ENDSNX", &BLOCKS, &mut reader)?;
+        for text in texts { blocks(text, "SNX", "%ENDSNX", &BLOCKS, &mut reader)?; }
         for antenna in reader.file.stations.iter_mut().flat_map(|s| &mut s.antennas) {
             // the same antenna, or one like it: any serial number, no radome
             let key = |radome: &str, serial: &str| reader.centers.get(&[antenna.name.clone(), radome.into(), serial.into()]);
@@ -323,6 +326,19 @@ impl Sinex {
 }
 
 impl Header {
+    /// Reads the first line of the next file, and tells which of the dates of creation, start and end now come from it.
+    fn add(&mut self, version: f64, [created, start, end]: [&str; 3], dates: &mut Dates) -> Outcome<[bool; 3]> {
+        self.version = version;
+        self.created = dates.end(created)?;
+        let from = dates.parse(start, true)?;
+        let earlier = self.start.is_none() || from < self.start;
+        if earlier { (self.start, dates.start) = (from, from); }
+        let until = dates.parse(end, true)?;
+        let later = self.end.is_none() || until.ok_or(SAME)? > self.end.ok_or(SAME)?;
+        if later { self.end = until; }
+        Ok([true, earlier, later])
+    }
+
     fn describe(&self, r: &mut Records) {
         r.add("version", &[&self.version, &self.created]);
         r.maybe("start", &self.start);
@@ -421,15 +437,7 @@ impl Reader<'_> {
 }
 
 impl Contents for Reader<'_> {
-    fn header(&mut self, version: f64, [created, start, end]: [&str; 3]) -> Outcome<()> {
-        let h = &mut self.file.header;
-        h.version = version;
-        h.created = self.dates.end(created)?;
-        h.start = self.dates.parse(start, true)?;
-        self.dates.start = h.start;
-        h.end = self.dates.parse(end, true)?;
-        Ok(())
-    }
+    fn header(&mut self, version: f64, dates: [&str; 3]) -> Outcome<()> { self.file.header.add(version, dates, &mut self.dates).map(|_| ()) }
 
     fn line(&mut self, block: usize, row: &Row) -> Outcome<()> {
         match block {
@@ -470,11 +478,14 @@ impl Contents for Reader<'_> {
 struct BiasReader<'a> { utc: &'a Utc, dates: Dates<'a>, texts: [String; 3], file: BiasFile, /** By type of bias, satellite, station and signals. */ index: HashMap<(bool, SatId, [String; 3]), usize> }
 
 impl BiasFile {
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_files([text], utc) }
+
+    /// Reads several files into one, like [`Sinex::parse_files`]. All must have the same time system.
+    pub fn parse_files<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc) -> Result<Self, String> {
         let header = Header { version: f64::NAN, created: Epoch(TimeOffset::NAN), start: None, end: None };
         let file = Self { header, sampling: None, spacing: None, method: String::new(), mode: None, time_system: None, series: Vec::new() };
         let mut reader = BiasReader { utc, dates: Dates { scale: FileScale::Utc(utc), start: None }, texts: Default::default(), file, index: HashMap::new() };
-        blocks(text, "BIA", "%=ENDBIA", &["BIAS/DESCRIPTION", "BIAS/SOLUTION"], &mut reader)?;
+        for text in texts { blocks(text, "BIA", "%=ENDBIA", &["BIAS/DESCRIPTION", "BIAS/SOLUTION"], &mut reader)?; }
         Ok(reader.file)
     }
 
@@ -510,7 +521,7 @@ impl BiasReader<'_> {
                     "S" => Some(FileScale::Utc(self.utc)),
                     _ => letter(name).filter(|_| name.len() == 1).and_then(FileScale::of).and_then(|n| FileScale::named(n, self.utc)),
                 };
-                if !self.file.series.is_empty() { return Err("a time system after dates"); }
+                if !self.file.series.is_empty() && self.file.time_system.as_deref() != Some(name) { return Err("a time system after dates"); }
                 self.dates.scale = scale.ok_or(SAME)?;
                 self.file.time_system = Some(name.into());
                 // the first line is in this scale too
@@ -549,13 +560,8 @@ impl BiasReader<'_> {
 
 impl Contents for BiasReader<'_> {
     fn header(&mut self, version: f64, texts: [&str; 3]) -> Outcome<()> {
-        let h = &mut self.file.header;
-        h.version = version;
-        h.created = self.dates.end(texts[0])?;
-        h.start = self.dates.parse(texts[1], true)?;
-        self.dates.start = h.start;
-        h.end = self.dates.parse(texts[2], true)?;
-        self.texts = texts.map(String::from);
+        let used = self.file.header.add(version, texts, &mut self.dates)?;
+        for ((old, new), used) in self.texts.iter_mut().zip(texts).zip(used) { if used { *old = new.into(); } }
         Ok(())
     }
 

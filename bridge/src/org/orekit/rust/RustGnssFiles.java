@@ -6,8 +6,10 @@ import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.frames.ITRFVersion;
 import org.orekit.gnss.SatInSystem;
 import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.IERSConventions;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -50,12 +52,15 @@ public final class RustGnssFiles implements AutoCloseable {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FIND = Native.bind("orekit_rs_antenna_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_BYTE, JAVA_INT, JAVA_LONG, JAVA_LONG));
     private static final MethodHandle SINEX_FIND = Native.bind("orekit_rs_sinex_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG));
+    private static final MethodHandle EOP = Native.bind("orekit_rs_context_sinex",
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle COMBINE = Native.bind("orekit_rs_combinations",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG));
 
     private final Arena arena = Arena.ofShared();
     final MemorySegment handle;
 
+    /** Of {@code STATIONS} and {@code BIASES} there may be several files, with a zero byte between them. */
     public RustGnssFiles(RustContext context, Kind kind, byte[] file) throws IOException {
         String reason = null;
         try (Arena local = Arena.ofConfined()) {
@@ -64,6 +69,19 @@ public final class RustGnssFiles implements AutoCloseable {
             if (handle.address() == 0) reason = text.getString(0, StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (reason != null) { arena.close(); throw new IOException(reason); }
+    }
+
+    /**
+     * Earth orientation of a SINEX file with stations, as from {@code Sinex.getEopLoader}, with the leap seconds of {@code leaps}.
+     * @throws IOException if there is none, or if the pole, the length of day or UT1-UTC is missing, for which Orekit takes 0
+     */
+    public RustContext earthOrientation(RustContext leaps, IERSConventions c, boolean tides, ITRFVersion itrf) throws IOException {
+        try (Arena local = Arena.ofConfined()) {
+            MemorySegment message = local.allocate(400), length = local.allocate(JAVA_LONG);
+            MemorySegment made = (MemorySegment) EOP.invokeExact(leaps.handle, handle, Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, itrf.getYear(), message, message.byteSize(), length);
+            if (made.address() == 0) throw new IOException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8));
+            return new RustContext(made);
+        } catch (IOException | RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /** Frees the file; tables taken from it cannot be used any more. */

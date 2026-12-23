@@ -414,11 +414,15 @@ The mean elements are not affected. The port copies all of this.
 
 ## Units, times and compressed files
 
-Numbered from NEW-1 again, for a second round of numbers. The port copies NEW-3 and NEW-8 of this section and points as in NEW-1, refuses the numbers of NEW-1 that
+Numbered from NEW-1 again, for a second round of numbers. The port copies NEW-3, NEW-8, NEW-9 and NEW-10 of this section and points as in NEW-1, refuses the numbers of NEW-1 that
 are too large, the files of NEW-5 and NEW-7 and codes as in NEW-4, and has nothing like NEW-2 and NEW-6.
 
 **NEW-1. `Unit.parse` misreads numbers without a message.** A point is a multiplication sign, so `2.5m` is 10 m, and `10.5 km` is 50 km. Whole numbers of more than 31 bits
 overflow: `4294967297 m` is 1 m.
+
+**NEW-10. Earth orientation from a SINEX file of several days is wrong on the last day.** `Sinex.getEopLoader` puts copies of the last estimate in the five seconds before the end of the file,
+but they are copies of the first one, as the list has grown by then. For `cod20842-small.snx`, with estimates at 0 h on four days, x of the pole is 97.432 and 95.804 mas
+on the last two, and 101.379 mas in the seconds before the end, the value of the first. 12 h before the end it is 99.406 mas.
 
 **NEW-3. Calendar segmented time codes are read as binary numbers.** CCSDS 301.0-B-4 has two decimal digits in each byte. The code `20 24 12 31 23 59 58` (hexadecimal) for
 2024-12-31T23:59:58 is refused for its month, 18, and `07 E8 0C 1F 17 3B 3A` is read as that date.
@@ -441,6 +445,9 @@ place, but a `HashSet` keeps both.
 **NEW-4. Unsegmented time codes with more than 7 bytes for the fraction of a second,** which the extended preamble allows, end in an `ArrayIndexOutOfBoundsException`.
 
 **NEW-8. The unit `ER` has the dimension of an electric current.** `UnitsConverter` turns 5 `ER` into 5 `A` and refuses to turn them into kilometres.
+
+**NEW-9. Comments of a DAF go on after their end.** `DAFParser` stops at the end mark within a record of 1024 bytes, but adds the records after it. `spkw09_ex.bsp` has no comments,
+the mark first and then zeros, and `getComments` gives 4000 line ends.
 
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.

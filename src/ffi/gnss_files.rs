@@ -26,7 +26,7 @@ unsafe fn explain(why: &str, reason: *mut u8, room: usize) {
 }
 
 /// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks,
-/// 2 for ANTEX, 3 for SINEX and 4 for SINEX biases. On failure returns null and writes the reason, cut to
+/// 2 for ANTEX, 3 for SINEX and 4 for SINEX biases, of which there may be several with a zero between them. On failure returns null and writes the reason, cut to
 /// `room` bytes and followed by a zero, to `reason`.
 /// # Safety
 /// `bytes` must point to `len` bytes and `reason` to `room` bytes.
@@ -37,8 +37,8 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
         0 => Observations::parse(&text, utc).map(|f| GnssFile::Observations(Box::new(f))),
         1 => ClockFile::parse(&text, utc).map(|f| GnssFile::Clocks(Box::new(f))),
         2 => AntennaFile::parse(&text).map(GnssFile::Antennas),
-        3 => Sinex::parse(&text, utc).map(|f| GnssFile::Stations(Box::new(f))),
-        4 => BiasFile::parse(&text, utc).map(|f| GnssFile::Biases(Box::new(f))),
+        3 => Sinex::parse_files(text.split('\0'), utc).map(|f| GnssFile::Stations(Box::new(f))),
+        4 => BiasFile::parse_files(text.split('\0'), utc).map(|f| GnssFile::Biases(Box::new(f))),
         _ => Err("unknown kind of file".into()),
     };
     match file {

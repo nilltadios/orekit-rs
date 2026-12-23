@@ -448,7 +448,7 @@ public final class GnssFilesParity {
         /** Dates looked at, those for which Orekit gives something that is not valid then, and those for which it does not give what is valid. */
         static int looked, invalid, missing;
 
-        static Sinex java(String text) { return new SinexParser(DataContext.getDefault().getTimeScales()).parse(source("x", text)); }
+        static Sinex java(String text) { return new SinexParser(DataContext.getDefault().getTimeScales()).parse(sources(text)); }
 
         /** Whether the entries follow each other, which Orekit needs to keep them apart. */
         static boolean ordered(List<List<String>> entries, int from) {
@@ -522,6 +522,26 @@ public final class GnssFilesParity {
                 }
             }
             orientation(java, named(records, "orientation"));
+            history(java, rust);
+        }
+
+        /** Histories of Earth orientation that both sides made from a file. */
+        static int histories;
+
+        /** Every value of every day, also of those that Orekit puts at the start and the end. */
+        static void history(Sinex java, RustGnssFiles rust) {
+            TimeScales scales = DataContext.getDefault().getTimeScales();
+            IERSConventions c = IERSConventions.values()[R.nextInt(3)];
+            ITRFVersion itrf = R.nextBoolean() ? ITRFVersion.ITRF_2014 : ITRFVersion.ITRF_2020;
+            List<EOPEntry> days = new ArrayList<>();
+            long[] want = null;
+            try { java.getEopLoader(itrf).fillHistory(c.getNutationCorrectionConverter(scales), days); want = EopFilesParity.flat(new EOPHistory(c, 3, days, true, scales).getEntries()); } catch (RuntimeException e) { }
+            try (RustContext made = rust.earthOrientation(ctx, c, false, itrf)) {
+                histories++;
+                check("history", want == null ? null : Arrays.toString(want), Arrays.toString(RustEarthFrames.entries(made)));
+            } catch (IOException e) {
+                if (want != null && !e.getMessage().contains("is missing") && !e.getMessage().contains("what time it covers")) fail("history: " + e.getMessage());
+            }
         }
 
         static SatInSystem satellite(String name) { return new SatInSystem(SatelliteSystem.parseSatelliteSystem(name.substring(0, 1)), Integer.parseInt(name.substring(1))); }
@@ -546,7 +566,7 @@ public final class GnssFilesParity {
     }
 
     static final class Biases {
-        static SinexBias java(String text) { return new SinexBiasParser(DataContext.getDefault().getTimeScales()).parse(source("x", text)); }
+        static SinexBias java(String text) { return new SinexBiasParser(DataContext.getDefault().getTimeScales()).parse(sources(text)); }
 
         static void compare(SinexBias java, RustGnssFiles rust) {
             List<List<String>> records = rust.records();
@@ -593,6 +613,28 @@ public final class GnssFilesParity {
         return reason.contains("ends within") || reason.contains("a negative count") || reason.contains("without lines") || reason.contains("does not apply")
             || reason.contains("an unfinished list") || reason.contains("without seconds") || reason.contains("beyond the last type") || reason.contains("after numbers of")
             || reason.contains("no observation types") || reason.contains("listed twice") || reason.contains("missing clock offset") || reason.contains("after an event record");
+    }
+
+    /** Files with a zero between them. */
+    static DataSource[] sources(String text) { return Arrays.stream(text.split("\0")).map(t -> source("x", t)).toArray(DataSource[]::new); }
+
+    /** Several files read as one: different ones, and the same with other digits. */
+    static <T> void joined(Kind<T> kind, String what, List<Path> files, int rounds) throws IOException {
+        List<String> texts = new ArrayList<>();
+        for (Path file : files) if (text(file).length() < 400_000) texts.add(text(file));
+        int[] outcome = new int[3];
+        for (int round = 0; round < rounds; round++) {
+            List<String> some = new ArrayList<>();
+            for (int k = R.nextInt(2, 5); k > 0; k--) {
+                char[] one = (some.isEmpty() || R.nextInt(3) > 0 ? texts.get(R.nextInt(texts.size())) : some.getFirst()).toCharArray();
+                // values only, not names
+                if (R.nextBoolean()) for (int i = R.nextInt(2000); i < one.length - 1; i += R.nextInt(1, 2000)) if (one[i] == '.' && Character.isDigit(one[i + 1])) one[i + 1] = (char) ('0' + R.nextInt(10));
+                some.add(new String(one));
+            }
+            outcome[both(kind, what + " " + round, String.join("\0", some), false)]++;
+        }
+        report(what + ", " + outcome[1] + " read, " + outcome[0] + " refused by both, " + outcome[2] + " by Rust only");
+        if (outcome[1] == 0) failures++;
     }
 
     record Kind<T>(RustGnssFiles.Kind kind, Function<String, T> java, BiConsumer<T, RustGnssFiles> compare) { }
@@ -786,12 +828,15 @@ public final class GnssFilesParity {
         Kind<Sinex> stations = new Kind<>(RustGnssFiles.Kind.STATIONS, Stations::java, Stations::compare);
         List<Path> sinex = Stream.of("sinex/*.{snx,SNX}", "orbit-determination/**.snx").flatMap(p -> { try { return find(p).stream(); } catch (IOException e) { throw new UncheckedIOException(e); } }).toList();
         files(stations, "station files", sinex);
+        System.out.println("     " + Stations.histories + " of them with Earth orientation");
         System.out.printf("     at %,d dates, Orekit gave an eccentricity or antenna that is not valid at %d, and none though there is one at %d%n", Stations.looked, Stations.invalid, Stations.missing);
         damaged(stations, "station files", sinex, 2 * rounds, 400);
+        joined(stations, "joined station files", sinex, 4 * rounds);
         Kind<SinexBias> biases = new Kind<>(RustGnssFiles.Kind.BIASES, Biases::java, Biases::compare);
         List<Path> biased = find("sinex/*.{bia,BSX}");
         files(biases, "bias files", biased);
         damaged(biases, "bias files", biased, 4 * rounds, 400);
+        joined(biases, "joined bias files", biased, 4 * rounds);
         speed();
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED");
         System.exit(failures == 0 ? 0 : 1);

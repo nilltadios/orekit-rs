@@ -1549,6 +1549,21 @@ public final class UpstreamFindings {
         }
     }
 
+    static void filesOfArraysAndStations() throws Exception {
+        Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        String comments = DafParity.read(Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"))).getComments();
+        System.out.println("NEW-9 spkw09_ex.bsp has comments with " + comments.length() + " characters, " + (comments.length() - comments.stripTrailing().length()) + " of them line ends after the last text");
+        TimeScales scales = DataContext.getDefault().getTimeScales();
+        double mas = Math.toRadians(1.0 / 3_600_000);
+        String text = Files.readString(folder.resolve("sinex/cod20842-small.snx"));
+        List<EOPEntry> days = new ArrayList<>();
+        new SinexParser(scales).parse(GnssFilesParity.source("x", text)).getEopLoader(ITRFVersion.ITRF_2014).fillHistory(IERSConventions.IERS_2010.getNutationCorrectionConverter(scales), days);
+        EOPHistory history = new EOPHistory(IERSConventions.IERS_2010, 3, days, true, scales);
+        AbsoluteDate end = new AbsoluteDate(2019, 12, 19, scales.getUTC());
+        for (EOPEntry e : history.getEntries()) System.out.printf(Locale.US, "NEW-10 entry %.0f s before the end of cod20842-small.snx: x of the pole %.3f mas%n", end.durationFrom(e.getDate()), e.getX() / mas);
+        System.out.printf(Locale.US, "NEW-10 x of the pole 12 h before the end: %.3f mas%n", history.getPoleCorrection(end.shiftedBy(-43200)).getXp() / mas);
+    }
+
     static String iirv(org.orekit.files.iirv.IIRVMessage message) throws Exception {
         StringBuilder out = new StringBuilder();
         new org.orekit.files.iirv.StreamingIIRVFileWriter(out, org.orekit.files.iirv.IIRVMessage.IncludeMessageMetadata.ALL_VECTORS).writeIIRVMessage(message);
@@ -1637,6 +1652,7 @@ public final class UpstreamFindings {
         orientationFiles();
         units();
         timeFiles();
+        filesOfArraysAndStations();
         ephemerisFiles();
         environment();
         spaceWeather();

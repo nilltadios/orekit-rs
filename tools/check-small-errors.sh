@@ -16,6 +16,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
   [[ $test == EphemerisFile ]] && cases=40
+  [[ $test == GnssFiles ]] && cases=20
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
   [[ $test == TimeFiles ]] && cases=4000
@@ -239,4 +240,12 @@ try Daf $m "if part.len() < COMMENT { out.push(END_OF_COMMENT); }" "if part.len(
 try Daf $m "(start / RECORD + 2) * NUMBERS + 1" "(start / RECORD + 2) * NUMBERS"
 try Daf $m "COMMENT.max(arrays.len() * size)" "arrays.len() * size"
 try Daf $m "sum::<usize>().div_ceil(NUMBERS))" "sum::<usize>() / NUMBERS + 1)"
+m=src/gnss/sinex.rs
+try GnssFiles $m "self.start.is_none() || from < self.start" "true"
+try GnssFiles $m "until.ok_or(SAME)? > self.end.ok_or(SAME)?" "until.ok_or(SAME)? >= self.start.ok_or(SAME)?"
+try GnssFiles $m "if used { *old = new.into(); }" "*old = new.into();"
+m=src/frames/eop_files.rs
+try GnssFiles $m "found.iter().map(|o| (o.date, o.values)).chain(ends)" "ends.chain(found.iter().map(|o| (o.date, o.values)))"
+try GnssFiles $m "TimeOffset::new(0, -1)" "TimeOffset::new(0, 0)"
+try GnssFiles $m "if psi != 0.0 && epsilon != 0.0" "if psi != 0.0"
 exit $missed

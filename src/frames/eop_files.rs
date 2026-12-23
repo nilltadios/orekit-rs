@@ -3,6 +3,7 @@ use super::conventions::{Conventions, ARC_SECOND};
 use super::eop::{Eop, EopEntry};
 use super::realizations::{ItrfVersion, ItrfVersions};
 use crate::ccsds::{Event, Reader};
+use crate::gnss::sinex::Sinex;
 use crate::time::{Date, DateTime, Scale, TimeOffset, Utc, JULIAN_DAY};
 use std::collections::BTreeMap;
 
@@ -59,6 +60,28 @@ impl Eop {
         parts.sort_by_key(|p| p.mjd);
         parts.dedup_by(|next, day| day.mjd == next.mjd && { day.merge(next); true });
         Self::new(parts.into_iter().map(|p| p.entry).collect(), conventions, tides)
+    }
+
+    /// From the estimates in a SINEX file, for the time that the file covers. As in Orekit, the values of the first estimate are used again in the first and in the last
+    /// five seconds of that time, so those of the last one do not hold until its end. An estimate for one of these seconds is kept. The rates of the pole are zero, and so are corrections of the nutation that the file does not have.
+    pub fn from_sinex(file: &Sinex, conventions: Conventions, tides: bool, itrf: ItrfVersion) -> Outcome<Self> {
+        let mut found: Vec<_> = file.orientation.iter().collect();
+        found.sort_by_key(|o| o.date);
+        let first = *found.first().ok_or("the file has no Earth orientation")?;
+        let (start, end) = file.header.start.zip(file.header.end).filter(|h| h.1.is_finite()).ok_or("the file does not say what time it covers")?;
+        let near = |i: i64| [start.shifted_exact(TimeOffset::new(i, 0)), end.shifted_exact(if i == 0 { TimeOffset::new(0, -1) } else { TimeOffset::new(-i, 0) })];
+        let ends = (0..5).flat_map(near).map(|date| (date, first.values));
+        let mut entries = found.iter().map(|o| (o.date, o.values)).chain(ends).map(|(date, values)| {
+            let [x, y, lod, ut1_utc, ..] = values;
+            if [x, y, lod, ut1_utc].iter().any(|v| v.is_nan()) { return Err("the pole, the length of day or UT1-UTC is missing".to_string()); }
+            let [.., psi, epsilon, dx, dy] = values.map(|v| if v.is_nan() { 0.0 } else { v });
+            let [pole_x, pole_y] = if dx != 0.0 && dy != 0.0 { [dx, dy] } else { conventions.to_pole_offsets(date, [psi, epsilon]) };
+            let [dd_psi, dd_epsilon] = if psi != 0.0 && epsilon != 0.0 { [psi, epsilon] } else { conventions.to_nutation_offsets(date, [dx, dy]) };
+            Ok(EopEntry { date, ut1_utc, lod, x, y, x_rate: 0.0, y_rate: 0.0, dx: pole_x, dy: pole_y, dd_psi, dd_epsilon, itrf })
+        }).collect::<Outcome<Vec<_>>>()?;
+        entries.sort_by_key(|e| e.date);
+        entries.dedup_by_key(|e| e.date);
+        Self::new(entries, conventions, tides)
     }
 }
 
