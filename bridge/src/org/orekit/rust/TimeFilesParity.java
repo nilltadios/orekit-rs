@@ -4,6 +4,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.*;
 import java.util.stream.*;
 import org.orekit.data.*;
 import org.orekit.rust.RustDates.LeapFormat;
@@ -14,6 +15,7 @@ import org.orekit.time.*;
  * Orekit's tests, random ones, and copies of both with damage.
  */
 public final class TimeFilesParity {
+    static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     /** Reasons why only Rust refuses files: Orekit loses or invents data there without a message. */
     static final List<String> STRICTER = List.of("cannot read", "there is no bulletin", "between two tables", "are not separated", "unexpected end", "is missing", "are not in order", "after a reset", "damaged", "is not supported", "are not supported");
     static final TimeScales SCALES = DataContext.getDefault().getTimeScales();
@@ -40,17 +42,46 @@ public final class TimeFilesParity {
         return new Outcome("different", 0, name + (want == null ? ": only Rust reads it, Orekit: " + wrong : ": only Orekit reads it, Rust: " + why));
     }
 
-    /** The outcome, but a difference if Orekit does not skip the line that Rust cannot read: without this line, Orekit must read the same. */
-    static Outcome skipping(Outcome o, String name, Reader<byte[]> orekit, Reader<byte[]> rust, java.util.function.Function<byte[], byte[]> without, byte[] file) {
-        if (!o.kind().contains("only (cannot read")) return o;
-        try { rust.read(); } catch (Exception e) {
-            byte[] less = EphemerisFileParity.withoutLine(file, e.getMessage());
-            try { if (Arrays.equals(orekit.read(), without.apply(less))) return o; } catch (Exception x) { }
-            // Orekit takes "20.0 46137.1" for three numbers of LeapSecond.dat, and "1 0" or "1 ." for the last day in a line of UTC-TAI.history
-            if (e.getMessage().matches("(?s).*cannot read .*- .* \\d+ +[\\d.][\\d .]* \\d+s\\s*") || !e.getMessage().matches("(?s).*\\ds\\s*") && e.getMessage().replaceFirst(".*cannot read ", "").trim().split("\\s+").length < 7) return new Outcome("refused by Rust only (cannot read, Orekit makes up values)", 0, null);
-            return new Outcome("different", 0, name + ": Orekit does not skip the line, Rust: " + e.getMessage());
+    /** What {@code UTCTAIHistoryFilesLoader} takes for a line: it uses the start, the year of the end and the offset, but not the month and day of the end. */
+    static final Pattern HISTORY = Pattern.compile("([ \\t]*(?:\\d{4}|    )[ \\t]+(?:MONTH)\\.?[ \\t]+)([ 0-9]+)(\\.?[ \\t]*-[ \\t]+[ \\t]*(?:\\d{4}|    )[ \\t]+(?:MONTH)\\.?[ \\t]+)([ 0-9]+)(\\.?[ \\t]+\\d+s[ \\t]*)".replace("MONTH", String.join("|", MONTHS)));
+    /** What {@code AGILeapSecondFilesLoader} takes for a line: there may be nothing between two numbers. */
+    static final Pattern AGI = Pattern.compile("INT(MONTH)INTREALREALREALREAL\\s*".replace("MONTH", String.join("|", MONTHS).toUpperCase()).replace("INT", "\\s*([-+]?\\d+)\\s*").replace("REAL", "\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)"));
+
+    /** A day without the blanks that Orekit allows between it and its point. */
+    static String day(String day, String after) { return after.startsWith(".") ? day.stripTrailing() : day; }
+
+    /** The line in a good form that says what Orekit reads from it; the line itself if it is good, or if Orekit skips it. */
+    static String asRead(LeapFormat format, String line) {
+        Matcher m = (format == LeapFormat.AGI ? AGI : HISTORY).matcher(line);
+        if (!m.matches()) return line;
+        if (format == LeapFormat.AGI) return line.trim().split("\\s+").length == 7 ? line : IntStream.rangeClosed(1, 7).mapToObj(m::group).collect(Collectors.joining(" "));
+        // some months have more days, but a line for those that Rust refuses counts as a difference only up to the 28th
+        String last = m.group(4).trim().matches("0*([1-9]|1\\d|2[0-8])") ? m.group(4) : "1";
+        return m.group(1) + day(m.group(2), m.group(3)) + m.group(3) + day(last, m.group(5)) + m.group(5);
+    }
+
+    /** Whether the leap seconds that Orekit made are at increasing dates. */
+    static boolean inOrder(byte[] text) {
+        long[] dates = new String(text, StandardCharsets.UTF_8).lines().filter(l -> l.startsWith("leap|")).mapToLong(l -> Long.parseLong(l.split("[|]")[2])).toArray();
+        return IntStream.range(1, dates.length).allMatch(i -> dates[i - 1] < dates[i]);
+    }
+
+    /** For a file with lines that only Rust refuses: Orekit must skip these lines, or read them as if they were others in a good form. Without them, or with the others, Rust must read what Orekit reads from the file. */
+    static Outcome explained(LeapFormat format, String name, byte[] file, Reader<byte[]> orekit, java.util.function.Function<byte[], Reader<byte[]>> rust) throws Exception {
+        byte[] want = orekit.read();
+        boolean madeUp = false;
+        while (true) {
+            String why;
+            try {
+                if (!Arrays.equals(want, rust.apply(file).read())) return new Outcome("different", 0, name + ": Orekit does not skip a line, or read it as expected");
+                return new Outcome("refused by Rust only (" + (madeUp ? "Orekit makes up values in a line" : "Orekit skips a line") + ")", 0, null);
+            } catch (IOException e) { why = e.getMessage(); }
+            if (why.equals("the leap seconds are not in order") && !inOrder(want)) return new Outcome("refused by Rust only (Orekit makes up values in a line)", 0, null);
+            if (!why.matches("(?s)line \\d+: cannot read .*")) return new Outcome("different", 0, name + ": only Orekit reads it, Rust: " + why);
+            String line = why.replaceFirst("line \\d+: cannot read ", ""), other = asRead(format, line);
+            madeUp |= !other.equals(line);
+            file = EphemerisFileParity.withLine(file, why, other.equals(line) ? "" : other + "\n");
         }
-        return o;
     }
 
     static String excerpt(byte[] a, byte[] b) {
@@ -108,10 +139,11 @@ public final class TimeFilesParity {
         for (byte[] file : files) { if (file != files.getFirst()) all.write(0); all.writeBytes(file); }
         Reader<byte[]> orekit = () -> orekitLeaps(format, files, dates), rust = () -> RustDates.leaps(format, all.toByteArray(), dates).getBytes(StandardCharsets.UTF_8);
         Outcome o = compare(name, stricter, orekit, rust);
-        return files.size() > 1 ? o : skipping(o, name, orekit, rust, less -> orekitLeaps(format, List.of(less), dates), files.getFirst());
+        try { if (o.kind().contains("only (are not in order") && inOrder(orekit.read())) return new Outcome("different", 0, name + ": Orekit has the leap seconds in order");  } catch (Exception e) { }
+        if (!o.kind().contains("only (cannot read") || format != LeapFormat.HISTORY && format != LeapFormat.AGI) return o;
+        try { return explained(format, name, files.getFirst(), orekit, file -> () -> RustDates.leaps(format, file, dates).getBytes(StandardCharsets.UTF_8)); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
     }
 
-    static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 
     /** Some days, now and then many in a few years. */
     static List<DateComponents> days(SplittableRandom r, int from, int to) {
