@@ -1263,12 +1263,16 @@ public final class UpstreamFindings {
     }
 
     /** Jacobi polynomials, each with other parameters, from several threads. */
-    static void jacobi() {
+    static void jacobi() throws InterruptedException {
         var messages = new java.util.concurrent.ConcurrentSkipListSet<String>();
-        long failed = java.util.stream.IntStream.range(0, 160000).parallel().filter(i -> {
-            try { org.hipparchus.analysis.polynomials.PolynomialsUtils.createJacobiPolynomial(1, i / 400, i % 400); return false; } catch (RuntimeException e) { return messages.add(e.toString()) || true; }
-        }).count();
-        System.out.printf("F93  %d of 160000 Jacobi polynomials fail in several threads (varies): %s%n", failed, messages);
+        var failed = new java.util.concurrent.atomic.AtomicInteger();
+        Thread run = new Thread(() -> java.util.stream.IntStream.range(0, 160000).parallel().forEach(i -> {
+            try { org.hipparchus.analysis.polynomials.PolynomialsUtils.createJacobiPolynomial(1, i / 400, i % 400); } catch (RuntimeException e) { failed.incrementAndGet(); messages.add(e.toString()); }
+        }));
+        run.setDaemon(true);
+        run.start();
+        run.join(20000);
+        System.out.printf("F93  %s of 160000 Jacobi polynomials fail in several threads (varies): %s%s%n", failed, messages, run.isAlive() ? "; still running after 20 s" : "");
     }
 
     /** Osculating elements of DSST against numerical propagation over one revolution, with forces so weak that their square does not matter. */
@@ -1468,6 +1472,8 @@ public final class UpstreamFindings {
 
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
+        for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
+        if (args.length > 0) return;
         partials();
         shadow();
         ccsdsMessages();
@@ -1489,7 +1495,6 @@ public final class UpstreamFindings {
         gooding();
         collision();
         resonance();
-        jacobi();
         shortPeriods();
         rejectedStep();
         outlier();
@@ -1514,9 +1519,10 @@ public final class UpstreamFindings {
         worst("exp", 100, FastMath::exp, StrictMath::exp);
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
-        // last, because they leave a thread and a propagation running
+        // last, because they can leave threads running
         attitudes();
         gnssFiles();
         detectors();
+        jacobi();
     }
 }

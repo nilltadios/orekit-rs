@@ -361,6 +361,7 @@ at 23144 km with a 20x20 field. The type OSCULATING, which has all coefficients,
 **F93. DSST with tesseral harmonics can fail when several propagators run in threads.** Hipparchus' `PolynomialsUtils.createJacobiPolynomial` keeps its coefficients in a
 static `HashMap` that is not protected, and `DSSTTesseral` calls it, through `JacobiPolynomials`, with a lock for each pair of parameters only. Threads that need new polynomials at the same time
 get a `NullPointerException` now and then: some 10 of 160,000 polynomials made in four threads, and once 47 of 200 orbits in `MeanElementsParity`, which fills the table in one thread since then.
+The table can also be damaged for good: two of the runs of the same program did not end, with all threads in `HashMap.TreeNode` for minutes.
 
 **F94. The short-period terms of drag and sunlight in DSST are wrong.** Over one revolution with weak sunlight and no shadow, the osculating semi-major axis from `DSSTPropagator` differs from numerical
 propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3 the same comparison gives less than 0.01%. With an area of 1 m2 for 100 kg and a perigee at 20,000 km, the position along the orbit is wrong by
