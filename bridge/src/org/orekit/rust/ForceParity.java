@@ -182,8 +182,7 @@ public final class ForceParity {
 
     static Both draw(String kind, SplittableRandom r, Around w) {
         Crafts craft = craft(r);
-        // with a cylinder also steps from the day side into the shadow
-        var settings = r.nextBoolean() ? null : new EventDetectionSettings(uniform(r, 20, kind.equals("sunlight with a cylinder") ? 900 : 90), FastMath.pow(10, uniform(r, -9, -4)), 100);
+        var settings = r.nextBoolean() ? null : new EventDetectionSettings(uniform(r, 20, 90), FastMath.pow(10, uniform(r, -9, -4)), 100);
         return switch (kind) {
             case "Lense-Thirring" -> new Both(Force.lenseThirring(Constants.EIGEN5C_EARTH_MU), new LenseThirringRelativity(Constants.EIGEN5C_EARTH_MU, earth.getBodyFrame()));
             case "de Sitter" -> new Both(Force.deSitter(sun.getGM()), new DeSitterRelativity(CelestialBodyFactory.getEarth(), sun));
@@ -215,8 +214,12 @@ public final class ForceParity {
                 yield new Both(Force.light(REFERENCE, Shadow.cone(size, RADIUS), search(settings, Search.CONE), craft.rust), new RadiationPressureModel(settings == null
                     ? new ConicallyShadowedLightFluxModel(size, sun, RADIUS) : new ConicallyShadowedLightFluxModel(REFERENCE, size, sun, RADIUS, settings), craft.java));
             }
-            case "sunlight with a cylinder" -> new Both(Force.light(REFERENCE, Shadow.cylinder(RADIUS), search(settings, Search.CYLINDER), craft.rust), new RadiationPressureModel(settings == null
-                ? new CylindricallyShadowedLightFluxModel(sun, RADIUS) : new CylindricallyShadowedLightFluxModel(REFERENCE, sun, RADIUS, settings), craft.java));
+            case "sunlight with a cylinder" -> {
+                // also about as wide as the orbit, so that a step leads from the day side into the shadow
+                double radius = settings == null ? RADIUS : RADIUS * (1 + settings.getMaxCheckInterval().currentInterval(null, true) / 600);
+                yield new Both(Force.light(REFERENCE, Shadow.cylinder(radius), search(settings, Search.CYLINDER), craft.rust), new RadiationPressureModel(settings == null
+                    ? new CylindricallyShadowedLightFluxModel(sun, radius) : new CylindricallyShadowedLightFluxModel(REFERENCE, sun, radius, settings), craft.java));
+            }
             case "light from the Earth" -> {
                 double resolution = r.nextInt(8) == 0 ? 7 : FastMath.toRadians(uniform(r, 10, 40));
                 yield new Both(Force.rediffused(craft.rust, RADIUS, resolution, new AbsoluteDate(1981, 12, 22, TimeScalesFactory.getUTC())),
