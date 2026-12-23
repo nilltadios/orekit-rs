@@ -58,7 +58,7 @@ pub enum Interval {
 
 /// Whether to go on after an event. A restart goes on from the orbit at the event, which changes only by rounding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing }
+pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing, Restart }
 
 /// What happened: the measure became positive or negative, or the propagation was stopped by the event before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

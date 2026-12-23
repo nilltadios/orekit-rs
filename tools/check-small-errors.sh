@@ -79,6 +79,12 @@ try Attitude $q "if !forward && s.past != s.future { d.measure" "if false { d.me
 try Attitude $q "line.phase(date) != Phase::Law(if forward { s.past } else { s.future })" "line.phase(date) == Phase::Law(if forward { s.future } else { s.past })"
 try Attitude $q "line.first = Phase::Law(s.past);" "line.first = Phase::Law(self.first);"
 try Attitude $q "find(|p| p.0 <= date)" "find(|p| p.0 < date)"
+try Attitude $q "if s.duration == 0.0 { d.response = Response::Restart; } else " ""
+try Attitude $q "line.later.insert(0, (date, line.first));" "line.later.push((date, line.first));"
+try Attitude $q "if forward { line.later.push((date, Phase::Law(s.future))); }" "if forward { line.later.push((date, Phase::Law(s.past))); }"
+try Attitude src/events/search.rs "self.restarts.push((date, orbit));" ""
+try Attitude src/events/search.rs "if forward { r.0 <= date } else { date < r.0 }" "if forward { r.0 < date } else { date <= r.0 }"
+try Attitude src/events/search.rs "for l in &mut flight.live { l.restart(); }" ""
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
 m=src/measurements.rs

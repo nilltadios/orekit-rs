@@ -1,7 +1,7 @@
 //! Attitude laws that follow each other when something happens (`AttitudesSequence`), for a satellite that moves by formula.
 use super::table::between;
 use super::Motion;
-use crate::events::{Detector, Fleet, Measure, Scene, Search};
+use crate::events::{Detector, Fleet, Measure, Response, Scene, Search};
 use crate::time::Epoch;
 
 /// From one law, given by its number, to another when an event occurs.
@@ -13,7 +13,8 @@ pub struct Switch {
     pub decreasing: bool,
     pub past: usize,
     pub future: usize,
-    /// How long it takes (s). The transition starts at the event, also in a propagation backward.
+    /// How long it takes (s). The transition starts at the event, also in a propagation backward. If 0, one law replaces the other at once, and the
+    /// propagation starts anew after every event, as with `AttitudesSwitcher`.
     pub duration: f64,
     /// What it matches at both ends: 1 the rotations, 2 the rates too, 3 the accelerations too.
     pub conditions: usize,
@@ -69,9 +70,9 @@ impl Sequence<'_> {
         let forward = to >= from;
         let detectors = self.switches.iter().enumerate().map(|(k, s)| {
             let mut d = s.detector.clone();
-            if d.measure.turns() || !(s.duration > 0.0 && s.duration.is_finite()) || !(1..=3).contains(&s.conditions) { return Err(Failed::Switch(k)); }
+            if d.measure.turns() || !(s.duration >= 0.0 && s.duration.is_finite()) || !(1..=3).contains(&s.conditions) { return Err(Failed::Switch(k)); }
             // backward, the end of the transition is what comes first
-            if !forward && s.past != s.future { d.measure = Measure::Shifted { of: Box::new(d.measure), increasing: s.duration, decreasing: s.duration, keep_date: true }; }
+            if s.duration == 0.0 { d.response = Response::Restart; } else if !forward && s.past != s.future { d.measure = Measure::Shifted { of: Box::new(d.measure), increasing: s.duration, decreasing: s.duration, keep_date: true }; }
             d.measure.check(matches!(fleet, Fleet::Kepler { .. } | Fleet::Tle(_))).map_err(|_| Failed::Switch(k))?;
             Ok(d)
         }).collect::<Result<Vec<_>, _>>()?;
@@ -81,6 +82,13 @@ impl Sequence<'_> {
             let (s, date) = (&self.switches[event.event], event.t);
             let wanted = if event.increasing { s.increasing } else { s.decreasing };
             if !wanted || s.past == s.future || line.phase(date) != Phase::Law(if forward { s.past } else { s.future }) { continue; }
+            if s.duration == 0.0 {
+                if forward { line.later.push((date, Phase::Law(s.future))); } else {
+                    line.later.insert(0, (date, line.first));
+                    line.first = Phase::Law(s.past);
+                }
+                continue;
+            }
             let other = date.shifted(if forward { s.duration } else { -s.duration });
             let (start, end) = if forward { (date, other) } else { (other, date) };
             let dates = [(self.dates)(s.past, start), (self.dates)(s.future, end)];
