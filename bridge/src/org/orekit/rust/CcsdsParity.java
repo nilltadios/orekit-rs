@@ -670,6 +670,7 @@ public final class CcsdsParity {
     private static final Pattern NUMBER = Pattern.compile("(?<![\\w.:+-])-?\\d+\\.\\d+(?:[eE][-+]?\\d+)?(?![\\w.:-])");
     private static final Pattern WHOLE = Pattern.compile("(?<== )-?\\d+(?= *\\[)");
     private static final Pattern FRACTION = Pattern.compile("(?<=T\\d\\d:\\d\\d:\\d\\d)(?:\\.\\d+)?");
+    private static final Pattern SECONDS = Pattern.compile("(?<=T\\d\\d:\\d\\d:)\\d\\d(?:\\.\\d+)?");
 
     /** Other numbers of about the same size and other fractions of seconds, with any count of digits: the examples have few. */
     static byte[] renumbered(byte[] text) {
@@ -683,6 +684,8 @@ public final class CcsdsParity {
                     return random.nextBoolean() ? Double.toString(v) : String.format("%." + random.nextInt(3, 17) + "e", v);
                 });
                 line = FRACTION.matcher(line).replaceAll(m -> random.nextInt(4) == 0 ? "" : "." + String.format("%018d", random.nextLong(1_000_000_000_000_000_000L)).substring(0, random.nextInt(1, 19)));
+                // where the zero before the seconds ends
+                line = SECONDS.matcher(line).replaceAll(m -> random.nextInt(8) == 0 ? "10" : m.group());
             }
             out.append(line);
         }

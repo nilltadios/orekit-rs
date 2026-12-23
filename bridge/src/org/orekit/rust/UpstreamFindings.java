@@ -15,6 +15,7 @@ import org.orekit.control.relative.natural.CWNaturalCircumnavigation;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
@@ -1636,6 +1637,74 @@ public final class UpstreamFindings {
                 + loading.load(RustEarthFrames.EopFormat.BULLETIN_A, "bulletina-xix-001.txt", text).stream().filter(e -> e.getMjd() == 53680).map(e -> e.getUT1MinusUTC() + " s").toList());
     }
 
+    static void units() {
+        for (String text : List.of("2.5m", "10.5 km", "4294967297 m"))
+            System.out.println("F196 Unit.parse(\"" + text + "\") is " + org.orekit.utils.units.Unit.parse(text).getScale() + " m");
+        var parsed = org.orekit.utils.units.Unit.parse("deg/yr");
+        var divided = org.orekit.utils.units.Unit.DEGREE.divide("deg/yr", org.orekit.utils.units.Unit.YEAR);
+        System.out.println("F197 deg/yr parsed and divided: equal " + parsed.equals(divided) + ", same hash code " + (parsed.hashCode() == divided.hashCode()) + ", in a set of both " + new HashSet<>(List.of(parsed, divided)).size());
+        System.out.println("F203 5 ER are " + new org.orekit.utils.units.UnitsConverter(org.orekit.utils.units.Unit.parse("ER"), org.orekit.utils.units.Unit.parse("A")).convert(5) + " A");
+    }
+
+    interface Attempt { Object get() throws Exception; }
+
+    static Object outcome(Attempt a) { try { return a.get(); } catch (Exception | OutOfMemoryError e) { return e.toString(); } }
+
+    /** What {@code gzip}, which also reads .Z files, makes of a file. */
+    static byte[] gunzip(byte[] file) throws Exception {
+        Process p = new ProcessBuilder("gzip", "-dc").start();
+        Thread.startVirtualThread(() -> { try (var out = p.getOutputStream()) { out.write(file); } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); } });
+        return p.getInputStream().readAllBytes();
+    }
+
+    static void timeFiles() throws Exception {
+        TimeScale utc = TimeScalesFactory.getUTC();
+        System.out.println("F198 calendar segmented code 20 24 12 31 23 59 58 is " + outcome(() -> AbsoluteDate.parseCCSDSCalendarSegmentedTimeCode((byte) 0x50, new byte[] {0x20, 0x24, 0x12, 0x31, 0x23, 0x59, 0x58}, utc))
+            + ", 07 E8 0C 1F 17 3B 3A is " + AbsoluteDate.parseCCSDSCalendarSegmentedTimeCode((byte) 0x50, new byte[] {0x07, (byte) 0xE8, 0x0C, 0x1F, 0x17, 0x3B, 0x3A}, utc));
+        System.out.println("F199 unsegmented code with 8 bytes of a fraction: " + outcome(() -> AbsoluteDate.parseCCSDSUnsegmentedTimeCode((byte) 0x9F, (byte) 0x14, new byte[12], null)));
+        byte[] content = new byte[200_000];
+        SplittableRandom r = new SplittableRandom(1);
+        for (int i = 0; i < content.length; i++) content[i] = (byte) (i > 20 && r.nextInt(3) > 0 ? content[i - r.nextInt(1, 20)] : 'a' + r.nextInt(26));
+        for (int longest : new int[] {12, 14, 16}) for (int first : new int[] {257, 256}) {
+            byte[] file = TimeFilesParity.compressed(content, longest, new SplittableRandom(1), Integer.MAX_VALUE, first);
+            System.out.println("F200 .Z file with codes of up to " + longest + " bits" + (first == 256 ? ", not in block mode" : "") + ": gzip reads it " + Arrays.equals(gunzip(file), content)
+                + ", UnixCompressFilter " + outcome(() -> Arrays.equals(TimeFilesParity.orekitContent(file), content)));
+        }
+        byte[] accents = TimeFilesParity.compressed("a\u00e9b".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), 16, r, Integer.MAX_VALUE);
+        try (java.io.InputStream in = new UnixCompressFilter().filter(new DataSource("a.Z", () -> new java.io.ByteArrayInputStream(accents))).getOpener().openStreamOnce()) { System.out.println("F201 the bytes 97 233 98 by read(): " + in.read() + " " + in.read() + " " + in.read()); }
+        String history = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/regular-data/UTC-TAI.history"));
+        AbsoluteDate date = new AbsoluteDate(2024, 1, 1, TimeScalesFactory.getTAI());
+        for (String text : List.of(history, history.replace("37s", "37 s"))) {
+            var offsets = new UTCTAIHistoryFilesLoader.Parser().parse(new java.io.ByteArrayInputStream(text.getBytes()), "UTC-TAI.history");
+            System.out.println("F202 UTC-TAI.history" + (text.equals(history) ? "" : " with \"37 s\" in its last line") + ": TAI-UTC in 2024 is " + -TimeScales.of(offsets, (c, s) -> List.of()).getUTC().offsetFromTAI(date).toDouble() + " s");
+        }
+    }
+
+    static void filesOfArraysAndStations() throws Exception {
+        Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        String comments = DafParity.read(Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"))).getComments();
+        System.out.println("F204 spkw09_ex.bsp has comments with " + comments.length() + " characters, " + (comments.length() - comments.stripTrailing().length()) + " of them line ends after the last text");
+        byte[] file = Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"));
+        ByteBuffer numbers = ByteBuffer.wrap(file).order(file[88] == 'L' ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
+        int summaries = numbers.getInt(76);
+        numbers.putDouble(1024 * (summaries - 1) + 16, 50_000_000);
+        var memory = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = memory.getCurrentThreadAllocatedBytes();
+        System.out.println("F206 " + file.length + " bytes with a number of summaries of 50 million: " + outcome(() -> DafParity.read(file).getArrays().size() + " arrays")
+            + ", " + (memory.getCurrentThreadAllocatedBytes() - before) / 1_000_000 + " MB taken");
+        numbers.putDouble(1024 * (summaries - 1) + 16, 1).putDouble(1024 * (summaries - 1), summaries);
+        System.out.println("F206 the same with a summary record that names itself as the next one: " + outcome(() -> DafParity.read(file).getArrays().size() + " arrays"));
+        TimeScales scales = DataContext.getDefault().getTimeScales();
+        double mas = Math.toRadians(1.0 / 3_600_000);
+        String text = Files.readString(folder.resolve("sinex/cod20842-small.snx"));
+        List<EOPEntry> days = new ArrayList<>();
+        new SinexParser(scales).parse(GnssFilesParity.source("x", text)).getEopLoader(ITRFVersion.ITRF_2014).fillHistory(IERSConventions.IERS_2010.getNutationCorrectionConverter(scales), days);
+        EOPHistory history = new EOPHistory(IERSConventions.IERS_2010, 3, days, true, scales);
+        AbsoluteDate end = new AbsoluteDate(2019, 12, 19, scales.getUTC());
+        for (EOPEntry e : history.getEntries()) System.out.printf(Locale.US, "F205 entry %.0f s before the end of cod20842-small.snx: x of the pole %.3f mas%n", end.durationFrom(e.getDate()), e.getX() / mas);
+        System.out.printf(Locale.US, "F205 x of the pole 12 h before the end: %.3f mas%n", history.getPoleCorrection(end.shiftedBy(-43200)).getXp() / mas);
+    }
+
     static String iirv(org.orekit.files.iirv.IIRVMessage message) throws Exception {
         StringBuilder out = new StringBuilder();
         new org.orekit.files.iirv.StreamingIIRVFileWriter(out, org.orekit.files.iirv.IIRVMessage.IncludeMessageMetadata.ALL_VECTORS).writeIIRVMessage(message);
@@ -2642,6 +2711,9 @@ public final class UpstreamFindings {
         writtenMessages();
         writtenFiles();
         orientationFiles();
+        units();
+        timeFiles();
+        filesOfArraysAndStations();
         ephemerisFiles();
         environment();
         spaceWeather();

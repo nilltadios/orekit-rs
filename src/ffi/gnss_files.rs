@@ -26,7 +26,7 @@ unsafe fn explain(why: &str, reason: *mut u8, room: usize) {
 }
 
 /// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks,
-/// 2 for ANTEX, 3 for SINEX, 4 for SINEX biases and 5 for RINEX navigation files. On failure returns null and writes the reason, cut to
+/// 2 for ANTEX, 3 for SINEX, 4 for SINEX biases (several of these two, or one, with a zero between them) and 5 for RINEX navigation files. On failure returns null and writes the reason, cut to
 /// `room` bytes and followed by a zero, to `reason`.
 /// # Safety
 /// `bytes` must point to `len` bytes and `reason` to `room` bytes.
@@ -37,8 +37,8 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
         0 => Observations::parse(&text, utc).map(|f| GnssFile::Observations(Box::new(f))),
         1 => ClockFile::parse(&text, utc).map(|f| GnssFile::Clocks(Box::new(f))),
         2 => AntennaFile::parse(&text).map(GnssFile::Antennas),
-        3 => Sinex::parse(&text, utc).map(|f| GnssFile::Stations(Box::new(f))),
-        4 => BiasFile::parse(&text, utc).map(|f| GnssFile::Biases(Box::new(f))),
+        3 => Sinex::parse_files(text.split('\0'), utc).map(|f| GnssFile::Stations(Box::new(f))),
+        4 => BiasFile::parse_files(text.split('\0'), utc).map(|f| GnssFile::Biases(Box::new(f))),
         5 => NavigationFile::parse(&text, utc, super::gnss::last_day(ctx)).map(|f| GnssFile::Navigation(Box::new(f))),
         _ => Err("unknown kind of file".into()),
     };
@@ -181,6 +181,18 @@ pub unsafe extern "C" fn orekit_rs_clock_offsets(file: &GnssFile, clock: usize, 
         *o = file.offset(clock, samples, Epoch(TimeOffset { seconds, attos })).unwrap_or([f64::NAN; 3]);
     }
     0
+}
+
+/// Joins `n` files with clocks into one, see `ClockFile::splice`. On failure returns null and writes the reason like `orekit_rs_gnss_file_read`.
+/// # Safety
+/// `files` must point to `n` files and `reason` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_clock_splice(files: *const &GnssFile, n: usize, max_gap: f64, reason: *mut u8, room: usize) -> *mut GnssFile {
+    let clocks = unsafe { slice::from_raw_parts(files, n) }.iter().map(|f| if let GnssFile::Clocks(f) = f { Some(ClockFile::clone(f)) } else { None });
+    match clocks.collect::<Option<Vec<_>>>().ok_or("not a file with clocks".to_string()).and_then(|files| ClockFile::splice(&files, max_gap)) {
+        Ok(file) => Box::into_raw(Box::new(GnssFile::Clocks(Box::new(file)))),
+        Err(why) => { unsafe { explain(&why, reason, room); } std::ptr::null_mut() }
+    }
 }
 
 /// Phase center variations of pattern number `pattern` in `n` directions (x, y, z); NaN where there is none. Returns 0, or -1 if there is no

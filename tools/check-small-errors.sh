@@ -27,6 +27,10 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Interpolation ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
+  [[ $test == GnssFiles ]] && cases=20
+  [[ $test == Daf ]] && cases=2000
+  [[ $test == Units ]] && cases=50000
+  [[ $test == TimeFiles ]] && cases=4000
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities ]] && cases=2000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -823,4 +827,42 @@ n=src/propagation/icgem/formats.rs
 try GravityFile $n "c * (1.0 / f)" "c / f"
 try GravityFile $n "d * (1.0 / JULIAN_YEAR / factors[i])" "d * (1.0 / (JULIAN_YEAR * factors[i]))"
 try GravityFile $n "plain: !line.to_lowercase()" "plain: line.to_lowercase()"
+m=src/units.rs
+try Units $m "Fraction(1, 2) => t.scale.sqrt()" "Fraction(1, 2) => fast::pow(t.scale, 0.5)"
+try Units $m "scale: 1.0 / t.scale" "scale: t.scale"
+try Units $m "3 => fast::cbrt(s)" "3 => fast::pow(s, 1.0 / 3.0)"
+try Units $m "factor: from.scale / to.scale" "factor: from.scale * (1.0 / to.scale)"
+try Units $m "'\\u{a0}' | " ""
+m=src/time/leaps.rs
+try TimeFiles $m "unwrap_or(start.year)" "or(from_year)?"
+try TimeFiles $m "take_while(|j| **j <= first)" "take_while(|j| **j < first)"
+try TimeFiles $m "(b.1 - a.1).abs() > 0.5" "(b.1 - a.1) > 0.5"
+try TimeFiles $m "julian?.ceil()" "julian?.floor()"
+m=src/time/codes.rs
+try TimeFiles $m "b as i64 * n / d" "b as i64 * (n / d)"
+try TimeFiles $m "(time.seconds / 60).min(1439)" "(time.seconds / 60)"
+try TimeFiles $m "last.j2000_day() + number(&time[2..4])" "last.j2000_day() + 1 + number(&time[2..4])"
+m=src/compress.rs
+try TimeFiles $m "FIRST + table.entries.len() >= 1 << codes.width" "FIRST + table.entries.len() > 1 << codes.width"
+try TimeFiles $m ".div_ceil(group) * group" ".div_ceil(8) * 8"
+try TimeFiles $m "table.entries.len() < table.room" "table.entries.len() + 1 < table.room"
+m=src/daf.rs
+try Daf $m "128.. => char::from_u32(0xFF00 | b as u32).unwrap()," ""
+try Daf $m "if part.len() < COMMENT { out.push(END_OF_COMMENT); }" "if part.len() < COMMENT && i + 1 == records { out.push(END_OF_COMMENT); }"
+try Daf $m "(start / RECORD + 2) * NUMBERS + 1" "(start / RECORD + 2) * NUMBERS"
+try Daf $m "COMMENT.max(arrays.len() * size)" "arrays.len() * size"
+try Daf $m "sum::<usize>().div_ceil(NUMBERS))" "sum::<usize>() / NUMBERS + 1)"
+m=src/gnss/sinex.rs
+try GnssFiles $m "self.start.is_none() || from < self.start" "true"
+try GnssFiles $m "until.ok_or(SAME)? > self.end.ok_or(SAME)?" "until.ok_or(SAME)? >= self.start.ok_or(SAME)?"
+try GnssFiles $m "if used { *old = new.into(); }" "*old = new.into();"
+m=src/frames/eop_files.rs
+try GnssFiles $m "found.iter().map(|o| (o.date, o.values)).chain(ends)" "ends.chain(found.iter().map(|o| (o.date, o.values)))"
+try GnssFiles $m "TimeOffset::new(0, -1)" "TimeOffset::new(0, 0)"
+try GnssFiles $m "if psi != 0.0 && epsilon != 0.0" "if psi != 0.0"
+m=src/gnss/clock.rs
+try GnssFiles $m "step <= SAME_DATE" "step < 0.0"
+try GnssFiles $m "step > max_gap" "step >= max_gap"
+try GnssFiles $m "header.satellites.retain(|s| everywhere(&s.to_string()));" ""
+try GnssFiles $m "filter(|s| !s.1.1.is_empty())" "filter(|_| true)"
 exit $missed

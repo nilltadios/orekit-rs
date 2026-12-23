@@ -41,7 +41,16 @@ impl Leap {
 pub struct Utc { leaps: Vec<Leap> }
 
 /// (start, reference MJD, TAI-UTC at the reference, drift in ns/s)
-type Model = (Date, i32, TimeOffset, i64);
+pub(super) type Model = (Date, i32, TimeOffset, i64);
+
+/// Year and month of a change, reference day, TAI-UTC there in microseconds, and drift.
+#[rustfmt::skip]
+const DRIFT: [(i32, i32, i32, i64, i64); 13] = [
+    (1961, 1, 37300, 1_422_818, 15), (1961, 8, 37300, 1_372_818, 15), (1962, 1, 37665, 1_845_858, 13), (1963, 11, 37665, 1_945_858, 13),
+    (1964, 1, 38761, 3_240_130, 15), (1964, 4, 38761, 3_340_130, 15), (1964, 9, 38761, 3_440_130, 15), (1965, 1, 38761, 3_540_130, 15),
+    (1965, 3, 38761, 3_640_130, 15), (1965, 7, 38761, 3_740_130, 15), (1965, 9, 38761, 3_840_130, 15), (1966, 1, 39126, 4_313_170, 30),
+    (1968, 2, 39126, 4_213_170, 30),
+];
 
 impl Utc {
     /// Parses a USNO `tai-utc.dat` file.
@@ -56,7 +65,8 @@ impl Utc {
                 let month = f.next()?;
                 let month = MONTHS.iter().position(|m| *m == month)? as i32 + 1;
                 let date = Date::new(year, month, f.next()?.parse().ok()?)?;
-                let (_, rest) = rest.split_once("TAI-UTC=")?;
+                let (day, rest) = rest.split_once("TAI-UTC=")?;
+                if day.trim().parse::<f64>().ok()?.ceil() as i32 - 2_400_001 != date.mjd() { return None; }
                 let offset = TimeOffset::parse(rest.split_whitespace().next()?)?;
                 let (_, rest) = rest.split_once("(MJD")?;
                 let (mjd, rest) = rest.split_once(')')?;
@@ -72,12 +82,16 @@ impl Utc {
             models.push(m);
         }
         if models.is_empty() { return Err("tai-utc.dat has no entries".into()); }
-        Ok(Self::from_models(&models))
+        Self::from_models(&models)
     }
 
-    fn from_models(models: &[Model]) -> Self {
+    /// Builds the history from its parts in order. The drift until 1972 is added if they begin later.
+    pub(super) fn from_models(models: &[Model]) -> Result<Self, String> {
         let mut leaps: Vec<Leap> = Vec::with_capacity(models.len());
-        for &(date, mjd_ref, offset, slope) in models {
+        let drift = DRIFT.iter().map(|&(year, month, mjd_ref, millionths, slope)| {
+            (Date { year, month, day: 1 }, mjd_ref, TimeOffset::new(0, millionths * 1_000_000_000_000), slope)
+        });
+        for (date, mjd_ref, offset, slope) in drift.filter(|_| models[0].0.year > 1968).chain(models.iter().copied()) {
             let mjd = date.mjd();
             let midnight = tai_midnight(mjd);
             let before = leaps.last().map_or(TimeOffset::ZERO, |p| p.at_utc(mjd, TimeOffset::ZERO));
@@ -89,15 +103,18 @@ impl Utc {
             leaps.push(Leap { date: start, validity_start: start.shifted_exact(leap), mjd, leap, offset, mjd_ref, slope,
                 reference: tai_midnight(mjd_ref).shifted_exact(offset) });
         }
-        Self { leaps }
+        if leaps.is_sorted_by(|a, b| a.date < b.date) { Ok(Self { leaps }) } else { Err("the leap seconds are not in order".into()) }
     }
 
     pub fn leaps(&self) -> &[Leap] { &self.leaps }
 
     #[inline]
+    /// Orekit applies a history of one entry also to dates before it.
+    fn only(&self) -> Option<&Leap> { self.leaps.first().filter(|_| self.leaps.len() == 1) }
+
     fn active(&self, date: Epoch) -> Option<&Leap> {
         // recent dates are by far the most common, so search from the end
-        self.leaps.iter().rev().find(|l| l.date <= date)
+        self.leaps.iter().rev().find(|l| l.date <= date).or(self.only())
     }
 
     #[inline]

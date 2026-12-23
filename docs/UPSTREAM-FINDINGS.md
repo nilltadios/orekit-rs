@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F195
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F206
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -48,6 +48,8 @@ and GLONASS almanacs: the port copies F184 to F186 and answers for the dates of 
 F187 is about ambiguities: the port copies it.
 F188 to F195 are about measurements and their corrections: the port copies F188, F189 and F191 to F193, and takes the derivatives of F195 as zero; F190 and F194
 concern ways of calling that it does not have.
+F196 to F206 are about units, times, compressed files, SINEX and SPICE files: the port copies F198, F203, F204 and F205 and points as in F196, refuses the numbers of
+F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197 and F201.
 
 ## Affects results
 
@@ -572,6 +574,26 @@ though all three are the same orbit.
 divisions that round. At 1 the steps of orders 1 and 2 give 1, those of orders 3, 4 and 5 give -23, 42 and -12, and at 0.5 they give -0.56, -0.09 and -1.9
 instead of 0.5. `StateCovarianceBlender` with such a step throws where the weight is outside of 0 to 1, and is wrong elsewhere.
 
+**F196. `Unit.parse` misreads numbers without a message.** A point is a multiplication sign, so `2.5m` is 10 m, and `10.5 km` is 50 km. Whole numbers of more than 31 bits
+overflow: `4294967297 m` is 1 m.
+
+**F205. Earth orientation from a SINEX file of several days is wrong on the last day.** `Sinex.getEopLoader` puts copies of the last estimate in the five seconds before the end of the file,
+but they are copies of the first one, as the list has grown by then. For `cod20842-small.snx`, with estimates at 0 h on four days, x of the pole is 97.432 and 95.804 mas
+on the last two, and 101.379 mas in the seconds before the end, the value of the first. 12 h before the end it is 99.406 mas.
+
+**F198. Calendar segmented time codes are read as binary numbers.** CCSDS 301.0-B-4 has two decimal digits in each byte. The code `20 24 12 31 23 59 58` (hexadecimal) for
+2024-12-31T23:59:58 is refused for its month, 18, and `07 E8 0C 1F 17 3B 3A` is read as that date.
+
+**F200. Some files made by `compress` cannot be read.** `UnixCompressFilter` ends in "file is corrupted" for files made with at most 12 or 14 bits (`compress -b 12`) once their
+table has been cleared, and for all files made without block mode (`compress -C`). `gzip -dc` reads them. It skips a wrong number of bytes when the table is cleared at
+codes of 10 to 15 bits, and without block mode it takes the first new code for 257, not 256. The default, 16 bits in block mode, is read correctly.
+
+**F201. The stream of `UnixCompressFilter` can seem to end too early.** `read()` without arguments gives bytes from 128 as negative numbers: 233 is -23, and 255 is
+-1, which means the end of the stream.
+
+**F202. Leap seconds can be lost.** `UTCTAIHistoryFilesLoader` skips lines that it does not recognize. With `37 s` instead of `37s` in the last line of
+`UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same.
+
 ## Small or internal
 
 **F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
@@ -650,8 +672,6 @@ for each unit of an adjoint variable, if the control changes after 790 s.
 state there comes from a step made anew, which is not exactly at the change. With an accuracy of 1e-9 s for events, the second
 of two changes is not seen: the end moves by 546.5 instead of 690.5 m. With 1e-6 s it is 691.1 m.
 
-## Small or internal
-
 **F151. A table of tropospheric delays with a missing value is accepted, and fails later.** `FixedTroposphericDelay` compares only the first row with the
 number of elevations. Without the last value for 1500 m in `tropospheric-delay.txt`, the delay at 1000 m ends in an
 `ArrayIndexOutOfBoundsException`.
@@ -669,6 +689,20 @@ then refuses as too long. For numbers from 1e308 it throws an `ArrayIndexOutOfBo
 **F147. Navigation files read as version 2 and written as version 3 have a character with code 0** in the lines `IONOSPHERIC CORR`, where the mark for the time would be.
 
 **F148. Files with unusual headers can be read but not written.** `RinexObservationWriter` ends in a `NullPointerException` if the date in `PGM / RUN BY / DATE` has a format that was not recognized, or if a `SYS / PHASE SHIFT` line names no type.
+
+**F197. Units can be equal and have different hash codes.** `deg/yr` from `Unit.parse` and from `Unit.divide` are equal, as scales may differ by one unit in the last
+place, but a `HashSet` keeps both.
+
+**F199. Unsegmented time codes with more than 7 bytes for the fraction of a second,** which the extended preamble allows, end in an `ArrayIndexOutOfBoundsException`.
+
+**F203. The unit `ER` has the dimension of an electric current.** `UnitsConverter` turns 5 `ER` into 5 `A` and refuses to turn them into kilometres.
+
+**F204. Comments of a DAF go on after their end.** `DAFParser` stops at the end mark within a record of 1024 bytes, but adds the records after it. `spkw09_ex.bsp` has no comments,
+the mark first and then zeros, and `getComments` gives 4000 line ends.
+
+**F206. A small damaged DAF can use up all memory.** `DAFParser` does not check the number of summaries in a record against the size of the record before it asks for the memory, and it follows a
+summary record that names itself as the next one without end. Both changes to `spkw09_ex.bsp` end in an `OutOfMemoryError`.
+
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.

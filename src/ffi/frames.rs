@@ -1,6 +1,7 @@
 //! Earth frames of all IERS conventions, ITRF realizations and local orbital frames for the C interface.
 //!
 //! A change of frame is 13 doubles: quaternion, angular velocity, translation and its velocity.
+use super::gnss_files::GnssFile;
 use super::Context;
 use crate::frames::{map_dates, Conventions, Earth, EarthFrame, Eop, EopFormat, ItrfVersion, ItrfVersions, Spin, Transform};
 use crate::lof::Lof;
@@ -107,6 +108,22 @@ pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: 
         let parts: Vec<&str> = files.split('\0').collect();
         let eop = Eop::parse_files(parts.chunks_exact(2).map(|p| (p[0], p[1])), format, &utc, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, &ItrfVersions::parse(&versions)?)?;
         Ok::<_, String>(Earth { eop, utc })
+    };
+    match earth() {
+        Ok(earth) => Box::into_raw(Box::new(Context { earth })),
+        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+    }
+}
+
+/// Like `orekit_rs_context_files`, with the Earth orientation of a SINEX file that was read before, for the realization of the ITRF of the year `itrf`.
+/// # Safety
+/// `message` must point to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_context_sinex(ctx: &Context, file: &GnssFile, year: i32, tides: i32, itrf: i32, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Context {
+    let earth = || {
+        let GnssFile::Stations(file) = file else { return Err("not a SINEX file with stations".to_string()) };
+        let eop = Eop::from_sinex(file, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, ItrfVersion::from_year(itrf).ok_or("unknown ITRF")?)?;
+        Ok(Earth { eop, utc: ctx.earth.utc.clone() })
     };
     match earth() {
         Ok(earth) => Box::into_raw(Box::new(Context { earth })),

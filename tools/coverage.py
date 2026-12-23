@@ -7,12 +7,12 @@ import collections, pathlib, re, sys
 
 PORTED = """
 time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
-  UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel
+  UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel UTCTAIHistoryFilesLoader UTCTAIBulletinAFilesLoader AGILeapSecondFilesLoader UtcTaiOffsetLoader CcsdsSegmentedTimeCode CcsdsUnsegmentedTimeCode AbstractCcsdsTimeCode
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
   RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.5 OriginTransformProvider=.5 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.6 TopocentricTransformProvider=.5
   L1TransformProvider=.5 L2TransformProvider=.5 CR3BPRotatingTransformProvider=.5 CR3BPRotatingFrame LocalMagneticFieldFrame=.5
 utils: AbstractMultipleShooting=.7 LagrangianPoints FrameAdapter=.5 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator TimeStampedAngularCoordinatesHermiteInterpolator AbsolutePVCoordinatesHermiteInterpolator=.8 SortedListTrimmer OccultationEngine TrackingCoordinates AngularCoordinates=.6 WaypointPVBuilder=.9 AggregatedPVCoordinatesProvider=.4 SecularAndHarmonic
-data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
+data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments UnixCompressFilter
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.6 GeodeticPoint=.7 PredefinedIAUPoles=.5 IAUPole=.5 JPLCelestialBody=.6 JPLInertialTransformProvider=.5 JPLRotatingTransformProvider=.6
   CR3BPSystem CR3BPFactory Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5
 orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 EquinoctialOrbit=.8 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
@@ -21,6 +21,7 @@ models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction Dive
 orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
 propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.6 CR3BPMultipleShooter STMEquations
 propagation/integration: AbstractIntegratedPropagator=.3 IntegratedEphemeris=.6
+utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
 propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
@@ -146,6 +147,7 @@ files/iirv/terms: CheckSumTerm CoordinateSystemTerm CrossSectionalAreaTerm DataS
   MessageSourceTerm MessageStartConstantTerm MessageTypeTerm OriginatorRoutingIndicatorTerm OriginIdentificationTerm PositionVectorComponentTerm RoutingIndicatorTerm SequenceNumberTerm
   SolarReflectivityCoefficientTerm SpareConstantTerm SupportIdCodeTerm TransferTypeConstantTerm VectorEpochTerm VectorTypeTerm VehicleIdCodeTerm VelocityVectorComponentTerm
 files/iirv/terms/base: DoubleValuedIIRVTerm IIRVVectorTerm=.8 LongValuedIIRVTerm StringValuedIIRVTerm ConstantValuedIIRVTerm
+files/spice/binary/daf/generic: DAF DAFArray DAFArraySummary DAFConstants DAFFileRecord DAFNameRecord DAFParser DAFSummaryRecord DAFWriter
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
 files/stk: STKEphemerisFile=.5 STKEphemerisFileParser=.8
 files/general: EphemerisSegmentPropagator=.5
@@ -179,10 +181,10 @@ files/rinex/observation: RinexObservationWriter RinexObservationParser RinexObse
   GlonassSatelliteChannel
 files/rinex/clock: RinexClockWriter RinexClockParser=.9 RinexClock=.5 RinexClockHeader=.4 ClockDataLine ClockDataType ClockLabel Receiver ReferenceClock
 files/rinex/utils: ParsingUtils=.8 BaseRinexWriter RinexFileType
-files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 SinexBiasParser SinexBiasParseInfo SinexBias BiasDescription BiasDescriptionPredicate BiasSolutionPredicate
+files/sinex: SinexParser Sinex AbstractSinexParser SinexParseInfo SinexBiasParser SinexBiasParseInfo SinexBias BiasDescription BiasDescriptionPredicate BiasSolutionPredicate
   EopPredicate PsdPredicate SingleLineBlockPredicate StationPredicate Station=.7 ParseInfo=.7 LineParser BlockParser VersionParser FooterParser IgnoredBlockParser IgnoredBlockContentPredicate
   AntennaKey DifferentialSignalBias ObservableSpecificSignalBias SatelliteDifferentialSignalBias SatelliteObservableSpecificSignalBias StationDifferentialSignalBias
-  StationObservableSpecificSignalBias SinexEopEntry=.7
+  StationObservableSpecificSignalBias SinexEopEntry
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType AbstractSingleFrequencyCombination PhaseMinusCodeCombination GRAPHICCombination
   Phase=.8 AbstractOneWayGNSS=.8 OneWayGNSSRange=.8 OneWayGNSSRangeRate=.8 OneWayGNSSPhase=.8 AbstractInterSatellitesMeasurement=.8 InterSatellitesPhase=.8 InterSatellitesOneWayRangeRate=.8

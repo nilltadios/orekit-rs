@@ -2,7 +2,7 @@
 //!
 //! Orekit skips records that it cannot read, such as those with a number like `1.0e-5` or a velocity with flags, forgets a velocity without a position and a
 //! clock rate without a clock, and takes a file that ends early for a whole one. Here all these are errors.
-use crate::ccsds::units::Unit;
+use crate::units::Unit;
 use crate::ephemeris::number;
 use crate::gnss::SatId;
 use crate::math::Rotation;

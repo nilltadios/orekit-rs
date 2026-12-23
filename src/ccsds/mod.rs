@@ -1,7 +1,6 @@
 //! CCSDS messages other than ephemerides, as `KEY = value` text or XML, with the contents that Orekit reads.
 pub(crate) mod names;
 pub(crate) mod token;
-pub(crate) mod units;
 pub(crate) mod write;
 mod acm;
 mod aem;

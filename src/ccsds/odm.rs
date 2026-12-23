@@ -94,7 +94,7 @@ impl Message for Omm {
                 let size = if theory.contains("SGP") || theory.contains("SDP") { "MEAN_MOTION" } else { "SEMI_MAJOR_AXIS" };
                 out.required(b, &["EPOCH", size, "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER"])?;
                 let anomaly = b.number("TRUE_ANOMALY").or(b.number("MEAN_ANOMALY")).ok_or("MEAN_ANOMALY is missing")?;
-                out.number("MEAN_ANOMALY", anomaly / super::units::DEGREE, "deg");
+                out.number("MEAN_ANOMALY", anomaly / crate::units::DEGREE, "deg");
                 out.others(b, &["GM"]);
                 out.exit();
             }

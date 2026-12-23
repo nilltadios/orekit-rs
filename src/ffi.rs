@@ -27,6 +27,8 @@ mod control;
 mod conversion;
 mod crd;
 mod covariance;
+mod daf;
+mod dates;
 mod dsst;
 mod earth_models;
 mod elements;
@@ -52,10 +54,11 @@ mod tessellation;
 mod three_body;
 mod stored;
 mod tides;
+mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 44;
+pub const ABI_VERSION: i32 = 45;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

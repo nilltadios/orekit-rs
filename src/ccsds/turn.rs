@@ -488,7 +488,7 @@ impl Kind {
 
     /// SI values of the units of the columns.
     pub fn units(self) -> &'static [f64] {
-        const D: f64 = super::units::DEGREE;
+        const D: f64 = crate::units::DEGREE;
         match self {
             Self::Quaternion => &[1.0; 4],
             Self::QuaternionDerivative => &[1.0; 8],

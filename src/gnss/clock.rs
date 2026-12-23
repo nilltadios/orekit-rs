@@ -14,6 +14,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 const VERSIONS: [f64; 5] = [2.00, 3.00, 3.01, 3.02, 3.04];
+/// Lines of joined files that are no more apart (s) are for the same date.
+const SAME_DATE: f64 = 1.0e-6;
 /// Years of the ITRF versions that a name such as IGS14 can stand for.
 const ITRF: [i32; 14] = [2020, 2014, 2008, 2005, 2000, 1997, 1996, 1994, 1993, 1992, 1991, 1990, 1989, 1988];
 
@@ -112,6 +114,59 @@ impl ClockFile {
             State::More(_) => Err("the RINEX clock file ends within a clock".into()),
             _ => Err("the RINEX clock file ends within its header".into()),
         }
+    }
+
+    /// Joins files into one with the clocks that all of them have, and the header of the earliest. The first line of a file replaces the last one of the file before if they have the same date.
+    /// At most `max_gap` seconds may be between two lines of a clock.
+    ///
+    /// Refused, although Orekit joins them by leaving out lines or a whole file: files that start at the same date or overlap, and those with two lines of a clock for one date
+    /// or not in the order of time.
+    pub fn splice(files: &[Self], max_gap: f64) -> Result<Self, String> {
+        let start = |f: &Self| f.lines.iter().map(|l| l.date).min().unwrap_or(Epoch(TimeOffset::POS_INFINITY));
+        let mut sorted: Vec<_> = files.iter().map(|f| (start(f), f)).collect();
+        sorted.sort_by_key(|f| f.0);
+        if sorted.windows(2).any(|w| w[0].0 == w[1].0) { return Err("two clock files start at the same date".into()); }
+        let first = sorted.first().ok_or("no clock files to join")?.1;
+        let mut joined = Self { header: first.header.clone(), comments: first.comments.clone(), ..Self::default() };
+        let header = &mut joined.header;
+        header.references.clear();
+        for (_, file) in &sorted {
+            let spans = &file.header.references;
+            for (i, (start, list)) in spans.iter().enumerate().filter(|s| !s.1.1.is_empty()) {
+                add_span(&mut header.references, *start, spans.get(i + 1).map_or(Epoch(TimeOffset::POS_INFINITY), |s| s.0), list.clone());
+            }
+        }
+        let everywhere = |name: &str| sorted.iter().all(|f| f.1.find(name).is_some());
+        header.stations.retain(|s| everywhere(&s.name));
+        header.satellites.retain(|s| everywhere(&s.to_string()));
+        let names: Vec<String> = header.stations.iter().map(|s| s.name.clone()).chain(header.satellites.iter().map(|s| s.to_string())).collect();
+        for name in names { joined.append(name, &sorted, max_gap)?; }
+        Ok(joined)
+    }
+
+    /// Adds a clock with its lines of all files.
+    fn append(&mut self, name: String, files: &[(Epoch, &Self)], max_gap: f64) -> Result<(), String> {
+        let (clock, start) = (self.clocks.len() as u32, self.lines.len() as u32);
+        for (_, file) in files {
+            let index = file.find(&name).map(|i| i as u32);
+            for (i, line) in file.lines.iter().filter(|l| Some(l.clock) == index).enumerate() {
+                if let Some(last) = self.lines[start as usize..].last() {
+                    let step = line.date.since(last.date);
+                    if step > max_gap { return Err(format!("{name} has no data for {step} s, more than allowed")); }
+                    if step < -SAME_DATE { return Err(format!("the lines of {name} are not in the order of time, or the clock files overlap")); }
+                    if step <= SAME_DATE {
+                        if i > 0 { return Err(format!("two lines of {name} for the same date")); }
+                        self.lines.pop();
+                    }
+                }
+                let values = &file.values[line.start as usize..][..line.values as usize];
+                self.lines.push(ClockLine { start: self.values.len() as u32, clock, ..*line });
+                self.values.extend(values);
+            }
+        }
+        self.order.extend(start..self.lines.len() as u32);
+        self.clocks.push(Clock { name, lines: start..self.lines.len() as u32 });
+        Ok(())
     }
 
     pub fn find(&self, name: &str) -> Option<usize> { self.clocks.iter().position(|c| c.name == name) }
@@ -346,14 +401,7 @@ impl<'a> Reader<'a> {
         if self.references.is_empty() { return Some(()); }
         let (start, end) = self.time?;
         if start >= end { return self.refuse("reference clocks whose time ends before it starts"); }
-        let spans = &mut self.file.header.references;
-        let after = spans.iter().rev().find(|s| s.0 <= end).map_or(Vec::new(), |s| s.1.clone());
-        let mut later = spans.split_off(spans.partition_point(|s| s.0 < start));
-        later.retain(|s| s.0 > end);
-        if spans.is_empty() && start.0 != TimeOffset::NEG_INFINITY { spans.push((Epoch(TimeOffset::NEG_INFINITY), Vec::new())); }
-        spans.push((start, std::mem::take(&mut self.references)));
-        if end.0 != TimeOffset::POS_INFINITY { spans.push((end, after)); }
-        spans.append(&mut later);
+        add_span(&mut self.file.header.references, start, end, std::mem::take(&mut self.references));
         Some(())
     }
 
@@ -423,6 +471,17 @@ impl<'a> Reader<'a> {
         }
         file
     }
+}
+
+/// Lets `list` hold between two dates, whatever was there before.
+fn add_span(spans: &mut Vec<(Epoch, Vec<Reference>)>, start: Epoch, end: Epoch, list: Vec<Reference>) {
+    let after = spans.iter().rev().find(|s| s.0 <= end).map_or(Vec::new(), |s| s.1.clone());
+    let mut later = spans.split_off(spans.partition_point(|s| s.0 < start));
+    later.retain(|s| s.0 > end);
+    if spans.is_empty() && start.0 != TimeOffset::NEG_INFINITY { spans.push((Epoch(TimeOffset::NEG_INFINITY), Vec::new())); }
+    spans.push((start, list));
+    if end.0 != TimeOffset::POS_INFINITY { spans.push((end, after)); }
+    spans.append(&mut later);
 }
 
 /// Whether Orekit finds a frame for the name; only those with a year can fail.
