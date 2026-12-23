@@ -84,7 +84,8 @@ fn parse_time(text: &[u8]) -> Option<(i32, i32, TimeOffset, i32)> {
             let n = rest.iter().take_while(|c| c.is_ascii_digit()).count();
             if n == 0 { return None; }
             // digits beyond the attoseconds are dropped
-            second.attos = (0..18).fold(0, |v, i| 10 * v + if i < n { (rest[i] - b'0') as i64 } else { 0 });
+            let used = &rest[..n.min(18)];
+            second.attos = used.iter().fold(0, |v, c| 10 * v + (c - b'0') as i64) * 10_i64.pow(18 - used.len() as u32);
             t = &rest[n..];
         }
     }

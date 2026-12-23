@@ -13,6 +13,8 @@ memory. Java Orekit (`$OREKIT_REPO`, see `tools/env.sh`) is the reference and is
   Java `new Frame(gcrf, new ExactEarth(false), "exact ITRF")`.
 - Where Orekit has a bug, match it, and record it in `docs/UPSTREAM-FINDINGS.md` with a Java-only reproduction in
   `UpstreamFindings.java`. Describe the problem, not a fix. Only write down what the reproduction shows.
+  On a branch, number new findings `NEW-1`, `NEW-2`, …; the merge gives them their numbers. Single letters are not safe: `C1`
+  and `E1` are also gravity coefficients, satellites and signals.
 
 ## Checking
 

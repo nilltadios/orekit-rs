@@ -30,6 +30,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
 | Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
+| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM and OCM (text and XML; all but APM and OCM written as text); attitudes between those of an AEM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
@@ -48,7 +49,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
 bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, estimation, most file
-formats (among them the other CCSDS messages, OEM written as XML, and CPF and STK written at all), geographic zones and footprints, magnetic field
+formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF and STK written at all), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
@@ -82,6 +83,14 @@ states are given in the frame of the file only. Files where Orekit skips or inve
 refused too: OEM segments without states, incomplete covariances and state vectors, CPF lines that are unknown or in the
 wrong place, STK files whose number of points is not the announced one.
 
+Limits of the other CCSDS messages: the time systems GMST, MET, MRT, SCLK and UT1 are refused. Frames and centres are given
+by name, and attitudes from the outer frame that a message names; nothing is converted. States of an OCM become coordinates only if they are Cartesian, Keplerian or
+equinoctial, and there is no interpolation between them. Refused, although Orekit reads them with data missing, repeated or made up: messages without
+data; TDM, AEM and OCM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
+incomplete attitudes in an AEM; APM without `EPOCH`; CDM without `MISS_DISTANCE` or with user-defined parameters in several objects;
+keys after the first line of a table in an OCM. A message without `CREATION_DATE` cannot be written, where
+Orekit puts in the present time.
+
 ## Running it
 
 Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools/env.sh` says where they are.
@@ -92,17 +101,18 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/quick.sh TidesParity ...` | rebuild in seconds while working and compare the named parts with Java; same bits, slower library |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
+| `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-arch.sh` | the same for each x86-64 level this CPU has |
+| `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
-| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `PiecesBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
@@ -172,10 +182,15 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Lambert's problem, 1 thread | 570 ns | 424 ns | 1.3 |
 | SP3 file of 1.7 MB: reading | 28.7 ms | 4.3 ms | 6.7 |
 | SP3: one interpolated point, 1 thread | 575 ns | 116 ns | 5.0 |
+| CDM, 5 kB of text: reading | 0.31 ms | 0.034 ms | 9 |
+| TDM of 100,000 observations, 4.8 MB: reading | 378 ms | 27.5 ms | 14 |
+| Same: writing | 60 ms | 22 ms | 2.7 |
+| AEM of 50,000 quaternions, 3.6 MB: reading | 109 ms | 14.5 ms | 8 |
+| OCM of 50,000 states, 5.2 MB: reading | 134 ms | 19.4 ms | 7 |
 | Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
 
 The rows from Keplerian orbits down are printed by the parity tests, those with matrices by `PartialsBench`, those about 128 and 32
-satellites by `EventBench`, the ones above them by `PiecesBench`.
+satellites by `EventBench`, those of CCSDS messages (the best of at least ten runs) by `CcsdsBench`, the ones above them by `PiecesBench`.
 
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 4.5 against 1.9 ms for passes),
 because it evaluates 1,312 nutation terms at every date it needs. Searches for events look for sign changes with interpolated frames and compute exact ones only around

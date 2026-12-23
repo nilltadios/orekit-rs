@@ -1,0 +1,435 @@
+//! Attitude ephemeris messages: attitudes of satellites as tables of quaternions, angles or spin axes.
+use super::block::{date, free, integer, upper, Block, Context, Key, Table, Type, Value};
+use super::dump::{Columns, Dump, Message};
+use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::names::FrameName;
+use super::token::*;
+use super::turn::{Kind as Sort, Layout, Motion, Order, Sample, KINDS, MOST_CONDITIONS};
+use super::units::Unit;
+use super::write::Writer;
+use super::Header;
+use crate::ephemeris::{push_number, window};
+use crate::time::{Epoch, Utc};
+use std::borrow::Cow;
+
+#[derive(Clone, Debug)]
+pub struct Aem { pub header: Header, pub segments: Vec<Attitudes> }
+
+/// Attitudes of a satellite, from the outer frame to its own axes.
+#[derive(Clone, Debug)]
+pub struct Attitudes {
+    pub metadata: Block,
+    pub comments: Vec<String>,
+    pub(super) layout: Layout,
+    pub epochs: Vec<Epoch>,
+    /// The first `width` numbers of [`Motion::to_array`] for each date; the others are zero.
+    pub values: Vec<f64>,
+    pub width: usize,
+    /// Dates and values by date if the message has them in another order.
+    sorted: Option<(Vec<Epoch>, Vec<f64>)>,
+}
+
+/// What every attitude message says about its satellite.
+pub(super) const METADATA_KEYS: [Key; 4] = [Key::new("TIME_SYSTEM", Type::TimeSystem), free("OBJECT_NAME"), Key::new("CENTER_NAME", Type::Center), upper("OBJECT_ID")];
+static METADATA: Table = Table::new("metadata", &[
+    METADATA_KEYS[0], METADATA_KEYS[1], METADATA_KEYS[2], METADATA_KEYS[3],
+    Key::new("REF_FRAME_A", Type::Frame(&[Celestial, Orbit, Spacecraft])).open(), Key::new("REF_FRAME_B", Type::Frame(&[Celestial, Orbit, Spacecraft])).open(),
+    Key::new("ATTITUDE_DIR", Type::Test(|t| Some(t.chars().next()? == 'A'))).open(), date("START_TIME"), date("STOP_TIME"), date("USEABLE_START_TIME"),
+    date("USEABLE_STOP_TIME"), Key::new("ATTITUDE_TYPE", Type::Named(KINDS)), Key::new("QUATERNION_TYPE", Type::Test(|t| Some(t == "FIRST"))),
+    Key::new("EULER_ROT_SEQ", Type::RotationOrder), Key::new("RATE_FRAME", Type::Test(|t| Some(t.chars().last()? == 'A'))),
+    Key::new("ANGVEL_FRAME", Type::Frame(&[Celestial, Orbit, Spacecraft])).open(), upper("INTERPOLATION_METHOD"), integer("INTERPOLATION_DEGREE"),
+]);
+
+static FORMAT: Format = Format { root: "aem", version: "CCSDS_AEM_VERS", what: "an attitude ephemeris message", since: [2.0, 2.0], then: State::Structure };
+
+const LINES: u8 = 0;
+/// Attitudes in XML, and what is in one.
+const PARTS: u8 = 1;
+const ENTRY: u8 = 2;
+
+struct Reader<'u> {
+    core: Core<'u>,
+    metadata: Option<Block>,
+    /// How the lines are to be read, once the first of them was found.
+    layout: Option<Layout>,
+    open: bool,
+    comments: Comments,
+    epochs: Vec<Epoch>,
+    values: Vec<f64>,
+    width: usize,
+    entry: Option<Entry>,
+    segments: Vec<Attitudes>,
+}
+
+/// An attitude in XML.
+struct Entry { epoch: Option<Epoch>, values: [f64; 8] }
+
+impl Aem {
+    /// Orekit drops comments between attitudes and a last segment without DATA_STOP, and leaves attitudes with missing
+    /// numbers undefined; here these are errors.
+    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+        let mut r = Reader {
+            core: Core::new(bytes, &FORMAT, utc), metadata: None, layout: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
+            entry: None, segments: Vec::new(),
+        };
+        r.read(bytes)?;
+        if r.metadata.is_some() || r.open { return Err("the last segment is incomplete".into()); }
+        if r.segments.is_empty() { return Err("message without data".into()); }
+        Ok(Self { header: r.core.finish_header(), segments: r.segments })
+    }
+
+    /// Attitude of a satellite, by its identifier or else its name, interpolated as Orekit does: the rotation goes from the
+    /// outer frame of the segment to the axes of the spacecraft, but for messages that give rotations in the other direction
+    /// Orekit inverts them once too often. Fails for an unknown satellite or if there are too few attitudes; None outside
+    /// of their dates.
+    pub fn attitude(&self, satellite: &str, date: Epoch) -> Result<Option<Motion>, String> {
+        let mut found: Option<(Epoch, &Attitudes)> = None;
+        for s in self.segments.iter().filter(|s| s.satellite() == satellite) {
+            let start = s.check()?;
+            // the latest start before the date, or else the earliest; of two that are the same, the segment that comes last
+            let better = |old: Epoch| match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new };
+            if found.is_none_or(|(old, _)| better(old)) { found = Some((start, s)); }
+        }
+        found.ok_or("no such satellite")?.1.at(date)
+    }
+}
+
+impl Message for Aem {
+    fn dump(&self, out: &mut Dump) {
+        out.header(&self.header);
+        for s in &self.segments {
+            out.block(&s.metadata);
+            out.section("data");
+            out.comments(&s.comments);
+        }
+    }
+
+    fn write(&self, utc: &Utc) -> Result<String, String> {
+        let attitudes: usize = self.segments.iter().map(|s| s.epochs.len()).sum();
+        let mut out = Writer::new(20, 2000 * (1 + self.segments.len()) + 200 * attitudes, utc);
+        out.header(&FORMAT, &self.header)?;
+        self.segments.iter().try_for_each(|s| s.write(&mut out, self.header.version))?;
+        Ok(out.text)
+    }
+
+    fn columns(&self, i: usize) -> Option<Columns<'_>> {
+        self.segments.get(i).map(|s| Columns { epochs: &s.epochs, kinds: &[], values: &s.values, width: s.width })
+    }
+}
+
+impl Attitudes {
+    fn write(&self, out: &mut Writer, version: f64) -> Outcome {
+        self.write_metadata(out, version)?;
+        out.line("DATA_START");
+        out.comments(&self.comments);
+        let units = self.layout.kind.units();
+        for (&epoch, row) in self.epochs.iter().zip(self.values.chunks_exact(self.width)) {
+            let (values, _) = self.layout.values(Motion::from_slice(row))?;
+            out.push_date(epoch);
+            for (v, unit) in values.iter().zip(units) {
+                out.text.push(' ');
+                push_number(&mut out.text, v / unit);
+            }
+            out.text.push('\n');
+        }
+        out.line("DATA_STOP");
+        Ok(())
+    }
+
+    fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
+        let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
+        check_metadata(m, version)?;
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
+        out.line("META_START");
+        out.comments(m.comments());
+        out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
+        out.others(m, &["CENTER_NAME"]);
+        out.required(m, &["REF_FRAME_A", "REF_FRAME_B"])?;
+        if old { out.entry("ATTITUDE_DIR", if m.flag("ATTITUDE_DIR") == Some(false) { "B2A" } else { "A2B" }); }
+        out.required(m, &["TIME_SYSTEM", "START_TIME"])?;
+        out.others(m, &["USEABLE_START_TIME", "USEABLE_STOP_TIME"]);
+        out.required(m, &["STOP_TIME"])?;
+        // the first of two texts for the same kind is that of version 1
+        let mut texts = KINDS.iter().filter(|k| k.1 == kind).map(|k| k.0);
+        out.entry("ATTITUDE_TYPE", if old { texts.next() } else { texts.next_back() }.ok_or("ATTITUDE_TYPE is missing")?);
+        if old && matches!(kind, "QUATERNION" | "QUATERNION_DERIVATIVE" | "QUATERNION_ANGVEL") { out.entry("QUATERNION_TYPE", if self.layout.scalar_first { "FIRST" } else { "LAST" }); }
+        if kind.starts_with("EULER") || kind == "QUATERNION_EULER_RATES" {
+            let order = m.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing")?;
+            if old { out.entry("EULER_ROT_SEQ", &order.replace('X', "1").replace('Y', "2").replace('Z', "3")); } else { out.entry("EULER_ROT_SEQ", order); }
+        }
+        if old && kind == "EULER_ANGLE_DERIVATIVE" { out.entry("RATE_FRAME", if m.flag("RATE_FRAME") == Some(true) { "REF_FRAME_A" } else { "REF_FRAME_B" }); }
+        if kind.ends_with("ANGVEL") { out.required(m, &["ANGVEL_FRAME"])?; }
+        if m.get("INTERPOLATION_METHOD").is_some() {
+            out.others(m, &["INTERPOLATION_METHOD"]);
+            out.entry("INTERPOLATION_DEGREE", &(self.samples() - 1).to_string());
+        }
+        out.line("META_STOP");
+        Ok(())
+    }
+
+    pub fn satellite(&self) -> &str { self.metadata.text("OBJECT_ID").filter(|id| *id != "UNKNOWN").or(self.metadata.text("OBJECT_NAME")).unwrap_or("UNKNOWN") }
+
+    /// First date for which the attitudes are meant.
+    fn start(&self) -> Option<Epoch> { self.metadata.date("USEABLE_START_TIME").or(self.metadata.date("START_TIME")) }
+
+    fn samples(&self) -> i64 { self.metadata.integer("INTERPOLATION_DEGREE").unwrap_or(1) as i64 + 1 }
+
+    /// The start, if the segment can be interpolated.
+    fn check(&self) -> Outcome<Epoch> {
+        let (n, found) = (self.samples(), self.epochs.len());
+        if n < 1 || n > found as i64 { return Err(format!("interpolation through {n} attitudes in a segment of {found}")); }
+        if n as usize * 2 > MOST_CONDITIONS { return Err(format!("interpolation through {n} attitudes is not supported")); }
+        self.start().ok_or_else(|| "START_TIME is missing".into())
+    }
+
+    fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
+        let (epochs, values) = self.sorted.as_ref().map_or((&self.epochs, &self.values), |(e, v)| (e, v));
+        let Some(near) = window(epochs, self.samples() as usize, date, |e| *e) else { return Ok(None) };
+        let first = (near.as_ptr() as usize - epochs.as_ptr() as usize) / size_of::<Epoch>();
+        let rows = values[first * self.width..].chunks_exact(self.width);
+        let mut samples = [Sample { dt: 0.0, gap: 0.0, motion: Motion::from_slice(&[]) }; MOST_CONDITIONS / 2];
+        let samples = samples.get_mut(..near.len()).ok_or("too many attitudes")?;
+        let mut previous = near[0];
+        for ((s, &epoch), row) in samples.iter_mut().zip(near).zip(rows) {
+            *s = Sample { dt: epoch.since(date), gap: epoch.since(previous), motion: Motion::from_slice(row) };
+            previous = epoch;
+        }
+        let found = Motion::interpolate(samples, self.layout.kind.has_rates());
+        Ok(found.map(|m| if self.layout.to_body { m } else { m.revert() }))
+    }
+
+    /// Number `i` of the attitudes in the order of the message.
+    pub fn motion(&self, i: usize) -> Motion { Motion::from_slice(&self.values[i * self.width..(i + 1) * self.width]) }
+}
+
+/// Reads the key REF_FRAME_B, of which the kinds of frames depend on the other frame.
+pub(super) fn second_frame(block: &mut Block, t: &Token) -> Outcome {
+    let first = block.frame("REF_FRAME_A").ok_or("REF_FRAME_A is missing")?;
+    let allowed: &[_] = if first.kind == Spacecraft { &[Celestial, Orbit] } else { &[Spacecraft] };
+    block.set("REF_FRAME_B", Value::Frame(FrameName::read(frame_text(t.content), allowed)));
+    Ok(())
+}
+
+/// Checks both frames and their direction; one of them has to be that of the spacecraft.
+pub(super) fn check_frames(block: &Block, direction: &str, version: f64) -> Outcome {
+    block.require(&["REF_FRAME_A", "REF_FRAME_B"])?;
+    let spacecraft = |name: &str| block.frame(name).is_some_and(|f| f.kind == Spacecraft);
+    if spacecraft("REF_FRAME_A") == spacecraft("REF_FRAME_B") { return Err("one of both frames has to be that of the spacecraft".into()); }
+    if version < 2.0 { block.require(&[direction]) }
+        else if block.flag(direction) == Some(false) { Err(format!("{direction} has a value that is not allowed in this version of the format")) } else { Ok(()) }
+}
+
+/// Whether the rotations go from the outer frame to the spacecraft.
+pub(super) fn to_body(block: &Block, direction: &str) -> Outcome<bool> {
+    Ok(block.flag(direction).unwrap_or(true) == (block.frame("REF_FRAME_B").ok_or("REF_FRAME_B is missing")?.kind == Spacecraft))
+}
+
+/// What must be there at the end of the metadata, and when they are written: without a line for the end they can be read unchecked.
+fn check_metadata(m: &Block, version: f64) -> Outcome {
+    m.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"])?;
+    check_frames(m, "ATTITUDE_DIR", version)?;
+    m.require(&["ATTITUDE_TYPE", "START_TIME", "STOP_TIME"])?;
+    match m.text("ATTITUDE_TYPE") {
+        Some("QUATERNION" | "QUATERNION_DERIVATIVE") if version < 2.0 => m.require(&["QUATERNION_TYPE"])?,
+        Some("EULER_ANGLE_DERIVATIVE") if version < 2.0 => m.require(&["RATE_FRAME"])?,
+        Some("QUATERNION_ANGVEL") if version >= 2.0 => m.require(&["ANGVEL_FRAME"])?,
+        _ => {}
+    }
+    if let Some("EULER_ANGLE" | "EULER_ANGLE_DERIVATIVE") = m.text("ATTITUDE_TYPE") { m.require(&["EULER_ROT_SEQ"])?; }
+    if version >= 2.0 && m.flag("QUATERNION_TYPE") == Some(true) { return Err("QUATERNION_TYPE is not allowed in this version of the format".into()); }
+    Ok(())
+}
+
+impl Reader<'_> {
+    fn layout(&mut self) -> Outcome<Layout> {
+        if let Some(layout) = self.layout { return Ok(layout); }
+        let m = self.metadata.as_ref().filter(|_| self.open).ok_or("data without metadata")?;
+        let body_rate = m.flag("RATE_FRAME").unwrap_or(false) != (m.frame("REF_FRAME_A").ok_or("REF_FRAME_A is missing")?.kind == Spacecraft);
+        let layout = Layout {
+            kind: m.text("ATTITUDE_TYPE").and_then(Sort::new).ok_or("ATTITUDE_TYPE is missing")?, scalar_first: m.flag("QUATERNION_TYPE").unwrap_or(false),
+            to_body: to_body(m, "ATTITUDE_DIR")?, order: m.text("EULER_ROT_SEQ").and_then(Order::new), body_rate,
+        };
+        // the zero acceleration of an inverted motion can have signs
+        let width = if layout.to_body || layout.kind.width() == 4 { layout.kind.width() } else { 10 };
+        if self.epochs.is_empty() { self.width = width; } else if self.width != width { return Err("ATTITUDE_TYPE changes among the data".into()); }
+        self.layout = Some(layout);
+        Ok(layout)
+    }
+
+    fn push(&mut self, epoch: Epoch, values: &[f64]) -> Outcome {
+        let motion = self.layout()?.motion(values)?.to_array();
+        self.epochs.push(epoch);
+        self.values.extend_from_slice(&motion[..self.width]);
+        self.comments.closed = true;
+        Ok(())
+    }
+
+    fn date(&self, text: &str) -> Outcome<Epoch> {
+        let system = self.metadata.as_ref().and_then(|m| m.text("TIME_SYSTEM")).ok_or("TIME_SYSTEM must come before dates")?;
+        read_date(text, scale(system, self.core.utc))
+    }
+
+    fn line(&mut self, t: &Token) -> Outcome<bool> {
+        self.core.next = State::Structure;
+        if t.name == "COMMENT" { return Ok(self.comments.add(t)); }
+        if t.kind != Kind::Raw { return Ok(false); }
+        let units = self.layout()?.kind.units();
+        let mut words = t.content.split_ascii_whitespace();
+        let epoch = self.date(words.next().unwrap_or_default())?;
+        let (mut values, mut n) = ([0.0; 8], 0);
+        for word in words {
+            if n == units.len() { return Err("too many columns".into()); }
+            values[n] = read_number(word)? * units[n];
+            n += 1;
+        }
+        self.push(epoch, &values[..n])?;
+        Ok(true)
+    }
+
+    fn part(&mut self, t: &Token) -> Outcome<bool> {
+        match (t.name, t.kind) {
+            ("COMMENT", _) => if !self.comments.add(t) { return Err("a comment would be lost".into()); },
+            ("attitudeState", Kind::Start) => {
+                self.entry = Some(Entry { epoch: None, values: [f64::NAN; 8] });
+                self.core.next = State::Own(ENTRY);
+            }
+            ("attitudeState", _) => {
+                let entry = self.entry.take().ok_or("no attitude is open")?;
+                let n = self.layout()?.kind.units().len();
+                if entry.values[..n].iter().any(|v| v.is_nan()) { return Err("incomplete attitude".into()); }
+                self.push(entry.epoch.ok_or("attitude without EPOCH")?, &entry.values[..n])?;
+                self.core.next = State::Structure;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn entry(&mut self, t: &Token) -> Outcome<bool> {
+        self.core.next = State::Own(PARTS);
+        const GROUPS: [&str; 18] = ["quaternionState", "quaternionEphemeris", "quaternionDerivative", "quaternionEulerRate", "quaternionAngVel", "eulerAngle", "eulerAngleRate",
+            "eulerAngleDerivative", "eulerAngleAngVel", "spin", "spinNutation", "spinNutationMom", "quaternion", "quaternionRate", "quaternionDot", "rotationAngles",
+            "rotationRates", "angVel"];
+        if GROUPS.contains(&t.name) || t.name == "EPOCH" && t.kind != Kind::Entry { return Ok(true); }
+        if t.name == "EPOCH" {
+            let epoch = self.date(t.content)?;
+            self.entry.as_mut().ok_or("no attitude is open")?.epoch = Some(epoch);
+            return Ok(true);
+        }
+        let Some((place, unit)) = place(t.name) else { return Ok(false) };
+        if t.kind != Kind::Entry { return Ok(true); }
+        let value = read_value(t, Unit::parse(unit).unwrap_or(Unit::ONE))?;
+        let layout = self.layout()?;
+        let values = &mut self.entry.as_mut().ok_or("no attitude is open")?.values;
+        let with_quaternion = matches!(layout.kind, Sort::QuaternionRate | Sort::QuaternionEulerRates);
+        let i = match place {
+            Place::At(i) => i,
+            Place::Quaternion(i) => if layout.scalar_first { i } else { i / 4 * 4 + (i + 3) % 4 },
+            Place::Rate(i) => if layout.kind == Sort::QuaternionRate { i + 1 } else { i },
+            Place::Around(axis, rate) => {
+                let first = if !rate { 0 } else if with_quaternion { 4 } else { 3 };
+                let order = layout.order.ok_or("EULER_ROT_SEQ is missing")?;
+                (0..3).filter(|&i| order.axis(i) == axis).map(|i| first + i).find(|&i| values[i].is_nan()).ok_or_else(|| format!("{} would be lost", t.name))?
+            }
+        };
+        values[i] = value;
+        Ok(true)
+    }
+}
+
+/// Where a number of an attitude in XML belongs among the columns of the text format.
+enum Place {
+    At(usize),
+    /// A component of a quaternion or its derivative, which follows it, the scalar one being the first.
+    Quaternion(usize),
+    /// After the angles or the quaternion.
+    Rate(usize),
+    /// The first free angle, or rate, around an axis.
+    Around(usize, bool),
+}
+
+fn place(name: &str) -> Option<(Place, &'static str)> {
+    use Place::*;
+    Some(match name {
+        "QC" => (Quaternion(0), "1"), "Q1" => (Quaternion(1), "1"), "Q2" => (Quaternion(2), "1"), "Q3" => (Quaternion(3), "1"),
+        "QC_DOT" => (Quaternion(4), "1/s"), "Q1_DOT" => (Quaternion(5), "1/s"), "Q2_DOT" => (Quaternion(6), "1/s"), "Q3_DOT" => (Quaternion(7), "1/s"),
+        "ANGVEL_X" => (Rate(3), "°/s"), "ANGVEL_Y" => (Rate(4), "°/s"), "ANGVEL_Z" => (Rate(5), "°/s"),
+        "ANGLE_1" | "SPIN_ALPHA" => (At(0), "°"), "ANGLE_2" | "SPIN_DELTA" => (At(1), "°"), "ANGLE_3" | "SPIN_ANGLE" => (At(2), "°"),
+        "ANGLE_1_DOT" | "SPIN_ANGLE_VEL" => (At(3), "°/s"), "ANGLE_2_DOT" => (At(4), "°/s"), "ANGLE_3_DOT" => (At(5), "°/s"),
+        "X_ANGLE" => (Around(0, false), "°"), "Y_ANGLE" => (Around(1, false), "°"), "Z_ANGLE" => (Around(2, false), "°"),
+        "X_RATE" => (Around(0, true), "°/s"), "Y_RATE" => (Around(1, true), "°/s"), "Z_RATE" => (Around(2, true), "°/s"),
+        "NUTATION" | "MOMENTUM_ALPHA" => (At(4), "°"), "NUTATION_PER" => (At(5), "s"), "MOMENTUM_DELTA" => (At(5), "°"),
+        "NUTATION_PHASE" => (At(6), "°"), "NUTATION_VEL" => (At(6), "°/s"),
+        _ => return None,
+    })
+}
+
+/// Elements such as `<rotation1 angle="X_ANGLE">`, whose attribute has the key.
+pub(super) fn rotation_element<'a>(name: &'a str, attributes: &[(&str, String)]) -> Option<Cow<'a, str>> {
+    if !matches!(name, "rotation1" | "rotation2" | "rotation3") { return None; }
+    let find = |key: &str| attributes.iter().find(|a| a.0 == key).map(|a| a.1.clone());
+    Some(find("angle").or_else(|| find("rate")).unwrap_or_default().into())
+}
+
+impl<'u> Parser<'u> for Reader<'u> {
+    fn core(&mut self) -> &mut Core<'u> { &mut self.core }
+
+    fn element<'a>(&self, name: &'a str, attributes: &[(&str, String)]) -> Cow<'a, str> {
+        rotation_element(name, attributes).unwrap_or_else(|| user_element(name, attributes))
+    }
+
+    fn start_metadata(&mut self) -> Outcome {
+        if self.metadata.is_some() { return Err("metadata before the end of a segment".into()); }
+        let mut metadata = Block::new(&METADATA);
+        metadata.set("INTERPOLATION_DEGREE", Value::Integer(1));
+        self.metadata = Some(metadata);
+        self.core.next = State::Metadata;
+        Ok(())
+    }
+
+    fn metadata(&mut self, t: &Token) -> Outcome<bool> {
+        self.core.next = if self.core.xml { State::Structure } else { State::Own(LINES) };
+        if t.kind == Kind::Raw { return Ok(false); }
+        self.layout = None;
+        let metadata = self.metadata.as_mut().ok_or("no metadata")?;
+        if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t).map(|_| true); }
+        let context = Context { utc: self.core.utc, system: metadata.text("TIME_SYSTEM").and_then(|s| read_time_system(s).ok()), origin: None };
+        metadata.take(t, &context)
+    }
+
+    fn end_metadata(&mut self) -> Outcome {
+        check_metadata(self.metadata.as_ref().ok_or("no metadata")?, self.core.header.version)
+    }
+
+    fn start_data(&mut self) -> Outcome {
+        if !self.epochs.is_empty() || !self.comments.lines.is_empty() { return Err("data would be lost".into()); }
+        (self.comments, self.open, self.layout) = (Comments::default(), true, None);
+        self.core.next = if self.core.xml { State::Own(PARTS) } else { State::Metadata };
+        Ok(())
+    }
+
+    fn end_data(&mut self) -> Outcome {
+        // Orekit ignores the end of data that belong to nothing
+        if self.metadata.is_none() && self.comments.lines.is_empty() {
+            self.open = false;
+            return Ok(());
+        }
+        if !self.open { return Err("end of data without start".into()); }
+        if self.epochs.is_empty() { return Err("segment without attitudes".into()); }
+        let layout = self.layout()?;
+        let metadata = self.metadata.take().ok_or("data without metadata")?;
+        let (epochs, values, width) = (std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
+        let sorted = (!epochs.is_sorted()).then(|| {
+            let mut order: Vec<usize> = (0..epochs.len()).collect();
+            order.sort_by_key(|&i| epochs[i]);
+            (order.iter().map(|&i| epochs[i]).collect(), order.iter().flat_map(|&i| &values[i * width..(i + 1) * width]).copied().collect())
+        });
+        self.segments.push(Attitudes { metadata, comments: std::mem::take(&mut self.comments).lines, layout, epochs, values, width, sorted });
+        self.open = false;
+        Ok(())
+    }
+
+    fn own(&mut self, n: u8, t: &Token) -> Outcome<bool> {
+        match n { LINES => self.line(t), PARTS => self.part(t), _ => self.entry(t) }
+    }
+}

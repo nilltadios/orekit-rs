@@ -1,0 +1,460 @@
+//! Messages about one orbit: OPM with a state and manoeuvres, OMM with mean elements.
+use super::block::{date, integer, number, upper, Block, Context, Key, Table, Type, Value};
+use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::token::*;
+use super::dump::{Dump, Message};
+use super::write::Writer;
+use super::Header;
+use crate::math::fast;
+use crate::orbits::{Anomaly, Keplerian};
+use crate::time::{Epoch, Scale, Utc};
+use crate::tle::Tle;
+
+/// An orbit parameter message; `segments` are of the same shape as in [`Omm`]. Orekit accepts more than one in XML.
+#[derive(Clone, Debug)]
+pub struct Opm { pub header: Header, pub segments: Vec<Segment>, pub mu: f64 }
+
+/// An orbit mean-elements message.
+#[derive(Clone, Debug)]
+pub struct Omm { pub header: Header, pub segments: Vec<Segment>, pub mu: f64 }
+
+#[derive(Clone, Debug)]
+pub struct Segment {
+    pub metadata: Block,
+    /// Only in an OPM.
+    pub state: Option<Block>,
+    pub elements: Option<Block>,
+    pub spacecraft: Option<Block>,
+    /// Only in an OMM.
+    pub tle: Option<Block>,
+    pub covariance: Option<Block>,
+    pub maneuvers: Vec<Block>,
+    pub user: Option<User>,
+    /// That of the spacecraft parameters, or else the one given to the parser.
+    pub mass: f64,
+}
+
+/// Parameters that are not part of the standard, in the order of the file.
+#[derive(Clone, Debug, Default)]
+pub struct User { pub(super) notes: Comments, pub values: Vec<(String, String)> }
+
+/// Values for what a message does not say: the gravitational parameter (m³/s²), NaN if not known, and the mass (kg).
+#[derive(Clone, Copy, Debug)]
+pub struct Defaults { pub mu: f64, pub mass: f64 }
+
+impl Message for Opm {
+    fn dump(&self, out: &mut Dump) { dump(&self.header, &self.segments, self.mu, out) }
+
+    /// As with Orekit, accelerations are left out and manoeuvres must have a duration and a change of mass.
+    fn write(&self, utc: &Utc) -> Result<String, String> {
+        let mut out = Writer::new(18, 4000, utc);
+        out.header(&OPM, &self.header)?;
+        for s in &self.segments {
+            s.write_metadata(&mut out)?;
+            if let Some(b) = &s.state {
+                out.comments(b.comments());
+                out.required(b, &["EPOCH", "X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?;
+            }
+            if let Some(b) = &s.elements {
+                out.comments(b.comments());
+                out.required(b, &["SEMI_MAJOR_AXIS", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER"])?;
+                out.required(b, &[if b.number("TRUE_ANOMALY").is_some() { "TRUE_ANOMALY" } else { "MEAN_ANOMALY" }, "GM"])?;
+            }
+            s.write_spacecraft(&mut out);
+            s.write_covariance(&mut out)?;
+            for m in &s.maneuvers {
+                out.comments(m.comments());
+                out.required(m, &["MAN_EPOCH_IGNITION", "MAN_DURATION", "MAN_DELTA_MASS", "MAN_REF_FRAME", "MAN_DV_1", "MAN_DV_2", "MAN_DV_3"])?;
+            }
+            if let Some(user) = &s.user { out.user(user); }
+        }
+        Ok(out.text)
+    }
+}
+
+impl Message for Omm {
+    fn dump(&self, out: &mut Dump) { dump(&self.header, &self.segments, self.mu, out) }
+
+    /// As with Orekit, the anomaly is always called the mean one, and a message with TLE parameters must have BSTAR and the
+    /// derivatives of the mean motion, while BTERM and AGOM are left out.
+    fn write(&self, utc: &Utc) -> Result<String, String> {
+        let mut out = Writer::new(19, 4000, utc);
+        out.header(&OMM, &self.header)?;
+        for s in &self.segments {
+            s.write_metadata(&mut out)?;
+            out.required(&s.metadata, &["MEAN_ELEMENT_THEORY"])?;
+            let theory = s.metadata.text("MEAN_ELEMENT_THEORY").unwrap_or_default();
+            if let Some(b) = &s.elements {
+                out.comments(b.comments());
+                let size = if theory.contains("SGP") || theory.contains("SDP") { "MEAN_MOTION" } else { "SEMI_MAJOR_AXIS" };
+                out.required(b, &["EPOCH", size, "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER"])?;
+                let anomaly = b.number("TRUE_ANOMALY").or(b.number("MEAN_ANOMALY")).ok_or("MEAN_ANOMALY is missing")?;
+                out.number("MEAN_ANOMALY", anomaly / super::units::DEGREE);
+                out.others(b, &["GM"]);
+            }
+            s.write_spacecraft(&mut out);
+            if let Some(b) = &s.tle {
+                out.comments(b.comments());
+                out.required(b, &["EPHEMERIS_TYPE", "CLASSIFICATION_TYPE", "NORAD_CAT_ID", "ELEMENT_SET_NO", "REV_AT_EPOCH"])?;
+                out.number("BSTAR", b.number("BSTAR").ok_or("BSTAR is missing")?);
+                out.required(b, &["MEAN_MOTION_DOT", "MEAN_MOTION_DDOT"])?;
+            }
+            s.write_covariance(&mut out)?;
+            if let Some(user) = &s.user { out.user(user); }
+        }
+        Ok(out.text)
+    }
+}
+
+fn dump(header: &Header, segments: &[Segment], mu: f64, out: &mut Dump) {
+    out.header(header);
+    for s in segments {
+        out.block(&s.metadata);
+        let parts = [&s.state, &s.elements, &s.spacecraft, &s.tle, &s.covariance];
+        parts.into_iter().flatten().chain(&s.maneuvers).for_each(|b| out.block(b));
+        if let Some(user) = &s.user { out.user(user); }
+        out.section("body");
+        out.number("mass", s.mass);
+        out.number("mu", mu);
+    }
+}
+
+const COMMON: [Key; 6] = [
+    Key::new("TIME_SYSTEM", Type::TimeSystem), upper("OBJECT_NAME"), upper("OBJECT_ID"), Key::new("CENTER_NAME", Type::Center),
+    Key::new("REF_FRAME", Type::Frame(&[Celestial])), upper("REF_FRAME_EPOCH"),
+];
+static OPM_METADATA: Table = Table::new("metadata", &COMMON);
+const OMM_KEYS: [Key; 7] = {
+    let [a, b, c, d, e, f] = COMMON;
+    [a, b, c, d, e, f, upper("MEAN_ELEMENT_THEORY")]
+};
+static OMM_METADATA: Table = Table::new("metadata", &OMM_KEYS);
+
+pub(super) static STATE: Table = Table::new("state vector", &[
+    date("EPOCH"), number("X", "km"), number("Y", "km"), number("Z", "km"), number("X_DOT", "km/s"), number("Y_DOT", "km/s"), number("Z_DOT", "km/s"),
+    number("X_DDOT", "km/s²"), number("Y_DDOT", "km/s²"), number("Z_DDOT", "km/s²"),
+]);
+
+static ELEMENTS: Table = Table::new("elements", &[
+    date("EPOCH"), number("SEMI_MAJOR_AXIS", "km"), number("MEAN_MOTION", "rev/d").open(), number("ECCENTRICITY", "1"), number("INCLINATION", "°"),
+    number("RA_OF_ASC_NODE", "°"), number("ARG_OF_PERICENTER", "°"), number("TRUE_ANOMALY", "°"), number("MEAN_ANOMALY", "°"), number("GM", "km³/s²"),
+]);
+
+static SPACECRAFT: Table = Table::new("spacecraft", &[
+    number("MASS", "kg"), number("SOLAR_RAD_AREA", "m²"), number("SOLAR_RAD_COEFF", "1"), number("DRAG_AREA", "m²"), number("DRAG_COEFF", "1"),
+]);
+
+pub(super) static COVARIANCE: Table = Table::new("covariance", &[
+    date("EPOCH"), Key::new("COV_REF_FRAME", Type::Frame(&[Celestial, Orbit, Spacecraft])),
+    number("CX_X", "km²"), number("CY_X", "km²"), number("CY_Y", "km²"), number("CZ_X", "km²"), number("CZ_Y", "km²"), number("CZ_Z", "km²"),
+    number("CX_DOT_X", "km²/s"), number("CX_DOT_Y", "km²/s"), number("CX_DOT_Z", "km²/s"), number("CX_DOT_X_DOT", "km²/s²"),
+    number("CY_DOT_X", "km²/s"), number("CY_DOT_Y", "km²/s"), number("CY_DOT_Z", "km²/s"), number("CY_DOT_X_DOT", "km²/s²"), number("CY_DOT_Y_DOT", "km²/s²"),
+    number("CZ_DOT_X", "km²/s"), number("CZ_DOT_Y", "km²/s"), number("CZ_DOT_Z", "km²/s"), number("CZ_DOT_X_DOT", "km²/s²"), number("CZ_DOT_Y_DOT", "km²/s²"),
+    number("CZ_DOT_Z_DOT", "km²/s²"),
+]);
+static MANEUVER: Table = Table::new("maneuver", &[
+    date("MAN_EPOCH_IGNITION").open(), number("MAN_DURATION", "s").open(), number("MAN_DELTA_MASS", "kg").open(),
+    Key::new("MAN_REF_FRAME", Type::Frame(&[Celestial, Orbit])).open(),
+    number("MAN_DV_1", "km/s").open(), number("MAN_DV_2", "km/s").open(), number("MAN_DV_3", "km/s").open(),
+]);
+
+static TLE: Table = Table::new("TLE parameters", &[
+    integer("EPHEMERIS_TYPE"), Key::new("CLASSIFICATION_TYPE", Type::Character), integer("NORAD_CAT_ID"), integer("ELEMENT_SET_NO"), integer("REV_AT_EPOCH"),
+    number("BSTAR", "1/ER"), number("BTERM", "m²/kg"), number("MEAN_MOTION_DOT", "2rev/d²"), number("MEAN_MOTION_DDOT", "6rev/d³"), number("AGOM", "m²/kg"),
+]);
+
+static OPM: Format = Format { root: "opm", version: "CCSDS_OPM_VERS", what: "an orbit parameter message", since: [3.0, 3.0], then: State::Metadata };
+static OMM: Format = Format { root: "omm", version: "CCSDS_OMM_VERS", what: "an orbit mean-elements message", since: [3.0, 3.0], then: State::Metadata };
+
+/// Blocks of a segment in the order of the text format, by their names in XML.
+const OPM_PARTS: [&str; 6] = ["stateVector", "keplerianElements", "spacecraftParameters", "covarianceMatrix", "maneuverParameters", "userDefinedParameters"];
+const OMM_PARTS: [&str; 5] = ["meanElements", "spacecraftParameters", "tleParameters", "covarianceMatrix", "userDefinedParameters"];
+/// State that chooses the block by its name in XML.
+const BLOCKS: u8 = 100;
+
+struct Reader<'u> {
+    core: Core<'u>,
+    defaults: Defaults,
+    parts: &'static [&'static str],
+    metadata: Option<Block>,
+    /// The blocks before the user-defined one; that of an OPM manoeuvre is the one being read.
+    blocks: Vec<Option<Block>>,
+    maneuvers: Vec<Block>,
+    user: Option<User>,
+    segments: Vec<Segment>,
+    /// Gravitational parameters found in the message, and used for it.
+    parsed: f64,
+}
+
+impl Opm {
+    /// Orekit forgets a manoeuvre without epoch, frame or velocity change at the end of the message; here that is an error.
+    pub fn parse(bytes: &[u8], utc: &Utc, defaults: Defaults) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, utc, defaults, &OPM, &OPM_PARTS)?;
+        Ok(Self { header, segments, mu })
+    }
+}
+
+impl Omm {
+    pub fn parse(bytes: &[u8], utc: &Utc, defaults: Defaults) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, utc, defaults, &OMM, &OMM_PARTS)?;
+        Ok(Self { header, segments, mu })
+    }
+
+    /// The elements for the SGP4 model, as Orekit's `generateTLE` makes them.
+    pub fn tle(&self, utc: &Utc) -> Result<Tle, String> {
+        let s = &self.segments[0];
+        let (elements, tle) = (s.elements.as_ref().ok_or("no elements")?, s.tle.as_ref().ok_or("the message has no TLE parameters")?);
+        launch(s.metadata.text("OBJECT_ID").unwrap_or_default()).ok_or("OBJECT_ID is not a launch designator")?;
+        let number = |block: &Block, name| block.number(name).unwrap_or(0.0);
+        let angle = |name| fast::normalize_angle(number(elements, name), std::f64::consts::PI);
+        let id = |name| tle.integer(name).unwrap_or(0) as u32;
+        let epoch = elements.date("EPOCH").ok_or("no EPOCH")?;
+        Ok(Tle {
+            satellite: id("NORAD_CAT_ID"), epoch, epoch_utc: Scale::Utc(utc).to_date_time(epoch),
+            mean_motion: number(elements, "MEAN_MOTION"), mean_motion_dot: number(tle, "MEAN_MOTION_DOT") / 2.0, mean_motion_ddot: number(tle, "MEAN_MOTION_DDOT") / 6.0,
+            e: number(elements, "ECCENTRICITY"), i: number(elements, "INCLINATION"), pa: angle("ARG_OF_PERICENTER"), raan: angle("RA_OF_ASC_NODE"),
+            mean_anomaly: if elements.number("TRUE_ANOMALY").is_some() { angle("TRUE_ANOMALY") } else { angle("MEAN_ANOMALY") },
+            bstar: number(tle, "BSTAR"), element_number: id("ELEMENT_SET_NO"), revolution: id("REV_AT_EPOCH"),
+        })
+    }
+}
+
+/// Year, number and piece of a launch, as in 1998-067A.
+pub(super) fn launch(id: &str) -> Option<(i32, i32, &str)> {
+    let (year, rest) = id.split_once('-')?;
+    let (number, piece) = rest.split_at_checked(3)?;
+    let digits = |t: &str, n| t.len() == n && t.bytes().all(|c| c.is_ascii_digit());
+    let fits = digits(year, 4) && digits(number, 3) && (1..=3).contains(&piece.len()) && piece.bytes().all(|c| c.is_ascii_uppercase());
+    if fits { Some((year.parse().ok()?, number.parse().ok()?, piece)) } else { None }
+}
+
+impl Segment {
+    fn write_metadata(&self, out: &mut Writer) -> Outcome {
+        let m = &self.metadata;
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
+        out.comments(m.comments());
+        out.required(m, &["OBJECT_NAME", "OBJECT_ID", "CENTER_NAME", "REF_FRAME"])?;
+        out.others(m, &["REF_FRAME_EPOCH"]);
+        out.required(m, &["TIME_SYSTEM"])
+    }
+
+    fn write_spacecraft(&self, out: &mut Writer) {
+        let Some(b) = &self.spacecraft else { return };
+        out.comments(b.comments());
+        out.others(b, &["MASS", "SOLAR_RAD_AREA", "SOLAR_RAD_COEFF", "DRAG_AREA", "DRAG_COEFF"]);
+    }
+
+    fn write_covariance(&self, out: &mut Writer) -> Outcome {
+        let Some(b) = &self.covariance else { return Ok(()) };
+        out.comments(b.comments());
+        out.optional("COV_REF_FRAME", b.text("COV_REF_FRAME").or(self.metadata.text("REF_FRAME")));
+        COVARIANCE.keys[2..].iter().try_for_each(|k| out.required(b, &[k.name]))
+    }
+
+    /// Position (m), velocity and acceleration of an OPM; the acceleration is zero if it is not given.
+    pub fn state(&self) -> Option<(Epoch, [[f64; 3]; 3])> {
+        let s = self.state.as_ref()?;
+        let a = s.numbers(["X_DDOT", "Y_DDOT", "Z_DDOT"]);
+        Some((s.date("EPOCH")?, [s.numbers(["X", "Y", "Z"]), s.numbers(["X_DOT", "Y_DOT", "Z_DOT"]), if a.iter().all(|v| v.is_nan()) { [0.0; 3] } else { a }]))
+    }
+
+    /// Orbital elements (m, rad).
+    pub fn keplerian(&self) -> Option<Keplerian> {
+        let e = self.elements.as_ref()?;
+        let [a, ecc, i, pa, raan, true_anomaly, mean] = e.numbers(["SEMI_MAJOR_AXIS", "ECCENTRICITY", "INCLINATION", "ARG_OF_PERICENTER", "RA_OF_ASC_NODE", "TRUE_ANOMALY", "MEAN_ANOMALY"]);
+        let (anomaly, kind) = if mean.is_nan() { (true_anomaly, Anomaly::True) } else { (mean, Anomaly::Mean) };
+        Some(Keplerian { a, e: ecc, i, perigee: pa, node: raan, anomaly, kind })
+    }
+
+    /// Covariance of position (m) and velocity (m/s).
+    pub fn covariance(&self) -> Option<[[f64; 6]; 6]> { self.covariance.as_ref().map(|c| c.symmetric(2)) }
+}
+
+impl<'u> Reader<'u> {
+    fn run(bytes: &[u8], utc: &'u Utc, defaults: Defaults, format: &'static Format, parts: &'static [&'static str]) -> Outcome<(Header, Vec<Segment>, f64)> {
+        let mut r = Self {
+            core: Core::new(bytes, format, utc), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
+            segments: Vec::new(), parsed: f64::NAN,
+        };
+        r.read(bytes)?;
+        r.end_data()?;
+        if r.segments.is_empty() { return Err("message without data".into()); }
+        let mu = r.mu()?;
+        Ok((r.core.finish_header(), r.segments, mu))
+    }
+
+    fn mu(&self) -> Outcome<f64> {
+        let mu = if self.parsed.is_nan() { self.defaults.mu } else { self.parsed };
+        if mu.is_nan() { Err("the gravitational parameter is not known".into()) } else { Ok(mu) }
+    }
+
+    fn is_omm(&self) -> bool { self.parts.len() == OMM_PARTS.len() }
+
+    fn new_block(&self, n: usize) -> Block {
+        let table = match self.parts[n] {
+            "stateVector" => &STATE, "spacecraftParameters" => &SPACECRAFT, "covarianceMatrix" => &COVARIANCE, "maneuverParameters" => &MANEUVER,
+            "tleParameters" => &TLE,
+            _ => &ELEMENTS,
+        };
+        let mut block = Block::new(table);
+        if self.parts[n] == "tleParameters" {
+            block.set("EPHEMERIS_TYPE", Value::Integer(0));
+            block.set("CLASSIFICATION_TYPE", Value::Text("U".into()));
+        }
+        block
+    }
+
+    /// Comments found where nothing else followed belong to the next block. This does not go for the state vector.
+    fn comments_before(&mut self, n: usize) -> Outcome<Comments> {
+        let mut moved = Comments::default();
+        if n > 0 && self.parts[n - 1] != "stateVector" { Block::adopt(&mut self.blocks[n - 1], &mut moved)?; }
+        Ok(moved)
+    }
+
+    fn context(&self) -> Context<'u> {
+        let system = self.metadata.as_ref().and_then(|m| m.get("TIME_SYSTEM")).and_then(|v| if let Value::Choice(s) = v { Some(*s) } else { None });
+        Context { utc: self.core.utc, system, origin: None }
+    }
+
+    /// The part after the last one: values that are not part of the standard.
+    fn user(&mut self, t: &Token) -> Outcome<bool> {
+        if self.user.is_none() { self.user = Some(User { notes: self.comments_before(self.parts.len() - 1)?, values: Vec::new() }); }
+        let user = self.user.get_or_insert_default();
+        user.take(t)
+    }
+
+    /// Checks a finished segment and keeps it.
+    fn check(&mut self, metadata: Block) -> Outcome<Segment> {
+        let omm = self.is_omm();
+        let mut blocks = std::mem::take(&mut self.blocks);
+        self.blocks = vec![None; blocks.len()];
+        let mut block = |name: &str| self.parts.iter().position(|p| *p == name).and_then(|i| blocks.get_mut(i)?.take());
+        let (state, mut elements) = (block("stateVector"), block(if omm { "meanElements" } else { "keplerianElements" }));
+        let (spacecraft, tle, mut covariance) = (block("spacecraftParameters"), block("tleParameters"), block("covarianceMatrix"));
+        if let Some(m) = block("maneuverParameters") && (m.entries().next().is_some() || !m.comments().is_empty()) { return Err("incomplete manoeuvre".into()); }
+        let owner = if omm { &elements } else { &state };
+        let epoch = owner.as_ref().and_then(|b| b.date("EPOCH")).ok_or("EPOCH is missing")?;
+        if let Some(s) = &state { s.require(&["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?; }
+        if let Some(e) = &mut elements {
+            e.set("EPOCH", Value::Date(epoch));
+            if tle.is_some() {
+                if e.get("GM").is_none() { e.set("GM", Value::Number(crate::tle::MU)); }
+                let (mu, [n]) = (e.number("GM").unwrap_or(f64::NAN), e.numbers(["MEAN_MOTION"]));
+                e.set("SEMI_MAJOR_AXIS", Value::Number(fast::cbrt(mu / (n * n))));
+                self.parsed = mu;
+            } else if !omm {
+                if e.get("GM").is_none() { e.set("GM", Value::Number(self.mu()?)); } else { self.parsed = e.number("GM").unwrap_or(f64::NAN); }
+            }
+            e.require(&["ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER", if tle.is_some() { "MEAN_MOTION" } else { "SEMI_MAJOR_AXIS" }])?;
+            if e.number("TRUE_ANOMALY").is_none() { e.require(&["MEAN_ANOMALY"])?; }
+        }
+        if let Some(s) = &spacecraft { s.require(&["MASS"])?; }
+        if let Some(t) = &tle { check_tle(t)?; }
+        if let Some(c) = &mut covariance {
+            c.set("EPOCH", Value::Date(epoch));
+            c.require_all(2..23)?;
+        }
+        let mass = spacecraft.as_ref().and_then(|s| s.number("MASS")).unwrap_or(self.defaults.mass);
+        let user = self.user.take().filter(|u| !u.values.is_empty());
+        Ok(Segment { metadata, state, elements, spacecraft, tle, covariance, maneuvers: std::mem::take(&mut self.maneuvers), user, mass })
+    }
+}
+
+impl User {
+    pub(super) fn take(&mut self, t: &Token) -> Outcome<bool> {
+        let Some(name) = t.name.strip_prefix("USER_DEFINED_") else { return Ok(false) };
+        if t.kind == Kind::Entry {
+            self.notes.closed = true;
+            let value = normalized(t.content);
+            match self.values.iter_mut().find(|v| v.0 == name) { Some(v) => v.1 = value, None => self.values.push((name.to_string(), value)) }
+        }
+        Ok(true)
+    }
+
+    pub fn comments(&self) -> &[String] { &self.notes.lines }
+}
+
+fn check_tle(t: &Block) -> Outcome {
+    for name in ["NORAD_CAT_ID", "ELEMENT_SET_NO", "REV_AT_EPOCH"] {
+        if t.integer(name).is_none_or(|v| v < 0) { return Err(format!("{name} is missing or negative")); }
+    }
+    match t.integer("EPHEMERIS_TYPE") {
+        Some(0 | 3) => t.require(&["MEAN_MOTION_DOT", "MEAN_MOTION_DDOT"]),
+        Some(2) => t.require(&["BSTAR"]),
+        Some(4) => t.require(&["BTERM", "AGOM"]),
+        _ => Ok(()),
+    }
+}
+
+impl<'u> Parser<'u> for Reader<'u> {
+    fn core(&mut self) -> &mut Core<'u> { &mut self.core }
+
+    fn start_metadata(&mut self) -> Outcome {
+        if self.metadata.is_some() { return Err("more than one metadata block".into()); }
+        self.metadata = Some(Block::new(if self.is_omm() { &OMM_METADATA } else { &OPM_METADATA }));
+        self.core.next = State::Metadata;
+        Ok(())
+    }
+
+    fn metadata(&mut self, t: &Token) -> Outcome<bool> {
+        if self.metadata.is_none() { self.start_metadata()?; }
+        self.core.next = if self.core.xml { State::Structure } else { State::Own(0) };
+        let context = self.context();
+        self.metadata.as_mut().ok_or("no segment is open")?.take(t, &context)
+    }
+
+    fn end_metadata(&mut self) -> Outcome {
+        let context = self.context();
+        let m = self.metadata.as_mut().ok_or("no segment is open")?;
+        if let Some(Value::Text(text)) = m.get("REF_FRAME_EPOCH") {
+            let date = context.date(text)?;
+            m.set("REF_FRAME_EPOCH", Value::Date(date));
+        }
+        m.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID", "CENTER_NAME", "REF_FRAME"])
+    }
+
+    fn start_data(&mut self) -> Outcome {
+        self.core.next = State::Own(if self.core.xml { BLOCKS } else { 0 });
+        if self.is_omm() { self.blocks[0] = Some(self.new_block(0)); }
+        Ok(())
+    }
+
+    fn end_data(&mut self) -> Outcome {
+        let Some(metadata) = self.metadata.take() else { return Ok(()) };
+        if !self.segments.is_empty() && !self.maneuvers.is_empty() { return Err("manoeuvres in a second segment".into()); }
+        let segment = self.check(metadata)?;
+        self.segments.push(segment);
+        Ok(())
+    }
+
+    fn own(&mut self, n: u8, t: &Token) -> Outcome<bool> {
+        if n == BLOCKS {
+            let Some(i) = self.parts.iter().position(|p| *p == t.name) else { return Ok(false) };
+            self.core.next = if t.kind == Kind::Start { State::Own(i as u8) } else { State::Structure };
+            return Ok(true);
+        }
+        let i = n as usize;
+        let last = i + 1 == self.parts.len();
+        if !last && self.blocks[i].is_none() {
+            if i == 0 {
+                self.end_metadata()?;
+                self.start_data()?;
+            }
+            let mut block = self.new_block(i);
+            block.notes = self.comments_before(i)?;
+            self.blocks[i] = Some(block);
+        }
+        self.core.next = if self.core.xml { State::Own(BLOCKS) } else if last { State::Unexpected } else { State::Own(n + 1) };
+        if last { return self.user(t); }
+        let context = self.context();
+        let block = self.blocks[i].as_mut().ok_or("no block is open")?;
+        if !block.take(t, &context)? { return Ok(false); }
+        for (one, other) in [("TRUE_ANOMALY", "MEAN_ANOMALY"), ("MEAN_ANOMALY", "TRUE_ANOMALY")] {
+            if t.name == one && t.kind == Kind::Entry { block.clear(other); }
+        }
+        if self.parts[i] == "maneuverParameters" && block.require(&["MAN_EPOCH_IGNITION", "MAN_REF_FRAME", "MAN_DV_1", "MAN_DV_2", "MAN_DV_3"]).is_ok() {
+            self.maneuvers.extend(self.blocks[i].take());
+        }
+        Ok(true)
+    }
+}

@@ -1,0 +1,281 @@
+//! Units as text, such as `km**2/s`, `°/√s` or `6rev/d³`, with the grammar and the scales of Orekit's `Unit.parse`.
+use crate::math::fast;
+
+/// A scale to SI units, and the powers of mass, length, time, current and angle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unit { pub scale: f64, powers: [Fraction; 5] }
+
+/// Reduced, with a positive denominator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fraction(i32, i32);
+
+/// One factor of a unit.
+struct Term<'a> { scale: f64, base: &'a str, power: Fraction }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Token<'a> { Name(&'a str), Integer(i32), Fraction(Fraction), Power, Times, Over, Open, Close, Root }
+
+const PREFIXES: [(&str, f64); 21] = [("Y", 1.0e24), ("Z", 1.0e21), ("E", 1.0e18), ("P", 1.0e15), ("T", 1.0e12), ("G", 1.0e9), ("M", 1.0e6), ("k", 1.0e3),
+    ("h", 1.0e2), ("da", 1.0e1), ("d", 1.0e-1), ("c", 1.0e-2), ("m", 1.0e-3), ("µ", 1.0e-6), ("μ", 1.0e-6), ("n", 1.0e-9), ("p", 1.0e-12), ("f", 1.0e-15),
+    ("a", 1.0e-18), ("z", 1.0e-21), ("y", 1.0e-24)];
+
+const DAY: f64 = 86400.0;
+pub(super) const DEGREE: f64 = 0.017453292519943295;
+const MINUTE_OF_ARC: f64 = 1.0 / 60.0 * DEGREE;
+const SECOND_OF_ARC: f64 = 1.0 / 60.0 * MINUTE_OF_ARC;
+
+/// Names, scales and powers. Where a prefix makes one name out of another, as in `Pa` or `as`, the later line counts.
+const NAMES: [(&[&str], f64, [i8; 5]); 25] = [
+    (&["s"], 1.0, [0, 0, 1, 0, 0]),
+    (&["min"], 60.0, [0, 0, 1, 0, 0]),
+    (&["h"], 3600.0, [0, 0, 1, 0, 0]),
+    (&["d", "day"], DAY, [0, 0, 1, 0, 0]),
+    (&["a", "yr"], 365.25 * DAY, [0, 0, 1, 0, 0]),
+    (&["Hz"], 1.0, [0, 0, -1, 0, 0]),
+    (&["m"], 1.0, [0, 1, 0, 0, 0]),
+    (&["g"], 1.0e-3, [1, 0, 0, 0, 0]),
+    (&["A"], 1.0, [0, 0, 0, 1, 0]),
+    (&["rad"], 1.0, [0, 0, 0, 0, 1]),
+    (&["°", "◦", "deg"], DEGREE, [0, 0, 0, 0, 1]),
+    (&["′", "'"], MINUTE_OF_ARC, [0, 0, 0, 0, 1]),
+    (&["″", "''", "\"", "as"], SECOND_OF_ARC, [0, 0, 0, 0, 1]),
+    (&["rev"], std::f64::consts::TAU, [0, 0, 0, 0, 1]),
+    (&["N"], 1.0, [1, 1, -2, 0, 0]),
+    (&["Pa"], 1.0, [1, -1, -2, 0, 0]),
+    (&["bar"], 1.0e5, [1, -1, -2, 0, 0]),
+    (&["J"], 1.0, [1, 2, -2, 0, 0]),
+    (&["W"], 1.0, [1, 2, -3, 0, 0]),
+    (&["C"], 1.0, [0, 0, 1, 1, 0]),
+    (&["V"], 1.0, [1, 2, -3, -1, 0]),
+    (&["Ω"], 1.0, [1, 2, -3, -2, 0]),
+    (&["T"], 1.0, [1, 0, -2, -1, 0]),
+    (&["SFU", "sfu"], 1.0e-22, [1, 0, -2, 0, 0]),
+    (&["TECU", "tecu"], 1.0e16, [0, -2, 0, 0, 0]),
+];
+
+impl Unit {
+    pub const ONE: Self = Self::new(1.0, [0; 5]);
+
+    const fn new(scale: f64, p: [i8; 5]) -> Self {
+        Self { scale, powers: [Fraction(p[0] as i32, 1), Fraction(p[1] as i32, 1), Fraction(p[2] as i32, 1), Fraction(p[3] as i32, 1), Fraction(p[4] as i32, 1)] }
+    }
+
+    /// Kilometres to a power of 1 or 2, divided by seconds to another power.
+    pub const fn km(power: i8, per_second: i8) -> Self { Self::new(if power == 1 { 1.0e3 } else { 1.0e6 }, [0, power, -per_second, 0, 0]) }
+
+    /// None if the unit is unknown. `n/a` is not a unit either: it stands for the usual unit of a value.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut lexer = Lexer { text, last: None, pushed: false };
+        let terms = lexer.chain()?;
+        if lexer.next()?.is_some() { return None; }
+        let mut unit = Self::ONE;
+        for t in &terms {
+            let mut u = Self::named(t.base)?;
+            if t.power != Fraction::ONE { u = u.power(t.power)?; }
+            unit.scale *= t.scale * u.scale;
+            for (p, q) in unit.powers.iter_mut().zip(u.powers) { *p = p.plus(q)?; }
+        }
+        Some(unit)
+    }
+
+    pub fn same_dimension(&self, other: &Self) -> bool { self.powers == other.powers }
+
+    /// A unit without powers, perhaps with a prefix.
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "%" => return Some(Self::new(1.0e-2, [0; 5])),
+            "1" | "#" => return Some(Self::ONE),
+            _ => {}
+        }
+        let prefixed = |of: &str| match name.strip_suffix(of)? { "" => Some(1.0), prefix => PREFIXES.iter().find(|p| p.0 == prefix).map(|p| p.1) };
+        // Orekit gives the radius of the Earth the dimension of an electric current
+        for (of, powers) in [("cyc", [0; 5]), ("ER", [0, 0, 0, 1, 0])] {
+            if let Some(factor) = prefixed(of) { return Some(Self::new(factor, powers)); }
+        }
+        NAMES.iter().rev().find_map(|(names, scale, powers)| names.iter().rev().find_map(|n| prefixed(n)).map(|factor| Self::new(factor * scale, *powers)))
+    }
+
+    fn power(self, by: Fraction) -> Option<Self> {
+        let s = if by.0 == 1 { self.scale } else { fast::powi(self.scale, by.0 as i64) };
+        let scale = match by.1 { 1 => s, 2 => s.sqrt(), 3 => fast::cbrt(s), n => fast::pow(s, 1.0 / n as f64) };
+        let mut powers = self.powers;
+        for p in &mut powers { *p = p.times(by)?; }
+        Some(Self { scale, powers })
+    }
+}
+
+impl Fraction {
+    const ONE: Self = Self(1, 1);
+
+    fn new(num: i64, den: i64) -> Option<Self> {
+        let (mut a, mut b) = (num.abs(), den.abs());
+        while b != 0 { (a, b) = (b, a % b); }
+        if den == 0 { return None; }
+        let a = a * den.signum();
+        Some(Self((num / a).try_into().ok()?, (den / a).try_into().ok()?))
+    }
+
+    fn plus(self, o: Self) -> Option<Self> {
+        if self.1 == 1 && o.1 == 1 { return Some(Self(self.0.checked_add(o.0)?, 1)); }
+        Self::new((self.0 as i64 * o.1 as i64).checked_add(o.0 as i64 * self.1 as i64)?, self.1 as i64 * o.1 as i64)
+    }
+
+    fn times(self, o: Self) -> Option<Self> { Self::new(self.0 as i64 * o.0 as i64, self.1 as i64 * o.1 as i64) }
+}
+
+struct Lexer<'a> { text: &'a str, last: Option<Token<'a>>, pushed: bool }
+
+/// The outer Option of these functions is None on errors, the inner one at the end of the text.
+impl<'a> Lexer<'a> {
+    fn next(&mut self) -> Option<Option<Token<'a>>> {
+        if std::mem::take(&mut self.pushed) { return Some(self.last); }
+        self.text = self.text.trim_start();
+        let before = self.last;
+        self.last = if self.text.is_empty() { None } else { Some(self.read(before)?) };
+        Some(self.last)
+    }
+
+    /// Moves to the next token if it is `t`.
+    fn eat(&mut self, t: Token) -> Option<bool> {
+        let found = self.next()? == Some(t);
+        self.pushed = !found;
+        Some(found)
+    }
+
+    fn read(&mut self, before: Option<Token<'a>>) -> Option<Token<'a>> {
+        let text = self.text;
+        let inside = |c: char| c.is_lowercase() || c.is_uppercase() || "°◦′'″\"%#".contains(c);
+        let name = &text[..text.find(|c| !inside(c)).unwrap_or(text.len())];
+        if !name.is_empty() {
+            self.text = &text[name.len()..];
+            return Some(Token::Name(name));
+        }
+        let first = text.chars().next()?;
+        if superscript(first).is_some() && before.is_some_and(|t| t != Token::Power) { return Some(Token::Power); }
+        for (symbols, token) in [("**", Token::Power), ("0.5", Token::Fraction(Fraction(1, 2))), ("1.5", Token::Fraction(Fraction(3, 2)))] {
+            if let Some(rest) = text.strip_prefix(symbols) {
+                self.text = rest;
+                return Some(token);
+            }
+        }
+        let token = match first {
+            '^' => Token::Power,
+            '*' | '×' | '.' | '·' => Token::Times,
+            '/' | '⁄' => Token::Over,
+            '(' => Token::Open,
+            ')' => Token::Close,
+            '√' => Token::Root,
+            '¼' => Token::Fraction(Fraction(1, 4)), '½' => Token::Fraction(Fraction(1, 2)), '¾' => Token::Fraction(Fraction(3, 4)),
+            '⅐' => Token::Fraction(Fraction(1, 7)), '⅑' => Token::Fraction(Fraction(1, 9)), '⅒' => Token::Fraction(Fraction(1, 10)),
+            '⅓' => Token::Fraction(Fraction(1, 3)), '⅔' => Token::Fraction(Fraction(2, 3)),
+            '⅕' => Token::Fraction(Fraction(1, 5)), '⅖' => Token::Fraction(Fraction(2, 5)), '⅗' => Token::Fraction(Fraction(3, 5)), '⅘' => Token::Fraction(Fraction(4, 5)),
+            '⅙' => Token::Fraction(Fraction(1, 6)), '⅚' => Token::Fraction(Fraction(5, 6)),
+            '⅛' => Token::Fraction(Fraction(1, 8)), '⅜' => Token::Fraction(Fraction(3, 8)), '⅝' => Token::Fraction(Fraction(5, 8)), '⅞' => Token::Fraction(Fraction(7, 8)),
+            _ => return self.integer(first),
+        };
+        self.text = &text[first.len_utf8()..];
+        Some(token)
+    }
+
+    /// An integer, all in superscripts or all in usual digits.
+    fn integer(&mut self, first: char) -> Option<Token<'a>> {
+        let raised = superscript(first).is_some();
+        let plain = |c: char| if raised { superscript(c) } else { Some(c) };
+        let sign = plain(first).filter(|c| matches!(c, '+' | '-'));
+        let digits = if sign.is_some() { &self.text[first.len_utf8()..] } else { self.text };
+        let (mut value, mut n) = (0i32, 0);
+        for c in digits.chars() {
+            let Some(digit) = plain(c).and_then(|c| c.to_digit(10)) else { break };
+            value = value.wrapping_mul(10).wrapping_add(digit as i32);
+            n += c.len_utf8();
+        }
+        self.text = &digits[n..];
+        (n > 0).then_some(Token::Integer(if sign == Some('-') { value.wrapping_neg() } else { value }))
+    }
+
+    fn chain(&mut self) -> Option<Vec<Term<'a>>> {
+        let mut chain = self.operand()?;
+        loop {
+            match self.next()? {
+                Some(Token::Times) => chain.extend(self.operand()?),
+                Some(Token::Over) => {
+                    for t in self.operand()? { chain.push(Term { scale: 1.0 / t.scale, base: t.base, power: Fraction(t.power.0.checked_neg()?, t.power.1) }); }
+                }
+                _ => { self.pushed = true; return Some(chain); }
+            }
+        }
+    }
+
+    fn operand(&mut self) -> Option<Vec<Term<'a>>> {
+        let Token::Integer(scale) = self.next()?? else {
+            self.pushed = true;
+            return self.term();
+        };
+        let after = self.next()?;
+        self.pushed = true;
+        if matches!(after, None | Some(Token::Times | Token::Over)) { return Some(vec![Term { scale: scale as f64, base: "1", power: Fraction::ONE }]); }
+        let mut terms = self.term()?;
+        if scale != 1 { terms.first_mut()?.scale *= scale as f64; }
+        Some(terms)
+    }
+
+    fn term(&mut self) -> Option<Vec<Term<'a>>> {
+        let by = if self.eat(Token::Root)? { return raised(self.base()?, Fraction(1, 2)) } else { self.base()? };
+        if self.eat(Token::Power)? { raised(by, self.exponent()?) } else { Some(by) }
+    }
+
+    fn exponent(&mut self) -> Option<Fraction> {
+        match self.next()?? {
+            Token::Fraction(f) => Some(f),
+            Token::Integer(n) => Some(Fraction(n, 1)),
+            Token::Open => {
+                let Token::Integer(num) = self.next()?? else { return None };
+                let den = if self.eat(Token::Over)? { self.next()?? } else { Token::Integer(1) };
+                let Token::Integer(den) = den else { return None };
+                if self.eat(Token::Close)? { Fraction::new(num as i64, den as i64) } else { None }
+            }
+            _ => None,
+        }
+    }
+
+    fn base(&mut self) -> Option<Vec<Term<'a>>> {
+        match self.next()?? {
+            Token::Name(base) => Some(vec![Term { scale: 1.0, base, power: Fraction::ONE }]),
+            Token::Open => { let chain = self.chain()?; self.eat(Token::Close)?.then_some(chain) }
+            _ => None,
+        }
+    }
+}
+
+fn raised<'a>(mut terms: Vec<Term<'a>>, by: Fraction) -> Option<Vec<Term<'a>>> {
+    if by == Fraction::ONE { return Some(terms); }
+    for t in &mut terms {
+        t.scale = match by { Fraction(n, 1) => fast::powi(t.scale, n as i64), Fraction(1, 2) => t.scale.sqrt(), Fraction(n, d) => fast::pow(t.scale, n as f64 / d as f64) };
+        t.power = by.times(t.power)?;
+    }
+    Some(terms)
+}
+
+fn superscript(c: char) -> Option<char> {
+    Some(match c {
+        '⁰' => '0', '¹' => '1', '²' => '2', '³' => '3', '⁴' => '4', '⁵' => '5', '⁶' => '6', '⁷' => '7', '⁸' => '8', '⁹' => '9', '⁺' => '+', '⁻' => '-',
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn units_of_a_message() {
+        for (text, scale, powers) in [("km", 1.0e3, [0, 1, 0, 0, 0]), ("km**2/s", 1.0e6, [0, 2, -1, 0, 0]), ("km²/s^2", 1.0e6, [0, 2, -2, 0, 0]),
+            ("m³/(kg.s)", 1.0, [-1, 3, -1, 0, 0]), ("kg", 1.0, [1, 0, 0, 0, 0]), ("1/d", 1.0 / DAY, [0, 0, -1, 0, 0]), ("Pa", 1.0, [1, -1, -2, 0, 0]),
+            ("day", DAY, [0, 0, 1, 0, 0]), ("6 km", 6.0e3, [0, 1, 0, 0, 0]), ("#/yr", 1.0 / (365.25 * DAY), [0, 0, -1, 0, 0]), ("%", 0.01, [0; 5])] {
+            let unit = Unit::parse(text).unwrap_or_else(|| panic!("{text}"));
+            assert!((unit.scale / scale - 1.0).abs() < 1.0e-15 && unit.same_dimension(&Unit::new(1.0, powers)), "{text}: {unit:?}");
+        }
+        assert!(Unit::parse("°/√s").unwrap().same_dimension(&Unit::parse("rad/s^(1/2)").unwrap()));
+        for text in ["", "kgg", "km/", "/s", "km**", "km^", "é", "(m", "m)", "m^(1/0)", "2 3", "n/a", "m m"] { assert_eq!(Unit::parse(text), None, "{text}"); }
+    }
+}

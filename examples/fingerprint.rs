@@ -1,16 +1,18 @@
 //! Prints one hash per part of the library, over the exact bits of its results on fixed inputs, to compare machines:
-//! `fingerprint <orekit-data folder> <folder with tles, orbits.sp3, navigation/, oem/ and earth/> [threads]`. Used by tools/check-machine.sh.
+//! `fingerprint <orekit-data folder> <folder with tles, orbits.sp3, navigation/, oem/, earth/, gnss/ and ccsds/> [threads]`. Used by tools/check-machine.sh.
 //! Times go to standard error.
 use orekit_rs::analytical::{self, BrouwerLyddane, Circular, EcksteinHechler, Search as Mean, Zonal};
 use orekit_rs::atmosphere::jacchia_bowman::{Indices, Version as Jacchia};
 use orekit_rs::atmosphere::{dtm2000, jacchia_bowman, Atmosphere, Drag, SpaceWeather};
 use orekit_rs::bodies::{Body, Ephemeris, Moment};
+use orekit_rs::ccsds::{Aem, Apm, Cdm, Defaults, Dump, Message, Ocm, Omm, Opm, Tdm};
 use orekit_rs::covariance::{self, Place, Representation};
 use orekit_rs::attitude::Attitude;
 use orekit_rs::displacement::{Loading, OceanMoment, SolidTide};
 use orekit_rs::ellipsoid::{Ellipsoid, Geodetic};
 use orekit_rs::ephemeris::Oem;
-use orekit_rs::frames::{map_dates, teme_to_gcrf, Conventions, Earth, EarthFrame, Eop, NutationGrid, Spin};
+use orekit_rs::events::{self, Angle, Detector, Field, Frame, Measure, Object, Polygon, Refraction, Scene, Turn, Watching};
+use orekit_rs::frames::{map_dates, teme_to_gcrf, Conventions, Earth, EarthFrame, Eop, NutationGrid, Spin, TemeGrid};
 use orekit_rs::geoid::{Geoid, Reference};
 use orekit_rs::gnss::antenna::AntennaFile;
 use orekit_rs::gnss::clock::ClockFile;
@@ -27,7 +29,7 @@ use orekit_rs::math::matrix::{inverse, IDENTITY};
 use orekit_rs::math::{fast, Convention, Rotation, Vector3};
 use orekit_rs::orbits::{propagate_kepler, Anomaly, Elements, Equinoctial, Keplerian};
 use orekit_rs::passes::{Fleet, Plane, Search, Target, Watch};
-use orekit_rs::propagation::{self, propagate, propagate_with_partials, Burn, Cost, Forces, GravityFile, Impulse, Maneuvers, Parameter, Steps, Sunlight, Trigger, Variables};
+use orekit_rs::propagation::{self, propagate, propagate_watching, propagate_with_partials, Burn, Cost, Forces, GravityFile, Impulse, Maneuvers, Parameter, Steps, Sunlight, Trigger, Variables};
 use orekit_rs::sp3::Sp3;
 use orekit_rs::tides::{OceanTides, SolidTides, Tides, Waves};
 use orekit_rs::time::{DateTime, Epoch, Scale, Utc};
@@ -462,5 +464,63 @@ fn main() {
                 there.iter().chain(&covariance::convert(&there, &at, MU, to, kinds[i % 4]).unwrap()).for_each(|row| h.all(row));
             }
         }
+    }
+    {
+        let station = |latitude, longitude| Station::new(&ellipsoid, latitude, longitude, 200.0);
+        let sun = Object::Body(Body::Sun);
+        let square = Polygon::regular(Vector3::PLUS_K, Vector3::PLUS_I, 0.4, 4, true).unwrap();
+        let measures = [Measure::Apside, Measure::Node(Frame::Itrf), Measure::Plane(Frame::Teme, Vector3::new(0.3, -0.5, 0.8)), Measure::Altitude(9e5), Measure::Latitude(0.4),
+            Measure::LongitudeCrossing(1.2), Measure::LatitudeRate, Measure::LongitudeRate, Measure::Between(start.shifted(5e3), start.shifted(3e4)),
+            Measure::Elevation { station: station(0.7, 0.3), minimum: 0.1, air: Some(Refraction::new(101325.0, 290.0)) }, Measure::Culmination(station(-0.4, 2.0)),
+            Measure::Night { station: station(0.7, 0.3), sun, dusk: -0.1, air: None },
+            Measure::Eclipse { light: sun, radius: 6.957e8, by: Frame::Itrf, body: ellipsoid, umbra: true, margin: 0.0 }, Measure::Cylinder { sun, radius: RADIUS },
+            Measure::Beta { sun, frame: Frame::Gcrf, limit: 0.3 }, Measure::Alignment { with: sun, angle: 0.5 },
+            Measure::SeparationSeen { objects: [sun, Object::Body(Body::Moon)], angle: 1.0 }, Measure::Distance(Object::Other(0), 8e6), Measure::Approach(Object::Other(1)),
+            Measure::DirectView(Object::Other(2), 1e5), Measure::InView { object: Object::Station(station(0.1, -1.0)), radius: 0.0, wholly: true, field: Field::Polygon { shape: square, margin: 0.0 } },
+            Measure::Seen { from: Some(station(0.9, 0.0)), field: Field::Circle { centre: Vector3::PLUS_K, half: 1.0, margin: 0.0 } },
+            Measure::Slope { of: Box::new(Measure::Node(Frame::Gcrf)), increasing: true }, Measure::All(vec![Measure::Latitude(0.0), Measure::Not(Box::new(Measure::Altitude(8e5)))])];
+        let detectors: Vec<Detector> = measures.into_iter().map(Detector::new).collect();
+        let formula: Vec<Detector> = detectors.iter().cloned().chain([Measure::Angle(Turn { angle: Angle::Latitude, kind: Anomaly::True, value: 0.7, threshold: 1e-8, max_calls: 100 }),
+            Measure::Shifted { of: Box::new(Measure::Apside), increasing: 100.0, decreasing: -50.0, keep_date: false }].map(Detector::new)).collect();
+        let others = events::Fleet::Kepler { orbits: &orbits[40..43], mu: MU };
+        let scene = |grids| Scene { earth, grids, ellipsoid, ephemeris: Some(&planets), others, attitude: Attitude::Nadir(ellipsoid) };
+        let mut h = Hash::new("event detectors");
+        for (to, together) in [(1e5, false), (-5e4, true)] {
+            let search = events::Search { fleet: events::Fleet::Kepler { orbits: &orbits[..20], mu: MU }, detectors: &formula, scene: scene(None), from: start, to: start.shifted(to), together };
+            let (found, failed) = search.run(threads).unwrap();
+            for f in &found { h.all(&[f.satellite as f64, f.detector as f64, f.date.since(start), f.change as i32 as f64]); }
+            h.add(failed.len() as f64);
+        }
+        let mut h = Hash::new("event detectors in numerical propagation");
+        let (exact, grids) = (scene(None), (NutationGrid::new(start.shifted(-1e5), start.shifted(1e5)), TemeGrid::new(start.shifted(-1e5), start.shifted(1e5))));
+        let rough = scene(Some(&grids));
+        for (i, (_, orbit)) in orbits[..6].iter().enumerate() {
+            let (p, v) = orbit.position_velocity(MU);
+            let forces = full();
+            let steps = Steps { min: 1e-6, max: 1000.0, absolute: [1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6], relative: [1e-14; 7] };
+            let mut watching = Watching::new(&exact, (i % 2 == 0).then_some(&rough), &detectors).unwrap();
+            let outcome = propagate_watching(&forces, Variables::Cartesian, start, &[p.x, p.y, p.z, v.x, v.y, v.z, 500.0], start.shifted(if i < 3 { 5e4 } else { -5e4 }), &steps, &[], |_, _| {}, Some(&mut watching));
+            h.all(&outcome.map_or([f64::NAN; 7], |o| o.y));
+            for (detector, date, change) in &watching.found { h.all(&[*detector as f64, date.since(start), *change as i32 as f64]); }
+        }
+    }
+    {
+        let mut h = Hash::new("CCSDS messages");
+        let defaults = Defaults { mu: MU, mass: 1000.0 };
+        let mut message = |read: Result<&dyn Message, &String>| {
+            let Ok(message) = read else { h.add(-1.0); return };
+            let mut dump = Dump::default();
+            message.dump(&mut dump);
+            for b in dump.text.bytes().chain(message.write(&utc).unwrap_or_default().bytes()) { h.add(b as f64); }
+            let mut i = 0;
+            while let Some(table) = message.columns(i) { h.all(table.values); i += 1; }
+        };
+        for f in files(&input("ccsds/opm")) { message(Opm::parse(&f, &utc, defaults).as_ref().map(|m| m as &dyn Message)); }
+        for f in files(&input("ccsds/omm")) { message(Omm::parse(&f, &utc, defaults).as_ref().map(|m| m as &dyn Message)); }
+        for f in files(&input("ccsds/cdm")) { message(Cdm::parse(&f, &utc).as_ref().map(|m| m as &dyn Message)); }
+        for f in files(&input("ccsds/tdm")) { message(Tdm::parse(&f, &utc).as_ref().map(|m| m as &dyn Message)); }
+        for f in files(&input("ccsds/aem")) { message(Aem::parse(&f, &utc).as_ref().map(|m| m as &dyn Message)); }
+        for f in files(&input("ccsds/apm")) { message(Apm::parse(&f, &utc).as_ref().map(|m| m as &dyn Message)); }
+        for f in files(&input("ccsds/ocm")) { message(Ocm::parse(&f, &utc, MU).as_ref().map(|m| m as &dyn Message)); }
     }
 }

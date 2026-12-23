@@ -26,6 +26,45 @@ F74    SolarRadiationPressure, tolerance 1e-05 m: starting 0.1 mm away changes t
 F74    ConicallyShadowedLightFluxModel, tolerance 1e+00 m: starting 0.1 mm away changes the matrix after a day by 5.8e-01 of its largest value (position by position); it is off by 3.6e+01 from differences
 F74    ConicallyShadowedLightFluxModel, tolerance 1e-03 m: starting 0.1 mm away changes the matrix after a day by 2.7e-01 of its largest value (position by position); it is off by 1.4e+02 from differences
 F74    ConicallyShadowedLightFluxModel, tolerance 1e-05 m: starting 0.1 mm away changes the matrix after a day by 2.1e+00 of its largest value (position by position); it is off by 2.1e+01 from differences
+F78    AEM with the angular velocity (0, 0, 1) deg/s in the spacecraft frame: (0.000, 1.000, 0.000) deg/s along the spacecraft axes
+F78    the same numbers in the outer frame: (0.000, 1.000, 0.000) deg/s along the spacecraft axes
+F78    attitudes from the spacecraft to the outer frame, angular velocity in the spacecraft frame: (-0.000, 1.000, -0.000) deg/s along the spacecraft axes
+F78    the same numbers in the outer frame: (-0.000, 1.000, -0.000) deg/s along the spacecraft axes
+F79    AEM from EME2000 to the spacecraft: +Y of the outer frame is {0; 0; -1} from the coordinates, {0; -0; -1} from the provider
+F79    the same numbers from the spacecraft to EME2000: +Y of the outer frame is {0; 0; 1} from the coordinates, {0; -0; -1} from the provider
+F80    APM with the angular velocity (0, 0, 1) deg/s in the spacecraft frame: (0.000, 0.000, 1.000) deg/s along the spacecraft axes
+F80    the same numbers in the outer frame: (0.000, 0.000, 1.000) deg/s along the spacecraft axes
+F80    APM without EPOCH: read, epoch null
+F81    CDM, miss distance: 715.0 m
+F81    CDM without MISS_DISTANCE: 0.0 m
+F82    CDM with OWNER = FIRST in the first object and OWNER = SECOND in the second one, parameters of both: [{OWNER=SECOND}, {OWNER=SECOND}]
+F82    CDM with this parameter in the second object only, in the form of the other XML messages, USER_DEFINED with an attribute: org.orekit.errors.OrekitException: unexpected keyword in CCSDS line number 320 of file x: USER_DEFINED
+F82    CDM of version 2 in text with a parameter, second object with an alternate covariance: [{OBJ1_TIME_LASTOB_START=2020-01-29T13:30:00}, {OBJ1_TIME_LASTOB_START=2020-01-29T13:30:00}]
+F82    the same without the alternate covariance: org.orekit.errors.OrekitException: value for key OBJECT has not been initialized
+F83    OPM with 2 manoeuvres: 2 manoeuvres
+F83    OPM without the last line of the second: 1 manoeuvres
+F83    TDM, observations in each segment: [2]
+F83    TDM without DATA_STOP: []
+F83    TDM with DATA_START again before the second observation: [1]
+F83    AEM without DATA_STOP, segments: 0
+F83    OCM with TRAJ_STOP twice: 2 trajectories
+F83    OCM without TRAJ_STOP: []
+F84    OCM with Keplerian elements, velocity: 7546.807930330603 m/s, computed with 3.986004415E14 m3/s2, while the message has none
+F84    the same with GM = 300000 km3/s2 in the message: 7546.807930330603 m/s, computed with 3.986004415E14 m3/s2, while the message has GM = Optional[3.0E14]
+F85    OMM with a true anomaly, written again: [MEAN_ANOMALY = 150.1602]
+F85    OMM with BTERM and AGOM instead of BSTAR, read: BTERM = Optional[0.02]
+F85    the same, written again: org.orekit.errors.OrekitException: missing mandatory key BSTAR in CCSDS file x
+F85    OPM with X_DDOT = 0.001 km/s2, written again: []
+F85    OPM with a manoeuvre without MAN_DURATION, written again: org.orekit.errors.OrekitException: missing mandatory key MAN_DURATION in CCSDS file x
+F85    CDM 2.0, lines read: true
+F85    the same lines written again: []
+F86    TDM without RANGE_MODULUS, getRangeModulus: java.lang.NullPointerException: Cannot invoke "java.lang.Double.doubleValue()" because "this.rawRangeModulus" is null
+F86    TDM without CORRECTION_RANGE, getCorrectionRange: java.lang.NullPointerException: Cannot invoke "java.lang.Double.doubleValue()" because "this.rawCorrectionRange" is null
+F86    CDM with OBS_BEFORE_NEXT_MESSAGE = YES: Optional[YES]
+F86    CDM with OBS_BEFORE_NEXT_MESSAGE = UNKNOWN: org.orekit.errors.OrekitException: unable to parse element OBS_BEFORE_NEXT_MESSAGE at line 42, file x
+F86    CDM with OBS_BEFORE_NEXT_MESSAGE = UNKOWN: Optional[UNKOWN]
+F86    values of YesNoUnknown: [YES, NO, UNKOWN]
+F86    XML element whose only child has the same name: java.lang.NullPointerException: Cannot invoke "java.util.Map.get(Object)" because "attributes" is null
 F24   OEM with 2 segments: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 1 covariances] [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
 F24   without the states of the first: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
 F24   cut off within the covariance: [4 states, the first at 2020-01-01T00:00:00.000Z x = 7000000.0, 0 covariances]
@@ -230,4 +269,9 @@ F71   wide lane combination of C5X, C7X, -30.69 MHz
 F71   wide lane combination of C5X, C8X, -15.345 MHz
 F71   wide lane combination of C7X, C5X, 30.69 MHz
 F71   wide lane combination of C7X, C8X, 15.345 MHz
-F64    compressed file with a blank third line: still reading after 5 s, at java.base/java.lang.StringBuilder.append(StringBuilder.java:179)
+F64    compressed file with a blank third line: still reading after 5 s, at java.base/java.lang.StringBuilder.append(StringBuilder.java:91)
+F75    NadirPointing on an orbit with a = 1e9 m: getAttitude fails at 10 of 2000 places (0 is larger than the maximum (0)), getAttitudeRotation at none
+F76    event at 100 s, impulse at 200 s, latest event according to the handler of a DateDetector: 2023-03-17T00:01:40.000Z
+F76    event at 100 s, impulse at 200 s, latest event according to the handler of a BooleanDetector: -5877490-03-03T00:00:00.000Z
+F77    600 s with a detector that is not a number: finished
+F77    600 s with a detector that is not a number, in an EventSlopeFilter: still running after 5 s

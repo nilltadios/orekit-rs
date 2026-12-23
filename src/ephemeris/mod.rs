@@ -3,20 +3,20 @@
 //! [`Oem`] reads CCSDS orbit ephemeris messages, [`Cpf`] laser-ranging predictions and [`Stk`] STK `.e` files. Files
 //! from which Orekit silently drops or invents data are refused here; `bridge/` lists those cases.
 mod cpf;
+mod decimal;
 mod oem;
 mod oem_writer;
 mod stk;
-mod units;
-mod xml;
+pub(crate) use decimal::{decimal, push_number};
 pub use cpf::{Cpf, CpfHeader};
-pub use oem::{Covariance, Header, Metadata, Oem};
+pub use crate::ccsds::Header;
+pub use oem::{Covariance, Metadata, Oem};
 pub use stk::Stk;
 
 use crate::frames::{gcrf_to_eme2000, teme_to_gcrf, Earth, Spin};
 use crate::math::hermite::Hermite;
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
-use std::fmt::Write;
 
 /// Most values, velocities and accelerations included, used for one interpolation.
 const MAX_CONDITIONS: usize = 512;
@@ -213,7 +213,7 @@ impl<'a> Track<'a> {
 }
 
 /// Reads a number as Java does: "NaN" and "Infinity" in this spelling only, and an optional type suffix.
-fn number(text: &str) -> Option<f64> {
+pub(crate) fn number(text: &str) -> Option<f64> {
     let text = text.trim_matches(|c| c <= ' ');
     match text.trim_start_matches(['+', '-']) {
         "NaN" | "Infinity" => text.parse().ok(),
@@ -222,41 +222,8 @@ fn number(text: &str) -> Option<f64> {
     }
 }
 
-/// Appends a number as Java writes it: the fewest digits that identify it, with an exponent below 1e-3 and from 1e7 on.
-fn push_number(out: &mut String, value: f64) {
-    if value.is_nan() { return out.push_str("NaN"); }
-    if value.is_infinite() { return out.push_str(if value > 0.0 { "Infinity" } else { "-Infinity" }); }
-    let start = out.len();
-    if value == 0.0 || (1.0e-3..1.0e7).contains(&value.abs()) {
-        let _ = write!(out, "{value}");
-        if !out[start..].contains('.') { out.push_str(".0"); }
-        return;
-    }
-    let _ = write!(out, "{value:E}");
-    if !out[start..].contains('.') {
-        // at least two digits
-        out.truncate(start);
-        let _ = write!(out, "{value:.1E}");
-    }
-}
-
 /// Three coordinates times a unit.
 fn vector(fields: &[&str], unit: f64) -> Option<[f64; 3]> {
     let [x, y, z] = fields else { return None };
     Some([number(x)? * unit, number(y)? * unit, number(z)? * unit])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_are_written_like_in_java() {
-        for (value, text) in [(0.0, "0.0"), (-0.0, "-0.0"), (12.0, "12.0"), (1.0e-3, "0.001"), (9.0e-4, "9.0E-4"), (1.25e-7, "1.25E-7"), (9999999.5, "9999999.5"),
-            (1.0e7, "1.0E7"), (-1.2345678e22, "-1.2345678E22"), (4.9e-324, "4.9E-324"), (f64::MAX, "1.7976931348623157E308"), (f64::NAN, "NaN")] {
-            let mut out = String::new();
-            push_number(&mut out, value);
-            assert_eq!(out, text);
-        }
-    }
 }

@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F77
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F86
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -19,6 +19,8 @@ F72 to F74 are about state transition matrices: the port copies F72, and F74 for
 values of F73 apart, as Orekit does without matrices.
 F75 to F77 are about event detectors: the port gives an attitude where Orekit throws (F75), forgets what filters hold as Orekit does but
 leaves counting to the caller (F76), and reports the propagation as failed instead of not ending (F77).
+F78 to F86 are about the other CCSDS messages: the port copies F78 to F80 (but refuses an APM without an epoch), F84, F85 and the names of F86,
+and refuses the files of F81 and F83, messages that would lose parameters as in F82, and those that end in an exception in F82 and F86.
 
 ## Affects results
 
@@ -29,7 +31,7 @@ for 2016 and C102 for 2030.
 **F68. After a second earthquake, the deformation from the first one is dropped.** `ITRF2020-psd-gnss.snx` lists
 corrections of TSKB for earthquakes in 2008 and 2011. Together they are 15.74 mm one second before the second
 earthquake and 0.00 mm one second after it, because `getPsdTimeSpanMap()` then only has the four of the second one.
-TSK2, SOLO, SIN1 and F172 in the same file also have two earthquakes.
+TSK2, SOLO, SIN1 and P101 in the same file also have two earthquakes.
 
 **F69. Entries of a SINEX station are given at times they are not for, or lost.** With eccentricities for 1988 to 1991 and
 for 1995, those of 1995 are also given in 1993. Of several solutions for a station only the last one is kept: station 7839 has three
@@ -53,10 +55,6 @@ strength 7, is missing at the next epoch and then starts again without flags, it
 
 **F59. Observation files that are cut are read without a message.** A file that ends within its header gives no observations, and one
 cut after the first of two satellites of an epoch gives that satellite only.
-F72 to F74, reproduced by the same command, are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the two
-values of F73 apart, as Orekit does without matrices.
-
-## Affects results
 
 **F74. State transition matrices are wrong with sunlight pressure and the Earth's shadow, hugely with `ConicallyShadowedLightFluxModel`.**
 For a satellite of 500 kg and 5 m^2 at 7,000 km, a day long, compared with differences of propagations started 1 m or 1 mm/s
@@ -291,6 +289,42 @@ that of the day before was 3.8.
 the last one is split: with `.00037` at the end, the amplitudes of Mm and Ssa become 0.0003 and 7 m, and the other
 tides after the gap get the values of their neighbours. No error is raised.
 
+**F78. `ANGVEL_FRAME` in an AEM has no effect on the angular velocities.** With `REF_FRAME_A = EME2000`, `REF_FRAME_B =
+SC_BODY_1` and an angular velocity of (0, 0, 1) deg/s, the spin along the spacecraft axes is read as (0, 1, 0) for a spacecraft
+turned by 90 degrees around X, whether `ANGVEL_FRAME` is `SC_BODY_1` or `EME2000`. If the attitudes go from the spacecraft to
+the outer frame, both give the values for a velocity in the spacecraft frame. `AemMetadata.isSpacecraftBodyRate` uses only `RATE_FRAME`, a
+key of version 1, and tests `isPresent()` where the same method of `Euler`, for APM, tests `isEmpty()`.
+
+**F79. Attitudes that a message gives from the spacecraft to the outer frame are inverted once too often.** For an AEM
+with `REF_FRAME_A = SC_BODY_1` and `REF_FRAME_B = EME2000`, `getAngularCoordinates()` holds the rotation from EME2000 to the
+spacecraft, but the attitude provider of the segment returns its inverse, which is what the same numbers give with the frames
+the other way around. `AttitudeType` inverts such rotations while reading, and `AttitudeEndpoints.build` does so again. APM go
+through the same two steps.
+
+**F80. An APM is read with its angular velocity frame ignored, and without an epoch.** `ApmData.getAttitude` gives the same spin for
+`ANGVEL_FRAME = SC_BODY_1` and `EME2000`, although the spacecraft is turned by 90 degrees. Without the mandatory `EPOCH`
+the message is accepted and its epoch is null.
+
+**F81. A CDM without `MISS_DISTANCE` is read as one with a miss distance of 0 m.** The key is mandatory, and no error is raised.
+
+**F82. User-defined parameters of a CDM can be lost or refused.** They count for the whole message, whichever object holds them. If both
+objects of an XML message have some, `OWNER = FIRST` and `OWNER = SECOND`, only those of the second are left, without an error. The
+form `<USER_DEFINED parameter="OWNER">`, which the parsers of OPM, OMM, OCM and ACM read, is refused in a CDM; only
+`<USER_DEFINED_OWNER>` is read. In a text message they are refused if the second object has no alternate covariance.
+
+**F83. Incomplete CCSDS messages are read without an error, with data missing or repeated.** An OPM whose last manoeuvre lacks
+its last line is returned without that manoeuvre. TDM and AEM without the final `DATA_STOP`, and OCM without `TRAJ_STOP`, lose the last segment,
+which may be all there is. A second `DATA_START` in a TDM drops the observations before it, and a second `TRAJ_STOP` in an OCM
+returns the trajectory twice.
+
+**F84. The `GM` of an OCM is not used to convert its orbital elements.** With Keplerian elements and `GM = 300000` km³/s² in the
+perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value given to the parser, 398600.4, and the velocity is 7546.8 m/s either way.
+
+**F85. Messages are changed or refused when they are written again.** An OMM with `TRUE_ANOMALY` is written with the same number as
+`MEAN_ANOMALY`. An OMM with `BTERM` and `AGOM` instead of `BSTAR`, as for SGP4-XP, cannot be written: the writer asks for `BSTAR` and
+has no lines for the other two. An OPM with a manoeuvre without `MAN_DURATION`, which the parser accepts, cannot be written, and accelerations of an OPM are left
+out. From a CDM of version 2, among others `CLASSIFICATION`, `CONJUNCTION_ID` and the alternate covariance are left out, and so are user-defined parameters.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
@@ -315,11 +349,15 @@ that vehicle G061 is PRN 02, and gives a phase center for G061; `getSatellitesPh
 **F27. An OEM with a NaN coordinate is written with the text `null`,** which `OemParser` then cannot read, although it
 reads `NaN`.
 
+**F86. Smaller things in the CCSDS messages.** `TdmMetadata.getRangeModulus` and `getCorrectionRange` return an `Optional`, but
+throw a `NullPointerException` if the message has no such value. The third value of `YesNoUnknown` is spelled `UNKOWN`, so
+`UNKNOWN` in a CDM is refused. An XML element whose last child has the same name gives a `NullPointerException`.
+
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.
 
 **F37. `ClockCorrectionsProvider` gives a group delay of 0 for Galileo and BeiDou,** whatever the message says: 0 for a Galileo
-message with 2.3e-10 s for E5a/F75. These messages have two delays with their own getters, and `getTgd()` stays 0.
+message with 2.3e-10 s for E5a/E1. These messages have two delays with their own getters, and `getTgd()` stays 0.
 
 **F38. A RINEX header line shorter than 60 characters ends in a `StringIndexOutOfBoundsException`** rather than an
 `OrekitException` with the line and the file.

@@ -1,25 +1,14 @@
 //! CCSDS orbit ephemeris messages, as `KEY = value` text or XML.
-//!
-//! The order in which keys are accepted follows Orekit's parser: each state either takes a token or passes it to the
-//! state that was announced as the next one.
-use super::units::{Unit, KM, KM2};
-use super::xml::{Event, Reader as Xml};
-use super::{number, vector, EphemerisFile, Frame, Point, Satellite, Segment};
-use crate::time::{DateTime, Epoch, Scale, Utc};
+use super::{vector, EphemerisFile, Frame, Point, Satellite, Segment};
+use crate::ccsds::names::{celestial_frame, FrameKind, FrameName};
+use crate::ccsds::token::*;
+use crate::ccsds::units::Unit;
+use crate::ccsds::Header;
+use crate::time::{Epoch, Utc};
 
 /// An orbit ephemeris message; `metadata` describes the segments of `file` one by one.
 #[derive(Clone, Debug)]
 pub struct Oem { pub header: Header, pub metadata: Vec<Metadata>, pub file: EphemerisFile }
-
-#[derive(Clone, Debug, Default)]
-pub struct Header {
-    pub version: f64,
-    pub comments: Vec<String>,
-    pub classification: Option<String>,
-    pub creation_date: Option<Epoch>,
-    pub originator: Option<String>,
-    pub message_id: Option<String>,
-}
 
 #[derive(Clone, Debug)]
 pub struct Metadata {
@@ -51,35 +40,15 @@ pub struct Covariance {
     pub matrix: [[f64; 6]; 6],
 }
 
-const VERSION: &str = "CCSDS_OEM_VERS";
-const TIME_SYSTEMS: [&str; 7] = ["GPS", "TAI", "TCB", "TDB", "TCG", "TT", "UTC"];
-/// Those that need the date of an event of the mission, or Earth orientation data.
-const OTHER_TIME_SYSTEMS: [&str; 5] = ["GMST", "MET", "MRT", "SCLK", "UT1"];
 const INTERPOLATIONS: [&str; 4] = ["HERMITE", "LAGRANGE", "LINEAR", "PROPAGATE"];
 const COORDINATES: [&str; 6] = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"];
+pub(super) const FORMAT: Format = Format { root: "oem", version: "CCSDS_OEM_VERS", what: "an orbit ephemeris message", since: [3.0, 3.0], then: State::Structure };
 
-type Outcome<T = ()> = Result<T, String>;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind { Start, Stop, Entry, Raw }
-
-/// Part of a message: the start or stop of a section, a key with its value, or a line without key.
-struct Token<'a> { kind: Kind, name: &'a str, content: &'a str, unit: Option<Unit> }
-
-#[derive(Clone, Copy)]
-enum State { Header, Structure, Metadata, Lines, Matrix, Block, Vector, XmlMatrix, Unexpected }
-
-/// Comments are only accepted at the start of a section.
-#[derive(Default)]
-struct Comments { lines: Vec<String>, closed: bool }
-
-impl Comments {
-    fn add(&mut self, t: &Token) -> bool {
-        if t.kind != Kind::Entry { return true; }
-        if !self.closed { self.lines.push(normalized(t.content)); }
-        !self.closed
-    }
-}
+const LINES: u8 = 0;
+const MATRIX: u8 = 1;
+const BLOCK: u8 = 2;
+const VECTOR: u8 = 3;
+const XML_MATRIX: u8 = 4;
 
 /// Metadata being read.
 #[derive(Default)]
@@ -108,13 +77,8 @@ struct Vector { comments: Comments, epoch: Option<Epoch>, values: [Option<f64>; 
 struct Matrix { comments: Comments, epoch: Option<Epoch>, frame: Option<String>, values: [[f64; 6]; 6] }
 
 struct Reader<'u> {
-    utc: &'u Utc,
-    xml: bool,
+    core: Core<'u>,
     default_degree: i32,
-    current: State,
-    next: State,
-    header: Header,
-    header_comments: Comments,
     draft: Option<Draft>,
     block: Option<Block>,
     vector: Option<Vector>,
@@ -132,158 +96,38 @@ impl Oem {
     /// Data that Orekit drops or leaves undefined without a word are errors here: segments without states, incomplete
     /// covariances and state vectors, and messages without segments.
     pub fn parse(bytes: &[u8], utc: &Utc, default_degree: i32) -> Result<Self, String> {
-        let xml = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).starts_with(b"<?xml");
         let mut reader = Reader {
-            utc, xml, default_degree, current: if xml { State::Structure } else { State::Header }, next: State::Unexpected,
-            header: Header { version: f64::NAN, ..Header::default() }, header_comments: Comments::default(),
-            draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false, metadata: Vec::new(), file: EphemerisFile::default(),
+            core: Core::new(bytes, &FORMAT, utc), default_degree, draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false,
+            metadata: Vec::new(), file: EphemerisFile::default(),
         };
-        if xml {
-            let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8")?;
-            reader.read_xml(text.strip_prefix('\u{feff}').unwrap_or(text))?;
-        } else {
-            reader.read_lines(&String::from_utf8_lossy(bytes))?;
-        }
+        reader.read(bytes)?;
         reader.finish()
     }
 }
 
-impl Reader<'_> {
-    fn read_lines(&mut self, text: &str) -> Outcome {
-        for (i, line) in text.split('\n').flat_map(|l| l.strip_suffix('\r').unwrap_or(l).split('\r')).enumerate() {
-            if line.trim_matches(|c| c <= ' ').is_empty() { continue; }
-            line_token(line).and_then(|t| self.process(&t)).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+impl<'u> Parser<'u> for Reader<'u> {
+    fn core(&mut self) -> &mut Core<'u> { &mut self.core }
+
+    fn own(&mut self, n: u8, t: &Token) -> Outcome<bool> {
+        match n {
+            LINES => self.line(t),
+            MATRIX => self.matrix_line(t),
+            BLOCK => self.block(t),
+            VECTOR => self.vector(t),
+            _ => { self.core.next = State::Own(BLOCK); self.matrix_entry(t) }
         }
-        Ok(())
-    }
-
-    fn read_xml(&mut self, text: &str) -> Outcome {
-        let mut xml = Xml::new(text)?;
-        self.read_events(&mut xml).map_err(|e| format!("line {}: {e}", xml.line()))
-    }
-
-    fn read_events(&mut self, xml: &mut Xml) -> Outcome {
-        let mut content = String::new();
-        // name and unit of the element that has just started
-        let mut leaf: Option<(&str, Option<String>)> = None;
-        while let Some(event) = xml.next()? {
-            match event {
-                Event::Start { name, attributes } => {
-                    let attribute = |key| attributes.iter().find(|a| a.0 == key).map(|a| a.1.clone());
-                    content.clear();
-                    self.process(&Token { kind: Kind::Start, name, content: "", unit: None })?;
-                    if name == "oem" {
-                        let (id, version) = (attribute("id").unwrap_or_default(), attribute("version").unwrap_or_default());
-                        self.process(&Token { kind: Kind::Entry, name: &id, content: &version, unit: None })?;
-                    }
-                    leaf = Some((name, attribute("units")));
-                }
-                Event::Text(text) => if leaf.is_some() { content += &text; },
-                Event::End(name) => {
-                    if let Some((_, unit)) = leaf.take() && name != "oem" {
-                        self.process(&Token { kind: Kind::Entry, name, content: &content, unit: unit.map(|u| read_unit(&u)).transpose()? })?;
-                    }
-                    self.process(&Token { kind: Kind::Stop, name, content: "", unit: None })?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn process(&mut self, t: &Token) -> Outcome {
-        if t.kind == Kind::Entry && t.content.is_empty() {
-            return if t.name == "COMMENT" && self.xml { Err("empty comment".into()) } else if t.name == "COMMENT" { self.pass(t) } else { Ok(()) };
-        }
-        self.pass(t)
-    }
-
-    /// Offers a token to one state after the other.
-    fn pass(&mut self, t: &Token) -> Outcome {
-        while !self.step(t)? {
-            self.current = self.next;
-            self.next = State::Unexpected;
-        }
-        Ok(())
-    }
-
-    /// Whether the current state takes the token.
-    fn step(&mut self, t: &Token) -> Outcome<bool> {
-        match self.current {
-            State::Header => self.header(t),
-            State::Structure => self.structure(t),
-            State::Metadata => self.metadata(t),
-            State::Lines => self.line(t),
-            State::Matrix => self.matrix_line(t),
-            State::Block => self.block(t),
-            State::Vector => self.vector(t),
-            State::XmlMatrix => { self.next = State::Block; self.matrix_entry(t) }
-            State::Unexpected => Err(format!("unexpected {}", if t.name.is_empty() { "line" } else { t.name })),
-        }
-    }
-
-    fn version(&mut self, t: &Token) -> Outcome<bool> {
-        if t.kind != Kind::Entry || t.name != VERSION { return Err("not an orbit ephemeris message".into()); }
-        self.header.version = read_number(t.content)?;
-        Ok(true)
-    }
-
-    fn header(&mut self, t: &Token) -> Outcome<bool> {
-        self.next = State::Structure;
-        if self.header.version.is_nan() { return self.version(t); }
-        let value = || Some(t.content.to_string());
-        match t.name {
-            "COMMENT" => return Ok(self.header_comments.add(t)),
-            "CLASSIFICATION" | "CREATION_DATE" | "ORIGINATOR" | "MESSAGE_ID" if t.kind != Kind::Entry => return Ok(true),
-            "CLASSIFICATION" => self.header.classification = value(),
-            "CREATION_DATE" => self.header.creation_date = Some(read_date(t.content, Scale::Utc(self.utc))?),
-            "ORIGINATOR" => self.header.originator = value(),
-            "MESSAGE_ID" => self.header.message_id = value(),
-            _ => return Ok(false),
-        }
-        self.header_comments.closed |= t.name != "MESSAGE_ID";
-        Ok(true)
-    }
-
-    fn structure(&mut self, t: &Token) -> Outcome<bool> {
-        if self.xml {
-            if t.name == "oem" { return Ok(true); }
-            if self.header.version.is_nan() { return self.version(t); }
-        }
-        match (t.name, t.kind) {
-            ("body" | "segment", _) if self.xml => {}
-            ("header", Kind::Start) if self.xml => self.next = State::Header,
-            ("header", Kind::Stop) if self.xml => self.check_header()?,
-            ("metadata", Kind::Start) if self.xml => self.start_metadata()?,
-            ("metadata", Kind::Stop) if self.xml => self.end_metadata()?,
-            ("data", Kind::Start) if self.xml => self.start_data()?,
-            ("data", Kind::Stop) if self.xml => self.end_data()?,
-            ("META", Kind::Start) if !self.xml => self.start_metadata()?,
-            ("META", Kind::Stop) if !self.xml => self.end_metadata()?,
-            ("DATA", Kind::Start) if !self.xml => self.start_data()?,
-            ("DATA", Kind::Stop) if !self.xml => self.end_data()?,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-
-    fn check_header(&self) -> Outcome {
-        let h = &self.header;
-        if h.creation_date.is_none() || h.originator.is_none() { return Err("CREATION_DATE or ORIGINATOR is missing".into()); }
-        let recent = h.message_id.is_some() || h.classification.is_some();
-        if recent && h.version < 3.0 { return Err("MESSAGE_ID or CLASSIFICATION in a message older than version 3".into()); }
-        Ok(())
     }
 
     fn start_metadata(&mut self) -> Outcome {
         if self.draft.is_some() { self.end_data()?; }
         self.draft = Some(Draft { degree: self.default_degree, ..Draft::default() });
-        self.next = State::Metadata;
+        self.core.next = State::Metadata;
         Ok(())
     }
 
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
-        self.next = State::Structure;
-        let (utc, m) = (self.utc, self.draft.as_mut().ok_or("no segment is open")?);
+        self.core.next = State::Structure;
+        let (utc, m) = (self.core.utc, self.draft.as_mut().ok_or("no segment is open")?);
         let date = |system: Option<&str>| read_date(t.content, scale(system.ok_or("TIME_SYSTEM must come before dates")?, utc));
         let entry = t.kind == Kind::Entry;
         match t.name {
@@ -314,18 +158,18 @@ impl Reader<'_> {
     fn end_metadata(&mut self) -> Outcome {
         let m = self.draft.as_mut().ok_or("no segment is open")?;
         let system = m.time_system.ok_or("TIME_SYSTEM is missing")?;
-        if let Some(text) = &m.frame_epoch { m.frame_date = Some(read_date(text, scale(system, self.utc))?); }
+        if let Some(text) = &m.frame_epoch { m.frame_date = Some(read_date(text, scale(system, self.core.utc))?); }
         let missing = [("OBJECT_NAME", m.object_name.is_none()), ("OBJECT_ID", m.object_id.is_none()), ("CENTER_NAME", m.center.is_none()),
             ("REF_FRAME", m.frame.is_none()), ("START_TIME", m.dates[0].is_none()), ("STOP_TIME", m.dates[1].is_none())];
         if let Some((key, _)) = missing.iter().find(|m| m.1) { return Err(format!("{key} is missing")); }
-        self.next = if self.xml { State::Structure } else { State::Lines };
+        self.core.next = if self.core.xml { State::Structure } else { State::Own(LINES) };
         Ok(())
     }
 
     fn start_data(&mut self) -> Outcome {
         if self.block.as_ref().is_some_and(|b| !b.points.is_empty()) { return Err("the segment already has data".into()); }
         self.block = Some(Block::default());
-        self.next = if self.xml { State::Block } else { State::Metadata };
+        self.core.next = if self.core.xml { State::Own(BLOCK) } else { State::Metadata };
         Ok(())
     }
 
@@ -353,9 +197,12 @@ impl Reader<'_> {
         Ok(())
     }
 
+}
+
+impl Reader<'_> {
     /// A line with a state.
     fn line(&mut self, t: &Token) -> Outcome<bool> {
-        self.next = State::Matrix;
+        self.core.next = State::Own(MATRIX);
         let block = self.block.get_or_insert_default();
         if t.name == "COMMENT" {
             if t.kind == Kind::Entry { block.comments.push(normalized(t.content)); }
@@ -370,8 +217,8 @@ impl Reader<'_> {
             n += 1;
         }
         if n != 7 && n != 10 { return Err(format!("{n} columns instead of 7 or 10")); }
-        let date = read_date(fields[0], scale(system, self.utc))?;
-        let read = |k: usize| vector(&fields[3 * k + 1..3 * k + 4], KM.scale).ok_or("wrong number");
+        let date = read_date(fields[0], scale(system, self.core.utc))?;
+        let read = |k: usize| vector(&fields[3 * k + 1..3 * k + 4], 1.0e3).ok_or("wrong number");
         block.points.push(Point { date, state: [read(0)?, read(1)?, if n == 10 { read(2)? } else { [0.0; 3] }] });
         block.without_acceleration |= n == 7;
         Ok(true)
@@ -379,7 +226,7 @@ impl Reader<'_> {
 
     /// Covariances in `KEY = value` files.
     fn matrix_line(&mut self, t: &Token) -> Outcome<bool> {
-        self.next = State::Metadata;
+        self.core.next = State::Metadata;
         if t.name == "COVARIANCE" {
             self.in_covariance = t.kind == Kind::Start;
             return if self.matrix.is_some() { Err("incomplete covariance".into()) } else { Ok(true) };
@@ -414,16 +261,16 @@ impl Reader<'_> {
             "EPOCH" | "COV_REF_FRAME" if t.kind != Kind::Entry => return Ok(true),
             "EPOCH" => {
                 let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
-                m.epoch = Some(read_date(t.content, scale(system, self.utc))?);
+                m.epoch = Some(read_date(t.content, scale(system, self.core.utc))?);
                 m.comments.closed = true;
             }
             "COV_REF_FRAME" => {
-                m.frame = Some(covariance_frame(frame_text(t.content)));
+                m.frame = Some(FrameName::read(frame_text(t.content), &[FrameKind::Celestial, FrameKind::Orbit, FrameKind::Spacecraft]).name);
                 m.comments.closed = true;
             }
             _ => {
                 let Some((i, j)) = covariance_key(t.name) else { return Ok(false) };
-                if t.kind == Kind::Entry { m.set(i, j, read_value(t, KM2.per_second((i / 3 + j / 3) as i32))?); }
+                if t.kind == Kind::Entry { m.set(i, j, read_value(t, Unit::km(2, (i / 3 + j / 3) as i8))?); }
             }
         }
         Ok(true)
@@ -437,7 +284,7 @@ impl Reader<'_> {
             ("COMMENT", _) => {}
             ("stateVector", Kind::Start) => {
                 self.vector = Some(Vector::default());
-                self.next = State::Vector;
+                self.core.next = State::Own(VECTOR);
             }
             ("stateVector", _) => {
                 let v = self.vector.take().ok_or("no state vector is open")?;
@@ -447,15 +294,15 @@ impl Reader<'_> {
                 for k in 0..9 { point.state[k / 3][k % 3] = value(k)?; }
                 block.points.push(point);
                 block.without_acceleration |= without_acceleration;
-                self.next = State::Structure;
+                self.core.next = State::Structure;
             }
             ("covarianceMatrix" | "COVARIANCE", Kind::Start) => {
                 self.matrix = Some(Matrix::new());
-                self.next = State::XmlMatrix;
+                self.core.next = State::Own(XML_MATRIX);
             }
             ("covarianceMatrix" | "COVARIANCE", _) => {
                 self.end_matrix()?;
-                self.next = State::Structure;
+                self.core.next = State::Structure;
             }
             _ => return Ok(false),
         }
@@ -463,19 +310,19 @@ impl Reader<'_> {
     }
 
     fn vector(&mut self, t: &Token) -> Outcome<bool> {
-        self.next = State::Block;
+        self.core.next = State::Own(BLOCK);
         let v = self.vector.as_mut().ok_or("no state vector is open")?;
         match t.name {
             "COMMENT" => return Ok(v.comments.add(t)),
             "EPOCH" => if t.kind == Kind::Entry {
                 let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
-                v.epoch = Some(read_date(t.content, scale(system, self.utc))?);
+                v.epoch = Some(read_date(t.content, scale(system, self.core.utc))?);
                 v.comments.closed = true;
             },
             name => {
                 let Some(k) = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT", "X_DDOT", "Y_DDOT", "Z_DDOT"].iter().position(|c| *c == name) else { return Ok(false) };
                 if t.kind == Kind::Entry {
-                    v.values[k] = Some(read_value(t, KM.per_second(k as i32 / 3))?);
+                    v.values[k] = Some(read_value(t, Unit::km(1, k as i8 / 3))?);
                     v.comments.closed = true;
                 }
             }
@@ -486,8 +333,7 @@ impl Reader<'_> {
     fn finish(mut self) -> Result<Oem, String> {
         if self.draft.is_some() || self.block.is_some() { self.end_data()?; }
         if self.metadata.is_empty() { return Err("message without segments".into()); }
-        self.header.comments = self.header_comments.lines;
-        Ok(Oem { header: self.header, metadata: self.metadata, file: self.file })
+        Ok(Oem { header: self.core.finish_header(), metadata: self.metadata, file: self.file })
     }
 }
 
@@ -499,101 +345,6 @@ impl Matrix {
         self.values[i][j] = value;
         self.values[j][i] = value;
     }
-}
-
-/// Classifies a line that is not blank.
-fn line_token(line: &str) -> Outcome<Token<'_>> {
-    const BLANK: [char; 2] = [' ', '\t'];
-    let raw = Token { kind: Kind::Raw, name: "", content: line, unit: None };
-    let text = line.trim_matches(BLANK);
-    let key = &text[..text.bytes().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_').count()];
-    if !key.starts_with(|c: char| c.is_ascii_uppercase()) { return Ok(raw); }
-    let rest = text[key.len()..].trim_start_matches(BLANK);
-    let graphic = |value: &str| value.is_empty() || value.starts_with(|c: char| c.is_ascii_graphic());
-    if let Some(value) = rest.strip_prefix('=').map(|v| v.trim_start_matches(BLANK)) && graphic(value) {
-        let (content, unit) = split_unit(value);
-        return Ok(Token { kind: Kind::Entry, name: key, content, unit: unit.map(read_unit).transpose()? });
-    }
-    if let Some(value) = text.strip_prefix("COMMENT").map(|v| v.trim_start_matches(BLANK)) && graphic(value) {
-        return Ok(Token { kind: Kind::Entry, name: "COMMENT", content: value, unit: None });
-    }
-    if key.len() < text.len() { return Ok(raw); }
-    for (suffix, kind) in [("_START", Kind::Start), ("_STOP", Kind::Stop)] {
-        if let Some(name) = key.strip_suffix(suffix) && !name.is_empty() { return Ok(Token { kind, name, content: "", unit: None }); }
-    }
-    Ok(raw)
-}
-
-/// Separates a unit in brackets from the value before it.
-fn split_unit(value: &str) -> (&str, Option<&str>) {
-    let found = || {
-        let (before, unit) = value.strip_suffix(']')?.rsplit_once('[')?;
-        let content = before.trim_end_matches([' ', '\t']);
-        let symbol = |c: char| c.is_ascii_alphanumeric() || "-+*×.·/⁄^√⁺⁻µμ⁰¹²³⁴⁵⁶⁷⁸⁹¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞%°◦′'″\"#()".contains(c);
-        (content.len() < before.len() && !content.is_empty() && unit.chars().all(symbol)).then_some((content, unit))
-    };
-    found().map_or((value, None), |(content, unit)| (content, Some(unit)))
-}
-
-fn read_unit(text: &str) -> Outcome<Unit> { Unit::parse(text).ok_or_else(|| format!("unit {text} is not supported")) }
-
-fn read_number(text: &str) -> Outcome<f64> { number(text).ok_or_else(|| format!("wrong number {text}")) }
-
-/// A number with the unit given in the message, or else the standard one.
-fn read_value(t: &Token, standard: Unit) -> Outcome<f64> {
-    let unit = t.unit.unwrap_or(standard);
-    if (unit.length, unit.time) != (standard.length, standard.time) { return Err(format!("wrong unit for {}", t.name)); }
-    Ok(read_number(t.content)? * unit.scale)
-}
-
-fn read_time_system(name: &str) -> Outcome<&'static str> {
-    if OTHER_TIME_SYSTEMS.contains(&name) { return Err(format!("time system {name} is not supported")); }
-    TIME_SYSTEMS.into_iter().find(|s| *s == name).ok_or_else(|| format!("unknown time system {name}"))
-}
-
-/// The scale of one of [`TIME_SYSTEMS`].
-pub(super) fn scale<'u>(system: &str, utc: &'u Utc) -> Scale<'u> {
-    match system {
-        "GPS" => Scale::Gps, "TAI" => Scale::Tai, "TCB" => Scale::Tcb, "TDB" => Scale::Tdb, "TCG" => Scale::Tcg, "TT" => Scale::Tt,
-        _ => Scale::Utc(utc),
-    }
-}
-
-fn read_date(text: &str, scale: Scale) -> Outcome<Epoch> {
-    let (date, from_utc) = DateTime::parse(text).ok_or_else(|| format!("wrong date {text}"))?;
-    Ok(scale.to_epoch_from(&date, from_utc))
-}
-
-/// Text with underscores and runs of blanks replaced by single blanks.
-fn normalized(text: &str) -> String {
-    let blank = |c: char| matches!(c, ' ' | '_' | '\t'..='\r');
-    text.split(blank).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ").trim_matches(|c| c <= ' ').to_string()
-}
-
-fn uppercase(text: &str) -> String { normalized(text).to_uppercase() }
-
-fn frame_text(text: &str) -> String { uppercase(text).replace('-', "").replace(' ', "_") }
-
-/// Orekit's name of a frame tied to the stars or to a celestial body.
-fn celestial_frame(name: &str) -> Option<String> {
-    const NAMES: [&str; 14] = ["EME2000", "J2000", "GCRF", "GRC", "GTOD", "ICRF", "ITRF", "MCI", "TDR", "TEME", "TOD", "FIXED_EARTH", "WGS84", "TOD_EARTH"];
-    const VERSIONS: [i32; 13] = [1988, 1989, 1990, 1991, 1992, 1993, 1994, 1996, 1997, 2000, 2005, 2008, 2014];
-    if NAMES.contains(&name) { return Some(name.to_string()); }
-    let year: i32 = name.strip_prefix("ITRF")?.parse().ok()?;
-    let long = if (88..100).contains(&year) { year + 1900 } else { year };
-    // other spellings of a year, such as +2014, are not names of frames
-    let known = (VERSIONS.contains(&long) || long == 2020) && (long != year || name.len() == 8);
-    known.then(|| format!("ITRF{long}"))
-}
-
-/// Name of the frame of a covariance, which can also be tied to the orbit or the spacecraft.
-fn covariance_frame(name: String) -> String {
-    const EQUIPMENT: [&str; 17] = ["ACC", "ACTUATOR", "AST", "CSS", "DSS", "ESA", "GYRO_FRAME", "GYRO", "IMU_FRAME", "INSTRUMENT", "MTA", "RW", "SA",
-        "SC_BODY", "SENSOR", "STARTRACKER", "TAM"];
-    if let Some(known) = celestial_frame(&name) { return known; }
-    let Some(equipment) = EQUIPMENT.iter().find(|e| name.starts_with(*e)) else { return name };
-    let label = &name[equipment.len()..];
-    match label.strip_prefix('_').unwrap_or(label) { "" => equipment.to_string(), label => format!("{equipment}_{label}") }
 }
 
 fn frame_of(name: &str, center: &str) -> Frame {

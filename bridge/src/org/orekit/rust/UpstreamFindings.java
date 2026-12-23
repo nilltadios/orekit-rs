@@ -16,7 +16,11 @@ import org.orekit.bodies.*;
 import org.orekit.data.*;
 import org.orekit.estimation.measurements.gnss.MeasurementCombinationFactory;
 import org.orekit.files.ccsds.ndm.*;
+import org.orekit.files.ccsds.ndm.cdm.Cdm;
+import org.orekit.files.ccsds.ndm.odm.ocm.*;
 import org.orekit.files.ccsds.ndm.odm.oem.*;
+import org.orekit.files.ccsds.ndm.odm.omm.Omm;
+import org.orekit.files.ccsds.ndm.odm.opm.Opm;
 import org.orekit.files.ccsds.utils.generation.KvnGenerator;
 import org.orekit.files.ilrs.*;
 import org.orekit.files.rinex.HatanakaCompressFilter;
@@ -837,7 +841,7 @@ public final class UpstreamFindings {
         for (var c : MeasurementCombinationFactory.getMelbourneWubbenaCombination(SatelliteSystem.GPS).combine(set).getObservationData())
             System.out.println(String.format("F71   no ambiguities, 10 m of ionosphere on G01, Melbourne-Wubbena combination of %s: %.2f m", String.join(", ", c.getUsedObservationData().stream().map(d -> d.getObservationType().getName()).toList()), c.getValue()));
         String e = field("     3.04           OBSERVATION DATA    E", "RINEX VERSION / TYPE") + observations(false, field("E    4 C1X C5X C7X C8X", "SYS / # / OBS TYPES"), "", day.formatted(0, 1)
-            + "F75  20000000.000    20000001.000    20000002.000    20000003.000  \n").split("\n", 2)[1];
+            + "E01  20000000.000    20000001.000    20000002.000    20000003.000  \n").split("\n", 2)[1];
         for (var c : MeasurementCombinationFactory.getWideLaneCombination(SatelliteSystem.GALILEO).combine(observations(e).getObservationDataSets().getFirst()).getObservationData())
             System.out.println("F71   wide lane combination of " + String.join(", ", c.getUsedObservationData().stream().map(d -> d.getObservationType().getName()).toList()) + ", " + c.getCombinedFrequency() / 1e6 + " MHz");
 
@@ -975,10 +979,140 @@ public final class UpstreamFindings {
         }
     }
 
+    static String ccsds(String name) throws Exception { return Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds", name)); }
+
+    static ParserBuilder parsers() { return new ParserBuilder().withMu(Constants.EIGEN5C_EARTH_MU).withDefaultMass(1000.0); }
+
+    interface Reading { Object read(String text) throws Exception; }
+
+    static void show(String what, Reading reading, String text) {
+        String result;
+        try { result = String.valueOf(reading.read(text)); } catch (Exception e) { result = e.toString(); }
+        System.out.println(what + ": " + result.replaceAll("\\s+", " "));
+    }
+
+    /** The lines of a text written by Orekit that contain one of some words. */
+    static String lines(CharSequence text, String... words) {
+        return text.toString().lines().filter(l -> Arrays.stream(words).anyMatch(l::contains)).toList().toString();
+    }
+
+    static CharSequence written(Omm m) throws Exception { StringBuilder b = new StringBuilder(); new WriterBuilder().buildOmmWriter().writeMessage(new KvnGenerator(b, 1, "x", 0, 0), m); return b; }
+    static CharSequence written(Opm m) throws Exception { StringBuilder b = new StringBuilder(); new WriterBuilder().buildOpmWriter().writeMessage(new KvnGenerator(b, 1, "x", 0, 0), m); return b; }
+    static CharSequence written(Cdm m) throws Exception { StringBuilder b = new StringBuilder(); new WriterBuilder().buildCdmWriter().writeMessage(new KvnGenerator(b, 1, "x", 0, 0), m); return b; }
+
+    static void ccsdsMessages() throws Exception {
+        // a spacecraft whose X axis is that of the outer frame, turned by 90 degrees around it, that spins around its own Z axis
+        String half = Double.toString(Math.sqrt(0.5));
+        String aem = "CCSDS_AEM_VERS = 2.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\n"
+            + "TIME_SYSTEM = UTC\nSTART_TIME = 2020-01-01T00:00:00\nSTOP_TIME = 2020-01-01T00:01:00\nATTITUDE_TYPE = QUATERNION/ANGVEL\nANGVEL_FRAME = SC_BODY_1\nMETA_STOP\nDATA_START\n"
+            + "2020-01-01T00:00:00 " + half + " 0 0 " + half + " 0 0 1\n2020-01-01T00:01:00 " + half + " 0 0 " + half + " 0 0 1\nDATA_STOP\n";
+        Reading rate = s -> {
+            Vector3D v = parsers().buildAemParser().parseMessage(text(s)).getSegments().get(0).getAngularCoordinates().get(0).getRotationRate();
+            return String.format(Locale.US, "(%.3f, %.3f, %.3f) deg/s along the spacecraft axes", FastMath.toDegrees(v.getX()), FastMath.toDegrees(v.getY()), FastMath.toDegrees(v.getZ()));
+        };
+        show("F78    AEM with the angular velocity (0, 0, 1) deg/s in the spacecraft frame", rate, aem);
+        show("F78    the same numbers in the outer frame", rate, aem.replace("ANGVEL_FRAME = SC_BODY_1", "ANGVEL_FRAME = EME2000"));
+        String swapped = aem.replace("REF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1", "REF_FRAME_A = SC_BODY_1\nREF_FRAME_B = EME2000");
+        show("F78    attitudes from the spacecraft to the outer frame, angular velocity in the spacecraft frame", rate, swapped);
+        show("F78    the same numbers in the outer frame", rate, swapped.replace("ANGVEL_FRAME = SC_BODY_1", "ANGVEL_FRAME = EME2000"));
+
+        String quaternion = aem.replace("/ANGVEL", "").replace("ANGVEL_FRAME = SC_BODY_1\n", "").replace(" 0 0 1\n", "\n");
+        AbsoluteDate date = new AbsoluteDate(2020, 1, 1, TimeScalesFactory.getUTC());
+        Reading attitude = s -> {
+            var segment = parsers().buildAemParser().parseMessage(text(s)).getSegments().get(0);
+            Vector3D x = Vector3D.PLUS_J;
+            return "+Y of the outer frame is " + segment.getAngularCoordinates().get(0).getRotation().applyTo(x) + " from the coordinates, "
+                + segment.getAttitudeProvider().getAttitude((d, f) -> new TimeStampedPVCoordinates(d, new Vector3D(7e6, 0, 0), new Vector3D(0, 7.5e3, 0)), date, FramesFactory.getEME2000()).getRotation().applyTo(x)
+                + " from the provider";
+        };
+        show("F79    AEM from EME2000 to the spacecraft", attitude, quaternion);
+        show("F79    the same numbers from the spacecraft to EME2000", attitude, quaternion.replace("REF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1", "REF_FRAME_A = SC_BODY_1\nREF_FRAME_B = EME2000"));
+
+        String apm = "CCSDS_APM_VERS = 2.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nTIME_SYSTEM = UTC\nEPOCH = 2020-01-01T00:00:00\n"
+            + "QUAT_START\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nQ1 = " + half + "\nQ2 = 0\nQ3 = 0\nQC = " + half + "\nQUAT_STOP\n"
+            + "ANGVEL_START\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nANGVEL_FRAME = SC_BODY_1\nANGVEL_X = 0 [deg/s]\nANGVEL_Y = 0 [deg/s]\nANGVEL_Z = 1 [deg/s]\nANGVEL_STOP\n";
+        Reading spin = s -> {
+            Vector3D v = parsers().buildApmParser().parseMessage(text(s)).getSegments().get(0).getData().getAttitude(FramesFactory.getEME2000(), null).getSpin();
+            return String.format(Locale.US, "(%.3f, %.3f, %.3f) deg/s along the spacecraft axes", FastMath.toDegrees(v.getX()), FastMath.toDegrees(v.getY()), FastMath.toDegrees(v.getZ()));
+        };
+        show("F80    APM with the angular velocity (0, 0, 1) deg/s in the spacecraft frame", spin, apm);
+        show("F80    the same numbers in the outer frame", spin, apm.replace("ANGVEL_FRAME = SC_BODY_1", "ANGVEL_FRAME = EME2000"));
+        show("F80    APM without EPOCH", s -> "read, epoch " + parsers().buildApmParser().parseMessage(text(s)).getSegments().get(0).getData().getEpoch(), apm.replace("EPOCH = 2020-01-01T00:00:00\n", ""));
+
+        String cdm = ccsds("cdm/CDMExample1.txt");
+        Reading miss = s -> parsers().buildCdmParser().parseMessage(text(s)).getRelativeMetadata().getMissDistance() + " m";
+        show("F81    CDM, miss distance", miss, cdm);
+        show("F81    CDM without MISS_DISTANCE", miss, cdm.replaceAll("MISS_DISTANCE.*\n", ""));
+        Reading owners = s -> parsers().buildCdmParser().parseMessage(text(s)).getSegments().stream().map(o -> o.getData().getUserDefinedBlock().map(u -> u.getParameters().toString()).orElse("none")).toList();
+        String xmlCdm = ccsds("cdm/CDMExample_issue_940.xml"), block = "<userDefinedParameters><USER_DEFINED_OWNER>%s</USER_DEFINED_OWNER></userDefinedParameters>";
+        String second = xmlCdm.replaceAll("(?s)<userDefinedParameters>.*?</userDefinedParameters>", block.formatted("SECOND"));
+        int end = second.indexOf("</data>", second.indexOf("<segment>"));
+        show("F82    CDM with OWNER = FIRST in the first object and OWNER = SECOND in the second one, parameters of both", owners, second.substring(0, end) + block.formatted("FIRST") + second.substring(end));
+        show("F82    CDM with this parameter in the second object only, in the form of the other XML messages, USER_DEFINED with an attribute", owners,
+            second.replace("<USER_DEFINED_OWNER>SECOND</USER_DEFINED_OWNER>", "<USER_DEFINED parameter=\"OWNER\">SECOND</USER_DEFINED>"));
+        String textCdm = ccsds("cdm/CDMExample_issue_940.txt");
+        show("F82    CDM of version 2 in text with a parameter, second object with an alternate covariance", owners, textCdm);
+        show("F82    the same without the alternate covariance", owners, textCdm.replaceAll("(?s)(OBJECT2.*?)ALT_COV_TYPE[^\n]*\n(.*?)CSIG3EIGVEC3[^\n]*\n", "$1$2"));
+
+        String opm = "CCSDS_OPM_VERS = 3.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nCENTER_NAME = EARTH\nREF_FRAME = GCRF\nTIME_SYSTEM = UTC\n"
+            + "EPOCH = 2020-01-01T00:00:00\nX = 7000\nY = 0\nZ = 0\nX_DOT = 0\nY_DOT = 7.5\nZ_DOT = 0\n";
+        String burn = "MAN_EPOCH_IGNITION = 2020-01-01T01:00:00\nMAN_DURATION = 10\nMAN_DELTA_MASS = -1\nMAN_REF_FRAME = RTN\nMAN_DV_1 = 0\nMAN_DV_2 = 0.001\nMAN_DV_3 = 0\n";
+        Reading burns = s -> parsers().buildOpmParser().parseMessage(text(s)).getData().getManeuvers().size() + " manoeuvres";
+        show("F83    OPM with 2 manoeuvres", burns, opm + burn + burn);
+        show("F83    OPM without the last line of the second", burns, opm + burn + burn.replace("MAN_DV_3 = 0\n", ""));
+        String tdm = "CCSDS_TDM_VERS = 2.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nMETA_START\nTIME_SYSTEM = UTC\nPARTICIPANT_1 = A\nMETA_STOP\nDATA_START\n"
+            + "ANGLE_1 = 2020-01-01T00:00:00 1\nANGLE_1 = 2020-01-01T00:00:01 2\nDATA_STOP\n";
+        Reading segments = s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().stream().map(x -> x.getData().getObservations().size()).toList();
+        show("F83    TDM, observations in each segment", segments, tdm);
+        show("F83    TDM without DATA_STOP", segments, tdm.replace("DATA_STOP\n", ""));
+        show("F83    TDM with DATA_START again before the second observation", segments, tdm.replace("ANGLE_1 = 2020-01-01T00:00:01", "DATA_START\nANGLE_1 = 2020-01-01T00:00:01"));
+        show("F83    AEM without DATA_STOP, segments", s -> parsers().buildAemParser().parseMessage(text(s)).getSegments().size(), aem.replace("DATA_STOP\n", ""));
+        String ocm = "CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nMETA_START\nTIME_SYSTEM = UTC\nEPOCH_TZERO = 2020-01-01T00:00:00\nMETA_STOP\n"
+            + "TRAJ_START\nTRAJ_REF_FRAME = GCRF\nTRAJ_TYPE = KEPLERIAN\n0 7000 0.01 50 0 0 90\nTRAJ_STOP\n";
+        Reading trajectories = s -> parsers().buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks().size() + " trajectories";
+        show("F83    OCM with TRAJ_STOP twice", trajectories, ocm + "TRAJ_STOP\n");
+        show("F83    OCM without TRAJ_STOP", s -> parsers().buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks(), ocm.replace("TRAJ_STOP\n", ""));
+
+        Reading gm = s -> {
+            Ocm m = parsers().buildOcmParser().parseMessage(text(s));
+            var trajectory = m.getData().getTrajectoryBlocks().get(0);
+            return trajectory.getCoordinates().get(0).getVelocity().getNorm() + " m/s, computed with " + trajectory.getMu() + " m3/s2, while the message has " + m.getData().getPerturbationsBlock().map(PerturbationsShow::gm).orElse("none");
+        };
+        show("F84    OCM with Keplerian elements, velocity", gm, ocm);
+        show("F84    the same with GM = 300000 km3/s2 in the message", gm, ocm + "PERT_START\nGM = 300000 [km**3/s**2]\nPERT_STOP\n");
+
+        String omm = ccsds("odm/omm/OMMExample1.txt");
+        show("F85    OMM with a true anomaly, written again", s -> lines(written(parsers().buildOmmParser().parseMessage(text(s))), "ANOMALY"), omm.replace("MEAN_ANOMALY", "TRUE_ANOMALY"));
+        show("F85    OMM with BTERM and AGOM instead of BSTAR, read", s -> "BTERM = " + parsers().buildOmmParser().parseMessage(text(s)).getData().getTLEBlock().get().getBTerm(), sgp4Xp(omm));
+        show("F85    the same, written again", s -> lines(written(parsers().buildOmmParser().parseMessage(text(s))), "BTERM", "AGOM"), sgp4Xp(omm));
+        show("F85    OPM with X_DDOT = 0.001 km/s2, written again", s -> lines(written(parsers().buildOpmParser().parseMessage(text(s))), "DDOT"), opm + "X_DDOT = 0.001\nY_DDOT = 0\nZ_DDOT = 0\n");
+        show("F85    OPM with a manoeuvre without MAN_DURATION, written again", s -> lines(written(parsers().buildOpmParser().parseMessage(text(s))), "MAN_"), opm + burn.replace("MAN_DURATION = 10\n", ""));
+        String[] kept = {"CLASSIFICATION", "CONJUNCTION_ID", "ALT_COV_TYPE", "CX_X", "USER_DEFINED"};
+        String cdm2 = ccsds("cdm/CDMExample_issue_940.txt");
+        show("F85    CDM 2.0, lines read", s -> lines(s, kept).length() > 2, cdm2);
+        show("F85    the same lines written again", s -> lines(written(parsers().buildCdmParser().parseMessage(text(s))), kept), cdm2);
+
+        show("F86    TDM without RANGE_MODULUS, getRangeModulus", s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getRangeModulus(null), tdm.replace("META_STOP", "RANGE_UNITS = km\nMETA_STOP"));
+        show("F86    TDM without CORRECTION_RANGE, getCorrectionRange", s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getCorrectionRange(null), tdm.replace("META_STOP", "RANGE_UNITS = km\nMETA_STOP"));
+        for (String word : List.of("YES", "UNKNOWN", "UNKOWN"))
+            show("F86    CDM with OBS_BEFORE_NEXT_MESSAGE = " + word, s -> parsers().buildCdmParser().parseMessage(text(s)).getSegments().get(0).getMetadata().getObsBeforeNextMessage(),
+                ccsds("cdm/CDMExample_issue_940.txt").replaceFirst("(?m)^OBS_BEFORE_NEXT_MESSAGE .*", "OBS_BEFORE_NEXT_MESSAGE = " + word));
+        System.out.println("F86    values of YesNoUnknown: " + Arrays.toString(org.orekit.files.ccsds.definitions.YesNoUnknown.values()));
+        show("F86    XML element whose only child has the same name", s -> parsers().buildOmmParser().parseMessage(text(s)), "<?xml version=\"1.0\"?>\n<omm id=\"CCSDS_OMM_VERS\" version=\"3.0\"><header><COMMENT><COMMENT>a</COMMENT></COMMENT></header></omm>");
+    }
+
+    static final class PerturbationsShow { static String gm(Perturbations p) { return "GM = " + p.getGm(); } }
+
+    /** Turns the drag term of an OMM into those of the extended SGP4 model. */
+    static String sgp4Xp(String omm) {
+        return omm.replaceAll("EPHEMERIS_TYPE.*", "EPHEMERIS_TYPE = 4").replaceAll("BSTAR.*", "BTERM = 0.02 [m**2/kg]\nAGOM = 0.01 [m**2/kg]");
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
         shadow();
+        ccsdsMessages();
         ephemerisFiles();
         environment();
         spaceWeather();

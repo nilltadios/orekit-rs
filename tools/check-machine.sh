@@ -9,11 +9,15 @@ unset OREKIT_RS_PROFILE  # always the full build
 host=$1 threads=${2:-4} there=.cache/orekit-rs-check here=target/machines
 remote() { ssh -o BatchMode=yes "$host" "$@"; }
 resources=$OREKIT_REPO/src/test/resources
-mkdir -p "$here"/inputs/{navigation,oem,earth,gnss}
+mkdir -p "$here"/inputs/{navigation,oem,earth,gnss} "$here"/inputs/ccsds/{opm,omm,cdm,tdm,aem,apm,ocm}
 gzip -dc "$resources/sp3/gbm18432.sp3.Z" > "$here/inputs/orbits.sp3"
 cp "$resources/tle/extrapolationTest-data/SatCode-entry" "$here/inputs/tles"
 cp "$resources"/gnss/navigation/*.n "$resources/gnss/navigation/brdc0130.22g" "$here/inputs/navigation/"
 cp "$resources"/ccsds/odm/oem/* "$here/inputs/oem/"
+for k in opm omm ocm; do cp "$resources/ccsds/odm/$k"/* "$here/inputs/ccsds/$k/"; done
+for k in aem apm; do cp "$resources/ccsds/adm/$k"/* "$here/inputs/ccsds/$k/"; done
+cp "$resources"/ccsds/cdm/* "$here/inputs/ccsds/cdm/"
+cp "$resources"/ccsds/tdm/*/* "$here/inputs/ccsds/tdm/"
 cp "$resources"/{earth/IGRF.COF,gpt-grid/gpt3_5.grd,ionex/gpsg0150.19i,oso-blq/complete-format.blq} "$here/inputs/earth/"
 for f in ZIMM00CHE_R_20190320000_15M_30S GANP00SVK_R_20151890000_01H_10M; do gzip -dc "$resources/rinex/${f}_MO.crx.gz" > "$here/inputs/gnss/${f:0:4}.crx"; done
 cp "$resources"/{rinex/brca083.06o,gnss/clock/igr21101_truncated_300.clk,antex/igs20-small.atx,sinex/ITRF2020-psd-gnss.snx,sinex/SLRF2008_150928_2015.09.28.snx} "$here/inputs/gnss/"

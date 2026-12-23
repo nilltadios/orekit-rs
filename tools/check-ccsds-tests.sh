@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Shows that the comparisons of CCSDS messages notice small errors: makes one at a time in the Rust code, runs the test, restores the
+# file. Exit 0 only if every error is caught. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+[ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
+trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh >/dev/null 2>&1' EXIT
+missed=0
+try() { # test, file, text to replace (must occur once), new text
+  OLD=$3 NEW=$4 uv run python - "$2" <<'PY' || { echo "CANNOT APPLY $2: $3"; missed=1; return; }
+import os, sys
+path, old = sys.argv[1], os.environ["OLD"]
+text = open(path).read()
+if text.count(old) != 1: sys.exit(1)
+open(path, "w").write(text.replace(old, os.environ["NEW"]))
+PY
+  if ! SKIP_JAVA=1 tools/build.sh >/dev/null 2>&1; then echo "NO BUILD $2: $4"; missed=1
+  elif result=$(tools/java.sh $1 2>&1 | tail -1); [[ $result == *"TESTS FAILED" ]]; then echo "CAUGHT $1, $result | $2: $4"
+  else echo "MISSED $1, $result | $2: $4"; missed=1; fi
+  git checkout -q -- "$2"
+}
+c="CcsdsParity 5 0"
+try "$c OPM" src/ephemeris/decimal.rs "let up = last > 5 ||" "let up = last > 6 ||"
+try "$c OPM" src/ccsds/write.rs "while digits > 3 &&" "while digits > 5 &&"
+try "$c OMM" src/ccsds/odm.rs "fast::cbrt(mu / (n * n))" "fast::cbrt(mu / n / n)"
+try "$c CDM" src/ccsds/token.rs "read_number(t.content)? * unit.scale" "read_number(t.content)? / (1.0 / unit.scale)"
+try "$c TDM" src/ccsds/tdm.rs "read_number(value)? * scale" "read_number(value)? / (1.0 / scale)"
+try "$c AEM" src/ccsds/turn.rs "sum.scale(1.0 / (n - 1) as f64)" "sum.scale(1.0 / n as f64)"
+try "$c AEM" src/ccsds/aem.rs "read_number(word)? * units[n]" "read_number(word)? / (1.0 / units[n])"
+try "$c APM" src/ccsds/turn.rs "TAU / c[5]" "TAU * (1.0 / c[5])"
+try "$c OCM" src/ccsds/ocm.rs "\"UTM\" if column < row => {}" "\"UTM\" if column > row => {}"
+exit $missed

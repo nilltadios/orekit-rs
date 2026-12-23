@@ -187,6 +187,14 @@ slide("F73", "wrong", "Propagation", "Asking for matrices can change the traject
       [r"asked for: never; .* mu of the force models 3\.986004415E14 3\.98600840100", r"asked for: before; .* mu of the force models 3\.98600840100\d+E14 3\.98600840100", r"never; position after a day \{6,238,196\.608\d+; 1,790,436\.0497\d+; 2,601,407\.325", r"before; position after a day \{6,238,196\.124\d+; 1,790,436\.3844\d+; 2,601,408\.239"],
       (P + "propagation/numerical/NumericalPropagator.java", 735, 741, [741]))
 
+slide("F76", "wrong", "Propagation", "BooleanDetector forgets its last event at an impulse",
+      "The handler of a BooleanDetector starts over after every change of the state",
+      ["An event is found at 100 s, and an impulse changes the state at 200 s. `RecallLastOccurrence` then no longer knows the event if it belongs to a `BooleanDetector`."],
+      "Handlers that count or remember events of combined detectors, with impulses or other changes of the state.",
+      pair("Last event, asked for after the impulse", ("on a DateDetector", "00:01:40", OK, "the event at 100 s"), ("on a BooleanDetector", "infinite past", BAD, "as if there had been no event")),
+      [r"handler of a DateDetector: 2023-03-17T00:01:40", r"handler of a BooleanDetector: -5877490-03-03"],
+      (P + "propagation/events/BooleanDetector.java", 230, 235, [231]))
+
 slide("F23", "wrong", "Propagation", "Default tolerances: elements far less accurate",
       "With the default tolerances, integrating orbital elements is far less accurate than coordinates",
       ["A tolerance of 1 m applies to each step, and errors in the semi-major axis then grow along the orbit.",
@@ -379,6 +387,49 @@ slide("F28", "wrong", "Files", "CPF: velocities unused, unknown lines skipped",
             [("in the file", INK), ("1,000", OK), ("2,000", OK), ("3,000", OK)], [("returned", INK), ("−629.06", BAD), ("6,970.62", BAD), ("0", BAD)]),
       [r"CPF: 4 positions; second velocity in the file \{1,000; 2,000; 3,000\}, interpolated at the same date \{-629\.05\d+; 6,970\.62\d+; 0\}", r"with 1O for 10.*: 3 positions", r"empty comment: java\.lang\.ArrayIndexOutOfBounds"])
 
+slide("F78", "wrong", "Files", "AEM ANGVEL_FRAME has no effect",
+      "The ANGVEL_FRAME of an AEM has no effect on the angular velocities",
+      ["An attitude ephemeris message gives the angular velocity (0, 0, 1) °/s for a spacecraft turned by 90° around X. `ANGVEL_FRAME` says in which frame."],
+      "Attitude ephemeris messages of version 2 with angular velocities.",
+      table("Spin along the spacecraft axes (°/s)", ["ANGVEL_FRAME", "Orekit", "Expected"], [("SC_BODY_1", INK), ("(0, 1, 0)", BAD), ("(0, 0, 1)", OK)], [("EME2000", INK), ("(0, 1, 0)", INK), ("(0, 1, 0)", OK)]),
+      [r"velocity \(0, 0, 1\) deg/s in the spacecraft frame: \(0\.000, 1\.000, 0\.000\)", r"the same numbers in the outer frame: \(0\.000, 1\.000, 0\.000\)"],
+      (P + "files/ccsds/ndm/adm/aem/AemMetadata.java", 204, 206, [205]))
+
+slide("F79", "wrong", "Files", "AEM attitude inverted twice",
+      "Attitudes given from the spacecraft to the outer frame are inverted once too often",
+      ["The same numbers are read once as an attitude from EME2000 to the spacecraft, and once the other way around. The two attitudes must be opposite.",
+       "`getAngularCoordinates()` gets this right. The attitude provider of the same segment gives the same attitude for both."],
+      "Attitude messages with `REF_FRAME_A = SC_BODY_1`.",
+      table("Y axis of the outer frame, along the spacecraft axes", ["Attitude from", "Coordinates", "Provider"], [("EME2000 to spacecraft", INK), ("(0, 0, −1)", OK), ("(0, 0, −1)", OK)], [("spacecraft to EME2000", INK), ("(0, 0, 1)", OK), ("(0, 0, −1)", BAD)]),
+      [r"AEM from EME2000 to the spacecraft: .*\{0; 0; -1\} from the coordinates, \{0; -0; -1\} from the provider", r"from the spacecraft to EME2000: .*\{0; 0; 1\} from the coordinates, \{0; -0; -1\} from the provider"],
+      (P + "files/ccsds/ndm/adm/AttitudeEndpoints.java", 263, 265, [265]))
+
+slide("F80", "wrong", "Files", "APM angular velocity frame ignored",
+      "An APM is read with its angular velocity frame ignored, and without an epoch",
+      ["An attitude parameter message gives the angular velocity (0, 0, 1) °/s for a spacecraft turned by 90°. In the outer frame, these numbers mean another spin than in the spacecraft frame.",
+       "Without the mandatory `EPOCH`, the message is accepted and its epoch is null."],
+      "Attitude parameter messages with angular velocities.",
+      table("Spin along the spacecraft axes (°/s)", ["ANGVEL_FRAME", "Orekit"], [("SC_BODY_1", INK), ("(0, 0, 1)", OK)], [("EME2000", INK), ("(0, 0, 1)", BAD)]),
+      [r"APM with the angular velocity \(0, 0, 1\) deg/s in the spacecraft frame: \(0\.000, 0\.000, 1\.000\)", r"the same numbers in the outer frame: \(0\.000, 0\.000, 1\.000\)", r"APM without EPOCH: read, epoch null"],
+      (P + "files/ccsds/ndm/adm/apm/ApmData.java", 259, 262, [261]))
+
+slide("F84", "wrong", "Files", "OCM GM not used for its elements",
+      "The GM of an OCM is not used to convert its orbital elements",
+      ["An orbit comprehensive message has Keplerian elements and gives GM = 300,000 km³/s² with them. The velocity is the same with and without this line."],
+      "Messages with orbital elements and a `GM` that differs from the one given to the parser.",
+      pair("Speed from the elements", ("no GM in the message", "7,546.8 m/s", OK, "computed with 398,600.4 km³/s²"), ("GM = 300,000 km³/s² in the message", "7,546.8 m/s", BAD, "computed with 398,600.4 km³/s²")),
+      [r"OCM with Keplerian elements, velocity: 7546\.80\d+ m/s, computed with 3\.986004415E14", r"GM = 300000 km3/s2 in the message: 7546\.80\d+ m/s, computed with 3\.986004415E14 .*GM = Optional\[3\.0E14\]"],
+      (P + "files/ccsds/ndm/odm/ocm/TrajectoryStateHistory.java", 128, 130, [129]))
+
+slide("F85", "wrong", "Files", "CCSDS messages changed when written again",
+      "CCSDS messages are changed or refused when they are written again",
+      ["Messages were read and written again. A true anomaly comes back as a mean anomaly with the same number, which is another place on the orbit."],
+      "Programs that read, change and write CCSDS messages.",
+      table("Read and written again", ["Read", "Written"], [("OMM: TRUE_ANOMALY", INK), ("MEAN_ANOMALY, same number", BAD)], [("OMM: BTERM and AGOM", INK), ("refused, asks for BSTAR", BAD)], [("OPM: accelerations", INK), ("left out", BAD)],
+            [("OPM: manoeuvre without MAN_DURATION", INK), ("refused", BAD)], [("CDM 2.0: classification, conjunction ID, …", INK), ("left out", BAD)]),
+      [r"true anomaly, written again: \[MEAN_ANOMALY = 150\.1602\]", r"the same, written again: .*missing mandatory key BSTAR", r"X_DDOT = 0\.001 km/s2, written again: \[\]", r"without MAN_DURATION, written again: .*missing mandatory key MAN_DURATION", r"CDM 2\.0, lines read: true", r"the same lines written again: \[\]"],
+      (P + "files/ccsds/ndm/odm/omm/MeanKeplerianElementsWriter.java", 78, 78, [78]))
+
 # ---------------------------------------------------------------- damaged or missing data
 
 slide("F32", "input", "Satellite navigation", "Truncated navigation file: invented values",
@@ -429,6 +480,32 @@ slide("F25", "input", "Files", "OEM in XML: mandatory elements may be missing",
       "Orbit ephemeris messages in XML.",
       table("First state as read", ["Element left out", "Result"], [("none", INK), ("x = 7,000,000 m", OK)], [("X", INK), ("x = NaN", BAD)], [("EPOCH", INK), ("date = null", BAD)]),
       [r"OEM in XML: .*x = 7000000\.0", r"without the first X: .*x = NaN", r"without the first EPOCH: .*first at null"])
+
+slide("F81", "input", "Files", "CDM without MISS_DISTANCE: 0 m",
+      "A conjunction message without MISS_DISTANCE is read as a miss distance of 0 m",
+      ["The key is mandatory in a conjunction data message. Without it, no error is raised, and the two objects seem to collide."],
+      "Incomplete conjunction data messages.",
+      pair("Miss distance as read", ("in the message", "715 m", OK, ""), ("line left out", "0 m", BAD, "no error")),
+      [r"CDM, miss distance: 715\.0 m", r"CDM without MISS_DISTANCE: 0\.0 m"],
+      (P + "files/ccsds/ndm/cdm/CdmRelativeMetadata.java", 192, 193, [193]))
+
+slide("F83", "input", "Files", "Incomplete CCSDS messages lose data silently",
+      "Incomplete CCSDS messages are read without an error, with data missing or repeated",
+      ["One line was left out of a message, or written twice. The segment or manoeuvre it belongs to is lost, and nothing says so."],
+      "Messages that are cut off or damaged.",
+      table("Reading a damaged message", ["Damage", "Complete", "Read"], [("OPM: last line of manoeuvre 2 missing", INK), ("2 manoeuvres", OK), ("1", BAD)], [("TDM: no DATA_STOP", INK), ("2 observations", OK), ("none", BAD)],
+            [("TDM: a second DATA_START", INK), ("2 observations", OK), ("1", BAD)], [("AEM: no DATA_STOP", INK), ("1 segment", OK), ("none", BAD)], [("OCM: TRAJ_STOP twice", INK), ("1 trajectory", OK), ("2", BAD)], [("OCM: no TRAJ_STOP", INK), ("1 trajectory", OK), ("none", BAD)]),
+      [r"OPM with 2 manoeuvres: 2", r"without the last line of the second: 1 ", r"observations in each segment: \[2\]", r"TDM without DATA_STOP: \[\]", r"before the second observation: \[1\]", r"AEM without DATA_STOP, segments: 0", r"TRAJ_STOP twice: 2 trajectories", r"OCM without TRAJ_STOP: \[\]"],
+      (P + "files/ccsds/ndm/odm/opm/OpmParser.java", 505, 509, [505]))
+
+slide("F82", "input", "Files", "CDM user parameters lost or refused",
+      "User-defined parameters of a CDM can be lost or refused",
+      ["They count for the whole message. If both objects of an XML message have a parameter of the same name, only the second value is left, without an error.",
+       "Two forms are refused: `<USER_DEFINED parameter=\"OWNER\">`, which other messages accept, and parameters in text after a second object without an alternate covariance."],
+      "Conjunction data messages with user-defined parameters.",
+      table("Parameter OWNER as read", ["Object", "In the message", "Read"], [("1", INK), ("FIRST", OK), ("SECOND", BAD)], [("2", INK), ("SECOND", OK), ("SECOND", OK)]),
+      [r"parameters of both: \[\{OWNER=SECOND\}, \{OWNER=SECOND\}\]", r"USER_DEFINED with an attribute: .*unexpected keyword", r"the same without the alternate covariance: .*OrekitException"],
+      (P + "files/ccsds/ndm/cdm/CdmParser.java", 279, 281, [280]))
 
 slide("F12", "input", "Gravity and tides", "Gap in an ocean tide file becomes NaN",
       "A coefficient missing from an ocean tide file silently becomes NaN",
@@ -489,6 +566,22 @@ slide("F10", "fail", "Gravity and tides", "ICGEM 2.0: NullPointerException outsi
       pair("C₂₀ five years after the last interval", ("returned", "NullPointerException", BAD, "“this.val$piece” is null")),
       [r"C20 five years after the last interval: java\.lang\.NullPointerException.*val\$piece"],
       (P + "forces/gravity/potential/PiecewiseSphericalHarmonics.java", 124, 130, [130]))
+
+slide("F77", "fail", "Propagation", "Slope filter on NaN: propagation never ends",
+      "A propagation does not end if a filtered detector is not a number at the start",
+      ["A `FieldOfViewDetector` whose target has a larger radius than its distance is not a number. Alone, it finds no event and the propagation ends. In an `EventSlopeFilter`, the propagation never gets past its start."],
+      "Slope filters on detectors that can be NaN.",
+      pair("Propagation over 600 s", ("detector alone", "finished", OK, ""), ("in an EventSlopeFilter", "still running after 5 s", BAD, "")),
+      [r"a detector that is not a number: finished", r"in an EventSlopeFilter: still running after 5 s"],
+      (P + "propagation/events/EventState.java", 175, 179, [175]))
+
+slide("F75", "fail", "Propagation", "Ground-pointing attitude fails far from the Earth",
+      "Attitudes that point to the ground sometimes fail far from the Earth",
+      ["On an orbit with a semi-major axis of 10⁹ m, `NadirPointing.getAttitude` throws an exception at some places: “0 is larger than the maximum (0)”. `getAttitudeRotation` works at all of them.",
+       "A propagator computes the full attitude for every state it returns. One such place ends the propagation, even if nothing uses the attitude."],
+      "Orbits far from the Earth with ground-pointing attitudes.",
+      pair("Failures at 2,000 places on the orbit", ("getAttitudeRotation", "none", OK, ""), ("getAttitude", "10", BAD, "")),
+      [r"getAttitude fails at 10 of 2000 places \(0 is larger than the maximum \(0\)\), getAttitudeRotation at none"])
 
 slide("F64", "fail", "Files", "Hatanaka file with a blank line never finishes",
       "A Hatanaka file with a blank third line is never finished",
@@ -569,6 +662,15 @@ slide("F70", "small", "Files", "SINEX phase centers filed under vehicle number",
       pair("Phase center of G061, which is PRN 02", ("by PRN", "G02", OK, ""), ("in the map", "G61", BAD, "")),
       [r"G061 02 2004-045A", r"G061 1 0\.6819 0\.0013"],
       (P + "files/sinex/SingleLineBlockPredicate.java", 190, 190, [190]))
+
+slide("F86", "small", "Files", "CCSDS: “UNKNOWN” refused, null pointers",
+      "Smaller problems in the CCSDS messages",
+      ["The third value of `YesNoUnknown` is misspelled. A conjunction data message that says `UNKNOWN` is refused, and one that says `UNKOWN` is read.",
+       "`getRangeModulus` and `getCorrectionRange` of a TDM return an `Optional`, but throw a `NullPointerException` if there is no value. So does an XML element whose last child has its own name."],
+      "Messages with these contents.",
+      table("OBS_BEFORE_NEXT_MESSAGE in a CDM", ["Value", "Result"], [("YES", INK), ("read", OK)], [("UNKNOWN", INK), ("refused", BAD)], [("UNKOWN", INK), ("read", BAD)]),
+      [r"= YES: Optional\[YES\]", r"= UNKNOWN: .*unable to parse", r"= UNKOWN: Optional\[UNKOWN\]", r"getRangeModulus: java\.lang\.NullPointerException", r"getCorrectionRange: java\.lang\.NullPointerException", r"child has the same name: java\.lang\.NullPointerException"],
+      (P + "files/ccsds/definitions/YesNoUnknown.java", 29, 30, [30]))
 
 slide("F38", "small", "Files", "Short RINEX header line: raw exception",
       "A RINEX header line shorter than 60 characters ends in a StringIndexOutOfBoundsException",
@@ -684,6 +786,17 @@ slide("F1", "small", "Math and time", "FastMath.rint(-0.5) loses the sign of zer
 # ---------------------------------------------------------------- what the marked source lines do, for each slide with source
 
 WHY = {
+    "F76": "`reset` is called after every change of the state. It calls `super.init`, which starts the handler again as for a new propagation.",
+    "F77": "`EventSlopeFilter` returns 0 for a value that is not a number. The loop looks for a start where the value is not 0, and never finds one.",
+    "F78": "`rateFrameIsA` only looks at `RATE_FRAME`, the key of version 1 of the format. `ANGVEL_FRAME` is not asked for.",
+    "F79": "`rawAttitude` was already inverted while the message was read. Here it is inverted again.",
+    "F80": "The second argument on this line says that the velocity is in the spacecraft frame. It is always `true`, whatever the message says.",
+    "F81": "`missDistance` is a plain number, which is 0 if nothing sets it. It is never null, so this check always passes.",
+    "F82": "The parser collects the parameters of both objects in one block and gives this block to every object.",
+    "F83": "The manoeuvre is only kept if it is complete. If its last line is missing, it is dropped, and no message says so.",
+    "F84": "`mu` is the value that was given to the parser, not the `GM` of the message.",
+    "F85": "The anomaly is written under the name `MEAN_ANOMALY`, whichever kind it is.",
+    "F86": "The name lacks an N: `UNKOWN` instead of `UNKNOWN`.",
     "F33": "Line 469 sets the rate of the correction, `deltaN0Dot`, to the correction itself, `deltaN0`.",
     "F30": "This turns the orbit with the Earth. It is the same for every satellite: no case handles the geostationary ones.",
     "F31": "Line 517 takes the sidereal time at the start of the day of the result. Line 521 adds the rotation since the start of the day of the message. Across midnight, the 360.99° of one day are counted twice.",
