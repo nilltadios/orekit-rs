@@ -37,6 +37,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
+| Values of measurements from stations with the travel time of the signal: range and range rate (one-way or two-way), azimuth and elevation, right ascension and declination | `src/measurements.rs` | `MeasurementParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
 | The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
@@ -58,6 +59,7 @@ differ from Orekit's in the last digits. From navigation files, ionosphere model
 orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
 there either.
+Measurements have no derivatives, corrections (modifiers), clock offsets or station offsets, stations are not displaced by tides, and the orbit is two-body motion from the state given.
 Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration.
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
@@ -104,7 +106,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-attitude-tests.sh` | the same for attitudes with their rates |
+| `tools/check-small-errors.sh` | the same for attitudes with their rates and for measurements |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -114,7 +116,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustMeasurements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
