@@ -178,6 +178,15 @@ public final class MeasurementParity {
     /** A measurement in Java and in Rust, the states for it, and the number of the first parameter of each participant. */
     record Pair(ObservedMeasurement<?> java, Between rust, SpacecraftState[] states, Map<MeasurementParticipant, Integer> numbers) { }
 
+    /** What a satellite measures of a signal from a station or from a satellite on a known orbit. */
+    static ObservedMeasurement<?> received(Link kind, org.orekit.estimation.measurements.Observer sender, ObservableSatellite satellite, AbsoluteDate date, double value, double sigma, double weight, double wavelength, AmbiguityCache ambiguities) {
+        return switch (kind) {
+            case RANGE -> new OneWayGNSSRange(sender, date, value, sigma, weight, satellite);
+            case RANGE_RATE -> new OneWayGNSSRangeRate(sender, date, value, sigma, weight, satellite);
+            case PHASE -> new OneWayGNSSPhase(sender, date, value, wavelength, sigma, weight, satellite, ambiguities);
+        };
+    }
+
     /** Number {@code i} between two satellites, with real clocks or without. */
     static Pair link(SplittableRandom r, int i, AbsoluteDate start, Link kind, Way way, boolean real) {
         AbsoluteDate date = start.shiftedBy(1e7 * r.nextDouble());
@@ -191,11 +200,10 @@ public final class MeasurementParity {
         if (real) clocks = List.of(clock(r, local, date, 0, chosen), clock(r, other, date, 3, chosen));
         else for (var s : List.of(local, other)) for (ParameterDriver d : s.getParametersDrivers()) d.setReferenceDate(start);
         double wavelength = 0.1 + 0.2 * r.nextDouble(), ambiguity = Math.rint(1e6 * (r.nextDouble() - 0.5));
-        ObservedMeasurement<?> m = switch (kind) {
-            case RANGE -> way == Way.KNOWN ? new OneWayGNSSRange(known, date, 0, 1, 1, local) : new InterSatellitesRange(local, remote, way == Way.TWO, date, 0, 1, 1);
-            case RANGE_RATE -> way == Way.KNOWN ? new OneWayGNSSRangeRate(known, date, 0, 1, 1, local) : new InterSatellitesOneWayRangeRate(local, remote, date, 0, 1, 1);
-            case PHASE -> way == Way.KNOWN ? new OneWayGNSSPhase(known, date, 0, wavelength, 1, 1, local, new AmbiguityCache())
-                : new InterSatellitesPhase(local, remote, date, 0, wavelength, 1, 1, new AmbiguityCache());
+        ObservedMeasurement<?> m = way == Way.KNOWN ? received(kind, known, local, date, 0, 1, 1, wavelength, new AmbiguityCache()) : switch (kind) {
+            case RANGE -> new InterSatellitesRange(local, remote, way == Way.TWO, date, 0, 1, 1);
+            case RANGE_RATE -> new InterSatellitesOneWayRangeRate(local, remote, date, 0, 1, 1);
+            case PHASE -> new InterSatellitesPhase(local, remote, date, 0, wavelength, 1, 1, new AmbiguityCache());
         };
         setAmbiguity(m, ambiguity);
         if (real && r.nextBoolean() && choose(m)) chosen.add(6);
@@ -221,6 +229,25 @@ public final class MeasurementParity {
 
     /** The same for a measurement from the ground. */
     record Case(ObservedMeasurement<?> java, Measurement rust, SpacecraftState state, Map<MeasurementParticipant, Integer> numbers) { }
+
+    /** What is measured with one or two stations; {@code signal} is the frequency (Hz) for {@link Kind#ARRIVAL_FREQUENCY}. */
+    static ObservedMeasurement<?> measured(Kind kind, boolean twoWay, GroundStation station, GroundStation second, ObservableSatellite satellite, AbsoluteDate date, double[] value, double[] sigma, double[] weight,
+        Frame reference, double signal, double wavelength, AmbiguityCache ambiguities) {
+        double v = value[0], s = sigma[0], w = weight[0];
+        return switch (kind) {
+            case RANGE -> new Range(station, twoWay, date, v, s, w, satellite);
+            case RANGE_RATE -> new RangeRate(station, date, v, s, w, twoWay, satellite);
+            case AZIMUTH_ELEVATION -> new AngularAzEl(station, date, value, sigma, weight, satellite);
+            case RA_DEC -> new AngularRaDec(station, reference, date, value, sigma, weight, satellite);
+            case TURN_AROUND_RANGE -> new TurnAroundRange(station, second, date, v, s, w, satellite);
+            case BISTATIC_RANGE -> new BistaticRange(second, station, date, v, s, w, satellite);
+            case BISTATIC_RANGE_RATE -> new BistaticRangeRate(second, station, date, v, s, w, satellite);
+            case ARRIVAL_TIME -> new TDOA(station, second, date, v, s, w, satellite);
+            case ARRIVAL_FREQUENCY -> new FDOA(station, second, signal, date, v, s, w, satellite);
+            case PHASE -> new Phase(station, date, v, wavelength, s, w, satellite, ambiguities);
+            default -> received(Link.values()[kind.ordinal() - Kind.ONE_WAY_RANGE.ordinal()], station, satellite, date, v, s, w, wavelength, ambiguities);
+        };
+    }
 
     /** Number {@code i} from the ground, with real clocks and stations away from their places or without. The satellite is mostly {@code above} the station, or anywhere. */
     static Case ground(SplittableRandom r, int i, AbsoluteDate start, OneAxisEllipsoid earth, Kind kind, boolean twoWay, boolean real, boolean above) {
@@ -251,21 +278,7 @@ public final class MeasurementParity {
         double near = 20 * r.nextDouble() - 10, frequency = pair ? 1e9 * r.nextDouble() : 0, wavelength = 0.1 + 0.2 * r.nextDouble(), ambiguity = Math.rint(1e6 * (r.nextDouble() - 0.5));
         double[] observed = {near, 0}, one = {1, 1};
         Frame reference = r.nextBoolean() ? GCRF : FramesFactory.getEME2000();
-        ObservedMeasurement<?> m = switch (kind) {
-            case RANGE -> new Range(station, twoWay, date, 0, 1, 1, satellite);
-            case RANGE_RATE -> new RangeRate(station, date, 0, 1, 1, twoWay, satellite);
-            case AZIMUTH_ELEVATION -> new AngularAzEl(station, date, observed, one, one, satellite);
-            case RA_DEC -> new AngularRaDec(station, reference, date, observed, one, one, satellite);
-            case TURN_AROUND_RANGE -> new TurnAroundRange(station, second, date, 0, 1, 1, satellite);
-            case BISTATIC_RANGE -> new BistaticRange(second, station, date, 0, 1, 1, satellite);
-            case BISTATIC_RANGE_RATE -> new BistaticRangeRate(second, station, date, 0, 1, 1, satellite);
-            case ARRIVAL_TIME -> new TDOA(station, second, date, 0, 1, 1, satellite);
-            case ARRIVAL_FREQUENCY -> new FDOA(station, second, frequency, date, 0, 1, 1, satellite);
-            case PHASE -> new Phase(station, date, 0, wavelength, 1, 1, satellite, new AmbiguityCache());
-            case ONE_WAY_RANGE -> new OneWayGNSSRange(station, date, 0, 1, 1, satellite);
-            case ONE_WAY_RANGE_RATE -> new OneWayGNSSRangeRate(station, date, 0, 1, 1, satellite);
-            case ONE_WAY_PHASE -> new OneWayGNSSPhase(station, date, 0, wavelength, 1, 1, satellite, new AmbiguityCache());
-        };
+        ObservedMeasurement<?> m = measured(kind, twoWay, station, second, satellite, date, observed, one, one, reference, frequency, wavelength, new AmbiguityCache());
         setAmbiguity(m, ambiguity);
         if (real && r.nextBoolean() && choose(m)) chosen.add(15);
         var rust = new Measurement(kind, twoWay, date, orbit.getDate(), state, point, near, GCRF.getStaticTransformTo(reference, date).getRotation(), other,

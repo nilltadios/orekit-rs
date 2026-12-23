@@ -423,6 +423,9 @@ second, the results differ by 2.4 ns for a satellite at 620 km. The port copies 
 **NEW-7. `PolynomialClockModel.toField` keeps its first result.** After the parameters of the clock change, `getOffset` follows but `toField` still gives the old model: 1 s instead of 2 s. `ClockTimeScale` uses it for dates of
 type `FieldAbsoluteDate`; the estimators do not.
 
+**NEW-8. An estimator that looks for the clock of a satellite cannot use its positions.** `PositionMeasurement` and `PVMeasurement` list the parameters of the clock as their own, but give no derivatives for them, so `BatchLSEstimator`
+ends with an `OrekitIllegalArgumentException`. With ranges only, it finds the clock. The port takes these derivatives as zero.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`

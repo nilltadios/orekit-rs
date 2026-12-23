@@ -75,7 +75,7 @@ public final class RustMeasurements {
     }
 
     /** All effects of some items for the Rust side; those of each one are given by the number of the first and how many there are. */
-    private static MemorySegment effects(Arena arena, List<Details> items) {
+    static MemorySegment effects(Arena arena, List<Details> items) {
         List<Effect> all = items.stream().filter(d -> d != null).flatMap(d -> d.effects.stream()).toList();
         MemorySegment data = arena.allocate((long) EFFECT_SIZE * Math.max(all.size(), 1), 8), list = arena.allocate(16, 8);
         for (int i = 0; i < all.size(); i++) {

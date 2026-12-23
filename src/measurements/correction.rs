@@ -106,13 +106,51 @@ pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &O
     Some(estimate_corrected::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, corrections, chosen)?.0.map(Gradient::row))
 }
 
-/// The same, with the seconds from the date of the satellite's state to when it sent or returned the signal.
-pub(crate) fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: &[Correction], chosen: u32) -> Option<([Gradient<N>; 2], f64)> {
+/// The same, with the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps.
+pub(crate) fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: &[Correction], chosen: u32) -> Option<([Gradient<N>; 2], [f64; 2])> {
     let (mut rows, passage) = estimate(kind, earth, observer, satellite, date, chosen)?;
     let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage };
     for c in corrections { c.apply_with_derivatives(&case, chosen, &mut rows)?; }
-    Some((rows, passage.elapsed(satellite.date)))
+    Some((rows, passage.steps))
 }
 
 /// Adds derivatives for a state to those for more numbers.
 fn add<const N: usize>(row: &mut Gradient<N>, sign: f64, change: G) { for (d, c) in row.d.iter_mut().zip(change.d) { *d += sign * c; } }
+
+#[cfg(test)]
+mod tests {
+    use super::super::Clock;
+    use super::*;
+    use crate::ellipsoid::Ellipsoid;
+    use crate::frames::Eop;
+    use crate::time::Utc;
+
+    #[test]
+    fn derivatives_match_differences() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = Earth { utc, eop: Eop::EMPTY };
+        let state = [7e6, 0.0, 3e5, 100.0, 5e3, 5.5e3];
+        let at = |s: [f64; 6]| Satellite { date: Epoch::J2000, position: Vector3::new(s[0], s[1], s[2]), velocity: Vector3::new(s[3], s[4], s[5]), acceleration: Vector3::ZERO, mu: 3.986004415e14, clock: Clock::PERFECT };
+        let below = Ellipsoid::WGS84.geodetic(earth.gcrf_to_itrf(Epoch::J2000, None).rotation.apply(at(state).position));
+        for (away, model) in [(0.05, Model::ModifiedSaastamoinen), (0.15, Model::ModifiedSaastamoinen), (0.1, Model::marini_murray(0.532)), (-0.2, Model::mendes_pavlis(1.064))] {
+            let observer = Observer::new(Ellipsoid::WGS84, below.latitude + away, below.longitude, 300.0);
+            let correction = [Correction::Troposphere(model, Weather::standard())];
+            for kind in [Kind::Range { two_way: true }, Kind::RangeRate { two_way: false }] {
+                let change = |s| {
+                    let [with, without] = [&correction[..], &[]].map(|c| estimate_corrected::<6>(kind, &earth, &observer, &at(s), Epoch::J2000, c, 0).unwrap().0[0]);
+                    (with.v - without.v, std::array::from_fn::<_, 6, _>(|i| with.d[i] - without.d[i]))
+                };
+                let (value, slopes) = change(state);
+                assert!(value != 0.0);
+                for i in 0..6 {
+                    let h = if i < 3 { 100.0 } else { 1.0 };
+                    let [low, high] = [-h, h].map(|h| { let mut s = state; s[i] += h; change(s).0 });
+                    let size = |from: usize| slopes[from..][..3].iter().fold(0.0, |m: f64, d| m.max(d.abs()));
+                    // as in Orekit, without what the velocity changes during the few milliseconds of the signal
+                    let allowed = 1e-3 * size(i / 3 * 3) + if i < 3 { 0.0 } else { 0.01 * size(0) };
+                    assert!(((high - low) / (2.0 * h) - slopes[i]).abs() <= allowed, "{model:?} {kind:?} {i}: {} {}", (high - low) / (2.0 * h), slopes[i]);
+                }
+            }
+        }
+    }
+}

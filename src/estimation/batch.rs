@@ -9,7 +9,7 @@ use crate::time::Epoch;
 pub struct Fit {
     /// Position, velocity and mass at the date of the first guess.
     pub state: State,
-    /// Drag coefficient, reflection coefficient, thrusts and biases, as far as they were looked for.
+    /// Drag coefficient, reflection coefficient, thrusts and numbers of the observations, as far as they were looked for.
     pub parameters: Vec<f64>,
     pub iterations: usize,
     /// What each observation should have been, and that less what was observed, over the standard deviation and times the weight.
@@ -64,7 +64,7 @@ pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observati
 }
 
 struct Batch<'a> {
-    model: &'a Model<'a>, start: Epoch, mass: f64, observations: &'a [Observation],
+    model: &'a Model<'a>, start: Epoch, mass: f64, observations: &'a [Observation<'a>],
     coefficients: Vec<Parameter>, unknowns: Vec<Guess>,
     forward: bool,
     /// The observations by their date.
@@ -92,7 +92,7 @@ impl Batch<'_> {
         let ends = [next[0].0.shifted(-1.0), next[next.len() - 1].0.shifted(1.0)];
         let ends = if self.forward { ends } else { next.reverse(); [ends[1], ends[0]] };
 
-        let (state, (coefficients, biases)) = (self.state(&values), values[6..].split_at(self.coefficients.len()));
+        let (state, (coefficients, others)) = (self.state(&values), values[6..].split_at(self.coefficients.len()));
         let burns = self.model.maneuvers(coefficients);
         let forces = self.model.forces(coefficients, burns.as_ref());
         let count = self.observations.len();
@@ -103,8 +103,8 @@ impl Batch<'_> {
         follow(&forces, &self.coefficients, self.start, &state, ends, &self.model.steps(&state), &dates, |k, date, at| {
             let i = next[k].1;
             let o = &self.observations[i];
-            let Some(estimate) = self.model.estimate(o, date, at.state, at.slope, biases) else { lost = lost.or(Some(i)); return };
-            self.light[i] = o.date.since(date.shifted(estimate.dt));
+            let Some(estimate) = self.model.estimate(o, date, at.state, at.slope, others) else { lost = lost.or(Some(i)); return };
+            self.light[i] = o.date.since(estimate.when(date));
             let out = o.is_outlier(&estimate.value, iteration, None);
             e.more.left_out[i] = out;
             let (matrix, slope) = (at.tangent.matrix(), at.tangent_slope.matrix());
@@ -179,10 +179,10 @@ mod tests {
             let satellite = Satellite { date, position: Vector3::new(state[0], state[1], state[2]), velocity: Vector3::new(state[3], state[4], state[5]), acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT };
             let observer = Observer::new(wgs84, 0.5, i as f64, 100.0);
             let [a, b] = measure(kind, &earth, &observer, &satellite, date).unwrap();
-            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], bias: [None; 6], correction: None, outlier: None }
+            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; 16], corrections: &[], outlier: None }
         }).collect();
         let guess = std::array::from_fn(|i| TRUE[i] + [900.0, -500.0, 700.0, 0.5, -0.8, 0.3, 0.0][i]);
-        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], biases: &[] };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], others: &[] };
         fit(&model, start, &guess, &observations, method, Limits { threshold: 1e-6, iterations: 9, evaluations: 30 })
     }
 

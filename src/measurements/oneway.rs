@@ -32,6 +32,11 @@ impl OneWay {
         }
     }
 
+    /// With another ambiguity, see [`Clock::changed`].
+    pub(crate) fn changed(self, now: &impl Fn(usize, f64) -> f64) -> Self {
+        if let Self::Phase { wavelength, ambiguity } = self { Self::Phase { wavelength, ambiguity: now(15, ambiguity) } } else { self }
+    }
+
     pub(super) fn ambiguity(self) -> f64 { if let Self::Phase { ambiguity, .. } = self { ambiguity } else { 0.0 } }
 }
 

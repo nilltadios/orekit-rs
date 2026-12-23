@@ -11,7 +11,7 @@ pub(super) type Matrix = Vec<Vec<f64>>;
 pub struct Filter<'a> {
     pub(super) model: &'a Model<'a>,
     pub(super) date: Epoch, pub(super) state: State,
-    /// Coefficients and biases.
+    /// Coefficients, thrusts and numbers of the observations.
     pub(super) parameters: Vec<f64>,
     /// First guesses and scales; those of the orbit follow it.
     pub(super) unknowns: Vec<Guess>,
@@ -31,7 +31,7 @@ pub struct Filtered {
 }
 
 impl<'a> Filter<'a> {
-    /// Starts from an orbit in GCRF with its mass. `covariance` is that of position, velocity, coefficients and biases, and `noise` what
+    /// Starts from an orbit in GCRF with its mass. `covariance` is that of position, velocity, coefficients, thrusts and numbers of the observations, and `noise` what
     /// each measurement adds to it at its date.
     pub fn new(model: &'a Model<'a>, date: Epoch, state: State, covariance: &[Vec<f64>], noise: &[Vec<f64>]) -> Self {
         let unknowns = model.unknowns(&state);
@@ -43,7 +43,7 @@ impl<'a> Filter<'a> {
     pub fn date(&self) -> Epoch { self.date }
     /// Position, velocity and mass.
     pub fn state(&self) -> &State { &self.state }
-    /// Drag coefficient, reflection coefficient, thrusts and biases, as far as they are looked for.
+    /// Drag coefficient, reflection coefficient, thrusts and numbers of the observations, as far as they are looked for.
     pub fn parameters(&self) -> &[f64] { &self.parameters }
     /// Covariance of the position, velocity and parameters.
     pub fn covariance(&self) -> Matrix { unscaled(&self.covariance, &self.unknowns) }
@@ -53,7 +53,7 @@ impl<'a> Filter<'a> {
         let model = self.model;
         let coefficients = model.coefficients();
         let burns = model.maneuvers(&self.parameters);
-        let (forces, biases) = (model.forces(&self.parameters, burns.as_ref()), &self.parameters[coefficients.len()..]);
+        let (forces, others) = (model.forces(&self.parameters, burns.as_ref()), &self.parameters[coefficients.len()..]);
         let width = o.quantity.width();
         // how the errors of the unknowns grow, and what the measurement tells about them
         let mut transition = identity(self.unknowns.len());
@@ -65,7 +65,7 @@ impl<'a> Filter<'a> {
                 row[..6].copy_from_slice(&matrix[i]);
                 for k in 0..coefficients.len() { row[6 + k] = at.tangent.column(k)[i]; }
             }
-            let Some(estimate) = model.estimate(o, date, at.state, at.slope, biases) else { return };
+            let Some(estimate) = model.estimate(o, date, at.state, at.slope, others) else { return };
             sight = (0..width).map(|j| self.unknowns.iter().enumerate().map(|(c, u)| {
                 let partial = if c < 6 { estimate.slopes[j][c] } else { estimate.by_parameter(o, j, c - 6, coefficients.len(), &at) };
                 partial / o.sigma[j] * u.scale
@@ -136,6 +136,7 @@ mod tests {
     use super::*;
     use crate::estimation::{Quantity, Spread};
     use crate::frames::{Earth, Eop};
+    use crate::measurements::Clock;
     use crate::propagation::{propagate, Forces, Steps, Variables};
     use crate::time::Utc;
 
@@ -143,7 +144,7 @@ mod tests {
     fn positions_correct_the_orbit() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, forces, start) = (Earth { utc, eop: Eop::EMPTY }, Forces { mu: 3.986004415e14, ..Forces::default() }, Epoch::J2000);
-        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], biases: &[] };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], others: &[] };
         let truth = [7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0];
         let guess = std::array::from_fn(|i| truth[i] + [90.0, -50.0, 70.0, 0.05, -0.08, 0.03, 0.0][i]);
         let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();
@@ -154,7 +155,7 @@ mod tests {
             for i in 1..20 {
                 let date = start.shifted(300.0 * i as f64);
                 let state = propagate(&forces, Variables::Cartesian, start, &truth, date, &steps, &[], |_, _| {}).unwrap().y;
-                let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], bias: [None; 6], correction: None, outlier: None };
+                let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; 16], corrections: &[], outlier: None };
                 if let Some(s) = &spread { filter.update_unscented(&observation, s) } else { filter.update(&observation) }.unwrap();
                 assert_eq!(filter.date(), date);
                 if i > 10 { for j in 0..6 { assert!((filter.state()[j] - state[j]).abs() < [0.5, 5e-4][j / 3], "{i} {j}"); } }

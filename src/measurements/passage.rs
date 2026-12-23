@@ -39,12 +39,6 @@ impl Passage {
         Self { steps: [dt, -up], dates: [first.shifted(-start), first, date.shifted(-(down + up)), satellite.date.shifted(dt), date], with_derivatives }
     }
 
-    /// Seconds from the date `start` of the state to when the satellite sent or returned the signal.
-    pub fn elapsed(&self, start: Epoch) -> f64 {
-        let [first, second] = self.steps;
-        if second == 0.0 { first } else { start.shifted(first).shifted(second).since(start) }
-    }
-
     /// The satellite when it sent or returned the signal.
     pub fn satellite(&self, given: &Satellite) -> Option<Satellite> { given.after(self.steps[0])?.after(self.steps[1]) }
 }

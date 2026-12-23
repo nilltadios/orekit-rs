@@ -34,6 +34,8 @@ impl Clock {
     pub const PERFECT: Self = Self { reference: Epoch::J2000, terms: [0.0; 3] };
     fn offset(&self, date: Epoch) -> f64 { ahead(self.terms, date.since(self.reference)) }
     fn rate(&self, date: Epoch) -> f64 { faster(self.terms, date.since(self.reference)) }
+    /// The same with other terms, numbered from `first`: `now` gives each from its number and what it is here.
+    pub(crate) fn changed(self, first: usize, now: &impl Fn(usize, f64) -> f64) -> Self { Self { terms: std::array::from_fn(|i| now(first + i, self.terms[i])), ..self } }
     /// When it really is that late.
     fn correct(&self, date: Epoch) -> Epoch { date.shifted(-self.offset(date)) }
 }
@@ -105,6 +107,14 @@ impl Observer {
         Self { offset, station: Station::new(&self.ellipsoid, p.latitude, p.longitude, p.altitude), origin, ..self }
     }
 
+    /// The same with another clock and offset, see [`Clock::changed`].
+    fn changed(self, first: usize, now: &impl Fn(usize, f64) -> f64) -> Self {
+        let [x, y, z] = [self.offset.x, self.offset.y, self.offset.z];
+        let offset = Vector3::new(now(first + 3, x), now(first + 4, y), now(first + 5, z));
+        let other = self.with_clock(self.clock.changed(first, now));
+        if offset == self.offset { other } else { other.with_offset(offset) }
+    }
+
     /// From the center of the Earth to the base, along the axes there.
     fn center(&self) -> Vector3 { -self.base.rotation.apply(self.base.offset) }
 
@@ -113,6 +123,21 @@ impl Observer {
         let s = self.station.at_rest().after(&earth.gcrf_to_itrf(date, None));
         Transform { translation: s.offset, velocity: s.drift, spin: s.spin }.inverse().position_velocity(Vector3::ZERO, Vector3::ZERO)
     }
+}
+
+/// A measurement with other values of its [`PARAMETERS`], see [`Clock::changed`].
+pub(crate) fn changed(kind: Kind, observer: Observer, now: &impl Fn(usize, f64) -> f64) -> (Kind, Observer) {
+    let kind = match kind {
+        Kind::TurnAroundRange { second } => Kind::TurnAroundRange { second: second.changed(9, now) },
+        Kind::BistaticRange { emitter } => Kind::BistaticRange { emitter: emitter.changed(9, now) },
+        Kind::BistaticRangeRate { emitter } => Kind::BistaticRangeRate { emitter: emitter.changed(9, now) },
+        Kind::ArrivalTime { second } => Kind::ArrivalTime { second: second.changed(9, now) },
+        Kind::ArrivalFrequency { second, frequency } => Kind::ArrivalFrequency { second: second.changed(9, now), frequency },
+        Kind::Phase { wavelength, ambiguity } => Kind::Phase { wavelength, ambiguity: now(15, ambiguity) },
+        Kind::OneWay(kind) => Kind::OneWay(kind.changed(now)),
+        _ => kind,
+    };
+    (kind, observer.changed(3, now))
 }
 
 /// What is measured; `date` is when the signal arrives at the station, by its clock.

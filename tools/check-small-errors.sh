@@ -13,6 +13,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation ]] && cases=5
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
+  # a thrust that would become negative
+  [[ $test == Estimation && $2 =~ least ]] && cases=12
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd ]] && cases=1000
@@ -99,14 +101,14 @@ try Correction src/ionosphere/mod.rs "solve(|x| climb(&at(x)), 0.0, 1.0, 1.0e-14
 try Correction src/ionosphere/mod.rs "let axes = ToEarth::new(earth, &base).0.inverse();" "let axes = Station::new(earth, base.latitude, base.longitude, base.altitude);"
 m=src/ionosphere/klobuchar.rs
 try Correction $m "((turns + number(0.11)) / 0.0137).inverse()" "number(0.0137) / (turns + number(0.11))"
-try Correction $m "* (2.0 * PI) / polynomial" "* 2.0 * PI / polynomial"
+try Correction $m "number(50400.0)" "number(50400.1)"
 try Correction $m "(number(0.53) - turns).powi(3) * 16.0" "(number(0.53) - turns).square() * (number(0.53) - turns) * 16.0"
 m=src/measurements/correction/ends.rs
-try Correction $m "2.0 * mu / (C * C) * log(" "2.0 * (mu / (C * C)) * log("
+try Correction $m "log((sum + d) / (sum - d))" "(log(sum + d) - log(sum - d))"
 try Correction $m "Some(own * C)" "None"
 try Correction $m "[ends.len() - 2, ends.len() - 1].map" "[0, 1].map"
 try Correction $m "let End { position, velocity, .. } = ends[ends.len() - 2];" "let End { position, velocity, .. } = ends[ends.len() - 1];"
-try Correction $m "clock_rate_at(*mu, 1.0 / (2.0 / r - v * v / mu), r)" "clock_rate_at(*mu, r / (2.0 - r * v * v / mu), r)"
+try Correction $m "ends[0].velocity.norm());" "ends[1].velocity.norm());"
 try Correction $m "case.observer.clock.correct(dates[1 + two_way as usize])" "dates[1 + two_way as usize].shifted(1e-3)"
 try Correction $m "(satellite.after(dt)?, motion.shifted(dt))" "(satellite.after(dt)?, motion)"
 try Correction $m "if case.passage.with_derivatives && i != 0" "if case.passage.with_derivatives"
@@ -123,14 +125,14 @@ try Correction src/measurements/passage.rs "Some(End::values(date, (there.p, the
 m=src/estimation/batch.rs
 try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
-try Estimation $m "o.date.since(date.shifted(estimate.dt))" "o.date.since(date)"
+try Estimation $m "o.date.since(estimate.when(date))" "o.date.since(date)"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
 try Estimation $m "distance(first) <= distance(last)" "distance(first) >= distance(last)"
 try Estimation $m "next.sort_by_key(|n| n.0);" ""
 m=src/estimation.rs
 try Estimation $m "let speed = mu * position / (v.norm() * p.norm_sq());" "let speed = mu * position / v.norm() / p.norm_sq();"
-try Estimation $m "(column[r] + self.dt * rate[r])" "column[r]"
-try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&(k - coefficients))" "o.bias[j] == Some(k - coefficients)"
+try Estimation $m "(column[r] + first * rate[r] + second * rate[r])" "(column[r] + (first + second) * rate[r])"
+try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&other)" "o.bias[j] == Some(other)"
 try Estimation $m "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
@@ -155,6 +157,17 @@ try Estimation $m "{ two_way: true } => Some(2.0)" "{ two_way: true } => Some(1.
 try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"
 try Estimation $m "let orbit = Orbit::of(&satellite, 0);" "let orbit = Orbit::of(case.satellite, 0);"
 try Estimation src/measurements/correction.rs "values[1] += refraction.at(values[1])" "values[1] -= refraction.at(values[1])"
+m=src/estimation.rs
+try Estimation $m "clock: self.clock.changed(0, &now)" "clock: self.clock"
+try Estimation $m "sender.clock.changed(3, &now)" "sender.clock"
+try Estimation $m "21 => d[12]" "20 => d[12]"
+try Estimation $m "if value < u.least { u.least } else { value }" "value"
+m=src/measurements.rs
+try Estimation $m "{ emitter: emitter.changed(9, now) },
+        Kind::BistaticRangeRate" "{ emitter },
+        Kind::BistaticRangeRate"
+try Estimation $m "if offset == self.offset { other } else { other.with_offset(offset) }" "other"
+try Estimation $m "Kind::Phase { wavelength, ambiguity: now(15, ambiguity) }" "kind"
 m=src/troposphere/delays.rs
 try Estimation $m "(pow(x, 5.225 - 1.0) * x)" "(pow(x, 5.225) * x)"
 try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "((sine + number(0.02)) * a / number(b)).inverse()"

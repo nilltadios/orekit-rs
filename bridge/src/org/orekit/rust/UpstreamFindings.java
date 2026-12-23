@@ -1444,6 +1444,27 @@ public final class UpstreamFindings {
         clock.getParametersDrivers().get(0).setValue(2.0);
         System.out.println("NEW-7 a clock ahead by 1 s, as a field model: " + before + "; after a change to 2 s: " + clock.getOffset(start).getBias() + ", as a field model "
             + clock.toField(org.hipparchus.util.Binary64::new).getOffset(date).getBias().getReal());
+        for (boolean positions : new boolean[] {false, true}) {
+            var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new org.orekit.orbits.CartesianOrbitFactory(orbit, 1), new org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder(1e-3, 300, 1));
+            var estimator = new org.orekit.estimation.leastsquares.BatchLSEstimator(new org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer(), builder);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            estimator.setParametersConvergenceThreshold(1e-3);
+            var seen = new ObservableSatellite(0);
+            var bias = seen.getParametersDrivers().get(0);
+            bias.setSelected(true);
+            for (var s : stations) for (var d : s.getParametersDrivers()) d.setValue(0);
+            for (int i = 0; i < 30; i++) {
+                var s = new SpacecraftState(orbit.shiftedBy(20 * i));
+                // what a satellite whose clock is 1 microsecond ahead should give
+                estimator.addMeasurement(new Range(stations[i % 2], false, s.getDate(), new Range(stations[i % 2], false, s.getDate(), 0, 1, 1, satellite).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {s}).getEstimatedValue()[0]
+                    - 1e-6 * Constants.SPEED_OF_LIGHT, 1, 1, seen));
+                if (positions) estimator.addMeasurement(new PositionMeasurement(s.getDate(), s.getPosition(), 1, 1, seen));
+            }
+            String result;
+            try { estimator.estimate(); result = "%.3g s".formatted(bias.getValue()); } catch (RuntimeException e) { result = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+            System.out.println("NEW-8 clock of a satellite found from ranges" + (positions ? " and positions: " : ": ") + result);
+        }
     }
 
     /** A file of laser ranges of a pass over the leap second at the end of 2016, from a station and with a comment in which words start with "na". */

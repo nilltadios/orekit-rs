@@ -68,8 +68,9 @@ pub(super) fn some(all: &[Correction], [first, count]: [u32; 2]) -> &[Correction
 /// `clocks` are those of the satellite and both stations, `offsets` how far the stations are from their places to the east, to the north and up (m). Derivatives are wanted for
 /// those of the parameters whose bits are set in `chosen`.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], signal: [f64; 2],
-    clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2] }
+    pub(super) clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2] }
 
 /// 0 range, 1 range rate, 2 phase.
 fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
@@ -86,6 +87,8 @@ fn satellite(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock) -> Satellite {
 }
 
 impl Measurement {
+    /// The same with the first angle within half a turn of another one.
+    pub(super) fn near(self, near: f64) -> Self { Self { near, ..self } }
     pub(super) fn kind(&self, earth: Ellipsoid) -> Option<Kind> {
         let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
         let second = || observer(earth, self.second).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);
@@ -101,6 +104,8 @@ impl Measurement {
             kind => Kind::OneWay(one_way(kind - 10, self.signal)?),
         })
     }
+    /// The satellite with its state, but with the clock of the station.
+    pub(super) fn sender(&self, mu: f64) -> Satellite { satellite(self.state_date, &self.state, mu, self.clocks[1]) }
     pub(super) fn observer(&self, earth: Ellipsoid) -> Observer { observer(earth, self.station).with_offset(vector(self.offsets[0])).with_clock(self.clocks[1]) }
 }
 
