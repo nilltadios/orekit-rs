@@ -10,7 +10,7 @@ time: AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
   RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.4 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.4 TopocentricTransformProvider
-utils: IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
+utils: InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.3 GeodeticPoint=.3
 orbits: CartesianOrbit=.4 KeplerianOrbit=.7 CircularOrbit=.7 EquinoctialOrbit=.7 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
@@ -74,16 +74,17 @@ forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=
   AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.5 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
 forces/inertia: InertialForces=.4
 models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction
-models/earth/troposphere: AbstractChaoMappingFunction=.5 AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel=.5 ChaoMappingFunction=.5 GlobalMappingFunctionModel=.5
+models/earth/troposphere/iturp834: AbstractGrid ConstantGrid GridCell Gravity=.5 ITURP834MappingFunction=.5 ITURP834PathDelay=.5 ITURP834WeatherParametersProvider=.5 SeasonalGrid=.6
+models/earth/troposphere: AskneNordiusModel=.5 FixedTroposphericDelay=.5 AbstractChaoMappingFunction=.5 AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel=.5 ChaoMappingFunction=.5 GlobalMappingFunctionModel=.5
   MariniMurray=.5 MendesPavlisModel=.5 ModifiedHopfieldModel=.5 ModifiedSaastamoinenModel=.5 NiellMappingFunctionModel=.5 RevisedChaoMappingFunction=.5 TroposphericDelay=.7
   TroposphericModelUtils=.6 ViennaACoefficients ViennaModelCoefficientsLoader ViennaModelType ViennaOne=.5 ViennaThree=.5
-models/earth/ionosphere: GlobalIonosphereMapModel=.6 KlobucharIonoModel=.5 SingleLayerModelMappingFunction=.5
+models/earth/ionosphere: SsrVtecIonosphericModel=.5 KlobucharIonoCoefficientsLoader=.8 GlobalIonosphereMapModel=.6 KlobucharIonoModel=.5 SingleLayerModelMappingFunction=.5
 models/earth/ionosphere/nequick: CCIRLoader FourierTimeSeries=.5 ModipGrid=.6 NeQuickGalileo=.5 NeQuickItu=.5 NeQuickModel=.5 NeQuickParameters=.5 Ray=.5 Segment=.5
 models/earth/weather: AbstractGlobalPressureTemperature=.5 CellInterpolator EvaluatedGridEntry GlobalPressureTemperature2=.5 GlobalPressureTemperature2w=.5 GlobalPressureTemperature3=.5
   GlobalPressureTemperature=.6 GptNParser GridEntry Grid SeasonalModel SeasonalModelType
 models/earth/displacement: OceanLoadingCoefficientsBlqParser OceanLoadingCoefficients OceanLoading TidalDisplacement Tide
 models/earth/atmosphere: NRLMSISE00=.6 HarrisPriester=.5 AbstractSunInfluencedAtmosphere=.5 AbstractJacchiaBowmanModel=.5 DTM2000=.5 JB2006=.5 JB2008=.5 SimpleExponentialAtmosphere=.5
-models/earth/atmosphere/data: DtcDataLoader SOLFSMYDataLoader JB2008SpaceEnvironmentData=.8 CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5
+models/earth/atmosphere/data: DtcDataLoader SOLFSMYDataLoader JB2008SpaceEnvironmentData=.8 CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5 MarshallSolarActivityFutureEstimation=.8 MarshallSolarActivityFutureEstimationLoader
 files/sp3: SP3Writer SP3=.4 SP3Parser=.8 SP3Header=.2 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
 files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.6 OemMetadataKey=.7 OemSegment=.6 OemSatelliteEphemeris=.5
 files/ccsds/definitions: BodyFacade=.4 CelestialBodyFrame=.3 CenterName=.5 FrameFacade=.4 OrbitRelativeFrame=.5 SpacecraftBodyFrame=.6 TimeSystem=.6 Units=.8 YesNoUnknown=.7
@@ -136,16 +137,27 @@ propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigation
   GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.4 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
   NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6
 propagation/numerical: GLONASSNumericalPropagator=.7
-files/rinex/navigation: RinexNavigationParser=.6 RinexNavigation=.3 RinexNavigationHeader=.2 SbasId=.5
+files/rinex/navigation: RinexNavigationParser=.9 RinexNavigation=.6 RinexNavigationHeader=.7 SbasId RinexNavigationWriter EarthOrientationParameterMessage=.7 IonosphereAij=.8 IonosphereBDGIMMessage=.7
+  IonosphereBaseMessage=.7 IonosphereGlonassCdmsMessage=.7 IonosphereKlobucharMessage=.7 IonosphereNavICKlobucharMessage=.7 IonosphereNavICNeQuickNMessage=.7 IonosphereNequickGMessage=.7 IonosphericCorrection=.7
+  IonosphericCorrectionType KlobucharIonosphericCorrection=.7 NavigationLabel NeQuickGIonosphericCorrection=.7 RecordType RegionCode RegionalAij=.7 SystemTimeOffsetMessage=.7 TimeSystemCorrection=.7 TypeSvMessage UtcId
+files/rinex/navigation/parsers: EarthOrientationParameterParser ParseInfo=.8 RecordLineParser SystemTimeOffsetParser
+files/rinex/navigation/parsers/ionosphere: BdgimParser GlonassCdmsGParser KlobucharParser NavICKlobucharParser NavICNeQuickNParser NeQuickGParser
+files/rinex/navigation/writers: EarthOrientationParametersMessageWriter NavigationMessageWriter SystemTimeOffsetMessageWriter
+files/rinex/navigation/writers/ephemeris: AbstractEphemerisMessageWriter AbstractNavigationMessageWriter BeidouCivilianNavigationMessageWriter BeidouLegacyNavigationMessageWriter
+  CivilianLevel1NavigationMessageWriter CivilianLevel2NavigationMessageWriter GPSCivilianNavigationMessageWriter GPSLegacyNavigationMessageWriter GalileoNavigationMessageWriter GlonassFdmaNavigationMessageWriter
+  LegacyNavigationMessageWriter NavICL1NVNavigationMessageWriter NavICLegacyNavigationMessageWriter QZSSCivilianNavigationMessageWriter QZSSLegacyNavigationMessageWriter SBASNavigationMessageWriter
+files/rinex/navigation/writers/ionosphere: BDGIMMessageWriter GlonassCDMSMessageWriter KlobucharMessageWriter NavICKlobucharMessageWriter NavICNeQuickNMessageWriter NequickGMessageWriter
+files/rinex/section: CommonLabel Label RinexBaseHeader=.8 RinexClockObsBaseHeader=.8 RinexComment
+utils/formatting: FastDecimalFormatter=.9 FastDoubleFormatter=.9 FastLongFormatter=.9 FastScientificFormatter=.9
 files/rinex/navigation/parsers/ephemeris: AbstractEphemerisParser AbstractNavigationParser BeidouCnv123Parser BeidouD1D2Parser CivilianLevel1NavigationParser
   CivilianLevel2NavigationParser GalileoParser GlonassFdmaParser GPSCnavParser GPSLnavParser LegacyNavigationParser NavICL1NvParser NavICLnavParser QzssCnavParser QzssLnavParser SbasParser
 gnss: YUMAParser=.9 SEMParser=.9 PredefinedObservationType DOPComputer=.9 DOP=.7
 gnss/antenna: AntexLoader Antenna FrequencyPattern OneDVariation TwoDVariation PhaseCenterVariationFunction ReceiverAntenna SatelliteAntenna SatelliteType
 files/rinex: HatanakaCompressFilter AppliedDCBS AppliedPCVS
-files/rinex/observation: RinexObservationParser RinexObservation=.4 RinexObservationHeader=.4 ObservationData ObservationDataSet ObservationLabel PhaseShiftCorrection ScaleFactorCorrection
+files/rinex/observation: RinexObservationWriter RinexObservationParser RinexObservation=.4 RinexObservationHeader=.4 ObservationData ObservationDataSet ObservationLabel PhaseShiftCorrection ScaleFactorCorrection
   GlonassSatelliteChannel
-files/rinex/clock: RinexClockParser=.9 RinexClock=.5 RinexClockHeader=.4 ClockDataLine ClockDataType ClockLabel Receiver ReferenceClock
-files/rinex/utils: ParsingUtils=.8
+files/rinex/clock: RinexClockWriter RinexClockParser=.9 RinexClock=.5 RinexClockHeader=.4 ClockDataLine ClockDataType ClockLabel Receiver ReferenceClock
+files/rinex/utils: ParsingUtils=.8 BaseRinexWriter RinexFileType
 files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 SinexBiasParser SinexBiasParseInfo SinexBias BiasDescription BiasDescriptionPredicate BiasSolutionPredicate
   EopPredicate PsdPredicate SingleLineBlockPredicate StationPredicate Station=.7 ParseInfo=.7 LineParser BlockParser VersionParser FooterParser IgnoredBlockParser IgnoredBlockContentPredicate
   AntennaKey DifferentialSignalBias ObservableSpecificSignalBias SatelliteDifferentialSignalBias SatelliteObservableSpecificSignalBias StationDifferentialSignalBias
@@ -168,7 +180,20 @@ gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Dat
 gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
 gnss/rflink/gps: SubFrame SubFrame1 SubFrame2 SubFrame3 SubFrame45 SubFrame4A SubFrame4A0 SubFrame4A1 SubFrame4B SubFrame4C SubFrame4D SubFrame4E SubFrame5B SubFrameAlmanac SubFrameDummyAlmanac
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
-control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
+propagation/relative: AbstractRelativeProvider RelativeProvider=.7
+propagation/relative/clohessywiltshire: ClohessyWiltshireEquations ClohessyWiltshireMatrices ClohessyWiltshireProvider ClohessyWiltshireRendezVous
+propagation/relative/yamanakaankersen: YamanakaAnkersenEquations YamanakaAnkersenMatrices YamanakaAnkersenProvider YamanakaAnkersenRendezVous
+propagation/relative/maneuver: AbstractRelativeManeuver=.4 ClohessyWiltshireManeuver YamanakaAnkersenManeuver
+control/relative: RelativeManeuverComputer=.8
+control/relative/forced: AbstractForcedMotion CircularMotion CustomMotion ForcedMotion LinearMotion TearDropMotion
+control/relative/natural: AbstractNaturalCircumnavigation CWNaturalCircumnavigation CoEllipticNaturalCircumnavigation NaturalCircumnavigation
+control/relative/theories: CWTheory YATheory RPOTheory
+control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities LambertDifferentialCorrector
+control/indirect/adjoint: AbstractCartesianAdjointEquationTerm=.4 AbstractCartesianAdjointGravitationalTerm AbstractCartesianAdjointNewtonianTerm AbstractCartesianAdjointNonCentralBodyTerm CartesianAdjointEquationTerm CartesianAdjointKeplerianTerm CartesianAdjointThirdBodyTerm CartesianAdjointJ2Term CartesianAdjointDerivativesProvider FieldCartesianAdjointDerivativesProvider
+control/indirect/adjoint/cost: AbstractCartesianCost CartesianCost CartesianFlightDurationCost UnboundedCartesianEnergyNeglectingMass CartesianEnergyConsideringMass UnboundedCartesianEnergy BoundedCartesianEnergy CartesianFuelCost PenalizedCartesianFuelCost QuadraticPenaltyCartesianFuel LogarithmicBarrierCartesianFuel ControlSwitchFunction FieldAbstractCartesianCost FieldCartesianCost FieldCartesianFlightDurationCost FieldUnboundedCartesianEnergyNeglectingMass FieldCartesianEnergyConsideringMass FieldUnboundedCartesianEnergy FieldBoundedCartesianEnergy FieldCartesianFuelCost FieldPenalizedCartesianFuelCost FieldQuadraticPenaltyCartesianFuel FieldLogarithmicBarrierCartesianFuel
+control/indirect/shooting: AbstractIndirectShooting AbstractFixedInitialCartesianSingleShooting=.9 AbstractFixedBoundaryCartesianSingleShooting=.9 NewtonFixedBoundaryCartesianSingleShooting ShootingBoundaryOutput
+control/indirect/shooting/boundary: CartesianBoundaryConditionChecker NormBasedCartesianConditionChecker FixedTimeBoundaryOrbits FixedTimeCartesianBoundaryStates=.5
+control/indirect/shooting/propagation: ShootingPropagationSettings=.8 ShootingIntegrationSettings=.5 ShootingIntegrationSettingsFactory=.3 AdjointDynamicsProvider CartesianAdjointDynamicsProvider CartesianAdjointDynamicsProviderFactory
 """
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path.home() / "Documents/orekit") / "src/main/java/org/orekit"

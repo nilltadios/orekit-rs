@@ -33,7 +33,7 @@ pub enum ClockKind {
 
 impl ClockKind {
     fn parse(name: &str) -> Option<Self> { Some(match name { "AR" => Self::Ar, "AS" => Self::As, "CR" => Self::Cr, "DR" => Self::Dr, _ => return None }) }
-    fn name(self) -> &'static str { ["AR", "AS", "CR", "DR"][self as usize] }
+    pub(super) fn name(self) -> &'static str { ["AR", "AS", "CR", "DR"][self as usize] }
 }
 
 /// A clock that others refer to.

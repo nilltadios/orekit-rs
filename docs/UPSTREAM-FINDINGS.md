@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F141
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F162
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -35,6 +35,10 @@ F126 to F133 are about more CCSDS messages: the port copies F126, F130 and F133,
 and avoids F129 and F132.
 F134 to F138 are about other files: the port copies F134 and F135, writes what fails in F136, and refuses the files of F137 and F138.
 F139 to F141 are about files with Earth orientation: the port refuses those of F139 and F141 and copies F140.
+F142 to F149 are about writing RINEX files: the port copies them, but gives an error instead of the exceptions of F146 and F148.
+F150 to F152 are about models of the Earth's environment: the port copies F150, refuses the tables of F151, and never has the mean of F152.
+F153 and F154 are about ways of a chaser around its target: the port gives only the position and velocity of F153, and copies F154.
+F155 to F162 are about optimal control: the port copies them except F155.
 
 ## Affects results
 
@@ -506,6 +510,82 @@ The port copies this.
 
 **F125. `TorqueFree` fails for many bodies that turn exactly around the axis of their smallest or largest moment.** With random moments between 1 and 3 and random rates around the first axis, the constructor throws
 "NaN appears during integration near time NaN" for 370 of 2000 bodies, and 333 more have an attitude that is not a number after 10 s. Around the axis of the largest moment these are 371 and 270. The port gives not a number too.
+
+**F142. Scale factors are lost or applied twice when observation files of version 2 are written.** `RinexObservationWriter` multiplies the observations by the factors but writes `OBS SCALE FACTOR` only for version 2.20,
+and for mixed files it writes that line without multiplying. A range of 20,000 km with a factor of 10 is 200,000 km after writing and reading a file of version 2.11 for GPS, and 2,000 km for a mixed file of version 2.20.
+
+**F143. Dates of observations move by the offset of the receiver clock each time a file is written and read.** `RinexObservationParser` subtracts the offset from the dates if the file has not applied it, but without a clock model
+`RinexObservationWriter` writes the corrected date next to the same offset. With an offset of 1 ms, an observation at 0h is read as 23:59:59.999, after writing and reading as .998, then .997.
+
+**F144. Galileo and BeiDou messages from files before version 4 cannot be read again after writing them as version 4.** They have no type, so the line before them is `> EPH E08` without `INAV`, `FNAV`, `D1` or `D2`, and the parser refuses it.
+
+**F145. A NavIC satellite without a prediction of its accuracy is written as one of the best.** Index 15 is read as an accuracy that is not a number; `NavICLegacyNavigationMessageWriter` writes it as index 0, which stands for 2.4 m.
+
+**F149. Dates in the GLONASS scale are 1 s late during a leap second.** 2016-12-31T23:59:60.5 UTC is 2017-01-01T02:59:60.5 in that scale, but an `AbsoluteDate` built from this is 1 s later. The clocks and observations of files in GLONASS time are read so.
+
+**F150. The ionosphere of the IGS SSR messages is computed with other Legendre functions than the format has.** The IGS SSR format 1.00
+(section on the message IM201) defines the vertical electron content with "fully normalized associated Legendre functions";
+`SsrVtecIonosphericModel` uses `LegendrePolynomials`, which are not normalized. With C00 = 10 and C20 = 5 TECU the content above the pole is
+15.00 instead of 21.18 TECU.
+
+**F153. The chaser of `CWNaturalCircumnavigation` leaves its target when its orbit is shifted.** `getChaserOrbit` keeps the acceleration that a chaser
+standing still in the turning axes would have as a non-Keplerian acceleration, up to 8e-5 m/s² for 200 m. Its way is closed: a
+`KeplerianPropagator` brings it back to 200 m behind the target after one revolution. `shiftedBy` brings it to 4148 m.
+
+**F154. An offset across the orbit changes the size of the way of `CoEllipticNaturalCircumnavigation`.** The chaser gets the argument of perigee of
+the target although its node differs, so that its perigee has another direction in space. For a geosynchronous target with an eccentricity of 0.001, a
+radial extent of 100 m and an offset of 1000 m, the radial extent becomes 135 m for an inclination of 0.01 rad. For an inclination of 0 it is 45.7 km
+with an offset of 10 m, and the orbit is NaN without an offset.
+
+**F155. The Hamiltonian of optimal control is computed with the adjoint variables in the place of the state.** `evaluateHamiltonian` in
+`CartesianAdjointDerivativesProvider` passes `adjointVariables` twice to `getHamiltonianContribution`, whose first array is the state. For a thrust of least
+energy it gives 1e23 instead of 0.024. The Field version passes the state.
+
+**F156. The Hamiltonian lacks the term of the thrust.** Forces that do not depend on time leave the Hamiltonian constant along an optimal path. That of
+`FieldCartesianAdjointDerivativesProvider` falls from 0.024396 to 0.024239 in 2000 s. The terms are those of the velocity, the forces, the mass and the cost, but not
+the acceleration by the thrust times the adjoint variables of the velocity. With this product it is 0.024402076625 all the time.
+
+**F157. The thrust for the least time of flight is not divided by the mass.** `CartesianFlightDurationCost.getThrustAccelerationVector` and its Field version
+return the largest thrust as an acceleration: 1 m/s² for 1 N and 1000 kg, 1000 times too much. The rate of the adjoint variable of the mass in the
+same classes divides by the mass, and so do all other costs that take a thrust in newtons.
+
+**F158. With a logarithmic barrier, the thrust is the reverse of that of least fuel.** For at most 1 N, a weight of 0.001 and adjoint variables for which least fuel
+means no thrust, `LogarithmicBarrierCartesianFuel` gives 0.998 N; where it means full thrust, 0.001 N. The smaller the weight, the farther it is from
+`CartesianFuelCost`, which it should approach. `QuadraticPenaltyCartesianFuel` gives the same thrust as `CartesianFuelCost` there. The Field version is the same.
+
+**F159. The search by shooting returns the path before its last correction.** `iterate` corrects the adjoint variables and then propagates those from before
+the correction. With at most two iterations it returns the guess, reports one iteration, and has propagated the guess twice. A search
+that a single correction brings from 1000 m to 0.05 m needs three.
+
+**F160. The search by shooting has derivatives of the wrong sign where the control changes.** `computeDeltaRates` and `evaluateG` take their direction from the date at
+which the step began, one with `isAfter` and the other with `isAfterOrEqualTo`, and only when both agree on forward is the sign right.
+If the control changes in the first step of a propagation forward, a unit of an adjoint variable moves the end by -18.7 instead of 13.7 m. After the first
+step of a propagation backward, it is -469.0 instead of 469.3 m.
+
+**F161. The same derivatives are those of a second after the control changes.** `evaluateG` shifts the state by
+`Gradient.variable(increasedVariables, increasedVariables - 1, 1)`, whose value is 1 and not 0. The end moves by 895.5 instead of 909.3 m
+for each unit of an adjoint variable, if the control changes after 790 s.
+
+**F162. The same derivatives can miss that the control changes.** `computeDeltaRates` compares the slopes two thresholds before and after the change. The
+state there comes from a step made anew, which is not exactly at the change. With an accuracy of 1e-9 s for events, the second
+of two changes is not seen: the end moves by 546.5 instead of 690.5 m. With 1e-6 s it is 691.1 m.
+
+## Small or internal
+
+**F151. A table of tropospheric delays with a missing value is accepted, and fails later.** `FixedTroposphericDelay` compares only the first row with the
+number of elevations. Without the last value for 1500 m in `tropospheric-delay.txt`, the delay at 1000 m ends in an
+`ArrayIndexOutOfBoundsException`.
+
+**F152. Whether there is a mean solar flux at one date depends on earlier calls.** `MarshallSolarActivityFutureEstimation.getAverageFlux`
+interpolates between two midnights, and needs months up to 40 days after both. At the last midnight that has them, a new object throws
+"unable to generate new data"; after a call for an hour earlier, it returns a value.
+
+**F146. Some numbers cannot be written.** `FastScientificFormatter` with a width of 19 gives 20 characters for negative numbers whose digits round up to 10, such as -10.000000000000e-09 for -9.9999999999999e-9, which `RinexNavigationWriter`
+then refuses as too long. For numbers from 1e308 it throws an `ArrayIndexOutOfBoundsException`.
+
+**F147. Navigation files read as version 2 and written as version 3 have a character with code 0** in the lines `IONOSPHERIC CORR`, where the mark for the time would be.
+
+**F148. Files with unusual headers can be read but not written.** `RinexObservationWriter` ends in a `NullPointerException` if the date in `PGM / RUN BY / DATE` has a format that was not recognized, or if a `SYS / PHASE SHIFT` line names no type.
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.

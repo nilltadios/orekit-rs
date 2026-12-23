@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, and of files that are written or in ORBEX format notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -16,6 +16,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
   [[ $test == EphemerisFile ]] && cases=40
+  [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -345,4 +346,122 @@ try GravityFile $m "d * (1.0 / JULIAN_YEAR)" "d / JULIAN_YEAR"
 try GravityFile $m "hour: 12, minute: 0" "hour: 0, minute: 0"
 try GravityFile $m "*place != [0.0; 2]" "true"
 try GravityFile $m "before.len() < 2 &&" ""
+m=src/gnss/writer.rs
+try RinexWriter $m "if value.is_sign_negative() && before == 0.0" "if value < 0.0 && before == 0.0"
+try RinexWriter $m "if after >= scaling" "if after > scaling"
+try RinexWriter $m "value * TENS[(308 - n) as usize]" "value / TENS[(308 + n) as usize]"
+try RinexWriter $m "* 78913) >> 18" "* 78913) / 262144"
+try RinexWriter $m "Self::Beidou => Scale::Beidou.offset_from_tai(date)" "Self::Beidou => Scale::Gps.offset_from_tai(date)"
+try RinexWriter $m "t.date.year as i64 % 100, 2, 49" "t.date.year as i64 % 1000, 2, 49"
+m=src/gnss/navigation_writer.rs
+try RinexWriter $m "TimeOffset::from_f64(59.5)" "TimeOffset::from_f64(60.0)"
+try RinexWriter $m "Message::Cnv3 | Message::L1nv), Item" "Message::Cnv3), Item"
+try RinexWriter $m "self.w.column().max(23)" "self.w.column()"
+try RinexWriter $m "|&&x| x < b.accuracy" "|&&x| x <= b.accuracy"
+try RinexWriter $m "if d.orbit < 0" "if false"
+try RinexWriter $m "area == \"JAPN\"" "area == \"WIDE\""
+try RinexWriter $m "self.h.version > 3.045" "self.h.version > 3.055"
+try RinexWriter $m "== 301.0" "== 302.0"
+m=src/gnss/navigation.rs
+try RinexWriter $m "5.6112694572862956e-11" "5.611269457286295e-11"
+try RinexWriter $m "1.0 / PI / PI / PI]" "1.0 / PI / PI / std::f64::consts::PI]"
+m=src/gnss/rinex.rs
+try RinexWriter $m "0) => x as i32 as f64" "0) => rint(x) as i32 as f64"
+try RinexWriter $m "b'I' => Calendar::Navic" "b'I' => Calendar::Gps"
+m=src/gnss/observation_writer.rs
+try RinexWriter $m "59, 999_999_950_000_000_000" "59, 999_999_960_000_000_000"
+try RinexWriter $m "take_while(|e| e.date.since(first) <= SAME)" "take_while(|e| e.date == first)"
+try RinexWriter $m "(i == 0 || i + 1 < lines)" "i == 0"
+try RinexWriter $m "factors.sort_by_key(|s| s.system);" ""
+m=src/gnss/clock_writer.rs
+try RinexWriter $m "round(x / 0.001)" "(x / 0.001) as i64"
+try RinexWriter $m "const SAME: f64 = 1.0e-9;" "const SAME: f64 = 2.0e-6;"
+try RinexWriter $m "if r.constraint != 0.0" "if true"
+m=src/troposphere/itu.rs
+try EarthModels $m "-(0.00028 * 0.001) * altitude + 1.0 - 0.00266 * cos(2.0 * latitude)" "1.0 - 0.00266 * cos(2.0 * latitude) - 0.00028 * 0.001 * altitude"
+try EarthModels $m "vapor * pow(high / pressure, decrease + 1.0)" "vapor * pow(pressure / high, -(decrease + 1.0))"
+try EarthModels $m "nodes[row * COLUMNS][k] = nodes[(row + 1) * COLUMNS - 1][k];" ""
+try EarthModels $m "at(|c| c.pressure / c.gravity) * g" "at(|c| c.pressure)"
+try EarthModels $m "[(1, 0), (0, 0), (0, 1), (1, 1)].map" "[(1, 0), (0, 0), (1, 1), (0, 1)].map"
+try EarthModels $m "linear_combination([k, -s], [k, s])" "1.0 - 2.0 * s * s"
+try EarthModels $m "maps[(i + 1) * MAP_ROWS - 1] = maps[(i + 1) * MAP_ROWS - 2];" ""
+try EarthModels $m "cos((day - 28.0)" "cos((day - 29.0)"
+m=src/troposphere/tabulated.rs
+try EarthModels $m "saturating_sub(2)" "saturating_sub(3)"
+try EarthModels $m "w <= f64::from_bits(1)" "w < 0.0"
+try EarthModels $m "[parabola(0, 0), parabola(1, 0)" "[parabola(0, 0), parabola(1, 1)"
+try EarthModels $m "x[1..4].iter().filter(|&&k| k <= v)" "x[1..4].iter().filter(|&&k| k < v)"
+m=src/ionosphere/vtec.rs
+try EarthModels $m "n.min(self.order)" "n.min(self.order - 1)"
+try EarthModels $m "let content = if content > 0.0 { content } else { 0.0 };" ""
+try EarthModels $m "RADIUS: f64 = 6370000.0" "RADIUS: f64 = 6371000.0"
+try EarthModels $m "r < 0.0 && -across > tan(FRAC_PI_2 + r)" "false"
+try EarthModels src/troposphere/mod.rs "2.631308369336913E35" "2.6313083693369E35"
+m=src/atmosphere/forecast.rs
+try EarthModels $m "(old.file.year, old.file.month) < (made.year, made.month)" "(old.file.year, old.file.month) > (made.year, made.month)"
+try EarthModels $m "if month > 6 {" "if month > 7 {"
+try EarthModels $m "/ (x(b.start) - x(a.start))) + a.flux" "/ b.start.since(a.start)) + b.flux"
+try EarthModels $m "date.since(a.start) < b.start.since(date)" "date.since(a.start) < 1.3e6"
+try EarthModels $m "sum / 81.0" "sum * (1.0 / 81.0)"
+m=src/relative/mod.rs
+try RelativeMotion $m "6.0 * (s - nt)" "6.0 * s - 6.0 * nt"
+try RelativeMotion $m "(1.0 / n) * (4.0 * s - 3.0 * nt)" "(4.0 * s - 3.0 * nt) / n"
+try RelativeMotion $m "3.0 * r * r * j" "3.0 * (r * r) * j"
+try RelativeMotion $m "3.0 * e * s0 * (1.0 / r0 + 1.0 / (r0 * r0))" "3.0 * e * s0 * (1.0 + 1.0 / r0) / r0"
+try RelativeMotion $m "row.map(|x| x * (1.0 / (1.0 - e * e)))" "row.map(|x| x / (1.0 - e * e))"
+try RelativeMotion $m "product(&after, &product(&self.plane, &before))" "product(&product(&after, &self.plane), &before)"
+try RelativeMotion $m "+ v.scale(1.0 / (k2 * r0))" "+ v.scale(1.0 / k2 / r0)"
+try RelativeMotion $m "let turn = sin(nu - nu0);" "let turn = sin(nu) * cos(nu0) - cos(nu) * sin(nu0);"
+try RelativeMotion $m "if turn == 0.0 || determinant == 0.0 { return None; }" ""
+try RelativeMotion $m "if mu_a > 0.0 {" "if true {"
+try RelativeMotion $m "Theory::YamanakaAnkersen => target.true_anomaly() };" "Theory::YamanakaAnkersen => self.target };"
+try RelativeMotion $m "before = arriving;" "before = leaving;"
+try RelativeMotion $m "let last = targets[1].keplerian()?;" "let last = targets[0].keplerian()?;"
+try RelativeMotion src/lof.rs "c.value() == 0.0) {" "c.value() == 7.0) {"
+m=src/relative/paths.rs
+try RelativeMotion $m "first.position + hop.scale(i as f64)" "last.position - hop.scale(steps - i as f64)"
+try RelativeMotion $m "if self.retrograde { places.reverse(); }" "if self.retrograde { places[1..].reverse(); }"
+try RelativeMotion $m "w.date.shifted(i as f64 * self.period)" "w.date.shifted((i + 1) as f64 * self.period)"
+try RelativeMotion $m "Vector3::PLUS_J.scale(-self.radius * c)" "Vector3::PLUS_J.scale(self.radius * c)"
+try RelativeMotion $m "&& self.turn.abs() >= self.maneuver.abs()" "&& self.turn.abs() > 1.05 * self.maneuver.abs()"
+try RelativeMotion $m "-c - 1.5 * a * s" "-c - a * s"
+try RelativeMotion $m "0.06640133543139791" "0.0664013354313979"
+try RelativeMotion $m ".apply(velocity).scale(1.0 / sin_cos(inclination).1)" ".apply(velocity.scale(1.0 / sin_cos(inclination).1))"
+try RelativeMotion $m "quadrant < 1.5 * PI" "quadrant < 1.4 * PI"
+try RelativeMotion $m "2.0 * b / (2.0 * target.a)" "b / target.a * 1.0000000000000002"
+try RelativeMotion $m "+ along / target.a" "+ along / (target.a - drift)"
+m=src/control/mod.rs
+try Control $m "limited = |f: T| if f.value() < most" "limited = |f: T| if f.value() < 0.99 * most"
+try Control $m "if f.value() > most { T::constant(most) }" "if f.value() > most { f }"
+try Control $m "/ (twice + gain + (gain.square() + twice.square()).sqrt())" "/ (twice + (gain + (gain.square() + twice.square()).sqrt()))"
+try Control $m "Push::Full => (m.under(most), T::constant(most))" "Push::Full => (T::constant(most) * m.inverse() * 1.0000000000000002, T::constant(most))"
+try Control $m "along.norm() * f / m.square()" "along.norm() * (f / m.square())"
+try Control $m "if self.with_mass() { gain - y[13]" "if self.with_mass() { gain + y[13]"
+try Control $m "let last = if T::PLAIN {" "let last = if false {"
+try Control $m "pull = pull + newtonian(p - body, along, gm);" "pull = pull + newtonian(p, along, gm);"
+try Control $m "if plain { 3.0 * self.j2 * mu } else { self.j2 * mu * 3.0 }" "3.0 * mu * self.j2"
+try Control $m "turn([-q0, q1, q2, q3], a)" "turn([q0, q1, q2, q3], a)"
+try Control $m "c * (c * thrust / 2.0 - 1.0)" "c * (c / 2.0 - 1.0)"
+try Control $m "h -= y[13] * self.flow()" "h += y[13] * self.flow()"
+try Control $m "const CONTROLLED: usize = 7;" "const CONTROLLED: usize = 14;"
+try Control $m "        ends.push(outcome.t);
+" ""
+try Control src/control/jet.rs "self.compose(v, -v.square()) * c" "self.compose(v * c, -v.square() * c)"
+try Control src/control/jet.rs "- self.v * b.d[i]) * square" "- self.v * b.d[i]) * inverse * inverse"
+m=src/control/shooting.rs
+try Control $m "for iteration in 1..self.max_iterations" "for iteration in 1..=self.max_iterations"
+try Control $m "fly(current, iteration)?" "fly(next, iteration)?"
+try Control $m "-self.start.since(self.start.shifted(t))" "t"
+try Control $m "* self.scales[i] * self.factor.abs()" "* (self.scales[i] * self.factor.abs())"
+try Control $m "0.4776625364382644" "0.47766253643826434"
+try Control $m "let dt = if t > 0.0" "let dt = if t >= 0.0"
+try Control $m "Gradient::<M> { v: 1.0," "Gradient::<M> { v: 0.0,"
+try Control $m "before[i].v - after[i].v" "after[i].v - before[i].v"
+try Control $m "- value).abs() < 1e-10" "- value).abs() < -1.0"
+try Control $m "a[max][col].abs() < threshold" "a[max][col].abs() < 1e5 * threshold"
+try Control $m "row >= col && sum.abs() > largest" "row >= col && row == col"
+m=src/control/corrector.rs
+try Control $m "c.abs() <= self.tolerance" "c.abs() <= 2.0 * self.tolerance"
+try Control $m "multiply(&multiply(&elements(variables.jacobian(&y, forces.mu))?, &matrix), &jacobian)" "multiply(&elements(variables.jacobian(&y, forces.mu))?, &multiply(&matrix, &jacobian))"
+try Control $m "velocity = Vector3::new(x, y, z) + velocity;" "velocity = Vector3::new(x, y, z).scale(0.999) + velocity;"
 exit $missed
