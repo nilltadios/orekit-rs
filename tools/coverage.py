@@ -61,12 +61,14 @@ propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdapt
 propagation/events/handlers: ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.5 PolygonalFieldOfView=.4 SmoothFieldOfView=.2
 forces: ForceModel=.3
-forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 SolidTides SolidTidesField
+forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
   OceanTides OceanTidesField
 forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
 forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3
-forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.4 ConicallyShadowedLightFluxModel=.4
+forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.5 ConicallyShadowedLightFluxModel=.5 CylindricallyShadowedLightFluxModel=.5 AbstractSolarLightFluxModel=.5
+  AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.5 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
+forces/inertia: InertialForces=.4
 models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction
 models/earth/troposphere: AbstractChaoMappingFunction=.5 AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel=.5 ChaoMappingFunction=.5 GlobalMappingFunctionModel=.5
   MariniMurray=.5 MendesPavlisModel=.5 ModifiedHopfieldModel=.5 ModifiedSaastamoinenModel=.5 NiellMappingFunctionModel=.5 RevisedChaoMappingFunction=.5 TroposphericDelay=.7

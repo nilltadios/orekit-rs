@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -175,4 +175,25 @@ try Crd $m "if x == -unit { f64::NAN }" "if x == -1.0 { f64::NAN }"
 try Crd $m "pass.ranges.last()?.date" "pass.ranges.first()?.date"
 try Crd $m ".replace(\" -na\", \" NaN\")" ""
 try Crd $m "x * before + y * after" "x + (y - x) * after"
+m=src/forces/gravity.rs
+try Force $m "let r = s.p.norm();
+    let r2 = r * r;" "let r2 = s.p.norm_sq();
+    let r = r2.sqrt();"
+try Force $m "to_radians(63.87)" "to_radians(63.870000001)"
+try Force $m "let five = 5.0 * (p.z * p.z) / r2;" "let five = 5.0 * (p.z * p.z / r2);"
+try Force src/bodies.rs "2.0 * t * r + 4.0 * q_old - r_old" "2.0 * (t * r + 2.0 * q_old) - r_old * (1.0 + f64::EPSILON)"
+try Force src/bodies.rs "-moon.0.scale(k) + (barycenter.0 - sun.0)" "(barycenter.0 - moon.0.scale(k)) - sun.0"
+m=src/forces/light.rs
+try Force $m "translation: origin + frame.translation, ..frame }.position(p)" "..frame }.position(origin + p)"
+try Force $m "sum -= (1.0 - lit_fraction(&both)) * (both.sun * both.sun) / sun;" "sum -= (1.0 - lit_fraction(&both)) * ((both.sun * both.sun) / sun);"
+try Force $m "Place::Earth => Spin { rotation: earth, rate" "Place::Earth => Spin { rotation: Rotation::IDENTITY, rate"
+try Force $m "Sunlight::switch(k % 2," "Sunlight::switch(1 - k % 2,"
+try Force $m "let behind = -along;" "let behind = -along * (1.0 + 1e-9);"
+try Force $m "s.p.norm() / radius.abs() } else" "1.0 } else"
+try Force $m "if a >= b && c + b <= a { return 1.0 - b2 / a2; }" ""
+try Force $m "inner + 1.5 * self.resolution < horizon" "inner + self.resolution < horizon"
+try Force $m "if day > 0.0 {" "if day > -0.01 {"
+try Force $m "sum + (c * cosine + s * sine)" "sum + c * cosine + s * sine"
+try Force $m "(2 * i + first) as f64 * u" "u * (2 * i) as f64 + first as f64 * u"
+try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
 exit $missed

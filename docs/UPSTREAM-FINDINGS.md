@@ -373,7 +373,15 @@ propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3
 
 The mean elements are not affected. The port copies all of this.
 
+**NEW-1. De Sitter's acceleration mixes two sets of axes.** `DeSitterRelativity` takes the motion of the Earth in `sun.getInertiallyOrientedFrame()`, whose
+axes follow the Sun's equator, but the velocity of the satellite in the frame of the propagation, and multiplies the two. For a satellite in low orbit on
+2024-03-01 it gives 2.8e-11 m/s2; with the motion of the Earth along the axes of GCRF, like the velocity, the same formula gives 4.1e-11 m/s2 in a direction
+10 degrees away. The port copies this.
+
 ## Small or internal
+
+**NEW-2. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
+is the same inside and outside: 1.00e-7 m/s2 in the middle of the shadow with D0 = -1e-7 m/s2. The port copies this.
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.
