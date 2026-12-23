@@ -1,5 +1,5 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
-use super::geodetic::{dual, latitude};
+use crate::geodetic::{dual, latitude};
 use super::polygon::Polygon;
 use super::scene::{Frame, Object, View};
 use super::Measure;

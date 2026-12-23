@@ -9,6 +9,7 @@ pub mod lanes;
 pub mod matrix;
 pub mod roots;
 pub mod rotation;
+pub(crate) mod second;
 mod tables;
 pub mod vector;
 

@@ -1108,6 +1108,22 @@ public final class UpstreamFindings {
         return omm.replaceAll("EPHEMERIS_TYPE.*", "EPHEMERIS_TYPE = 4").replaceAll("BSTAR.*", "BTERM = 0.02 [m**2/kg]\nAGOM = 0.01 [m**2/kg]");
     }
 
+    /** Yaw compensation towards a point that does not slide over the ground. */
+    static void attitudes() {
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.0e6, 0.001, 1.7, 0.3, 0.5, 0.2, PositionAngleType.TRUE, gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        GeodeticPoint below = earth.transform(orbit.getPosition(), gcrf, date);
+        var fixed = new org.orekit.attitudes.TargetPointing(gcrf, itrf, earth.transform(new GeodeticPoint(below.getLatitude() + 0.05, below.getLongitude(), 0)));
+        for (var law : List.of(new org.orekit.attitudes.NadirPointing(gcrf, earth), fixed)) {
+            var yaw = new org.orekit.attitudes.YawCompensation(gcrf, law);
+            StringBuilder angles = new StringBuilder();
+            for (int i = 0; i < 6; i++) angles.append(String.format(" %.2f", FastMath.toDegrees(yaw.getYawAngle(orbit, date.shiftedBy(i), gcrf))));
+            System.out.println("NEW-1  yaw compensation of " + law.getClass().getSimpleName() + ", one second apart, in degrees:" + angles);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1144,6 +1160,7 @@ public final class UpstreamFindings {
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         // last, because they leave a thread and a propagation running
+        attitudes();
         gnssFiles();
         detectors();
     }

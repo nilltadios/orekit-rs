@@ -14,6 +14,7 @@ pub mod ephemeris;
 pub mod events;
 pub mod ffi;
 pub mod frames;
+mod geodetic;
 pub mod geoid;
 pub mod gnss;
 pub mod ground;

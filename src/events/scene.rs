@@ -1,12 +1,13 @@
 //! What detectors look at: a satellite at one date, and the frames and bodies around it. Everything is computed when a
 //! detector first asks for it, and what depends on the date alone is shared by satellites at common dates.
-use super::{geodetic, moon};
+use super::moon;
 use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model, Rejected};
 use crate::attitude::{central, towards_moving, Attitude};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::{Dual, DualRotation};
 use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, TemeGrid, Transform};
+use crate::geodetic;
 use crate::ground::Station;
 use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};

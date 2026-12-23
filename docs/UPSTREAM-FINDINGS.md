@@ -325,6 +325,11 @@ perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value gi
 has no lines for the other two. An OPM with a manoeuvre without `MAN_DURATION`, which the parser accepts, cannot be written, and accelerations of an OPM are left
 out. From a CDM of version 2, among others `CLASSIFICATION`, `CONJUNCTION_ID` and the alternate covariance are left out, and so are user-defined parameters.
 
+**NEW-1. Yaw compensation of a fixed target gives a random yaw angle.** `YawCompensation` turns the satellite so that the target slides
+along its X axis, but accepts a `TargetPointing`, whose target does not slide. Its velocity over the ground is then a rounding error,
+and the yaw angles of six attitudes one second apart are -80.58, -83.00, -81.10, -80.51, 100.83 and -75.56 degrees, without a message. With
+`NadirPointing` they are all within 0.01 degrees of -3.33. The port copies this.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.

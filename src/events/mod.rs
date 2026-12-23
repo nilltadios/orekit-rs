@@ -6,7 +6,6 @@
 //! with its function in `measures.rs`.
 //!
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
-mod geodetic;
 mod live;
 mod measures;
 mod moon;
