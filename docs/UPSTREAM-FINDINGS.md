@@ -345,6 +345,11 @@ passes the third position of the observer as the second one too. For an observer
 and `GaussRangeGuess` gives 20249 km for a range of 1118 km, instead of 1807 km. The port copies this. If no guess leads to an orbit and no full revolution
 is asked for, the search for a second solution throws an `IndexOutOfBoundsException` instead of the `OrekitException` for too many restarts.
 
+**NEW-5. The probability of collision is wrong if the second covariance is about Keplerian elements.** `computeCombinedCovarianceInReferenceTNW`
+converts the second covariance to the frame of the first orbit, which changes nothing if it is in that frame already, and then labels it Cartesian whatever it is about.
+For one encounter with the same covariance given in three ways, the second object gives 4.8233e-3 with Cartesian coordinates and with a local orbital
+frame, but 3.4031e-3 with Keplerian elements, without a message. The first object gives 4.8233e-3 for all three. The port copies this.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.

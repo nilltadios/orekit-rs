@@ -14,7 +14,7 @@ pub struct Kind { set: i32, angle: i32, length: i64, name: *const u8 }
 
 /// # Safety
 /// `name` must point to `length` bytes.
-unsafe fn representation(k: &Kind) -> Option<Representation> {
+pub(super) unsafe fn representation(k: &Kind) -> Option<Representation> {
     if k.length == 0 { return Variables::from_ids(k.set, k.angle).map(Representation::Inertial); }
     Lof::from_name(&unsafe { text(k.name, usize::try_from(k.length).ok()?) }).map(Representation::Local)
 }

@@ -29,6 +29,10 @@ estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateMode
 estimation/leastsquares: BatchLSEstimator=.5 AbstractBatchLSModel=.6 BatchLSModel=.5 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias
 estimation/sequential: KalmanEstimator=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise MeasurementDecorator
+ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.7 ShortTermEncounter2DPOCMethodType
+  AbstractShortTermEncounter2DPOCMethod=.2
+frames/encounter: DefaultEncounterLOF=.5 ValsecchiEncounterFrame=.5 EncounterLOF=.3 EncounterLOFType=.6
+ssa/metrics: ProbabilityOfCollision
 estimation/iod: IodGibbs=.8 IodHerrickGibbs=.6 IodLaplace=.8 IodGauss=.8 IodGooding=.7 ConstantRangeGuess GaussRangeGuess GoodingDefaultRangeGuess ProjectionRangeGuess CommonPerpendicularRangeGuess SmallValueRangeGuess
 propagation/conversion: NumericalPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5

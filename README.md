@@ -48,6 +48,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Attitudes with their rate and acceleration: constant rate, local orbital axes with an offset, spin, towards a ground point, the nadir, the Earth's centre or a body, yaw compensation and steering, axes along two of seven directions (`AlignedAndConstrained`) | `src/attitude` | `AttitudeParity` |
 | State transition matrices with all these forces, in Cartesian coordinates or elements; derivatives for the central attraction, drag and reflection coefficients and thrusts | `src/propagation/partials` | `PartialsParity` |
 | Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
+| Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
@@ -63,6 +64,7 @@ it up with defaults; writing RINEX files, the analytical GLONASS model and orbit
 there either.
 Measurements have no corrections (modifiers), clock offsets or station offsets, nor derivatives for those, stations are not displaced by tides, and other forces than the central attraction are constant from the state given to the signal, as in Orekit.
 Orbit determination finds the orbit of one satellite, without manoeuvres, noise of a Kalman filter that varies, other parameters of forces or measurements than those named, outlier filters or the Levenberg-Marquardt optimizer.
+Probabilities of collision need both orbits in one inertial frame; the duration of the encounter is missing.
 Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration.
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
@@ -109,7 +111,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination and first orbits |
+| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits and collisions |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -119,7 +121,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination and of first orbits notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits and of collisions notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -84,4 +84,15 @@ try InitialOrbit $m "Self::CommonPerpendicular, Self::Near" "Self::Near, Self::C
 m=src/math/polynomial.rs
 try InitialOrbit $m "if c.abs() < d.abs() {" "if true {"
 try InitialOrbit $m "let square = g * g;" "let square = Complex { re: g.re * g.re - g.im * g.im, im: 2.0 * g.re * g.im };"
+m=src/collision.rs
+try Collision $m "sx / sy * sx / sy" "sx * sx / (sy * sy)"
+try Collision $m "0.015 * step - r" "0.015 * (step - r)"
+try Collision $m "stage >= 4" "stage >= 3"
+try Collision $m "(b * b).sqrt() }, d);" "(b * b).sqrt() }, d * (1.0 + f64::EPSILON));"
+try Collision $m "atan(r - sign * (1.0 + pow(r, 2.0)).sqrt())" "atan(r - sign * (1.0 + r * r).sqrt() * (1.0 + f64::EPSILON))"
+try Collision $m "Representation::Inertial(_) => *second.covariance," "Representation::Inertial(Variables::Cartesian) => *second.covariance,"
+try Collision $m "mean + ((upper - mean)" "mean - ((upper - mean)"
+m=src/math/special.rs
+try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
+try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
 exit $missed

@@ -11,6 +11,7 @@ pub(crate) mod quaternion;
 pub mod polynomial;
 pub mod roots;
 pub mod rotation;
+pub mod special;
 pub(crate) mod second;
 mod tables;
 pub mod vector;

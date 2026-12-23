@@ -1225,6 +1225,22 @@ public final class UpstreamFindings {
         } catch (RuntimeException e) { System.out.println("NEW-4  no guess leads to an orbit: " + e); }
     }
 
+    /** One encounter; the covariance of the second object is given in three ways that mean the same. */
+    static void collision() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var first = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, date, mu);
+        var second = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6 + 30, 1e5 + 20, 10), new Vector3D(100, -5e3, 5.6e3)), gcrf, date, mu);
+        RealMatrix m = org.hipparchus.linear.MatrixUtils.createRealDiagonalMatrix(new double[] {100 * 100, 200 * 200, 50 * 50, 0.01, 0.01, 0.01});
+        var given = new org.orekit.propagation.covariance.StateCovariance(m, date, gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        for (var c : List.of(given, given.changeCovarianceFrame(second, LOFType.QSW_INERTIAL), given.changeCovarianceType(second, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE))) {
+            var swapped = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
+            System.out.printf("NEW-5  covariance of one object in %s: probability of collision %.4e if it is the first object, %.4e if it is the second%n",
+                c.getLOF() != null ? "QSW_INERTIAL" : c.getOrbitParamsType(), swapped.compute(second, c, first, given, 10, 1e-15).getValue(), swapped.compute(first, given, second, c, 10, 1e-15).getValue());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1246,6 +1262,7 @@ public final class UpstreamFindings {
         estimation();
         filterWithFixedCoordinates();
         gooding();
+        collision();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

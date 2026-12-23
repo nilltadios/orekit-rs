@@ -20,6 +20,7 @@ use std::slice;
 mod analytical;
 mod attitudes;
 mod ccsds;
+mod collision;
 mod covariance;
 mod elements;
 mod environment;

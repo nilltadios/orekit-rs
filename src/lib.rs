@@ -7,6 +7,7 @@ pub mod atmosphere;
 pub mod attitude;
 pub mod bodies;
 pub mod ccsds;
+pub mod collision;
 pub mod covariance;
 pub mod displacement;
 pub mod ellipsoid;
