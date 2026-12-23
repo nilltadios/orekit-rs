@@ -64,10 +64,10 @@ public final class EstimationParity {
     /** Something that measurements depend on: the true value, the first guess, and the size of a small change if it is to be found, or else 0. */
     record Given(double truth, double guess, double scale) { }
 
-    /** Random numbers for the driver of this name: terms of clocks, offsets of stations (m), ambiguities or biases. Half of the cases know them, and all biases except in every other case. */
+    /** Random numbers for the driver of this name: terms of clocks, offsets of stations (m), ambiguities or biases. Half of the cases and those with the most measurements know them, and all biases except in every other case. */
     static Given given(SplittableRandom r, int i, String name) {
         if (name.equals("none")) return new Given(0, 0, 0);
-        double x = r.nextDouble() - 0.5, scale, truth, often = i % 4 < 2 ? 0 : 0.3;
+        double x = r.nextDouble() - 0.5, scale, truth, often = i % 4 < 2 || i % 8 == 6 ? 0 : 0.3;
         if (name.startsWith("bias")) {
             int k = Integer.parseInt(name.substring(5));
             scale = k < 4 ? 4 : k < 8 ? 0.01 : 1e-5;
