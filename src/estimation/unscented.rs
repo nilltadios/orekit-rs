@@ -68,7 +68,7 @@ impl Filter<'_> {
         let (known, width) = (6 + model.coefficients().len(), o.quantity.width());
         let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
         let prior = points.clone();
-        // Orekit burns the propellant once for each orbit, as the mass after one of them is that before the next (NEW-14 in docs/UPSTREAM-FINDINGS.md)
+        // Orekit burns the propellant once for each orbit, as the mass after one of them is that before the next (F100 in docs/UPSTREAM-FINDINGS.md)
         let mut mass = self.state[6];
         for point in points.iter_mut().rev() {
             let (mut state, parameters) = self.values(point, known);
@@ -113,7 +113,7 @@ impl Filter<'_> {
         let mut predicted = [f64::NAN; 6];
         for (j, x) in expected.iter().enumerate() { predicted[j] = x * o.sigma[j]; }
 
-        // Orekit compares with the last of the orbits, not with the prediction (NEW-10 in docs/UPSTREAM-FINDINGS.md)
+        // Orekit compares with the last of the orbits, not with the prediction (F96 in docs/UPSTREAM-FINDINGS.md)
         let deviations: Vec<f64> = (0..width).map(|j| difference[j][j].sqrt()).collect();
         let left_out = o.is_outlier(&last, self.count + 1, None) || o.is_outlier(&predicted, self.count + 1, Some(&deviations));
         if !left_out {

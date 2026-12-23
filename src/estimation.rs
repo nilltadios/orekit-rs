@@ -239,7 +239,7 @@ impl Estimate {
     /// Derivative of number `j` of `o` with respect to parameter `k`, of which the first `coefficients` are of the forces.
     fn by_parameter(&self, o: &Observation, j: usize, k: usize, coefficients: usize, at: &Snapshot) -> f64 {
         if k < coefficients { return self.along(j, at.tangent.column(k), at.tangent_slope.column(k)); }
-        // if only the second angle has a bias, Orekit takes it for the first (NEW-2 in docs/UPSTREAM-FINDINGS.md)
+        // if only the second angle has a bias, Orekit takes it for the first (F88 in docs/UPSTREAM-FINDINGS.md)
         if o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&(k - coefficients)) { 1.0 } else { 0.0 }
     }
 }

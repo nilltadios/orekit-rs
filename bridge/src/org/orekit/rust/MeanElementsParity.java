@@ -137,7 +137,7 @@ public final class MeanElementsParity {
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         Frame body = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
-        // these tables of Hipparchus break if several threads fill them, see NEW-7
+        // these tables of Hipparchus break if several threads fill them, see F93
         for (int v = 0; v <= 100; v++) for (int w = 0; w <= 100; w++) PolynomialsUtils.createJacobiPolynomial(1, v, w);
         long failures = 0;
         try (RustContext ctx = new RustContext(data);

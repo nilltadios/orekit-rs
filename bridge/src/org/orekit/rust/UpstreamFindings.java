@@ -1128,7 +1128,7 @@ public final class UpstreamFindings {
             var yaw = new org.orekit.attitudes.YawCompensation(gcrf, law);
             StringBuilder angles = new StringBuilder();
             for (int i = 0; i < 6; i++) angles.append(String.format(" %.2f", FastMath.toDegrees(yaw.getYawAngle(orbit, date.shiftedBy(i), gcrf))));
-            System.out.println("NEW-1  yaw compensation of " + law.getClass().getSimpleName() + ", one second apart, in degrees:" + angles);
+            System.out.println("F87  yaw compensation of " + law.getClass().getSimpleName() + ", one second apart, in degrees:" + angles);
         }
     }
 
@@ -1169,7 +1169,7 @@ public final class UpstreamFindings {
                 Vector3D p = estimator.estimate()[0].getInitialState().getPosition();
                 found = String.format("elevation bias %.6f, orbit %.3f m off after %d iterations", elevation.getValue(), p.distance(truth.getPosition()), estimator.getIterationsCount());
             } catch (OrekitException e) { found = e.getMessage(); }
-            System.out.println("NEW-2  selected: " + (both ? "both biases" : "the elevation bias only") + "; derivatives of azimuth and elevation with respect to the elevation bias " + derivatives + "; " + found);
+            System.out.println("F88  selected: " + (both ? "both biases" : "the elevation bias only") + "; derivatives of azimuth and elevation with respect to the elevation bias " + derivatives + "; " + found);
         }
     }
 
@@ -1193,7 +1193,7 @@ public final class UpstreamFindings {
             // the row of y, without the columns that are not estimated
             var row = new StringBuilder();
             for (double x : transition[0].getRow(fixed == 0 ? 0 : 1)) row.append(String.format(" %.3f", x));
-            System.out.println("NEW-3  " + (fixed < 0 ? "all coordinates estimated" : drivers.get(fixed).getName() + " not estimated") + "; change of y after 600 s with each coordinate that is:" + row);
+            System.out.println("F89  " + (fixed < 0 ? "all coordinates estimated" : drivers.get(fixed).getName() + " not estimated") + "; change of y after 600 s with each coordinate that is:" + row);
         }
     }
 
@@ -1212,17 +1212,17 @@ public final class UpstreamFindings {
             s[i] = satellite.shiftedBy(300 * i).getPosition().subtract(o[i]).normalize();
         }
         IodGoodingRangeGuess spy = (o1, o2, o3, s1, s2, s3) -> {
-            System.out.printf("NEW-4  a range guess gets the second observer %.0f km from its position, and %.0f km from the third one%n", o2.distance(o[1]) / 1e3, o2.distance(o3) / 1e3);
+            System.out.printf("F90  a range guess gets the second observer %.0f km from its position, and %.0f km from the third one%n", o2.distance(o[1]) / 1e3, o2.distance(o3) / 1e3);
             return new org.hipparchus.util.Pair<>(satellite.getPosition().distance(o[0]), satellite.shiftedBy(600).getPosition().distance(o[2]));
         };
         new IodGooding(mu).estimate(gcrf, o[0], o[1], o[2], s[0], d[0], s[1], d[1], s[2], d[2], List.of(spy));
         // the Gauss guess, whose estimate at the second date should be about right
         double right = new GaussRangeGuess(gcrf, mu, d[0], d[1], d[2]).getRangeGuess(o[0], o[1], o[2], s[0], s[1], s[2]).getFirst();
         double given = new GaussRangeGuess(gcrf, mu, d[0], d[1], d[2]).getRangeGuess(o[0], o[2], o[2], s[0], s[1], s[2]).getFirst();
-        System.out.printf("NEW-4  first range %.0f km; GaussRangeGuess with the right second observer: %.0f km, with the third one twice: %.0f km%n", satellite.getPosition().distance(o[0]) / 1e3, right / 1e3, given / 1e3);
+        System.out.printf("F90  first range %.0f km; GaussRangeGuess with the right second observer: %.0f km, with the third one twice: %.0f km%n", satellite.getPosition().distance(o[0]) / 1e3, right / 1e3, given / 1e3);
         try {
             new IodGooding(mu).estimate(gcrf, o[0], o[1], o[2], s[0], d[0], s[1], d[1], s[2], d[2], List.of(new GoodingDefaultRangeGuess()));
-        } catch (RuntimeException e) { System.out.println("NEW-4  no guess leads to an orbit: " + e); }
+        } catch (RuntimeException e) { System.out.println("F90  no guess leads to an orbit: " + e); }
     }
 
     /** One encounter; the covariance of the second object is given in three ways that mean the same. */
@@ -1236,7 +1236,7 @@ public final class UpstreamFindings {
         var given = new org.orekit.propagation.covariance.StateCovariance(m, date, gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
         for (var c : List.of(given, given.changeCovarianceFrame(second, LOFType.QSW_INERTIAL), given.changeCovarianceType(second, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE))) {
             var swapped = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
-            System.out.printf("NEW-5  covariance of one object in %s: probability of collision %.4e if it is the first object, %.4e if it is the second%n",
+            System.out.printf("F91  covariance of one object in %s: probability of collision %.4e if it is the first object, %.4e if it is the second%n",
                 c.getLOF() != null ? "QSW_INERTIAL" : c.getOrbitParamsType(), swapped.compute(second, c, first, given, 10, 1e-15).getValue(), swapped.compute(first, given, second, c, 10, 1e-15).getValue());
         }
     }
@@ -1258,7 +1258,7 @@ public final class UpstreamFindings {
             p.getMultiplexer().add(5000, s -> { last[0] = s.getDate().durationFrom(date) / 86400; last[1] = s.getOrbit().getA(); });
             String end;
             try { end = String.format("ends at %.0f km", p.propagate(date.shiftedBy(90 * 86400)).getOrbit().getA() / 1e3); } catch (RuntimeException e) { end = e.getClass().getSimpleName() + String.format(" after %.1f days at %.0f km", last[0], last[1] / 1e3); }
-            System.out.printf("NEW-6  DSST of type %s with tesseral harmonics and drag, from a = %.0f km: %s%n", type, a / 1e3, end);
+            System.out.printf("F92  DSST of type %s with tesseral harmonics and drag, from a = %.0f km: %s%n", type, a / 1e3, end);
         }
     }
 
@@ -1268,7 +1268,7 @@ public final class UpstreamFindings {
         long failed = java.util.stream.IntStream.range(0, 160000).parallel().filter(i -> {
             try { org.hipparchus.analysis.polynomials.PolynomialsUtils.createJacobiPolynomial(1, i / 400, i % 400); return false; } catch (RuntimeException e) { return messages.add(e.toString()) || true; }
         }).count();
-        System.out.printf("NEW-7  %d of 160000 Jacobi polynomials fail in several threads (varies): %s%n", failed, messages);
+        System.out.printf("F93  %d of 160000 Jacobi polynomials fail in several threads (varies): %s%n", failed, messages);
     }
 
     /** Osculating elements of DSST against numerical propagation over one revolution, with forces so weak that their square does not matter. */
@@ -1303,7 +1303,7 @@ public final class UpstreamFindings {
                 error += FastMath.pow(right - ephemeris.propagate(t).getOrbit().getA(), 2);
                 size += FastMath.pow(right - a, 2);
             }
-            System.out.printf("NEW-8  short-period terms of DSST for %s, e = %.2f: error of the semi-major axis %.1e of its variation%n", light ? "sunlight" : "J3", e, FastMath.sqrt(error / size));
+            System.out.printf("F94  short-period terms of DSST for %s, e = %.2f: error of the semi-major axis %.1e of its variation%n", light ? "sunlight" : "J3", e, FastMath.sqrt(error / size));
         }
     }
 
@@ -1328,7 +1328,7 @@ public final class UpstreamFindings {
                 filter.estimationStep(seen);
             }
             var predicted = last[0].getPredictedMeasurement();
-            System.out.printf("NEW-10 %s Kalman filter: vz %.4f measured, %.4f predicted, %.4f in the predicted state; the measurement is %s%n", unscented ? "unscented" : "extended", truth.getVelocity().getZ(),
+            System.out.printf("F96 %s Kalman filter: vz %.4f measured, %.4f predicted, %.4f in the predicted state; the measurement is %s%n", unscented ? "unscented" : "extended", truth.getVelocity().getZ(),
                 predicted.getEstimatedValue()[5], last[0].getPredictedSpacecraftStates()[0].getVelocity().getZ(), predicted.getStatus());
         }
     }
@@ -1356,7 +1356,7 @@ public final class UpstreamFindings {
             m.addModifier(new org.orekit.estimation.measurements.modifiers.RangeRateTroposphericDelayModifier(model, twoWay));
             for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
             var e = m.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(orbit)});
-            System.out.printf("NEW-11 %s way: the correction of the range changes by %.4f mm/s, that of the range rate is %.4f mm/s%n", twoWay ? "two" : "one", (range[1] - range[0]) * 100,
+            System.out.printf("F97 %s way: the correction of the range changes by %.4f mm/s, that of the range rate is %.4f mm/s%n", twoWay ? "two" : "one", (range[1] - range[0]) * 100,
                 (e.getEstimatedValue()[0] - e.getOriginalEstimatedValue()[0]) * 1000);
         }
     }
@@ -1377,8 +1377,8 @@ public final class UpstreamFindings {
             """;
         var crd = new org.orekit.files.ilrs.CRDParser(TimeScalesFactory.getUTC()).parse(new DataSource("pass", () -> new java.io.StringReader(text)));
         var pass = crd.getDataBlocks().get(0);
-        System.out.println("NEW-12 the station nagoya is read as " + pass.getHeader().getStationName() + ", and the comment as: " + crd.getComments().get(0));
-        System.out.println("NEW-13 a range at 60 s after midnight, after a leap second, gets the date " + pass.getRangeData().get(1).getDate().toString(TimeScalesFactory.getUTC()));
+        System.out.println("F98 the station nagoya is read as " + pass.getHeader().getStationName() + ", and the comment as: " + crd.getComments().get(0));
+        System.out.println("F99 a range at 60 s after midnight, after a leap second, gets the date " + pass.getRangeData().get(1).getDate().toString(TimeScalesFactory.getUTC()));
     }
 
     /** The mass after a burn that needs 10 kg, by a propagator and by two filters that see a measurement before and one after it. */
@@ -1401,7 +1401,7 @@ public final class UpstreamFindings {
             var seen = new PVMeasurement(s.getDate(), s.getPosition(), s.getVelocity(), 1, 0.01, 1, new ObservableSatellite(0));
             mass = new double[] {s.getMass(), extended.estimationStep(seen)[0].getInitialState().getMass(), unscented.estimationStep(seen)[0].getInitialState().getMass()};
         }
-        System.out.printf("NEW-14 mass after a burn that needs 10 of 1000 kg: %.1f kg by a propagator, %.1f kg by the extended Kalman filter, %.1f kg by the unscented one%n", mass[0], mass[1], mass[2]);
+        System.out.printf("F100 mass after a burn that needs 10 of 1000 kg: %.1f kg by a propagator, %.1f kg by the extended Kalman filter, %.1f kg by the unscented one%n", mass[0], mass[1], mass[2]);
     }
 
     /** Fits from 12 noisy pairs of angles of one station with a bias of both, until one ends after a step that the optimizer rejects. */
@@ -1436,10 +1436,10 @@ public final class UpstreamFindings {
             try { estimator.estimate(); } catch (OrekitException e) { continue; }
             double found = estimator.getOptimum().getPoint().getEntry(6) * scale[0], told = estimator.getMeasurementsParametersDrivers(true).getDrivers().get(0).getValue();
             if (found == told) continue;
-            System.out.printf("NEW-9  fit %d: azimuth bias in the optimum %.17g, by its driver %.17g%n", seed, found, told);
+            System.out.printf("F95  fit %d: azimuth bias in the optimum %.17g, by its driver %.17g%n", seed, found, told);
             return;
         }
-        System.out.println("NEW-9  no fit ended after a rejected step");
+        System.out.println("F95  no fit ended after a rejected step");
     }
 
     public static void main(String[] args) throws Exception {

@@ -54,7 +54,7 @@ impl Encounter {
         const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
         const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
         let a = &first.place;
-        // Orekit takes a covariance in the inertial frame of the orbits as Cartesian even if it is about elements (NEW-5 in
+        // Orekit takes a covariance in the inertial frame of the orbits as Cartesian even if it is about elements (F91 in
         // docs/UPSTREAM-FINDINGS.md)
         let inertial = match second.about {
             Representation::Inertial(_) => *second.covariance,

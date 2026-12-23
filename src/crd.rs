@@ -145,7 +145,7 @@ impl Crd {
         let mut allowed = "H1";
         for (i, line) in text.lines().enumerate() {
             if line.trim_ascii().is_empty() { continue; }
-            // Orekit replaces every word that starts with "na", not only "na" (NEW-12 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit replaces every word that starts with "na", not only "na" (F98 in docs/UPSTREAM-FINDINGS.md)
             let line = line.replace(" na", " NaN").replace(" -na", " NaN");
             let fields = Fields(line.split_ascii_whitespace().collect());
             let kind = line.get(..2).unwrap_or("").to_ascii_uppercase();

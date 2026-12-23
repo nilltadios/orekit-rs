@@ -232,7 +232,7 @@ impl Gooding {
     fn guess(&self, guess: RangeGuess) -> Option<(f64, f64)> {
         let ([o1, _, o3], [l1, _, l3]) = (self.observers, self.sights);
         Some(match guess {
-            // Orekit gives these the third position of the observer as the second one too (NEW-4 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit gives these the third position of the observer as the second one too (F90 in docs/UPSTREAM-FINDINGS.md)
             RangeGuess::Far => { let r = 2.0 * (o1.norm() + o3.norm() + o3.norm()); (r, r) }
             RangeGuess::Gauss => {
                 let (p, v) = gauss(self.mu, self.dates, self.sights, [o1, o3, o3])?;

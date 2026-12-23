@@ -22,7 +22,7 @@ pub enum Correction {
 /// Seconds over which the rate of the delay is taken.
 const LATER: f64 = 10.0;
 
-/// Orekit adds the rate of the delay twice for a two-way range rate, though the measurement is that of half the way (NEW-11 in docs/UPSTREAM-FINDINGS.md).
+/// Orekit adds the rate of the delay twice for a two-way range rate, though the measurement is that of half the way (F97 in docs/UPSTREAM-FINDINGS.md).
 fn times(two_way: bool) -> f64 { if two_way { 2.0 } else { 1.0 } }
 
 impl Correction {

@@ -1,5 +1,5 @@
 //! Drag and sunlight, averaged over an orbit by Gauss quadrature, as `AbstractGaussianContribution`, `DSSTAtmosphericDrag` and
-//! `DSSTSolarRadiationPressure`. The short-period terms have the errors of Orekit's, see NEW-8 in docs/UPSTREAM-FINDINGS.md.
+//! `DSSTSolarRadiationPressure`. The short-period terms have the errors of Orekit's, see F94 in docs/UPSTREAM-FINDINGS.md.
 use super::quadrature::RULES;
 use super::zonal::rho_sigma;
 use super::{Auxiliary, Elements, State};

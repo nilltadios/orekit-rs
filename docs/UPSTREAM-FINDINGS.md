@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F86
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F100
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -21,6 +21,9 @@ F75 to F77 are about event detectors: the port gives an attitude where Orekit th
 leaves counting to the caller (F76), and reports the propagation as failed instead of not ending (F77).
 F78 to F86 are about the other CCSDS messages: the port copies F78 to F80 (but refuses an APM without an epoch), F84, F85 and the names of F86,
 and refuses the files of F81 and F83, messages that would lose parameters as in F82, and those that end in an exception in F82 and F86.
+F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
+F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
+table that threads share (F93).
 
 ## Affects results
 
@@ -325,41 +328,41 @@ perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value gi
 has no lines for the other two. An OPM with a manoeuvre without `MAN_DURATION`, which the parser accepts, cannot be written, and accelerations of an OPM are left
 out. From a CDM of version 2, among others `CLASSIFICATION`, `CONJUNCTION_ID` and the alternate covariance are left out, and so are user-defined parameters.
 
-**NEW-1. Yaw compensation of a fixed target gives a random yaw angle.** `YawCompensation` turns the satellite so that the target slides
+**F87. Yaw compensation of a fixed target gives a random yaw angle.** `YawCompensation` turns the satellite so that the target slides
 along its X axis, but accepts a `TargetPointing`, whose target does not slide. Its velocity over the ground is then a rounding error,
 and the yaw angles of six attitudes one second apart are -80.58, -83.00, -81.10, -80.51, 100.83 and -75.56 degrees, without a message. With
 `NadirPointing` they are all within 0.01 degrees of -3.33. The port copies this.
 
-**NEW-2. A bias of the second angle alone cannot be estimated.** `Bias.modify` counts only the selected drivers when it picks the
+**F88. A bias of the second angle alone cannot be estimated.** `Bias.modify` counts only the selected drivers when it picks the
 derivatives, so with the elevation bias selected but not that of the azimuth, it gives those of the azimuth: 1 for the azimuth and 0 for the
 elevation. With 20 perfect pairs of angles whose elevation is 1 mrad too high, `BatchLSEstimator` finds the bias and the orbit in 4 iterations if
 both biases are selected, and does not finish in 50 if only that of the elevation is. The port copies this.
 
-**NEW-3. A Kalman filter that does not estimate one of the first coordinates forgets the last ones.** `KalmanModel.getErrorStateTransitionMatrix`
+**F89. A Kalman filter that does not estimate one of the first coordinates forgets the last ones.** `KalmanModel.getErrorStateTransitionMatrix`
 looks for the selected columns among the first n of the six, where n is how many are selected. If x is not estimated, the column of vz is
 never set: after 600 s in a low orbit, y should change by 7.567 m for each m/s of vz, but the matrix says 0. All is right if only the last coordinates are left out.
 The port always estimates all six.
 
-**NEW-4. Gooding's method guesses the ranges with a wrong second observer, and fails with an unexpected exception.** `IodGooding.makeNextRangeGuess`
+**F90. Gooding's method guesses the ranges with a wrong second observer, and fails with an unexpected exception.** `IodGooding.makeNextRangeGuess`
 passes the third position of the observer as the second one too. For an observer in a low orbit with 300 s between the observations that is 2243 km off,
 and `GaussRangeGuess` gives 20249 km for a range of 1118 km, instead of 1807 km. The port copies this. If no guess leads to an orbit and no full revolution
 is asked for, the search for a second solution throws an `IndexOutOfBoundsException` instead of the `OrekitException` for too many restarts.
 
-**NEW-5. The probability of collision is wrong if the second covariance is about Keplerian elements.** `computeCombinedCovarianceInReferenceTNW`
+**F91. The probability of collision is wrong if the second covariance is about Keplerian elements.** `computeCombinedCovarianceInReferenceTNW`
 converts the second covariance to the frame of the first orbit, which changes nothing if it is in that frame already, and then labels it Cartesian whatever it is about.
 For one encounter with the same covariance given in three ways, the second object gives 4.8233e-3 with Cartesian coordinates and with a local orbital
 frame, but 3.4031e-3 with Keplerian elements, without a message. The first object gives 4.8233e-3 for all three. The port copies this.
 
-**NEW-6. DSST with tesseral harmonics stops with a `NullPointerException` when the orbit has changed enough.** In a propagation of type MEAN, `DSSTTesseral`
+**F92. DSST with tesseral harmonics stops with a `NullPointerException` when the orbit has changed enough.** In a propagation of type MEAN, `DSSTTesseral`
 looks for resonances between orbit and Earth once, at the start, and makes Hansen coefficients for the pairs (j, m) it finds. Later it takes the same m but computes j anew
 from the present period; if that rounds to another number, there are no coefficients. A transfer orbit with a perigee of 150 km, which drag lowers from a = 24346 km, fails after 53 days
 at 23144 km with a 20x20 field. The type OSCULATING, which has all coefficients, goes on. The port refuses such an orbit too, without the exception.
 
-**NEW-7. DSST with tesseral harmonics can fail when several propagators run in threads.** Hipparchus' `PolynomialsUtils.createJacobiPolynomial` keeps its coefficients in a
+**F93. DSST with tesseral harmonics can fail when several propagators run in threads.** Hipparchus' `PolynomialsUtils.createJacobiPolynomial` keeps its coefficients in a
 static `HashMap` that is not protected, and `DSSTTesseral` calls it, through `JacobiPolynomials`, with a lock for each pair of parameters only. Threads that need new polynomials at the same time
 get a `NullPointerException` now and then: some 10 of 160,000 polynomials made in four threads, and once 47 of 200 orbits in `MeanElementsParity`, which fills the table in one thread since then.
 
-**NEW-8. The short-period terms of drag and sunlight in DSST are wrong.** Over one revolution with weak sunlight and no shadow, the osculating semi-major axis from `DSSTPropagator` differs from numerical
+**F94. The short-period terms of drag and sunlight in DSST are wrong.** Over one revolution with weak sunlight and no shadow, the osculating semi-major axis from `DSSTPropagator` differs from numerical
 propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3 the same comparison gives less than 0.01%. With an area of 1 m2 for 100 kg and a perigee at 20,000 km, the position along the orbit is wrong by
 0.2 m (e = 0.01), 2.3 m (0.4) and 11 m (0.6). There are five errors in `AbstractGaussianContribution`, and with all of them corrected the difference is 0.2 to 0.5%, and 0.004 m, 0.04 m and 0.2 m:
 1. The number of points of the quadrature is chosen for the mean rates, often 12, and then also used for the Fourier coefficients up to the 12th, which need more. This is most of the error for small eccentricities.
@@ -372,27 +375,27 @@ The mean elements are not affected. The port copies all of this.
 
 ## Small or internal
 
-**NEW-9. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
+**F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.
 The last steps are small, so the effect is too: in one fit the bias is 7.22400767e-4 in the optimum and 7.22400816e-4 by its driver. The port gives the biases and estimates of the optimum, but the covariance of Orekit.
 
-**NEW-10. The unscented Kalman filter leaves out good measurements as outliers.** `UnscentedKalmanModel.getInnovation` takes the predicted state from the
+**F96. The unscented Kalman filter leaves out good measurements as outliers.** `UnscentedKalmanModel.getInnovation` takes the predicted state from the
 propagators, which `getPredictedMeasurements` left at the last sigma point, not at the mean. An `OutlierFilter` judges the measurement by the estimate from there; only afterwards is the
 estimated value replaced by the right one. So a perfect measurement of position and velocity from the true orbit is rejected with a limit of five standard deviations,
 as the last point is 0.35 m/s off in vz. The extended filter accepts it. `getPredictedSpacecraftStates()` also gives the last point. `DynamicOutlierFilter` is not affected.
 `SemiAnalyticalUnscentedKalmanModel` uses the mean, as this should.
 
-**NEW-11. The delay rates of two-way range rates are twice what they should be.** A two-way `RangeRate` is half the sum of the rates of both ways, so the atmosphere changes it by the rate of the delay of one way.
+**F97. The delay rates of two-way range rates are twice what they should be.** A two-way `RangeRate` is half the sum of the rates of both ways, so the atmosphere changes it by the rate of the delay of one way.
 `RangeRateTroposphericDelayModifier` and `RangeRateIonosphericDelayModifier` multiply that by 2 for two-way measurements. For a satellite that sets, the correction of a two-way range by `RangeTroposphericDelayModifier`
 changes by 28.39 mm/s, while that of the range rate is 56.78 mm/s; both are 28.39 mm/s for one-way measurements.
 
-**NEW-12. `CRDParser` changes every word that starts with "na".** To read values that are not available, it replaces ` na` by ` NaN` in each line, but also in longer words:
+**F98. `CRDParser` changes every word that starts with "na".** To read values that are not available, it replaces ` na` by ` NaN` in each line, but also in longer words:
 the station `nagoya` becomes `NaNgoya`, and a comment "the name of the station" becomes "the NaNme of the station".
 
-**NEW-13. After a leap second, laser ranges are 1 s early.** Times of the day after midnight are moved to the next day by adding 86400 s, but the day before may have 86401 s: a range at 60 s in a pass that started
+**F99. After a leap second, laser ranges are 1 s early.** Times of the day after midnight are moved to the next day by adding 86400 s, but the day before may have 86401 s: a range at 60 s in a pass that started
 on 2016-12-31 gets the date 2017-01-01T00:00:59.
 
-**NEW-14. The unscented Kalman filter burns the propellant many times.** `UnscentedKalmanModel.predictState` follows one orbit for each sigma point. After each it sets the mass of the builder to that at the end, but
+**F100. The unscented Kalman filter burns the propellant many times.** `UnscentedKalmanModel.predictState` follows one orbit for each sigma point. After each it sets the mass of the builder to that at the end, but
 resets only the orbit for the next one. So with six unknowns, each manoeuvre uses 13 times its propellant: after a burn that needs 10 of 1000 kg, the filter goes on with 870 kg.
 The acceleration by later burns, drag and sunlight is then wrong too. The extended filter gives 990 kg.
 

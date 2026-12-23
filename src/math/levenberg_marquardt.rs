@@ -109,7 +109,7 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], max_iterations: usize, max_e
                 if converged(&current.point, &next.point) { return Ok(Optimum { sample: next, iterations }); }
                 std::mem::swap(&mut current, &mut next);
             }
-            // Orekit has only one matrix for the derivatives, so those of a rejected point stay (NEW-9 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit has only one matrix for the derivatives, so those of a rejected point stay (F95 in docs/UPSTREAM-FINDINGS.md)
             if !accepted { current.columns = next.columns; }
             if actual.abs() <= TOLERANCE && predicted <= TOLERANCE && ratio <= 2.0 || radius <= TOLERANCE * norm { return Ok(Optimum { sample: current, iterations }); }
             let least = 2.0 * (f64::EPSILON / 2.0);
