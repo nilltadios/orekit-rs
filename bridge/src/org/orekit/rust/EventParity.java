@@ -418,6 +418,13 @@ public final class EventParity {
 
     /** A region on the ground, sometimes of several parts or with a hole. */
     private static SphericalPolygonsSet region(World w, double size) {
+        for (;;) {
+            var zone = shape(w, size);
+            // Hipparchus fails for some regions that reach over more than half of the Earth (NEW-6)
+            try { zone.getEnclosingCap(); return zone; } catch (NullPointerException e) { }
+        }
+    }
+    private static SphericalPolygonsSet shape(World w, double size) {
         S2Point centre = TessellationParity.point(w.r);
         var zone = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, centre, size, 3 + w.r.nextInt(6), w.r.nextInt(3) == 0 ? 0 : 0.7));
         if (w.r.nextInt(3) > 0) return zone;

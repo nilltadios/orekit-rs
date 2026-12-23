@@ -50,6 +50,7 @@ F188 to F195 are about measurements and their corrections: the port copies F188,
 concern ways of calling that it does not have.
 NEW-1 to NEW-3 are about intervals with drivers and derivatives by the date: the port copies NEW-1 and NEW-2, and always starts those derivatives from 0 (NEW-3).
 NEW-4 and NEW-5 are about matrices with forces that have parameters: the port refuses the matrices of NEW-4 and copies NEW-5.
+NEW-6 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 
 ## Affects results
 
@@ -590,6 +591,10 @@ The port refuses matrices and orbit determination in these cases.
 
 **NEW-5. Asking for matrices can change the orbit.** When matrices are computed, `NumericalPropagator` joins all parameters with the same name, also those that are not selected, and gives them one value. Two forces of the same kind, such as sunlight on a body
 with a reflection coefficient of 1.9 and on a sail with 1.1, then both get the first coefficient. With areas of 10 and 100 m2 the position after a day is 8.6 m from that of the same propagator without matrices, though no parameter is selected. The port copies this.
+
+**NEW-6. `GeographicZoneDetector` cannot be made for some regions that reach over more than half of the Earth.** Its constructor asks Hipparchus for the smallest cap around the region
+(`SphericalPolygonsSet.getEnclosingCap`), which ends in a `NullPointerException` in `RegionFactory.recurseComplement`. The union of a pentagon of 40° around 10° N 0° E with one of 30° around 30° S
+works if the second is at 60°, 90° or 150° E, and fails at 120° and 180° E. Of 477 such pairs of regular polygons that reach over more than 180°, 146 fail; of 1,323 others none.
 
 ## Small or internal
 

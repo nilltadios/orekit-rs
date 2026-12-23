@@ -2610,6 +2610,27 @@ public final class UpstreamFindings {
         System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
     }
 
+    /** Regions that reach over more than half of the Earth. */
+    static void wideRegions() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var factory = new RegionFactory<Sphere2D, S2Point, Circle, SubCircle>();
+        for (int longitude = 60; longitude <= 180; longitude += 30) {
+            var both = (SphericalPolygonsSet) factory.union(around(10, 0, 40, 5), around(-30, longitude, 30, 5));
+            String result = both.getSize() + " sr";
+            try { new GeographicZoneDetector(earth, both, 0); result += ", detector made"; } catch (NullPointerException e) { result += ", " + e.getClass().getSimpleName() + " in " + e.getStackTrace()[0].getMethodName(); }
+            System.out.println("NEW-6 pentagons of 40 deg around (10, 0) and of 30 deg around (-30, " + longitude + "): " + result);
+        }
+        int[] failed = new int[2], all = new int[2];
+        for (int n = 4; n <= 6; n++) for (int one = 10; one <= 50; one += 10) for (int two = 10; two <= one; two += 10) for (int latitude = -60; latitude <= 60; latitude += 30) for (int longitude = 5; longitude <= 180; longitude += 25) {
+            var both = (SphericalPolygonsSet) factory.union(around(10, 0, one, n), around(latitude, longitude, two, n));
+            double apart = Math.toDegrees(Vector3D.angle(new Vector3D(0, Math.toRadians(10)), new Vector3D(Math.toRadians(longitude), Math.toRadians(latitude))));
+            int wide = apart + one + two > 180 ? 1 : 0;
+            all[wide]++;
+            try { new GeographicZoneDetector(earth, both, 0); } catch (NullPointerException e) { failed[wide]++; }
+        }
+        System.out.println("NEW-6 " + failed[1] + " of " + all[1] + " pairs that reach over more than 180 deg fail, and " + failed[0] + " of " + all[0] + " others");
+    }
+
     /** F179 to F182: covariances along a trajectory and between dates. */
     static void covariancesBetweenDates() {
         Frame gcrf = FramesFactory.getGCRF();
@@ -2717,6 +2738,7 @@ public final class UpstreamFindings {
         adjustableIntervals();
         partials();
         sharedParameters();
+        wideRegions();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();

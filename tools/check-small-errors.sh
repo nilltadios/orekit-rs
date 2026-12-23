@@ -434,7 +434,7 @@ m=src/propagation/partials/pointing.rs
 try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
 try ForcePartials $m "Attitude::Fixed(q) => [q.q0," "Attitude::Fixed(q) => [-q.q0,"
 m=src/forces/partials/craft.rs
-try ForcePartials $m "let k = f.sqrt().inverse();" "let k = Gradient::ONE / f.sqrt();"
+try ForcePartials $m "-(k * d)]" "-(k * d.v)]"
 try ForcePartials $m "if f.v < f64::EPSILON / 2.0 { return axis.orthogonal().into(); }" ""
 try ForcePartials $m "plus(dot * panel.reflection / pressure, -(diffuse / 3.0))" "(dot * panel.reflection / pressure - Gradient::constant(diffuse) * (1.0 / 3.0))"
 try ForcePartials $m "k: 2 * span + i" "k: 2 * span + 1 - i"
