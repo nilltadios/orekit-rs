@@ -256,7 +256,7 @@ try RinexWriter $m "self.h.version > 3.045" "self.h.version > 3.055"
 try RinexWriter $m "== 301.0" "== 302.0"
 m=src/gnss/navigation.rs
 try RinexWriter $m "5.6112694572862956e-11" "5.611269457286295e-11"
-try RinexWriter $m "1.0 / PI / PI / PI]" "1.0 / (PI * PI * PI)]"
+try RinexWriter $m "1.0 / PI / PI / PI]" "1.0 / PI / PI / std::f64::consts::PI]"
 m=src/gnss/rinex.rs
 try RinexWriter $m "0) => x as i32 as f64" "0) => rint(x) as i32 as f64"
 try RinexWriter $m "b'I' => Calendar::Navic" "b'I' => Calendar::Gps"
@@ -266,7 +266,7 @@ try RinexWriter $m "take_while(|e| e.date.since(first) <= SAME)" "take_while(|e|
 try RinexWriter $m "(i == 0 || i + 1 < lines)" "i == 0"
 try RinexWriter $m "factors.sort_by_key(|s| s.system);" ""
 m=src/gnss/clock_writer.rs
-try RinexWriter $m "round(x / 0.001)" "round(x * 1000.0)"
-try RinexWriter $m "earliest.since(d).abs() <= SAME" "earliest == d"
+try RinexWriter $m "round(x / 0.001)" "(x / 0.001) as i64"
+try RinexWriter $m "const SAME: f64 = 1.0e-9;" "const SAME: f64 = 2.0e-6;"
 try RinexWriter $m "if r.constraint != 0.0" "if true"
 exit $missed

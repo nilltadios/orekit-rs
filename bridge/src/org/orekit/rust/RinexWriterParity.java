@@ -105,6 +105,8 @@ public final class RinexWriterParity {
                 AbsoluteDate reference = java.getHeader().getTFirstObs().shiftedBy(R.nextDouble(-1e4, 1e4));
                 double[] clock = R.doubles(R.nextInt(4), -1, 1).toArray();
                 for (int i = 0; i < clock.length; i++) clock[i] *= new double[] {1, 1e-5, 1e-10}[i];
+                // brings the last tenth of a microsecond of a minute to where it is rounded
+                if (clock.length == 1 && chance(2)) clock[0] = pick(List.of(5.5e-8, -5.5e-8, 4.5e-8, -4.5e-8));
                 java.getHeader().setFormatVersion(version);
                 rust.setVersion(version);
                 RinexObservation file = java;
@@ -306,7 +308,7 @@ public final class RinexWriterParity {
         TimeScales scales = TimeScalesFactory.getTimeScales();
         String scaleName = switch (system) { case 'M', 'S' -> pick(List.of("GPS", "GLO", "BDT", "GAL")); case 'R' -> "GLO"; case 'C' -> "BDT"; default -> "GPS"; };
         TimeScale scale = scaleName.equals("GLO") ? scales.getGLONASS() : scaleName.equals("BDT") ? scales.getBDT() : scales.getGPS();
-        AbsoluteDate start = chance(4) ? new AbsoluteDate(2016, 12, 31, 23, 59, 30.0, scales.getUTC()).shiftedBy(chance(2) ? -10800 : 0) : new AbsoluteDate(R.nextInt(1995, 2030), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, R.nextInt(60), scales.getGPS());
+        AbsoluteDate start = chance(4) ? new AbsoluteDate(2016, 12, 31, 23, 59, 30.0, scales.getUTC()).shiftedBy(chance(2) ? -10800 : 0) : new AbsoluteDate(R.nextInt(1995, 2030), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, chance(4) ? 59 : R.nextInt(60), scales.getGPS());
         double interval = pick(List.of(1.0, 30.0, 0.1, 15.0));
         int epochs = R.nextInt(1, 6);
         StringBuilder s = new StringBuilder();
@@ -394,11 +396,17 @@ public final class RinexWriterParity {
         for (int n = R.nextInt(4); n > 0; n--) h.add(R.nextInt(h.size() + 1), "");
         for (String l : h) s.append(l.isEmpty() ? line(word(60), "COMMENT") : l);
         s.append(line("", "END OF HEADER"));
+        AbsoluteDate previous = null;
+        double drift = 0;
         for (int k = 0; k < epochs; k++) {
             // near the end of a second, a minute, or in the middle
             double inside = chance(3) ? 0 : pick(List.of(1e-7, 0.5, 0.999, 3e-7, 0.9999999));
             AbsoluteDate date = start.shiftedBy(interval * k + (inside < 0.01 * interval ? inside : 0));
             double offset = chance(2) ? 0 : R.nextDouble(-1e-3, 1e-3) * (chance(4) ? 1e-7 : 1);
+            // the same date again, with almost the same offset of the clock
+            if (previous != null && chance(5)) { date = previous; offset = drift + pick(List.of(0.0, 2e-9, -7e-9, 2e-8)); }
+            previous = date;
+            drift = offset;
             if (chance(6)) s.append(old ? "                            4  1\n" : ">                              4  1\n").append(line(old ? "event" : pick(systems) + "01", "COMMENT"));
             List<String> satellites = new ArrayList<>();
             for (int n = R.nextInt(1, 30); n > 0; n--) satellites.add(String.format("%c%02d", pick(systems), n));
@@ -513,14 +521,14 @@ public final class RinexWriterParity {
         'R', List.of("FDMA"), 'S', List.of("SBAS"));
     /** Messages about the whole system from version 4 on: record, type, variant, and their lines, the first after the date. */
     static final List<List<String>> NOTICES = List.of(List.of("STO", "LNAV", "", "x", "tddd"), List.of("STO", "D1D2", "", "x", "tddd"), List.of("EOP", "CNVX", "", "ddd", "_ddd", "tddd"), List.of("ION", "LNAV", "", "ddd", "dddd", "da"),
-        List.of("ION", "CNVX", "", "ddd", "dddd", "dd"), List.of("ION", "D1D2", "WIDE", "ddd", "dddd", "da"), List.of("ION", "CNVX", "JAPN", "ddd", "dddd", "da"), List.of("ION", "IFNV", "", "ddd", "i"), List.of("ION", "L1NV", "KLOB", "i", "dddd", "dddd", "dddd"),
-        List.of("ION", "L1NV", "NEQN", "i", "ddd1", "dddd", "ddd1", "dddd", "ddd1", "dddd"), List.of("ION", "L1OC", "", "ddd"));
+        List.of("ION", "CNVX", "", "ddd", "dddd", "dd"), List.of("ION", "D1D2", "WIDE", "ddd", "dddd", "da"), List.of("ION", "CNVX", "JAPN", "ddd", "dddd", "da"), List.of("ION", "IFNV", "", "ddd", "i"), List.of("ION", "L1NV", "KLOB", "f", "dddd", "dddd", "dddd"),
+        List.of("ION", "L1NV", "NEQN", "f", "ddd1", "dddd", "ddd1", "dddd", "ddd1", "dddd"), List.of("ION", "L1OC", "", "ddd"));
 
     static String field(char kind, int week, double seconds) {
         return switch (kind) {
             case 'd' -> number();
             case '_' -> " ".repeat(19);
-            default -> chance(30) ? " ".repeat(19) : String.format("%19.12e", switch (kind) { case 'u' -> R.nextInt(17); case 'o' -> chance(9) ? 5 : R.nextInt(4); case 'a', '1' -> R.nextInt(chance(9) ? 3 : 2); case 'w' -> week; case 't' -> seconds; default -> R.nextInt(300); } * 1.0);
+            default -> chance(30) ? " ".repeat(19) : String.format("%19.12e", switch (kind) { case 'u' -> R.nextInt(17); case 'o' -> chance(9) ? 5 : R.nextInt(4); case 'a', '1' -> R.nextInt(chance(9) ? 3 : 2); case 'w' -> week; case 't' -> seconds; case 'f' -> R.nextInt(300) + R.nextInt(10) / 10.0; default -> R.nextInt(300); } * 1.0);
         };
     }
 
@@ -573,7 +581,7 @@ public final class RinexWriterParity {
             int second = (int) t.getTime().getSecond();
             String at = String.format("%04d %02d %02d %02d %02d ", t.getDate().getYear(), t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute()) + String.format(old ? "%-2d" : "%02d", old ? second % 10 : second);
             GNSSDate toe = new GNSSDate(date, c == 'C' ? SatelliteSystem.BEIDOU : SatelliteSystem.GPS);
-            int week = toe.getWeekNumber(), prn = R.nextInt(1, 40);
+            int week = toe.getWeekNumber(), prn = R.nextInt(1, c == 'I' ? 3 : 40);
             double seconds = toe.getSecondsInWeek() + (chance(9) ? R.nextDouble(-100, 100) : 0);
             if (notice) {
                 List<String> n = pick(NOTICES);
@@ -593,7 +601,7 @@ public final class RinexWriterParity {
             String type = version >= 4 ? pick(MESSAGES.get(c)) : MESSAGES.get(c).getFirst();
             if (version >= 4) s.append(String.format("> EPH %c%02d %s%n", c, prn, type));
             if (old && (c == 'G' || c == 'R')) {
-                s.append(String.format("%2d %02d %2d %2d %2d %2d%5.1f", prn, t.getDate().getYear() % 100, t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute(), chance(3) ? R.nextInt(600) / 10.0 : second)).append(fields("ddd", 0, 0)).append('\n');
+                s.append(String.format("%2d %02d %2d %2d %2d %2d%5.1f", prn, t.getDate().getYear() % 100, t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute(), chance(3) ? R.nextInt(chance(3) ? 594 : 0, 600) / 10.0 : second)).append(fields("ddd", 0, 0)).append('\n');
             } else s.append(old ? String.format("%2d  ", prn) : String.format("%c%02d ", c, prn)).append(at).append(old ? fields("ddd", 0, 0).substring(1) : fields(c == 'S' ? "ddt" : "ddd", week, seconds)).append('\n');
             if (c == 'R' || c == 'S') {
                 for (int i = 0; i < 3; i++) s.append(indent).append(String.format("%19.12e%19.12e%19.12e", R.nextDouble(-3e4, 3e4), R.nextDouble(-4, 4), R.nextInt(-3, 4) * 9.31322574615e-10)).append(field(c == 'R' && i == 2 || chance(2) ? 'i' : 'd', 0, 0)).append('\n');
