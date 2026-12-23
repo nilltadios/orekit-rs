@@ -56,7 +56,8 @@ public final class GnssProcessingParity {
                 // halves lead to equal distances
                 if (i % 7 == 0) for (int k = 0; k < size; k++) estimates[k] = Math.rint(2 * estimates[k]) / 2;
                 double probability = r.nextDouble();
-                IntegerLeastSquareSolution[] want = null, got = RustGnssProcessing.candidates(method, probability, count, estimates, places, covariance);
+                IntegerLeastSquareSolution[] want = null, got;
+                try { got = RustGnssProcessing.candidates(method, probability, count, estimates, places, covariance); } catch (IllegalStateException e) { fail("problem " + i + ", " + e.getCause()); continue; }
                 try { want = solver(method, probability).solveILS(count, estimates, places, covariance); } catch (RuntimeException e) { failed++; }
                 compared++;
                 if (want == null || got == null) { if (want != got) fail("problem " + i + ", " + (want == null ? "Orekit" : "Rust") + " only refuses it"); }
@@ -80,6 +81,11 @@ public final class GnssProcessingParity {
                 double ratio = RATIOS[r.nextInt(4)];
                 RealMatrix own = MatrixUtils.createRealMatrix(size, size);
                 for (int a = 0; a < size; a++) for (int b = 0; b < size; b++) own.setEntry(a, b, covariance.getEntry(places[a], places[b]));
+                // right at the limit
+                if (i % 5 == 0 && want != null) {
+                    IntegerLeastSquareSolution[] two = solver(method, probability).solveILS(2, estimates, IntStream.range(0, size).toArray(), own);
+                    if (two.length == 2) ratio = two[0].getSquaredDistance() / two[1].getSquaredDistance();
+                }
                 String expected, found;
                 try {
                     List<ParameterDriver> done = new AmbiguitySolver(drivers, solver(method, probability), new SimpleRatioAmbiguityAcceptance(ratio)).fixIntegerAmbiguities(0, drivers, own);
