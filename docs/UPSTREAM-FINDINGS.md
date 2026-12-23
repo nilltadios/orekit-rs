@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F100
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F125
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -24,6 +24,13 @@ and refuses the files of F81 and F83, messages that would lose parameters as in 
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
+F101 to F109 are about integer ambiguities and GNSS observations: the port copies F101 to F103 and F106 to F109, refuses covariances as in F104, and fixes
+all ambiguities of a covariance or none (F105).
+F110 to F112 are about attitudes of navigation satellites: the port copies them.
+F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
+F115 to F118 are about subframes of GPS: the port copies them.
+F119 to F125 are about less common forces and torque-free attitudes: the port copies F119, F120 and F122 to F124, has no table that threads share (F121),
+and gives an attitude that is not a number where Orekit fails (F125).
 
 ## Affects results
 
@@ -374,32 +381,92 @@ propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3
 
 The mean elements are not affected. The port copies all of this.
 
-**NEW-1. De Sitter's acceleration mixes two sets of axes.** `DeSitterRelativity` takes the motion of the Earth in `sun.getInertiallyOrientedFrame()`, whose
+**F101. An ambiguity halfway between two integers can be fixed.** `AbstractLambdaMethod` keeps its candidates in a `TreeSet` ordered by distance alone, so of several candidates at the same distance only one stays.
+For an estimate of 0.5 it gives 0 and 2 but not 1, and `AmbiguitySolver` with a `SimpleRatioAmbiguityAcceptance` of 0.2 fixes the ambiguity at 0.
+
+**F102. `LambdaMethod` misses the second best candidate in some cases.** When a new candidate is the best so far, the search goes on only within the distance of that one, though the second best may lie farther out.
+In 401 of 10,000 random problems with six ambiguities its second candidate is farther away than that of `ModifiedLambdaMethod`; the best one is always the same. The ratio test then looks better than it is: in one problem the
+squared distances are 6.25 and 12.52 by `LambdaMethod` and 6.25 and 8.62 by `ModifiedLambdaMethod`, so that a ratio of 0.5 accepts the first only.
+
+**F103. `IntegerBootstrapping` trusts bad estimates and refuses good ones.** It computes the probability of success from the inverse of the covariance. Estimates of 3.001, -1.999 and 7.0005 with standard deviations of 0.01 cycles
+give no candidate, while the same ones with standard deviations of 10 cycles are accepted, with a "probability" of 2.
+
+**F104. The search for ambiguities may never end.** `LambdaMethod` and `ModifiedLambdaMethod` are still running after 3 s for two ambiguities if the covariance is not a number, and the latter also if it is
+not positive definite, such as ((1, 2), (2, 1)).
+
+**F105. `AmbiguitySolver` only works if all parameters are ambiguities that are to be fixed.** With a clock offset as a further parameter in the covariance, or with an ambiguity that is not selected,
+`fixIntegerAmbiguities` ends in an `ArrayIndexOutOfBoundsException`.
+
+**F106. Phase and range on one signal are combined in different units.** `PhaseMinusCodeCombination` and `GRAPHICCombination` take the phase of an `ObservationDataSet` in cycles, as it is in RINEX files, and the range in metres.
+For a range of 22,000 km and the phase of that length, phase minus code is 93,610,780 instead of 0. Combinations of two frequencies convert phases to metres, and so does `PhaseMinusCodeCycleSlipDetector`.
+
+**F107. `GeometryFreeCycleSlipDetector` finds slips that are not there with three signals.** It puts the combinations of L1 with L2 and of L1 with L5 into the same series, which jumps between their two levels.
+Perfect phases at 40 epochs give 15 slips on L1 with three signals, and none with two.
+
+**F108. After one missing phase, ranges are not smoothed any more.** `HatchFilter.resetFilterNext` sets a flag that nothing sets back, so the filter returns the measured ranges from then on.
+With errors of 1 m, smoothed ranges are within 9 mm after 250 s, but wrong by 1 m if the phase was missing once at 100 s. This holds for `SingleFrequencySmoother` and `DualFrequencySmoother`.
+
+**F109. Smoothing with Doppler shifts uses the wrong sign for RINEX files.** `SingleFrequencyHatchFilter` adds the wavelength times the Doppler shift to the range, but in RINEX files the shift is positive when the range shrinks.
+In a file of Orekit's own tests, C1C of G01 changes from second to second by minus the wavelength times D1C within 6 cm, and by plus that within 529 m. If the threshold allows it, smoothed ranges are up to 61 km off.
+
+**F110. The attitude of a navigation satellite in a turn depends on the dates asked for before.** The providers of `gnss.attitude` keep the turns they have met in a set and improve their
+start and end from each date asked for; the yaw at the start of the turn comes from its duration, so it changes with them. With the Sun 0.02 degrees above the plane of the orbit, a `GPSBlockIIR` asked for every second
+gives attitudes 111.7 degrees apart 287 s after noon, depending on whether it was asked in forward or in backward order; a `GPSBlockIIF` 114.7 degrees at 521 s. A provider asked for that date only gives about the
+backward one. `GPSBlockIIA` and, by up to 4 degrees, `Glonass` have the same problem.
+
+**F111. A satellite can jump at the end of a turn.** With the Sun 0.5 degrees above the plane of the orbit, a `GPSBlockIIR` asked for every second in forward order turns by 17.7 degrees between
+620 s and 621 s after noon, although its yaw rate is limited to 0.2 degrees per second and it is asked for no date twice. The angular velocity it gives does not contain that jump.
+
+**F112. Turns that are known are not found again.** `AbstractGNSSAttitudeProvider` keeps them in a `TreeSet` sorted by their last dates, but `TurnSpan.updateEnd` changes these dates while the turns are in the set,
+so its order is lost. After a `GPSBlockIIF` was asked for 121 dates around one noon in random order, the set has 7 turns for this single one, and `contains` does not find 5 of the 7. The result of `getTurnSpan` then
+depends on how the tree was balanced.
+
+**F113. One field without data loses a whole RTCM or IGS SSR message.** `DataType.INT_14` and the others for signed numbers return null for the lowest number, which means "no data", and
+`DataField.doubleValue` and `intValue` use it without a check. An RTCM message 1077 with two satellites, in which the fine rate of one signal is missing (DF404 = 100000000000000), as for a receiver that measures no
+Doppler shift, ends in a `NullPointerException`, also for the other satellite. The same happens to ephemerides and corrections.
+
+**F114. Satellites with reserved numbers get the data of each other.** `Rtcm1077` and the like look up satellites by their numbers, and those from reserved bits of the mask all have the number -1.
+For bits 53 and 54 of an RTCM message 1097 with rough ranges of 0.07 s and 0.08 s, both have 0.08 s.
+
+**F115. Numbers in GPS subframes have the wrong sign.** `SubFrame.getField` returns the bits of a field as an `int`: fields of less than 32 bits are never negative, though IS-GPS-200 has many of them in two's
+complement, and those of 32 bits always are signed, also the square root of the semi-major axis and the eccentricity. `SubFrame2.getSqrtA` is -3038.4 for a satellite with 5153.6, and `getCrs` is 2028 m
+for -20 m; `SubFrame3.getOmegaDot` is 5.98e-6 rad/s for -8e-9 rad/s. The same holds for the clock in `SubFrame1`, the harmonic terms, the almanac, and the ionosphere and UTC in `SubFrame4D`.
+A test in `SubFramesTest` expects -3038.34787940979 for the square root.
+
+**F116. `SubFrame2.getCuc` and `getCus` are too large by a factor of pi.** They are converted from semicircles, but IS-GPS-200 has them in radians, as `Rtcm1019` reads them. For 1e-6 rad, `getCuc` is 3.14e-6.
+
+**F117. Range corrections from the fourth on are read from the wrong bits.** `SubFrame4C` goes 6 bits too far back after each field that is split between two words, so it reads some fields twice and never reaches
+the last ones. For corrections of 1 to 30, `getERD` gives 1 2 3 3 4 5 6 7 7 8 9 10 11 11 12 13 14 15 15 16 17 18 19 3 20 21 22 23 7 24.
+
+**F118. Health of satellites 25 to 32 is shifted by one.** `SubFrame4E` stores the first health in the place of its reserved field. `getSvHealth(1)` is that of satellite 26, `getSvHealth(8)` is always 0, and
+`getReserved8` is the health of satellite 25.
+
+**F119. De Sitter's acceleration mixes two sets of axes.** `DeSitterRelativity` takes the motion of the Earth in `sun.getInertiallyOrientedFrame()`, whose
 axes follow the Sun's equator, but the velocity of the satellite in the frame of the propagation, and multiplies the two. For a satellite in low orbit on
 2024-03-01 it gives 2.8e-11 m/s2; with the motion of the Earth along the axes of GCRF, like the velocity, the same formula gives 4.1e-11 m/s2 in a direction
 10 degrees away. The port copies this.
 
-**NEW-3. JB2008 gets wrong solar indices when threads share their table.** `JB2008SpaceEnvironmentData` keeps the entries around the latest date in fields
+**F121. JB2008 gets wrong solar indices when threads share their table.** `JB2008SpaceEnvironmentData` keeps the entries around the latest date in fields
 without protection, so that one thread interpolates between the entries of another. No error is raised. Of 200,000 values of F10 for hourly dates in 2024, read by
 several threads from one table, about a quarter differ from those read by one thread (52,296 in one run; it varies), the worst by 32,000 solar flux units.
 
 ## Small or internal
 
-**NEW-2. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
+**F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
 is the same inside and outside: 1.00e-7 m/s2 in the middle of the shadow with D0 = -1e-7 m/s2. The port copies this.
 
-**NEW-4. `PolynomialAccelerationModel` gives its polynomial one second late.** The loop over the parameters adds `amplitude * dt + parameters[i]` to the amplitude instead of
+**F122. `PolynomialAccelerationModel` gives its polynomial one second late.** The loop over the parameters adds `amplitude * dt + parameters[i]` to the amplitude instead of
 replacing it, which is the same as a time that is 1 s longer. With the parameters 0, 0 and 1e-12 it gives 1.000e-12 m/s2 at the reference date and 1.210e-10 after 10 s, where
 1e-12 t^2 is 0 and 1.000e-10. A constant is not affected. The version for differentiated numbers does the same. The port copies this.
 
-**NEW-5. The integration does not restart where one empirical acceleration follows another.** `TimeSpanParametricAcceleration` has no event detector for the dates of its changes, where
+**F123. The integration does not restart where one empirical acceleration follows another.** `TimeSpanParametricAcceleration` has no event detector for the dates of its changes, where
 `TimeSpanDragForce` has one, so that a step can lie across the jump. The port copies this.
 
-**NEW-6. `TorqueFree` gives a wrong rotation acceleration around the first two axes.** For moments of inertia of 1, 2 and 3 and a rate of (0.1, 0.2, 0.4) rad/s, `getRotationAcceleration()` is
+**F124. `TorqueFree` gives a wrong rotation acceleration around the first two axes.** For moments of inertia of 1, 2 and 3 and a rate of (0.1, 0.2, 0.4) rad/s, `getRotationAcceleration()` is
 (0.04, -0.08, -0.00667) rad/s2, but the rates that it gives itself change by (-0.08, 0.04, -0.00667) rad/s2, as Euler's equations say: the first two have the terms of the other axis. Rotation and rate are not affected.
 The port copies this.
 
-**NEW-7. `TorqueFree` fails for many bodies that turn exactly around the axis of their smallest or largest moment.** With random moments between 1 and 3 and random rates around the first axis, the constructor throws
+**F125. `TorqueFree` fails for many bodies that turn exactly around the axis of their smallest or largest moment.** With random moments between 1 and 3 and random rates around the first axis, the constructor throws
 "NaN appears during integration near time NaN" for 370 of 2000 bodies, and 333 more have an attitude that is not a number after 10 s. Around the axis of the largest moment these are 371 and 270. The port gives not a number too.
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
