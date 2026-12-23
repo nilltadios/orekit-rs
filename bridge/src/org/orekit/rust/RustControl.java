@@ -1,0 +1,178 @@
+package org.orekit.rust;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.util.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.propagation.events.EventDetectionSettings;
+import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/**
+ * Optimal low thrust by Pontryagin's principle, and Lambert transfers corrected for any forces. States are 14 doubles long: position, velocity, mass, and
+ * the adjoint variables of these. That of the mass is 0 if the thrust costs no mass.
+ */
+public final class RustControl {
+    private static final MethodHandle RATES = Native.bind("orekit_rs_control_rates", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle PATHS = Native.bind("orekit_rs_control_paths", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle SHOOT = Native.bind("orekit_rs_control_shoot", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle CORRECT = Native.bind("orekit_rs_lambert_correct", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS,
+        JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, ADDRESS));
+    private static final int SETTINGS = 112, JOB = 256, HOW = 120, SHOT = 232, ROW = 18;
+
+    private RustControl() { }
+
+    /** What to minimize; see the classes of Orekit with these names. */
+    public enum Kind { FLIGHT_DURATION, UNBOUNDED_ENERGY_NEGLECTING_MASS, UNBOUNDED_ENERGY, BOUNDED_ENERGY, FUEL, QUADRATIC_PENALTY_FUEL, LOGARITHMIC_BARRIER_FUEL }
+
+    /** @param thrust largest thrust (N) @param epsilon weight of the penalty, for the last two kinds */
+    public record Cost(Kind kind, double thrust, double epsilon) { }
+
+    /** @param earthFixed whether the axis is that of the Earth instead of z of GCRF */
+    public record Oblateness(double j2, double radius, boolean earthFixed) { }
+
+    /**
+     * Forces, cost and integration by Dormand-Prince 8(5,3) in GCRF. Orekit gives the same results if its forces and adjoint terms are in the order: bodies as in
+     * {@link RustEphemeris.Body}, J2, central attraction.
+     * @param ephemeris may be null if no bodies attract
+     * @param oblateness may be null
+     * @param massFlowRateFactor mass lost for each second and newton (kg/N/s)
+     */
+    public record Settings(double mu, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, Oblateness oblateness, Cost cost, double massFlowRateFactor,
+        EventDetectionSettings detection, double minStep, double maxStep, int threads) {
+        public Settings { if (!bodies.isEmpty() && ephemeris == null) throw new IllegalArgumentException("bodies need an ephemeris"); }
+
+        private MemorySegment write(SegmentAllocator arena) {
+            MemorySegment s = arena.allocate(SETTINGS, 8);
+            s.set(ADDRESS, 0, ephemeris == null ? MemorySegment.NULL : ephemeris.handle);
+            Oblateness o = oblateness == null ? new Oblateness(0, 0, false) : oblateness;
+            double[] numbers = {mu, o.j2, o.radius, massFlowRateFactor, cost.thrust, cost.epsilon, detection.getMaxCheckInterval().currentInterval(null, true), detection.getThreshold(), minStep, maxStep};
+            MemorySegment.copy(numbers, 0, s, JAVA_DOUBLE, 8, 10);
+            int[] flags = {RustEphemeris.bits(bodies), oblateness == null ? 0 : o.earthFixed ? 2 : 1, cost.kind.ordinal(), detection.getMaxIterationCount(), threads};
+            MemorySegment.copy(flags, 0, s, JAVA_INT, 88, 5);
+            return s;
+        }
+    }
+
+    /** A state to start from and when to end, with the tolerances for position, velocity and mass. */
+    public record Job(AbsoluteDate start, double[] state, double[][] tolerances, AbsoluteDate end) { }
+
+    /** @param rates rates of change of the state @param cost what the cost grows by in a second @param switches functions whose sign changes when the control does */
+    public record Rates(double[] rates, double hamiltonian, double cost, double[] switches) { }
+
+    /** States at the end and at the dates, NaN where that failed or lies beyond the end. */
+    public record Path(double[] last, double[][] sampled) { }
+
+    /**
+     * How to look for the adjoint variables that lead to a wanted position and velocity.
+     * @param tolerances for position, velocity and the adjoint variable of the mass
+     * @param scales units of the adjoint variables
+     * @param defects units of position and velocity
+     */
+    public record Search(double[] tolerances, int maxIterations, double[] scales, double[] defects, double stepFactor, double singular) {
+        public static Search of(double position, double velocity, int maxIterations) {
+            return new Search(new double[] {position, velocity, 1e-10}, maxIterations, new double[] {1, 1, 1, 1, 1, 1, 1}, new double[] {1, 1}, 1, 1e-11);
+        }
+    }
+
+    /** @param failed the integration failed or the equations have no solution */
+    public record Shot(boolean failed, boolean converged, int iterations, double[] start, double[] end) { }
+
+    /** Null velocities if the corrections do not lead to the wanted place. */
+    public record Corrected(boolean failed, Vector3D initial, Vector3D terminal, int iterations) { }
+
+    public static List<Rates> rates(RustContext c, Settings set, List<AbsoluteDate> dates, List<double[]> states) {
+        int n = states.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate(112L * n, 8), out = arena.allocate(8L * ROW * n, 8);
+            for (int i = 0; i < n; i++) MemorySegment.copy(states.get(i), 0, in, JAVA_DOUBLE, 112L * i, 14);
+            check((int) RATES.invokeExact(c.handle, set.write(arena), (long) n, RustTles.epochs(arena, dates), in, out));
+            List<Rates> all = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                double[] row = out.asSlice(8L * ROW * i, 8 * ROW).toArray(JAVA_DOUBLE);
+                all.add(new Rates(Arrays.copyOf(row, 14), row[14], row[15], Arrays.stream(row, 16, 18).filter(x -> !Double.isNaN(x)).toArray()));
+            }
+            return all;
+        } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    private static MemorySegment write(SegmentAllocator arena, List<Job> jobs) {
+        MemorySegment s = arena.allocate((long) JOB * jobs.size(), 8);
+        for (int i = 0; i < jobs.size(); i++) {
+            Job j = jobs.get(i);
+            long at = (long) JOB * i;
+            MemorySegment.copy(RustTles.epochs(arena, List.of(j.start, j.end)), 0, s, at, 32);
+            MemorySegment.copy(j.state, 0, s, JAVA_DOUBLE, at + 32, 14);
+            MemorySegment.copy(j.tolerances[0], 0, s, JAVA_DOUBLE, at + 144, 7);
+            MemorySegment.copy(j.tolerances[1], 0, s, JAVA_DOUBLE, at + 200, 7);
+        }
+        return s;
+    }
+
+    /** @param dates going from the start towards the end of the jobs; may be empty */
+    public static List<Path> propagate(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates) {
+        int n = jobs.size(), m = dates.size() + 1;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(112L * n * m, 8);
+            check((int) Math.min(0, (long) PATHS.invokeExact(c.handle, set.write(arena), (long) n, write(arena, jobs), (long) dates.size(), RustTles.epochs(arena, dates), out)));
+            List<Path> all = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                double[][] rows = new double[m][];
+                for (int k = 0; k < m; k++) rows[k] = out.asSlice(112L * (i * (long) m + k), 112).toArray(JAVA_DOUBLE);
+                all.add(new Path(rows[0], Arrays.copyOfRange(rows, 1, m)));
+            }
+            return all;
+        } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /** Starts from the adjoint variables in the states of the jobs. */
+    public static List<Shot> shoot(RustContext c, Settings set, Search how, List<Job> jobs, List<? extends PVCoordinates> targets) {
+        int n = jobs.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment h = arena.allocate(HOW, 8), wanted = arena.allocate(48L * n, 8), out = arena.allocate((long) SHOT * n, 8);
+            MemorySegment.copy(how.tolerances, 0, h, JAVA_DOUBLE, 0, 3);
+            MemorySegment.copy(how.scales, 0, h, JAVA_DOUBLE, 24, 7);
+            MemorySegment.copy(how.defects, 0, h, JAVA_DOUBLE, 80, 2);
+            h.set(JAVA_DOUBLE, 96, how.stepFactor);
+            h.set(JAVA_DOUBLE, 104, how.singular);
+            h.set(JAVA_INT, 112, how.maxIterations);
+            for (int i = 0; i < n; i++) {
+                MemorySegment.copy(targets.get(i).getPosition().toArray(), 0, wanted, JAVA_DOUBLE, 48L * i, 3);
+                MemorySegment.copy(targets.get(i).getVelocity().toArray(), 0, wanted, JAVA_DOUBLE, 48L * i + 24, 3);
+            }
+            check((int) SHOOT.invokeExact(c.handle, set.write(arena), h, (long) n, write(arena, jobs), wanted, out));
+            List<Shot> all = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                MemorySegment o = out.asSlice((long) SHOT * i, SHOT);
+                int status = o.get(JAVA_INT, 228);
+                all.add(new Shot(status == 2, status == 1, o.get(JAVA_INT, 224), o.asSlice(0, 112).toArray(JAVA_DOUBLE), o.asSlice(112, 112).toArray(JAVA_DOUBLE)));
+            }
+            return all;
+        } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /**
+     * Corrects the velocities at the start of the jobs so that they lead to the wanted positions at their ends.
+     * @param set its variables are integrated; the states of the jobs are Cartesian anyway
+     * @param positionTolerance for each coordinate (m)
+     */
+    public static List<Corrected> correct(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<Vector3D> targets, double positionTolerance, double singular, int maxIterations) {
+        int n = jobs.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment wanted = arena.allocate(24L * n, 8), rows = arena.allocate(56L * n, 8);
+            for (int i = 0; i < n; i++) MemorySegment.copy(targets.get(i).toArray(), 0, wanted, JAVA_DOUBLE, 24L * i, 3);
+            RustPropagation.run(set, jobs, List.of(), (s, count, all, m, epochs, out, calls) ->
+                -(int) CORRECT.invokeExact(c.handle, s, count, all, wanted, positionTolerance, singular, maxIterations, rows));
+            List<Corrected> all = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                double[] r = rows.asSlice(56L * i, 56).toArray(JAVA_DOUBLE);
+                all.add(Double.isNaN(r[0]) ? new Corrected(r[6] == 2, null, null, maxIterations) : new Corrected(false, new Vector3D(r[0], r[1], r[2]), new Vector3D(r[3], r[4], r[5]), (int) r[6]));
+            }
+            return all;
+        }
+    }
+
+    private static void check(int status) { if (status != 0) throw new IllegalArgumentException("the weight of the penalty must be between 0 and 1"); }
+}

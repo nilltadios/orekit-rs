@@ -1,5 +1,15 @@
 package org.orekit.rust;
 
+import org.orekit.forces.gravity.NewtonianAttraction;
+import org.orekit.attitudes.FrameAlignedProvider;
+import org.hipparchus.analysis.differentiation.Gradient;
+import org.hipparchus.util.Binary64Field;
+import org.hipparchus.util.Binary64;
+import org.orekit.control.indirect.shooting.propagation.*;
+import org.orekit.control.indirect.shooting.boundary.*;
+import org.orekit.control.indirect.shooting.*;
+import org.orekit.control.indirect.adjoint.cost.*;
+import org.orekit.control.indirect.adjoint.*;
 import org.orekit.control.relative.natural.CoEllipticNaturalCircumnavigation;
 import org.orekit.control.relative.natural.CWNaturalCircumnavigation;
 import java.io.ByteArrayInputStream;
@@ -1834,6 +1844,84 @@ public final class UpstreamFindings {
             System.out.printf("NEW-13 way around a target with inclination %.2f rad, radial extent 100 m and %.0f m across: radial extent %.0f m%n", c[0], c[1], high);
         }
     }
+    /** Optimal control: the Hamiltonian, two costs and the search by shooting. */
+    static void optimalControl() {
+        Frame frame = FramesFactory.getGCRF();
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        CartesianOrbit orbit = new CartesianOrbit(new KeplerianOrbit(1e7, 0.1, 0.9, 1, 2, 0.5, PositionAngleType.TRUE, frame, date, mu));
+        var attraction = new CartesianAdjointKeplerianTerm(mu);
+
+        // the thrust that costs least energy: the Hamiltonian must stay the same along the path
+        var energy = new CartesianAdjointDerivativesProvider(new UnboundedCartesianEnergyNeglectingMass("adjoint"), attraction);
+        var fieldEnergy = new FieldCartesianAdjointDerivativesProvider<>(new FieldUnboundedCartesianEnergyNeglectingMass<>("adjoint", Binary64Field.getInstance()), attraction);
+        double[] adjoint = {1e-6, -2e-6, 1e-6, 1e-3, 2e-3, -1e-3};
+        NumericalPropagator p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 100, 1e-9, 1e-12));
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit).addAdditionalData("adjoint", adjoint));
+        p.addAdditionalDerivativesProvider(energy);
+        for (double t : new double[] {0, 1000, 2000}) {
+            SpacecraftState s = p.propagate(date.shiftedBy(t));
+            FieldSpacecraftState<Binary64> f = new FieldSpacecraftState<>(Binary64Field.getInstance(), s);
+            double h = fieldEnergy.evaluateHamiltonian(f).getReal();
+            double[] a = s.getAdditionalState("adjoint");
+            // the acceleration by the thrust is that of the last three
+            double thrust = a[3] * a[3] + a[4] * a[4] + a[5] * a[5];
+            System.out.printf("NEW-14 Hamiltonian after %.0f s: %.6e from the provider, %.6e from its Field version%n", t, energy.evaluateHamiltonian(s), h);
+            System.out.printf("NEW-15 the latter %.12e, with the acceleration by the thrust times its adjoint variables %.12e%n", h, h + thrust);
+        }
+
+        double[] along = {0, 0, 0, 2000, 0, 0, 0};
+        System.out.printf("NEW-16 acceleration of 1000 kg by at most 1 N: %.3f m/s2 with CartesianFlightDurationCost, %.3f m/s2 with CartesianFuelCost%n",
+            new CartesianFlightDurationCost("adjoint", 0, 1).getThrustAccelerationVector(along, 1000).getNorm(), new CartesianFuelCost("adjoint", 0, 1).getThrustAccelerationVector(along, 1000).getNorm());
+
+        for (double epsilon : new double[] {1, 0.1, 0.001}) for (double size : new double[] {500, 2000}) {
+            double[] a = {0, 0, 0, size, 0, 0, 0};
+            System.out.printf("NEW-17 thrust of at most 1 N where that of least fuel is %.0f N, with a penalty of weight %.3f: %.4f N logarithmic, %.4f N quadratic%n",
+                1000 * new CartesianFuelCost("adjoint", 0, 1).getThrustAccelerationVector(a, 1000).getNorm(), epsilon,
+                1000 * new LogarithmicBarrierCartesianFuel("adjoint", 0, 1, epsilon).getThrustAccelerationVector(a, 1000).getNorm(),
+                1000 * new QuadraticPenaltyCartesianFuel("adjoint", 0, 1, epsilon).getThrustAccelerationVector(a, 1000).getNorm());
+        }
+
+        // a search with a limit of two iterations returns the guess
+        var integration = ShootingIntegrationSettingsFactory.getDormandPrince853IntegratorSettings(0.001, 1000, ToleranceProvider.getDefaultToleranceProvider(1e-3));
+        var settings = new ShootingPropagationSettings(List.of(new NewtonianAttraction(mu)),
+            CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProviderNeglectingMass("adjoint", attraction), frame, integration, new FrameAlignedProvider(frame));
+        PVCoordinates wanted = orbit.shiftedBy(3000).getPVCoordinates();
+        var boundary = new FixedTimeBoundaryOrbits(orbit, new CartesianOrbit(new TimeStampedPVCoordinates(date.shiftedBy(3000), wanted.getPosition().add(new Vector3D(1000, 0, 0)), wanted.getVelocity()), frame, mu));
+        for (int most = 1; most < 5; most++) {
+            var shot = new NewtonFixedBoundaryCartesianSingleShooting(settings, boundary, new NormBasedCartesianConditionChecker(most, 1e-3, 1e-6)).solve(1000, new double[6]);
+            System.out.printf("NEW-18 search with at most %d iterations: %d counted, first adjoint variable %.3e, %.3f m from the target%n", most, shot.getIterationCount(),
+                shot.getInitialState().getAdditionalState("adjoint")[0], shot.getTerminalState().getPosition().distance(boundary.getTerminalOrbit().getPosition()));
+        }
+
+        // derivatives of the end with respect to the adjoint variables at the start, if the thrust starts or stops on the way
+        var fuel = new ShootingPropagationSettings(List.of(new NewtonianAttraction(mu)),
+            CartesianAdjointDynamicsProviderFactory.buildBoundedFuelCostProvider("adjoint", 0, 10, new EventDetectionSettings(10, 1e-9, 100), attraction), frame, integration, new FrameAlignedProvider(frame));
+        for (double[] c : new double[][] {{1, -1, 999.99}, {1, -0.02, 990}, {1, 0.02, 1010}, {-1, -1, 999.99}, {-1, -0.02, 990}}) {
+            AbsoluteDate end = date.shiftedBy(c[0] * 3000);
+            var target = new FixedTimeBoundaryOrbits(orbit, new CartesianOrbit(orbit.shiftedBy(c[0] * 3000).getPVCoordinates(), frame, mu));
+            double[] start = {c[0] * c[1], 0, 0, c[2], 0, 0}, derivative = new double[1];
+            var shooting = new NewtonFixedBoundaryCartesianSingleShooting(fuel, target, new NormBasedCartesianConditionChecker(2, 1e-3, 1e-6)) {
+                @Override protected double[] updateShootingVariables(double[] variables, FieldSpacecraftState<Gradient> state) {
+                    derivative[0] = state.getPosition().getX().getGradient()[3];
+                    return variables;
+                }
+            };
+            shooting.solve(1000, start);
+            double[] x = new double[2];
+            EventsLogger logger = new EventsLogger();
+            for (int k = 0; k < 2; k++) {
+                double[] changed = start.clone();
+                changed[3] += k == 0 ? 1e-3 : -1e-3;
+                NumericalPropagator q = shooting.buildPropagator(changed, 1000);
+                new CartesianFuelCost("adjoint", 0, 10, new EventDetectionSettings(10, 1e-9, 100)).getEventDetectors().forEach(d -> q.addEventDetector(logger.monitorDetector(d)));
+                x[k] = q.propagate(end).getPosition().getX();
+            }
+            System.out.printf("NEW-19 %s, control changes after %.2f s: the end moves by %.1f m along x for each unit of the fourth adjoint variable, by %.1f m according to the search%n",
+                c[0] > 0 ? "forward" : "backward", FastMath.abs(logger.getLoggedEvents().getFirst().getDate().durationFrom(date)), (x[0] - x[1]) / 2e-3, derivative[0]);
+        }
+    }
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1873,6 +1961,7 @@ public final class UpstreamFindings {
         writers();
         earthModels();
         relativeMotion();
+        optimalControl();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

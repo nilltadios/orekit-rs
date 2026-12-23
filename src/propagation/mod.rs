@@ -1,5 +1,5 @@
 //! Numerical orbit propagation in Cartesian coordinates or orbital elements.
-mod dp853;
+pub(crate) mod dp853;
 pub(crate) mod events;
 mod gravity;
 mod icgem;

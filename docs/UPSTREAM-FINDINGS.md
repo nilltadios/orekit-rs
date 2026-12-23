@@ -32,6 +32,7 @@ F115 to F118 are about subframes of GPS: the port copies them.
 NEW-1 to NEW-8 are about writing RINEX files: the port copies them, but gives an error instead of the exceptions of NEW-5 and NEW-7.
 NEW-9 to NEW-11 are about models of the Earth's environment: the port copies NEW-9, refuses the tables of NEW-10, and never has the mean of NEW-11.
 NEW-12 and NEW-13 are about ways of a chaser around its target: the port gives only the position and velocity of NEW-12, and copies NEW-13.
+NEW-14 to NEW-19 are about optimal control: the port copies them except NEW-14.
 
 ## Affects results
 
@@ -467,6 +468,33 @@ standing still in the turning axes would have as a non-Keplerian acceleration, u
 the target although its node differs, so that its perigee has another direction in space. For a geosynchronous target with an eccentricity of 0.001, a
 radial extent of 100 m and an offset of 1000 m, the radial extent becomes 135 m for an inclination of 0.01 rad. For an inclination of 0 it is 45.7 km
 with an offset of 10 m, and the orbit is NaN without an offset.
+
+**NEW-14. The Hamiltonian of optimal control is computed with the adjoint variables in the place of the state.** `evaluateHamiltonian` in
+`CartesianAdjointDerivativesProvider` passes `adjointVariables` twice to `getHamiltonianContribution`, whose first array is the state. For a thrust of least
+energy it gives 1e23 instead of 0.024. The Field version passes the state.
+
+**NEW-15. The Hamiltonian lacks the term of the thrust.** Forces that do not depend on time leave the Hamiltonian constant along an optimal path. That of
+`FieldCartesianAdjointDerivativesProvider` falls from 0.024396 to 0.024239 in 2000 s. The terms are those of the velocity, the forces, the mass and the cost, but not
+the acceleration by the thrust times the adjoint variables of the velocity. With this product it is 0.024402076625 all the time.
+
+**NEW-16. The thrust for the least time of flight is not divided by the mass.** `CartesianFlightDurationCost.getThrustAccelerationVector` and its Field version
+return the largest thrust as an acceleration: 1 m/s² for 1 N and 1000 kg, 1000 times too much. The rate of the adjoint variable of the mass in the
+same classes, and all other costs, divide by the mass.
+
+**NEW-17. With a logarithmic barrier, the thrust is the reverse of that of least fuel.** For at most 1 N, a weight of 0.001 and adjoint variables for which least fuel
+means no thrust, `LogarithmicBarrierCartesianFuel` gives 0.998 N; where it means full thrust, 0.001 N. The smaller the weight, the farther it is from
+`CartesianFuelCost`, which it should approach. `QuadraticPenaltyCartesianFuel` gives the same thrust as `CartesianFuelCost` there. The Field version is the same.
+
+**NEW-18. The search by shooting returns the path before its last correction.** `iterate` corrects the adjoint variables and then propagates those from before
+the correction. With at most two iterations it returns the guess, reports one iteration, and has propagated the guess twice. A search
+that a single correction brings from 1000 m to 0.05 m needs three.
+
+**NEW-19. The search by shooting has wrong derivatives where the control changes.** The test for the direction in
+`updateStateWithTaylorMapInversion` compares the date at which the step began with the initial date, and the change of the slopes and that of the time get different
+signs. If the thrust starts in the first step of a propagation forward, or after it in one backward, the derivatives have the
+wrong sign: -18.7 instead of 13.7 m, and -469 instead of 471 m, for each unit of an adjoint variable. The function that changes sign is also differentiated a second
+after the change, since `Gradient.variable(increasedVariables, increasedVariables - 1, 1)` has the value 1. This gives 895 instead of 920 m in one case, and
+547 instead of 696 m in another.
 
 ## Small or internal
 
