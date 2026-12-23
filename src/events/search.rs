@@ -295,7 +295,7 @@ impl Measure {
     /// Whether it depends on the attitude.
     pub(crate) fn turns(&self) -> bool {
         match self {
-            Self::InView { .. } => true,
+            Self::InView { .. } | Self::Footprint(_) => true,
             Self::Not(m) | Self::Slope { of: m, .. } | Self::Shifted { of: m, .. } => m.turns(),
             Self::Enabled { of, when } => of.turns() || when.turns(),
             Self::All(m) | Self::Any(m) => m.iter().any(Self::turns),

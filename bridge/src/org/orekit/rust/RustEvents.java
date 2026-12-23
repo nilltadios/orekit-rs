@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandle;
 import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.geometry.spherical.twod.SphericalPolygonsSet;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.*;
 import org.orekit.geometry.fov.PolygonalFieldOfView;
@@ -153,6 +154,19 @@ public final class RustEvents {
         public static Measure seen(GeodeticPoint station, Field field) { return new Measure(station == null ? RustEvents.code(26, 0, field) : RustEvents.code(26, 1, station, field)); }
         /** MagneticFieldDetector with a model of the scene, by its number there. */
         public static Measure magneticField(int model, double limit, boolean atSeaLevel) { return new Measure(RustEvents.code(36, model, atSeaLevel, limit)); }
+        /** GeographicZoneDetector. */
+        public static Measure zone(SphericalPolygonsSet zone, double margin) { return new Measure(RustEvents.code(37, margin, region(zone))); }
+        /**
+         * FootprintOverlapDetector, for a body in ITRF. Orekit's points can differ from one detector to the next (F176); these are always the same.
+         * @param step distance of the points in the region from each other (m)
+         */
+        public static Measure footprint(Field field, OneAxisEllipsoid body, SphericalPolygonsSet zone, double step) {
+            return new Measure(RustEvents.code(38, body.getEquatorialRadius(), body.getFlattening(), step, field, region(zone)));
+        }
+        private static long[] region(SphericalPolygonsSet zone) {
+            var cap = zone.getEnclosingCap();
+            return RustEvents.code(zone.getTolerance(), cap.getCenter().getTheta(), cap.getCenter().getPhi(), cap.getCenter().getVector(), cap.getRadius(), Arrays.stream(RustTessellation.numbers(zone)).boxed().toList());
+        }
         /** PositionAngleDetector; type is KEPLERIAN, CIRCULAR or EQUINOCTIAL, and the threshold and iterations are the detector's own. */
         public static Measure positionAngle(OrbitParamsType type, PositionAngleType kind, double angle, double threshold, int maxIter) {
             int a = List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL).indexOf(type);

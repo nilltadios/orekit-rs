@@ -6,10 +6,11 @@ use super::partials::Derivatives;
 use super::{Context, Job, Settings};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{Angle, Dates, Detector, Driven, Field, Fleet, Frame, Interval, Limit, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching};
+use crate::events::{Angle, Cap, Dates, Detector, Driven, Field, Fleet, Footprint, Frame, Interval, Limit, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching, Zone};
 use crate::frames::{Earth, EarthFrame, NutationGrid, TemeGrid};
 use crate::ground::Station;
 use crate::magnetic::MagneticModels;
+use crate::math::sphere::{Point, Region};
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::propagation::{Failure, Outcome};
@@ -128,8 +129,23 @@ impl<'a> Reader<'a> {
             34 => Measure::LatitudeRate,
             35 => Measure::LongitudeRate,
             36 => Measure::Magnetic { model: usize::try_from(self.int()?).ok()?, below: self.flag()?, limit: self.double()? },
+            37 => { let (margin, (region, cap)) = (self.double()?, self.region()?); Measure::Zone(Box::new(Zone::new(&region, cap, margin).ok()?)) }
+            38 => {
+                let body = Ellipsoid { radius: self.double()?, flattening: self.double()? };
+                let (step, field, (region, cap)) = (self.double()?, self.field()?, self.region()?);
+                if !(step > 0.0) { return None; }
+                Measure::Footprint(Box::new(Footprint::new(body, &region, cap, step, field).ok()?))
+            }
             _ => return None,
         })
+    }
+
+    /// A region on the unit sphere and the smallest cap around it.
+    fn region(&mut self) -> Option<(Region, Cap)> {
+        let tolerance = self.double()?;
+        let centre = Point { theta: self.double()?, phi: self.double()?, vector: self.vector()? };
+        let radius = self.double()?;
+        Some((Region::from_numbers(&self.list(Self::double)?, tolerance)?, Cap { centre, radius }))
     }
 
     pub fn detector(&mut self) -> Option<Detector> {

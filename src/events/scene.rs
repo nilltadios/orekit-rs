@@ -294,6 +294,13 @@ impl<'a> View<'a> {
         }
     }
 
+    /// From the Earth-fixed frame to the axes of the satellite.
+    pub fn from_ground(&self) -> Rotation {
+        let back = self.sky.itrf(self.scene).rotation.revert();
+        let own = if self.own == Frame::Teme { back.compose(self.sky.teme(self.scene).revert(), Convention::FrameTransform) } else { back };
+        own.compose(self.attitude(), Convention::FrameTransform)
+    }
+
     /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation unless they
     /// are `frozen`.
     pub fn attitude(&self) -> Rotation {

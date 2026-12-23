@@ -34,6 +34,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
+  [[ $test == Event && $2 =~ zone|boundary ]] && cases="150 region,footprint"
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -474,6 +475,21 @@ try Event $m "threshold: 1.0e-10" "threshold: 1.0e-6"
 m=src/events/live.rs
 try Event $m "is_none_or(|k| k.0 != year)" "is_none()"
 try Event $m "if *below { point.altitude = 0.0; }" ""
+m=src/events/zone.rs
+try Event $m "if crude - self.margin > fast::max(self.margin.abs(), 0.01) { return crude - self.margin; }" ""
+try Event $m "self.boundary.offset(p) - self.margin" "self.boundary.offset(p) + self.margin"
+try Event $m "let n = (edge.length * body.radius / step).ceil();" "let n = (edge.length * body.radius / step).floor();"
+try Event $m "Aiming::diverted(cap.centre.opposite())" "Aiming::diverted(cap.centre)"
+try Event $m "points.extend(Tessellator" "points = Vec::new(); points.extend(Tessellator"
+try Event $m "< -0.01 { return PI; }" "< 0.01 { return PI; }"
+try Event $m "if sight.dot(*zenith) <= 0.0" "if true"
+m=src/math/sphere/boundary.rs
+try Event $m "if inside == Some(true) { -nearest } else { nearest }" "nearest"
+try Event $m "self.approach(far, p, nearest, inside);" ""
+try Event $m "if distance < *nearest { *nearest = distance; }" "*nearest = distance;"
+try Event $m "if parts().any(|c| c.arcs.iter()" "if parts().all(|c| c.arcs.iter()"
+try Event $m "for (part, reversed) in [(&border.inner, false), (&border.outer, true)]" "for (part, reversed) in [(&border.inner, false)]"
+try Event $m "edges[previous].edge.length += own.length;" ""
 m=src/crd/write.rs
 try Crd $m "t.second.attos >= 500_000_000_000_000_000" "t.second.attos >= 0"
 try Crd $m "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (1, 1.0e-3)" "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (2, 1.0e-3)"

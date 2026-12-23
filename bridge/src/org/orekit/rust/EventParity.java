@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.geometry.spherical.twod.*;
 import org.hipparchus.ode.events.Action;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
@@ -337,6 +338,22 @@ public final class EventParity {
             org.orekit.frames.Frame f = p == null ? itrf : w.topo(p);
             return new Both(h -> new GroundFieldOfViewDetector(f, see.java).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, see.rust));
         });
+        KINDS.put("region below", w -> {
+            SphericalPolygonsSet zone = region(w, w.between(0.02, 1.2));
+            double margin = w.r.nextBoolean() ? 0 : w.angle(0.05);
+            return new Both(h -> new GeographicZoneDetector(earth, zone, margin).withDetectionSettings(w.s).withHandler(h), Measure.zone(zone, margin));
+        });
+        KINDS.put("footprint", w -> {
+            // Orekit's points vary for some regions (F176)
+            for (int k = 0; ; k++) {
+                double size = w.between(0.02, 0.3), step = size * 6.4e6 * w.between(0.1, 0.5);
+                SphericalPolygonsSet zone = region(w, size);
+                List<String> samples = Stream.generate(() -> sampled(zone, step)).limit(4).distinct().toList();
+                if (samples.size() > 1 || samples.getFirst().isEmpty()) continue;
+                Seeing see = seeing(w, w.r.nextBoolean() ? Vector3D.PLUS_K : direction(w), w.between(0.05, 1.2), w.angle(0.05));
+                return new Both(h -> new FootprintOverlapDetector(see.java, earth, zone, step).withDetectionSettings(w.s).withHandler(h), Measure.footprint(see.rust, earth, zone, step));
+            }
+        });
         KINDS.put("adjustable interval", w -> {
             // the comparison of the drivers has those that are refused
             Adjusted a = java.util.stream.Stream.generate(() -> adjusted(w.r, w::date, w.to.durationFrom(w.from))).filter(x -> !x.refused).findFirst().orElseThrow();
@@ -395,8 +412,26 @@ public final class EventParity {
         while (true) { Both b = any.apply(w); if (!attitude(b.java.apply(new ContinueOnEvent()))) return b; }
     }
     static boolean attitude(EventDetector d) {
-        return d instanceof FieldOfViewDetector || d instanceof BooleanDetector b && b.getDetectors().stream().anyMatch(EventParity::attitude)
+        return d instanceof FieldOfViewDetector || d instanceof FootprintOverlapDetector || d instanceof BooleanDetector b && b.getDetectors().stream().anyMatch(EventParity::attitude)
             || d instanceof DetectorModifier m && attitude(m.getDetector()) || d instanceof EventSlopeFilter<?> f && attitude(f.getDetector());
+    }
+
+    /** A region on the ground, sometimes of several parts or with a hole. */
+    private static SphericalPolygonsSet region(World w, double size) {
+        S2Point centre = TessellationParity.point(w.r);
+        var zone = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, centre, size, 3 + w.r.nextInt(6), w.r.nextInt(3) == 0 ? 0 : 0.7));
+        if (w.r.nextInt(3) > 0) return zone;
+        boolean hole = w.r.nextBoolean();
+        var other = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, TessellationParity.away(centre, hole ? 0 : w.between(0, 2 * size), 1), 0.4 * size, 5, 0.3));
+        return TessellationParity.combine(hole ? RustTessellation.Operation.DIFFERENCE : RustTessellation.Operation.UNION, zone, other);
+    }
+
+    /** The points of a footprint, or nothing if Orekit cannot make them. */
+    private static String sampled(SphericalPolygonsSet zone, double step) {
+        try {
+            var points = new org.orekit.models.earth.tessellation.EllipsoidTessellator(earth, new org.orekit.models.earth.tessellation.DivertedSingularityAiming(zone), 1).sample(zone, step, step);
+            return points.stream().flatMap(List::stream).map(p -> p.getLatitude() + " " + p.getLongitude()).sorted().toList().toString();
+        } catch (OrekitException e) { return ""; }
     }
 
     /** A detector with its answer to events. */
