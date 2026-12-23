@@ -107,13 +107,29 @@ public final class RustPropagation {
         }
     }
 
-    /** What runs the propagations. Its result is negative if it refuses the settings (-1), the manoeuvres (-2) or the parameters (-3). */
+    /** What runs the propagations. Its result is negative if it refuses the settings (-1), the manoeuvres (-2), the parameters (-3) or the forces (-4). */
     interface Call { long run(MemorySegment settings, long n, MemorySegment jobs, long m, MemorySegment epochs, MemorySegment out, MemorySegment calls) throws Throwable; }
+
+    /** The settings as Rust reads them. */
+    static MemorySegment write(Arena arena, Settings set) {
+        MemorySegment t = arena.allocate(SETTINGS, 8);
+        t.set(ADDRESS, 0, set.gravity == null ? MemorySegment.NULL : set.gravity.handle);
+        t.set(ADDRESS, 8, set.ephemeris == null ? MemorySegment.NULL : set.ephemeris.handle);
+        t.set(ADDRESS, 16, set.weather == null ? MemorySegment.NULL : set.weather.handle);
+        double[] numbers = {set.mu, set.radius, set.flattening, set.minStep, set.maxStep, set.bulge};
+        MemorySegment.copy(numbers, 0, t, JAVA_DOUBLE, 24, 6);
+        int[] flags = {RustEphemeris.bits(set.bodies), set.relativity ? 1 : 0, set.fast ? 1 : 0, set.threads};
+        MemorySegment.copy(flags, 0, t, JAVA_INT, 72, 4);
+        t.set(ADDRESS, 88, set.tides == null ? MemorySegment.NULL : set.tides.handle);
+        int[] integrated = {RustElements.id(set.variables), RustElements.id(set.angle), set.elements ? 1 : 0};
+        MemorySegment.copy(integrated, 0, t, JAVA_INT, 96, 3);
+        return t;
+    }
 
     static Result run(Settings set, List<Job> jobs, List<AbsoluteDate> dates, Call call) {
         int n = jobs.size(), m = dates.size();
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment s = arena.allocate((long) JOB * n, 8), calls = arena.allocate(JAVA_LONG), out = arena.allocate(56L * n * m, 8), t = arena.allocate(SETTINGS, 8);
+            MemorySegment s = arena.allocate((long) JOB * n, 8), calls = arena.allocate(JAVA_LONG), out = arena.allocate(56L * n * m, 8), t = write(arena, set);
             for (int i = 0; i < n; i++) {
                 Job j = jobs.get(i);
                 MemorySegment o = s.asSlice((long) JOB * i, JOB);
@@ -129,19 +145,9 @@ public final class RustPropagation {
                 o.set(JAVA_DOUBLE, 216, j.dragArea);
                 o.set(JAVA_DOUBLE, 224, j.dragCoefficient);
             }
-            t.set(ADDRESS, 0, set.gravity == null ? MemorySegment.NULL : set.gravity.handle);
-            t.set(ADDRESS, 8, set.ephemeris == null ? MemorySegment.NULL : set.ephemeris.handle);
-            t.set(ADDRESS, 16, set.weather == null ? MemorySegment.NULL : set.weather.handle);
-            double[] numbers = {set.mu, set.radius, set.flattening, set.minStep, set.maxStep, set.bulge};
-            MemorySegment.copy(numbers, 0, t, JAVA_DOUBLE, 24, 6);
-            int[] flags = {RustEphemeris.bits(set.bodies), set.relativity ? 1 : 0, set.fast ? 1 : 0, set.threads};
-            MemorySegment.copy(flags, 0, t, JAVA_INT, 72, 4);
-            t.set(ADDRESS, 88, set.tides == null ? MemorySegment.NULL : set.tides.handle);
-            int[] integrated = {RustElements.id(set.variables), RustElements.id(set.angle), set.elements ? 1 : 0};
-            MemorySegment.copy(integrated, 0, t, JAVA_INT, 96, 3);
             MemorySegment epochs = RustTles.epochs(arena, dates);
             long failed = call.run(t, n, s, m, epochs, out, calls);
-            if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : failed == -2 ? "unknown manoeuvre" : "unknown or too many parameters");
+            if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : failed == -2 ? "unknown manoeuvre" : failed == -4 ? "unknown force, or no ephemeris for it" : "unknown or too many parameters");
             double[][] last = new double[n][];
             double[][][] sampled = new double[n][m][];
             for (int i = 0; i < n; i++) {

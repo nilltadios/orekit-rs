@@ -4,8 +4,12 @@ pub(crate) mod cartesian;
 mod circular;
 mod equinoctial;
 mod keplerian_partials;
+pub mod walker;
+mod orbit;
+pub(crate) mod smooth;
 pub use circular::Circular;
 pub use equinoctial::Equinoctial;
+pub use orbit::Orbit;
 
 use crate::math::fast::{self, asinh, atan, atan2, cbrt, normalize_angle, sin, sin_cos, sinh, tanh};
 use crate::math::lanes::{sum_of_products, Lanes};
@@ -161,6 +165,12 @@ pub trait Elements: Copy {
     /// The same, rounded as when Orekit converts a `CartesianOrbit` instead of coordinates.
     fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> { Self::from_state(p, v, mu, kind) }
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3);
+    /// What Orekit makes of a `CartesianOrbit`: elements with the kind of angle it keeps, and the position and velocity it then gives.
+    fn converted(p: Vector3, v: Vector3, mu: f64) -> Option<(Self, [Vector3; 2])> {
+        let k = Self::from_cartesian_orbit(p, v, mu, Anomaly::True)?;
+        let (p, v) = k.position_velocity(mu);
+        Some((k, [p, v]))
+    }
     /// The same orbit `dt` seconds later, with the kind of angle Orekit then uses.
     fn shifted(&self, mu: f64, dt: f64) -> Self;
     fn response(&self, mu: f64) -> Response;
@@ -241,6 +251,7 @@ fn axes([(sr, cr), (sp, cp), (si, ci)]: [(f64, f64); 3]) -> [Vector3; 2] {
 }
 
 impl Elements for Keplerian {
+    fn converted(p: Vector3, v: Vector3, mu: f64) -> Option<(Self, [Vector3; 2])> { Some((Self::from_cartesian_orbit(p, v, mu, Anomaly::Eccentric)?, [p, v])) }
     fn new([a, e, i, perigee, node, anomaly]: [f64; 6], kind: Anomaly) -> Self { Self { a, e, i, perigee, node, anomaly, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.e, self.i, self.perigee, self.node, self.anomaly] }
     fn angle(&self, kind: Anomaly) -> f64 { convert_anomaly(self.kind, self.anomaly, self.e, kind) }

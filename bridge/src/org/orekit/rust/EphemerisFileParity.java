@@ -163,7 +163,7 @@ public final class EphemerisFileParity {
         if (!want.equals("cannot be written")) written++;
     }
 
-    /** Whether a state can have a 0 with the sign that Orekit cannot write, NEW-11. */
+    /** Whether a state can have a 0 with the sign that Orekit cannot write, F136. */
     static boolean hasZero(IIRVVector v) {
         return Stream.of(v.getXPosition(), v.getYPosition(), v.getZPosition()).anyMatch(x -> x.value() == 0)
             || Stream.of(v.getXVelocity(), v.getYVelocity(), v.getZVelocity(), v.getSolarReflectivityCoefficient()).anyMatch(x -> x.value().equals(-0.0));

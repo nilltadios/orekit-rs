@@ -1,5 +1,6 @@
 //! Gravity field files in the SHM format of GFZ, the GRGS format, and those of the EGM and SHA models.
 use super::{index, number, GravityFile, Term, Varying};
+use crate::propagation::normalization::factors;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
 
 type Outcome<T = ()> = Result<T, String>;
@@ -19,11 +20,11 @@ pub enum GravityFormat {
     Sha,
 }
 
-/// Coefficients (C, S) by `index` with NaN where there is none, and drifts per year since a date.
-struct Table { degree: usize, order: usize, values: Vec<[f64; 2]>, drifts: Vec<[f64; 2]>, reference: Option<Epoch> }
+/// Coefficients (C, S) by `index` with NaN where there is none, and drifts per year since a date. They are normalized unless `plain`.
+struct Table { degree: usize, order: usize, plain: bool, values: Vec<[f64; 2]>, drifts: Vec<[f64; 2]>, reference: Option<Epoch> }
 
 impl Table {
-    fn new(degree: usize, order: usize) -> Self { Self { degree, order: order.min(degree), values: vec![[f64::NAN; 2]; index(degree + 1, 0)], drifts: Vec::new(), reference: None } }
+    fn new(degree: usize, order: usize) -> Self { Self { degree, order: order.min(degree), plain: false, values: vec![[f64::NAN; 2]; index(degree + 1, 0)], drifts: Vec::new(), reference: None } }
 
     /// Whether to read a coefficient; nothing if there is no such one.
     fn wants(&self, n: usize, m: usize) -> Option<bool> { (m <= n).then_some(n <= self.degree && m <= self.order) }
@@ -39,15 +40,18 @@ impl Table {
     }
 
     fn finish(self, mu: f64, radius: f64) -> Outcome<GravityFile> {
-        let Self { degree, order, mut values, drifts, reference } = self;
+        let Self { degree, order, plain, mut values, drifts, reference } = self;
         for n in 2..=degree {
             for m in 0..=n.min(order) { if values[index(n, m)][0].is_nan() { return Err(format!("coefficient {n}, {m} is missing")); } }
         }
+        let factors = if plain { factors(degree, order).ok_or("coefficients of such a degree need normalization")?.into_iter().enumerate().flat_map(|(n, mut row)| { row.resize(n + 1, 1.0); row }).collect() }
+            else { vec![1.0; values.len()] };
+        for (cs, f) in values.iter_mut().zip(&factors) { *cs = cs.map(|c| c * (1.0 / f)); }
         let mut varying = Vec::new();
         for (i, drift) in drifts.into_iter().enumerate().filter(|(_, d)| !d[0].is_nan()) {
             let base = std::mem::replace(&mut values[i], [0.0; 2]);
             let term = |cs, reference| vec![Term { cs, reference, span: None, rate: 0.0 }];
-            varying.push((i, Varying { base: term(base, reference), trend: term(drift.map(|d| d * (1.0 / JULIAN_YEAR)), None), ..Varying::default() }));
+            varying.push((i, Varying { base: term(base, reference), trend: term(drift.map(|d| d * (1.0 / JULIAN_YEAR / factors[i])), None), ..Varying::default() }));
         }
         Ok(GravityFile { mu, radius, degree, order, constant: values, varying })
     }
@@ -82,8 +86,8 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
             match tab[0] {
                 "EARTH" => constants = Some((number(tab.get(1)?)?, number(tab.get(2)?)?)),
                 "SHM" => {
-                    if table.is_some() || !line.to_lowercase().contains("fully normalized") { return None; }
-                    table = Some(Table::new(degree.min(tab.get(1)?.parse().ok()?), order));
+                    if table.is_some() { return None; }
+                    table = Some(Table { plain: !line.to_lowercase().contains("fully normalized"), ..Table::new(degree.min(tab.get(1)?.parse().ok()?), order) });
                 }
                 "GRCOF2" | "GRCOEF" | "GRDOTA" => {
                     let (table, drift) = (table.as_mut()?, tab[0] == "GRDOTA");

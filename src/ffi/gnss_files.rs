@@ -5,12 +5,12 @@ use crate::gnss::clock::ClockFile;
 use crate::gnss::combination::{Combination, Combined};
 use crate::gnss::observation::{uncompress, Observations};
 use crate::gnss::sinex::{BiasFile, Sinex};
-use crate::gnss::Records;
+use crate::gnss::{push_decimal, push_scientific, NavigationFile, Records};
 use crate::math::Vector3;
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
 
-pub enum GnssFile { Observations(Box<Observations>), Clocks(Box<ClockFile>), Antennas(AntennaFile), Stations(Box<Sinex>), Biases(Box<BiasFile>) }
+pub enum GnssFile { Observations(Box<Observations>), Clocks(Box<ClockFile>), Antennas(AntennaFile), Stations(Box<Sinex>), Biases(Box<BiasFile>), Navigation(Box<NavigationFile>) }
 
 unsafe fn text<'a>(text: *const u8, len: usize) -> std::borrow::Cow<'a, str> { String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }) }
 
@@ -26,7 +26,7 @@ unsafe fn explain(why: &str, reason: *mut u8, room: usize) {
 }
 
 /// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks,
-/// 2 for ANTEX, 3 for SINEX and 4 for SINEX biases, of which there may be several with a zero between them. On failure returns null and writes the reason, cut to
+/// 2 for ANTEX, 3 for SINEX, 4 for SINEX biases (several of these two, or one, with a zero between them) and 5 for RINEX navigation files. On failure returns null and writes the reason, cut to
 /// `room` bytes and followed by a zero, to `reason`.
 /// # Safety
 /// `bytes` must point to `len` bytes and `reason` to `room` bytes.
@@ -39,6 +39,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
         2 => AntennaFile::parse(&text).map(GnssFile::Antennas),
         3 => Sinex::parse_files(text.split('\0'), utc).map(|f| GnssFile::Stations(Box::new(f))),
         4 => BiasFile::parse_files(text.split('\0'), utc).map(|f| GnssFile::Biases(Box::new(f))),
+        5 => NavigationFile::parse(&text, utc, super::gnss::last_day(ctx)).map(|f| GnssFile::Navigation(Box::new(f))),
         _ => Err("unknown kind of file".into()),
     };
     match file {
@@ -63,12 +64,14 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_describe(file: &GnssFile, out: *mut
         GnssFile::Antennas(f) => f.describe(),
         GnssFile::Stations(f) => f.describe(),
         GnssFile::Biases(f) => f.describe(),
+        GnssFile::Navigation(f) => f.describe(),
     };
     unsafe { give(&text, out, room) }
 }
 
 /// A table of the file, which stays valid as long as the file; writes its size in bytes. Observations have 0 epochs, 1 events, 2 satellites
-/// of the rows, 3 starts of the rows, 4 values, 5 flags; clocks have 0 lines and 1 values.
+/// of the rows, 3 starts of the rows, 4 values, 5 flags; clocks have 0 lines and 1 values;
+/// navigation files have 0 messages with Keplerian elements, 1 those of GLONASS, 2 those of SBAS, and 3 to 5 the `gnss::Details` and the like that go with them.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_gnss_file_table(file: &GnssFile, table: i32, size: &mut i64) -> *const u8 {
     fn whole<T>(items: &[T]) -> (*const u8, usize) { (items.as_ptr().cast(), size_of_val(items)) }
@@ -81,10 +84,77 @@ pub extern "C" fn orekit_rs_gnss_file_table(file: &GnssFile, table: i32, size: &
         (GnssFile::Observations(f), 5) => whole(&f.flags),
         (GnssFile::Clocks(f), 0) => whole(&f.lines),
         (GnssFile::Clocks(f), 1) => whole(&f.values),
+        (GnssFile::Navigation(f), 0) => whole(&f.messages.broadcasts),
+        (GnssFile::Navigation(f), 1) => whole(&f.messages.glonass),
+        (GnssFile::Navigation(f), 2) => whole(&f.messages.sbas),
+        (GnssFile::Navigation(f), 3) => whole(&f.details),
+        (GnssFile::Navigation(f), 4) => whole(&f.glonass),
+        (GnssFile::Navigation(f), 5) => whole(&f.sbas),
         _ => (std::ptr::null(), 0),
     };
     *size = bytes as i64;
     start
+}
+
+/// Sets the format version in which a RINEX file is written.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_gnss_file_set_version(file: &mut GnssFile, version: f64) {
+    match file {
+        GnssFile::Observations(f) => f.header.version = version,
+        GnssFile::Clocks(f) => f.header.version = version,
+        GnssFile::Navigation(f) => f.header.version = version,
+        _ => {}
+    }
+}
+
+/// Writes a RINEX file. The clock of the receiver, for observations, is a polynomial of the time (s) since a date
+/// with `terms` coefficients, or none. Returns the text, to be freed with `orekit_rs_text_free`, and its length; on failure null, and the
+/// reason, cut to `room` bytes and followed by a zero.
+/// # Safety
+/// `clock` must point to `terms` numbers and `reason` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gnss_file_write(ctx: &Context, file: &GnssFile, reference: &Epoch, clock: *const f64, terms: usize, length: &mut i64, reason: *mut u8,
+    room: usize) -> *mut u8 {
+    let clock = if terms == 0 { &[] } else { unsafe { slice::from_raw_parts(clock, terms) } };
+    let bias = |date: Epoch| { let t = date.since(*reference); clock.iter().rev().copied().reduce(|sum, c| t * sum + c).unwrap_or(0.0) };
+    let utc = &ctx.earth.utc;
+    let text = match file {
+        GnssFile::Observations(f) => f.write(utc, if terms > 0 { Some(&bias) } else { None }),
+        GnssFile::Clocks(f) => f.write(utc),
+        GnssFile::Navigation(f) => f.write(utc, super::gnss::last_day(ctx)),
+        _ => Err("files of this kind cannot be written".into()),
+    };
+    unsafe { hand_over(text, length, reason, room) }
+}
+
+/// Gives a text to the caller, or the reason why there is none.
+/// # Safety
+/// `reason` must point to `room` bytes.
+pub(super) unsafe fn hand_over(text: Result<String, String>, length: &mut i64, reason: *mut u8, room: usize) -> *mut u8 {
+    match text {
+        Ok(text) => { *length = text.len() as i64; Box::into_raw(text.into_boxed_str().into_boxed_bytes()).cast() }
+        Err(why) => { unsafe { explain(&why, reason, room); } std::ptr::null_mut() }
+    }
+}
+
+/// # Safety
+/// `text` must be a text of `length` bytes from this library and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_text_free(text: *mut u8, length: usize) { drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(text, length)) }); }
+
+/// Writes numbers with the quick formatters, a line for each: in `width` characters with `precision` digits after the point, or with an
+/// exponent if `precision` is negative (`-` if that is not possible). Returns the length of the text, of which `room` bytes are written.
+/// # Safety
+/// `values` must point to `n` numbers and `out` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_format(width: i32, precision: i32, n: usize, values: *const f64, out: *mut u8, room: usize) -> i64 {
+    let mut text = String::new();
+    for &x in unsafe { slice::from_raw_parts(values, n) } {
+        if precision >= 0 { push_decimal(&mut text, x, width as usize, precision as usize); }
+        else if push_scientific(&mut text, x, width as usize).is_none() { text.push('-'); }
+        text.push('\n');
+    }
+    unsafe { give(&text, out, room) }
 }
 
 /// Uncompresses a Hatanaka compressed file into `out`, cut to `room` bytes. Returns the length of the whole text, or -1 after writing the

@@ -26,7 +26,8 @@ pub(crate) use eop_files::{row as bulletin_row, Row};
 pub use equinox::{gcrf_to_eme2000, gcrf_to_teme, teme_to_gcrf, teme_to_gcrf_static};
 pub use grid::{NutationGrid, TemeGrid};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
-pub use transform::Transform;
+pub use transform::{Chain, FullTransform, StaticTransform, Transform};
+pub(crate) use transform::between;
 
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::{Convention, Rotation, Vector3};

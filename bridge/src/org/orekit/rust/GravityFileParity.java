@@ -73,6 +73,8 @@ public final class GravityFileParity {
                 long values = 0, bad = 0;
                 for (int i = 0; i <= Math.max(6, copies * 50_000L / Math.max(50_000, text.length)); i++) {
                     byte[] file = i < 6 ? text : i % 2 == 0 ? EopFilesParity.changed(r, text) : EphemerisFileParity.damaged(text, r, 400);
+                    // the same numbers without normalization
+                    if (from.getValue() == RustGravity.Format.SHM && i % 7 >= 5) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("(?i)fully normalized", "as they are     ").getBytes(StandardCharsets.ISO_8859_1);
                     RustGravity.Format format = from.getValue() == RustGravity.Format.EGM && i % 2 == 1 ? RustGravity.Format.EGM_WGS84 : from.getValue();
                     int degree = new int[] {60, 4, 20, 5, 2, 120}[i % 6], order = new int[] {60, 4, 0, 2, 2, 10}[i % 6];
                     AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(31557600 * (60 * r.nextDouble() - 30));
@@ -82,7 +84,7 @@ public final class GravityFileParity {
                     String why = "";
                     try { got = RustGravity.read(format, file, degree, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                     outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                    if (want == null && got == null || got == null && (i < 6 ? why.contains("normalized") : stricter(why, new String(file, StandardCharsets.UTF_8)))) continue;
+                    if (want == null && got == null || got == null && i >= 6 && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
                     boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && want.order() == got.order();
                     if (want != null) values += want.cs().length;
                     if (same) for (int k = 0; k < want.cs().length; k++) same &= Double.compare(want.cs()[k], got.cs()[k]) == 0;
@@ -95,7 +97,7 @@ public final class GravityFileParity {
         return failures;
     }
 
-    /** Whether only Rust refuses a file for a good reason: SHM files without normalization are not ported, and Orekit skips coefficients whose order is above the degree. */
+    /** Whether only Rust refuses a file for a good reason: SHM files with two tables are not ported, and Orekit skips coefficients whose order is above the degree. */
     static boolean stricter(String why, String text) {
         if (!why.startsWith("cannot read line ")) return why.startsWith("there is no") || why.startsWith("there are no");
         String line = why.replaceFirst("cannot read line \\d+: ", "");

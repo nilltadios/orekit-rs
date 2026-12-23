@@ -1,45 +1,223 @@
-//! Measurements from stations.
+//! Measurements from stations and between satellites.
+use super::attitudes::lof;
+use super::environment::{refraction, troposphere};
 use super::Context;
 use crate::ellipsoid::Ellipsoid;
+use crate::ionosphere::Klobuchar;
 use crate::math::{Rotation, Vector3};
-use crate::measurements::{measure, measure_with_derivatives, Kind, Observer, Satellite};
+use crate::ground::Station;
+use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
+use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, Clock, Correction, Kind, Link, Observer, OneWay, Satellite};
 use crate::time::Epoch;
+use crate::troposphere::Weather;
+use std::slice;
 
-/// A measurement of a satellite in GCRF: `kind` 0 range, 1 range rate, 2 azimuth and elevation, 3 right ascension and declination.
+/// A correction of measurements, by number:
+/// 0 the troposphere with a `model` as for `orekit_rs_troposphere`, of which only 1, 2 and 3 are possible, and the wavelength in `given`;
+/// 1 refraction with `model` and `given` as for `orekit_rs_refraction`;
+/// 2 the ionosphere by Klobuchar's four coefficients alpha, four beta and the frequency (Hz);
+/// 3 parallactic refraction by the height of the troposphere and the index;
+/// 4 aberration by the velocity of the barycenter of the solar system;
+/// 5 the clock on board by `mu`; 6 what flattening adds, by `mu`, the coefficient and the radius of the Earth;
+/// 7 gravitational delay by `mu`;
+/// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1.
 #[repr(C)]
-pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4] }
+pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], weather: Weather }
 
-impl Measurement {
-    pub(super) fn kind(&self) -> Option<Kind> {
-        let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
+impl Effect {
+    pub(super) fn correction(&self) -> Option<Correction> {
+        let g = &self.given;
+        let antenna = |i: usize| {
+            let (c, [axes, inertial]) = (&g[7 * i..], self.lof[i]);
+            Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn: Rotation::new(c[3], c[4], c[5], c[6]), local: if axes < 0 { None } else { Some(lof(axes, inertial)?) } })
+        };
         Some(match self.kind {
-            0 => Kind::Range { two_way }, 1 => Kind::RangeRate { two_way }, 2 => Kind::AzimuthElevation { near },
-            3 => Kind::RaDec { near, axes: Rotation::new(q[0], q[1], q[2], q[3]) },
+            0 if (1..=3).contains(&self.model) => Correction::Troposphere(troposphere(self.model, g[0])?, self.weather),
+            1 => Correction::Refraction(refraction(self.model, g[0], g[1])?),
+            2 => Correction::Ionosphere(Klobuchar { alpha: [g[0], g[1], g[2], g[3]], beta: [g[4], g[5], g[6], g[7]] }, g[8]),
+            3 => Correction::ParallacticRefraction { height: g[0], index: g[1] },
+            4 => Correction::Aberration { barycenter: Vector3::new(g[0], g[1], g[2]) },
+            5 => Correction::ClockRelativity { mu: g[0] },
+            6 => Correction::ClockFlattening { mu: g[0], c20: g[1], radius: g[2] },
+            7 => Correction::Shapiro { mu: g[0] },
+            8 => Correction::Antennas(antenna(0)?, antenna(1)?),
             _ => return None,
         })
     }
-    pub(super) fn observer(&self, earth: Ellipsoid) -> Observer { Observer::new(earth, self.station[0], self.station[1], self.station[2]) }
+}
+
+/// All corrections that items share; each of them has `effects`, the number of its first one and how many it has.
+#[repr(C)]
+pub struct Effects { count: usize, items: *const Effect }
+
+impl Effects {
+    /// `None` if one of them is unknown.
+    /// # Safety
+    /// `items` must point to `count` items.
+    pub(super) unsafe fn all(&self) -> Option<Vec<Correction>> {
+        if self.count == 0 { return Some(Vec::new()); }
+        unsafe { slice::from_raw_parts(self.items, self.count) }.iter().map(Effect::correction).collect()
+    }
+}
+
+/// Those of one item, none if there are not that many.
+pub(super) fn some(all: &[Correction], [first, count]: [u32; 2]) -> &[Correction] { all.get(first as usize..(first + count) as usize).unwrap_or(&[]) }
+
+/// A measurement of a satellite in GCRF: `kind` 0 range, 1 range rate, 2 azimuth and elevation, 3 right ascension and declination,
+/// 4 turn-around range, 5 bistatic range, 6 its rate, 7 difference of arrival times, 8 of frequencies, 9 phase, 10 to 12 what
+/// [`one_way`] has as 0 to 2, measured by the satellite. Kinds 4 to 8 have a `second` station; `signal` is the frequency for 8, else wavelength and ambiguity.
+/// `clocks` are those of the satellite and both stations, `offsets` how far the stations are from their places to the east, to the north and up (m). Derivatives are wanted for
+/// those of the parameters whose bits are set in `chosen`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], signal: [f64; 2],
+    pub(super) clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2] }
+
+/// 0 range, 1 range rate, 2 phase.
+fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
+    Some(match kind { 0 => OneWay::Range, 1 => OneWay::RangeRate, 2 => OneWay::Phase { wavelength, ambiguity }, _ => return None })
+}
+
+fn vector([x, y, z]: [f64; 3]) -> Vector3 { Vector3::new(x, y, z) }
+
+fn observer(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3]) -> Observer { Observer::new(earth, latitude, longitude, altitude) }
+
+fn satellite(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock) -> Satellite {
+    let part = |j: usize| Vector3::new(s[j], s[j + 1], s[j + 2]);
+    Satellite { date, position: part(0), velocity: part(3), acceleration: part(6), mu, clock }
+}
+
+impl Measurement {
+    /// The same with the first angle within half a turn of another one.
+    pub(super) fn near(self, near: f64) -> Self { Self { near, ..self } }
+    pub(super) fn two_way(&self) -> bool { self.two_way != 0 }
+    pub(super) fn kind(&self, earth: Ellipsoid) -> Option<Kind> {
+        let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
+        let second = || observer(earth, self.second).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);
+        Some(match self.kind {
+            0 => Kind::Range { two_way }, 1 => Kind::RangeRate { two_way }, 2 => Kind::AzimuthElevation { near },
+            3 => Kind::RaDec { near, axes: Rotation::new(q[0], q[1], q[2], q[3]) },
+            4 => Kind::TurnAroundRange { second: second() },
+            5 => Kind::BistaticRange { emitter: second() },
+            6 => Kind::BistaticRangeRate { emitter: second() },
+            7 => Kind::ArrivalTime { second: second() },
+            8 => Kind::ArrivalFrequency { second: second(), frequency: self.signal[0] },
+            9 => Kind::Phase { wavelength: self.signal[0], ambiguity: self.signal[1] },
+            kind => Kind::OneWay(one_way(kind - 10, self.signal)?),
+        })
+    }
+    /// The satellite with its state, but with the clock of the station.
+    pub(super) fn sender(&self, mu: f64) -> Satellite { satellite(self.state_date, &self.state, mu, self.clocks[1]) }
+    pub(super) fn observer(&self, earth: Ellipsoid) -> Observer { observer(earth, self.station).with_offset(vector(self.offsets[0])).with_clock(self.clocks[1]) }
 }
 
 /// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
-/// value followed by its derivatives with respect to the position and velocity. Returns 1 for an unknown kind.
+/// value followed by its derivatives with respect to the position and velocity and to the parameters of [`crate::measurements::PARAMETERS`]. Returns 1 for an unknown kind or effect.
 /// # Safety
-/// `items` must point to `n` items, and so must `partials`, or `out` if that is null.
+/// `items` must point to `n` items, `effects` to as many as it says, and so must `partials`, or `out` if that is null.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, out: *mut [f64; 2],
-    partials: *mut [[f64; 7]; 2]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, effects: &Effects,
+    out: *mut [f64; 2], partials: *mut [[f64; 23]; 2]) -> i32 {
+    let Some(all) = (unsafe { effects.all() }) else { return 1 };
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
-        let Some(kind) = m.kind() else { return 1 };
-        let observer = m.observer(Ellipsoid { radius, flattening });
-        let s = &m.state;
-        let satellite = Satellite { date: m.state_date, position: Vector3::new(s[0], s[1], s[2]), velocity: Vector3::new(s[3], s[4], s[5]), acceleration: Vector3::new(s[6], s[7], s[8]), mu };
+        let earth = Ellipsoid { radius, flattening };
+        let Some(kind) = m.kind(earth) else { return 1 };
+        let (observer, satellite, corrections) = (m.observer(earth), satellite(m.state_date, &m.state, mu, m.clocks[0]), some(&all, m.effects));
         if partials.is_null() {
-            unsafe { *out.add(i) = measure(kind, &ctx.earth, &observer, &satellite, m.date).unwrap_or([f64::NAN; 2]) };
+            unsafe { *out.add(i) = measure_corrected(kind, &ctx.earth, &observer, &satellite, m.date, corrections).unwrap_or([f64::NAN; 2]) };
         } else {
-            unsafe { *partials.add(i) = measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).unwrap_or([[f64::NAN; 7]; 2]) };
+            let rows = if m.chosen == 0 && corrections.is_empty() { measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).map(|rows| rows.map(extended)) }
+                else { measure_corrected_with_parameters(kind, &ctx.earth, &observer, &satellite, m.date, corrections, m.chosen as u32) };
+            unsafe { *partials.add(i) = rows.unwrap_or([[f64::NAN; 23]; 2]) };
         }
     }
     0
+}
+
+/// Which of `n` measurements to keep: those whose satellite is not below the elevation `threshold` (rad) if `limits` is null, or else those whose `observed`
+/// values differ from the expected ones by no more than their two `limits`. `keep` gets 1 or 0, or -1 where Orekit finds no orbit. Returns 1 for an unknown kind.
+/// # Safety
+/// `items` and `keep` must point to `n` items, and so must `observed` and `limits` unless they are null.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_filter_measurements(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, threshold: f64, observed: *const [f64; 2],
+    limits: *const [f64; 2], keep: *mut i32) -> i32 {
+    for i in 0..n {
+        let m = unsafe { &*items.add(i) };
+        let earth = Ellipsoid { radius, flattening };
+        let Some(kind) = m.kind(earth) else { return 1 };
+        let satellite = satellite(m.state_date, &m.state, mu, m.clocks[0]);
+        let kept = if limits.is_null() { Some(is_above(threshold, &ctx.earth, &Station::new(&earth, m.station[0], m.station[1], m.station[2]), &[satellite])) }
+            else { is_close(unsafe { *observed.add(i) }, unsafe { *limits.add(i) }, kind, &ctx.earth, &m.observer(earth), &satellite, m.date) };
+        unsafe { *keep.add(i) = kept.map_or(-1, i32::from) };
+    }
+    0
+}
+
+/// With zeros behind.
+fn extended<const N: usize, const M: usize>(row: [f64; N]) -> [f64; M] { std::array::from_fn(|i| row.get(i).copied().unwrap_or(0.0)) }
+
+/// What the first of two satellites in GCRF measures: `kind` as for [`one_way`].
+/// `chosen` tells for which of the three terms of each clock and the ambiguity derivatives are wanted.
+/// `way` is 0 for a signal of the other one, 1 for one that the other one returns (ranges only), 2 for one of a satellite on a known orbit.
+#[repr(C)]
+pub struct Between { kind: i32, way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2], signal: [f64; 2], clocks: [Clock; 2], chosen: u64, effects: [u32; 2] }
+
+/// The values of `n` measurements between satellites, which are not numbers where Orekit finds no orbit. Or in `partials`, each value followed by its derivatives with
+/// respect to the position and velocity of both satellites, zero for one on a known orbit, and the seven parameters. Returns 1 for an unknown kind or effect.
+/// # Safety
+/// `items` must point to `n` items, `effects` to as many as it says, and so must `partials`, or `out` if that is null.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Between, effects: &Effects, out: *mut f64, partials: *mut [f64; 20]) -> i32 {
+    let Some(all) = (unsafe { effects.all() }) else { return 1 };
+    let ellipsoid = Ellipsoid { radius, flattening };
+    for i in 0..n {
+        let m = unsafe { &*items.add(i) };
+        let Some(kind) = one_way(m.kind, m.signal) else { return 1 };
+        let corrections = some(&all, m.effects);
+        let [local, remote] = [0, 1].map(|k| satellite(m.state_dates[k], &m.states[k], mu, m.clocks[k]));
+        if m.way == 2 {
+            let sender = |d: Epoch| remote.after(d.since(remote.date));
+            if partials.is_null() {
+                unsafe { *out.add(i) = measure_from_corrected(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, corrections).unwrap_or(f64::NAN) };
+            } else {
+                let mut row = [0.0; 20];
+                let all = measure_from_corrected_with_derivatives(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, corrections, m.chosen as u32).unwrap_or([f64::NAN; 14]);
+                row[..7].copy_from_slice(&all[..7]);
+                row[13..].copy_from_slice(&all[7..]);
+                unsafe { *partials.add(i) = row };
+            }
+            continue;
+        }
+        let kind = if kind == OneWay::Range { Link::Range { two_way: m.way == 1 } } else { Link::OneWay(kind) };
+        if partials.is_null() {
+            unsafe { *out.add(i) = measure_link_corrected(kind, [&local, &remote], m.date, corrections).unwrap_or(f64::NAN) };
+        } else {
+            let row = if m.chosen == 0 && corrections.is_empty() { measure_link_with_derivatives(kind, [&local, &remote], m.date).map(extended) } else { measure_link_corrected_with_parameters(kind, [&local, &remote], m.date, corrections, m.chosen as u32) };
+            unsafe { *partials.add(i) = row.unwrap_or([f64::NAN; 20]) };
+        }
+    }
+    0
+}
+
+/// Two ends of a signal and the dipoles of the antennas there, all in GCRF. With `on_ground`, those of the receiver are east and north of the `station` at `date`.
+#[repr(C)]
+pub struct Turn { ends: [[f64; 3]; 2], dipoles: [[[f64; 3]; 2]; 2], on_ground: i64, date: Epoch, station: [f64; 3] }
+
+/// The wind-up (rad) for each of `n` signals between the same antennas, one after the other.
+/// # Safety
+/// `items` and `out` must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_wind_up(ctx: &Context, radius: f64, flattening: f64, n: usize, items: *const Turn, out: *mut f64) {
+    let mut angle = 0.0;
+    for i in 0..n {
+        let t = unsafe { &*items.add(i) };
+        let mut dipoles = t.dipoles.map(|d| d.map(vector));
+        if t.on_ground != 0 { dipoles[1] = observer(Ellipsoid { radius, flattening }, t.station).dipoles(&ctx.earth, t.date); }
+        angle = wind_up(t.ends.map(vector), dipoles, angle);
+        unsafe { *out.add(i) = angle };
+    }
 }

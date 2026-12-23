@@ -1,15 +1,25 @@
-//! Measurements of a satellite from a station on the ground, with the time the signal travels: ranges, range rates and angles.
+//! Measurements of a satellite from one or two stations on the ground, or from another satellite, with the time the signal travels.
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
 mod correction;
+mod filtering;
+pub mod generation;
+mod links;
+mod oneway;
 mod partials;
-pub use correction::Correction;
-pub(crate) use partials::estimate;
-pub use partials::measure_with_derivatives;
+mod passage;
+pub use correction::{measure_corrected, measure_corrected_with_parameters, Antenna, Correction};
+pub use correction::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
+pub use filtering::{is_close, is_above};
+pub use links::{measure_link, measure_link_with_derivatives, measure_link_with_parameters, Link};
+pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
+pub(crate) use correction::estimate_corrected;
+pub use partials::{measure_with_derivatives, measure_with_parameters, PARAMETERS};
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Earth, Transform};
 use crate::ground::Station;
 use crate::math::fast::{asin, atan2, normalize_angle, sin_cos};
+use crate::math::gradient::Real;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::cartesian;
 use crate::time::Epoch;
@@ -18,15 +28,35 @@ use crate::time::Epoch;
 pub const C: f64 = 299_792_458.0;
 const PER_C: f64 = 1.0 / C;
 
+/// How much a clock is ahead (s): the coefficients of 1, t and t² for the time t (s) since `reference`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Clock { pub reference: Epoch, pub terms: [f64; 3] }
+
+impl Clock {
+    pub const PERFECT: Self = Self { reference: Epoch::J2000, terms: [0.0; 3] };
+    fn offset(&self, date: Epoch) -> f64 { ahead(self.terms, date.since(self.reference)) }
+    fn rate(&self, date: Epoch) -> f64 { faster(self.terms, date.since(self.reference)) }
+    /// The same with other terms, numbered from `first`: `now` gives each from its number and what it is here.
+    pub(crate) fn changed(self, first: usize, now: &impl Fn(usize, f64) -> f64) -> Self { Self { terms: std::array::from_fn(|i| now(first + i, self.terms[i])), ..self } }
+    /// When it really is that late.
+    fn correct(&self, date: Epoch) -> Epoch { date.shifted(-self.offset(date)) }
+}
+
+fn ahead<T: Real>([a, b, c]: [T; 3], t: T) -> T { (c * t + b) * t + a }
+/// Rate of [`ahead`].
+fn faster<T: Real>([_, b, c]: [T; 3], t: T) -> T { c * 2.0 * t + b }
+
 /// A satellite in GCRF. Its acceleration may be left at zero if there are no forces but the central attraction.
 #[derive(Clone, Copy, Debug)]
-pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64 }
+pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64, pub clock: Clock }
 
 impl Satellite {
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> { self.after(date.since(self.date)).map(|s| (s.position, s.velocity)) }
 
-    fn after(&self, dt: f64) -> Option<Self> {
+    /// All of it `dt` seconds later.
+    pub fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
         if dt == 0.0 { return Some(Self { date, ..*self }); }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
@@ -36,6 +66,17 @@ impl Satellite {
         let position = other.scale(dt * dt / 2.0) + p;
         let r2 = position.norm_sq();
         Some(Self { date, position, velocity: other.scale(dt) + v, acceleration: other + p.scale(-self.mu / (r2 * r2.sqrt())), ..*self })
+    }
+    /// The central attraction if no acceleration is given.
+    fn whole_acceleration(&self) -> Vector3 {
+        if self.acceleration.norm_sq() != 0.0 { return self.acceleration; }
+        let r2 = self.position.norm_sq();
+        self.position.scale(-self.mu / (r2 * r2.sqrt()))
+    }
+    /// Position and velocity after `dt` seconds with the same acceleration all the way, instead of on an orbit.
+    fn straight(&self, dt: f64) -> (Vector3, Vector3) {
+        let a = self.whole_acceleration();
+        (Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.position, self.velocity, a]), Vector3::combine([1.0, dt], [self.velocity, a]))
     }
     /// The date a state has after a shift to `date`, which goes through a rounded number of seconds.
     fn stamp(&self, date: Epoch) -> Epoch { self.date.shifted(date.since(self.date)) }
@@ -49,18 +90,36 @@ fn has_other_forces(p: Vector3, a: Vector3, mu: f64) -> bool {
     known && (a + p.normalize().scale(mu)).norm() > tolerance
 }
 
-/// A station that measures, with a perfect clock.
-#[derive(Clone, Copy, Debug)]
-pub struct Observer { station: Station, origin: Vector3, ellipsoid: Ellipsoid }
+/// A station that measures. It stands `offset` (m) to the east, to the north and up from its `base`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Observer { base: Station, offset: Vector3, station: Station, origin: Vector3, ellipsoid: Ellipsoid, clock: Clock }
 
 impl Observer {
-    /// From geodetic coordinates, which go to Earth-fixed ones and back first, since Orekit adds offsets to those.
+    /// With a perfect clock.
     pub fn new(ellipsoid: Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
         let base = Station::new(&ellipsoid, latitude, longitude, altitude);
-        let origin = base.rotation.apply_inverse(-base.rotation.apply(base.offset));
-        let p = ellipsoid.geodetic(origin);
-        Self { station: Station::new(&ellipsoid, p.latitude, p.longitude, p.altitude), origin, ellipsoid }
+        Self { base, offset: Vector3::ZERO, station: base, origin: Vector3::ZERO, ellipsoid, clock: Clock::PERFECT }.with_offset(Vector3::ZERO)
     }
+
+    pub fn with_clock(self, clock: Clock) -> Self { Self { clock, ..self } }
+
+    /// The same station so far (m) to the east, to the north and up from the place that it was made for.
+    pub fn with_offset(self, offset: Vector3) -> Self {
+        let origin = self.base.rotation.apply_inverse(offset + self.center());
+        let p = self.ellipsoid.geodetic(origin);
+        Self { offset, station: Station::new(&self.ellipsoid, p.latitude, p.longitude, p.altitude), origin, ..self }
+    }
+
+    /// The same with another clock and offset, see [`Clock::changed`].
+    fn changed(self, first: usize, now: &impl Fn(usize, f64) -> f64) -> Self {
+        let [x, y, z] = [self.offset.x, self.offset.y, self.offset.z];
+        let offset = Vector3::new(now(first + 3, x), now(first + 4, y), now(first + 5, z));
+        let other = self.with_clock(self.clock.changed(first, now));
+        if offset == self.offset { other } else { other.with_offset(offset) }
+    }
+
+    /// From the center of the Earth to the base, along the axes there.
+    fn center(&self) -> Vector3 { -self.base.rotation.apply(self.base.offset) }
 
     /// Position and velocity in GCRF.
     fn at(&self, earth: &Earth, date: Epoch) -> (Vector3, Vector3) {
@@ -69,7 +128,22 @@ impl Observer {
     }
 }
 
-/// What is measured; `date` is when the signal arrives at the station.
+/// A measurement with other values of its [`PARAMETERS`], see [`Clock::changed`].
+pub(crate) fn changed(kind: Kind, observer: Observer, now: &impl Fn(usize, f64) -> f64) -> (Kind, Observer) {
+    let kind = match kind {
+        Kind::TurnAroundRange { second } => Kind::TurnAroundRange { second: second.changed(9, now) },
+        Kind::BistaticRange { emitter } => Kind::BistaticRange { emitter: emitter.changed(9, now) },
+        Kind::BistaticRangeRate { emitter } => Kind::BistaticRangeRate { emitter: emitter.changed(9, now) },
+        Kind::ArrivalTime { second } => Kind::ArrivalTime { second: second.changed(9, now) },
+        Kind::ArrivalFrequency { second, frequency } => Kind::ArrivalFrequency { second: second.changed(9, now), frequency },
+        Kind::Phase { wavelength, ambiguity } => Kind::Phase { wavelength, ambiguity: now(15, ambiguity) },
+        Kind::OneWay(kind) => Kind::OneWay(kind.changed(now)),
+        _ => kind,
+    };
+    (kind, observer.changed(3, now))
+}
+
+/// What is measured; `date` is when the signal arrives at the station, by its clock.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     /// Distance (m), or half the way of a signal that the satellite returns.
@@ -80,16 +154,47 @@ pub enum Kind {
     AzimuthElevation { near: f64 },
     /// Right ascension and declination in the frame that `axes` leads to from GCRF, the first within half a turn of `near`.
     RaDec { near: f64, axes: Rotation },
+    /// Half the way of a signal from the station by the satellite to the second station and back the same way (m).
+    TurnAroundRange { second: Observer },
+    /// Way of a signal from the emitter by the satellite to the station (m).
+    BistaticRange { emitter: Observer },
+    /// Rate of the same (m/s).
+    BistaticRangeRate { emitter: Observer },
+    /// How much later a signal of the satellite arrives at the station than at the second one (s).
+    ArrivalTime { second: Observer },
+    /// How much higher its frequency is there (Hz), if the satellite sends at `frequency`.
+    ArrivalFrequency { second: Observer, frequency: f64 },
+    /// Distance in cycles, of which the first `ambiguity` are unknown to the station.
+    Phase { wavelength: f64, ambiguity: f64 },
+    /// What the satellite itself measures of a signal of the station.
+    OneWay(OneWay),
 }
 
 /// Seconds a signal needs from where `emitter` was to `receiver`. `guess` is an estimate of when it left, `offset` seconds before it
 /// arrived. `warm` counts one more iteration, as Orekit does when it starts from a known solution.
 fn delay(receiver: Vector3, guess: Epoch, offset: f64, warm: bool, emitter: impl Fn(Epoch) -> Option<Vector3>) -> Option<f64> {
+    settle(receiver, offset, warm, |shift| emitter(guess.shifted(shift)))
+}
+
+/// The same without an estimate, for a signal that arrives at `date`.
+fn first(receiver: Vector3, date: Epoch, emitter: impl Fn(Epoch) -> Option<Vector3>) -> Option<f64> {
+    let guess = date.shifted(-(receiver - emitter(date)?).norm() * PER_C);
+    delay(receiver, guess, date.since(guess), false, emitter)
+}
+
+/// Seconds a signal that leaves `emitter` at `date` needs to where `receiver` is then.
+fn arrival(emitter: Vector3, date: Epoch, receiver: impl Fn(Epoch) -> Option<Vector3>) -> Option<f64> {
+    let guess = date.shifted((receiver(date)? - emitter).norm() * PER_C);
+    settle(emitter, guess.since(date), false, |shift| receiver(guess.shifted(-shift)))
+}
+
+/// Travel time between one `end` and the `other`, which is asked for where it was, given how much shorter the time is than `offset`.
+fn settle(end: Vector3, offset: f64, warm: bool, other: impl Fn(f64) -> Option<Vector3>) -> Option<f64> {
     let (mut delay, mut previous) = (offset, 0.0_f64);
     for count in usize::from(warm).. {
         if count != 0 && (count > 10 || (previous - delay).abs() <= 2.0 * ulp(delay)) { break; }
         previous = delay;
-        delay = receiver.distance(emitter(guess.shifted(offset - delay))?) * PER_C;
+        delay = end.distance(other(offset - delay)?) * PER_C;
     }
     Some(delay)
 }
@@ -103,30 +208,54 @@ impl Signal<'_> {
     fn position(&self, date: Epoch) -> Option<Vector3> { Some(self.satellite.at(date)?.0) }
 
     /// Travel time from the satellite, without an estimate.
-    fn first(&self) -> Option<f64> {
-        let guess = self.date.shifted(-(self.receiver - self.position(self.date)?).norm() * PER_C);
-        self.from(guess, false)
-    }
+    fn first(&self) -> Option<f64> { first(self.receiver, self.date, |d| self.position(d)) }
 
     fn from(&self, guess: Epoch, warm: bool) -> Option<f64> { delay(self.receiver, guess, self.date.since(guess), warm, |d| self.position(d)) }
 
     /// Travel times from the station to the satellite and back, given when the signal left both of them.
-    fn return_trip(&self, back: Epoch, start: Option<Epoch>, warm: bool, station: impl Fn(Epoch) -> Vector3) -> Option<[f64; 2]> {
+    fn return_trip(&self, back: Epoch, start: Option<Epoch>, warm: bool, station: impl Fn(Epoch) -> Option<Vector3>) -> Option<[f64; 2]> {
         let second = self.from(back, warm)?;
         let relay = self.date.shifted(-second);
         let guess = start.unwrap_or(relay);
-        Some([delay(self.position(relay)?, guess, relay.since(guess), warm, |d| Some(station(d)))?, second])
+        Some([delay(self.position(relay)?, guess, relay.since(guess), warm, station)?, second])
+    }
+
+    /// Travel times, the last one first, of a signal that comes back the way it went: from the station by the satellite to the `second` station.
+    /// `late` is how long after the state of the satellite it comes back.
+    fn turn_around(&self, late: f64, station: impl Fn(Epoch) -> Option<Vector3>, second: impl Fn(Epoch) -> Option<Vector3>) -> Option<[f64; 4]> {
+        let satellite = self.satellite;
+        let down = self.from(satellite.date, false)?;
+        let dt = late - down;
+        let back = satellite.after(dt)?;
+        let up = first(back.position, back.date, &second)?;
+        let turn = self.date.shifted(-(down + up));
+        let out = Signal { satellite, date: turn, receiver: second(turn)? }.from(back.date, false)?;
+        let there = satellite.after(dt - up - out)?;
+        let guess = self.date.shifted(-2.0 * (up + down));
+        Some([down, up, out, delay(there.position, guess, there.date.since(guess), false, station)?])
+    }
+
+    /// When a signal left the satellite, and how long it then went to the `second` station.
+    fn passing(&self, second: impl Fn(Epoch) -> Option<Vector3>) -> Option<(Epoch, f64)> {
+        let sent = self.date.shifted(-self.first()?);
+        Some((sent, arrival(self.position(sent)?, sent, second)?))
     }
 }
 
 /// The measurement that `satellite` should give at `date`: one number, or two angles. `None` if the orbit cannot be followed.
 pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<[f64; 2]> {
+    let measured = date;
+    let date = observer.clock.correct(date);
     let (receiver, receiver_velocity) = observer.at(earth, date);
     let signal = Signal { satellite, date, receiver };
     let one = |x: f64| Some([x, 0.0]);
-    let station = |d: Epoch| observer.at(earth, d).0;
+    let place = |o: &Observer, d: Epoch| Some(o.at(earth, d).0);
+    let station = |d: Epoch| place(observer, d);
     match kind {
-        Kind::Range { two_way: false } => one(date.since(satellite.stamp(date.shifted(-signal.first()?))) * C),
+        Kind::Range { two_way: false } => {
+            let emission = satellite.stamp(date.shifted(-signal.first()?));
+            one((observer.clock.offset(date) - satellite.clock.offset(emission) + date.since(emission)) * C)
+        }
         Kind::Range { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, false, station)?;
             one(date.since(date.shifted(-down).shifted(-up)) * C / 2.0)
@@ -134,7 +263,7 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
         Kind::RangeRate { two_way: false } => {
             let emission = satellite.stamp(date.shifted(-signal.first()?));
             let (p, v) = satellite.at(date.shifted(-signal.from(emission, true)?))?;
-            one((receiver_velocity - v).dot((receiver - p).normalize()))
+            one((receiver_velocity - v).dot((receiver - p).normalize()) + (observer.clock.rate(date) - satellite.clock.rate(emission)) * C)
         }
         Kind::RangeRate { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, false, station)?;
@@ -160,17 +289,53 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?.normalize());
             Some([wrap(sight.alpha(), near), sight.delta()])
         }
+        Kind::TurnAroundRange { second } => {
+            let [down, up, out, start] = signal.turn_around(measured.since(satellite.date), station, |d| place(&second, d))?;
+            one(((down + up) + (out + start)) * (0.5 * C))
+        }
+        Kind::BistaticRange { emitter } => {
+            let [up, down] = signal.return_trip(date, None, false, |d| place(&emitter, d))?;
+            let transit = date.shifted(-down);
+            let start = transit.shifted(-up);
+            one((transit.since(start) + date.since(transit) + observer.clock.offset(date) - emitter.clock.offset(start)) * C)
+        }
+        Kind::BistaticRangeRate { emitter } => {
+            let place = |d: Epoch| place(&emitter, d);
+            let [up, down] = signal.return_trip(date, None, false, place)?;
+            let transit = date.shifted(-down);
+            let [up, down] = signal.return_trip(transit, Some(transit.shifted(-up)), false, place)?;
+            let transit = date.shifted(-down);
+            let (p, v) = satellite.at(transit)?;
+            let (q, w) = emitter.at(earth, transit.shifted(-up));
+            one((receiver - p).normalize().dot(receiver_velocity - v) + (q - p).normalize().dot(w - v))
+        }
+        Kind::ArrivalTime { second } => {
+            let (sent, time) = signal.passing(|d| place(&second, d))?;
+            one(later([observer, &second], date, sent, sent.shifted(time)))
+        }
+        Kind::ArrivalFrequency { second, frequency } => {
+            let (sent, time) = signal.passing(|d| place(&second, d))?;
+            let there = sent.shifted(time);
+            let (p, v) = satellite.at(sent)?;
+            let rate = |(q, w): (Vector3, Vector3)| (q - p).normalize().dot(w - v);
+            let change = rate((receiver, receiver_velocity)) - rate(second.at(earth, there));
+            // Orekit takes the station where the signal arrives first for the station itself (F188 in docs/UPSTREAM-FINDINGS.md)
+            let change = if later([observer, &second], date, sent, there) > 0.0 { -change } else { change };
+            one(change * (-frequency / C))
+        }
+        Kind::Phase { wavelength, ambiguity } => {
+            let time = signal.from(satellite.date, false)?;
+            one((time + observer.clock.offset(measured) - satellite.clock.offset(satellite.date)) * (C / wavelength) + ambiguity)
+        }
+        Kind::OneWay(kind) => {
+            one(kind.value(oneway::way(satellite, measured, &observer.clock, |d| Some(observer.at(earth, d)))?, kind.ambiguity()))
+        }
     }
 }
 
-/// Seconds from the date of the satellite's state to when it sent or returned the signal, first found without an estimate.
-pub(crate) fn emission(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<f64> {
-    let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
-    let delay = match kind {
-        Kind::Range { two_way: true } | Kind::RangeRate { two_way: true } => signal.return_trip(date, None, false, |d| observer.at(earth, d).0)?[1],
-        _ => signal.first()?,
-    };
-    Some(date.shifted(-delay).since(satellite.date))
+/// By how much a signal is later at the first station than at the second, by their clocks.
+fn later([first, second]: [&Observer; 2], here: Epoch, sent: Epoch, there: Epoch) -> f64 {
+    (here.since(sent) + first.clock.offset(here)) - (there.since(sent) + second.clock.offset(there))
 }
 
 impl Signal<'_> {
@@ -190,7 +355,7 @@ mod tests {
 
     #[test]
     fn signals_take_the_time_of_their_way() {
-        let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::new(0.0, 5e3, 5.5e3), acceleration: Vector3::ZERO, mu: MU };
+        let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::new(0.0, 5e3, 5.5e3), acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT };
         let receiver = Vector3::new(4e6, 4.9e6, 0.7e6);
         for date in [Epoch::J2000, Epoch::J2000.shifted(-4000.0), Epoch::J2000.shifted(500.0)] {
             let signal = Signal { satellite: &satellite, date, receiver };
@@ -198,7 +363,7 @@ mod tests {
             let left = signal.position(date.shifted(-time)).unwrap();
             assert!((left.distance(receiver) - time * C).abs() < 1e-7);
             // from a station that does not move, both ways differ by the motion of the satellite only
-            let [up, down] = signal.return_trip(date, None, false, |_| receiver).unwrap();
+            let [up, down] = signal.return_trip(date, None, false, |_| Some(receiver)).unwrap();
             assert_eq!(down, time);
             assert!((up - down).abs() * C < 1e-6);
         }
@@ -215,7 +380,7 @@ mod tests {
     #[test]
     fn a_state_that_is_not_a_number_ends() {
         let nowhere = Vector3::new(f64::NAN, 0.0, 0.0);
-        let satellite = Satellite { date: Epoch::J2000, position: nowhere, velocity: nowhere, acceleration: Vector3::ZERO, mu: MU };
+        let satellite = Satellite { date: Epoch::J2000, position: nowhere, velocity: nowhere, acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT };
         assert!(Signal { satellite: &satellite, date: Epoch::J2000.shifted(9.0), receiver: Vector3::ZERO }.first().is_none_or(f64::is_nan));
     }
 }

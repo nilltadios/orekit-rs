@@ -11,5 +11,7 @@ main=$1; shift
 cap=() gb=${JAVA_GB:-4}
 if command -v systemd-run >/dev/null; then cap=(systemd-run --user --scope --quiet -p "MemoryMax=${gb}G" -p MemorySwapMax=0 -p OOMPolicy=kill)
 else (while sleep 1 && size=$(ps -o rss= -p $$); do if [ "$size" -gt $((gb * 1048576)) ]; then kill -9 $$; fi; done) >/dev/null 2>&1 8>&- 9>&- & fi
+# With JAVA_LIMIT, a run that takes longer than so many seconds, not counting the wait for its turn, ends with exit 137 too.
+if [ -n "${JAVA_LIMIT:-}" ]; then (for ((i = 0; i < JAVA_LIMIT; i++)); do sleep 1; kill -0 $$ || exit; done; kill -9 $$) >/dev/null 2>&1 8>&- 9>&- & fi
 exec ${cap[@]+"${cap[@]}"} java ${JAVA_OPTS:--Xmx2g} --enable-native-access=ALL-UNNAMED -Dorekit.rs.lib="$PWD/target/${OREKIT_RS_CPU:+$OREKIT_RS_CPU/}${OREKIT_RS_PROFILE:-release}/$OREKIT_RS_LIB" \
   -Dorekit.data="$OREKIT_DATA" -Dorekit.repo="$OREKIT_REPO" -cp "bridge/out:$OREKIT_CP" "org.orekit.rust.$main" "$@"

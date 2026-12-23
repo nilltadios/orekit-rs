@@ -1,5 +1,6 @@
 package org.orekit.rust;
 
+import java.lang.foreign.Arena;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Function;
@@ -9,6 +10,7 @@ import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
+import org.orekit.propagation.analytical.KeplerianPropagator;
 import org.orekit.rust.RustAttitudes.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
@@ -91,6 +93,251 @@ public final class AttitudeParity {
         System.out.printf("%-4s %s: %,d values, %,d differ (%,d are not numbers in Orekit, or it throws)%n", bad == 0 ? "PASS" : "FAIL", name, 10L * laws * n, bad, undefined);
     }
 
+    /** Counts and tells differences; {@code java} is null where Orekit throws. */
+    static final class Tally {
+        final String name;
+        long values, bad, undefined;
+        Tally(String name) { this.name = name; }
+        void add(String what, double[] java, double[] rust) {
+            for (int j = 0; j < rust.length; j++) {
+                double b = java == null ? Double.NaN : java[j];
+                values++;
+                if (Double.isNaN(b)) undefined++;
+                if (rust[j] != b && !(Double.isNaN(rust[j]) && Double.isNaN(b)) && (bad++ < 3 || ONE >= 0)) System.out.printf("  %s, %s, value %d: Orekit %s, Rust %s%n", name, what, j, b, rust[j]);
+            }
+        }
+        void end(String more) {
+            failures += bad;
+            System.out.printf("%-4s %s: %,d values, %,d differ (%,d are not numbers in Orekit, or it throws)%s%n", bad == 0 ? "PASS" : "FAIL", name, values, bad, undefined, more);
+        }
+    }
+
+    static final double[] NOTHING = new double[10];
+    static { Arrays.fill(NOTHING, Double.NaN); }
+
+    static double[] java(AttitudeProvider law, PVCoordinatesProvider satellite, AbsoluteDate date) {
+        try { return values(law.getAttitude(satellite, date, GCRF).getOrientation()); }
+        catch (OrekitException | org.hipparchus.exception.MathRuntimeException e) { return null; }
+    }
+
+    static void torqueFree(AbsoluteDate date, int bodies, int n) {
+        Tally t = new Tally("without torque");
+        SplittableRandom r = new SplittableRandom(5);
+        int failed = 0;
+        for (int k = 0; k < bodies; k++) {
+            Rotation axes = rotation(r);
+            double[] m = r.doubles(3, 0.1, 10).toArray();
+            // nearly or quite symmetric, flat, long, and in any order
+            switch (r.nextInt(8)) {
+                case 0 -> m[1] = m[0];
+                case 1 -> m[2] = m[1];
+                case 2 -> m[1] = m[0] * (1 + 1e-10 * r.nextDouble());
+                case 3 -> m[2] = m[0] * (1 + Math.pow(10, -9 * r.nextDouble()));
+                case 4 -> m[r.nextInt(3)] *= 1e-3;
+                default -> { }
+            }
+            boolean left = r.nextInt(5) == 0;
+            double size = r.nextInt(3) == 0 ? 2 : 1;
+            Vector3D x = axes.applyTo(Vector3D.PLUS_I), y = axes.applyTo(Vector3D.PLUS_J), z = axes.applyTo(left ? Vector3D.MINUS_K : Vector3D.PLUS_K);
+            var inertia = new Inertia(new InertiaAxis(m[0], new Vector3D(size, x)), new InertiaAxis(m[1], y), new InertiaAxis(m[2], z));
+            double fast = Math.pow(10, -3 + 3 * r.nextDouble());
+            Vector3D rate = switch (r.nextInt(6)) {
+                // near an axis, the second one being that around which no body turns for long, or exactly there
+                case 0 -> new Vector3D(fast, List.of(x, y, z).get(r.nextInt(3)), fast * Math.pow(10, -9 * r.nextDouble()), vector(r));
+                case 1 -> new Vector3D(fast, vector(r));
+                case 2 -> r.nextInt(4) == 0 ? Vector3D.ZERO : new Vector3D(-fast, List.of(x, y, z).get(r.nextInt(3)));
+                default -> new Vector3D(fast * (r.nextDouble() - 0.5), x, fast * (r.nextDouble() - 0.5), y, fast * (r.nextDouble() - 0.5), z);
+            };
+            var start = new AngularCoordinates(rotation(r), rate, r.nextBoolean() ? Vector3D.ZERO : vector(r));
+            List<AbsoluteDate> dates = new ArrayList<>(List.of(date));
+            while (dates.size() < n) dates.add(date.shiftedBy((r.nextDouble() - 0.5) * (r.nextInt(3) == 0 ? 1e5 : 10 / fast)));
+            TorqueFree law;
+            try { law = new TorqueFree(new Attitude(date, GCRF, start), inertia); } catch (OrekitException | org.hipparchus.exception.MathRuntimeException e) { law = null; failed++; }
+            AngularCoordinates[] got = RustAttitudes.torqueFree(date, start, inertia, dates);
+            for (int i = 0; i < n; i++) t.add("body " + k + ", date " + i, law == null ? null : java(law, null, dates.get(i)), got == null ? NOTHING : values(got[i]));
+        }
+        t.end(", " + failed + " of " + bodies + " bodies fail in Orekit");
+    }
+
+    /** A table like that of a real satellite: turns and jumps, with rates that need not fit. */
+    static List<TimeStampedAngularCoordinates> table(SplittableRandom r, AbsoluteDate start, int rows) {
+        List<TimeStampedAngularCoordinates> all = new ArrayList<>();
+        AbsoluteDate d = start;
+        Rotation q = rotation(r);
+        for (int i = 0; i < rows; i++) {
+            Vector3D rate = r.nextInt(10) == 0 ? Vector3D.ZERO : vector(r).scalarMultiply(0.02);
+            all.add(new TimeStampedAngularCoordinates(d, q, rate, r.nextInt(5) == 0 ? Vector3D.ZERO : vector(r).scalarMultiply(1e-4)));
+            double step = r.nextInt(4) == 0 ? 30 : 1 + 60 * r.nextDouble();
+            d = d.shiftedBy(step);
+            q = r.nextInt(12) == 0 ? rotation(r) : new Rotation(new Vector3D(1, rate, 1e-3, vector(r)), step * 0.01, RotationConvention.FRAME_TRANSFORM).applyTo(q);
+        }
+        return all;
+    }
+
+    static void tables(String name, AbsoluteDate date, boolean several, boolean local, int laws, int n) {
+        Tally t = new Tally(name);
+        SplittableRandom r = new SplittableRandom(name.hashCode());
+        for (int k = 0; k < laws; k++) {
+            int samples = r.nextInt(1, 9);
+            var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
+            LOFType type = LOFType.values()[r.nextInt(LOFType.values().length)];
+            List<Table> tables = new ArrayList<>();
+            AbsoluteDate at = date.shiftedBy(1e7 * r.nextDouble());
+            AbsoluteDate from = at;
+            for (int i = several ? r.nextInt(2, 5) : 1; i > 0; i--) {
+                List<TimeStampedAngularCoordinates> rows = table(r, at, samples + r.nextInt(30));
+                tables.add(new Table(at, rows));
+                // with a gap or overlapping
+                at = rows.getLast().getDate().shiftedBy(200 * r.nextDouble() - 100);
+                if (!at.isAfter(rows.getFirst().getDate())) at = rows.getFirst().getDate().shiftedBy(1);
+            }
+            Collections.shuffle(tables, new Random(k));
+            List<BoundedAttitudeProvider> providers = tables.stream().map(b -> (BoundedAttitudeProvider) (local ? new TabulatedLofOffset(GCRF, type, b.rows(), samples, filter)
+                : new TabulatedProvider(GCRF, b.rows(), samples, filter))).toList();
+            AttitudeProvider law = several ? new AggregateBoundedAttitudeProvider(providers) : providers.getFirst();
+            List<AbsoluteDate> dates = new ArrayList<>();
+            List<TimeStampedPVCoordinates> states = new ArrayList<>();
+            double span = at.durationFrom(from) + 150;
+            for (int i = 0; i < n; i++) {
+                List<TimeStampedAngularCoordinates> rows = tables.get(r.nextInt(tables.size())).rows();
+                AbsoluteDate d = i % 10 == 0 ? rows.get(r.nextInt(rows.size())).getDate() : from.shiftedBy(-20 + (span + 40) * r.nextDouble());
+                TimeStampedPVCoordinates s = state(r, i, date, true);
+                dates.add(d);
+                states.add(new TimeStampedPVCoordinates(d, s.getPosition(), s.getVelocity(), s.getAcceleration()));
+            }
+            AngularCoordinates[] got = RustAttitudes.between(tables, samples, filter, local ? Law.local(type, Rotation.IDENTITY) : null, dates, states);
+            for (int i = 0; i < n; i++) t.add("table " + k + " with " + samples + " " + filter + ", date " + i, java(law, new Known(states.get(i)), dates.get(i)), values(got[i]));
+        }
+        t.end("");
+    }
+
+    /** A satellite whose states are known at three dates. */
+    record Near(List<TimeStampedPVCoordinates> states) implements PVCoordinatesProvider {
+        @Override public TimeStampedPVCoordinates getPVCoordinates(AbsoluteDate date, Frame frame) {
+            var state = states.stream().filter(s -> s.getDate().equals(date)).findFirst().orElseThrow(() -> new IllegalArgumentException("asked for another date"));
+            return frame == GCRF ? state : GCRF.getTransformTo(frame, date).transformPVCoordinates(state);
+        }
+    }
+
+    static double[] values(PVCoordinates s) {
+        Vector3D p = s.getPosition(), v = s.getVelocity(), a = s.getAcceleration();
+        return new double[] {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), a.getX(), a.getY(), a.getZ()};
+    }
+
+    static void sights(RustContext ctx, AbsoluteDate date, OneAxisEllipsoid earth, CelestialBody sun, boolean steering, int laws, int n) {
+        String name = (steering ? "yaw steering" : "yaw compensation") + " where an axis looks";
+        Tally t = new Tally(name), points = new Tally("what an axis looks at, " + (steering ? "again" : "with its motion"));
+        SplittableRandom r = new SplittableRandom(name.hashCode());
+        for (int k = 0; k < laws; k++) {
+            LOFType type = r.nextInt(3) == 0 ? LOFType.values()[r.nextInt(LOFType.values().length)] : LOFType.VVLH;
+            double tilt = r.nextInt(3) == 0 ? 3 : 0.4;
+            LofOffset l = new LofOffset(GCRF, type, RotationOrder.XYZ, tilt * (r.nextDouble() - 0.5), tilt * (r.nextDouble() - 0.5), 6 * r.nextDouble());
+            Vector3D pointing = r.nextInt(3) > 0 ? Vector3D.PLUS_K : vector(r).normalize(), phasing = steering ? vector(r) : null;
+            if (steering && Vector3D.crossProduct(Vector3D.PLUS_K, phasing).getNorm() < 1e-3) phasing = Vector3D.PLUS_I;
+            var law = new LofOffsetPointing(GCRF, earth, l, pointing);
+            AttitudeProvider whole = steering ? new YawSteering(GCRF, law, sun, phasing) : new YawCompensation(GCRF, law);
+            List<AbsoluteDate> dates = new ArrayList<>();
+            List<List<TimeStampedPVCoordinates>> states = new ArrayList<>();
+            List<TimeStampedPVCoordinates> suns = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                Orbit o = PropagationParity.orbit(r, date.shiftedBy(1e7 * r.nextDouble()), Constants.EIGEN5C_EARTH_MU);
+                AbsoluteDate d = o.getDate();
+                dates.add(d);
+                states.add(List.of(o.shiftedBy(new TimeOffset(-1, 900_000_000_000_000_000L)).getPVCoordinates(), o.getPVCoordinates(), o.shiftedBy(new TimeOffset(0, 100_000_000_000_000_000L)).getPVCoordinates()));
+                suns.add(sun.getPVCoordinates(d, GCRF));
+            }
+            Sights got = RustAttitudes.sights(ctx, Law.local(type, l.getOffset()), pointing, phasing, RADIUS, FLATTENING, dates, states, suns);
+            for (int i = 0; i < n; i++) {
+                var satellite = new Near(states.get(i));
+                double[] point;
+                try { point = values(law.getTargetPV(satellite, dates.get(i), GCRF)); } catch (OrekitException e) { point = null; }
+                points.add("law " + k + ", state " + i, point, values(got.targets()[i]));
+                t.add("law " + k + ", state " + i, java(whole, satellite, dates.get(i)), values(got.attitudes()[i]));
+            }
+        }
+        points.end("");
+        t.end("");
+    }
+
+    /** Lets the test see when the laws change. */
+    static final class Shown extends AttitudesSequence { TimeSpanMap<AttitudeProvider> laws() { return getActivated(); } }
+
+    /** With -Dcase=7 only that sequence. */
+    static final int ONE = Integer.getInteger("case", -1);
+
+    static void sequences(RustContext ctx, RustEphemeris planets, OneAxisEllipsoid earth, int cases, int n) throws Exception {
+        Tally t = new Tally("laws that follow each other");
+        List<String> kinds = List.copyOf(EventParity.KINDS.keySet());
+        int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0;
+        for (int k = 0; k < cases; k++) {
+            if (ONE >= 0 && k != ONE) continue;
+            SplittableRandom r = new SplittableRandom(1000 + k);
+            var satellite = EventParity.satellite(r, EventParity.Motion.KEPLER, null);
+            List<EventParity.Satellite> others = List.of(EventParity.satellite(r, EventParity.Motion.KEPLER, satellite));
+            AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * (r.nextInt(3) == 0 ? 30000 : 12345.678));
+            boolean back = to.isBefore(from);
+            List<Both> laws = new ArrayList<>();
+            for (int i = r.nextInt(2, 5); i > 0; i--) laws.add(switch (r.nextInt(5)) {
+                case 0 -> { var m = new AngularCoordinates(rotation(r), vector(r).scalarMultiply(1e-3), Vector3D.ZERO); yield new Both(Law.fixedRate(from, m), new FixedRate(new Attitude(from, GCRF, m))); }
+                case 1 -> new Both(Law.towards(Target.CENTRE), new BodyCenterPointing(GCRF, earth));
+                case 2 -> new Both(Law.towards(Target.NADIR), new NadirPointing(GCRF, earth));
+                default -> { LOFType type = LOFType.values()[r.nextInt(LOFType.values().length)]; LofOffset l = offset(type, r); yield new Both(Law.local(type, l.getOffset()), l); }
+            });
+            var sequence = new Shown();
+            List<RustAttitudes.Switch> switches = new ArrayList<>();
+            int count = r.nextInt(1, 5), first = r.nextInt(laws.size());
+            List<String> chosen = new ArrayList<>();
+            while (switches.size() < count) {
+                EventParity.Asked a;
+                do a = EventParity.asked(r, satellite, others, from, to, kinds.get(r.nextInt(kinds.size()))); while (EventParity.attitude(a.both().java().apply(new org.orekit.propagation.events.handlers.ContinueOnEvent())));
+                // often from the law that the switch before leads to, so that something happens
+                int one = switches.isEmpty() ? first : r.nextInt(3) == 0 ? r.nextInt(laws.size()) : back ? switches.getLast().past() : switches.getLast().future();
+                int other = r.nextInt(12) == 0 ? one : (one + r.nextInt(1, laws.size())) % laws.size(), past = back ? other : one, future = back ? one : other;
+                chosen.add(a.kind());
+                boolean up = r.nextInt(4) > 0, down = !up || r.nextBoolean();
+                // it may also stop the propagation
+                var detector = EventParity.recording(a, 0, new ArrayList<>(), new boolean[1]);
+                double duration = r.nextInt(12) == 0 ? detector.getThreshold() : Math.max(detector.getThreshold(), r.nextInt(5) == 0 ? 3000 * r.nextDouble() : 1 + 300 * r.nextDouble());
+                var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
+                sequence.addSwitchingCondition(laws.get(past).java, laws.get(future).java, detector, up, down, duration, filter, null);
+                switches.add(new RustAttitudes.Switch(a.rust(), up, down, past, future, duration, filter));
+            }
+            sequence.resetActiveProvider(laws.get(first).java);
+            String error = null;
+            try { new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU).propagate(from, to); }
+            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = String.valueOf(e.getMessage()); }
+            // as in EventParity: Orekit cannot compute the motion of the nadir for some orbits, which is needed in Orekit only
+            if (error != null && error.contains("is larger than the maximum (0)")) { refused++; continue; }
+            if (error != null) failed++;
+            if (back) backward++;
+            List<AbsoluteDate> dates = new ArrayList<>(List.of(from, to));
+            var spans = sequence.laws();
+            for (var s = spans.getFirstSpan().next(); error == null && s != null && dates.size() < n; s = s.next()) {
+                turns++;
+                // at the borders of a transition and inside of it
+                dates.addAll(List.of(s.getStart(), s.getStart().shiftedBy(1e-9), s.getStart().shiftedBy(-1e-9), s.getStart().shiftedBy(s.getEnd().isInfinite() ? 100 : r.nextDouble() * s.getEnd().durationFrom(s.getStart()))));
+            }
+            while (dates.size() < n + 4) dates.add(from.shiftedBy((1.2 * r.nextDouble() - 0.1) * to.durationFrom(from)));
+            if (ONE >= 0) {
+                System.out.println(satellite.orbit() + " " + satellite.orbit().getDate());
+                System.out.println(from + " to " + to + ", first law " + first + ", detectors " + chosen + ", " + error);
+                for (var s : switches) System.out.println("  law " + s.past() + " to " + s.future() + (s.onIncrease() ? " up" : "") + (s.onDecrease() ? " down" : "") + " in " + s.duration() + " s with " + s.filter() + ", threshold " + s.detector().threshold());
+                for (var s = spans.getFirstSpan(); s != null; s = s.next()) System.out.println("  from " + s.getStart() + " " + s.getData());
+                for (Both b : laws) System.out.println("  law " + b.java);
+            }
+            AngularCoordinates[] got;
+            try (Arena arena = Arena.ofConfined(); var m = EventParity.Models.of(ctx, arena, List.of(satellite)); var o = EventParity.Models.of(ctx, arena, others)) {
+                got = RustAttitudes.sequence(new RustEvents.Scene(ctx, earth, planets).with(o.fleet()), m.fleet(), from, to, laws.stream().map(Both::rust).toList(), first, switches, dates);
+            } catch (IllegalArgumentException e) {
+                if (chosen.stream().noneMatch(List.of("one direction", "enabled", "not", "and", "or")::contains)) throw e;
+                attitude++;
+                continue;
+            }
+            for (int i = 0; i < dates.size(); i++) t.add("sequence " + k + (back ? " backward" : "") + ", date " + i, error != null ? null : java(sequence, satellite.orbit(), dates.get(i)), got == null ? NOTHING : values(got[i]));
+        }
+        t.end(", " + cases + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + attitude + " refused by Rust for events of the attitude inside of a filter");
+    }
+
     static LofOffset offset(LOFType type, SplittableRandom r) {
         return r.nextInt(3) == 0 ? new LofOffset(GCRF, type)
             : new LofOffset(GCRF, type, RotationOrder.values()[r.nextInt(12)], r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3);
@@ -161,6 +408,16 @@ public final class AttitudeParity {
                 if (r.nextInt(2) == 0) second = new Vector3D(1, second, r.nextDouble() - 0.5, first);
                 return new Both(Law.aligned(first, a, second, b), new AlignedAndConstrained(first, a, second, b, GCRF, sun, earth));
             });
+            torqueFree(date, n / 2, 40);
+            tables("between those of a table", date, false, false, 40, n / 2);
+            tables("between offsets from local axes", date, false, true, 40, n / 2);
+            tables("by several tables", date, true, false, 40, n / 2);
+            tables("by several tables of offsets", date, true, true, 20, n / 2);
+            sights(ctx, date, earth, sun, false, 20, n / 2);
+            sights(ctx, date, earth, sun, true, 20, n / 2);
+            EventParity.frames();
+            EventParity.epoch = date;
+            try (RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), date.shiftedBy(-20 * 86400), date.shiftedBy(20 * 86400))) { sequences(ctx, planets, earth, n / 2, 40); }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);

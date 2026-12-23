@@ -18,8 +18,7 @@ const LAST_MESSAGE: i32 = 10;
 pub unsafe extern "C" fn orekit_rs_gnss_read(ctx: &Context, format: i32, text: *const u8, len: usize, rollover: i32, reason: *mut u8, room: usize) -> *mut Messages {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
     let utc = &ctx.earth.utc;
-    let last_day = || ctx.earth.eop.entries().last().map(|e| Scale::Utc(utc).to_date_time(e.date).date);
-    let rollover = if rollover == i32::MIN { last_day().map(Date::j2000_day) } else { Some(rollover) };
+    let rollover = if rollover == i32::MIN { last_day(ctx) } else { Some(rollover) };
     match match format { 0 => Messages::rinex(&text, utc, rollover), 1 => Messages::yuma(&text, rollover), _ => Messages::sem(&text, rollover) } {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => {
@@ -30,6 +29,11 @@ pub unsafe extern "C" fn orekit_rs_gnss_read(ctx: &Context, format: i32, text: *
             std::ptr::null_mut()
         }
     }
+}
+
+/// Last day of the Earth orientation data (days since 2000-01-01), which tells Orekit how to read week numbers.
+pub(super) fn last_day(ctx: &Context) -> Option<i32> {
+    ctx.earth.eop.entries().last().map(|e| Scale::Utc(&ctx.earth.utc).to_date_time(e.date).date).map(Date::j2000_day)
 }
 
 /// # Safety

@@ -1,0 +1,171 @@
+//! Troposphere by ITU-R P.834 or from a table, ionosphere from SSR messages, and predicted solar activity for the C interface. Points and weather as in `environment`.
+use super::environment::{boxed, fill, mapping, troposphere};
+use super::Context;
+use crate::atmosphere::{Forecast, Strength};
+use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::gnss::rtcm::Content;
+use crate::ionosphere::{Interpolation, Ionex, Klobuchar, Path, Source};
+use crate::math::gradient::{Gradient, Triple};
+use crate::math::Vector3;
+use crate::time::{Epoch, JULIAN_DAY};
+use crate::troposphere::{day_of_year, Delay, Itu, Table, Weather, ZenithDelay};
+use std::slice;
+
+/// Reads the 17 files of ITU-R P.834, one after the other in `text`, in the order of `troposphere::GRIDS` and then the mapping factors. Null if one
+/// cannot be used; `bad` is then its number from 0 and the number of its line, 0 for the file as a whole.
+/// # Safety
+/// `text` must point to as many bytes as the sum of `lengths`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_itu_new(text: *const u8, lengths: &[usize; 17], bad: &mut [i64; 2]) -> *mut Itu {
+    let mut rest = unsafe { slice::from_raw_parts(text, lengths.iter().sum()) };
+    let files = lengths.map(|n| { let (file, after) = rest.split_at(n); rest = after; String::from_utf8_lossy(file) });
+    match Itu::parse(files.each_ref().map(|f| &**f)) {
+        Ok(itu) => Box::into_raw(Box::new(itu)),
+        Err((file, line)) => { *bad = [file as i64, line as i64]; std::ptr::null_mut() }
+    }
+}
+
+/// # Safety
+/// `itu` must come from `orekit_rs_itu_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_itu_free(itu: *mut Itu) { drop(unsafe { Box::from_raw(itu) }); }
+
+/// Weather, mapping factors (hydrostatic, wet) and delays.
+#[repr(C)]
+pub struct Signal { weather: Weather, factors: [f64; 2], delay: Delay }
+
+/// # Safety
+/// Each pointer must point to `n` items: a date, a point, a double and 12 doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_itu(ctx: &Context, itu: &Itu, n: usize, epochs: *const Epoch, points: *const Geodetic, elevations: *const f64, out: *mut Signal, threads: i32) {
+    let (d, p, e) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(points, n), slice::from_raw_parts(elevations, n)) };
+    let utc = &ctx.earth.utc;
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| {
+        let (weather, factors) = (itu.weather(utc, d[i], &p[i]), itu.factors(utc, d[i], &p[i], e[i]));
+        Signal { weather, factors, delay: itu.delay(&p[i], &weather, factors) }
+    });
+}
+
+/// Reads a table of delays; null if it cannot be used.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_delay_table_new(text: *const u8, len: usize) -> *mut Table {
+    boxed(Table::parse(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) })).ok_or(0), &mut 0)
+}
+
+/// # Safety
+/// `table` must come from `orekit_rs_delay_table_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_delay_table_free(table: *mut Table) { drop(unsafe { Box::from_raw(table) }); }
+
+/// Delays from a table, NaN outside it.
+/// # Safety
+/// Each pointer must point to `n` items: a point, a double and four doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_delay_table(table: &Table, n: usize, points: *const Geodetic, elevations: *const f64, out: *mut Delay) {
+    let (p, e) = unsafe { (slice::from_raw_parts(points, n), slice::from_raw_parts(elevations, n)) };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| table.delay(&p[i], e[i]));
+}
+
+/// Delays (m) at some frequency (Hz) for paths as in `orekit_rs_klobuchar_path`, from the SSR message 201 of the IGS in `data`. Returns 1 if it is not such a message.
+/// # Safety
+/// `data` must point to `len` bytes, `paths` to `n` times 9 doubles and `out` to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_vtec_path(data: *const u8, len: usize, frequency: f64, n: usize, paths: *const Path, out: *mut f64, threads: i32) -> i32 {
+    let Ok((_, Content::Ionosphere(ionosphere))) = Content::igs(unsafe { slice::from_raw_parts(data, len) }) else { return 1 };
+    let p = unsafe { slice::from_raw_parts(paths, n) };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| ionosphere.path_delay(&p[i], frequency));
+    0
+}
+
+/// What an ionosphere is given by: `kind` 0 for Klobuchar's eight coefficients in `source`, 1 for a layer with a content (TECU) and height (m), 2, 3 and 4 for the maps
+/// `source` with an interpolation as for `orekit_rs_ionex`, and 5 for the SSR message 201 of `length` bytes there.
+#[repr(C)]
+pub struct Given { kind: i32, source: *const u8, length: usize, content: f64, height: f64 }
+
+/// Delays (m) at some frequency (Hz) between satellites, whose Earth-fixed coordinates are each followed by six derivatives, and places `fixed` to the Earth: in `values`, and in `partials`
+/// rounded as Orekit does with derivatives, followed by these and that with respect to the content of a layer. They are not numbers where Orekit gives none. Returns 1 if the source cannot be used.
+/// # Safety
+/// `source` must point to what `kind` needs, and the others to `n` items.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_ionosphere_partials(given: &Given, radius: f64, flattening: f64, frequency: f64, n: usize, epochs: *const Epoch, satellites: *const [[f64; 7]; 3], fixed: *const Vector3,
+        values: *mut f64, partials: *mut [f64; 8], threads: i32) -> i32 {
+    let message;
+    let source = match given.kind {
+        0 => Source::Klobuchar(unsafe { *given.source.cast::<Klobuchar>() }),
+        1 => Source::Layer { height: given.height, content: given.content },
+        2..=4 => Source::Maps(unsafe { &*given.source.cast::<Ionex>() }, [Interpolation::Nearest, Interpolation::Linear, Interpolation::Rotated][given.kind as usize - 2]),
+        5 => {
+            let Ok((_, Content::Ionosphere(i))) = Content::igs(unsafe { slice::from_raw_parts(given.source, given.length) }) else { return 1 };
+            message = i;
+            Source::Message(&message)
+        }
+        _ => return 1,
+    };
+    let earth = Ellipsoid { radius, flattening };
+    let (d, s, f) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(satellites, n), slice::from_raw_parts(fixed, n)) };
+    fill(unsafe { slice::from_raw_parts_mut(values, n) }, threads, |i| source.delay(&earth, d[i], [Vector3::new(s[i][0][0], s[i][1][0], s[i][2][0]), f[i]], frequency).unwrap_or(f64::NAN));
+    fill(unsafe { slice::from_raw_parts_mut(partials, n) }, threads, |i| source.delay_with_derivatives(&earth, d[i], Triple(s[i].map(gradient)), f[i], frequency).map_or([f64::NAN; 8], row));
+    0
+}
+
+fn gradient([v, d @ ..]: [f64; 7]) -> Gradient<6> { Gradient { v, d } }
+
+fn row((g, other): (Gradient<6>, f64)) -> [f64; 8] { let [a, b, c, d, e, f] = g.d; [g.v, a, b, c, d, e, f, other] }
+
+/// Whole delays (m) along lines of sight, whose elevations are each followed by six derivatives: these too are followed by theirs, and by that with respect to the delay at zenith.
+/// `kind` is as for `orekit_rs_troposphere` with a wavelength in micrometres as `a[0]`. Or it is 10 and more for a delay at zenith that is brought to the line of sight by a mapping function, `kind` - 10
+/// as for `orekit_rs_mapping`; `a` then has the two coefficients of the Vienna functions, and `values` gets the same without derivatives. Returns 1 for an unknown kind.
+/// # Safety
+/// The pointers must point to `n` items; `epochs`, `zenith` and `values` matter only for mapping functions, and `values` to four doubles for each.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_troposphere_partials(ctx: &Context, kind: i32, a: &[f64; 2], n: usize, epochs: *const Epoch, elevations: *const [f64; 7], points: *const Geodetic, weather: *const Weather,
+        zenith: *const f64, values: *mut Delay, out: *mut [f64; 8], threads: i32) -> i32 {
+    let (e, p, w, out) = unsafe { (slice::from_raw_parts(elevations, n), slice::from_raw_parts(points, n), slice::from_raw_parts(weather, n), slice::from_raw_parts_mut(out, n)) };
+    if kind < 10 {
+        let Some(model) = troposphere(kind, a[0]) else { return 1 };
+        fill(out, threads, |i| model.slant_with_derivatives(gradient(e[i]), &p[i], &w[i]).map_or([f64::NAN; 8], |g| row((g, 0.0))));
+        return 0;
+    }
+    let Some(mapping) = mapping(kind - 10) else { return 1 };
+    let (d, zenith, values) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(zenith, n), slice::from_raw_parts_mut(values, n)) };
+    let of = |i: usize| (ZenithDelay { delay: zenith[i], mapping, a: *a, weather: w[i] }, day_of_year(&ctx.earth.utc, d[i]));
+    fill(values, threads, |i| { let (z, day) = of(i); z.delay(e[i][0], &p[i], day) });
+    fill(out, threads, |i| { let (z, day) = of(i); row(z.slant_with_derivatives(gradient(e[i]), &p[i], day)) });
+    0
+}
+
+/// Predicted activity without any file yet, for strong (0), average (1) or weak (2) activity.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_forecast_new(strength: i32) -> *mut Forecast {
+    Box::into_raw(Box::new(Forecast::new(match strength { 0 => Strength::Strong, 1 => Strength::Average, _ => Strength::Weak })))
+}
+
+/// # Safety
+/// `forecast` must come from `orekit_rs_forecast_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_forecast_free(forecast: *mut Forecast) { drop(unsafe { Box::from_raw(forecast) }); }
+
+/// Adds a file. Returns 0, else the number of the bad line, or -1 if there is nothing in the file.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_forecast_add(ctx: &Context, forecast: &mut Forecast, text: *const u8, len: usize) -> i64 {
+    match forecast.add(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc) { Ok(()) => 0, Err(0) => -1, Err(line) => line as i64 }
+}
+
+/// At each date: flux, magnetic index ap, Kp, mean flux over 81 days, flux of the day before, and year and month of the file; NaN outside the predictions.
+/// # Safety
+/// `epochs` must point to `n` dates and `out` to `n` times 7 doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_forecast(ctx: &Context, forecast: &Forecast, n: usize, epochs: *const Epoch, out: *mut [f64; 7], threads: i32) {
+    let (d, utc) = (unsafe { slice::from_raw_parts(epochs, n) }, &ctx.earth.utc);
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| {
+        let (day, file) = (d[i], forecast.file_date(d[i]));
+        [forecast.flux(day), forecast.ap(day), forecast.for_dtm2000(day).map(|x| x.kp3), forecast.mean_flux(utc, day), forecast.flux(day.shifted(-JULIAN_DAY)),
+            file.map(|f| f.year as f64), file.map(|f| f.month as f64)].map(|x| x.unwrap_or(f64::NAN))
+    });
+}

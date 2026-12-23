@@ -5,6 +5,7 @@ mod ground;
 use crate::atmosphere::{msis::Seasons, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::forces::More;
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
 use crate::math::matrix::inverse;
@@ -19,31 +20,47 @@ use std::slice;
 
 mod analytical;
 mod attitudes;
+mod bodies;
 mod ccsds;
 mod collision;
+mod control;
+mod conversion;
 mod crd;
 mod covariance;
 mod daf;
 mod data;
 mod dates;
 mod dsst;
+mod earth_models;
 mod elements;
 mod environment;
 mod ephemeris;
 mod estimation;
 mod events;
+mod forces;
 mod frames;
+mod generation;
 mod gnss;
 mod maneuvers;
 mod measurements;
+mod gnss_attitudes;
 mod gnss_files;
+mod gnss_messages;
+mod gnss_processing;
+mod interpolation;
 mod partials;
+mod utilities;
+mod relative;
+mod shapes;
+mod tessellation;
+mod three_body;
+mod stored;
 mod tides;
 mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 35;
+pub const ABI_VERSION: i32 = 48;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -366,7 +383,7 @@ fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephem
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64) -> i64 {
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[], None, None) }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[], &[], None, None) }
 }
 
 /// The earliest and latest date of all jobs.
@@ -379,12 +396,12 @@ struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, grid: Option<Nutati
 
 impl<'a> Shared<'a> {
     /// `None` if the tides lack an ephemeris.
-    fn new(ctx: &'a Context, set: &'a Settings<'a>, jobs: &[Job]) -> Option<Self> {
+    fn new(ctx: &'a Context, set: &'a Settings<'a>, jobs: &[Job], more: &[More]) -> Option<Self> {
         if set.ephemeris.is_none() && set.tides.is_some_and(TideModels::needs_ephemeris) { return None; }
         let light = set.ephemeris.filter(|_| jobs.iter().any(|j| j.area != 0.0));
         let atmosphere = atmosphere(set.weather, set.ephemeris, set.bulge).filter(|_| jobs.iter().any(|j| j.drag_area != 0.0));
         // the first step size trial may look a little outside the span; that falls back to the exact series
-        let grid = span(jobs).filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some())).map(|(a, b)| NutationGrid::new(a, b));
+        let grid = span(jobs).filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some() || more.iter().any(More::turns))).map(|(a, b)| NutationGrid::new(a, b));
         let bodies = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
         Some(Self { ctx, set, grid, bodies, light, atmosphere })
     }
@@ -398,21 +415,21 @@ impl<'a> Shared<'a> {
                 (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
             drag: self.atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
                 Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
-            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), maneuvers }
+            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), more: None, maneuvers }
     }
 }
 
-/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, and either derivatives or detectors looking for
+/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, its less common forces unless `more` is empty, and either derivatives or detectors looking for
 /// events if wanted.
 #[allow(clippy::too_many_arguments)]
 unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch, out: *mut [f64; 7],
-    calls: *mut i64, maneuvers: &[Maneuvers], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
+    calls: *mut i64, maneuvers: &[Maneuvers], more: &[More], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
     let Some(variables) = Variables::from_ids(set.variables, set.angle) else { return -1 };
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
-    let Some(shared) = Shared::new(ctx, set, jobs) else {
+    let Some(shared) = Shared::new(ctx, set, jobs, more) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }
         return n as i64;
@@ -426,7 +443,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             // taken one at a time, because satellites need very different numbers of steps
             let Some((i, ((job, row), tangents))) = next.lock().unwrap().next() else { return (failed, total) };
             row.fill([f64::NAN; 7]);
-            let forces = shared.forces(job, maneuvers.get(i));
+            let forces = Forces { more: more.get(i), ..shared.forces(job, maneuvers.get(i)) };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
             let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu) };
             let back = |y: &[f64; 7]| if set.elements != 0 { *y } else { variables.to_cartesian(y, set.mu).unwrap_or([f64::NAN; 7]) };

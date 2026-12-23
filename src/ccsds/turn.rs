@@ -1,8 +1,10 @@
 //! Rotations with their rate and acceleration, and the ways in which attitude messages write them.
 use super::dump::Columns;
+use crate::attitude::State;
 use crate::ephemeris::window;
 use crate::math::hermite::Hermite;
 use crate::math::second::Second;
+use crate::math::taylor::Taylor;
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::time::Epoch;
@@ -243,6 +245,36 @@ impl Motion {
         Self { rotation: turn(self.acceleration, 0.5 * acceleration * dt * dt), rate: self.acceleration.scale(dt), acceleration: self.acceleration }.after(linear)
     }
 
+    /// The motion that takes a moving vector to another one, by the shortest way at each date. `None` if one of them is zero.
+    pub fn turning(from: State, to: State) -> Option<Self> {
+        let [u, v] = [from, to].map(|s| [jets(s.position), jets(s.velocity), jets(s.acceleration)]).map(|d| std::array::from_fn(|i| Taylor([d[0][i], d[1][i], d[2][i]])));
+        let size = Taylor::norm(u) * Taylor::norm(v);
+        if size.0[0] == 0.0 { return None; }
+        let dot = Taylor::sum(u, v);
+        let q = if dot.0[0] < (2.0e-15 - 1.0) * size.0[0] {
+            let w = Taylor::orthogonal(u);
+            [Taylor::ZERO, -w[0], -w[1], -w[2]]
+        } else {
+            let q0 = ((dot / size + Taylor::ONE) * 0.5).sqrt();
+            let k = Taylor::ONE / (q0 * size * 2.0);
+            let cross = |i: usize, j: usize| k * Taylor::sum([v[i], -v[j]], [u[j], u[i]]);
+            [q0, cross(1, 2), cross(2, 0), cross(0, 1)]
+        };
+        Some(Self::from_turn(Turn::<2>(q.map(|q| Jet(q.0)))))
+    }
+
+    /// The constant rate that leads from one rotation to another in some seconds.
+    pub fn rate_between(start: Rotation, end: Rotation, dt: f64) -> Vector3 {
+        let change = start.compose(end.revert(), Convention::VectorOperator);
+        change.axis(Convention::VectorOperator).scale(change.angle() / dt)
+    }
+
+    /// Modified Rodrigues vector, or that of the opposite quaternion if `sign` is -1, and its first two derivatives.
+    pub fn modified_rodrigues(self, sign: f64) -> [[f64; 3]; 3] { let [r, d, dd] = self.rodrigues(sign); [r, d, dd.map(|c| 2.0 * c)] }
+
+    /// The motion for such a vector.
+    pub fn from_modified_rodrigues([r, d, dd]: [[f64; 3]; 3]) -> Self { Self::from_rodrigues([r, d, dd]) }
+
     /// Quaternion and its first and second derivatives.
     fn derivatives(self, sign: f64) -> [[f64; 4]; 3] {
         let Self { rotation, rate: o, acceleration: a } = self;
@@ -288,12 +320,13 @@ impl Motion {
         Self { rotation: Rotation::new(now[0], now[1], now[2], now[3]), rate: rate(now, q.map(|q| q.d)), acceleration: rate(now, q.map(|q| q.dd)) }
     }
 
-    /// Modified Rodrigues vector, or that of the opposite quaternion if `sign` is -1, and its derivatives.
-    fn rodrigues(self, sign: f64) -> [[f64; 3]; 2] {
-        let [q, d, _] = self.derivatives(sign);
+    /// Modified Rodrigues vector, or that of the opposite quaternion if `sign` is -1, and its derivatives; the last one is halved.
+    fn rodrigues(self, sign: f64) -> [[f64; 3]; 3] {
+        let [q, d, dd] = self.derivatives(sign);
         let inv = 1.0 / (1.0 + q[0]);
         let r: [f64; 3] = std::array::from_fn(|i| inv * q[i + 1]);
-        [r, std::array::from_fn(|i| linear_combination([inv, -inv * r[i]], [d[i + 1], d[0]]))]
+        let first: [f64; 3] = std::array::from_fn(|i| linear_combination([inv, -inv * r[i]], [d[i + 1], d[0]]));
+        [r, first, std::array::from_fn(|i| 0.5 * linear_combination([inv, -2.0 * inv * d[0], -inv * r[i]], [dd[i + 1], first[i], dd[0]]))]
     }
 
     fn from_rodrigues(r: [[f64; 3]; 3]) -> Self {
@@ -310,12 +343,13 @@ impl Motion {
         Self { rotation: Rotation::new(q0, q1, q2, q3), rate: rate(q, [d0, d1, d2, d3]), acceleration: rate(q, [dd0, dd1, dd2, dd3]) }
     }
 
-    /// Hermite interpolation, which uses the rates of the samples if `with_rates`. None if two samples have the same date.
-    pub fn interpolate(samples: &[Sample], with_rates: bool) -> Option<Self> {
-        match samples.len() * if with_rates { 2 } else { 1 } {
-            ..=8 => interpolate::<8>(samples, with_rates),
-            ..=32 => interpolate::<32>(samples, with_rates),
-            ..=MOST_CONDITIONS => interpolate::<MOST_CONDITIONS>(samples, with_rates),
+    /// Hermite interpolation, which uses the rotations of the samples, their rates if `conditions` is 2, and also their accelerations
+    /// if it is 3. None if two samples have the same date.
+    pub fn interpolate(samples: &[Sample], conditions: usize) -> Option<Self> {
+        match samples.len() * conditions {
+            ..=8 => interpolate::<8>(samples, conditions),
+            ..=32 => interpolate::<32>(samples, conditions),
+            ..=MOST_CONDITIONS => interpolate::<MOST_CONDITIONS>(samples, conditions),
             _ => None,
         }
     }
@@ -363,21 +397,21 @@ impl Series {
             *s = Sample { dt: epoch.since(date), gap: epoch.since(previous), motion: Motion::from_slice(row) };
             previous = epoch;
         }
-        Ok(Motion::interpolate(samples, with_rates))
+        Ok(Motion::interpolate(samples, 1 + with_rates as usize))
     }
 }
 
-/// Limit for the number of samples used at once, times two with their rates.
+/// Limit for the number of samples used at once, times that of the conditions for each.
 pub const MOST_CONDITIONS: usize = 256;
 
-fn interpolate<const N: usize>(samples: &[Sample], with_rates: bool) -> Option<Motion> {
+fn interpolate<const N: usize>(samples: &[Sample], conditions: usize) -> Option<Motion> {
     let n = samples.len();
     if samples.windows(2).any(|w| w[1].gap == 0.0) { return None; }
     // keeps clear of the singularity of the Rodrigues vectors
     let step = 2.0 * PI / n as f64;
     let threshold = f64::min(-(1.0 - 1.0e-4), -fast::cos(step / 4.0));
     // the mean rate is taken off first
-    let mean = if with_rates {
+    let mean = if conditions > 1 {
         samples.iter().fold(Vector3::ZERO, |sum, s| sum + s.motion.rate).scale(1.0 / n as f64)
     } else {
         let sum = samples.windows(2).fold(Vector3::ZERO, |sum, w| sum + rate_between(w[0].motion.rotation, w[1].motion.rotation, w[1].gap));
@@ -397,7 +431,7 @@ fn interpolate<const N: usize>(samples: &[Sample], with_rates: bool) -> Option<M
                 offset = offset.after(Motion::still(Rotation::from_axis_angle(Vector3::PLUS_I, step, Convention::VectorOperator)));
                 continue 'attempts;
             }
-            table.add(dt, &fixed.rodrigues(sign)[..if with_rates { 2 } else { 1 }]);
+            table.add(dt, &fixed.rodrigues(sign)[..conditions]);
         }
         return Some(Motion::from_rodrigues(table.at_zero::<3>()).after(offset));
     }

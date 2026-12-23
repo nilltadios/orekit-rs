@@ -49,7 +49,7 @@ public final class RustAirDensity {
 
     /** Indices for JB2008 from SOLFSMY.TXT and DTCFILE.TXT, as JB2008SpaceEnvironmentData gives them. */
     public static final class SolarIndices implements AutoCloseable {
-        private final MemorySegment handle;
+        final MemorySegment handle;
 
         public SolarIndices(RustContext context, Path solfsmy, Path dtcfile) throws IOException {
             byte[] fluxes = Files.readAllBytes(solfsmy), storms = Files.readAllBytes(dtcfile);

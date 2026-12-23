@@ -20,7 +20,7 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustEvents {
     /** What the Rust side reads: doubles as their bits, dates as seconds and attoseconds, choices as numbers. */
-    private static long[] code(Object... parts) {
+    static long[] code(Object... parts) {
         LongStream.Builder out = LongStream.builder();
         for (Object p : parts) switch (p) {
             case Integer i -> out.add(i);
@@ -40,7 +40,7 @@ public final class RustEvents {
     }
 
     /** Something that Rust can read. */
-    private interface Part { long[] code(); }
+    interface Part { long[] code(); }
 
     /** A frame in which the satellite is looked at. */
     public record Frame(long[] code) implements Part {
@@ -196,7 +196,7 @@ public final class RustEvents {
             if (n > 0 && (elements.byteSize() < 48 * n || starts.byteSize() < 16 * n)) throw new IllegalArgumentException("buffer too small");
             return new Fleet(2, MemorySegment.NULL, mu, n, elements, starts);
         }
-        private MemorySegment write(Arena arena) {
+        MemorySegment write(Arena arena) {
             MemorySegment s = arena.allocate(48, 8);
             s.set(JAVA_LONG, 0, kind); s.set(ADDRESS, 8, models); s.set(JAVA_DOUBLE, 16, mu);
             s.set(JAVA_LONG, 24, n); s.set(ADDRESS, 32, elements); s.set(ADDRESS, 40, starts);
@@ -264,7 +264,7 @@ public final class RustEvents {
     }
 
     /** The scene without the satellites that are watched, and the detectors. */
-    private static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) {
+    static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) {
         MemorySegment s = arena.allocate(88, 8);
         long[] code = code(detectors);
         Rotation q = scene.attitude.rotation();

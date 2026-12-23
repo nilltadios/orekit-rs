@@ -1,5 +1,5 @@
 //! Delay models that need nothing but weather.
-use super::{bilinear, interval, linear, Delay, Humidity, Weather};
+use super::{bilinear, interval, linear, Delay, Humidity, Mapping, Site, Weather};
 use crate::ellipsoid::Geodetic;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -55,21 +55,27 @@ fn over(a: f64, b: f64) -> f64 { a * (1.0 / b) }
 
 impl Model {
     /// The whole delay along the line of sight with its derivatives, which come from the elevation. It is rounded differently from [`Self::delay`], as in Orekit.
-    /// `None` for models of which only the values are here.
     pub(crate) fn slant_with_derivatives(&self, elevation: G, point: &Geodetic, w: &Weather) -> Option<G> {
         let number = <G as Real>::constant;
         let sine = elevation.sin_cos().0;
         let (p, t, e, h) = (w.pressure, w.temperature, w.vapor, point.altitude);
-        match self {
+        let zenith_angle = || (number(PI * 0.5) - elevation.at_least(LOW_ELEVATION)).abs();
+        Some(match self {
+            Self::CanonicalSaastamoinen => {
+                let z = zenith_angle();
+                let (inv_cos, tan) = (z.sin_cos().1.inverse(), z.tan());
+                let zw = (1.0 / t * 1255.0 + 0.05) * e * CANONICAL_L0;
+                inv_cos * (p * CANONICAL_L0) + (number(zw) - tan * canonical_b(h) * tan * CANONICAL_L0) * inv_cos
+            }
             Self::ModifiedSaastamoinen => {
                 let h = h.clamp(0.0, 5000.0);
                 let dh = h - w.altitude;
-                let (x, rh) = (1.0 - dh * 2.26e-5, over(e, Humidity::Wang1988.vapor(p, t, 1.0)) * exp(dh * -6.396e-4));
-                let (p, t) = (p * (pow(x, 5.225 - 1.0) * x), t - dh * 6.5e-3);
-                let z = (number(PI * 0.5) - elevation.at_least(LOW_ELEVATION)).abs();
+                let rh = over(e, Humidity::Wang1988.vapor(p, t, 1.0)) * exp(dh * -6.396e-4);
+                let (p, t) = (pressure_with_derivatives(h, w), t - dh * 6.5e-3);
+                let z = zenith_angle();
                 let (inv_cos, tan) = (z.sin_cos().1.inverse(), z.tan());
                 let zw = (1.0 / t * 1255.0 + 0.05) * Humidity::Wang1988.vapor(p, t, rh) * L0;
-                Some(inv_cos * (p * L0) + ((number(zw) - tan * modified_b(h) * tan * L0) * inv_cos + slant_correction(h, z)))
+                inv_cos * (p * L0) + ((number(zw) - tan * modified_b(h) * tan * L0) * inv_cos + slant_correction(h, z))
             }
             Self::MariniMurray(factor) => {
                 let c = cos(point.latitude * 2.0);
@@ -78,7 +84,7 @@ impl Model {
                 let scale = 1.0 / ((1.0 - (c * 0.0026 + h * 0.001 * 0.00031)) / factor);
                 let delay = |a: f64| number(scale * a) / (sine + ((sine + number(0.01)) * a / number(b)).inverse());
                 let dry = b + p * 0.00002357;
-                Some(delay(dry) + (delay(dry + e * 0.00000141) - delay(dry)))
+                delay(dry) + (delay(dry + e * 0.00000141) - delay(dry))
             }
             Self::MendesPavlis(model) => {
                 let c = cos(point.latitude);
@@ -86,11 +92,64 @@ impl Model {
                 let [a1, a2, a3] = MAPPING.map(|k| h * k[3] + c * k[2] + ((t - 273.15) * k[1] + k[0]));
                 let factor = number(over(a1, over(a2, a3 + 1.0) + 1.0) + 1.0) / (number(a1) / (number(a2) / (sine + number(a3)) + sine) + sine);
                 let wet = over(e, site) * (0.000001 * (5.316 * model.wet - 3.759 * model.hydrostatic));
-                Some(factor * over(p * 0.00002416579 * model.hydrostatic, site) + factor * wet)
+                factor * over(p * 0.00002416579 * model.hydrostatic, site) + factor * wet
             }
-            _ => None,
-        }
+            Self::ModifiedHopfield => {
+                let sc = (-elevation + number(0.5 * PI)).sin_cos();
+                let hydrostatic = hopfield_with_derivatives(sc, (t - 273.16) * 148.72 + 40136.0, over(p / 100.0 * 77.64e-6, t));
+                hydrostatic + hopfield_with_derivatives(sc, 11000.0, over(1.0 / t * 0.371800 - 12.96e-6, t))
+            }
+        })
     }
+}
+
+/// Pressure (Pa) at an altitude up to 5000 m by the modified Saastamoinen model, as Orekit computes it next to derivatives.
+fn pressure_with_derivatives(h: f64, w: &Weather) -> f64 {
+    let x = 1.0 - (h - w.altitude) * 2.26e-5;
+    w.pressure * (pow(x, 5.225 - 1.0) * x)
+}
+
+/// A whole delay at zenith (m) that may be unknown, brought to the line of sight by a mapping function. The modified Saastamoinen model tells the hydrostatic part of it.
+/// The counterpart of `EstimatedModel`.
+#[derive(Clone, Copy, Debug)]
+pub struct ZenithDelay {
+    pub delay: f64, pub mapping: Mapping,
+    /// Of the Vienna functions only, see [`Site::factors`].
+    pub a: [f64; 2],
+    pub weather: Weather,
+}
+
+impl ZenithDelay {
+    /// `day` is the day of the year, see [`super::day_of_year`].
+    pub fn delay(&self, elevation: f64, point: &Geodetic, day: f64) -> Delay {
+        let dry = L0 * self.weather.at_altitude(point.altitude.clamp(0.0, 5000.0), Humidity::Wang1988).pressure;
+        let wet = self.delay - dry;
+        let [h, w] = Site::new(self.mapping, *point).factors(elevation, day, self.a);
+        Delay { zenith: [dry, wet], slant: [h * dry, w * wet] }
+    }
+
+    /// The whole delay along the line of sight with its derivatives, and that with respect to the delay at zenith.
+    pub(crate) fn slant_with_derivatives(&self, elevation: G, point: &Geodetic, day: f64) -> (G, f64) {
+        let dry = pressure_with_derivatives(point.altitude.clamp(0.0, 5000.0), &self.weather) * L0;
+        let [h, w] = Site::differentiable(self.mapping, *point).factors_with_derivatives(elevation, day, self.a);
+        (h * dry + w * (self.delay - dry), w.v)
+    }
+}
+
+/// See [`hopfield`].
+fn hopfield_with_derivatives((s, c): (G, G), h: f64, n: f64) -> G {
+    const RE: f64 = 6378137.0;
+    let number = <G as Real>::constant;
+    let (top, rs, rc) = (h + RE, s * RE, c * RE);
+    let r = (number(top * top) - rs * rs).sqrt() - rc;
+    let a = -c / number(h);
+    let b = -(s * s) / number((h + h) * RE);
+    let (a2, b2) = (a * a, b * b);
+    let f = [
+        G::ONE, a * 4.0, a2 * 6.0 + b * 4.0, a * 4.0 * (a2 + b * 3.0), a2 * a2 + a2 * 12.0 * b + b2 * 6.0,
+        a * 4.0 * b * (a2 + b * 3.0), b2 * (a2 * 6.0 + b * 4.0), a * 4.0 * b * b2,
+    ];
+    r * (1..8).rev().fold(f[7] / 8.0 + r * (b2 * b2 / 9.0), |sum, i| f[i - 1] / i as f64 + r * sum) * n
 }
 
 /// Slant delays from zenith delays and mapping factors, with gradients (north and east hydrostatic, north and east wet).
@@ -112,10 +171,18 @@ fn saastamoinen(l0: f64, b: f64, z: f64, w: &Weather, correction: f64) -> Delay 
     Delay { zenith: [zh, zw], slant: [zh * inv_cos, (zw - l0 * b * tan * tan) * inv_cos + correction] }
 }
 
-fn canonical_saastamoinen(elevation: f64, altitude: f64, w: &Weather) -> Delay {
+/// Factor of the zenith delays of the canonical model (m).
+const CANONICAL_L0: f64 = 2.2768e-5;
+
+/// B of the canonical Saastamoinen model.
+fn canonical_b(altitude: f64) -> f64 {
     static H: [f64; 13] = [0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0, 6000.0];
     static B: [f64; 13] = [116.0, 113.0, 110.0, 107.0, 104.0, 101.0, 94.0, 88.0, 82.0, 76.0, 66.0, 57.0, 49.0];
-    saastamoinen(2.2768e-5, linear(&H, &B, altitude.clamp(0.0, 6000.0)), zenith_angle(elevation), w, 0.0)
+    linear(&H, &B, altitude.clamp(0.0, 6000.0))
+}
+
+fn canonical_saastamoinen(elevation: f64, altitude: f64, w: &Weather) -> Delay {
+    saastamoinen(CANONICAL_L0, canonical_b(altitude), zenith_angle(elevation), w, 0.0)
 }
 
 /// Factor of the zenith delays (m).

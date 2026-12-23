@@ -9,7 +9,7 @@ use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::geoid::{Geoid, Reference};
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth, Version};
 use crate::magnetic::{Elements, Field, FieldWork, MagneticModels};
-use crate::math::{fast, Vector3};
+use crate::math::Vector3;
 use crate::propagation::GravityWork;
 use crate::refraction::Refraction;
 use crate::time::Epoch;
@@ -39,7 +39,7 @@ unsafe fn optional<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> { (!p.is_nul
 
 fn humidity(kind: i32) -> Option<Humidity> { [Humidity::Cipm2007, Humidity::Wang1988, Humidity::NbsNrc].get(usize::try_from(kind).ok()?).copied() }
 
-fn mapping(kind: i32) -> Option<Mapping> {
+pub(super) fn mapping(kind: i32) -> Option<Mapping> {
     [Mapping::Niell, Mapping::Global, Mapping::Chao, Mapping::RevisedChao, Mapping::ViennaOne, Mapping::ViennaThree].get(usize::try_from(kind).ok()?).copied()
 }
 
@@ -456,7 +456,7 @@ pub unsafe extern "C" fn orekit_rs_air_density(ctx: &Context, ephemeris: &Epheme
 pub unsafe extern "C" fn orekit_rs_exponential_density(radius: f64, flattening: f64, density: f64, altitude: f64, scale: f64, n: usize, positions: *const Vector3, out: *mut f64) {
     let positions = unsafe { slice::from_raw_parts(positions, n) };
     let ellipsoid = Ellipsoid { radius, flattening };
-    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| density * fast::exp((altitude - ellipsoid.geodetic(positions[i]).altitude) / scale));
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| crate::atmosphere::exponential(&ellipsoid, density, altitude, scale, positions[i]));
 }
 
 /// Displacements (m) by solid tides of points in the Earth frame, every point at the first date, then at the next.

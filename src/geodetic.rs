@@ -1,7 +1,8 @@
 //! Geodetic coordinates that change with time, rounded as Orekit does when it differentiates.
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::{exponent, Dual, Timed};
-use crate::math::fast::sin_cos;
+use crate::math::fast::{normalize_angle, sin_cos};
+use crate::math::gradient::Gradient;
 use crate::lof::Number;
 use crate::math::second::Second;
 use crate::math::Vector3;
@@ -16,6 +17,13 @@ pub(crate) fn latitude<T: Timed>(earth: &Ellipsoid, p: [T; 3]) -> T { solve(eart
 pub(crate) fn coordinates<T: Timed>(earth: &Ellipsoid, p: [T; 3]) -> [T; 3] {
     let (latitude, altitude) = solve(earth, p, true);
     [latitude, p[1].atan2(p[0]), altitude]
+}
+
+/// Latitude, longitude and altitude with the angles in their usual ranges.
+pub(crate) fn normalized<const N: usize>([mut latitude, mut longitude, altitude]: [Gradient<N>; 3]) -> [Gradient<N>; 3] {
+    latitude.v = normalize_angle(latitude.v, PI / 2.0);
+    longitude.v = normalize_angle(longitude.v, 0.0);
+    [latitude, longitude, altitude]
 }
 
 /// Square root of the sum of the squares.

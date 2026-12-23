@@ -708,6 +708,13 @@ pub fn rint(x: f64) -> f64 {
     if x == -0.5 { 0.0 } else { x.round_ties_even() }
 }
 
+/// Nearest integer, ties upwards.
+#[inline]
+pub fn round(x: f64) -> i64 {
+    let below = x.floor();
+    (if x - below >= 0.5 { below + 1.0 } else { below }) as i64
+}
+
 /// x * 2^n.
 #[inline(always)]
 pub fn scalb(x: f64, n: i32) -> f64 {
