@@ -190,10 +190,12 @@ impl Motion<'_, '_> {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let twice = threshold * 2.0;
         let dt = if self.forward { -twice } else { twice };
+        self.work.with_rate = true;
         let [before, after] = [dt, -dt].map(|dt| {
             let p = p + v.scale(dt);
             forces.derivative(date.shifted(dt), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work)
         });
+        self.work.with_rate = false;
         let [x, y, z, t] = edge.d;
         Some((std::array::from_fn(|i| after[3 + i] - before[3 + i]), [x, y, z, 0.0, 0.0, 0.0].map(|d| d * (1.0 / t))))
     }
@@ -238,11 +240,9 @@ impl Forces<'_> {
     fn edge(&self, k: usize, s: &Satellite, work: &mut Work) -> Option<Gradient<4>> {
         let (light, ephemeris, earth) = self.sunlight.as_ref()?;
         let spin = self.to_earth_fixed(earth, s.date, work);
-        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| spin.position(e));
-        let (p, v) = spin.position_velocity(s.p, s.v);
         let (sun, moving) = ephemeris.varied(Body::Sun, Moment::new(s.date));
-        let (sun, moving) = spin.position_velocity(sun, moving);
-        Some(Sunlight::switch(k, &light.angles_of(Triple::moving(p, axes, v), Triple::moving(sun, [Vector3::ZERO; 3], moving))))
+        let satellite = Triple::moving(s.p, [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K], s.v);
+        Some(Sunlight::switch(k, &light.angles_of(satellite.seen_in(&spin), Triple::moving(sun, [Vector3::ZERO; 3], moving).seen_in(&spin))))
     }
 
     /// Whether Orekit's derivatives with respect to these parameters, and to the mass if it has them, are known here.

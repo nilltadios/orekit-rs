@@ -123,8 +123,7 @@ impl Light<'_> {
             let (satellite, sun) = match hiding.place {
                 Place::Moon => return None,
                 Place::Earth => {
-                    let ((p, v), (sun, moving)) = (spin.position_velocity(s.p, s.v), spin.position_velocity(sun + origin, moving + turning));
-                    (Triple::moving(p, AXES.map(|e| spin.position(e)), v), Triple::moving(sun, [Vector3::ZERO; 3], moving))
+                    (Triple::moving(s.p, AXES, s.v).seen_in(spin), Triple::moving(sun + origin, [Vector3::ZERO; 3], moving + turning).seen_in(spin))
                 }
                 Place::At(body) => {
                     let (at, rate) = self.ephemeris.varied(body, moment);

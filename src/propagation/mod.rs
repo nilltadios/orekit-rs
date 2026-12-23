@@ -61,7 +61,9 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, 
     /// When each engine was on.
     firing: Vec<maneuvers::Firing>,
     /// The same for those among the less common forces, by the number of the force.
-    engines: Vec<Option<maneuvers::Firing>> }
+    engines: Vec<Option<maneuvers::Firing>>,
+    /// Whether attitudes are taken as they come with their rates.
+    with_rate: bool }
 
 /// Position (m), velocity (m/s) and mass (kg). Mass takes part in the step size control, as in Orekit.
 pub type State = [f64; 7];
@@ -114,7 +116,11 @@ impl Forces<'_> {
         }
         if let Some(more) = self.more {
             let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY };
-            if more.oriented() { s.attitude = more.scene.attitude.rotation(p, v, || self.to_earth_fixed(more.scene.earth, date, work).rotation); }
+            if more.oriented() {
+                let (law, with_rate) = (&more.scene.attitude, work.with_rate);
+                let mut to_earth = || self.to_earth_fixed(more.scene.earth, date, work).rotation;
+                s.attitude = if with_rate { let q = to_earth(); law.rotation_with_rate(p, v, [&|| q; 2]) } else { law.rotation(p, v, to_earth) };
+            }
             for (i, force) in more.forces.iter().enumerate() {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
                 let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };

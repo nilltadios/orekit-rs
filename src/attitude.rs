@@ -12,6 +12,7 @@ pub use table::Table;
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::lof::{from_axes, Lof};
+use crate::geodetic;
 use crate::math::gradient::{Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
 
@@ -46,6 +47,22 @@ impl Attitude {
             }
         }
     }
+
+    /// The same as Orekit computes it together with its rate, which can differ in the last bits. The first of the rotations to the Earth-fixed
+    /// frame is as it comes with derivatives.
+    pub(crate) fn rotation_with_rate(&self, p: Vector3, v: Vector3, [to_earth, to_centre]: [&dyn Fn() -> Rotation; 2]) -> Rotation {
+        match self {
+            Self::Nadir(earth) => {
+                let q = to_earth();
+                towards_moving(q.apply_inverse(geodetic::below(earth, q.apply(p))), p, v)
+            }
+            Self::Centre(earth) => {
+                let q = to_centre();
+                towards_moving(q.apply_inverse(central(earth, q.apply(p))), p, v)
+            }
+            law => law.rotation(p, v, || Rotation::IDENTITY),
+        }
+    }
 }
 
 /// Where the line from the centre to an Earth-fixed position crosses the ellipsoid.
@@ -54,8 +71,7 @@ pub(crate) fn central(earth: &Ellipsoid, f: Vector3) -> Vector3 {
     f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar).norm())
 }
 
-/// The same rotation as Orekit computes it together with its rate, which can differ in the last bits.
-pub(crate) fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
     let sight = target - p;
     Rotation::aligning([sight.normalize(), sight.cross(v).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J])
 }

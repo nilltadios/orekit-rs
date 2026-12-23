@@ -1,8 +1,9 @@
 //! Numbers that carry a fixed number of partial derivatives, with the rounding of Hipparchus' `Gradient`, and code that
 //! works on them as well as on plain numbers.
 use super::fast;
+use super::quaternion::{apply, turned};
 use super::vector::{linear_combination, Vector3};
-use crate::frames::dual::Timed;
+use crate::frames::{dual::Timed, Spin};
 use crate::lof::Number;
 use std::array::from_fn;
 use std::ops::{Add, Div, Mul, Neg, Sub};
@@ -154,6 +155,13 @@ impl Triple<Gradient<4>> {
     pub fn moving(v: Vector3, axes: [Vector3; 3], rate: Vector3) -> Self {
         let part = |of: fn(Vector3) -> f64| Gradient { v: of(v), d: [of(axes[0]), of(axes[1]), of(axes[2]), of(rate)] };
         Self([part(|v| v.x), part(|v| v.y), part(|v| v.z)])
+    }
+
+    /// Such a position in a frame that turns as `spin`, rounded as Orekit's derivative of a turned frame by time.
+    pub fn seen_in(self, spin: &Spin) -> Self {
+        let q = spin.rotation;
+        let time = Gradient { v: 0.0, d: [0.0, 0.0, 0.0, 1.0] };
+        Self(apply(turned([q.q0, q.q1, q.q2, q.q3].map(<Gradient<4> as Timed>::constant), Self::from(spin.rate).0, time), self.0))
     }
 }
 

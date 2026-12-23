@@ -2,7 +2,7 @@
 //! detector first asks for it, and what depends on the date alone is shared by satellites at common dates.
 use super::moon;
 use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model, Rejected};
-use crate::attitude::{central, towards_moving, Attitude};
+use crate::attitude::Attitude;
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::{Dual, DualRotation};
@@ -299,17 +299,7 @@ impl<'a> View<'a> {
     pub fn attitude(&self) -> Rotation {
         let (p, v) = (self.at.p, self.at.v);
         if self.frozen { return self.scene.attitude.rotation(p, v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation); }
-        match &self.scene.attitude {
-            Attitude::Nadir(earth) => {
-                let q = self.itrf().now();
-                towards_moving(q.apply_inverse(geodetic::below(earth, q.apply(p))), p, v)
-            }
-            Attitude::Centre(earth) => {
-                let q = self.sky.motion(self.scene, self.own, Frame::Itrf).spin.rotation;
-                towards_moving(q.apply_inverse(central(earth, q.apply(p))), p, v)
-            }
-            law => law.rotation(p, v, || Rotation::IDENTITY),
-        }
+        self.scene.attitude.rotation_with_rate(p, v, [&|| self.itrf().now(), &|| self.sky.motion(self.scene, self.own, Frame::Itrf).spin.rotation])
     }
 
     /// From the satellite's own frame to the Earth-fixed one, with its rate.

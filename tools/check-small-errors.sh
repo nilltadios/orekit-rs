@@ -456,6 +456,8 @@ try ForceEstimation $m "(x.mass() * 2.0)" "Gradient::constant(x.at.mass * 2.0)"
 try ForceEstimation $m "force.scale(x.mass().inverse())" "force.scale(Gradient::constant(1.0 / x.at.mass))"
 m=src/propagation/partials/mod.rs
 try ForcePartials $m "v: v.scale(coasting(p, v, self.forces.mu))" "v"
+try ForcePartials $m "self.work.with_rate = true;" ""
+try ForcePartials src/math/gradient.rs "Self::from(spin.rate).0, time" "Self::from(-spin.rate).0, time"
 try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
 try ForceEstimation $m "matrix[6 * (3 + i) + j] += by_mass[i] * m[j];" ""
 try ForceEstimation $m "sum + jump[3] * gradient[k]" "sum + 0.0 * gradient[k]"
