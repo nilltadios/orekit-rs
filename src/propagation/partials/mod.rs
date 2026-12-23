@@ -180,21 +180,25 @@ fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6,
     });
     if outside { return Err(Failure::Singular); }
     if variation.motion.left_range { return Err(Failure::Singular); }
-    let Outcome { t, y, calls, events } = outcome?;
+    let Outcome { t, y, slope, calls, events } = outcome?;
     let y = in_variables(variables, mu, &y).ok_or(Failure::Singular)?;
     last(orbit(&y), Tangent(&y[7..]));
-    Ok(Outcome { t, y: *orbit(&y), calls, events })
+    Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events })
 }
 
 /// Values and their rates of change: position, velocity and mass, and the derivatives.
-pub(crate) struct Rates<'a> { pub state: &'a State, pub slope: &'a State, pub tangent: Tangent<'a>, pub tangent_slope: Tangent<'a> }
+pub(crate) struct Snapshot<'a> { pub state: &'a State, pub slope: &'a State, pub tangent: Tangent<'a>, pub tangent_slope: Tangent<'a> }
 
 /// An orbit in Cartesian coordinates with its derivatives, which can be followed in several parts.
-struct Course<'a, const N: usize> { forces: &'a Forces<'a>, parameters: &'a [Parameter], limits: Steps<N>, date: Epoch, y: [f64; N] }
+struct Course<'a, const N: usize> { forces: &'a Forces<'a>, parameters: &'a [Parameter], limits: Steps<N>, date: Epoch, y: [f64; N], slope: [f64; N] }
 
-impl<const N: usize> Course<'_, N> {
+impl<'a, const N: usize> Course<'a, N> {
+    fn new(forces: &'a Forces<'a>, parameters: &'a [Parameter], date: Epoch, state: &State, steps: &Steps<7>) -> Self {
+        Self { forces, parameters, limits: widened(steps), date, y: with_derivatives(state, &IDENTITY), slope: [0.0; N] }
+    }
+
     /// Goes on to `end`, starting with the first step anew as Orekit does.
-    fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
+    fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
         let start = self.date;
         if start == end { return Ok(()); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
@@ -205,12 +209,18 @@ impl<const N: usize> Course<'_, N> {
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
             let slope = slope();
-            output(i, start.shifted(wanted[i]), Rates { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
+            output(i, start.shifted(wanted[i]), Snapshot { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
         });
         if variation.motion.left_range { return Err(Failure::Singular); }
-        let Outcome { t, y, .. } = outcome?;
+        let Outcome { t, y, slope, .. } = outcome?;
         self.date = if t == span { end } else { start.shifted(t) };
-        self.y = y;
+        (self.y, self.slope) = (y, slope);
+        Ok(())
+    }
+
+    fn reach(mut self, end: Epoch, output: impl FnOnce(Epoch, Snapshot)) -> Result<(), Failure> {
+        self.follow(end, &[], |_, _, _| {})?;
+        output(self.date, Snapshot { state: orbit(&self.y), slope: orbit(&self.slope), tangent: Tangent(&self.y[7..]), tangent_slope: Tangent(&self.slope[7..]) });
         Ok(())
     }
 }
@@ -219,7 +229,7 @@ impl<const N: usize> Course<'_, N> {
 /// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most two parameters.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
-    output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
+    output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
     match parameters.len() {
         0 => follow_with::<{ size(0) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         1 => follow_with::<{ size(1) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
@@ -230,10 +240,21 @@ pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
 
 #[allow(clippy::too_many_arguments)]
 fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
-    output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
-    let mut course = Course::<N> { forces, parameters, limits: widened(steps), date: start, y: with_derivatives(state, &IDENTITY) };
+    output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
+    let mut course = Course::<N>::new(forces, parameters, start, state, steps);
     course.follow(from, &[], |_, _, _| {})?;
     course.follow(to, wanted, output)
+}
+
+/// Follows an orbit from `start` to `end` and gives `output` the same as [`follow`]. If they are equal, the rates are zero.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, output: impl FnOnce(Epoch, Snapshot)) -> Result<(), Failure> {
+    match parameters.len() {
+        0 => Course::<{ size(0) }>::new(forces, parameters, start, state, steps).reach(end, output),
+        1 => Course::<{ size(1) }>::new(forces, parameters, start, state, steps).reach(end, output),
+        2 => Course::<{ size(2) }>::new(forces, parameters, start, state, steps).reach(end, output),
+        _ => Err(Failure::TooManyParameters),
+    }
 }
 
 /// The state, the matrix and zeros for the parameters.

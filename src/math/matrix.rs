@@ -19,21 +19,42 @@ pub fn transform_covariance(a: &Matrix6, c: &Matrix6) -> Matrix6 {
     multiply(a, &half)
 }
 
+pub(crate) fn identity(n: usize) -> Vec<Vec<f64>> { (0..n).map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect() }
+
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 { a.iter().zip(b).fold(0.0, |sum, (a, b)| sum + a * b) }
+
+/// The same, rounded as in the products of Hipparchus' `BlockRealMatrix`.
+pub(crate) fn dot_by_four(a: &[f64], b: &[f64]) -> f64 {
+    let fours = a.chunks_exact(4).zip(b.chunks_exact(4)).fold(0.0, |sum, (a, b)| sum + (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]));
+    (a.len() / 4 * 4..a.len()).fold(fours, |sum, k| sum + a[k] * b[k])
+}
+
+pub(crate) fn transposed(a: &[Vec<f64>]) -> Vec<Vec<f64>> { (0..a[0].len()).map(|j| a.iter().map(|row| row[j]).collect()).collect() }
+
+/// a b
+pub(crate) fn product(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> { by_transposed(a, &transposed(b), dot) }
+
+/// a b^T, whose elements are found by `dot`.
+pub(crate) fn by_transposed(a: &[Vec<f64>], b: &[Vec<f64>], dot: fn(&[f64], &[f64]) -> f64) -> Vec<Vec<f64>> {
+    a.iter().map(|a| b.iter().map(|b| dot(a, b)).collect()).collect()
+}
+
 /// Inverse by a QR decomposition; `None` if a diagonal element of R is not larger than `threshold`.
 pub fn inverse(m: &Matrix6, threshold: f64) -> Option<Matrix6> {
     let (mut q, mut y): (Matrix6, _) = (from_fn(|j| from_fn(|i| m[i][j])), IDENTITY);
-    invert(&mut q, &mut y, threshold).then_some(y)
+    solve(&mut q, &mut y, threshold).then_some(y)
 }
 
-/// The same for a matrix of any size, given by its columns, which are overwritten. `y` starts as the identity.
-pub(crate) fn invert(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>], threshold: f64) -> bool {
-    let n = q.len();
+/// Turns `y` into the solution `x` of a x = y, for a square matrix given by its columns `q`, which are overwritten. False if a diagonal
+/// element of R is not larger than `threshold`.
+pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>], threshold: f64) -> bool {
+    let (n, width) = (q.len(), y[0].as_ref().len());
     let mut diagonal = vec![0.0; n];
     if !decompose(q, &mut diagonal, threshold) { return false; }
     for (k, v) in q.iter().enumerate() {
         let v = v.as_ref();
         let factor = 1.0 / (diagonal[k] * v[k]);
-        for j in 0..n {
+        for j in 0..width {
             let alpha = (k..n).fold(0.0, |sum, i| sum + v[i] * y[i].as_ref()[j]) * factor;
             for i in k..n { y[i].as_mut()[j] += alpha * v[i]; }
         }

@@ -2,15 +2,18 @@ package org.orekit.rust;
 
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.DoubleStream;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.linear.MatrixUtils;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.modifiers.Bias;
+import org.orekit.estimation.sequential.*;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
@@ -25,25 +28,38 @@ import org.orekit.rust.RustEstimation.*;
 import org.orekit.rust.RustMeasurements.Kind;
 import org.orekit.time.*;
 import org.orekit.utils.*;
-import org.orekit.utils.drivers.ParameterDriver;
+import org.orekit.utils.drivers.*;
 
-/** Compares orbits found from simulated measurements with those that Orekit's BatchLSEstimator finds, bit for bit. */
+/** Compares orbits found from simulated measurements with those that Orekit's BatchLSEstimator and KalmanEstimator find, bit for bit. */
 public final class EstimationParity {
     static final Frame GCRF = FramesFactory.getGCRF();
 
-    record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, List<ObservedMeasurement<?>> java, List<Observation> rust,
-        double[][] biases, boolean coefficient, double first) { }
+    record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, List<Supplier<ObservedMeasurement<?>>> java, List<Observation> rust,
+        double[][] biases, boolean coefficient, double first, double[][] covariance, double[][] noise) {
+        /** The filter takes much longer than the fit, so it sees at most 40 of the measurements. */
+        int filtered() { return Math.min(40, rust.size()); }
+        /** With drivers that no estimator has touched. */
+        List<ObservedMeasurement<?>> measurements() { return java.stream().<ObservedMeasurement<?>>map(Supplier::get).toList(); }
+        /** What Orekit has as propagator. */
+        NumericalPropagatorBuilder builder(List<ForceModel> forces) {
+            var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
+            builder.setMass(mass);
+            for (ForceModel f : forces) builder.addForceModel(f);
+            for (var d : builder.getPropagationParametersDrivers().getDrivers()) if (coefficient && d.getName().matches("(drag|reflection) coefficient")) d.setSelected(true);
+            return builder;
+        }
+    }
 
-    static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double coefficient) {
+    static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double usual) {
         CartesianOrbit truth = PropagationParity.orbit(r, start.shiftedBy(1e6 * r.nextDouble()), mu);
         // measurements after the date of the orbit, before it, or on both sides, and sometimes too few of them
-        double span = 3600 * (1 + 8 * r.nextDouble()), from = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
+        double span = 3600 * (1 + 8 * r.nextDouble()), side = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
         int n = i % 8 == 5 ? 2 : i % 8 == 6 ? 800 : 6 + r.nextInt(60);
         var p = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), null, null, forces.toArray(ForceModel[]::new));
         double mass = 100 + 1000 * r.nextDouble();
         p.setInitialState(new SpacecraftState(truth).withMass(mass));
         var generator = p.getEphemerisGenerator();
-        p.propagate(truth.getDate().shiftedBy(span * from - 10), truth.getDate().shiftedBy(span * (from + 1) + 10));
+        p.propagate(truth.getDate().shiftedBy(span * side - 10), truth.getDate().shiftedBy(span * (side + 1) + 10));
         var ephemeris = generator.getGeneratedEphemeris();
         var stations = new ArrayList<GroundStation>();
         for (int k = 0; k < 4; k++) {
@@ -51,44 +67,79 @@ public final class EstimationParity {
             for (ParameterDriver d : station.getParametersDrivers()) d.setReferenceDate(truth.getDate());
             stations.add(station);
         }
-        ObservableSatellite satellite = new ObservableSatellite(0);
-        for (ParameterDriver d : satellite.getParametersDrivers()) d.setReferenceDate(truth.getDate());
-        List<ObservedMeasurement<?>> java = new ArrayList<>();
-        List<Observation> rust = new ArrayList<>();
-        double[] zero = {0, 0};
+        List<Observation> all = new ArrayList<>();
+        List<GroundStation> from = new ArrayList<>();
         // every other case looks for biases: of the ranges and range rates of each station, and of the angles, sometimes one of them only
         double[][] biases = new double[i % 2 == 0 ? 0 : 12][];
         for (int k = 0; k < biases.length; k++) biases[k] = new double[] {(k < 4 ? 10 : k < 8 ? 0.01 : 1e-4) * (r.nextDouble() - 0.5), k < 4 ? 4 : k < 8 ? 0.01 : 1e-5};
         double[] shift = r.doubles(biases.length).map(x -> x - 0.5).toArray();
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
-            AbsoluteDate date = k % 7 == 6 ? rust.get(k - 1).date() : truth.getDate().shiftedBy(span * (from + r.nextDouble()));
-            Kind kind = Kind.values()[r.nextInt(4)];
-            GroundStation station = stations.get(r.nextInt(4));
+            AbsoluteDate date = k % 7 == 6 ? all.get(k - 1).date() : truth.getDate().shiftedBy(span * (side + r.nextDouble()));
+            int type = r.nextInt(6), s = r.nextInt(4);
+            Kind kind = type < 4 ? Kind.values()[type] : null;
+            double noise = Math.pow(10, -2 * r.nextDouble()), x = 20 * noise, y = 0.02 * noise;
+            double[] sigma = new double[][] {{x}, {y}, {1e-4 * noise, 2e-4 * noise}, {1e-4 * noise, 2e-4 * noise}, {x, x, x}, {x, x, x, y, y, y}}[type];
+            double[] weight = type < 4 ? r.doubles(sigma.length, 0.1, 3).toArray() : new double[sigma.length];
+            if (type > 3) Arrays.fill(weight, r.nextDouble());
+            int[] bias = new int[sigma.length];
+            Arrays.fill(bias, -1);
+            if (biases.length > 0 && type < 2) bias[0] = 4 * type + s;
+            if (biases.length > 0 && (type == 2 || type == 3)) for (int j = 0; j < 2; j++) if (!(s == 1 && j == 1 || s == 2 && j == 0 && i % 8 == 7)) bias[j] = 4 + 2 * type + j;
             boolean twoWay = r.nextBoolean();
+            GroundStation station = stations.get(s);
             Frame reference = twoWay ? GCRF : FramesFactory.getEME2000();
-            double noise = Math.pow(10, -2 * r.nextDouble());
-            double[] sigma = kind == Kind.RANGE ? new double[] {20 * noise} : kind == Kind.RANGE_RATE ? new double[] {0.02 * noise} : new double[] {1e-4 * noise, 2e-4 * noise};
-            double[] weight = r.doubles(sigma.length, 0.1, 3).toArray();
-            double[] value = observed(kind, station, reference, date, zero, sigma, weight, twoWay, satellite)
-                .estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue().clone();
-            for (int j = 0; j < value.length; j++) value[j] += sigma[j] * (r.nextDouble() + r.nextDouble() - 1) + (j == 0 && kind.ordinal() > 1 ? 2 * Math.PI * (r.nextInt(3) - 1) : 0);
-            int s = stations.indexOf(station), b = kind.ordinal() < 2 ? 4 * kind.ordinal() + s : 4 + 2 * kind.ordinal();
-            int[] bias = biases.length == 0 ? new int[] {-1, -1} : kind.ordinal() < 2 ? new int[] {b, -1} : s == 1 ? new int[] {b, -1} : s == 2 && i % 8 == 7 ? new int[] {-1, b + 1} : new int[] {b, b + 1};
-            for (int j = 0; j < value.length; j++) if (bias[j] >= 0) value[j] += biases[bias[j]][0] + 3 * biases[bias[j]][1] * shift[bias[j]];
-            java.add(observed(kind, station, reference, date, value, sigma, weight, twoWay, satellite));
-            rust.add(new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), value, sigma, weight, bias));
-            if (biases.length > 0) addBias(java.getLast(), biases, bias);
+            var o = new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), new double[sigma.length], sigma, weight, bias);
+            double[] value = observed(o, station, biases).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
+            for (int j = 0; j < value.length; j++) {
+                o.value()[j] = value[j] + sigma[j] * (r.nextDouble() + r.nextDouble() - 1);
+                if (j == 0 && (type == 2 || type == 3)) o.value()[j] += 2 * Math.PI * (r.nextInt(3) - 1);
+                if (bias[j] >= 0) o.value()[j] += 3 * biases[bias[j]][1] * shift[bias[j]];
+            }
+            all.add(o);
+            from.add(station);
         }
         // biases that no measurement shows do not exist for Orekit
-        int[] used = rust.stream().flatMapToInt(o -> Arrays.stream(o.bias())).filter(b -> b >= 0).distinct().sorted().toArray();
-        for (Observation o : rust) for (int j = 0; j < o.bias().length; j++) if (o.bias()[j] >= 0) o.bias()[j] = Arrays.binarySearch(used, o.bias()[j]);
+        int[] used = all.stream().flatMapToInt(o -> Arrays.stream(o.bias())).filter(b -> b >= 0).distinct().sorted().toArray();
+        for (Observation o : all) for (int j = 0; j < o.bias().length; j++) if (o.bias()[j] >= 0) o.bias()[j] = Arrays.binarySearch(used, o.bias()[j]);
         double[][] shown = Arrays.stream(used).mapToObj(b -> biases[b]).toArray(double[][]::new);
+        List<Supplier<ObservedMeasurement<?>>> java = new ArrayList<>();
+        for (int k = 0; k < n; k++) {
+            Observation o = all.get(k);
+            GroundStation station = from.get(k);
+            java.add(() -> observed(o, station, shown));
+        }
         double error = Math.pow(10, 4 * r.nextDouble());
         Vector3D dp = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5), dv = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);
         PVCoordinates pv = truth.getPVCoordinates();
         var guess = new CartesianOrbit(new PVCoordinates(new Vector3D(1, pv.getPosition(), error, dp), new Vector3D(1, pv.getVelocity(), error / 1000, dv)), GCRF, truth.getDate(), mu);
-        return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, rust, shown, coefficient > 0 && i % 4 < 2, i % 4 < 2 ? coefficient + r.nextDouble() - 0.5 : coefficient);
+        boolean coefficient = usual > 0 && i % 4 < 2;
+        // errors that fit the first guess, and some correlation
+        double[] sigma = new double[6 + (coefficient ? 1 : 0) + shown.length];
+        for (int j = 0; j < sigma.length; j++) sigma[j] = j < 3 ? error + 1 : j < 6 ? (error + 1) / 1000 : j < sigma.length - shown.length ? 0.5 : 3 * shown[j - sigma.length + shown.length][1];
+        double[][] covariance = new double[sigma.length][sigma.length], noise = new double[sigma.length][sigma.length];
+        for (int j = 0; j < sigma.length; j++) for (int k = 0; k <= j; k++) {
+            covariance[j][k] = covariance[k][j] = sigma[j] * sigma[k] * (j == k ? 1 : 0.1 * (r.nextDouble() - 0.5));
+            noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
+        }
+        return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, all, shown, coefficient,
+            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise);
+    }
+
+    static ObservedMeasurement<?> observed(Observation o, GroundStation station, double[][] biases) {
+        ObservableSatellite satellite = new ObservableSatellite(0);
+        double[] value = o.value(), sigma = o.sigma(), weight = o.weight();
+        var m = o.kind() == null ? value.length == 3 ? new PositionMeasurement(o.date(), new Vector3D(value), sigma, weight[0], satellite)
+            : new PVMeasurement(o.date(), new Vector3D(value[0], value[1], value[2]), new Vector3D(value[3], value[4], value[5]), sigma, weight[0], satellite)
+            : switch (o.kind()) {
+                case RANGE -> new Range(station, o.twoWay(), o.date(), value[0], sigma[0], weight[0], satellite);
+                case RANGE_RATE -> new RangeRate(station, o.date(), value[0], sigma[0], weight[0], o.twoWay(), satellite);
+                case AZIMUTH_ELEVATION -> new AngularAzEl(station, o.date(), value, sigma, weight, satellite);
+                case RA_DEC -> new AngularRaDec(station, o.twoWay() ? GCRF : FramesFactory.getEME2000(), o.date(), value, sigma, weight, satellite);
+            };
+        for (ParameterDriver d : m.getParametersDrivers()) d.setReferenceDate(o.date());
+        if (Arrays.stream(o.bias()).anyMatch(b -> b >= 0)) addBias(m, biases, o.bias());
+        return m;
     }
 
     /** Orekit takes drivers of the same name in several measurements for one. */
@@ -110,26 +161,14 @@ public final class EstimationParity {
         ((T) m).addModifier(bias);
     }
 
-    static ObservedMeasurement<?> observed(Kind kind, GroundStation station, Frame reference, AbsoluteDate date, double[] value, double[] sigma, double[] weight, boolean twoWay, ObservableSatellite satellite) {
-        return switch (kind) {
-            case RANGE -> new Range(station, twoWay, date, value[0], sigma[0], weight[0], satellite);
-            case RANGE_RATE -> new RangeRate(station, date, value[0], sigma[0], weight[0], twoWay, satellite);
-            case AZIMUTH_ELEVATION -> new AngularAzEl(station, date, value, sigma, weight, satellite);
-            case RA_DEC -> new AngularRaDec(station, reference, date, value, sigma, weight, satellite);
-        };
-    }
-
     /** State, root mean square, parameters, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
     static double[] orekit(Case c, List<ForceModel> forces) {
-        var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(c.guess, c.scale), new DormandPrince853IntegratorBuilder(0.001, 300, c.tolerance));
-        builder.setMass(c.mass);
-        for (ForceModel f : forces) builder.addForceModel(f);
-        for (var d : builder.getPropagationParametersDrivers().getDrivers()) if (c.coefficient && d.getName().matches("(drag|reflection) coefficient")) d.setSelected(true);
-        var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builder);
+        var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), c.builder(forces));
+        List<ObservedMeasurement<?>> all = c.measurements();
         estimator.setParametersConvergenceThreshold(c.threshold);
         estimator.setMaxIterations(12);
         estimator.setMaxEvaluations(100);
-        for (var m : c.java) estimator.addMeasurement(m);
+        for (var m : all) estimator.addMeasurement(m);
         try {
             var out = new ArrayList<Double>();
             var state = estimator.estimate()[0].getInitialState();
@@ -142,23 +181,56 @@ public final class EstimationParity {
             double[][] covariance;
             try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
-            for (var m : c.java) {
+            for (var m : all) {
                 double[] value = estimator.getLastEstimations().get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
-                for (int j = 0; j < 2; j++) out.add(j < value.length ? value[j] : Double.NaN);
-                for (int j = 0; j < 2; j++) out.add(j < value.length ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
+                for (int j = 0; j < 6; j++) out.add(j < value.length ? value[j] : Double.NaN);
+                for (int j = 0; j < 6; j++) out.add(j < value.length ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
             return out.stream().mapToDouble(x -> x).toArray();
         } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
     }
 
+    /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
+    static double[][] orekitFilter(Case c, List<ForceModel> forces) {
+        List<ObservedMeasurement<?>> given = c.measurements(), all = given.subList(0, c.filtered());
+        var parameters = new ParameterDriversList();
+        for (var m : given) for (var d : m.getParametersDrivers()) if (d.isSelected()) parameters.add(d);
+        parameters.sort();
+        var estimator = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null)
+            .addPropagationConfiguration(c.builder(forces), new ConstantProcessNoise(MatrixUtils.createRealMatrix(c.covariance), MatrixUtils.createRealMatrix(c.noise))).build();
+        KalmanEstimation[] last = new KalmanEstimation[1];
+        estimator.setObserver(estimation -> last[0] = estimation);
+        double[][] out = new double[all.size()][];
+        try {
+            for (int i = 0; i < out.length; i++) {
+                double mass = estimator.estimationStep(all.get(i))[0].getInitialState().getMass();
+                double[] state = estimator.getPhysicalEstimatedState().toArray();
+                out[i] = join(Arrays.copyOf(state, 6), new double[] {mass}, Arrays.copyOfRange(state, 6, state.length),
+                    Arrays.stream(estimator.getPhysicalEstimatedCovarianceMatrix().getData()).flatMapToDouble(Arrays::stream).toArray(),
+                    six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
+            }
+        } catch (OrekitException | MathRuntimeException e) { }
+        return out;
+    }
+
+    static double[] six(double[] x) { return DoubleStream.concat(Arrays.stream(x), DoubleStream.generate(() -> Double.NaN)).limit(6).toArray(); }
+
+    static double[] join(double[]... parts) { return Arrays.stream(parts).flatMapToDouble(Arrays::stream).toArray(); }
+
     static double[] rust(RustContext ctx, RustPropagation.Settings set, Case c, double area) {
-        boolean light = !set.bodies().isEmpty();
-        var job = new RustPropagation.Job(c.guess.getDate(), c.guess.getPVCoordinates(), c.mass, new double[2][7], c.guess.getDate(), light ? area : 0, c.first, light ? 0 : area, c.first);
-        Fit f = RustEstimation.run(ctx, set, job, new Search(c.coefficient && !light, c.coefficient && light, c.biases, c.scale, c.tolerance, c.threshold, 12), c.rust);
+        Fit f = RustEstimation.fit(ctx, set, job(set, c, area), model(set, c), c.rust, c.threshold, 12);
         if (f.iterations() < 0) return new double[] {Double.NaN, f.iterations()};
-        var out = DoubleStream.concat(DoubleStream.of(f.iterations()), Arrays.stream(f.state()));
-        for (double[] x : new double[][] {{f.rms()}, f.parameters(), f.covariance(), Arrays.stream(f.estimates()).flatMapToDouble(Arrays::stream).toArray()}) out = DoubleStream.concat(out, Arrays.stream(x));
-        return out.toArray();
+        return join(new double[] {f.iterations()}, f.state(), new double[] {f.rms()}, f.parameters(), f.covariance(), join(f.estimates()));
+    }
+
+    static RustPropagation.Job job(RustPropagation.Settings set, Case c, double area) {
+        boolean light = !set.bodies().isEmpty();
+        return new RustPropagation.Job(c.guess.getDate(), c.guess.getPVCoordinates(), c.mass, new double[2][7], c.guess.getDate(), light ? area : 0, c.first, light ? 0 : area, c.first);
+    }
+
+    static Model model(RustPropagation.Settings set, Case c) {
+        boolean light = !set.bodies().isEmpty();
+        return new Model(c.coefficient && !light, c.coefficient && light, c.biases, c.scale, c.tolerance);
     }
 
     /** All forces of a case; {@code coefficient} is that of drag or reflection. */
@@ -191,13 +263,22 @@ public final class EstimationParity {
                 var settings = new RustPropagation.Settings(g, planets, light ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), light, null, 4, mu,
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
                 SplittableRandom r = new SplittableRandom(name.length());
-                long values = 0, bad = 0;
+                long values = 0, bad = 0, filtered = 0, missing = 0, wrong = 0;
+                int stopped = 0;
                 int none = 0, iterations = 0;
                 double worst = 0;
                 Map<Integer, Integer> why = new TreeMap<>();
                 for (int i = 0; i < n; i++) {
                     Case c = make(r, i, start, mu, earth, forces(name, earth, field, mu, area, coefficient), coefficient);
                     double[] x = orekit(c, forces(name, earth, field, mu, area, c.first)), y = rust(ctx, settings, c, area);
+                    double[][] steps = orekitFilter(c, forces(name, earth, field, mu, area, c.first)), same = RustEstimation.filter(ctx, settings, job(settings, c, area), model(settings, c), c.rust.subList(0, c.filtered()), c.covariance, c.noise);
+                    for (int k = 0; k < steps.length; k++) for (int j = 0; j < same[k].length; j++) {
+                        double w = steps[k] == null ? Double.NaN : steps[k][j], v = same[k][j];
+                        filtered++;
+                        if (Double.isNaN(w)) missing++;
+                        if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && wrong++ < 5) System.out.printf("  %s, filter %d, measurement %d, value %d: Orekit %s, Rust %s%n", name, i, k, j, w, v);
+                    }
+                    if (steps[steps.length - 1] == null) stopped++;
                     if (Double.isNaN(x[0])) none++; else { iterations += (int) x[0]; worst = Math.max(worst, x[8]); }
                     if (Double.isNaN(y[0])) why.merge((int) y[1], 1, Integer::sum);
                     for (int j = 0; j < x.length; j++) {
@@ -208,7 +289,8 @@ public final class EstimationParity {
                 }
                 if (g != null) g.close();
                 System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", bad == 0 ? "PASS" : "FAIL", name, n, iterations, values, bad, none, why, worst);
-                failures += bad;
+                System.out.printf("%-4s %s, filter: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", wrong == 0 ? "PASS" : "FAIL", name, filtered, wrong, stopped, missing);
+                failures += bad + wrong;
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

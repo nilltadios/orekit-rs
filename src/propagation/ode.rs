@@ -48,6 +48,8 @@ pub struct Outcome<const N: usize> {
     /// Where integration ended, before the requested end if an event stopped it.
     pub t: f64,
     pub y: [f64; N],
+    /// Slope there, unless an event stopped the integration.
+    pub slope: [f64; N],
     /// Number of calls to `slope`.
     pub calls: u32,
     pub events: Vec<Occurrence>,
@@ -144,7 +146,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
         while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
-        return Ok(Outcome { t: 0.0, y: *y0, calls: 0, events: Vec::new() });
+        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new() });
     }
     let forward = end > 0.0;
     let past_end = |t: f64| if forward { t >= end } else { t <= end };
@@ -212,7 +214,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
-        if stop || reached { return Ok(Outcome { t, y, calls: problem.calls, events: occurred }); }
+        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred }); }
         let scaled = step.h * growth(error);
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
         if past_end(t + next) { next = end - t; }

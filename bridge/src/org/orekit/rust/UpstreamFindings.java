@@ -20,6 +20,7 @@ import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.MeasurementCombinationFactory;
 import org.orekit.estimation.measurements.modifiers.Bias;
+import org.orekit.estimation.sequential.*;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.cdm.Cdm;
 import org.orekit.files.ccsds.ndm.odm.ocm.*;
@@ -1171,6 +1172,30 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Transition matrix of a Kalman filter over 600 s that does not estimate x, or not vz. */
+    static void filterWithFixedCoordinates() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        for (int fixed : new int[] {-1, 0, 5}) {
+            var builder = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(orbit, 1));
+            var drivers = builder.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers();
+            if (fixed >= 0) drivers.get(fixed).setSelected(false);
+            var covariance = org.hipparchus.linear.MatrixUtils.createRealIdentityMatrix(fixed < 0 ? 6 : 5);
+            var estimator = new KalmanEstimatorBuilder().addPropagationConfiguration(builder, new ConstantProcessNoise(covariance)).build();
+            RealMatrix[] transition = new RealMatrix[1];
+            estimator.setObserver(e -> transition[0] = e.getPhysicalStateTransitionMatrix());
+            var later = orbit.shiftedBy(600);
+            var satellite = new ObservableSatellite(0);
+            for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+            estimator.estimationStep(new PositionMeasurement(later.getDate(), later.getPosition(), 1, 1, satellite));
+            // the row of y, without the columns that are not estimated
+            var row = new StringBuilder();
+            for (double x : transition[0].getRow(fixed == 0 ? 0 : 1)) row.append(String.format(" %.3f", x));
+            System.out.println("NEW-3  " + (fixed < 0 ? "all coordinates estimated" : drivers.get(fixed).getName() + " not estimated") + "; change of y after 600 s with each coordinate that is:" + row);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1190,6 +1215,7 @@ public final class UpstreamFindings {
         gnss();
         frames();
         estimation();
+        filterWithFixedCoordinates();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

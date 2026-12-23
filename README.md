@@ -38,7 +38,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Values of measurements from stations with the travel time of the signal: range and range rate (one-way or two-way), azimuth and elevation, right ascension and declination; also with their derivatives for the state of the satellite | `src/measurements.rs` | `MeasurementParity` |
-| Orbit determination by batch least squares (Gauss-Newton) from these measurements, with a numerical propagation in Cartesian coordinates: the orbit and, if wanted, the drag and reflection coefficients and biases of measurements, with their covariance and the residuals | `src/estimation.rs` | `EstimationParity` |
+| Orbit determination by batch least squares (Gauss-Newton) or an extended Kalman filter, from these measurements and from positions and velocities, with a numerical propagation in Cartesian coordinates: the orbit and, if wanted, the drag and reflection coefficients and biases of measurements, with their covariance | `src/estimation` | `EstimationParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
 | The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
@@ -51,7 +51,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
-bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, Kalman filters, most file
+bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, unscented and semi-analytical Kalman filters, smoothers, most file
 formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF and STK written at all), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
@@ -61,7 +61,7 @@ orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinishe
 it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
 there either.
 Measurements have no corrections (modifiers), clock offsets or station offsets, nor derivatives for those, stations are not displaced by tides, and other forces than the central attraction are constant from the state given to the signal, as in Orekit.
-Orbit determination finds the orbit of one satellite, without manoeuvres, other parameters of forces or measurements than those named, outlier filters or the Levenberg-Marquardt optimizer.
+Orbit determination finds the orbit of one satellite, without manoeuvres, noise of a Kalman filter that varies, other parameters of forces or measurements than those named, outlier filters or the Levenberg-Marquardt optimizer.
 Manoeuvres have constant thrust and start and stop at dates; thrust that varies, other triggers, small-manoeuvre models and manoeuvres in the analytical models are missing. Manoeuvres use the rotation of an attitude only. Attitudes are seen from GCRF; sequences of laws, tables of attitudes, torque-free motion and `LofOffsetPointing` are missing, and the nadir has no motion for a state without acceleration.
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only

@@ -1,0 +1,146 @@
+//! Extended Kalman filter, as `KalmanEstimator`.
+use super::{rounded, Guess, Model, Observation, Unfit};
+use crate::math::matrix::{by_transposed, dot, dot_by_four, identity, product, solve, transposed};
+use crate::propagation::{reach, State};
+use crate::time::Epoch;
+
+type Matrix = Vec<Vec<f64>>;
+
+/// The orbit after the last measurement, and how well it is known.
+pub struct Filter<'a> {
+    model: &'a Model<'a>,
+    date: Epoch, state: State,
+    /// Coefficients and biases.
+    parameters: Vec<f64>,
+    /// First guesses and scales; those of the orbit follow it.
+    unknowns: Vec<Guess>,
+    /// Scaled unknowns, the covariance of their errors, and what a step adds to it.
+    point: Vec<f64>, covariance: Matrix, noise: Matrix,
+    count: usize,
+}
+
+/// What a filter makes of a measurement.
+#[derive(Clone, Copy, Debug)]
+pub struct Filtered {
+    /// What the measurement should have been, by the orbit before and after the correction.
+    pub predicted: [f64; 6], pub corrected: [f64; 6],
+}
+
+impl<'a> Filter<'a> {
+    /// Starts from an orbit in GCRF with its mass. `covariance` is that of position, velocity, coefficients and biases, and `noise` what
+    /// each measurement adds to it at its date.
+    pub fn new(model: &'a Model<'a>, date: Epoch, state: State, covariance: &[Vec<f64>], noise: &[Vec<f64>]) -> Self {
+        let unknowns = model.unknowns(&state);
+        let scaled = |m: &[Vec<f64>]| m.iter().zip(&unknowns).map(|(row, a)| row.iter().zip(&unknowns).map(|(c, b)| c / (a.scale * b.scale)).collect()).collect();
+        let (covariance, noise) = (scaled(covariance), scaled(noise));
+        Self { model, date, state, parameters: unknowns[6..].iter().map(|u| u.value).collect(), point: vec![0.0; unknowns.len()], unknowns, covariance, noise, count: 0 }
+    }
+
+    pub fn date(&self) -> Epoch { self.date }
+    /// Position, velocity and mass.
+    pub fn state(&self) -> &State { &self.state }
+    /// Drag coefficient, reflection coefficient and biases, as far as they are looked for.
+    pub fn parameters(&self) -> &[f64] { &self.parameters }
+    /// Covariance of the position, velocity and parameters.
+    pub fn covariance(&self) -> Matrix {
+        self.covariance.iter().zip(&self.unknowns).map(|(row, a)| row.iter().zip(&self.unknowns).map(|(c, b)| c * a.scale * b.scale).collect()).collect()
+    }
+
+    /// Goes on to the date of a measurement and corrects the orbit and the parameters by it. After an error, the filter is as before.
+    pub fn update(&mut self, o: &Observation) -> Result<Filtered, Unfit> {
+        let model = self.model;
+        let coefficients = model.coefficients();
+        let (forces, biases) = (model.forces(&self.parameters), &self.parameters[coefficients.len()..]);
+        let width = o.quantity.width();
+        // how the errors of the unknowns grow, and what the measurement tells about them
+        let mut transition = identity(self.unknowns.len());
+        let mut sight: Matrix = Vec::new();
+        let mut found = None;
+        reach(&forces, &coefficients, self.date, &self.state, o.date, &model.steps(&self.state), |date, at| {
+            let matrix = at.tangent.matrix();
+            for (i, row) in transition.iter_mut().enumerate().take(6) {
+                row[..6].copy_from_slice(&matrix[i]);
+                for k in 0..coefficients.len() { row[6 + k] = at.tangent.column(k)[i]; }
+            }
+            let Some(estimate) = model.estimate(o, date, at.state, at.slope, biases) else { return };
+            sight = (0..width).map(|j| self.unknowns.iter().enumerate().map(|(c, u)| {
+                let partial = if c < 6 { estimate.slopes[j][c] } else { estimate.by_parameter(o, j, c - 6, coefficients.len(), &at) };
+                partial / o.sigma[j] * u.scale
+            }).collect()).collect();
+            found = Some((date, *at.state, estimate.value));
+        }).map_err(Unfit::Propagation)?;
+        let (date, mut state, predicted) = found.ok_or(Unfit::Measurement(self.count))?;
+        for (row, a) in transition.iter_mut().zip(&self.unknowns) { for (x, b) in row.iter_mut().zip(&self.unknowns) { *x = *x * b.scale / a.scale; } }
+
+        // covariances of the prediction and of its difference from the measurement
+        let mut covariance = product(&transition, &by_transposed(&self.covariance, &transition, dot));
+        for (row, noise) in covariance.iter_mut().zip(&self.noise) { for (c, n) in row.iter_mut().zip(noise) { *c += n; } }
+        let mut difference = product(&sight, &by_transposed(&covariance, &sight, dot));
+        for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
+
+        let mut gain = product(&sight, &covariance);
+        if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        let gain = transposed(&gain);
+        let innovation: Vec<f64> = (0..width).map(|j| (o.value[j] - predicted[j]) / o.sigma[j]).collect();
+        let mut rest = product(&gain, &sight);
+        for (i, row) in rest.iter_mut().enumerate() {
+            for x in &mut *row { *x = -*x; }
+            row[i] += 1.0;
+        }
+        let covariance = by_transposed(&product(&rest, &covariance), &rest, dot_by_four);
+        let from_noise = by_transposed(&gain, &gain, dot_by_four);
+
+        for i in 0..6 {
+            self.unknowns[i].value = state[i];
+            self.point[i] = 0.0;
+        }
+        let known = 6 + coefficients.len();
+        let mut values = Vec::with_capacity(self.point.len());
+        for (i, (x, u)) in self.point.iter_mut().zip(&self.unknowns).enumerate() {
+            let moved = *x + dot_by_four(&gain[i], &innovation);
+            *x = rounded(moved, u);
+            // Orekit rounds once more when it makes a propagator
+            values.push(u.value + u.scale * if i < known { *x } else { moved });
+        }
+        state[..6].copy_from_slice(&values[..6]);
+        self.parameters = values.split_off(6);
+        self.covariance = covariance.iter().zip(from_noise).map(|(a, b)| a.iter().zip(b).map(|(a, b)| a + b).collect()).collect();
+        (self.date, self.state, self.count) = (date, state, self.count + 1);
+        let corrected = model.estimate(o, date, &state, &[0.0; 7], &self.parameters[coefficients.len()..]).map_or([f64::NAN; 6], |e| e.value);
+        Ok(Filtered { predicted, corrected })
+    }
+}
+
+/// The difference between prediction and measurement tells nothing below this.
+const SINGULAR: f64 = 1e-15;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::estimation::Quantity;
+    use crate::frames::{Earth, Eop};
+    use crate::propagation::{propagate, Forces, Steps, Variables};
+    use crate::time::Utc;
+
+    #[test]
+    fn positions_correct_the_orbit() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let (earth, forces, start) = (Earth { utc, eop: Eop::EMPTY }, Forces { mu: 3.986004415e14, ..Forces::default() }, Epoch::J2000);
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, biases: &[] };
+        let truth = [7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0];
+        let guess = std::array::from_fn(|i| truth[i] + [90.0, -50.0, 70.0, 0.05, -0.08, 0.03, 0.0][i]);
+        let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();
+        let mut filter = Filter::new(&model, start, guess, &diagonal(100.0, 0.1), &diagonal(1e-3, 1e-6));
+        let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
+        for i in 1..20 {
+            let date = start.shifted(300.0 * i as f64);
+            let state = propagate(&forces, Variables::Cartesian, start, &truth, date, &steps, &[], |_, _| {}).unwrap().y;
+            let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], bias: [None; 6] };
+            filter.update(&observation).unwrap();
+            assert_eq!(filter.date(), date);
+            if i > 10 { for j in 0..6 { assert!((filter.state()[j] - state[j]).abs() < [0.5, 5e-4][j / 3], "{i} {j}"); } }
+        }
+        let covariance = filter.covariance();
+        assert!((0..6).all(|i| covariance[i][i] > 0.0 && covariance[i][i] < [1.0, 1e-5][i / 3]));
+    }
+}

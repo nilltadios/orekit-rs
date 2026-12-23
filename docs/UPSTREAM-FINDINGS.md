@@ -335,6 +335,11 @@ derivatives, so with the elevation bias selected but not that of the azimuth, it
 elevation. With 20 perfect pairs of angles whose elevation is 1 mrad too high, `BatchLSEstimator` finds the bias and the orbit in 4 iterations if
 both biases are selected, and does not finish in 50 if only that of the elevation is. The port copies this.
 
+**NEW-3. A Kalman filter that does not estimate one of the first coordinates forgets the last ones.** `KalmanModel.getErrorStateTransitionMatrix`
+looks for the selected columns among the first n of the six, where n is how many are selected. If x is not estimated, the column of vz is
+never set: after 600 s in a low orbit, y should change by 7.567 m for each m/s of vz, but the matrix says 0. All is right if only the last coordinates are left out.
+The port always estimates all six.
+
 ## Small or internal
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.

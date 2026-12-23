@@ -2,52 +2,103 @@
 use super::measurements::Measurement;
 use super::{Context, Job, Settings, Shared};
 use crate::ellipsoid::Ellipsoid;
-use crate::estimation::{fit, Guess, Observation, Search, Unfit};
+use crate::estimation::{fit, Filter, Guess, Model, Observation, Quantity, Unfit};
 use std::slice;
 
-/// Observed values, their standard deviations and weights, and the numbers of their biases, or -1.
+/// Observed values, their standard deviations and weights, and the numbers of their biases, or -1. `direct` is 0 for a
+/// measurement from a station, 3 for a position in GCRF, 6 for position and velocity.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Observed { value: [f64; 2], sigma: [f64; 2], weight: [f64; 2], bias: [i32; 2] }
+pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, unused: i32 }
 
-/// Scale of positions, the error allowed in a step and the threshold for the end; the largest number of iterations, whether to
-/// find the drag and reflection coefficients, and how many biases to find.
+/// Scale of positions, the error allowed in a step, whether to find the drag and reflection coefficients, and how many biases to
+/// find, with a first guess and the scale of each.
 #[repr(C)]
-pub struct Wanted { scale: f64, tolerance: f64, threshold: f64, iterations: i32, drag: i32, reflection: i32, biases: i32 }
+pub struct Wanted { scale: f64, tolerance: f64, drag: i32, reflection: i32, count: usize, biases: *const [f64; 2] }
 
-/// The orbit that fits `n` measurements best: replaces the state of the job, whose end is not used, and neither are the states and
-/// tolerances given with the measurements and the job. `biases` holds first guess and scale of each bias. `estimates` gets the
-/// estimated values and the residuals of each measurement, `summary` the root mean square of the residuals, the coefficients and biases, and the
-/// covariance by rows, which is not a number if the measurements do not determine everything.
-/// Returns the number of iterations, or -1 if there is no propagation, -2 if a signal cannot be followed, -3 if the measurements do not
-/// determine the orbit, -4 after too many iterations, or -5 for unknown measurements or biases or no measurements.
+/// Measurements: `states`, `near` and the kinds of direct ones are not used.
+#[repr(C)]
+pub struct Observations { count: usize, items: *const Measurement, observed: *const Observed }
+
+/// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements or biases.
 /// # Safety
-/// `items`, `observed` and `estimates` must point to `n` items each, and `biases` to as many as `wanted` says. With k coefficients
-/// and biases, `summary` must have room for 1 + k + (6 + k)^2 numbers.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut Job, wanted: &Wanted, biases: *const [f64; 2], n: usize, items: *const Measurement,
-    observed: *const Observed, estimates: *mut [f64; 4], summary: *mut f64) -> i32 {
-    let (items, observed, estimates) = unsafe { (slice::from_raw_parts(items, n), slice::from_raw_parts(observed, n), slice::from_raw_parts_mut(estimates, n)) };
-    let biases: Vec<Guess> = unsafe { slice::from_raw_parts(biases, wanted.biases.max(0) as usize) }.iter().map(|&[value, scale]| Guess { value, scale }).collect();
+/// The pointers must point to as many items as are counted.
+unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
+    let (items, observed) = unsafe { (slice::from_raw_parts(given.items, given.count), slice::from_raw_parts(given.observed, given.count)) };
+    let biases: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.biases, wanted.count) }.iter().map(|&[value, scale]| Guess { value, scale }).collect();
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
-    if observed.iter().any(|o| o.bias.iter().any(|&b| b >= wanted.biases)) { return -5; }
-    let observations: Option<Vec<Observation>> = items.iter().zip(observed).map(|(m, o)| Some(Observation { kind: m.kind()?, observer: m.observer(ellipsoid),
-        date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, bias: o.bias.map(|b| usize::try_from(b).ok()) })).collect();
+    let observations: Option<Vec<Observation>> = items.iter().zip(observed).map(|(m, o)| {
+        let quantity = match o.direct {
+            0 => Quantity::FromStation(m.kind()?, m.observer(ellipsoid)),
+            3 => Quantity::Position,
+            6 => Quantity::PositionVelocity,
+            _ => return None,
+        };
+        let bias = o.bias.map(|b| usize::try_from(b).ok());
+        if bias.iter().flatten().any(|&b| b >= biases.len()) { return None; }
+        Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, bias })
+    }).collect();
     let Some(observations) = observations else { return -5 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job)) else { return -1 };
-    let search = Search { drag_coefficient: wanted.drag != 0, reflection_coefficient: wanted.reflection != 0, biases: &biases, scale: wanted.scale, tolerance: wanted.tolerance,
-        threshold: wanted.threshold, min_step: set.min_step, max_step: set.max_step, max_iterations: wanted.iterations.max(0) as usize };
-    match fit(&shared.forces(job, None), &ctx.earth, job.start, &job.state, &observations, &search) {
-        Ok(f) => {
-            job.state = f.state;
-            for ((o, [a, b]), [c, d]) in estimates.iter_mut().zip(f.estimates).zip(f.residuals) { *o = [a, b, c, d]; }
-            let k = f.parameters.len();
-            let summary = unsafe { slice::from_raw_parts_mut(summary, 1 + k + (6 + k) * (6 + k)) };
-            summary.fill(f64::NAN);
-            for (s, x) in summary.iter_mut().zip([f.rms].into_iter().chain(f.parameters).chain(f.covariance.into_iter().flatten().flatten())) { *s = x; }
-            f.iterations as i32
+    run(&Model { forces: &shared.forces(job, None), earth: &ctx.earth, min_step: set.min_step, max_step: set.max_step, tolerance: wanted.tolerance, scale: wanted.scale,
+        drag_coefficient: wanted.drag != 0, reflection_coefficient: wanted.reflection != 0, biases: &biases }, &observations)
+}
+
+/// -1 if there is no propagation, -2 if a signal cannot be followed, -3 if the measurements do not determine the orbit, -4 after too
+/// many iterations, -5 for unknown measurements or biases or no measurements.
+fn code(e: Unfit) -> i32 {
+    match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5 }
+}
+
+/// Writes numbers one after the other; those missing are not a number.
+fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
+    let mut numbers = numbers.into_iter();
+    out.fill_with(|| numbers.next().unwrap_or(f64::NAN));
+}
+
+/// The orbit that fits measurements best: replaces the state of the job, whose end and tolerances are not used. With k coefficients and
+/// biases, `summary` gets the root mean square of the residuals, the coefficients and biases, and the covariance by rows, which is
+/// not a number if the measurements do not determine everything; `estimates` gets six estimated values and six residuals for each measurement.
+/// Returns the number of iterations or an error, see `code`.
+/// # Safety
+/// The pointers must point to as many items as are counted, `estimates` to one for each measurement, and `summary` to
+/// 1 + k + (6 + k)^2 numbers.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut Job, wanted: &Wanted, given: &Observations, threshold: f64, iterations: i32,
+    estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+    let mut state = job.state;
+    let result = unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
+        let f = match fit(model, job.start, &job.state, observations, threshold, iterations.max(0) as usize) { Ok(f) => f, Err(e) => return code(e) };
+        state = f.state;
+        for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
+        let k = f.parameters.len();
+        write(slice::from_raw_parts_mut(summary, 1 + k + (6 + k) * (6 + k)), [f.rms].into_iter().chain(f.parameters).chain(f.covariance.into_iter().flatten().flatten()));
+        f.iterations as i32
+    }) };
+    job.state = state;
+    result
+}
+
+/// An extended Kalman filter over the measurements in the order given. `first` holds the covariance of the first guess by rows and then what
+/// each measurement adds to it. With k coefficients and biases, `out` gets for each measurement position, velocity, mass, the k
+/// coefficients and biases, the covariance by rows, and six values as predicted and as corrected. Returns 0, or an error, see
+/// `code`; then what was not reached is not a number.
+/// # Safety
+/// The pointers must point to as many items as are counted, `first` to 2 (6 + k)^2 numbers and `out` to 19 + k + (6 + k)^2 for each measurement.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, first: *const f64, out: *mut f64) -> i32 {
+    unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
+        let k = (wanted.drag != 0) as usize + (wanted.reflection != 0) as usize + wanted.count;
+        let (n, each) = (6 + k, 19 + k + (6 + k) * (6 + k));
+        let matrices: Vec<Vec<f64>> = slice::from_raw_parts(first, 2 * n * n).chunks(n).map(<[f64]>::to_vec).collect();
+        let mut out = slice::from_raw_parts_mut(out, each * observations.len()).chunks_mut(each);
+        let mut filter = Filter::new(model, job.start, job.state, &matrices[..n], &matrices[n..]);
+        for o in observations {
+            let f = match filter.update(o) { Ok(f) => f, Err(e) => { out.for_each(|o| o.fill(f64::NAN)); return code(e) } };
+            let Some(out) = out.next() else { return 0 };
+            write(out, filter.state().iter().chain(filter.parameters()).copied().chain(filter.covariance().into_iter().flatten()).chain(f.predicted).chain(f.corrected));
         }
-        Err(e) => match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5 },
-    }
+        0
+    }) }
 }
