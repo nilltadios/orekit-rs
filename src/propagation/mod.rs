@@ -21,7 +21,7 @@ pub use variables::Variables;
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::events::Watching;
-use crate::forces::{More, Satellite};
+use crate::forces::{Ground, More, Satellite};
 use crate::frames::{Earth, EopValues, NutationGrid, Spin};
 use crate::math::{Rotation, Vector3};
 use crate::tides::{TideWork, Tides};
@@ -108,16 +108,20 @@ impl Forces<'_> {
             for (field, cs) in tides.fields(&work.tides) { a = a + along.field(field, cs, spin.rotation, p, &mut work.gravity); }
         }
         if let Some(more) = self.more {
-            let s = Satellite { date, p, v, mass: y[6] };
-            for force in &more.forces { a = a + force.acceleration(&s, self.earth_for(more, force.turns(), date, work)); }
+            let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY };
+            if more.oriented() { s.attitude = more.attitude.rotation(p, v, || self.to_earth_fixed(more.earth, date, work).rotation); }
+            for force in &more.forces {
+                let ground = Ground { earth: more.earth, spin: self.spin_for(more, force.turns(), date, work) };
+                a = a + force.acceleration(&s, &ground, &mut work.seasons);
+            }
         }
         if let Some(m) = self.maneuvers { a = self.add_thrust(m, date, y, work, along, a); }
         a
     }
 
-    /// Rotation from GCRF to Earth-fixed axes, for forces that need it.
-    fn earth_for(&self, more: &More, needed: bool, date: Epoch, work: &mut Work) -> Rotation {
-        if needed { self.to_earth_fixed(more.earth, date, work).rotation } else { Rotation::IDENTITY }
+    /// The change from GCRF to Earth-fixed axes, for forces that need it.
+    fn spin_for(&self, more: &More, needed: bool, date: Epoch, work: &mut Work) -> Spin {
+        if needed { self.to_earth_fixed(more.earth, date, work) } else { Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO } }
     }
 
     /// Acceleration of a GCRF state by all but the central attraction.
@@ -199,8 +203,9 @@ impl Problem<7> for Motion<'_, '_> {
         if let Source::Impulse(m, i) = source { return m.impulse_switch(i, date, &y); }
         if let Source::More(more, i, k) = source {
             let force = &more.forces[i];
-            let earth = self.forces.earth_for(more, force.turns(), date, &mut self.work);
-            return force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6] }, earth);
+            let earth = self.forces.spin_for(more, force.turns(), date, &mut self.work).rotation;
+            // no event depends on the attitude
+            return force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY }, earth);
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };
         let q = self.forces.to_earth_fixed(earth, date, &mut self.work).rotation;

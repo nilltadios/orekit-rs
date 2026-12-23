@@ -1,5 +1,5 @@
 //! Pressure of light from the Sun, with several kinds of shadow, and of light and heat from the Earth.
-use super::Satellite;
+use super::{Craft, Satellite};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::moon;
@@ -13,29 +13,6 @@ use std::f64::consts::PI;
 
 const LIGHT_SPEED: f64 = 299792458.0;
 const TWO_PI: f64 = 2.0 * PI;
-
-/// How a satellite reflects light.
-#[derive(Clone, Copy, Debug)]
-pub enum Craft {
-    /// A sphere, by its cross section (m^2) times the factor for reflected light.
-    Sphere(f64),
-}
-
-impl Craft {
-    /// `IsotropicRadiationSingleCoefficient`.
-    pub fn sphere(area: f64, reflection: f64) -> Self { Self::Sphere(area * reflection) }
-    /// `IsotropicRadiationClassicalConvention`: coefficients of absorption and of specular reflection.
-    pub fn classical(area: f64, absorption: f64, specular: f64) -> Self { Self::Sphere(area * (1.0 + 4.0 * (1.0 - absorption - specular) / 9.0)) }
-    /// `IsotropicRadiationCNES95Convention`: the specular part is a share of what is not absorbed.
-    pub fn cnes95(area: f64, absorption: f64, specular: f64) -> Self {
-        Self::Sphere(area * (1.0 + 4.0 * (1.0 - absorption) * (1.0 - specular) / 9.0))
-    }
-
-    /// Acceleration by a flux (N/m^2).
-    fn pushed(&self, s: &Satellite, flux: Vector3) -> Vector3 {
-        match self { Self::Sphere(k) => flux.scale(k / s.mass) }
-    }
-}
 
 /// Where a body that hides the light is, and how it is oriented.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,7 +35,7 @@ pub enum Shadow {
 pub struct Light<'a> {
     /// Pressure at a distance times the square of that distance (N).
     pub reference: f64,
-    pub shadow: Shadow, pub craft: Craft, pub ephemeris: &'a Ephemeris,
+    pub shadow: Shadow, pub craft: Craft<'a>, pub ephemeris: &'a Ephemeris,
     /// Longest interval between checks for the shadow (s) and the accuracy of its dates (s).
     pub max_check: f64, pub threshold: f64,
 }
@@ -74,7 +51,12 @@ impl Light<'_> {
         let from_sun = s.p - sun;
         let r2 = from_sun.norm_sq();
         let flux = match &self.shadow {
-            Shadow::Limbs(all) => from_sun.scale(self.unhidden(all, s, earth) * self.reference / r2 / r2.sqrt()),
+            Shadow::Limbs(all) => {
+                let lit = self.unhidden(all, s, earth);
+                // panels would make nothing of it
+                if lit.is_nan() { return Vector3::new(lit, lit, lit); }
+                from_sun.scale(lit * self.reference / r2 / r2.sqrt())
+            }
             Shadow::Cone { radius, sun: size } => self.dimmed(from_sun, r2, cone(s.p, sun, *radius, *size)),
             Shadow::Cylinder { radius } => self.dimmed(from_sun, r2, if in_cylinder(s.p, sun, *radius) { 0.0 } else { 1.0 }),
         };
@@ -183,7 +165,7 @@ fn cone(p: Vector3, sun: Vector3, radius: f64, size: f64) -> f64 {
 }
 
 pub struct Rediffused<'a> {
-    pub ephemeris: &'a Ephemeris, pub craft: Craft,
+    pub ephemeris: &'a Ephemeris, pub craft: Craft<'a>,
     /// Equatorial radius of the Earth (m).
     pub radius: f64,
     /// Size of the pieces of the ground, seen from the centre (rad).

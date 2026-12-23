@@ -23,7 +23,15 @@ pub enum Atmosphere<'a> {
     HarrisPriester { ephemeris: &'a Ephemeris, exponent: f64 },
     /// NRLMSISE-00 with mean solar time and daily magnetic index.
     Nrlmsise00(&'a SpaceWeather),
+    JacchiaBowman { version: jacchia_bowman::Version, ephemeris: &'a Ephemeris, activity: Known<&'a SolarIndices, jacchia_bowman::Indices> },
+    Dtm2000 { ephemeris: &'a Ephemeris, activity: Known<&'a SpaceWeather, dtm2000::Indices> },
+    /// Falls from `density` (kg/m^3) at `altitude` by a factor e every `scale` (m).
+    Exponential { density: f64, altitude: f64, scale: f64 },
 }
+
+/// Solar and magnetic activity: from a table by date, or always the same.
+#[derive(Clone, Copy)]
+pub enum Known<Table, Indices> { Table(Table), Always(Indices) }
 
 /// Drag on a sphere, or any satellite described by one coefficient.
 #[derive(Clone, Copy)]
@@ -34,12 +42,21 @@ pub struct Drag<'a> {
 }
 
 impl Atmosphere<'_> {
-    /// Density (kg/m^3) at an Earth-fixed position; NaN below 100 km for Harris-Priester and outside the dates of the
-    /// space weather for NRLMSISE-00. `spin` is the change from GCRF to Earth-fixed.
+    /// Density (kg/m^3) at an Earth-fixed position; NaN below 100 km for Harris-Priester, 90 km for Jacchia-Bowman and 120 km for
+    /// DTM2000, and outside the dates of a table of activity. `spin` is the change from GCRF to Earth-fixed.
     pub fn density(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
         match self {
             Self::HarrisPriester { ephemeris, exponent } =>
                 harris_priester::density(ellipsoid, *exponent, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), p),
+            Self::JacchiaBowman { version, ephemeris, activity } => {
+                let Some(indices) = (match activity { Known::Table(t) => t.at(date), Known::Always(i) => Some(*i) }) else { return f64::NAN };
+                jacchia_bowman(*version, &earth.utc, ellipsoid, date, p, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), &indices)
+            }
+            Self::Dtm2000 { ephemeris, activity } => {
+                let Some(indices) = (match activity { Known::Table(t) => t.for_dtm2000(date, &earth.utc), Known::Always(i) => Some(*i) }) else { return f64::NAN };
+                dtm2000(&earth.utc, ellipsoid, date, p, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), &indices, &mut seasons.dtm2000)
+            }
+            Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
             Self::Nrlmsise00(weather) => {
                 let Some(activity) = weather.at(date) else { return f64::NAN };
                 let dut1 = |d| earth.eop.at(d).ut1_utc;
@@ -73,6 +90,11 @@ pub fn jacchia_bowman(version: jacchia_bowman::Version, utc: &Utc, ellipsoid: &E
     jacchia_bowman::density(version, now.date.mjd() as f64 + in_day.to_f64() / JULIAN_DAY, (sun.longitude, sun.latitude), &ellipsoid.geodetic(p), indices)
 }
 
+/// Density at an Earth-fixed position that falls exponentially from `density` at `altitude`.
+pub fn exponential(ellipsoid: &Ellipsoid, density: f64, altitude: f64, scale: f64, p: Vector3) -> f64 {
+    density * fast::exp((altitude - ellipsoid.geodetic(p).altitude) / scale)
+}
+
 /// Density by DTM2000 at an Earth-fixed position, with that of the Sun; NaN below 120 km. `season` is kept between calls.
 pub fn dtm2000(utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: Vector3, indices: &dtm2000::Indices, season: &mut Option<dtm2000::Season>) -> f64 {
     let today = Scale::Utc(utc).to_date_time(date).date;
@@ -81,6 +103,9 @@ pub fn dtm2000(utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: V
     let hour_angle = std::f64::consts::PI + fast::atan2(sun.x * p.y - sun.y * p.x, sun.x * p.x + sun.y * p.y);
     dtm2000::density(season, &ellipsoid.geodetic(p), hour_angle, indices)
 }
+
+/// Velocity in GCRF of the air at an Earth-fixed position, with which it turns, past a satellite with the velocity `v`.
+pub fn wind(fixed: Vector3, v: Vector3, spin: &Spin) -> Vector3 { spin.inverse().position_velocity(fixed, Vector3::ZERO).1 - v }
 
 impl Drag<'_> {
     /// Acceleration for a GCRF state.
@@ -96,9 +121,7 @@ impl Drag<'_> {
 
     /// Acceleration for a known density, at an Earth-fixed position but with the velocity `v` in GCRF.
     pub fn push(&self, density: f64, fixed: Vector3, v: Vector3, mass: f64, spin: &Spin) -> Vector3 {
-        // the air turns with the Earth
-        let (_, wind) = spin.inverse().position_velocity(fixed, Vector3::ZERO);
-        let relative = wind - v;
+        let relative = wind(fixed, v, spin);
         relative.scale(relative.norm() * density * self.coefficient * self.area / (2.0 * mass))
     }
 }

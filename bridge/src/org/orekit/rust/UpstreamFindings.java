@@ -1475,11 +1475,26 @@ public final class UpstreamFindings {
         System.out.printf("NEW-2 ECOM2 with D0 = -1e-7 m/s2: %.3g m/s2 in the middle of the Earth's shadow, %.3g in sunlight; it has %d event detectors for the shadow%n", sizes[0], sizes[1], ecom.getEventDetectors().count());
     }
 
+    /** Solar indices for JB2008 from one table, for dates in several threads and in one. */
+    static void sharedSolarIndices() {
+        var files = Setup.orekitData().resolve("Space-Environment-Data");
+        var utc = TimeScalesFactory.getUTC();
+        var table = new org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData(new org.orekit.data.DataSource(files.resolve("SOLFSMY.TXT").toFile()),
+            new org.orekit.data.DataSource(files.resolve("DTCFILE.TXT").toFile()), utc);
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, utc);
+        int n = 200000;
+        java.util.function.IntToDoubleFunction f10 = i -> table.getF10(start.shiftedBy(3600.0 * (i * 7919L % 4000)));
+        double[] one = java.util.stream.IntStream.range(0, n).mapToDouble(f10).toArray(), many = java.util.stream.IntStream.range(0, n).parallel().mapToDouble(f10).toArray();
+        double[] off = java.util.stream.IntStream.range(0, n).mapToDouble(i -> Math.abs(many[i] - one[i])).filter(d -> d > 0).toArray();
+        System.out.printf("NEW-3 F10 from one JB2008SpaceEnvironmentData: %d of %d values are different in several threads (varies), by up to %.0f sfu%n", off.length, n, java.util.Arrays.stream(off).max().orElse(0));
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) return;
         lessCommonForces();
+        sharedSolarIndices();
         partials();
         shadow();
         ccsdsMessages();

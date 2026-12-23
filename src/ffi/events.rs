@@ -23,6 +23,7 @@ impl<'a> Reader<'a> {
     pub fn new(code: &'a [i64], ellipsoid: Ellipsoid) -> Self { Self { rest: code.iter(), ellipsoid } }
     pub fn at_end(&self) -> bool { self.rest.as_slice().is_empty() }
     pub fn int(&mut self) -> Option<i64> { self.rest.next().copied() }
+    pub fn peek(&self) -> Option<i64> { self.rest.as_slice().first().copied() }
     pub fn flag(&mut self) -> Option<bool> { Some(self.int()? != 0) }
     pub fn double(&mut self) -> Option<f64> { Some(f64::from_bits(self.int()? as u64)) }
     pub fn date(&mut self) -> Option<Epoch> { Some(Epoch(TimeOffset { seconds: self.int()?, attos: self.int()? })) }
