@@ -11,8 +11,8 @@ missed=0 only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
-  # these matter for many measurements, a bias of the second angle alone, and outliers of the last orbit
-  [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
+  # some errors show only for many measurements, a bias of the second angle alone, or outliers
+  [[ $test == Estimation && $3 =~ large|bias|is_outlier|scale\[pj\] ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
   [[ -z $only || $only == "$test" ]] || return
@@ -91,8 +91,8 @@ try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"
 try Estimation $m "let orbit = Orbit::of(&satellite.after(dt)?);" "let orbit = Orbit::of(satellite);"
 try Estimation $m "*second += refraction.at(*second)" "*second -= refraction.at(*second)"
 m=src/troposphere/delays.rs
-try Estimation $m "(pow(x, 5.225 - 1.0) * x)" "pow(x, 5.225)"
-try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "number(b) / ((sine + number(0.01)) * a)"
+try Estimation $m "(pow(x, 5.225 - 1.0) * x)" "(pow(x, 5.225) * x)"
+try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "((sine + number(0.02)) * a / number(b)).inverse()"
 try Estimation $m "(number(a2) / (sine + number(a3)) + sine)" "(number(a2) / (sine + number(a2)) + sine)"
 try Estimation src/estimation.rs "e[j] * self.sigma[j]" "e[j]"
 m=src/math/levenberg_marquardt.rs
