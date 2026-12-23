@@ -1,6 +1,8 @@
 package org.orekit.rust;
 
-import org.orekit.data.DataContext;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
@@ -1710,6 +1712,71 @@ public final class UpstreamFindings {
             + ", getReserved8 = " + configuration.getReserved8());
     }
 
+    private static <T> String attempt(java.util.concurrent.Callable<T> c) { try { return String.valueOf(c.call()); } catch (Exception e) { return e.toString().replaceFirst("^[a-z.]*", ""); } }
+
+    private static String rinexLine(String contents, String label) { return String.format("%-60s%s%n", contents, label); }
+
+    /** One observation of G01 at the start of 2020. */
+    private static String observationFile(double version, char system, String header, String epoch) {
+        return rinexLine(String.format(java.util.Locale.US, "%9.2f           OBSERVATION DATA    %c", version, system), "RINEX VERSION / TYPE") + rinexLine(String.format("%-20s%-20s%s", "program", "user", "20200101 000000 UTC"), "PGM / RUN BY / DATE")
+            + rinexLine("NAME", "MARKER NAME") + rinexLine("1", "MARKER NUMBER") + rinexLine("GEODETIC", "MARKER TYPE") + rinexLine("user", "OBSERVER / AGENCY") + rinexLine("1", "REC # / TYPE / VERS") + rinexLine("1", "ANT # / TYPE")
+            + rinexLine("  1000.0000     1000.0000     1000.0000", "APPROX POSITION XYZ") + rinexLine("        0.0000        0.0000        0.0000", "ANTENNA: DELTA H/E/N") + header
+            + rinexLine("  2020     1     1     0     0    0.0000000     GPS", "TIME OF FIRST OBS") + rinexLine("", "END OF HEADER") + epoch;
+    }
+
+    private static String written(RinexObservation file) throws IOException {
+        StringBuilder out = new StringBuilder();
+        try (var writer = new RinexObservationWriter(out, "file")) { writer.writeCompleteFile(file); }
+        return out.toString();
+    }
+
+    private static String written(RinexNavigation file, double version) throws IOException {
+        StringBuilder out = new StringBuilder();
+        file.getHeader().setFormatVersion(version);
+        try (var writer = new RinexNavigationWriter(out, "file")) { writer.writeCompleteFile(file); }
+        return out.toString();
+    }
+
+    static void writers() throws IOException {
+        for (var test : List.of(Map.entry(2.11, 'G'), Map.entry(2.20, 'M'))) {
+            String file = observationFile(test.getKey(), test.getValue(), rinexLine("     1    C1", "# / TYPES OF OBSERV") + rinexLine("    10     1    C1", "OBS SCALE FACTOR"), " 20  1  1  0  0  0.0000000  0  1G01\n 200000000.000\n");
+            var read = observations(file);
+            System.out.println("NEW-1 an observation file of version " + test.getKey() + ", system " + test.getValue() + ", with a scale factor of 10 has C1 = " + read.getObservationDataSets().getFirst().getObservationData().getFirst().getValue()
+                + "; after writing and reading it is " + observations(written(read)).getObservationDataSets().getFirst().getObservationData().getFirst().getValue());
+        }
+        String late = observationFile(3.04, 'G', rinexLine("G    1 C1C", "SYS / # / OBS TYPES") + rinexLine("     0", "RCV CLOCK OFFS APPL"), "> 2020 01 01 00 00  0.0000000  0  1       0.001000000000\nG01  20000000.000\n");
+        StringBuilder dates = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            var read = observations(late);
+            dates.append(i == 0 ? "" : ", ").append(read.getObservationDataSets().getFirst().getDate().getComponents(TimeScalesFactory.getGPS()).getTime());
+            late = written(read);
+        }
+        System.out.println("NEW-2 GPS time of an observation at 0h with a receiver clock 1 ms ahead, read, and read again after writing it 1, 2 and 3 times: " + dates);
+        Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation");
+        for (String name : List.of("Example_Galileo_Rinex302.n", "Example_Beidou_Rinex302.n")) {
+            String text = written(navigation(Files.readString(folder.resolve(name))), 4.0);
+            System.out.println("NEW-3 " + name + " written as version 4 has [" + text.lines().filter(l -> l.startsWith(">")).findFirst().orElse("") + "]; reading it: " + attempt(() -> navigation(text)));
+        }
+        String navic = Files.readString(folder.resolve("Example_NavIC_Rinex304.n")).replaceFirst("(?m)^     2\\.0{12}D\\+00", "     1.500000000000D+01");
+        var satellite = navigation(navic);
+        double accuracy = satellite.getNavICLegacyNavigationMessages().get("I02").getFirst().getSvAccuracy();
+        String again = written(satellite, 3.04);
+        System.out.println("NEW-4 a NavIC satellite with URA index 15, no prediction: accuracy " + accuracy + "; after writing and reading " + navigation(again).getNavICLegacyNavigationMessages().get("I02").getFirst().getSvAccuracy() + " m");
+        for (double x : new double[] {-9.99999999999e-9, -9.9999999999999e-9, 1e308})
+            System.out.println("NEW-5 FastScientificFormatter(19) of " + x + ": " + attempt(() -> { String s = new org.orekit.utils.formatting.FastScientificFormatter(19).toString(x); return s.length() + " characters " + s; }));
+        String klobuchar = navic.replaceFirst("D\\+02 3\\.0[0-9]*D-09", "D+02-9.9999999999999D-09");
+        System.out.println("NEW-5 a navigation file with a rate of -9.9999999999999D-09 rad/s, written: " + attempt(() -> written(navigation(klobuchar), 3.04).length() + " characters"));
+        String old = written(navigation(Files.readString(folder.resolve("brdc0130.22n"))), 3.04);
+        System.out.println("NEW-6 brdc0130.22n written as version 3.04: code of the character for the time in the lines with ionospheric corrections: " + old.lines().filter(l -> l.contains("IONOSPHERIC")).map(l -> "" + (int) l.charAt(53)).toList());
+        String undated = observationFile(3.04, 'G', rinexLine("G    1 C1C", "SYS / # / OBS TYPES"), "").replace("20200101 000000 UTC", "1 Jan 2020 0h00    ");
+        String shift = observationFile(3.04, 'G', rinexLine("G    1 C1C", "SYS / # / OBS TYPES") + rinexLine("G", "SYS / PHASE SHIFT"), "");
+        System.out.println("NEW-7 writing an observation file whose date of the program run was not recognized: " + attempt(() -> written(observations(undated)).length()));
+        System.out.println("NEW-7 writing one with a phase shift for no type: " + attempt(() -> written(observations(shift)).length()));
+        TimeScale moscow = TimeScalesFactory.getGLONASS();
+        AbsoluteDate leap = new AbsoluteDate(2016, 12, 31, 23, 59, 60.5, TimeScalesFactory.getUTC());
+        System.out.println("NEW-8 2016-12-31T23:59:60.5 UTC is " + leap.getComponents(moscow) + " in the GLONASS scale; built from that it is " + new AbsoluteDate(leap.getComponents(moscow), moscow).durationFrom(leap) + " s later");
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1746,6 +1813,7 @@ public final class UpstreamFindings {
         turns();
         messages();
         subFrames();
+        writers();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

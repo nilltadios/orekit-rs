@@ -10,11 +10,15 @@ import java.util.*;
 import java.util.function.*;
 import java.util.stream.*;
 import org.orekit.files.rinex.clock.*;
+import org.orekit.files.rinex.navigation.*;
 import org.orekit.files.rinex.observation.*;
 import org.orekit.files.rinex.section.*;
+import org.orekit.frames.FramesFactory;
 import org.orekit.gnss.*;
 import org.orekit.time.*;
+import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.time.clocks.PolynomialClockModel;
+import org.orekit.utils.IERSConventions;
 import org.orekit.utils.formatting.*;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -135,6 +139,133 @@ public final class RinexWriterParity {
         } catch (IOException e) { unread++; }
     }
 
+    /** The contents of a navigation file besides its orbits. */
+    static GnssFilesParity.Records records(RinexNavigation file) {
+        GnssFilesParity.Records r = new GnssFilesParity.Records();
+        RinexNavigationHeader h = file.getHeader();
+        r.add("version", h.getFormatVersion(), h.getSatelliteSystem());
+        r.program(h.getProgramName(), h.getRunByName(), h.getCreationDateComponents(), h.getCreationTimeZone(), h.getCreationDate());
+        for (IonosphericCorrection c : h.getIonosphericCorrections()) {
+            r.add("ionospheric correction", c.getType(), (int) c.getTimeMark());
+            double[] a = c instanceof KlobucharIonosphericCorrection k ? k.getKlobucharAlpha() : Arrays.copyOf(((NeQuickGIonosphericCorrection) c).getNeQuickAlpha(), 4);
+            double[] b = c instanceof KlobucharIonosphericCorrection k ? k.getKlobucharBeta() : new double[4];
+            r.add("coefficients", a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]);
+        }
+        for (TimeSystemCorrection c : h.getTimeSystemCorrections()) {
+            r.add("time correction", c.getTimeSystemCorrectionType(), c.getTimeSystemCorrectionA0(), c.getTimeSystemCorrectionA1(), c.getSatId(), c.getUtcId());
+            r.add("time correction date", c.getReferenceDate());
+        }
+        r.add("leap seconds", h.getLeapSecondsGNSS(), h.getLeapSecondsFuture(), h.getLeapSecondsWeekNum(), h.getLeapSecondsDayNum());
+        r.add("doi", h.getDoi());
+        r.add("license", h.getLicense());
+        r.add("station", h.getStationInformation());
+        r.add("merged files", h.getMergedFiles());
+        file.getComments().forEach(c -> r.add("comment", c.getLineNumber(), c.getText()));
+        for (SystemTimeOffsetMessage m : file.getSystemTimeOffsets()) {
+            notice(r, "time offset", m, m.getReferenceEpoch(), m.getTransmissionTime(), m.getA0(), m.getA1(), m.getA2());
+            r.add("time systems", m.getDefinedTimeSystem().getTwoLettersCode(), m.getReferenceTimeSystem().getTwoLettersCode(), m.getSbasId() == null ? "" : m.getSbasId(), m.getUtcId() == null ? "" : m.getUtcId().getId());
+        }
+        for (EarthOrientationParameterMessage m : file.getEarthOrientationParameters())
+            notice(r, "earth orientation", m, m.getReferenceEpoch(), m.getXp(), m.getXpDot(), m.getXpDotDot(), m.getYp(), m.getYpDot(), m.getYpDotDot(), m.getTransmissionTime(), m.getDut1(), m.getDut1Dot(), m.getDut1DotDot());
+        for (IonosphereKlobucharMessage m : file.getKlobucharMessages()) {
+            notice(r, "ionosphere klobuchar", m, m.getTransmitTime(), DoubleStream.concat(Arrays.stream(m.getAlpha()), Arrays.stream(m.getBeta())).toArray());
+            r.add("area", m.getRegionCode() == null ? "" : m.getRegionCode().getStringId());
+        }
+        for (IonosphereNequickGMessage m : file.getNequickGMessages()) notice(r, "ionosphere nequick", m, m.getTransmitTime(), m.getAij().getAi0(), m.getAij().getAi1(), m.getAij().getAi2(), m.getFlags());
+        for (IonosphereBDGIMMessage m : file.getBDGIMMessages()) notice(r, "ionosphere bdgim", m, m.getTransmitTime(), m.getAlpha());
+        for (IonosphereNavICKlobucharMessage m : file.getNavICKlobucharMessages())
+            notice(r, "ionosphere navic klobuchar", m, m.getTransmitTime(), DoubleStream.of(m.getIOD(), m.getAlpha()[0], m.getAlpha()[1], m.getAlpha()[2], m.getAlpha()[3], m.getBeta()[0], m.getBeta()[1], m.getBeta()[2], m.getBeta()[3],
+                m.getLonMin(), m.getLonMax(), m.getModipMin(), m.getModipMax()).toArray());
+        for (IonosphereNavICNeQuickNMessage m : file.getNavICNeQuickNMessages())
+            notice(r, "ionosphere navic nequick n", m, m.getTransmitTime(), DoubleStream.concat(DoubleStream.of(m.getIOD()), Stream.of(m.getRegion1(), m.getRegion2(), m.getRegion3())
+                .flatMapToDouble(a -> DoubleStream.of(a.getAi0(), a.getAi1(), a.getAi2(), a.getIDF(), a.getLonMin(), a.getLonMax(), a.getModipMin(), a.getModipMax()))).toArray());
+        for (IonosphereGlonassCdmsMessage m : file.getGlonassCDMSMessages()) notice(r, "ionosphere glonass cdms", m, m.getTransmitTime(), m.getCA(), m.getCF107(), m.getCAP());
+        return r;
+    }
+
+    static void notice(GnssFilesParity.Records r, String name, TypeSvMessage m, AbsoluteDate date, double... values) {
+        List<Object> all = new ArrayList<>(Arrays.asList(m.getSystem(), m.getPrn(), Objects.requireNonNullElse(m.getNavigationMessageType(), ""), Objects.requireNonNullElse(m.getNavigationMessageSubType(), ""), date));
+        for (double v : values) all.add(v);
+        r.add(name, all.toArray());
+    }
+
+    /** Two words that tell the list of a message in Orekit, and then the details as Rust gives them. */
+    static long[] details(GNSSOrbitalElements<?> m) {
+        int[] i = new int[11];
+        double[] c = new double[6];
+        switch (m) {
+            case LegacyNavigationMessage<?> l -> { i[0] = l.getIODC(); i[1] = l.getL2Codes(); i[2] = l.getL2PFlags(); i[3] = l.getFitInterval(); }
+            case GalileoNavigationMessage g -> i[8] = g.getDataSource();
+            case BeidouLegacyNavigationMessage b -> i[0] = b.getAODC();
+            case CivilianNavigationMessage<?> v -> {
+                i[4] = v.getUraiEd(); i[5] = v.getUraiNed0(); i[6] = v.getUraiNed1(); i[7] = v.getUraiNed2(); i[8] = v.getFlags();
+                c = new double[] {v.getIscL1CA(), v.getIscL2C(), v.getIscL5I5(), v.getIscL5Q5(), v.getIscL1CD(), v.getIscL1CP()};
+            }
+            case NavICL1NvNavigationMessage n -> { i[4] = n.getUrai(); i[8] = n.getReferenceSignalFlag(); c = new double[] {n.getIscSL1P(), n.getIscL1DL1P(), n.getIscL1PS(), n.getIscL1DS(), n.getTGDSL5(), 0}; }
+            case BeidouCivilianNavigationMessage b -> {
+                i[0] = b.getIODC(); i[4] = b.getSisaiOe(); i[5] = b.getSisaiOcb(); i[6] = b.getSisaiOc1(); i[7] = b.getSisaiOc2(); i[8] = b.getIntegrityFlags();
+                i[9] = b.getSatelliteType() == null ? -1 : b.getSatelliteType().getIntegerId();
+                i[10] = b.getSismai();
+                c[0] = b.getIscB1CD() + b.getIscB2AD();
+            }
+            default -> throw new IllegalArgumentException();
+        }
+        long[] key = RustGnss.fields(m), w = new long[14];
+        w[0] = key[0]; w[1] = key[1];
+        for (int k = 0; k < 11; k++) w[2 + k / 2] |= (i[k] & 0xFFFFFFFFL) << (k % 2 * 32);
+        for (int k = 0; k < 6; k++) w[8 + k] = Double.doubleToLongBits(c[k]);
+        return w;
+    }
+
+    static List<long[]> table(RustGnssFiles rust, RustGnssFiles.Navigation table, int words) {
+        MemorySegment all = rust.table(table);
+        return IntStream.range(0, (int) (all.byteSize() / (8 * words))).mapToObj(i -> all.asSlice(8L * words * i, 8L * words).toArray(JAVA_LONG)).toList();
+    }
+
+    /** Puts the first words of some rows before others, whose upper half of word {@code last} has no meaning. */
+    static List<long[]> keyed(List<long[]> keys, int n, List<long[]> rows, int last) {
+        return IntStream.range(0, keys.size()).mapToObj(i -> { long[] r = rows.get(i).clone(); if (last >= 0) r[last] &= 0xFFFFFFFFL; return LongStream.concat(Arrays.stream(keys.get(i), 0, n), Arrays.stream(r)).toArray(); }).toList();
+    }
+
+    static void contents(RinexNavigation java, RustGnssFiles rust) {
+        GnssFilesParity.compare(records(java), rust.records());
+        GnssParity.Messages messages = GnssParity.messages(java);
+        List<long[]> broadcasts = table(rust, RustGnssFiles.Navigation.BROADCASTS, 39), glonass = table(rust, RustGnssFiles.Navigation.GLONASS, 16), sbas = table(rust, RustGnssFiles.Navigation.SBAS, 16);
+        GnssParity.compare(messages.broadcasts().stream().map(RustGnss::fields).toList(), broadcasts, 14);
+        GnssParity.compare(messages.broadcasts().stream().map(RinexWriterParity::details).toList(), keyed(broadcasts, 2, table(rust, RustGnssFiles.Navigation.DETAILS, 12), 5), 8);
+        GnssParity.compare(messages.glonass().stream().map(m -> new long[] {m.getPRN() & 0xFFFFFFFFL | (long) m.getFrequencyNumber() << 32, m.getStatusFlags() & 0xFFFFFFFFL | (long) m.getHealthFlags() << 32,
+            Double.doubleToLongBits(m.getGroupDelayDifference()), Double.doubleToLongBits(m.getURA())}).toList(), keyed(glonass, 1, table(rust, RustGnssFiles.Navigation.GLONASS_DETAILS, 3), -1), 1);
+        GnssParity.compare(messages.sbas().stream().map(m -> new long[] {m.getPRN() & 0xFFFFFFFFL, Double.doubleToLongBits(m.getURA()), m.getIODN() & 0xFFFFFFFFL}).toList(),
+            keyed(sbas, 1, table(rust, RustGnssFiles.Navigation.SBAS_DETAILS, 2), 1), 1);
+    }
+
+    static void navigation(String name, String text, List<Double> versions) {
+        RinexNavigation java;
+        String why = "";
+        GnssFilesParity.context = name;
+        try { java = GnssParity.file(text); } catch (IOException | RuntimeException e) { java = null; why = e.toString(); }
+        try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.NAVIGATION, text.getBytes(StandardCharsets.UTF_8))) {
+            if (java == null) { fail(name, "only Orekit cannot read it: " + why); return; }
+            long before = GnssParity.differ;
+            contents(java, rust);
+            if (GnssParity.differ != before) fail(name, "the messages differ");
+            for (double version : versions) {
+                java.getHeader().setFormatVersion(version);
+                rust.setVersion(version);
+                RinexNavigation file = java;
+                both(name + " as version " + version, () -> {
+                    StringBuilder out = new StringBuilder();
+                    try (RinexNavigationWriter w = new RinexNavigationWriter(out, "x")) { w.writeCompleteFile(file); }
+                    return out.toString().getBytes(StandardCharsets.UTF_8);
+                }, () -> rust.write(ctx, null));
+            }
+        } catch (IOException e) {
+            unread++;
+            if (java != null && !e.getMessage().endsWith("within a message") && !GnssParity.absurd(GnssParity.messages(java))) fail(name, "only Rust cannot read it: " + e.getMessage());
+        }
+    }
+
+    static final List<Double> NAVIGATION_VERSIONS = List.of(2.00, 2.01, 2.10, 2.11, 3.01, 3.02, 3.03, 3.04, 3.05, 4.00, 4.01, 4.02);
     static final List<Double> OBSERVATION_VERSIONS = List.of(2.00, 2.10, 2.11, 2.12, 2.20, 3.00, 3.01, 3.02, 3.03, 3.04, 3.05, 4.00, 4.01, 4.02), CLOCK_VERSIONS = List.of(2.00, 3.00, 3.01, 3.02, 3.04);
 
     static String line(String contents, int end, String label) { return String.format("%-" + end + "s%s%n", contents, label); }
@@ -374,6 +505,122 @@ public final class RinexWriterParity {
         return s.toString();
     }
 
+    /** Lines after the fourth of messages with Keplerian elements: d number, i integer, u index of accuracy, o kind of orbit, w week, t time in the week, _ nothing. */
+    static final Map<String, List<String>> LATER = Map.ofEntries(Map.entry("LNAV", List.of("diwi", "didi", "ti")), Map.entry("I LNAV", List.of("diwi", "uidi", "t")), Map.entry("CNAV", List.of("ddii", "iidi", "dddd", "t_i")),
+        Map.entry("CNV2", List.of("ddii", "iidi", "dddd", "dd", "t_i")), Map.entry("INAV", List.of("diw", "dddd", "t")), Map.entry("D1", List.of("d_w_", "didd", "ti")), Map.entry("C CNV1", List.of("ddot", "iiii", "d_dd", "iiii", "t__i")),
+        Map.entry("C CNV2", List.of("ddot", "iiii", "_ddd", "iiii", "t__i")), Map.entry("C CNV3", List.of("ddot", "iiii", "iiii", "t")), Map.entry("L1NV", List.of("dd_i", "iidd", "dddd", "t")));
+    static final Map<Character, List<String>> MESSAGES = Map.of('G', List.of("LNAV", "CNAV", "CNV2"), 'J', List.of("LNAV", "CNAV", "CNV2"), 'I', List.of("LNAV", "L1NV"), 'E', List.of("INAV", "FNAV"), 'C', List.of("D1", "D2", "CNV1", "CNV2", "CNV3"),
+        'R', List.of("FDMA"), 'S', List.of("SBAS"));
+    /** Messages about the whole system from version 4 on: record, type, variant, and their lines, the first after the date. */
+    static final List<List<String>> NOTICES = List.of(List.of("STO", "LNAV", "", "x", "tddd"), List.of("STO", "D1D2", "", "x", "tddd"), List.of("EOP", "CNVX", "", "ddd", "_ddd", "tddd"), List.of("ION", "LNAV", "", "ddd", "dddd", "da"),
+        List.of("ION", "CNVX", "", "ddd", "dddd", "dd"), List.of("ION", "D1D2", "WIDE", "ddd", "dddd", "da"), List.of("ION", "CNVX", "JAPN", "ddd", "dddd", "da"), List.of("ION", "IFNV", "", "ddd", "i"), List.of("ION", "L1NV", "KLOB", "i", "dddd", "dddd", "dddd"),
+        List.of("ION", "L1NV", "NEQN", "i", "ddd1", "dddd", "ddd1", "dddd", "ddd1", "dddd"), List.of("ION", "L1OC", "", "ddd"));
+
+    static String field(char kind, int week, double seconds) {
+        return switch (kind) {
+            case 'd' -> number();
+            case '_' -> " ".repeat(19);
+            default -> chance(30) ? " ".repeat(19) : String.format("%19.12e", switch (kind) { case 'u' -> R.nextInt(17); case 'o' -> chance(9) ? 5 : R.nextInt(4); case 'a', '1' -> R.nextInt(chance(9) ? 3 : 2); case 'w' -> week; case 't' -> seconds; default -> R.nextInt(300); } * 1.0);
+        };
+    }
+
+    static String fields(String kinds, int week, double seconds) { return kinds.chars().mapToObj(c -> field((char) c, week, seconds)).collect(Collectors.joining()); }
+
+    /** A navigation file with most lines that a header can have, and all kinds of messages. */
+    static String randomNavigation() {
+        double version = pick(NAVIGATION_VERSIONS);
+        boolean old = version < 3;
+        StringBuilder s = new StringBuilder();
+        char system = old ? pick(List.of('G', 'G', 'R', 'R', 'E', 'C', 'J', 'I', 'S')) : pick(List.of('G', 'R', 'E', 'C', 'J', 'I', 'S', 'M', 'M', 'M', 'M'));
+        String kind = old && system == 'R' ? "GLONASS NAV DATA" : "N: GNSS NAV DATA";
+        s.append(line(String.format(Locale.US, "%9.2f           %-20s%s", version, kind, old ? SatelliteSystem.parseSatelliteSystem("" + system) : system), "RINEX VERSION / TYPE"));
+        List<String> h = new ArrayList<>(List.of(line(program(), "PGM / RUN BY / DATE")));
+        if (chance(2)) h.add(line(String.format("%6d%6d%6d%6d", R.nextInt(30), R.nextInt(30), R.nextInt(3000), R.nextInt(8)), "LEAP SECONDS"));
+        for (int n = R.nextInt(4); n > 0; n--) h.add(line(word(60), "COMMENT"));
+        String small = "%12.4e%12.4e%12.4e%12.4e";
+        Supplier<Object[]> four = () -> R.doubles(4, -1, 1).map(x -> x * Math.pow(10, R.nextInt(-8, 7))).boxed().toArray();
+        int year = R.nextInt(2007, 2035);
+        AbsoluteDate base = chance(9) ? new AbsoluteDate(2016, 12, 31, 23, 0, 0.0, TimeScalesFactory.getUTC()) : new AbsoluteDate(year, R.nextInt(1, 13), R.nextInt(1, 29), R.nextInt(24), 0, 0.0, TimeScalesFactory.getGPS());
+        GNSSDate now = new GNSSDate(base, system == 'C' ? SatelliteSystem.BEIDOU : SatelliteSystem.GPS);
+        for (int n = R.nextInt(3); n > 0; n--) {
+            if (old) {
+                h.add(line("  " + String.format(small, four.get()), "ION ALPHA") + line("  " + String.format(small, four.get()), "ION BETA"));
+                if (system != 'R' && chance(2)) h.add(line(String.format("   %19.12e%19.12e%9d%9d", R.nextDouble(-1e-8, 1e-8), R.nextDouble(-1e-14, 1e-14), R.nextInt(604800), now.getWeekNumber()), "DELTA-UTC: A0,A1,T,W"));
+                else h.add(line(String.format("%6d%6d%6d   %19.12e", year, R.nextInt(1, 13), R.nextInt(1, 29), R.nextDouble(-1e-8, 1e-8)), "CORR TO SYSTEM TIME"));
+            } else if (version < 4) {
+                String type = pick(List.of("GAL", "GPS", "QZS", "BDS", "IRN")), mark = pick(List.of(" ", "A", "X"));
+                Object[] a = four.get(), b = four.get();
+                if (type.equals("GAL")) h.add(line(String.format("GAL  %12.4e%12.4e%12.4e            %s", a[0], a[1], a[2], mark), "IONOSPHERIC CORR"));
+                else h.add(line(type + "A " + String.format(small, a) + mark, "IONOSPHERIC CORR") + line(type + "B " + String.format(small, b) + mark, "IONOSPHERIC CORR"));
+                h.add(line(String.format("%-4s %17.10e%16.9e%7d %4d %5s %2d", pick(List.of("GAUT", "GPUT", "GLUT", "BDGP", "XX")), R.nextDouble(-1e-8, 1e-8), R.nextDouble(-1e-14, 1e-14), R.nextInt(604800), now.getWeekNumber(), pick(List.of("", "G12", "EGNOS")), R.nextInt(10)), "TIME SYSTEM CORR"));
+            } else h.add(line(chance(3) ? String.format("%9d", R.nextInt(100)) : word(60), pick(List.of("MERGED FILE", "DOI", "LICENSE OF USE", "STATION INFORMATION"))));
+        }
+        // lines that hold an integer must have one
+        h.replaceAll(l -> l.contains("MERGED FILE") && !l.substring(0, 60).trim().matches("\\d*") ? line("        2", "MERGED FILE") : l);
+        Collections.shuffle(h, new Random(R.nextLong()));
+        h.forEach(s::append);
+        s.append(line("", "END OF HEADER"));
+        String indent = old ? "   " : "    ";
+        for (int k = R.nextInt(1, 25); k > 0; k--) {
+            char c = system == 'M' ? pick(List.of('G', 'R', 'E', 'C', 'J', 'I', 'S')) : system;
+            AbsoluteDate date = base.shiftedBy(900 * R.nextInt(8) + (chance(9) ? R.nextInt(60) : 0));
+            // seconds are whole in the scale of the message, and those of old files have a digit after the point
+            TimeScale scale = switch (c) { case 'R' -> TimeScalesFactory.getUTC(); case 'C' -> TimeScalesFactory.getBDT(); default -> TimeScalesFactory.getGPS(); };
+            boolean notice = version >= 4 && chance(3);
+            if (notice && c == 'S') c = 'G';
+            if (notice && c == 'R') scale = TimeScalesFactory.getGLONASS();
+            DateTimeComponents t = date.getComponents(scale);
+            int second = (int) t.getTime().getSecond();
+            String at = String.format("%04d %02d %02d %02d %02d ", t.getDate().getYear(), t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute()) + String.format(old ? "%-2d" : "%02d", old ? second % 10 : second);
+            GNSSDate toe = new GNSSDate(date, c == 'C' ? SatelliteSystem.BEIDOU : SatelliteSystem.GPS);
+            int week = toe.getWeekNumber(), prn = R.nextInt(1, 40);
+            double seconds = toe.getSecondsInWeek() + (chance(9) ? R.nextDouble(-100, 100) : 0);
+            if (notice) {
+                List<String> n = pick(NOTICES);
+                String type = n.get(1), variant = n.get(2);
+                if (type.equals("L1NV") && n.get(0).equals("ION")) c = 'I';
+                if (type.equals("L1OC")) c = 'R'; else if (type.equals("IFNV")) c = 'E'; else if (n.get(0).equals("ION") && (c == 'R' || c == 'E')) c = 'G';
+                if (type.equals("CNVX") && n.get(0).equals("ION")) c = n.getLast().equals("dd") ? 'C' : 'J';
+                s.append(String.format("> %s %c%02d %-4s %s", n.get(0), c, prn, type, variant).stripTrailing()).append('\n');
+                for (int i = 3; i < n.size(); i++) {
+                    String start = i > 3 ? "    " : "    " + at;
+                    if (n.get(i).equals("x")) s.append(start).append(String.format(" %s%s               %-18s %s", pick(List.of("GP", "GL", "GA", "UT", "QZ", "BD", "IR", "SB")), pick(List.of("UT", "GP")), chance(2) ? "" : pick(List.of("WAAS", "A_SBAS", "SPAN")),
+                        chance(3) ? "" : pick(List.of("UTC(USNO)", "UTC(SU)", "UTCGAL", "UTC(NTSC)", "UTC(NICT)", "UTC(CRL)", "UTC(NIST)", "UTC(NPLI)", "UTCIRN", "UTC(OP)"))).stripTrailing()).append('\n');
+                    else s.append(start).append(fields(n.get(i), week, seconds)).append('\n');
+                }
+                continue;
+            }
+            String type = version >= 4 ? pick(MESSAGES.get(c)) : MESSAGES.get(c).getFirst();
+            if (version >= 4) s.append(String.format("> EPH %c%02d %s%n", c, prn, type));
+            if (old && (c == 'G' || c == 'R')) {
+                s.append(String.format("%2d %02d %2d %2d %2d %2d%5.1f", prn, t.getDate().getYear() % 100, t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute(), chance(3) ? R.nextInt(600) / 10.0 : second)).append(fields("ddd", 0, 0)).append('\n');
+            } else s.append(old ? String.format("%2d  ", prn) : String.format("%c%02d ", c, prn)).append(at).append(old ? fields("ddd", 0, 0).substring(1) : fields(c == 'S' ? "ddt" : "ddd", week, seconds)).append('\n');
+            if (c == 'R' || c == 'S') {
+                for (int i = 0; i < 3; i++) s.append(indent).append(String.format("%19.12e%19.12e%19.12e", R.nextDouble(-3e4, 3e4), R.nextDouble(-4, 4), R.nextInt(-3, 4) * 9.31322574615e-10)).append(field(c == 'R' && i == 2 || chance(2) ? 'i' : 'd', 0, 0)).append('\n');
+                if (c == 'R' && version > 3.045 && !chance(5)) s.append(indent).append(fields("iddi", 0, 0)).append('\n');
+                continue;
+            }
+            Function<Double, String> f = x -> String.format("%19.12e", x);
+            List<String> later = LATER.getOrDefault(c + " " + type, LATER.get(type.equals("FNAV") ? "INAV" : type.equals("D2") ? "D1" : type));
+            s.append(indent).append(field(later.getFirst().startsWith("dd") ? 'd' : 'i', 0, 0)).append(fields("dd", 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append('\n');
+            s.append(indent).append(field('d', 0, 0)).append(f.apply(R.nextDouble(0, 0.1))).append(field('d', 0, 0)).append(f.apply(R.nextDouble(5000, 6500))).append('\n');
+            s.append(indent).append(f.apply(seconds)).append(field('d', 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append(field('d', 0, 0)).append('\n');
+            s.append(indent).append(f.apply(R.nextDouble(0, 3))).append(field('d', 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append(field('d', 0, 0)).append('\n');
+            for (String kinds : later) s.append(indent).append(fields(kinds, week, seconds)).append('\n');
+        }
+        return s.toString();
+    }
+
+    /** A file with one character, or one line, changed. */
+    static String damage(String text) {
+        List<String> lines = new ArrayList<>(text.lines().toList());
+        int at = R.nextInt(1, lines.size());
+        String line = lines.get(at);
+        if (chance(20)) lines.remove(at);
+        else if (!line.isEmpty()) { int column = R.nextInt(line.length()); lines.set(at, line.substring(0, column) + pick(List.of(" ", "0", "9", "-", ".", "x", "D", "E", "G", "R", "A", "\u00e9")) + line.substring(column + 1)); }
+        return String.join("\n", lines) + "\n";
+    }
+
     static String number() { return chance(20) ? " ".repeat(19) : String.format(Locale.US, "%19.12e", chance(20) ? 0.0 : (chance(2) ? 1 : -1) * R.nextDouble(1, 10) * Math.pow(10, R.nextInt(chance(8) ? -99 : -20, chance(8) ? 99 : 10))); }
 
     private static final MethodHandle FORMAT = Native.bind("orekit_rs_format", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
@@ -426,6 +673,27 @@ public final class RinexWriterParity {
         System.out.printf("writing %s, %.1f MB: Orekit %.1f ms, Rust %.2f ms (%.1fx)%n", what, size / 1e6, best[0] / 1e6, best[1] / 1e6, best[0] / best[1]);
     }
 
+    static void speeds() throws IOException {
+        for (String pattern : List.of("**.[0-9][0-9]o", "gnss/clock/*", "gnss/navigation/*n")) {
+            Path file = GnssFilesParity.find(pattern).stream().max(Comparator.comparingLong(p -> p.toFile().length())).orElseThrow();
+            byte[] bytes = Files.readAllBytes(file);
+            String text = GnssFilesParity.text(file);
+            RustGnssFiles.Kind kind = pattern.startsWith("**") ? RustGnssFiles.Kind.OBSERVATIONS : pattern.contains("clock") ? RustGnssFiles.Kind.CLOCKS : RustGnssFiles.Kind.NAVIGATION;
+            Object java = switch (kind) { case OBSERVATIONS -> GnssFilesParity.Observations.java(text); case CLOCKS -> GnssFilesParity.Clocks.java(text); default -> GnssParity.file(text); };
+            try (RustGnssFiles rust = new RustGnssFiles(ctx, kind, bytes)) {
+                speed(file.getFileName().toString(), 15, () -> {
+                    StringBuilder out = new StringBuilder();
+                    switch (java) {
+                        case RinexObservation o -> { try (RinexObservationWriter w = new RinexObservationWriter(out, "x")) { w.writeCompleteFile(o); } }
+                        case RinexClock c -> { try (RinexClockWriter w = new RinexClockWriter(out, "x")) { w.writeCompleteFile(c); } }
+                        default -> { try (RinexNavigationWriter w = new RinexNavigationWriter(out, "x")) { w.writeCompleteFile((RinexNavigation) java); } }
+                    }
+                    return out.toString().getBytes(StandardCharsets.UTF_8);
+                }, () -> rust.write(ctx, null));
+            }
+        }
+    }
+
     public static void main(String[] args) throws IOException {
         Locale.setDefault(Locale.US);
         ctx = new RustContext(Setup.orekitData());
@@ -444,7 +712,24 @@ public final class RinexWriterParity {
         reportFiles("clock files", 10);
         for (int i = 0; i < rounds; i++) clocks("random clocks " + i, randomClocks(), List.of(pick(CLOCK_VERSIONS), pick(CLOCK_VERSIONS)));
         reportFiles("random clock files", rounds / 2);
+        GnssParity.itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        for (Path file : GnssFilesParity.find("gnss/navigation/*.{n,[0-9][0-9]n,[0-9][0-9]g,rnx}")) {
+            String text = GnssFilesParity.text(file), first = text.lines().findFirst().orElse("");
+            navigation(file.getFileName().toString(), text, text.length() < 300_000 && rounds > 200 ? NAVIGATION_VERSIONS : NAVIGATION_VERSIONS.stream().filter(v -> first.startsWith(String.format("%9.2f", v))).toList());
+            if (text.length() < 300_000) for (int i = 0; i < rounds / 50; i++) navigation(file.getFileName() + " damaged", damage(text), List.of(pick(NAVIGATION_VERSIONS)));
+        }
+        reportFiles("navigation files", 20);
+        for (int i = 0; i < rounds; i++) {
+            String text = randomNavigation();
+            navigation("random navigation " + i, text, List.of(pick(NAVIGATION_VERSIONS), pick(NAVIGATION_VERSIONS)));
+            navigation("random navigation " + i + " damaged", damage(text), List.of(pick(NAVIGATION_VERSIONS)));
+        }
+        reportFiles("random navigation files", rounds / 2);
+        GnssFilesParity.report("contents of navigation files without orbits");
+        GnssParity.report("messages of navigation files");
+        failures += GnssFilesParity.failures + GnssParity.failures;
         System.out.println("     refused by both for " + reasons);
+        if (rounds > 200) speeds();
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED, VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

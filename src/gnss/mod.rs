@@ -19,6 +19,8 @@ pub mod glonass;
 mod file_tests;
 mod hatanaka;
 mod header;
+mod navigation;
+mod navigation_writer;
 pub mod observation;
 mod observation_writer;
 mod orbit;
@@ -30,6 +32,7 @@ pub mod smoothing;
 pub mod subframe;
 mod writer;
 pub use date::{Calendar, GnssDate};
+pub use navigation::{Details, GlonassDetails, IonosphereCorrection, NavigationFile, NavigationHeader, Notice, SbasDetails, Subject, TimeCorrection};
 pub use header::{Field, ObsType, Program, Records, SatId};
 pub use writer::{push_decimal, push_scientific, ReceiverClock};
 

@@ -34,6 +34,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
+| Writing RINEX navigation files 2.00 to 4.02, observation files 2.00 to 4.02 and clock files 2.00 to 3.04, with the same bytes; the ionosphere, time offsets and Earth orientation in navigation files | `src/gnss/navigation.rs`, `navigation_writer.rs`, `observation_writer.rs`, `clock_writer.rs` | `RinexWriterParity` |
 | Integer ambiguities (LAMBDA, modified LAMBDA, bootstrapping, ratio test), cycle slips (geometry-free, phase minus code), ranges smoothed by phases or Doppler shifts (Hatch), combinations of phase and range on one signal, dilution of precision | `src/gnss/ambiguity.rs`, `slips.rs`, `smoothing.rs`, `combination.rs`, `dop.rs` | `GnssProcessingParity`, `GnssFilesParity` |
 | Attitudes of navigation satellites (GPS IIA, IIR, IIF, GLONASS, Galileo, BeiDou, others) with their turns near noon and midnight of the orbit | `src/gnss/attitude.rs` | `GnssAttitudeParity` |
 | Messages of receivers and correction services: RTCM 3 (ephemerides, MSM7 observations, orbit and clock corrections) and IGS SSR (also biases, yaw, accuracy, ionosphere) | `src/gnss/rtcm.rs` | `GnssMessageParity` |
@@ -64,10 +65,8 @@ formats (among them the CCSDS messages ACM and NDM, messages written as XML, and
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
-differ from Orekit's in the last digits. From navigation files, ionosphere models, time offsets, Earth
-orientation and the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
-it up with defaults; writing RINEX files, the analytical GLONASS model and orbit fitting from broadcast elements are not
-there either.
+differ from Orekit's in the last digits. From navigation files, the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
+it up with defaults; the analytical GLONASS model and orbit fitting from broadcast elements are not there either.
 Measurements have no corrections (modifiers) but those for the troposphere and refraction, which work only in orbit determination and with constant weather, no clock offsets or station offsets, nor derivatives for those, stations are not displaced by tides, and other forces than the central attraction are constant from the state given to the signal, as in Orekit.
 Orbit determination finds the orbit of one satellite, without noise of a Kalman filter that varies, or other parameters of forces or measurements than those named; parameters have no limits, where Orekit does not let reflection coefficients or thrusts become negative. The unscented filter copies two errors of Orekit: it can take good measurements for outliers, and burns the propellant of a manoeuvre many times (F96 and F100).
 Probabilities of collision need both orbits in one inertial frame; the duration of the encounter is missing.
@@ -217,7 +216,7 @@ events and where a sign is in doubt, which gives the same bits. Use `fast` unles
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 
 The observations of that day take 82 MB as Java objects and 18 MB in Rust, the clocks 29 and 8 MB (heap after garbage collection against
-the size of the tables; printed by `GnssFilesParity`).
+the size of the tables; printed by `GnssFilesParity`). Writing RINEX files takes 7.2 ms in Orekit and 1.9 ms in Rust for 0.6 MB of observations (on an M1, printed by `RinexWriterParity`).
 
 Whole processes, including start-up and reading data (`tools/bench-process.sh`, 8 threads):
 

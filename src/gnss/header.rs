@@ -340,7 +340,8 @@ impl Field for f64 {
 impl Field for i32 { fn write(&self, out: &mut String) { *out += &self.to_string(); } }
 impl Field for usize { fn write(&self, out: &mut String) { *out += &self.to_string(); } }
 impl Field for Epoch { fn write(&self, out: &mut String) { *out += &format!("{}\t{}", self.0.seconds, self.0.attos); } }
-impl Field for [f64; 3] { fn write(&self, out: &mut String) { for (i, x) in self.iter().enumerate() { if i > 0 { out.push('\t'); } x.write(out); } } }
+impl Field for [f64; 3] { fn write(&self, out: &mut String) { self.as_slice().write(out); } }
+impl Field for &[f64] { fn write(&self, out: &mut String) { for (i, x) in self.iter().enumerate() { if i > 0 { out.push('\t'); } x.write(out); } } }
 impl Field for DateTime {
     fn write(&self, out: &mut String) {
         let Date { year, month, day } = self.date;

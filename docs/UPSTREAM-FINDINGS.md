@@ -29,6 +29,7 @@ all ambiguities of a covariance or none (F105).
 F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
 F115 to F118 are about subframes of GPS: the port copies them.
+NEW-1 to NEW-8 are about writing RINEX files: the port copies them, but gives an error instead of the exceptions of NEW-5 and NEW-7.
 
 ## Affects results
 
@@ -439,7 +440,26 @@ the last ones. For corrections of 1 to 30, `getERD` gives 1 2 3 3 4 5 6 7 7 8 9 
 **F118. Health of satellites 25 to 32 is shifted by one.** `SubFrame4E` stores the first health in the place of its reserved field. `getSvHealth(1)` is that of satellite 26, `getSvHealth(8)` is always 0, and
 `getReserved8` is the health of satellite 25.
 
+**NEW-1. Scale factors are lost or applied twice when observation files of version 2 are written.** `RinexObservationWriter` multiplies the observations by the factors but writes `OBS SCALE FACTOR` only for version 2.20,
+and for mixed files it writes that line without multiplying. A range of 20,000 km with a factor of 10 is 200,000 km after writing and reading a file of version 2.11 for GPS, and 2,000 km for a mixed file of version 2.20.
+
+**NEW-2. Dates of observations move by the offset of the receiver clock each time a file is written and read.** `RinexObservationParser` subtracts the offset from the dates if the file has not applied it, but without a clock model
+`RinexObservationWriter` writes the corrected date next to the same offset. With an offset of 1 ms, an observation at 0h is read as 23:59:59.999, after writing and reading as .998, then .997.
+
+**NEW-3. Galileo and BeiDou messages from files before version 4 cannot be read again after writing them as version 4.** They have no type, so the line before them is `> EPH E08` without `INAV`, `FNAV`, `D1` or `D2`, and the parser refuses it.
+
+**NEW-4. A NavIC satellite without a prediction of its accuracy is written as one of the best.** Index 15 is read as an accuracy that is not a number; `NavICLegacyNavigationMessageWriter` writes it as index 0, which stands for 2.4 m.
+
+**NEW-8. Dates in the GLONASS scale are 1 s late during a leap second.** 2016-12-31T23:59:60.5 UTC is 2017-01-01T02:59:60.5 in that scale, but an `AbsoluteDate` built from this is 1 s later. The clocks and observations of files in GLONASS time are read so.
+
 ## Small or internal
+
+**NEW-5. Some numbers cannot be written.** `FastScientificFormatter` with a width of 19 gives 20 characters for negative numbers whose digits round up to 10, such as -10.000000000000e-09 for -9.9999999999999e-9, which `RinexNavigationWriter`
+then refuses as too long. For numbers from 1e308 it throws an `ArrayIndexOutOfBoundsException`.
+
+**NEW-6. Navigation files read as version 2 and written as version 3 have a character with code 0** in the lines `IONOSPHERIC CORR`, where the mark for the time would be.
+
+**NEW-7. Files with unusual headers can be read but not written.** `RinexObservationWriter` ends in a `NullPointerException` if the date in `PGM / RUN BY / DATE` has a format that was not recognized, or if a `SYS / PHASE SHIFT` line names no type.
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.

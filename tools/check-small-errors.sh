@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, and of messages notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, and of written RINEX files notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -238,4 +238,35 @@ try GpsSubFrame $m "w.int(10, 22, 8) << 3" "w.int(10, 22, 8) << 2"
 try GpsSubFrame $m "(4, 53..=55)" "(4, 53..=54)"
 try GpsSubFrame $m "24 - 6 * (i as u32 % 4 + 1)" "18 - 6 * ((i as u32 + 1) % 4)"
 try GpsSubFrame $m "Err(Failure::Invalid(page))" "Err(Failure::Invalid(number))"
+m=src/gnss/writer.rs
+try RinexWriter $m "if value.is_sign_negative() && before == 0.0" "if value < 0.0 && before == 0.0"
+try RinexWriter $m "if after >= scaling" "if after > scaling"
+try RinexWriter $m "value * TENS[(308 - n) as usize]" "value / TENS[(308 + n) as usize]"
+try RinexWriter $m "* 78913) >> 18" "* 78913) / 262144"
+try RinexWriter $m "Self::Beidou => Scale::Beidou.offset_from_tai(date)" "Self::Beidou => Scale::Gps.offset_from_tai(date)"
+try RinexWriter $m "t.date.year as i64 % 100, 2, 49" "t.date.year as i64 % 1000, 2, 49"
+m=src/gnss/navigation_writer.rs
+try RinexWriter $m "TimeOffset::from_f64(59.5)" "TimeOffset::from_f64(60.0)"
+try RinexWriter $m "Message::Cnv3 | Message::L1nv), Item" "Message::Cnv3), Item"
+try RinexWriter $m "self.w.column().max(23)" "self.w.column()"
+try RinexWriter $m "|&&x| x < b.accuracy" "|&&x| x <= b.accuracy"
+try RinexWriter $m "if d.orbit < 0" "if false"
+try RinexWriter $m "area == \"JAPN\"" "area == \"WIDE\""
+try RinexWriter $m "self.h.version > 3.045" "self.h.version > 3.055"
+try RinexWriter $m "== 301.0" "== 302.0"
+m=src/gnss/navigation.rs
+try RinexWriter $m "5.6112694572862956e-11" "5.611269457286295e-11"
+try RinexWriter $m "1.0 / PI / PI / PI]" "1.0 / (PI * PI * PI)]"
+m=src/gnss/rinex.rs
+try RinexWriter $m "0) => x as i32 as f64" "0) => rint(x) as i32 as f64"
+try RinexWriter $m "b'I' => Calendar::Navic" "b'I' => Calendar::Gps"
+m=src/gnss/observation_writer.rs
+try RinexWriter $m "59, 999_999_950_000_000_000" "59, 999_999_960_000_000_000"
+try RinexWriter $m "take_while(|e| e.date.since(first) <= SAME)" "take_while(|e| e.date == first)"
+try RinexWriter $m "(i == 0 || i + 1 < lines)" "i == 0"
+try RinexWriter $m "factors.sort_by_key(|s| s.system);" ""
+m=src/gnss/clock_writer.rs
+try RinexWriter $m "round(x / 0.001)" "round(x * 1000.0)"
+try RinexWriter $m "earliest.since(d).abs() <= SAME" "earliest == d"
+try RinexWriter $m "if r.constraint != 0.0" "if true"
 exit $missed

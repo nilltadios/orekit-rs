@@ -14,11 +14,11 @@ import static java.lang.foreign.ValueLayout.*;
 /**
  * Files with GNSS observations and what goes with them, read in Rust with the results of {@code RinexObservationParser},
  * {@code HatanakaCompressFilter}, {@code RinexClockParser}, {@code AntexLoader}, {@code SinexParser}
- * and {@code SinexBiasParser}.
+ * {@code SinexBiasParser} and {@code RinexNavigationParser}.
  */
 public final class RustGnssFiles implements AutoCloseable {
     /** Kinds of files, in the order of the Rust side. Observations can be plain or Hatanaka compressed. */
-    public enum Kind { OBSERVATIONS, CLOCKS, ANTENNAS, STATIONS, BIASES }
+    public enum Kind { OBSERVATIONS, CLOCKS, ANTENNAS, STATIONS, BIASES, NAVIGATION }
 
     /**
      * Tables of observation files. {@code EPOCHS} has 32 bytes for each epoch: date (seconds and attoseconds since 2000-01-01T12:00:00 TAI, longs),
@@ -34,6 +34,14 @@ public final class RustGnssFiles implements AutoCloseable {
      * type in the order AR, AS, CR, DR and number of values (bytes). {@code VALUES} are doubles.
      */
     public enum Clocks { LINES, VALUES }
+
+    /**
+     * Tables of navigation files: the messages as in {@link RustGnss}, and for each its details. {@code DETAILS} has 96 bytes: 11 ints (issue of the clock, L2 codes and
+     * P flag, fit interval, four indices of accuracy, flags, kind of BeiDou orbit, monitoring index), 4 unused bytes, and six corrections between signals (doubles).
+     * {@code GLONASS_DETAILS} has status and health flags (ints), group delay difference and accuracy (doubles); {@code SBAS_DETAILS} accuracy (double),
+     * issue of data (int) and 4 unused bytes.
+     */
+    public enum Navigation { BROADCASTS, GLONASS, SBAS, DETAILS, GLONASS_DETAILS, SBAS_DETAILS }
 
     /** Combinations of observations, as made by {@code MeasurementCombinationFactory}. */
     public enum Combination { GEOMETRY_FREE, IONOSPHERE_FREE, NARROW_LANE, WIDE_LANE, MELBOURNE_WUBBENA, PHASE_MINUS_CODE, GRAPHIC }
@@ -160,13 +168,13 @@ public final class RustGnssFiles implements AutoCloseable {
         try { return (int) SINEX_FIND.invokeExact(handle, table, (long) item, date.getSeconds(), date.getAttoSeconds()); } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** Sets the format version in which {@link #write} writes observations or clocks. */
+    /** Sets the format version in which {@link #write} writes a RINEX file. */
     public void setVersion(double version) {
         try { SET_VERSION.invokeExact(handle, version); } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /**
-     * Writes observations or clocks, as {@code RinexObservationWriter} and {@code RinexClockWriter}, with the systems in the order of the file.
+     * Writes a RINEX file, as {@code RinexObservationWriter}, {@code RinexClockWriter} and {@code RinexNavigationWriter}, with the systems in the order of the file.
      * The clock of the receiver, for observations, is a polynomial of the time since a date, as in {@code PolynomialClockModel}; without
      * coefficients there is none.
      */

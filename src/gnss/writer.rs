@@ -197,10 +197,12 @@ impl<'a> Writer<'a> {
         if value.is_nan() { self.skip(to); } else { self.number(usize::MAX, to, |out| push_decimal(out, value, width, precision)); }
     }
 
-    pub fn scientific(&mut self, value: f64, to: usize) {
+    pub fn scientific(&mut self, value: f64, to: usize) { self.exponent(value, 19, to); }
+
+    pub fn exponent(&mut self, value: f64, width: usize, to: usize) {
         if value.is_nan() { return self.skip(to); }
         let mut written = Some(());
-        self.number(usize::MAX, to, |out| written = push_scientific(out, value, 19));
+        self.number(usize::MAX, to, |out| written = push_scientific(out, value, width));
         if written.is_none() { self.fail(format!("{value:e} is too large")); }
     }
 
