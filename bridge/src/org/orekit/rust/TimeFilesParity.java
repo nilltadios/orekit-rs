@@ -260,7 +260,7 @@ public final class TimeFilesParity {
             report(format + " of the tests", IntStream.range(0, all.size()).boxed().flatMap(i -> IntStream.range(i, format == LeapFormat.BULLETIN_A ? all.size() : i + 1).mapToObj(k -> leaps(format, all.subList(i, k + 1), new SplittableRandom(i), format + " " + i + " to " + k))));
             report(format + ", random", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
                 SplittableRandom q = new SplittableRandom(i);
-                return leaps(format, switch (format) { case HISTORY -> List.of(history(q)); case AGI -> List.of(agi(q)); default -> bulletins(q); }, q, format + " " + i, format == LeapFormat.BULLETIN_A ? STRICTER : List.of());
+                return leaps(format, switch (format) { case HISTORY -> List.of(history(q)); case AGI -> List.of(agi(q)); default -> bulletins(q); }, q, format + " " + i, List.of());
             }));
             report(format + ", damaged", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
                 SplittableRandom q = new SplittableRandom(i);
@@ -277,7 +277,7 @@ public final class TimeFilesParity {
         report(".Z files, random", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
             SplittableRandom q = new SplittableRandom(i);
             byte[] content = content(q), file = compressed(content, q.nextInt(9, 17), q, List.of(200, 5000, 0).get(i % 3));
-            Outcome o = compare(".Z " + i, () -> orekitContent(file), () -> RustDates.uncompress(file));
+            Outcome o = compare(".Z " + i, List.of(), () -> orekitContent(file), () -> RustDates.uncompress(file));
             try { return Arrays.equals(RustDates.uncompress(file), content) ? o : new Outcome("different", 0, ".Z " + i + " is not the content that was compressed"); } catch (IOException e) { return o; }
         }));
         report(".Z files, damaged", IntStream.range(0, n / 10).parallel().mapToObj(i -> {

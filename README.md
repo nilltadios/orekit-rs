@@ -33,7 +33,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
-| RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases, also from several files, and Earth orientation from them | `src/gnss` | `GnssFilesParity` |
+| RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation, several joined into one; ANTEX antennas with their variations; SINEX stations and biases, also from several files, and Earth orientation from them | `src/gnss` | `GnssFilesParity` |
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
@@ -56,6 +56,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Array files of SPICE (DAF, such as SPK and binary PCK), read and written: the numbers, not the ephemerides in them | `src/daf.rs` | `DafParity` |
 | Units as text, their products, quotients and powers, and conversions | `src/units.rs` | `UnitsParity` |
 | Leap seconds from `UTC-TAI.history`, `LeapSecond.dat` and Bulletins A; binary time codes of CCSDS (CUC, CDS, CCS); `.Z` files | `src/time`, `src/compress.rs` | `TimeFilesParity` |
+| Files by name in data folders, ZIP archives and `.gz`, `.Z` and Hatanaka files; leap seconds and Earth orientation from all files of a data folder | `src/data.rs`, `src/inflate.rs` | `DataParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
@@ -85,8 +86,8 @@ exponential model give densities but cannot be chosen for the drag of a propagat
 their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
 below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
 
-Of the observation, clock, antenna and station files, these parts are not there: writing them, `.gz` and `.Z` (uncompress them first, `.Z` with `RustDates.uncompress`),
-observation types, signals and time systems defined by the user, joining several clock files, changes of the header in event records (skipped, or refused where Orekit fails), and the combinations of phase and range on one frequency.
+Of the observation, clock, antenna and station files, these parts are not there: writing them,
+observation types, signals and time systems defined by the user, changes of the header in event records (skipped, or refused where Orekit fails), and the combinations of phase and range on one frequency.
 Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
 
@@ -95,6 +96,9 @@ and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit
 
 Earth orientation from SINEX: files without the pole, the length of day or UT1-UTC are refused (Orekit takes 0). With several estimates the last day is wrong, as in Orekit (NEW-10 of the part on units, times and compressed files in
 `docs/UPSTREAM-FINDINGS.md`). Several bias files read as one must have the same time system. SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused.
+
+Files with data are searched for in folders, archives and single files, not on the class path or a network. Where Orekit skips a damaged file or archive because it found others, Rust gives an error;
+clock files that start at the same date or overlap are not joined (NEW-12 in the part on units, times and compressed files in `docs/UPSTREAM-FINDINGS.md`).
 
 Units with numbers of more than 31 bits are refused, and so are files with leap seconds that have a line which cannot be read; Orekit takes other numbers, and skips the line. A point
 in a unit is a multiplication, as in Orekit: `2.5m` is 10 m. `.Z` files made with `compress -C`, or with `-b` below 16 and a cleared table, cannot be read by either.
