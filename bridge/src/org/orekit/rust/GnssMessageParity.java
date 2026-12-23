@@ -31,6 +31,8 @@ public final class GnssMessageParity {
     static RustContext ctx;
     static TimeScales scales;
     static Frame gcrf;
+    /** Null for the usual one, the last day of the Earth orientation parameters. */
+    static DateComponents rollover;
     static long compared, differ, failures, whole, cut, unknown, crowded, lost;
 
     /** Collects the contents of Orekit's messages in the order of the Rust side. */
@@ -168,7 +170,7 @@ public final class GnssMessageParity {
         String reason = null;
         long[] words = null;
         try (Arena arena = Arena.ofConfined()) {
-            got = RustGnssMessages.read(ctx, arena, igs, bytes, null);
+            got = RustGnssMessages.read(ctx, arena, igs, bytes, rollover);
             if (got.orbit() != null) words = got.orbit().toArray(JAVA_LONG);
         } catch (RustGnssMessages.MessageException e) { reason = e.reason.toString(); }
         compared++;
@@ -231,6 +233,7 @@ public final class GnssMessageParity {
 
     static void random(String what, boolean igs, int passes, int bits, int... numbers) throws Exception {
         SplittableRandom r = new SplittableRandom(what.hashCode());
+        DateComponents usual = GNSSDate.getRolloverReference();
         for (int k = 0; k < passes; k++) {
             int number = numbers[k % numbers.length];
             byte[] bytes = new byte[bits / 8 + 1];
@@ -246,11 +249,14 @@ public final class GnssMessageParity {
                 put(bytes, 137, 32, few(r, 32, 5));
             }
             if (number == 1019 && r.nextInt(3) == 0) {
-                // weeks for which the time decides about the cycle of 1024 weeks
-                int day = GNSSDate.getRolloverReference().getJ2000Day() - DateComponents.GPS_EPOCH.getJ2000Day();
+                // weeks for which the time decides about the cycle of 1024 weeks, counted from another day
+                rollover = new DateComponents(usual, -r.nextInt(1000));
+                GNSSDate.setRolloverReference(rollover);
+                int day = rollover.getJ2000Day() - DateComponents.GPS_EPOCH.getJ2000Day();
                 put(bytes, 18, 10, Math.floorMod(day / 7 + 512 + r.nextInt(-2, 3), 1024));
             }
             compare(igs, r.nextInt(10) == 0 ? Arrays.copyOf(bytes, r.nextInt(bytes.length)) : bytes);
+            if (rollover != null) { rollover = null; GNSSDate.setRolloverReference(usual); }
         }
         report(what);
     }
