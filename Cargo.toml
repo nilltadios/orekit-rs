@@ -18,5 +18,12 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 
+# While working on the code (tools/quick.sh): rebuilds in seconds, but the library is slower. Same bits.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(orekit_rs_portable)"] }

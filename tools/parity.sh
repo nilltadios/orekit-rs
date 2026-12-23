@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 export OREKIT_RS_LOCKED=1
 export JAVA_OPTS=${JAVA_OPTS:--Xmx1g}
 one() {
-  if out=$(tools/java.sh "$1" 2>&1); then echo "PASS ${OREKIT_RS_CPU:-portable} $1: $(tail -1 <<<"$out")"
-  else echo "FAIL ${OREKIT_RS_CPU:-portable} $1"; echo "$out" | rg -v '^PASS' | head -20; exit 1; fi
+  if out=$(tools/java.sh "$1" 2>&1); then echo "PASS ${OREKIT_RS_CPU:-portable}${OREKIT_RS_PROFILE:+ $OREKIT_RS_PROFILE build} $1: $(tail -1 <<<"$out")"
+  else echo "FAIL ${OREKIT_RS_CPU:-portable}${OREKIT_RS_PROFILE:+ $OREKIT_RS_PROFILE build} $1"; echo "$out" | rg -v '^PASS' | head -20; exit 1; fi
 }
 export -f one
 basename -s .java -a bridge/src/org/orekit/rust/*Parity.java | xargs -P4 -I{} bash -c 'one {}'

@@ -84,6 +84,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | Command | Does |
 |---|---|
 | `tools/build.sh` | builds the library and the bridge |
+| `tools/quick.sh TidesParity ...` | rebuild in seconds while working and compare the named parts with Java; same bits, slower library |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-arch.sh` | the same for each x86-64 level this CPU has |

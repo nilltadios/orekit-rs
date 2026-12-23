@@ -4,6 +4,7 @@
 # Runs one process at a time so that they do not disturb each other; about a minute.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+unset OREKIT_RS_PROFILE  # always the full build
 . tools/env.sh
 work=$(mktemp -d)
 trap 'gio trash "$work" 2>/dev/null || true' EXIT

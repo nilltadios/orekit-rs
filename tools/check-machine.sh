@@ -4,6 +4,7 @@
 # folder ~/.cache/orekit-rs-check. This machine's results are themselves compared with Java by tools/parity.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+unset OREKIT_RS_PROFILE  # always the full build
 . tools/env.sh
 host=$1 threads=${2:-4} there=.cache/orekit-rs-check here=target/machines
 remote() { ssh -o BatchMode=yes "$host" "$@"; }
