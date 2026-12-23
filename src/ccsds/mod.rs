@@ -3,11 +3,13 @@ pub(crate) mod names;
 pub(crate) mod token;
 pub(crate) mod units;
 pub(crate) mod write;
+mod acm;
 mod aem;
 mod apm;
 mod block;
 mod cdm;
 mod dump;
+mod ndm;
 mod ocm;
 mod odm;
 mod tdm;
@@ -15,17 +17,21 @@ mod turn;
 #[cfg(test)]
 mod tests;
 mod xml;
+pub(crate) use xml::{Event, Reader};
+pub use acm::Acm;
 pub use aem::{Aem, Attitudes};
 pub use apm::{Apm, Pose};
 pub use block::{Block, Value};
 pub use cdm::{Cdm, Object};
 pub use dump::{Columns, Dump, Message};
 pub use names::{Center, FrameKind, FrameName};
+pub use ndm::{File, Ndm, ROOTS};
 pub use ocm::{History, Ocm};
 pub use odm::{Defaults, Omm, Opm, Segment, User};
 pub use tdm::{Tdm, Track, KINDS};
-pub use turn::Motion;
+pub use turn::{Motion, Series};
 pub(crate) use turn::{Sample, MOST_CONDITIONS};
+pub use write::Style;
 
 use crate::time::Epoch;
 

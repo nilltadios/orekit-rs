@@ -1,15 +1,17 @@
 //! Ephemeris files: orbits given as tables of positions, read and interpolated with the results of Orekit.
 //!
-//! [`Oem`] reads CCSDS orbit ephemeris messages, [`Cpf`] laser-ranging predictions and [`Stk`] STK `.e` files. Files
+//! [`Oem`] reads CCSDS orbit ephemeris messages, [`Cpf`] laser-ranging predictions, [`Stk`] STK `.e` files and [`Iirv`] interrange vectors. Files
 //! from which Orekit silently drops or invents data are refused here; `bridge/` lists those cases.
 mod cpf;
 mod decimal;
+mod iirv;
 mod oem;
 mod oem_writer;
 mod stk;
-pub(crate) use decimal::{decimal, push_number};
-pub use cpf::{Cpf, CpfHeader};
+pub(crate) use decimal::{decimal, push_fixed, push_number};
+pub use cpf::{Cpf, CpfHeader, CpfWriter};
 pub use crate::ccsds::Header;
+pub use iirv::{Body, Iirv, Settings, Vector};
 pub use oem::{Covariance, Metadata, Oem};
 pub use stk::Stk;
 

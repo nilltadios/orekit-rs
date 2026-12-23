@@ -14,7 +14,7 @@ memory. Java Orekit (`$OREKIT_REPO`, see `tools/env.sh`) is the reference and is
 - Where Orekit has a bug, match it, and record it in `docs/UPSTREAM-FINDINGS.md` with a Java-only reproduction in
   `UpstreamFindings.java`. Describe the problem, not a fix. Only write down what the reproduction shows.
   `tools/java.sh UpstreamFindings <method> ...` runs only the named methods; use it instead of the whole program.
-  On a branch, number new findings `F119`, `F120`, …; the merge gives them their numbers. Single letters are not safe: `C1`
+  On a branch, number new findings `NEW-1`, `NEW-2`, …; the merge gives them their numbers. Single letters are not safe: `C1`
   and `E1` are also gravity coefficients, satellites and signals.
 
 ## Checking

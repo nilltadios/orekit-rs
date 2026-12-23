@@ -8,7 +8,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Loads the Rust library and binds its functions (path from -Dorekit.rs.lib). */
 public final class Native {
-    static final int ABI = 36;
+    static final int ABI = 37;
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup LIB =
         SymbolLookup.libraryLookup(Path.of(System.getProperty("orekit.rs.lib")), Arena.global());

@@ -1,28 +1,40 @@
-//! Writes orbit ephemeris messages as `KEY = value` text, byte for byte like Orekit's `OemWriter`.
+//! Writes orbit ephemeris messages as `KEY = value` text or XML, byte for byte like Orekit's `OemWriter`.
 use super::oem::{Covariance, Metadata, Oem, FORMAT};
 use super::Segment;
-use crate::ccsds::write::{push_value, Writer};
+use crate::ccsds::write::{push_value, Style, Writer};
 use crate::time::Utc;
 
 impl Oem {
     /// Fails if something mandatory is missing, or not allowed in the version of the message. Orekit writes the present
     /// time where a message has no creation date; here that is an error.
-    pub fn write(&self, utc: &Utc) -> Result<String, String> {
+    pub fn write(&self, style: Style, utc: &Utc) -> Result<String, String> {
+        let mut out = Writer::new(style, utc);
+        self.put(&mut out)?;
+        out.finish()
+    }
+
+    pub(crate) fn put(&self, out: &mut Writer) -> Result<(), String> {
         let points: usize = self.file.segments.iter().map(|s| s.points.len()).sum();
-        let mut out = Writer::new(20, 1000 * (1 + self.metadata.len()) + 210 * points, utc);
-        out.header(&FORMAT, &self.header)?;
+        out.start(&FORMAT, 20, 1000 * (1 + self.metadata.len()) + 210 * points, &self.header)?;
         for (m, segment) in self.metadata.iter().zip(&self.file.segments) {
-            out.time_system(m.time_system);
-            write_metadata(&mut out, m);
-            write_points(&mut out, segment);
-            write_covariances(&mut out, &m.covariances)?;
+            out.time_system(m.time_system, None);
+            out.enter("segment", "");
+            write_metadata(out, m);
+            out.enter("data", "");
+            out.comments(&m.data_comments);
+            if out.xml() { write_states(out, segment); } else { write_points(out, segment); }
+            write_covariances(out, &m.covariances)?;
+            out.exit();
+            out.exit();
         }
-        Ok(out.text)
+        out.end();
+        Ok(())
     }
 }
 
 fn write_metadata(out: &mut Writer, m: &Metadata) {
-    out.text.push_str("\nMETA_START\n");
+    out.text.push('\n');
+    out.enter("metadata", "META");
     out.comments(&m.comments);
     out.entry("OBJECT_NAME", &m.object_name);
     out.entry("OBJECT_ID", &m.object_id);
@@ -36,8 +48,8 @@ fn write_metadata(out: &mut Writer, m: &Metadata) {
     out.date("STOP_TIME", Some(m.span[1]));
     out.optional("INTERPOLATION", m.interpolation);
     if m.degree >= 0 { out.entry("INTERPOLATION_DEGREE", &m.degree.to_string()); }
-    out.text.push_str("META_STOP\n\n");
-    out.comments(&m.data_comments);
+    out.exit();
+    out.text.push('\n');
 }
 
 fn write_points(out: &mut Writer, segment: &Segment) {
@@ -51,12 +63,34 @@ fn write_points(out: &mut Writer, segment: &Segment) {
     }
 }
 
+const STATE: [([&str; 3], &str); 3] = [(["X", "Y", "Z"], "km"), (["X_DOT", "Y_DOT", "Z_DOT"], "km/s"), (["X_DDOT", "Y_DDOT", "Z_DDOT"], "km/s**2")];
+
+fn write_states(out: &mut Writer, segment: &Segment) {
+    for p in &segment.points {
+        out.enter("stateVector", "");
+        out.date("EPOCH", Some(p.date));
+        for ((names, unit), values) in STATE.iter().zip(&p.state[..=segment.derivatives]) { for (name, v) in names.iter().zip(values) { out.number(name, v / 1.0e3, unit); } }
+        out.exit();
+    }
+}
+
+const COORDINATES: [&str; 6] = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"];
+
 fn write_covariances(out: &mut Writer, covariances: &[Covariance]) -> Result<(), String> {
     if covariances.is_empty() { return Ok(()); }
-    out.text.push_str("COVARIANCE_START\n");
+    if !out.xml() { out.enter("", "COVARIANCE"); }
     for c in covariances {
+        if out.xml() { out.enter("covarianceMatrix", ""); }
         out.date("EPOCH", Some(c.epoch.ok_or("a covariance has no EPOCH")?));
         out.optional("COV_REF_FRAME", c.frame.as_deref());
+        if out.xml() {
+            for (i, j) in (0..6).flat_map(|i| (0..=i).map(move |j| (i, j))) {
+                let unit = ["km**2", "km**2/s", "km**2/s**2"][i / 3 + j / 3];
+                out.number(&format!("C{}_{}", COORDINATES[i], COORDINATES[j]), c.matrix[i][j] / 1.0e6, unit);
+            }
+            out.exit();
+            continue;
+        }
         for (i, row) in c.matrix.iter().enumerate() {
             for (j, v) in row[..=i].iter().enumerate() {
                 if j > 0 { out.text.push(' '); }
@@ -65,6 +99,6 @@ fn write_covariances(out: &mut Writer, covariances: &[Covariance]) -> Result<(),
             out.text.push('\n');
         }
     }
-    out.text.push_str("COVARIANCE_STOP\n");
+    if !out.xml() { out.exit(); }
     Ok(())
 }

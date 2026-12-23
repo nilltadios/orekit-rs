@@ -10,7 +10,7 @@ pub(crate) mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
 pub use gravity::{Gravity, GravityWork, HessianWork};
-pub use icgem::GravityFile;
+pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::G0;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Step, Steps};

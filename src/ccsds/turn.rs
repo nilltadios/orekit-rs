@@ -1,8 +1,11 @@
 //! Rotations with their rate and acceleration, and the ways in which attitude messages write them.
+use super::dump::Columns;
+use crate::ephemeris::window;
 use crate::math::hermite::Hermite;
 use crate::math::second::Second;
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
+use crate::time::Epoch;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::ops::{Add, Mul, Neg, Sub};
 
@@ -191,7 +194,7 @@ impl<const N: usize> Turn<N> {
 
 fn jets(v: Vector3) -> [f64; 3] { [v.x, v.y, v.z] }
 
-fn from_angles(order: Order, angles: [f64; 3]) -> Rotation {
+pub(super) fn from_angles(order: Order, angles: [f64; 3]) -> Rotation {
     let [q0, q1, q2, q3] = Turn::<0>::from_angles(order, angles.map(Jet::constant)).0.map(Jet::value);
     Rotation::new(q0, q1, q2, q3)
 }
@@ -268,6 +271,17 @@ impl Motion {
         }
     }
 
+    /// The motion for the first derivatives of the components of a quaternion, the scalar one first.
+    pub fn from_quaternion_rate(q: Rotation, d: [f64; 4]) -> Self {
+        Self::from_turn(Turn::<1>([[q.q0, d[0], 0.0], [q.q1, d[1], 0.0], [q.q2, d[2], 0.0], [q.q3, d[3], 0.0]].map(Jet)))
+    }
+
+    /// The motion for the first derivatives of the angles of a rotation.
+    pub fn from_angle_rates(q: Rotation, order: Order, d: [f64; 3]) -> Self {
+        let a = angles(q, order);
+        Self::from_turn(Turn::<1>::from_angles(order, std::array::from_fn(|i| Jet([a[i], d[i], 0.0]))))
+    }
+
     /// The motion of a rotation with its derivatives.
     pub(crate) fn of(q: [Second; 4]) -> Self {
         let now = q.map(|q| q.v);
@@ -312,6 +326,48 @@ impl Motion {
 /// A motion given `dt` seconds after the wanted date and `gap` seconds after the sample before it.
 #[derive(Clone, Copy)]
 pub struct Sample { pub dt: f64, pub gap: f64, pub motion: Motion }
+
+/// Motions at some dates, in the order of a message.
+#[derive(Clone, Debug)]
+pub struct Series {
+    pub epochs: Vec<Epoch>,
+    /// The first `width` numbers of [`Motion::to_array`] for each date; the others are zero.
+    pub values: Vec<f64>,
+    pub width: usize,
+    /// Dates and values by date if the message has them in another order.
+    sorted: Option<(Vec<Epoch>, Vec<f64>)>,
+}
+
+impl Series {
+    pub fn new(epochs: Vec<Epoch>, values: Vec<f64>, width: usize) -> Self {
+        let sorted = (!epochs.is_sorted()).then(|| {
+            let mut order: Vec<usize> = (0..epochs.len()).collect();
+            order.sort_by_key(|&i| epochs[i]);
+            (order.iter().map(|&i| epochs[i]).collect(), order.iter().flat_map(|&i| &values[i * width..(i + 1) * width]).copied().collect())
+        });
+        Self { epochs, values, width, sorted }
+    }
+
+    pub fn motion(&self, i: usize) -> Motion { Motion::from_slice(&self.values[i * self.width..(i + 1) * self.width]) }
+
+    pub(super) fn columns(&self) -> Columns<'_> { Columns { epochs: &self.epochs, kinds: &[], values: &self.values, width: self.width } }
+
+    /// Interpolates through the `samples` motions around a date; None outside of the dates.
+    pub fn at(&self, date: Epoch, samples: usize, with_rates: bool) -> Result<Option<Motion>, String> {
+        let (epochs, values) = self.sorted.as_ref().map_or((&self.epochs, &self.values), |(e, v)| (e, v));
+        let Some(near) = window(epochs, samples, date, |e| *e) else { return Ok(None) };
+        let first = (near.as_ptr() as usize - epochs.as_ptr() as usize) / size_of::<Epoch>();
+        let rows = values[first * self.width..].chunks_exact(self.width);
+        let mut samples = [Sample { dt: 0.0, gap: 0.0, motion: Motion::from_slice(&[]) }; MOST_CONDITIONS / 2];
+        let samples = samples.get_mut(..near.len()).ok_or("too many attitudes")?;
+        let mut previous = near[0];
+        for ((s, &epoch), row) in samples.iter_mut().zip(near).zip(rows) {
+            *s = Sample { dt: epoch.since(date), gap: epoch.since(previous), motion: Motion::from_slice(row) };
+            previous = epoch;
+        }
+        Ok(Motion::interpolate(samples, 1 + with_rates as usize))
+    }
+}
 
 /// Limit for the number of samples used at once, times that of the conditions for each.
 pub const MOST_CONDITIONS: usize = 256;
@@ -441,8 +497,7 @@ impl Layout {
                 turn(Turn::normalized(i.map(|i| jet(i, i + 4))))
             }
             Kind::QuaternionEulerRates => {
-                let a = angles(self.quaternion(c), order()?);
-                motion(Motion::from_turn(Turn::<1>::from_angles(order()?, std::array::from_fn(|i| Jet([a[i], c[i + 4], 0.0])))))
+                motion(Motion::from_angle_rates(self.quaternion(c), order()?, [c[4], c[5], c[6]]))
             }
             Kind::QuaternionRate => { let q = self.quaternion(c); motion(Motion::uniform(q, rate(4, q))) }
             Kind::Euler => { let q = from_angles(order()?, [c[0], c[1], c[2]]); Motion::still(if self.to_body { q } else { q.revert() }) }

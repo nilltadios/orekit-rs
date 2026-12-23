@@ -11,7 +11,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
 | Two-line elements, SGP4 and SDP4 (TEME output); elements for a state, and their text | `src/tle` | `TleParity` |
-| Earth orientation (`finals`, `finals2000A`, EOP C04 text files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity` |
+| Earth orientation (`finals`, `finals2000A`, EOP C04, Bulletins A and B, XML and CSV files), ocean tides optional | `src/frames` | `FrameParity`, `EarthFramesParity`, `EopFilesParity` |
 | GCRF, EME2000, MOD, TOD, GTOD, CIRF, TIRF, ITRF (from equinox or CIO) with IERS 1996, 2003 and 2010; TEME, Veis 1950, ecliptic, PZ-90.11 | `src/frames` | `FrameParity`, `EarthFramesParity` |
 | Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
 | Local orbital frames (all of `LOFType`), as rotations or full transforms | `src/lof.rs` | `LofParity` |
@@ -29,9 +29,9 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010); BLQ files | `src/displacement` | `DisplacementParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
-| SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
-| Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
-| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM and OCM (text and XML; all but APM and OCM written as text); attitudes between those of an AEM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
+| SP3 precise orbits and clocks, read and written | `src/sp3.rs` | `Sp3Parity` |
+| Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity` |
+| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
@@ -44,7 +44,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
 | Values of measurements from stations with the travel time of the signal: range and range rate (one-way or two-way), azimuth and elevation, right ascension and declination; also with their derivatives for the state of the satellite | `src/measurements.rs` | `MeasurementParity` |
 | Orbit determination by batch least squares (Gauss-Newton or Levenberg-Marquardt) or an extended or unscented Kalman filter, with outlier filters, and the Rauch-Tung-Striebel smoother, from these measurements and from positions and velocities, with a numerical propagation in Cartesian coordinates: the orbit and, if wanted, the drag and reflection coefficients, the thrusts of up to two manoeuvres and biases of measurements, with their covariance. Ranges and range rates can be corrected for the troposphere (modified Saastamoinen, Marini-Murray, Mendes-Pavlis), and elevations for refraction | `src/estimation` | `EstimationParity` |
-| Laser ranging data (CRD, versions 1 and 2) with the weather at any time of a pass | `src/crd.rs` | `CrdParity` |
+| Laser ranging data (CRD, versions 1 and 2) with the weather at any time of a pass, and its records written | `src/crd.rs` | `CrdParity` |
 | First orbits from three positions (Gibbs, Herrick-Gibbs) or three directions (Laplace, Gauss, Gooding) | `src/estimation/initial.rs` | `InitialOrbitParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
 | Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, circular and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
@@ -56,12 +56,13 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
 | Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
 | Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
-| ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
+| Orbits, clocks and attitudes of ORBEX files | `src/orbex.rs` | `OrbexParity` |
+| Gravity files in the formats ICGEM, SHM, GRGS, EGM and SHA | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
-bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
-formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF, CRD and STK written at all), geographic zones and footprints, magnetic field
+bodies, CCSDS names), frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
+formats (Orekit itself cannot write STK and ORBEX files), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
@@ -95,20 +96,24 @@ Antennas, eccentricities and biases are only given when they are valid, unlike i
 Integer ambiguities are fixed at values, not in the parameters of an estimation; other orders of candidates than by distance, acceptance tests of one's own, phase wind-up, and the filters of measurements by elevation or residual are missing. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
 Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (F101 to F103 and F106 to F109).
 
+Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (F139 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
+and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format without normalization.
+
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
 Earth-fixed frame of CPF and STK files; from any other frame, including the ITRF versions named in an OEM, conversion is refused and
 states are given in the frame of the file only. Files where Orekit skips or invents data without a message are
 refused too: OEM segments without states, incomplete covariances and state vectors, CPF lines that are unknown or in the
-wrong place, STK files whose number of points is not the announced one.
+wrong place, STK files whose number of points is not the announced one, IIRV with a wrong checksum, an unfinished vector or settings that change.
 
 Limits of the other CCSDS messages: the time systems GMST, MET, MRT, SCLK and UT1 are refused. Frames and centres are given
 by name, and attitudes from the outer frame that a message names; nothing is converted. States of an OCM become coordinates only if they are Cartesian, Keplerian or
-equinoctial, and there is no interpolation between them. Refused, although Orekit reads them with data missing, repeated or made up: messages without
-data; TDM, AEM and OCM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
+equinoctial, and there is no interpolation between them. Attitudes of an ACM are those of the line before, turned on with its rate, and
+NaN without rates (F126 in `docs/UPSTREAM-FINDINGS.md`). Refused, although Orekit reads them with data missing, repeated or made up: messages without
+data; TDM, AEM, OCM and ACM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
 incomplete attitudes in an AEM; APM without `EPOCH`; CDM without `MISS_DISTANCE` or with user-defined parameters in several objects;
-keys after the first line of a table in an OCM. A message without `CREATION_DATE` cannot be written, where
-Orekit puts in the present time.
+keys after the first line of a table in an OCM or ACM; ACM with manoeuvres without `MAN_BEGIN_TIME`, incomplete moments of inertia or more columns than announced. A message without `CREATION_DATE` cannot be written, where
+Orekit puts in the present time, nor XML with `&` or `<` in a text, which Orekit does not escape. Writing does not keep all of a message, just as in Orekit (F85).
 
 ## Running it
 
@@ -132,7 +137,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustOrbex`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages` and `RustGpsSubFrames` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.

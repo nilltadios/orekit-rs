@@ -1390,6 +1390,141 @@ public final class UpstreamFindings {
         System.out.println("F99 a range at 60 s after midnight, after a leap second, gets the date " + pass.getRangeData().get(1).getDate().toString(TimeScalesFactory.getUTC()));
     }
 
+    /** Messages with the history of an attitude, and messages that hold others. */
+    static void attitudeHistories() throws Exception {
+        String start = "CCSDS_ACM_VERS = 2.0\nCREATION_DATE = 2020-01-01T00:00:00\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nTIME_SYSTEM = UTC\nEPOCH_TZERO = 2020-01-01T00:00:00\nMETA_STOP\n";
+        String spin = "ATT_START\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nNUMBER_STATES = %d\nATT_TYPE = EULER_ANGLES\n%sEULER_ROT_SEQ = ZYX\n%sATT_STOP\n";
+        String without = start + spin.formatted(3, "", "0 0 0 0\n10 20 0 0\n"), with = start + spin.formatted(6, "RATE_TYPE = ANGVEL\n", "0 0 0 0 0 0 1\n10 20 0 0 0 0 1\n");
+        Reading angle = s -> {
+            var history = parsers().buildAcmParser().parseMessage(text(s)).getData().getAttitudeBlocks().get(0);
+            var provider = history.getAttitudeProvider();
+            AbsoluteDate zero = new AbsoluteDate(2020, 1, 1, TimeScalesFactory.getUTC());
+            StringBuilder b = new StringBuilder("interpolation with " + history.getInterpolationSamples() + " sample, angles in degrees at 0, 5, 9.999, 10 s:");
+            for (double t : new double[] {0, 5, 9.999, 10}) b.append(String.format(" %.3f", Math.toDegrees(provider.getAttitude(null, zero.shiftedBy(t), FramesFactory.getEME2000()).getRotation().getAngle())));
+            return b;
+        };
+        show("F126  ACM, from 0 to 20 degrees in 10 s, without rates", angle, without);
+        show("F126  ACM, the same with a rate of 1 degree/s", angle, with);
+
+        String burn = "MAN_START\nMAN_PURPOSE = MOM_DESAT\n%sMAN_DURATION = 10\nACTUATOR_USED = T\nMAN_STOP\n";
+        Reading begin = s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getManeuverBlocks().get(0).getBeginTime();
+        show("F127  ACM, begin of a manoeuvre with MAN_BEGIN_TIME = 60", begin, start + burn.formatted("MAN_BEGIN_TIME = 60\n"));
+        show("F127  the same without the mandatory MAN_BEGIN_TIME", begin, start + burn.formatted(""));
+        String body = "PHYS_START\nINERTIA_REF_FRAME = SC_BODY_1\nIXX = 10\nPHYS_STOP\n";
+        show("F127  ACM with IXX only, moments of inertia", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getPhysicBlock().get().getInertiaMatrix(), start + body);
+        show("F128  ACM with two blocks of physical properties, IXX", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getPhysicBlock().get().getInertiaMatrix().get().getEntry(0, 0), start + body + body.replace("10", "20"));
+        show("F128  ACM without the last ATT_STOP, attitude blocks", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getAttitudeBlocks(), without.replace("ATT_STOP\n", ""));
+        show("F128  ACM with a line of 5 angles instead of 3, numbers read", s -> parsers().buildAcmParser().parseMessage(text(s)).getData().getAttitudeBlocks().get(0).getAttitudeStates().get(1).getElements().length, without.replace("10 20 0 0", "10 20 0 0 7 7"));
+        show("F128  ACM with a line of 2 angles", s -> parsers().buildAcmParser().parseMessage(text(s)), without.replace("10 20 0 0", "10 20 0"));
+
+        String ndm = "<?xml version=\"1.0\"?>\n<ndm>" + ccsds("cdm/CDMExample1.xml").replaceAll("(?s)^.*?<cdm", "<cdm") + "</ndm>";
+        show("F129  NDM with a CDM, messages read", s -> parsers().buildNdmParser().parseMessage(text(s)).getConstituents().size(), ndm);
+        show("F129  the same, written again", s -> {
+            StringBuilder b = new StringBuilder();
+            new WriterBuilder().buildNdmWriter().writeMessage(new org.orekit.files.ccsds.utils.generation.XmlGenerator(b, 2, "x", 0, true, null), parsers().buildNdmParser().parseMessage(text(s)));
+            return b.length() + " characters";
+        }, ndm);
+    }
+
+    /** Messages that are not the same once they were written and read again. */
+    static void writtenMessages() throws Exception {
+        WriterBuilder writers = new WriterBuilder();
+        String head = "CREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n";
+        String turning = "CCSDS_AEM_VERS = 1.0\n" + head + "META_START\nOBJECT_NAME = X\nOBJECT_ID = 2021-001A\nCENTER_NAME = EARTH\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nATTITUDE_DIR = A2B\nTIME_SYSTEM = UTC\n"
+            + "START_TIME = 2021-04-13T00:00:00\nSTOP_TIME = 2021-04-13T00:01:00\nATTITUDE_TYPE = QUATERNION/ANGVEL\nQUATERNION_TYPE = FIRST\nANGVEL_FRAME = SC_BODY_1\nMETA_STOP\nDATA_START\n2021-04-13T00:00:00 0.8 0.6 0 0 0 0 0\n2021-04-13T00:01:00 0.8 0.6 0 0 0 0 0\nDATA_STOP\n";
+        Reading quaternion = s -> {
+            var r = parsers().buildAemParser().parseMessage(text(s)).getSegments().get(0).getData().getAngularCoordinates().get(0).getRotation();
+            return r.getQ0() + " " + r.getQ1() + " " + r.getQ2() + " " + r.getQ3();
+        };
+        show("F130  AEM of type QUATERNION/ANGVEL with the scalar component first", quaternion, turning);
+        show("F130  the same, written as XML and read again", s -> quaternion.read(xml(g -> writers.buildAemWriter().writeMessage(g, parsers().buildAemParser().parseMessage(text(s))))), turning);
+
+        String opm = ccsds("odm/opm/OPMExample1.txt").replaceAll("(?m)^(OBJECT_NAME *= ).*$", "$1A & B");
+        show("F131  OPM of the object A & B, written as XML and read again",
+            s -> parsers().buildOpmParser().parseMessage(text(xml(g -> writers.buildOpmWriter().writeMessage(g, parsers().buildOpmParser().parseMessage(text(s)))))).getMetadata().getObjectName(), opm);
+
+        Cdm cdm = parsers().buildCdmParser().parseMessage(text(ccsds("cdm/CDMExample1.txt")));
+        var writer = writers.buildCdmWriter();
+        for (String time : List.of("first", "second")) show("F132  a CDM written the " + time + " time with one writer, characters and miss distance read again", s -> {
+            String written = xml(g -> writer.writeMessage(g, cdm));
+            return written.length() + " " + parsers().buildCdmParser().parseMessage(text(written)).getRelativeMetadata().getMissDistance();
+        }, "");
+
+        String burn = "CCSDS_OCM_VERS = 3.0\n" + head + "META_START\nTIME_SYSTEM = UTC\nEPOCH_TZERO = 2021-04-13T00:00:00\nMETA_STOP\nMAN_START\nMAN_ID = A\nMAN_DEVICE_ID = B\nMAN_PURPOSE = OTHER\nMAN_REF_FRAME = RTN\n"
+            + "MAN_COMPOSITION = TIME_ABSOLUTE,MAN_DURA\nMAN_UNITS = [s]\n2021-04-13T00:00:40.123456789012345678 1\nMAN_STOP\n";
+        show("F133  OCM with a manoeuvre at 40.123456789012345678 s, written", s -> xml(g -> writers.buildOcmWriter().writeMessage(g, parsers().buildOcmParser().parseMessage(text(s)))).replaceAll("(?s).*<manLine>|</manLine>.*", ""), burn);
+    }
+
+    static void writtenFiles() throws Exception {
+        String repo = System.getProperty("orekit.repo") + "/src/test/resources/";
+        UTCScale utc = TimeScalesFactory.getUTC();
+        String orbits = Files.readString(Path.of(repo, "sp3/example-a-1.sp3")).replaceFirst("(?m)^(P.{45}).{14}", "$1 999999.999999");
+        show("F134  SP3 file whose first clock is not known, and that line written by SP3Writer", s -> {
+            StringBuilder out = new StringBuilder();
+            new org.orekit.files.sp3.SP3Writer(out, "x", TimeScalesFactory.getTimeScales()).write(new org.orekit.files.sp3.SP3Parser().parse(text(s)));
+            return java.util.stream.Stream.of(s, out.toString()).map(t -> t.lines().filter(l -> l.startsWith("P")).findFirst().get()).toList();
+        }, orbits);
+
+        AbsoluteDate late = new AbsoluteDate(2024, 3, 1, 23, 59, 59.9996, utc);
+        var builder = new org.orekit.files.iirv.IIRVBuilder(utc);
+        var made = builder.buildEphemerisFile(List.of(new TimeStampedPVCoordinates(late, new Vector3D(7e6, 0, 0), new Vector3D(0, 7500, 0))));
+        String vector = iirv(made.getIIRV());
+        show("F135 IIRV of a state at " + late.toString(utc) + ", read again", s -> new org.orekit.files.iirv.IIRVParser(2024, utc).parse(text(s)).getIIRVEphemeris().getStart().toString(utc), vector);
+
+        String zero = vector.replace("-000000000000", " 000000000000");
+        String[] lines = zero.split("\\R", -1);
+        for (int i = 0; i < lines.length; i++) if (lines[i].contains(" 000000000000") && i == 6) {
+            String line = lines[i].substring(0, lines[i].length() - 3);
+            lines[i] = line + String.format("%03d", line.chars().map(c -> c == '-' ? 1 : Character.isDigit(c) ? c - '0' : 0).sum());
+        }
+        show("F136 IIRV with a coordinate of 0 without a minus sign, read and written", s -> iirv(new org.orekit.files.iirv.IIRVParser(2024, utc).parse(text(s)).getIIRV()).length(), String.join("\n", lines));
+
+        String day = Files.readString(Path.of(repo, "iirv/Test-IIRV-Metadata-All-Vectors.iirv"));
+        Reading states = s -> new org.orekit.files.iirv.IIRVParser(2024, utc).parse(text(s)).getIIRV().getVectors().size();
+        show("F137 Vectors of an IIRV", states, day);
+        String last = day.stripTrailing();
+        show("F137 the same without its last line", states, last.substring(0, last.lastIndexOf('\n') + 1));
+
+        String speeds = Files.readString(Path.of(repo, "sinex/orbex/pos-vel-clk-crt-att.obx"));
+        Reading speed = s -> new org.orekit.files.sinex.orbex.OrbexParser(IGSUtils::guessFrame, PredefinedTimeSystem::parseTimeSystem, TimeScalesFactory.getTimeScales()).parse(text(s))
+            .getData().entrySet().stream().filter(e -> e.getKey().toString().equals("L06")).findFirst().get().getValue().orbit().get(0).getVelocity();
+        show("F138 first velocity in an ORBEX file", speed, speeds);
+        show("F138 the same with an exponent in one of its numbers", speed, speeds.replaceFirst("-816\\.9472", "-8.169472E2"));
+        show("F138 the same with the flag P for a predicted velocity", speed, speeds.replaceFirst("VEL L06 {10,}3 ", "VEL L06     P        3 "));
+    }
+
+    static void orientationFiles() throws Exception {
+        Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        byte[] versions = Files.readAllBytes(Setup.orekitData().resolve("itrf-versions.conf"));
+        double arcsecond = Math.toRadians(1.0 / 3600);
+        interface Loading { List<EOPEntry> load(RustEarthFrames.EopFormat format, String file, String text) throws Exception; }
+        Loading loading = (format, file, text) -> EopFilesParity.orekit(versions, IERSConventions.IERS_2010, format, Map.of(file, text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        for (String file : List.of("eop-xml/bulletinb-421.xml", "eop-csv/bulletinb-423.csv", "eop-xml/eopc04_20.2022-now.xml", "eop-csv/eopc04_20.2022-now.csv")) {
+            EOPEntry e = loading.load(file.endsWith("xml") ? RustEarthFrames.EopFormat.XML : RustEarthFrames.EopFormat.CSV, Path.of(file).getFileName().toString(), Files.readString(folder.resolve(file))).getFirst();
+            System.out.printf(Locale.US, "F139 %s, MJD %d: UT1-UTC %.7f s, length of day %.3e s, pole %.6f %.6f and offsets %.3e %.3e arcseconds%n",
+                file, e.getMjd(), e.getUT1MinusUTC(), e.getLOD(), e.getX() / arcsecond, e.getY() / arcsecond, e.getDx() / arcsecond, e.getDy() / arcsecond);
+            if (file.contains("c04")) System.out.printf(Locale.US, "F140 %s: rates of the pole %.6f %.6f arcseconds per day%n", file, e.getXRate() / arcsecond * 86400, e.getYRate() / arcsecond * 86400);
+        }
+        String bulletin = Files.readString(folder.resolve("bulletinA/bulletina-xix-001.txt"));
+        for (String text : List.of(bulletin, bulletin.replaceFirst("(?:[ \\t]*\\R)+([ \\t]*IERS Final Values)", "\n$1")))
+            System.out.println("F141 bulletina-xix-001.txt" + (text.equals(bulletin) ? "" : " without the lines before \"IERS Final Values\"") + ": UT1-UTC on MJD 53680 "
+                + loading.load(RustEarthFrames.EopFormat.BULLETIN_A, "bulletina-xix-001.txt", text).stream().filter(e -> e.getMjd() == 53680).map(e -> e.getUT1MinusUTC() + " s").toList());
+    }
+
+    static String iirv(org.orekit.files.iirv.IIRVMessage message) throws Exception {
+        StringBuilder out = new StringBuilder();
+        new org.orekit.files.iirv.StreamingIIRVFileWriter(out, org.orekit.files.iirv.IIRVMessage.IncludeMessageMetadata.ALL_VECTORS).writeIIRVMessage(message);
+        return out.toString();
+    }
+
+    interface Writing { void write(org.orekit.files.ccsds.utils.generation.Generator g) throws Exception; }
+
+    static String xml(Writing writing) throws Exception {
+        StringBuilder out = new StringBuilder();
+        writing.write(new org.orekit.files.ccsds.utils.generation.XmlGenerator(out, 2, "x", 0, false, null));
+        return out.toString();
+    }
+
     /** The mass after a burn that needs 10 kg, by a propagator and by two filters that see a measurement before and one after it. */
     static void propellant() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1812,6 +1947,10 @@ public final class UpstreamFindings {
         partials();
         shadow();
         ccsdsMessages();
+        attitudeHistories();
+        writtenMessages();
+        writtenFiles();
+        orientationFiles();
         ephemerisFiles();
         environment();
         spaceWeather();

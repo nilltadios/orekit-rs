@@ -111,12 +111,12 @@ impl Message for Tdm {
         }
     }
 
-    fn write(&self, utc: &Utc) -> Result<String, String> {
+    fn put(&self, out: &mut Writer) -> Outcome {
         let observations: usize = self.segments.iter().map(|s| s.values.len()).sum();
-        let mut out = Writer::new(29, 2000 * (1 + self.segments.len()) + 80 * observations, utc);
-        out.header(&FORMAT, &self.header)?;
-        self.segments.iter().try_for_each(|s| s.write(&mut out))?;
-        Ok(out.text)
+        out.start(&FORMAT, 29, 2000 * (1 + self.segments.len()) + 80 * observations, &self.header)?;
+        self.segments.iter().try_for_each(|s| s.write(out))?;
+        out.end();
+        Ok(())
     }
 
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
@@ -127,8 +127,9 @@ impl Message for Tdm {
 impl Track {
     fn write(&self, out: &mut Writer) -> Outcome {
         let m = &self.metadata;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?);
-        out.line("META_START");
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.enter("segment", "");
+        out.enter("metadata", "META");
         out.comments(m.comments());
         out.others(m, &["TRACK_ID", "DATA_TYPES", "TIME_SYSTEM", "START_TIME", "STOP_TIME"]);
         out.required(m, &["PARTICIPANT_1"])?;
@@ -144,19 +145,29 @@ impl Track {
                 name => out.others(m, &[name]),
             }
         }
-        out.line("META_STOP");
-        out.line("DATA_START");
+        out.exit();
+        out.enter("data", "DATA");
         out.comments(&self.comments);
         let range = range_scale(m);
         for ((&kind, &epoch), &value) in self.kinds.iter().zip(&self.epochs).zip(&self.values) {
             let kind = kind as usize;
-            out.key(KINDS[kind]);
-            out.push_date(epoch);
-            out.text.push(' ');
-            push_value(&mut out.text, value / if kind == RANGE { range.ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] });
-            out.text.push('\n');
+            let value = value / if kind == RANGE { range.ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] };
+            if out.xml() {
+                if value.is_nan() { return Err(format!("{} is missing", KINDS[kind])); }
+                out.enter("observation", "");
+                out.date("EPOCH", Some(epoch));
+                out.number(KINDS[kind], value, "");
+                out.exit();
+                continue;
+            }
+            out.leaf(KINDS[kind], "", |out| {
+                out.push_date(epoch);
+                out.text.push(' ');
+                push_value(&mut out.text, value);
+            });
         }
-        out.line("DATA_STOP");
+        out.exit();
+        out.exit();
         Ok(())
     }
 }

@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F125
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F141
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -31,6 +31,10 @@ F113 and F114 are about messages of receivers and correction services: a field w
 F115 to F118 are about subframes of GPS: the port copies them.
 F119 to F125 are about less common forces and torque-free attitudes: the port copies F119, F120 and F122 to F124, has no table that threads share (F121),
 and gives an attitude that is not a number where Orekit fails (F125).
+F126 to F133 are about more CCSDS messages: the port copies F126, F130 and F133, refuses the files of F127 and F128 and text as in F131,
+and avoids F129 and F132.
+F134 to F138 are about other files: the port copies F134 and F135, writes what fails in F136, and refuses the files of F137 and F138.
+F139 to F141 are about files with Earth orientation: the port refuses those of F139 and F141 and copies F140.
 
 ## Affects results
 
@@ -315,6 +319,14 @@ through the same two steps.
 `ANGVEL_FRAME = SC_BODY_1` and `EME2000`, although the spacecraft is turned by 90 degrees. Without the mandatory `EPOCH`
 the message is accepted and its epoch is null.
 
+**F126. Attitudes between the lines of an ACM are NaN, or jump.** The provider of an `AttitudeStateHistory` uses one line for the
+interpolation (`getInterpolationSamples` is 1). Without rates in the lines, every attitude is NaN, also at the dates of the lines. With
+rates, the attitude of the line before is turned on at its rate: lines with 0 and 20 degrees, 10 s apart, both with 1 degree/s, give 9.999
+degrees at 9.999 s and 20 degrees at 10 s.
+
+**F127. Values that are missing in an ACM are read as 0.** A manoeuvre without `MAN_BEGIN_TIME`, which is mandatory, begins at 0 s and no
+error is raised. With `IXX` only, the other moments of inertia are 0; in an OCM they are NaN.
+
 **F81. A CDM without `MISS_DISTANCE` is read as one with a miss distance of 0 m.** The key is mandatory, and no error is raised.
 
 **F82. User-defined parameters of a CDM can be lost or refused.** They count for the whole message, whichever object holds them. If both
@@ -327,6 +339,10 @@ its last line is returned without that manoeuvre. TDM and AEM without the final 
 which may be all there is. A second `DATA_START` in a TDM drops the observations before it, and a second `TRAJ_STOP` in an OCM
 returns the trajectory twice.
 
+**F128. An ACM is read with parts missing.** Of two blocks of physical properties (also of attitude determination or user-defined
+parameters) only the last one is kept. Attitudes without `ATT_STOP` are dropped, like covariances and manoeuvres without their ends.
+Columns beyond those of `ATT_TYPE` and `RATE_TYPE` are ignored; a line with too few ends in an `ArrayIndexOutOfBoundsException`.
+
 **F84. The `GM` of an OCM is not used to convert its orbital elements.** With Keplerian elements and `GM = 300000` km³/s² in the
 perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value given to the parser, 398600.4, and the velocity is 7546.8 m/s either way.
 
@@ -334,6 +350,28 @@ perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value gi
 `MEAN_ANOMALY`. An OMM with `BTERM` and `AGOM` instead of `BSTAR`, as for SGP4-XP, cannot be written: the writer asks for `BSTAR` and
 has no lines for the other two. An OPM with a manoeuvre without `MAN_DURATION`, which the parser accepts, cannot be written, and accelerations of an OPM are left
 out. From a CDM of version 2, among others `CLASSIFICATION`, `CONJUNCTION_ID` and the alternate covariance are left out, and so are user-defined parameters.
+
+**F130. An AEM of version 1 written as XML can have another attitude.** With `ATTITUDE_TYPE = QUATERNION/ANGVEL` and `QUATERNION_TYPE = FIRST`,
+the four numbers are written with the names Q1, Q2, Q3 and QC, in this order, although the first one is the scalar component. The quaternion
+(0.8, 0.6, 0, 0) is read again from the file as (0, 0.8, 0.6, 0).
+
+**F132. The second conjunction data message from one `CdmWriter` lacks the relative metadata.** They are written only the first time.
+Without them, among others the time of closest approach and the miss distance are gone, and `CdmParser` refuses the message.
+
+**F139. Earth orientation from XML and CSV files can be wrong by a factor of 1000.** `EopXmlLoader` and `EopCsvFilesLoader` take
+the same units for all files, although each file names its own. From `bulletinb-421.xml` and `bulletinb-423.csv` in Orekit's tests, which have
+milliseconds and thousandths of an arcsecond, UT1-UTC on the first day is -19.9 s and -15.1 s, and the pole is up to 319 arcseconds, 10 km, off the axis.
+The length of day and the offsets of the celestial pole in `eopc04_20.2022-now.xml` are in seconds and arcseconds, and become 1000 times too small.
+
+**F135. An IIRV can have a state a day too early.** The format has thousandths of seconds. A state at 2024-03-01T23:59:59.9996 is written with
+the time 00:00:00.000 and the day of 1 March, not of 2 March.
+
+**F137. Lines of an IIRV that `IIRVParser` cannot read are skipped, and their state is lost.** `Test-IIRV-Metadata-All-Vectors.iirv` has two states;
+without its last line it is read without a message, with one state. The same happens to a line with a wrong checksum.
+
+**F138. Records of an ORBEX file can be lost.** `OrbexParser` skips records in `EPHEMERIS/DATA` that it does not recognize. These are all with an
+exponent in a number, and velocities with flags, as for G30 in Orekit's own `ultra-rapid-igs.obx`. If the position of the satellite is
+there, its velocity then is 0.
 
 **F87. Yaw compensation of a fixed target gives a random yaw angle.** `YawCompensation` turns the satellite so that the target slides
 along its X axis, but accepts a `TargetPointing`, whose target does not slide. Its velocity over the ground is then a rounding error,
@@ -518,6 +556,25 @@ reads `NaN`.
 **F86. Smaller things in the CCSDS messages.** `TdmMetadata.getRangeModulus` and `getCorrectionRange` return an `Optional`, but
 throw a `NullPointerException` if the message has no such value. The third value of `YesNoUnknown` is spelled `UNKOWN`, so
 `UNKNOWN` in a CDM is refused. An XML element whose last child has the same name gives a `NullPointerException`.
+
+**F129. An NDM with a CDM can be read but not written.** `NdmWriter` throws an `OrekitInternalError` for it.
+
+**F131. Messages with `&` or `<` in a text are written as XML that cannot be read.** `XmlGenerator` does not escape them, as in the object name `A & B`.
+
+**F133. The dates of manoeuvres in an OCM are written with rounded seconds.** With `TIME_ABSOLUTE`, 40.123456789012345678 s become
+40.123456789012344 s, while all other dates keep all of their digits.
+
+**F140. Rates of the pole in XML files are used only from `finals` files.** For `eopc04_20.2022-now.xml`, which has them, `EopXmlLoader` leaves them out, and
+`EOPHistory` computes them from the days around: -0.001617 instead of -0.001480 arcseconds per day on the first day. The same data in `eopc04_20.2022-now.csv` give the rate in the file.
+
+**F141. A table of a Bulletin A is skipped if its title directly follows the last line of the table before.** `BulletinAFilesLoader` has then read the title as the end
+of the first table. Without the blank lines before "IERS Final Values", `bulletina-xix-001.txt` is read without a message, but UT1-UTC
+on the first day of the final values, MJD 53680, is NaN instead of -0.62828 s.
+
+**F134. `SP3Writer` writes `NaN` for a clock that is not known.** The format has 999999.999999 for it, which `SP3Parser` reads as NaN.
+
+**F136. An IIRV with a coordinate of 0 can be read but not written** if the 0 follows a blank and not a minus sign, or a speed of 0 follows a
+minus sign. The writer takes the other sign, keeps the checksum of the line that was read, and ends in an `OrekitIllegalArgumentException`.
 
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.
