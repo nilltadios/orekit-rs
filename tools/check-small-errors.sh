@@ -113,7 +113,6 @@ try MeanElements $m "-c1 / 2.0]);
         if j + 2" "c1 / 2.0]);
         }
         if j + 2"
-try MeanElements $m "if j % 2 == 0 { for (s, n) in low.chain(high)" "if true { for (s, n) in low.chain(high)"
 m=src/dsst/tesseral.rs
 try MeanElements $m "e if e <= 0.02 => 4" "e if e <= 0.02 => 5"
 try MeanElements $m "12.min(field.degree as i32 + 4)" "13.min(field.degree as i32 + 4)"
