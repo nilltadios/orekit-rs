@@ -454,7 +454,7 @@ with a standard deviation of 10 m changes the semi-major axis by 280.407 m, with
 **NEW-2. Filters over mean elements ignore measurements that are all at one date,** also a single one, without an error. `SemiAnalyticalMeasurementHandler` uses those before the end of a step, and there is no step after the only date.
 One position or two at the same date change nothing; a position and two at a later date change the semi-major axis by 102.556 m. The port does the same.
 
-**NEW-3. The unscented filter over mean elements takes small uncertainties for none.** It does not scale the unknowns, and the Cholesky decomposition takes squares below 1e-15 for zero. If ex is 1e-8 too large, which is 7 cm, and has a standard
+**NEW-3. The unscented filter over mean elements takes small uncertainties for none.** It does not scale the unknowns, and the Cholesky decomposition of their covariance, times the factor of the sigma points, takes values below 1e-15 for zero. If ex is 1e-8 too large, which is 7 cm, and has a standard
 deviation of 1e-8, 50 perfect positions do not change ex at all. With 2e-8 they correct it by 9.95e-9, and the extended filter corrects it in both cases. The port copies this.
 
 **NEW-4. Filters over mean elements cannot find parameters of measurements.** With a perfect orbit and 50 ranges that have a bias of 50 m, the unscented one ends with "inconsistent dimensions: 6 != 7". The extended one says that the bias
