@@ -33,6 +33,7 @@ pub mod passes;
 pub mod propagation;
 pub mod refraction;
 pub mod sp3;
+pub mod tessellation;
 pub mod three_body;
 pub mod tides;
 pub mod time;

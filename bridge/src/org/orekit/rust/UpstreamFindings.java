@@ -3,9 +3,12 @@ package org.orekit.rust;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
+import java.util.stream.*;
 import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.geometry.partitioning.RegionFactory;
+import org.hipparchus.geometry.spherical.twod.*;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.*;
 import org.hipparchus.ode.*;
@@ -48,6 +51,7 @@ import org.orekit.gnss.antenna.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.models.earth.displacement.*;
 import org.orekit.models.earth.ionosphere.GlobalIonosphereMapModel;
+import org.orekit.models.earth.tessellation.*;
 import org.orekit.models.earth.troposphere.*;
 import org.orekit.models.earth.weather.*;
 import org.orekit.orbits.*;
@@ -1647,6 +1651,72 @@ public final class UpstreamFindings {
             byPropagator.getEntry(0, 4), byEquations.getEntry(0, 4), (x[1] - x[0]) / (2 * h));
     }
 
+    /** A polygon with its corners around a center (degrees). */
+    private static SphericalPolygonsSet around(double latitude, double longitude, double radius, int n) {
+        Vector3D c = new Vector3D(Math.toRadians(longitude), Math.toRadians(latitude)), x = c.orthogonal(), y = c.crossProduct(x);
+        double a = Math.toRadians(radius);
+        return EllipsoidTessellator.buildSimpleZone(1e-10, IntStream.range(0, n).mapToObj(i -> 2 * Math.PI * i / n).map(t -> new Vector3D(Math.cos(a), c, Math.sin(a) * Math.cos(t), x, Math.sin(a) * Math.sin(t), y))
+            .map(v -> new GeodeticPoint(v.getDelta(), v.getAlpha(), 0)).toArray(GeodeticPoint[]::new));
+    }
+
+    /** Tiles that change from call to call, corners moved in the wrong direction, and a mesh without end near a pole. */
+    static void tiles() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        TileAiming north = new ConstantAzimuthAiming(earth, 0);
+        var factory = new RegionFactory<Sphere2D, S2Point, Circle, SubCircle>();
+        org.hipparchus.geometry.partitioning.Region<Sphere2D, S2Point, Circle, SubCircle> four = around(10, 0, 3, 8);
+        for (int k = 1; k < 4; k++) four = factory.union(four, around(10, 30 * k, 3, 8));
+        var orders = new TreeMap<String, Integer>();
+        for (int k = 0; k < 100; k++) {
+            var lists = new EllipsoidTessellator(earth, north, 2).tessellate((SphericalPolygonsSet) four.copySelf(), 3e5, 3e5, 0, 0, false, false);
+            orders.merge(lists.stream().map(l -> Math.round(Math.toDegrees(l.get(0).getCenter().getLongitude()) / 30) * 30 + "").collect(Collectors.joining(" ")), 1, Integer::sum);
+        }
+        System.out.println("NEW-14 zones around 0, 30, 60 and 90 degrees of longitude, orders of the lists of tiles in 100 equal calls: " + orders.size() + " different ones, among them " + orders.keySet().stream().limit(4).toList());
+        // three parts whose meshes merge
+        org.hipparchus.geometry.partitioning.Region<Sphere2D, S2Point, Circle, SubCircle> near = around(10, 0, 1.2, 5);
+        for (double angle : new double[] {34.5, 36}) near = factory.union(near, around(10 + 3.65 * Math.cos(angle), 3.65 * Math.sin(angle), 1.2, 4));
+        Map<String, List<GeodeticPoint>> results = new TreeMap<>();
+        Map<String, Integer> counts = new TreeMap<>();
+        for (int k = 0; k < 200; k++) {
+            List<GeodeticPoint> centers = new EllipsoidTessellator(earth, north, 2).tessellate((SphericalPolygonsSet) near.copySelf(), 2.4e5, 2.4e5, 0, 0, false, false).stream().flatMap(List::stream).map(Tile::getCenter)
+                .sorted(Comparator.comparingDouble(GeodeticPoint::getLatitude).thenComparingDouble(GeodeticPoint::getLongitude)).toList();
+            String key = centers.stream().map(g -> g.getLatitude() + " " + g.getLongitude()).toList().toString();
+            results.putIfAbsent(key, centers);
+            counts.merge(key, 1, Integer::sum);
+        }
+        var all = new ArrayList<>(results.values());
+        double apart = 0;
+        for (GeodeticPoint g : all.get(0)) apart = Math.max(apart, all.get(all.size() - 1).stream().mapToDouble(o -> Vector3D.distance(earth.transform(g), earth.transform(o))).min().orElseThrow());
+        System.out.printf("NEW-14 one zone of three parts close to each other, tiles of 240 km, 200 equal calls, sorted: %d different results, seen %s times, with %s tiles; a tile of one is up to %.4g m from the nearest one of another%n",
+            all.size(), counts.values(), all.stream().map(List::size).toList(), apart);
+
+        // the same mesh with and without overlap
+        SphericalPolygonsSet zone = around(60, 0, 8, 12);
+        List<Tile> plain = new EllipsoidTessellator(earth, north, 1).tessellate(zone, 4e5, 4e5, 0, 0, false, false).get(0), wider = new EllipsoidTessellator(earth, north, 1).tessellate(zone, 5e5, 5e5, 1e5, 1e5, false, false).get(0);
+        double[] worst = new double[4];
+        for (Tile p : plain) for (Tile t : wider) for (int k = 0; k < 4; k++) {
+            if (Vector3D.distance(earth.transform(p.getCenter()), earth.transform(t.getCenter())) > 5e4) continue;
+            GeodeticPoint corner = p.getVertices()[k];
+            Vector3D moved = earth.transform(t.getVertices()[k]).subtract(earth.transform(corner));
+            worst[k] = Math.max(worst[k], Math.hypot(moved.dotProduct(corner.getNorth()) - (k == 0 || k == 3 ? -5e4 : 5e4), moved.dotProduct(corner.getEast()) - (k < 2 ? 5e4 : -5e4)));
+        }
+        System.out.printf("NEW-15 tiles towards north around 60 degrees of latitude with 100 km of overlap, corners not 50 km further along and across: off by up to %.0f, %.0f, %.0f and %.0f m%n", worst[0], worst[1], worst[2], worst[3]);
+
+        StringBuilder text = new StringBuilder();
+        for (double latitude : new double[] {40, 60, 65, 68}) {
+            int[] nodes = {0};
+            TileAiming counted = new TileAiming() {
+                @Override public List<GeodeticPoint> getSingularPoints() { return north.getSingularPoints(); }
+                @Override public Vector3D alongTileDirection(Vector3D point, GeodeticPoint g) { if (++nodes[0] == 1_000_000) throw new UnsupportedOperationException(); return north.alongTileDirection(point, g); }
+            };
+            try {
+                new EllipsoidTessellator(earth, counted, 1).tessellate(around(latitude, 0, 20, 12), 1e6, 1e6, 0, 0, false, false);
+                text.append(", " + nodes[0] + " at " + latitude);
+            } catch (UnsupportedOperationException e) { text.append(", stopped after 1000000 at " + latitude); }
+        }
+        System.out.println("NEW-16 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1684,6 +1754,7 @@ public final class UpstreamFindings {
         lagrangeOrbits();
         multipleShooting();
         rotatingPartials();
+        tiles();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

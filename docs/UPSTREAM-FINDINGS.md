@@ -26,6 +26,8 @@ F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all s
 table that threads share (F93).
 NEW-1 and NEW-2 are about lines of constant azimuth, NEW-3 and NEW-5 about frames: the port copies all four.
 NEW-6 to NEW-13 are about the circular restricted three-body problem: the port copies all but NEW-13, which concerns matrices it does not have.
+NEW-14 to NEW-16 are about tiles on the ground: the port copies NEW-15, gives for NEW-14 always the same one of the results that Orekit gives, and for NEW-16
+an error after 4 million nodes.
 
 ## Affects results
 
@@ -77,6 +79,19 @@ eigenvalue is 0.999999 + 0.001368 i; the stable one, 0.0396, is the fourth.
 **NEW-13. State transition matrices in the rotating frame of two bodies are wrong.** After one unit of time on a halo orbit the derivative of x by the velocity along
 y at the start is 0.83205 from `NumericalPropagator.setupMatricesComputation`, 1.73173 from `STMEquations` and from differences.
 `CR3BPForceModel.dependsOnPositionOnly()` returns true, but the acceleration depends on the velocity.
+
+**NEW-14. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
+program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles
+are the same, but the lists of tiles came in 24 different orders in 100 calls. The tiles found so far are kept in an `IdentityHashMap`, whose order depends on where objects are in memory, and
+meshes that overlap are merged in that order.
+
+**NEW-15. The last corner of tiles that overlap is misplaced.** For tiles of 500 km towards north around 60 degrees of latitude with an overlap of 100 km,
+three corners are within 2 m of the place that the overlap asks for, the fourth is 2825 m away. `extractTiles` moves the fourth corner along the
+directions at the third one, `node2` instead of `node3`.
+
+**NEW-16. Tiles near a pole can take forever.** For tiles of 1000 km towards north on a zone of 20 degrees around its center, 45 nodes are enough if the center is at 40 or 60 degrees
+of latitude; at 65 and 68 degrees the work was not finished after a million nodes and was stopped. The pole itself is outside these zones, so
+`EllipsoidTessellator` does not refuse them.
 
 **F66. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201

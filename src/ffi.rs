@@ -37,12 +37,13 @@ mod measurements;
 mod gnss_files;
 mod partials;
 mod shapes;
+mod tessellation;
 mod three_body;
 mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 34;
+pub const ABI_VERSION: i32 = 36;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

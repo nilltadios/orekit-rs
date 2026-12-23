@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -15,6 +15,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd || $test == Shapes ]] && cases=1000
+  [[ $test == Tessellation ]] && cases=2000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -246,4 +247,29 @@ try ThreeBody $m "-0.4375 * s * s)" "-0.4375 * (s * s))"
 try ThreeBody $m "if t[idx][l].abs() > t[l][idx].abs()" "if t[idx][l].abs() >= t[l][idx].abs()"
 try ThreeBody $m "HALF_ULP * norm * (w.abs()" "f64::EPSILON * norm * (w.abs()"
 try ThreeBody src/propagation/ode.rs "if stop { slope = track.step.rates(te); }" ""
+m=src/math/sphere.rs
+try Tessellation $m "(normalize_angle(limits[j], a) - a).abs() > tolerance" "(normalize_angle(limits[j], a) - a).abs() > 0.0"
+try Tessellation $m "[low, (low + width) - low]" "[low, PI]"
+m=src/math/sphere/polygon.rs
+try Tessellation $m "circle.offset(p.vector).abs() <= tolerance" "circle.offset(p.vector).abs() <= 0.0"
+try Tessellation $m "if to - done > tolerance {" "if to - done > 1e6 * tolerance {"
+try Tessellation $m "if n <= 3 {" "if n <= 4 {"
+m=src/tessellation/aiming.rs
+try Tessellation $m "Vector3::combine([3.0 * moment.dot(r), -1.0], [r, *moment])" "r.scale(3.0 * moment.dot(r)) - *moment"
+try Tessellation $m "low.saturating_sub(1).min(samples.len() - 4)" "low.min(samples.len() - 4)"
+try Tessellation $m "return if self.retrograde" "return if !self.retrograde"
+m=src/tessellation/mesh.rs
+try Tessellation $m "if c != 0 { c -= c.signum(); } else { l -= l.signum(); }" "if l != 0 { l -= l.signum(); } else { c -= c.signum(); }"
+try Tessellation $m "Vector3::combine([1.0, c, s / angle], [center, radius, motion])" "center + radius.scale(c) + motion.scale(s / angle)"
+try Tessellation $m "if self.nodes.len() >= other.nodes.len()" "if self.nodes.len() < other.nodes.len()"
+m=src/tessellation.rs
+try Tessellation $m "(&mut d, 3, 2, -0.5, 0.5)" "(&mut d, 3, 3, -0.5, 0.5)"
+try Tessellation $m "low - (extra + 1) / 2" "low - extra / 2"
+try Tessellation $m "count > best.1" "count >= best.1"
+m=src/orbits/walker.rs
+try Walker $m "* period / f64::from(self.total)" "* (period / f64::from(self.total))"
+try Walker $m "spread * f64::from(to.plane.wrapping_sub(from.plane)) / f64::from(self.planes)" "spread / f64::from(self.planes) * f64::from(to.plane.wrapping_sub(from.plane))"
+try Walker $m "Pattern::Star => PI" "Pattern::Star => 2.0 * PI"
+try Walker src/orbits.rs "let (p, v) = k.position_velocity(mu);
+        Some((k, [p, v]))" "Some((k, [p, v]))"
 exit $missed
