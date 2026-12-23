@@ -38,11 +38,14 @@ public final class ForcePartialsParity {
     static Both known(String kind, SplittableRandom r, Around w) {
         while (true) {
             Both b = draw(kind, r, w);
-            if (!kind.startsWith("engine") || List.of("between dates", "in intervals").contains(b.name())) return b;
+            if (!(b.java() instanceof Maneuver m) || byDates(m)) return b;
         }
     }
 
-    static final List<String> KNOWN = KINDS.stream().filter(k -> !k.endsWith("ellipsoid") && !k.equals("engine by events")).toList();
+    /** Whether only the date decides when an engine burns. */
+    static boolean byDates(Maneuver m) { return m.getManeuverTriggers().getEventDetectors().allMatch(d -> d.getEventFunction().dependsOnTimeOnly()); }
+
+    static final List<String> KNOWN = KINDS.stream().filter(k -> !k.endsWith("ellipsoid")).toList();
 
     /** Parameters by their names in Orekit. */
     static final class Names {

@@ -126,7 +126,7 @@ public final class ForceEstimationParity {
                     want[way + 2] = s.smoothed();
                 }
             }
-            var settings = new RustPropagation.Settings(null, planets, Set.of(), false, null, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING,
+            var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING,
                 0.001, 300, false, 1).with(List.of(More.of(RustManeuvers.Law.of(law), w.forces.stream().map(Both::rust).toList())));
             var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, light ? 12 : 0, 1.3, 0, 0);
             var model = new Model(chosen.stream().map(w.names.ids::get).toList(), List.of(), new double[0][], scale, tolerance);
@@ -175,11 +175,11 @@ public final class ForceEstimationParity {
             List<String> chosen = names.choose(r, 6, List.of(b.java()), 6).stream().filter(n -> !n.endsWith("attraction coefficient")).sorted().toList();
             List<Parameter> parameters = chosen.stream().map(names.ids::get).toList();
             boolean never = b.java() instanceof SolarRadiationPressure && b.name().isEmpty() && ForceParity.KINDS.get(i % ForceParity.KINDS.size()).endsWith("ellipsoid")
-                || b.java() instanceof Maneuver && !List.of("between dates", "in intervals").contains(b.name());
+                || b.java() instanceof Maneuver m && !ForcePartialsParity.byDates(m);
             int air = b.java() instanceof AbstractDragForceModel ? chosen.size() : 0;
             var law = RustManeuvers.Law.of(law(r));
             var more = More.of(law, List.of(b.rust()));
-            var settings = new RustPropagation.Settings(null, planets, Set.of(), false, null, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
+            var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, OrbitParamsType.CARTESIAN), end, 0, 1.3, 0, 0);
             var model = new Model(parameters, List.of(), new double[0][], 10, 1);
             List<Observation> seen = IntStream.rangeClosed(1, 4).mapToObj(k -> new Observation(start.shiftedBy(12 * k), null, null, PropagationParity.values(o.shiftedBy(12.0 * k).getPVCoordinates()),
@@ -232,7 +232,7 @@ public final class ForceEstimationParity {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
         ForceParity.compare((ctx, planets, field, gravity) -> {
             refusals(ctx, planets, field, 50 * ForceParity.KINDS.size());
-            compare(ctx, planets, field, cases);
+            if (cases > 0) compare(ctx, planets, field, cases);
         });
     }
 }

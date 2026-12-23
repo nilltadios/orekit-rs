@@ -105,8 +105,8 @@ impl Force<'_> {
 /// Whether a measure depends on the date alone.
 fn of_dates(measure: &Measure) -> bool {
     match measure {
-        Measure::Date(_) | Measure::Dates(_) | Measure::Between(..) => true,
-        Measure::Not(of) => of_dates(of),
+        Measure::Date(_) | Measure::Dates(_) | Measure::Between(..) | Measure::Night { .. } => true,
+        Measure::Not(of) | Measure::Slope { of, .. } => of_dates(of),
         Measure::All(all) | Measure::Any(all) => all.iter().all(of_dates),
         _ => false,
     }
