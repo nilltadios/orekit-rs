@@ -83,3 +83,44 @@ pub unsafe extern "C" fn orekit_rs_gnss_message(ctx: &Context, igs: i32, data: *
     unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len().min(room)); }
     values.len() as i64
 }
+
+/// Reads a subframe of GPS, of 300 bits. Writes all values in the order of `gnss::subframe`, at most 53, and returns how many there are. Returns -1 if
+/// there are too few bits, -1000 less the number of a word with a wrong parity, and -2000 less a value that is none.
+/// # Safety
+/// `data` must point to `len` bytes, and `out` have space for 53 values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gps_subframe(data: *const u8, len: usize, out: *mut f64) -> i64 {
+    use crate::gnss::subframe::{Content, Failure, SubFrame};
+    let f = match SubFrame::parse(unsafe { slice::from_raw_parts(data, len) }) {
+        Ok(f) => f,
+        Err(Failure::End) => return -1,
+        Err(Failure::Parity(word)) => return -1000 - word as i64,
+        Err(Failure::Invalid(value)) => return -2000 - value as i64,
+    };
+    let mut v = [f.message, f.integrity, f.time_of_week, f.alert, f.anti_spoofing, f.number, f.data, f.satellite].map(f64::from).to_vec();
+    let ints = |v: &mut Vec<f64>, x: &[i32]| v.extend(x.iter().map(|&x| x as f64));
+    match f.content {
+        Content::Clock { week, l2_codes, accuracy_index, health, issue, l2p_flag, reserved, group_delay, time, clock } => {
+            ints(&mut v, &[week, l2_codes, accuracy_index, health, issue, l2p_flag]);
+            ints(&mut v, &reserved);
+            ints(&mut v, &[group_delay, time]);
+            v.extend(clock);
+        }
+        Content::Shape { issue, crs, motion, anomaly, cuc, e, cus, root, time, fit_interval, data_offset } =>
+            v.extend([issue as f64, crs, motion, anomaly, cuc, e, cus, root, time as f64, fit_interval as f64, data_offset as f64]),
+        Content::Plane { cic, node, cis, i, crc, perigee, node_rate, issue, i_rate } => v.extend([cic, node, cis, i, crc, perigee, node_rate, issue as f64, i_rate]),
+        Content::Almanac { e, time, i, node_rate, health, root, node, perigee, anomaly, clock } =>
+            v.extend([e, time as f64, i, node_rate, health as f64, root, node, perigee, anomaly, clock[0], clock[1]]),
+        Content::Health { time, week, health, reserved } => { ints(&mut v, &[time, week]); ints(&mut v, &health); ints(&mut v, &reserved); }
+        Content::Reserved(words) => ints(&mut v, &words),
+        Content::Ranges { availability, corrections } => { ints(&mut v, &[availability]); ints(&mut v, &corrections); }
+        Content::Ionosphere { alpha, beta, utc, time, week, leap, leap_week, leap_day, next_leap, reserved } => {
+            v.extend(alpha.iter().chain(&beta).chain(&utc));
+            ints(&mut v, &[time, week, leap, leap_week, leap_day, next_leap, reserved]);
+        }
+        Content::Configuration { anti_spoofing, reserved, health } => { ints(&mut v, &anti_spoofing); ints(&mut v, &reserved); ints(&mut v, &health); }
+        Content::Dummy => {}
+    }
+    unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len()); }
+    v.len() as i64
+}

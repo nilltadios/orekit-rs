@@ -28,6 +28,7 @@ NEW-1 to NEW-9 are about integer ambiguities and GNSS observations: the port cop
 all ambiguities of a covariance or none (NEW-5).
 NEW-10 to NEW-12 are about attitudes of navigation satellites: the port copies them.
 NEW-13 and NEW-14 are about messages of receivers and correction services: a field without data is not a number in the port (NEW-13), which copies NEW-14.
+NEW-15 to NEW-18 are about subframes of GPS: the port copies them.
 
 ## Affects results
 
@@ -423,6 +424,19 @@ Doppler shift, ends in a `NullPointerException`, also for the other satellite. T
 
 **NEW-14. Satellites with reserved numbers get the data of each other.** `Rtcm1077` and the like look up satellites by their numbers, and those from reserved bits of the mask all have the number -1.
 For bits 53 and 54 of an RTCM message 1097 with rough ranges of 0.07 s and 0.08 s, both have 0.08 s.
+
+**NEW-15. Numbers in GPS subframes have the wrong sign.** `SubFrame.getField` returns the bits of a field as an `int`: fields of less than 32 bits are never negative, though IS-GPS-200 has many of them in two's
+complement, and those of 32 bits always are signed, also the square root of the semi-major axis and the eccentricity. `SubFrame2.getSqrtA` is -3038.4 for a satellite with 5153.6, and `getCrs` is 2028 m
+for -20 m; `SubFrame3.getOmegaDot` is 5.98e-6 rad/s for -8e-9 rad/s. The same holds for the clock in `SubFrame1`, the harmonic terms, the almanac, and the ionosphere and UTC in `SubFrame4D`.
+A test in `SubFramesTest` expects -3038.34787940979 for the square root.
+
+**NEW-16. `SubFrame2.getCuc` and `getCus` are too large by a factor of pi.** They are converted from semicircles, but IS-GPS-200 has them in radians, as `Rtcm1019` reads them. For 1e-6 rad, `getCuc` is 3.14e-6.
+
+**NEW-17. Range corrections from the fourth on are read from the wrong bits.** `SubFrame4C` goes 6 bits too far back after each field that is split between two words, so it reads some fields twice and never reaches
+the last ones. For corrections of 1 to 30, `getERD` gives 1 2 3 3 4 5 6 7 7 8 9 10 11 11 12 13 14 15 15 16 17 18 19 3 20 21 22 23 7 24.
+
+**NEW-18. Health of satellites 25 to 32 is shifted by one.** `SubFrame4E` stores the first health in the place of its reserved field. `getSvHealth(1)` is that of satellite 26, `getSvHealth(8)` is always 0, and
+`getReserved8` is the health of satellite 25.
 
 ## Small or internal
 

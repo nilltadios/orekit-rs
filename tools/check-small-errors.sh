@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations and of how navigation satellites turn notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, and of messages notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -225,4 +225,17 @@ try GnssMessage $m "if minutes <= 1440" "if minutes < 1440"
 try GnssMessage $m "date(date(week, time)?.week as i32," "date(week,"
 try GnssMessage $m "t.iter_mut().skip(m)" "t.iter_mut().skip(first)"
 try GnssMessage src/gnss/date.rs "Self::Galileo => 4096" "Self::Galileo => 1024"
+m=src/gnss/subframe.rs
+try GpsSubFrame $m "(1, 0x2BB1F340)" "(2, 0x2BB1F340)"
+try GpsSubFrame $m "0x0B7A89C0" "0x0B7A88C0"
+try GpsSubFrame $m "root: w.long(8, -19)" "root: w.long(8, -19).abs()"
+try GpsSubFrame $m "cuc: w.scaled(6, 14, 16, -29) * PI" "cuc: w.scaled(6, 14, 16, -29)"
+try GpsSubFrame $m "1.0 / PI / PI / PI]" "1.0 / (PI * PI * PI)]"
+try GpsSubFrame $m "(word + 1, shift + 24)" "(word + 1, shift + 18)"
+try GpsSubFrame $m "if shift >= 12" "if shift > 12"
+try GpsSubFrame $m "health(i + 1))" "health(i))"
+try GpsSubFrame $m "w.int(10, 22, 8) << 3" "w.int(10, 22, 8) << 2"
+try GpsSubFrame $m "(4, 53..=55)" "(4, 53..=54)"
+try GpsSubFrame $m "24 - 6 * (i as u32 % 4 + 1)" "18 - 6 * ((i as u32 + 1) % 4)"
+try GpsSubFrame $m "Err(Failure::Invalid(page))" "Err(Failure::Invalid(number))"
 exit $missed

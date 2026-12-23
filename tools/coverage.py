@@ -150,6 +150,7 @@ gnss/metric/messages/rtcm/msm/headers: RtcmMsmHeader RtcmMsmSignalId RtcmMsmGlon
 gnss/metric/messages/ssr: SsrHeader SsrData
 gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Data SsrIgm05Data SsrIgm06Data SsrIgm07Data SsrIgm01Header SsrIgm03Header SsrIgm06Header SsrIgmData SsrIgmHeader SsrIgmMessage=.5
 gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
+gnss/rflink/gps: SubFrame SubFrame1 SubFrame2 SubFrame3 SubFrame45 SubFrame4A SubFrame4A0 SubFrame4A1 SubFrame4B SubFrame4C SubFrame4D SubFrame4E SubFrame5B SubFrameAlmanac SubFrameDummyAlmanac
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
 """

@@ -1669,6 +1669,43 @@ public final class UpstreamFindings {
         return cells.stream().map(c -> c.getSatelliteData().getSatellite().getPRN() + ": " + c.getSatelliteData().getIntMillisRoughRange() + " s").toList().toString();
     }
 
+    /** GPS subframe with the given number, and bits from the third word on as pairs of a width and a value, with the parity of each word. */
+    static org.orekit.gnss.rflink.gps.SubFrame subFrame(int number, long... widthsAndValues) {
+        StringBuilder data = new StringBuilder();
+        for (int i = 0; i < widthsAndValues.length; i += 2)
+            for (int k = (int) widthsAndValues[i] - 1; k >= 0; k--) data.append(widthsAndValues[i + 1] >>> k & 1);
+        while (data.length() < 192) data.append('0');
+        byte[] bytes = new byte[38];
+        for (int i = 0, previous = 0; i < 10; i++) {
+            int word = i == 0 ? 0x8b << 22 : i == 1 ? number << 8 : Integer.parseInt(data.substring(24 * i - 48, 24 * i - 24), 2) << 6;
+            for (int parity = 0; parity < 64; parity++) if (org.orekit.gnss.rflink.gps.SubFrame.checkParity(previous, word | parity)) { word |= parity; break; }
+            for (int k = 0; k < 30; k++) if ((word >>> 29 - k & 1) != 0) bytes[(30 * i + k) / 8] |= (byte) (0x80 >> (30 * i + k) % 8);
+            previous = word;
+        }
+        return org.orekit.gnss.rflink.gps.SubFrame.parse(new org.orekit.gnss.metric.parser.ByteArrayEncodedMessage(bytes));
+    }
+
+    static void subFrames() {
+        // IODE, Crs, delta n, M0, Cuc, e, Cus, square root of a
+        var shape = (org.orekit.gnss.rflink.gps.SubFrame2) subFrame(2, 8, 0, 16, Math.round(-20 * 0x1p5), 16, 0, 32, 0, 16, Math.round(1e-6 * 0x1p29), 32, 0, 16, 0, 32, Math.round(5153.6 * 0x1p19));
+        // Cic, Omega0, Cis, i0, Crc, omega, rate of Omega
+        var plane = (org.orekit.gnss.rflink.gps.SubFrame3) subFrame(3, 16, 0, 32, 0, 16, 0, 32, 0, 16, 0, 32, 0, 24, Math.round(-8e-9 / Math.PI * 0x1p43));
+        System.out.println("NEW-15 GPS subframes with a square root of a of 5153.6, Crs of -20 m and a rate of the node of -8e-9 rad/s: SubFrame2.getSqrtA = " + shape.getSqrtA()
+            + ", getCrs = " + shape.getCrs() + ", SubFrame3.getOmegaDot = " + plane.getOmegaDot());
+        System.out.println("NEW-16 the first one with Cuc of 1e-6 rad: SubFrame2.getCuc = " + shape.getCuc());
+        long[] ranges = new long[66];
+        ranges[0] = 2; ranges[1] = 1; ranges[2] = 6; ranges[3] = 52; ranges[4] = 2;
+        for (int i = 1; i <= 30; i++) { ranges[2 * i + 4] = 6; ranges[2 * i + 5] = i; }
+        var corrections = (org.orekit.gnss.rflink.gps.SubFrame4C) subFrame(4, ranges);
+        System.out.println("NEW-17 page 13 of subframe 4 with range corrections 1 to 30: getERD(1..30) = " + java.util.stream.IntStream.rangeClosed(1, 30).mapToObj(i -> "" + corrections.getERD(i)).collect(java.util.stream.Collectors.joining(" ")));
+        long[] health = new long[26];
+        health[0] = 2; health[1] = 1; health[2] = 6; health[3] = 63; health[4] = 64; health[6] = 64; health[8] = 2;
+        for (int i = 1; i <= 8; i++) { health[2 * i + 8] = 6; health[2 * i + 9] = 24 + i; }
+        var configuration = (org.orekit.gnss.rflink.gps.SubFrame4E) subFrame(4, health);
+        System.out.println("NEW-18 page 25 of subframe 4 with health fields 25 to 32: getSvHealth(1..8) = " + java.util.stream.IntStream.rangeClosed(1, 8).mapToObj(i -> "" + configuration.getSvHealth(i)).collect(java.util.stream.Collectors.joining(" "))
+            + ", getReserved8 = " + configuration.getReserved8());
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1703,6 +1740,7 @@ public final class UpstreamFindings {
         processing();
         turns();
         messages();
+        subFrames();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

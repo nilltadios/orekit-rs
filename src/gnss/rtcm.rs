@@ -139,7 +139,7 @@ const INTERVALS: [f64; 16] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 240.
 const GLONASS_ACCURACY: [f64; 16] = [1.0, 2.0, 2.5, 4.0, 5.0, 7.0, 10.0, 12.0, 14.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0];
 
 /// Numbers, highest bit first.
-struct Bits<'a> { data: &'a [u8], at: usize }
+pub(super) struct Bits<'a> { pub data: &'a [u8], pub at: usize }
 
 impl Bits<'_> {
     fn take(&mut self, n: u32) -> Result<u64, Failure> {
@@ -152,7 +152,7 @@ impl Bits<'_> {
         }
         Ok(value)
     }
-    fn int(&mut self, n: u32) -> Result<i32, Failure> { Ok(self.take(n)? as i32) }
+    pub fn int(&mut self, n: u32) -> Result<i32, Failure> { Ok(self.take(n)? as i32) }
     fn flag(&mut self) -> Result<bool, Failure> { Ok(self.take(1)? != 0) }
     fn unsigned(&mut self, n: u32) -> Result<f64, Failure> { Ok(self.take(n)? as f64) }
     /// Two's complement, whose lowest number stands for no data.
