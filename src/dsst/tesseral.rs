@@ -3,6 +3,7 @@ use super::coefficients::{self, factorial, v, value_and_slope, Newcomb, Powers};
 use super::zonal::ratios;
 use super::{hansen, Auxiliary, Context, Elements, Harmonics};
 use crate::math::fast::{atan2, powi, scalb, sin_cos};
+use crate::math::gradient::Triple;
 use crate::math::polynomial::Polynomial;
 use crate::math::{Rotation, Vector3};
 use std::collections::HashMap;
@@ -26,7 +27,7 @@ pub struct Tesseral<'a> {
 struct Tables { v: Vec<Vec<f64>>, jacobi: HashMap<[i32; 3], Polynomial>, ratios: HashMap<[i32; 3], f64> }
 
 /// What the sums need to know about an orbit: radii holds the powers of the Earth's radius over a, and powers those of k + i h and alpha + i beta.
-struct Place<'a> { x: &'a Auxiliary, c: Context, radii: Vec<f64>, powers: [Powers; 2], field: &'a Harmonics }
+struct Place<'a> { x: &'a Auxiliary, c: Context<f64>, radii: Vec<f64>, powers: [Powers<f64>; 2], field: &'a Harmonics }
 
 impl<'a> Place<'a> {
     fn new(field: &'a Harmonics, x: &'a Auxiliary, mu: f64, pole: Vector3) -> Self {
@@ -51,7 +52,7 @@ impl<'a> Place<'a> {
 
 /// Angle between the Earth and the equinoctial frame.
 pub(super) fn turn(x: &Auxiliary, to_inertial: Rotation) -> f64 {
-    let [xb, yb] = [Vector3::PLUS_I, Vector3::PLUS_J].map(|v| to_inertial.apply(v));
+    let [xb, yb] = [Vector3::PLUS_I, Vector3::PLUS_J].map(|v| Triple::from(to_inertial.apply(v)));
     atan2(-x.f.dot(yb) + x.g.dot(xb), x.f.dot(xb) + x.g.dot(yb))
 }
 
@@ -149,7 +150,7 @@ fn frequencies(field: &Harmonics) -> i32 { 12.min(field.degree as i32 + 4) }
 
 impl Tables {
     /// Derivatives of the potential with respect to a, h, k, the mean longitude, alpha, beta and gamma, as factors of the cosine and the sine.
-    fn sum(&mut self, m: i32, j: i32, s: i32, hansen: &hansen::TesseralAt, place: &Place) -> [[f64; 2]; 7] {
+    fn sum(&mut self, m: i32, j: i32, s: i32, hansen: &hansen::TesseralAt<f64>, place: &Place) -> [[f64; 2]; 7] {
         let Place { x, c, radii, powers: [kh, ab], field } = place;
         let mut u = [[0.0; 2]; 7];
         // G and H from the powers of k + i h and of alpha + i beta

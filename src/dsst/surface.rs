@@ -5,6 +5,7 @@ use super::zonal::rho_sigma;
 use super::{Auxiliary, Elements, State};
 use crate::bodies::{Body, Moment};
 use crate::math::fast::{acos, atan, atan2, normalize_angle, sin_cos};
+use crate::math::gradient::Triple;
 use crate::math::polynomial::real_quartic_roots;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Equinoctial};
@@ -139,7 +140,7 @@ impl<'a> Surface<'a> {
             let perigee = atan2(x.h, x.k);
             return [perigee - half, perigee + half];
         };
-        let sun = ephemeris.position(Body::Sun, Moment::new(date)).normalize();
+        let sun = Triple::from(ephemeris.position(Body::Sun, Moment::new(date)).normalize());
         let (alpha, beta, gamma) = (sun.dot(x.f), sun.dot(x.g), sun.dot(x.w));
         if (gamma * x.a * (1.0 - x.e)).abs() >= light.radius { return all; }
 
@@ -213,14 +214,15 @@ impl<'a> Orbit<'a> {
         let (px, py) = (r * cos, r * sin);
         let speed = self.n * x.a / x.b;
         let (vx, vy) = (-speed * (x.h + sin), speed * (x.k + cos));
-        let velocity = Vector3::combine([vx, vy], [x.f, x.g]);
+        let [f, g, w] = [x.f, x.g, x.w].map(Vector3::from);
+        let velocity = Vector3::combine([vx, vy], [f, g]);
         let out = x.q * py - x.p * px;
-        let by_h = Vector3::combine([(2.0 * vx * py - px * vy) * self.oo_mu, -(px * vx * self.oo_mu), x.k * out * self.oo_ab], [x.f, x.g, x.w]);
-        let by_k = Vector3::combine([-(py * vy * self.oo_mu), (2.0 * px * vy - vx * py) * self.oo_mu, -(x.h * out * self.oo_ab)], [x.f, x.g, x.w]);
-        let position = Vector3::combine([px, py], [x.f, x.g]);
+        let by_h = Vector3::combine([(2.0 * vx * py - px * vy) * self.oo_mu, -(px * vx * self.oo_mu), x.k * out * self.oo_ab], [f, g, w]);
+        let by_k = Vector3::combine([-(py * vy * self.oo_mu), (2.0 * px * vy - vx * py) * self.oo_mu, -(x.h * out * self.oo_ab)], [f, g, w]);
+        let position = Vector3::combine([px, py], [f, g]);
         let both = Vector3::combine([x.k, -x.h], [by_h, by_k]);
-        let by_longitude = Vector3::combine([-2.0 * self.oo_a, self.oo_bpo, out * self.oo_a], [position, both, x.w]);
-        let effect = [velocity.scale(self.ton2a), by_k, by_h, x.w.scale(self.co2ab * px), x.w.scale(self.co2ab * py), by_longitude].map(|by| by.dot(acceleration));
+        let by_longitude = Vector3::combine([-2.0 * self.oo_a, self.oo_bpo, out * self.oo_a], [position, both, w]);
+        let effect = [velocity.scale(self.ton2a), by_k, by_h, w.scale(self.co2ab * px), w.scale(self.co2ab * py), by_longitude].map(|by| by.dot(acceleration));
         if mean { effect.map(|e| ratio * ratio * e) } else { effect }
     }
 }

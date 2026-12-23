@@ -1,4 +1,5 @@
 //! Hansen coefficients of the mean elements: polynomials of chi = 1 / sqrt(1 - e^2) that lead from a few of them to the next ones.
+use super::term::Term;
 use crate::math::fast::powi;
 use crate::math::polynomial::Polynomial;
 
@@ -26,7 +27,7 @@ fn single(power: usize, c: f64) -> Polynomial {
 pub struct Zonal { s: i32, offset: i32, slices: i32, values: Vec<[Polynomial; 2]>, slopes: Vec<[Polynomial; 2]> }
 
 /// The same for one eccentricity.
-pub struct ZonalAt<'a> { of: &'a Zonal, chi: f64, roots: Vec<[f64; 2]>, slopes: Vec<[f64; 2]> }
+pub struct ZonalAt<'a, T> { of: &'a Zonal, chi: T, roots: Vec<[T; 2]>, slopes: Vec<[T; 2]> }
 
 impl Zonal {
     pub fn new(max: i32, s: i32) -> Self {
@@ -52,15 +53,15 @@ impl Zonal {
         Self { s, offset, slices: ((size + SLICE - 1) / SLICE).max(1), values, slopes }
     }
 
-    pub fn at(&self, chi: f64) -> ZonalAt<'_> {
+    pub(crate) fn at<T: Term>(&self, chi: T) -> ZonalAt<'_, T> {
         let (s, power) = (self.s, powi(2.0, self.s as i64));
-        let mut roots = vec![[0.0, powi(chi, 2 * s as i64 + 1) / power]];
-        let mut slopes = vec![[0.0, (2 * s + 1) as f64 / power * powi(chi, 2 * s as i64)]];
+        let mut roots = vec![[T::ZERO, chi.powi(2 * s as i64 + 1) / power]];
+        let mut slopes = vec![[T::ZERO, chi.powi(2 * s as i64) * ((2 * s + 1) as f64 / power)]];
         for i in 1..self.slices {
             let (last, slope) = (roots[i as usize - 1], slopes[i as usize - 1]);
-            let next: [[f64; 2]; 2] = std::array::from_fn(|j| {
+            let next: [[T; 2]; 2] = std::array::from_fn(|j| {
                 let at = (-s - 1 - i * SLICE - j as i32 + self.offset) as usize;
-                let (v, d) = (self.values[at].each_ref().map(|p| p.value(chi)), self.slopes[at].each_ref().map(|p| p.value(chi)));
+                let (v, d) = (self.values[at].each_ref().map(|p| p.at(chi)), self.slopes[at].each_ref().map(|p| p.at(chi)));
                 [v[1] * last[1] + v[0] * last[0], v[1] * slope[1] + v[0] * slope[0] + (d[1] * last[1] + d[0] * last[0]) / chi]
             });
             roots.push(next.map(|n| n[0]));
@@ -70,19 +71,19 @@ impl Zonal {
     }
 }
 
-impl ZonalAt<'_> {
+impl<T: Term> ZonalAt<'_, T> {
     /// The coefficient for -n - 1 and its derivative with respect to chi.
-    pub fn get(&self, n: i32) -> (f64, f64) {
+    pub fn get(&self, n: i32) -> (T, T) {
         let Zonal { s, offset, slices, .. } = *self.of;
         let (slice, place) = ((n - s) / SLICE, (n - s) % SLICE);
         if slice < slices && place <= 1 { return (self.roots[slice as usize][place as usize], self.slopes[slice as usize][place as usize]); }
         let slice = slice.min(slices - 1) as usize;
         let at = (offset - n - 1) as usize;
-        let [v0, v1] = self.of.values[at].each_ref().map(|p| p.value(self.chi));
-        let [d0, d1] = self.of.slopes[at].each_ref().map(|p| p.value(self.chi));
+        let [v0, v1] = self.of.values[at].each_ref().map(|p| p.at(self.chi));
+        let [d0, d1] = self.of.slopes[at].each_ref().map(|p| p.at(self.chi));
         let ([r0, r1], [s0, s1]) = (self.roots[slice], self.slopes[slice]);
         // terms that are zero are left out
-        let two = |a: f64, b: f64, c: f64, d: f64| if d != 0.0 { a * b + c * d } else { a * b };
+        let two = |a: T, b: T, c: T, d: T| if d.value() != 0.0 { a * b + c * d } else { a * b };
         (two(v1, r1, v0, r0), two(v1, s1, v0, s0) + two(d1, r1, d0, r0) / self.chi)
     }
 }
@@ -90,7 +91,7 @@ impl ZonalAt<'_> {
 /// Those of a third body, K_0^(n, s), whose polynomials are of B = sqrt(1 - e^2) instead.
 pub struct ThirdBody { s: i32, slices: i32, first: f64, values: Vec<[Polynomial; 2]>, slopes: Vec<[Polynomial; 2]> }
 
-pub struct ThirdBodyAt<'a> { of: &'a ThirdBody, b: f64, roots: Vec<[f64; 2]>, slopes: Vec<[f64; 2]> }
+pub struct ThirdBodyAt<'a, T> { of: &'a ThirdBody, b: T, roots: Vec<[T; 2]>, slopes: Vec<[T; 2]> }
 
 impl ThirdBody {
     pub fn new(max: i32, s: i32) -> Self {
@@ -122,16 +123,16 @@ impl ThirdBody {
         Self { s, slices: ((max - s + SLICE - 2) / SLICE).max(1), first, values, slopes }
     }
 
-    pub fn at(&self, b: f64) -> ThirdBodyAt<'_> {
+    pub(crate) fn at<T: Term>(&self, b: T) -> ThirdBodyAt<'_, T> {
         let (s, second) = (self.s, self.first / (self.s as f64 + 2.0));
         let b2 = b * b;
-        let mut roots = vec![[self.first, second * ((2 * s + 3) as f64 - b2)]];
-        let mut slopes = vec![[0.0, 2.0 * second * (b2 * b)]];
+        let mut roots = vec![[T::constant(self.first), (T::constant((2 * s + 3) as f64) - b2) * second]];
+        let mut slopes = vec![[T::ZERO, b2 * b * (2.0 * second)]];
         for i in 1..self.slices {
             let (last, slope) = (roots[i as usize - 1], slopes[i as usize - 1]);
-            let next: [[f64; 2]; 2] = std::array::from_fn(|j| {
+            let next: [[T; 2]; 2] = std::array::from_fn(|j| {
                 let at = (s + i * SLICE) as usize + j;
-                let (v, d) = (self.values[at].each_ref().map(|p| p.value(b)), self.slopes[at].each_ref().map(|p| p.value(b)));
+                let (v, d) = (self.values[at].each_ref().map(|p| p.at(b)), self.slopes[at].each_ref().map(|p| p.at(b)));
                 [v[1] * last[1] + v[0] * last[0], v[1] * slope[1] + v[0] * slope[0] + d[1] * last[1] + d[0] * last[0]]
             });
             roots.push(next.map(|n| n[0]));
@@ -141,17 +142,17 @@ impl ThirdBody {
     }
 }
 
-impl ThirdBodyAt<'_> {
+impl<T: Term> ThirdBodyAt<'_, T> {
     /// The coefficient for n and its derivative with respect to chi, divided by chi^3.
-    pub fn get(&self, n: i32) -> (f64, f64) {
+    pub fn get(&self, n: i32) -> (T, T) {
         let ThirdBody { s, slices, .. } = *self.of;
         let (slice, place) = ((n - s) / SLICE, (n - s) % SLICE);
         if slice < slices && place <= 1 { return (self.roots[slice as usize][place as usize], self.slopes[slice as usize][place as usize]); }
         let slice = slice.min(slices - 1) as usize;
-        let [v0, v1] = self.of.values[n as usize].each_ref().map(|p| p.value(self.b));
-        let [d0, d1] = self.of.slopes[n as usize].each_ref().map(|p| p.value(self.b));
+        let [v0, v1] = self.of.values[n as usize].each_ref().map(|p| p.at(self.b));
+        let [d0, d1] = self.of.slopes[n as usize].each_ref().map(|p| p.at(self.b));
         let ([r0, r1], [s0, s1]) = (self.roots[slice], self.slopes[slice]);
-        let add = |sum: f64, a: f64, b: f64| if b != 0.0 { sum + a * b } else { sum };
+        let add = |sum: T, a: T, b: T| if b.value() != 0.0 { sum + a * b } else { sum };
         (add(v1 * r1, v0, r0), add(add(v1 * s1, v0, s0) + d1 * r1, d0, r0))
     }
 }
@@ -159,7 +160,7 @@ impl ThirdBodyAt<'_> {
 /// Those of the tesseral harmonics, K_j^(-n-1, s).
 pub struct Tesseral { n0: i32, offset: i32, slices: i32, series: Vec<(i32, Polynomial)>, values: Vec<[Polynomial; 4]>, slopes: Vec<[Polynomial; 4]> }
 
-pub struct TesseralAt<'a> { of: &'a Tesseral, chi: f64, roots: Vec<[f64; 4]>, slopes: Vec<[f64; 4]> }
+pub struct TesseralAt<'a, T> { of: &'a Tesseral, chi: T, roots: Vec<[T; 4]>, slopes: Vec<[T; 4]> }
 
 impl Tesseral {
     /// `first` is the smallest n, `terms` the number of terms of the series in e^2 after the first, and `newcomb` gives a Newcomb operator for rho, sigma, n and s.
@@ -198,14 +199,14 @@ impl Tesseral {
         Self { n0, offset, slices: ((size + SLICE - 1) / SLICE).max(1), series, values, slopes }
     }
 
-    pub fn at(&self, e2: f64, chi: f64) -> TesseralAt<'_> {
+    pub(crate) fn at<T: Term>(&self, e2: T, chi: T) -> TesseralAt<'_, T> {
         let chi2 = chi * chi;
-        let (mut roots, mut slopes) = (vec![[0.0; 4]; self.slices as usize], vec![[0.0; 4]; self.slices as usize]);
+        let (mut roots, mut slopes) = (vec![[T::ZERO; 4]; self.slices as usize], vec![[T::ZERO; 4]; self.slices as usize]);
         for (i, (n, series)) in self.series.iter().enumerate() {
-            let (value, slope) = series.value_and_slope(e2);
-            let power = powi(chi2, (-n - 1) as i64);
+            let (value, slope) = series.value_and_slope_at(e2);
+            let power = chi2.powi((-n - 1) as i64);
             roots[0][i] = power * value / chi;
-            slopes[0][i] = -(*n as f64 + 1.5) * chi2 * roots[0][i] + power * slope / chi;
+            slopes[0][i] = chi2 * -(*n as f64 + 1.5) * roots[0][i] + power * slope / chi;
         }
         for i in 1..self.slices as usize {
             for k in 0..4 {
@@ -216,18 +217,18 @@ impl Tesseral {
         TesseralAt { of: self, chi, roots, slopes }
     }
 
-    fn next(&self, at: usize, chi: f64, roots: &[f64; 4], slopes: &[f64; 4]) -> (f64, f64) {
-        let (v, d) = (self.values[at].each_ref().map(|p| p.value(chi)), self.slopes[at].each_ref().map(|p| p.value(chi)));
+    fn next<T: Term>(&self, at: usize, chi: T, roots: &[T; 4], slopes: &[T; 4]) -> (T, T) {
+        let (v, d) = (self.values[at].each_ref().map(|p| p.at(chi)), self.slopes[at].each_ref().map(|p| p.at(chi)));
         (v[3] * roots[3] + v[2] * roots[2] + v[1] * roots[1] + v[0] * roots[0],
             v[3] * slopes[3] + v[2] * slopes[2] + v[1] * slopes[1] + v[0] * slopes[0] + d[3] * roots[3] + d[2] * roots[2] + d[1] * roots[1] + d[0] * roots[0])
     }
 }
 
-impl TesseralAt<'_> {
+impl<T: Term> TesseralAt<'_, T> {
     /// The coefficient for -n - 1 and its derivative with respect to e^2; not numbers below the first n.
-    pub fn get(&self, n: i32) -> (f64, f64) {
+    pub fn get(&self, n: i32) -> (T, T) {
         let Tesseral { n0, offset, slices, .. } = *self.of;
-        if n + n0 + 4 < 0 { return (f64::NAN, f64::NAN); }
+        if n + n0 + 4 < 0 { return (T::constant(f64::NAN), T::constant(f64::NAN)); }
         let (slice, place) = ((n + n0 + 4) / SLICE, (n + n0 + 4) % SLICE);
         if slice < slices && place <= 3 { return (self.roots[slice as usize][place as usize], self.slopes[slice as usize][place as usize]); }
         let slice = slice.min(slices - 1) as usize;

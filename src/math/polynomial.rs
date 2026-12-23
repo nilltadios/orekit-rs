@@ -1,5 +1,6 @@
 //! Polynomials and their roots, by Laguerre's method or by formulas, with the rounding of Hipparchus' `PolynomialFunction`, `LaguerreSolver` and `Complex`.
 use super::fast::{atan2, cbrt, cos, hypot};
+use super::gradient::Real;
 use super::vector::linear_combination;
 use std::f64::consts::PI;
 use std::ops::{Add, Div, Mul, Sub};
@@ -18,10 +19,12 @@ impl Polynomial {
 
     pub fn value(&self, x: f64) -> f64 { self.0[..self.0.len() - 1].iter().rev().fold(self.0[self.0.len() - 1], |sum, c| x * sum + c) }
 
+    pub(crate) fn at<T: Real>(&self, x: T) -> T { self.0[..self.0.len() - 1].iter().rev().fold(T::constant(self.0[self.0.len() - 1]), |sum, &c| x * sum + T::constant(c)) }
+
     /// With the derivative.
-    pub fn value_and_slope(&self, x: f64) -> (f64, f64) {
+    pub(crate) fn value_and_slope_at<T: Real>(&self, x: T) -> (T, T) {
         let (&last, rest) = self.0.split_last().expect("there is always one coefficient");
-        rest.iter().rev().fold((0.0 + last, 0.0), |(value, slope), c| (value * x + c, slope * x + value))
+        rest.iter().rev().fold((T::constant(0.0 + last), T::ZERO), |(value, slope), &c| (value * x + T::constant(c), slope * x + value))
     }
 
     pub fn plus(&self, o: &Self) -> Self {
@@ -85,12 +88,6 @@ impl Div for Complex {
             Self { re: (im * q + re) / scale, im: (im - re * q) / scale }
         }
     }
-}
-
-/// Product of two complex numbers given by their parts.
-pub fn times(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    let Complex { re, im } = Complex { re: a[0], im: a[1] } * Complex { re: b[0], im: b[1] };
-    [re, im]
 }
 
 /// All roots of a polynomial, whose coefficients start with the constant one, each searched from `initial`. `accuracy` is that of the

@@ -2,6 +2,7 @@
 use super::coefficients::{self, factorial, g_h, hansen_bound, q, v, value_and_slope, Powers};
 use super::zonal::ratios;
 use super::{hansen, Auxiliary, Elements};
+use crate::math::gradient::Triple;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
 use std::collections::HashMap;
@@ -176,7 +177,7 @@ struct Slopes { b: f64, c: f64, chi: f64 }
 impl Context {
     fn new(x: &Auxiliary, gm: f64, mu: f64, body: Vector3) -> Self {
         let big_a = (mu * x.a).sqrt();
-        let (r, direction) = (body.norm(), body.normalize());
+        let (r, direction) = (body.norm(), Triple::from(body.normalize()));
         let chi = 1.0 / x.b;
         let chi3 = chi * (chi * chi);
         let (b_a, o_ab) = (x.b / big_a, 1.0 / (big_a * x.b));

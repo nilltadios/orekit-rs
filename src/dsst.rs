@@ -5,19 +5,21 @@ mod hansen;
 mod osculating;
 mod quadrature;
 mod surface;
+mod term;
 mod tesseral;
 mod third_body;
 mod zonal;
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
 pub(crate) use osculating::mean_orbit;
-pub use tesseral::Tesseral;
-pub use third_body::ThirdBody;
-pub use zonal::Zonal;
+use tesseral::Tesseral;
+use third_body::ThirdBody;
+use zonal::Zonal;
 
 use crate::atmosphere::Drag;
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::Earth;
-use crate::math::fast::{atan, normalize_angle, sin_cos};
+use crate::math::fast::normalize_angle;
+use crate::math::gradient::Triple;
 use crate::math::Vector3;
 use crate::propagation::{self, integrate, Failure, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
@@ -25,6 +27,7 @@ pub(crate) use osculating::Orbit;
 use std::cell::RefCell;
 use std::f64::consts::PI;
 use surface::Surface;
+use term::Term;
 
 /// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
 /// hy) and mean longitude argument (rad), in this order.
@@ -223,26 +226,35 @@ pub fn propagate(forces: Forces, [given, kind]: [Kind; 2], start: Epoch, state: 
 
 /// Numbers that depend on the elements only.
 #[derive(Clone, Copy, Debug)]
-pub struct Auxiliary {
-    pub a: f64, pub k: f64, pub h: f64, pub q: f64, pub p: f64, pub longitude: f64,
-    pub e: f64,
+pub(crate) struct Auxiliary<T = f64> {
+    pub a: T, pub k: T, pub h: T, pub q: T, pub p: T, pub longitude: T,
+    pub e: T,
     /// sqrt(1 - e^2) and 1 + p^2 + q^2.
-    pub b: f64, pub c: f64,
+    pub b: T, pub c: T,
     /// Equinoctial frame.
-    pub f: Vector3, pub g: Vector3, pub w: Vector3,
+    pub f: Triple<T>, pub g: Triple<T>, pub w: Triple<T>,
+}
+
+impl<T: Term> Auxiliary<T> {
+    pub(crate) fn new([a, k, h, q, p, longitude]: [T; 6]) -> Self {
+        let (k2, h2, q2, p2) = (k * k, h * h, q * q, p * p);
+        let one = T::ONE;
+        let c = T::either(|| one + q2 + p2, || q2 + p2 + one);
+        let (px2, qx2) = (p * 2.0, q * 2.0);
+        let pq2 = px2 * q;
+        let axis = |x, y, z| Triple([x, y, z]).scale(c.inverse());
+        Self { a, k, h, q, p, longitude: longitude.moved_to(normalize_angle(longitude.value(), PI)), e: (k2 + h2).sqrt(), b: T::either(|| one - k2 - h2, || -(k2 + h2) + one).sqrt(), c,
+            f: axis(one - p2 + q2, pq2, -px2), g: axis(pq2, one + p2 - q2, qx2), w: axis(px2, -qx2, T::either(|| one - p2 - q2, || -(p2 + q2) + one)) }
+    }
+
+    /// sqrt(mu / a^3)
+    fn mean_motion(&self, mu: f64) -> T {
+        let a = self.a.abs();
+        (T::constant(mu) / a).sqrt() / a
+    }
 }
 
 impl Auxiliary {
-    pub fn new([a, k, h, q, p, longitude]: Elements) -> Self {
-        let (k2, h2, q2, p2) = (k * k, h * h, q * q, p * p);
-        let c = 1.0 + q2 + p2;
-        let (px2, qx2) = (2.0 * p, 2.0 * q);
-        let pq2 = px2 * q;
-        let axis = |x, y, z| Vector3::new(x, y, z).scale(1.0 / c);
-        Self { a, k, h, q, p, longitude: normalize_angle(longitude, PI), e: (k * k + h * h).sqrt(), b: (1.0 - k2 - h2).sqrt(), c,
-            f: axis(1.0 - p2 + q2, pq2, -px2), g: axis(pq2, 1.0 + p2 - q2, qx2), w: axis(px2, -qx2, 1.0 - p2 - q2) }
-    }
-
     fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
 
     /// Orekit lets a be negative, as it may become for a while in the search for mean elements.
@@ -251,39 +263,40 @@ impl Auxiliary {
 
 /// What the models of the Earth's gravity need besides.
 #[derive(Clone, Copy, Debug)]
-struct Context {
-    chi: f64, chi2: f64,
-    ax2_a: f64, b_a: f64, o_ab: f64, c_2ab: f64, b_ab1: f64, mu_a: f64, r_a: f64,
+struct Context<T> {
+    chi: T, chi2: T,
+    ax2_a: T, b_a: T, o_ab: T, c_2ab: T, b_ab1: T, mu_a: T, r_a: T,
     /// Direction of the Earth's axis in the equinoctial frame.
-    alpha: f64, beta: f64, gamma: f64,
+    alpha: T, beta: T, gamma: T,
 }
 
-impl Context {
-    fn new(x: &Auxiliary, mu: f64, radius: f64, pole: Vector3) -> Self {
-        let (big_a, chi) = ((mu * x.a.abs()).sqrt(), 1.0 / x.b);
-        let (b_a, o_ab) = (x.b / big_a, 1.0 / (big_a * x.b));
-        Self { chi, chi2: chi * chi, ax2_a: 2.0 * x.a / big_a, b_a, o_ab, c_2ab: x.c * o_ab / 2.0,
-            b_ab1: b_a / (1.0 + x.b), mu_a: mu / x.a, r_a: radius / x.a, alpha: pole.dot(x.f), beta: pole.dot(x.g), gamma: pole.dot(x.w) }
+impl<T: Term> Context<T> {
+    fn new(x: &Auxiliary<T>, mu: f64, radius: f64, pole: Vector3) -> Self {
+        let (big_a, chi) = ((x.a.abs() * mu).sqrt(), x.b.inverse());
+        let (b_a, o_ab) = (x.b / big_a, (big_a * x.b).inverse());
+        let pole = Triple::from(pole);
+        Self { chi, chi2: chi * chi, ax2_a: x.a * 2.0 / big_a, b_a, o_ab, c_2ab: x.c * o_ab / 2.0,
+            b_ab1: b_a / (x.b + T::ONE), mu_a: T::constant(mu) / x.a, r_a: T::either(|| T::constant(radius) / x.a, || (x.a / radius).inverse()),
+            alpha: pole.dot(x.f), beta: pole.dot(x.g), gamma: pole.dot(x.w) }
     }
 }
 
 /// Rates by the central attraction alone.
-pub fn newtonian(x: &Auxiliary, mu: f64) -> Elements { [0.0, 0.0, 0.0, 0.0, 0.0, (mu / x.a.abs()).sqrt() / x.a.abs()] }
+pub(crate) fn newtonian<T: Term>(x: &Auxiliary<T>, mu: f64) -> [T; 6] { [T::ZERO, T::ZERO, T::ZERO, T::ZERO, T::ZERO, x.mean_motion(mu)] }
 
 /// Rates by the square of J2, by Zeis' model.
-pub fn j2_squared(x: &Auxiliary, mu: f64, field: &Harmonics) -> Elements {
-    let (s, c) = sin_cos(2.0 * atan((x.q * x.q + x.p * x.p).sqrt()));
-    let s2 = s * s;
-    let (r2, a2) = (field.radius * field.radius, x.a * x.a);
-    let eta = (1.0 - x.e * x.e).sqrt();
-    let n = (mu / x.a.abs()).sqrt() / x.a.abs();
-    let size = 0.75 * (r2 * r2) * n / ((a2 * a2) * eta);
-    let (m, i) = (19.0 * s2 - 15.0, s2 + c - 1.0);
-    let last = 19.0 * s2 * s2 - 30.0 * s2 + 12.0;
+pub(crate) fn j2_squared<T: Term>(x: &Auxiliary<T>, mu: f64, field: &Harmonics) -> [T; 6] {
+    let (s, c) = ((x.q * x.q + x.p * x.p).sqrt().atan() * 2.0).sin_cos();
+    let (s2, a2, one) = (s * s, x.a * x.a, T::ONE);
+    let r2 = field.radius * field.radius;
+    let eta = T::either(|| one - x.e * x.e, || -(x.e * x.e) + one).sqrt();
+    let size = T::either(|| x.mean_motion(mu) * (0.75 * (r2 * r2)), || (x.a.abs().inverse() * mu).sqrt() / x.a.abs() * (r2 * r2) * 0.75) / (a2 * a2 * eta);
+    let (m, i) = (s2 * 19.0 - T::constant(15.0), s2 + c - one);
+    let last = T::either(|| s2 * 19.0 * s2, || s2 * s2 * 19.0) - s2 * 30.0 + T::constant(12.0);
     let j2 = -field.c[2][0];
     let half = 0.5 * j2 * j2;
-    [0.0, half * (-size * x.h * m * i), half * (size * x.k * m * i), half * (-size * c * x.p * m), half * (size * c * x.q * m),
-        half * (0.5 * size * (2.0 * m * i + 5.0 * last * eta))]
+    [T::ZERO, -(size * x.h * m * i) * half, size * x.k * m * i * half, -(size * c * x.p * m) * half, size * c * x.q * m * half,
+        size * 0.5 * (m * i * 2.0 + T::either(|| last * 5.0 * eta, || last * eta * 5.0)) * half]
 }
 
 #[cfg(test)]
