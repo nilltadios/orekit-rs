@@ -47,15 +47,18 @@ pub(super) struct Partials<'a> {
     pub factor: [[f64; 6]; 3],
     /// With respect to the parameters.
     pub columns: [[f64; 3]; 16],
+    /// How the rate of change of the mass changes with the parameters.
+    pub flow: [f64; 16],
     work: HessianWork,
 }
 
 impl<'a> Partials<'a> {
-    pub fn new(parameters: &'a [Parameter]) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], work: HessianWork::default() } }
+    pub fn new(parameters: &'a [Parameter]) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], work: HessianWork::default() } }
 
     pub fn reset(&mut self) {
         self.factor = [[0.0; 6]; 3];
         self.columns = [[0.0; 3]; 16];
+        self.flow = [0.0; 16];
     }
 
     /// Adds an acceleration whose first `S` variables are position (and velocity), and the last one `parameter`.
@@ -77,6 +80,9 @@ impl<'a> Partials<'a> {
         let Some(Triple(a)) = model.varied(&x, ground, seasons) else { return };
         for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
         for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }
+        if let Force::Engine(e) = model {
+            for (sum, d) in self.flow.iter_mut().zip(&e.flow_varied(&x).d[6..]) { *sum += d; }
+        }
     }
 }
 
@@ -112,6 +118,10 @@ impl Along for Partials<'_> {
             let relative = Triple(relative.0.map(|c| Gradient::<1>::constant(c.v)));
             let k = relative.norm() * (Gradient::constant(rho.v) * (Gradient::variable(0, 1.0) * drag.coefficient) * (drag.area / 2.0)) / Gradient::constant(mass);
             relative.scale(k).0.map(|a| a.d[0])
+        });
+        self.add_column(Parameter::Mass, || {
+            let k = Gradient::constant((relative.norm() * (rho * coefficient * (drag.area / 2.0))).v) / Gradient::<1>::variable(0, mass);
+            relative.0.map(|c| (Gradient::constant(c.v) * k).d[0])
         });
         drag.push(rho.v, fixed, v, mass, spin)
     }
@@ -162,15 +172,23 @@ impl Along for Partials<'_> {
             let factor = Gradient::<1>::variable(0, 1.0) * (1.0 / mass) * light.area * light.reflection;
             flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
         });
+        self.add_column(Parameter::Mass, || {
+            let factor = Gradient::<1>::variable(0, mass).inverse() * light.area * light.reflection;
+            flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
+        });
     }
 
     fn thrust(&mut self, i: usize, burn: &Burn, [p, v]: [Vector3; 2], mass: f64, to_earth: Rotation) {
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
         let rotation = pointing::attitude(&burn.attitude, p, v, to_earth, false);
-        let a = if norm.v == 0.0 { vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation) }
-            else { vector.normalize().rotate_back(rotation).scale(norm / Gradient::constant(mass)) };
-        self.add::<6, 7>(a, Parameter::Thrust(i));
+        if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), Parameter::Thrust(i)); }
+        let direction = vector.normalize().rotate_back(rotation);
+        self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), Parameter::Thrust(i));
+        self.add_column(Parameter::Mass, || {
+            let k = Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass);
+            direction.0.map(|c| (Gradient::constant(c.v) * k).d[0])
+        });
     }
 
     fn more(&mut self, i: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) {

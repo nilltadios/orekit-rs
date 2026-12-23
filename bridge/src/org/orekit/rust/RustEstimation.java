@@ -94,6 +94,7 @@ public final class RustEstimation {
             MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + k + (6 + k) * (6 + k)), 8);
             var result = RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
                 iterations[0] = (int) FIT.invokeExact(c.handle, s, job, wanted, given, method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
+                if (iterations[0] == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
                 return 0;
             });
             double[] numbers = summary.toArray(JAVA_DOUBLE);
@@ -131,7 +132,9 @@ public final class RustEstimation {
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, IntStream.range(0, 2).mapToObj(i -> i == 0 ? covariance : noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
             MemorySegment numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, out, better) == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
+                int bad = (int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, out, better);
+                if (bad == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
+                if (bad == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
                 return 0;
             });
             return new Smoothed(rows(out, all.size(), each), smooth ? rows(better, all.size() + 1, smoothed) : null);

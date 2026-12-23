@@ -114,7 +114,11 @@ public final class RustPropagation {
         }
     }
 
-    /** What runs the propagations. Its result is negative if it refuses the settings (-1), the manoeuvres (-2), the parameters (-3) or the forces (-4). */
+    /** Rust gives no derivatives that differ from Orekit's. */
+    static final String NO_DERIVATIVES = "Orekit's derivatives of these forces are not known here: they have shadows that turn with the Moon, engines that events start, or more than two parameters "
+        + "of the drag of one force (one in a fit or an extended filter), for which Orekit computes the density in another way";
+
+    /** What runs the propagations. Its result is negative if it refuses the settings (-1), the manoeuvres (-2), the parameters (-3), the forces (-4) or their derivatives (-5). */
     interface Call { long run(MemorySegment settings, long n, MemorySegment jobs, long m, MemorySegment epochs, MemorySegment out, MemorySegment calls) throws Throwable; }
 
     /** The settings as Rust reads them. */
@@ -158,7 +162,7 @@ public final class RustPropagation {
             }
             MemorySegment epochs = RustTles.epochs(arena, dates);
             long failed = call.run(t, n, s, m, epochs, out, calls);
-            if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : failed == -2 ? "unknown manoeuvre" : failed == -4 ? "unknown force, or no ephemeris for it" : "unknown or too many parameters");
+            if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : failed == -2 ? "unknown manoeuvre" : failed == -5 ? NO_DERIVATIVES : failed == -4 ? "unknown force, or no ephemeris for it" : "unknown or too many parameters");
             double[][] last = new double[n][];
             double[][][] sampled = new double[n][m][];
             for (int i = 0; i < n; i++) {

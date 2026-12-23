@@ -35,13 +35,13 @@ impl Panels<'_> {
             let with = dot * panel.area * (panel.reflection - 1.0) / pressure;
             force = Triple::combine3([Gradient::ONE, across, with], [force, normal, flux]);
         }
-        force.scale(Gradient::constant(1.0 / x.at.mass)).rotate_back(x.attitude)
+        force.scale(x.mass().inverse()).rotate_back(x.attitude)
     }
 
     fn blown_varied<const N: usize>(&self, x: &Varied<N>, factor: Gradient<N>, density: Gradient<N>, wind: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
         let v2 = wind.norm_sq();
         let flow = wind.scale(v2.sqrt().inverse()).rotate(x.attitude);
-        let k = density * factor * v2 / Gradient::constant(x.at.mass * 2.0);
+        let k = density * factor * v2 / (x.mass() * 2.0);
         let mut sum = Triple::from(crate::math::Vector3::ZERO);
         for panel in &self.panels {
             let normal = panel.facing.varied(x);
@@ -58,7 +58,7 @@ impl Panels<'_> {
 impl Craft<'_> {
     pub(super) fn varied<const N: usize>(&self, x: &Varied<N>, flux: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
         let (factor, area, surface) = match self { Self::Sphere { factor, area, surface } => (factor, area, surface), Self::Panels(p) => return p.lit_varied(x, flux) };
-        let (factor, per_mass) = (x.parameter(LightFactor, *factor), 1.0 / x.at.mass);
+        let (factor, per_mass) = (x.parameter(LightFactor, *factor), x.mass().inverse());
         let part = |parameter: Parameter, value| x.parameter(parameter, value);
         flux.scale(match *surface {
             Surface::Single { reflection } => factor * per_mass * *area * part(ReflectionCoefficient, reflection),
@@ -81,7 +81,7 @@ impl Hull<'_> {
         match self {
             Self::Sphere { factor, area, coefficient } => {
                 let k = part(0, *factor) * part(1, *coefficient);
-                wind.scale(wind.norm() * (density * k * (area / 2.0)) / Gradient::constant(x.at.mass))
+                wind.scale(wind.norm() * (density * k * (area / 2.0)) / x.mass())
             }
             Self::Panels(p) => p.blown_varied(x, part(0, p.factor), density, wind),
         }

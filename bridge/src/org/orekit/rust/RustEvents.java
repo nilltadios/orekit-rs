@@ -332,7 +332,7 @@ public final class RustEvents {
 
     /** Copies events and frees them. */
     private static List<Event> take(MemorySegment found, MemorySegment count) throws Throwable {
-        if (found.address() == 0) throw new IllegalArgumentException("these detectors cannot be used here");
+        if (found.address() == 0) throw new IllegalArgumentException(count.get(JAVA_LONG, 0) == -5 ? RustPropagation.NO_DERIVATIVES : "these detectors cannot be used here");
         long size = count.get(JAVA_LONG, 0);
         MemorySegment e = found.reinterpret(40 * size);
         List<Event> out = new ArrayList<>(FastMath.toIntExact(size));

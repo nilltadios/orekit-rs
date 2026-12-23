@@ -31,6 +31,7 @@ impl<const N: usize> Varied<'_, N> {
     fn parameter(&self, parameter: Parameter, value: f64) -> Gradient<N> {
         self.parameters.iter().position(|&p| p == parameter).map_or(Gradient::constant(value), |j| Gradient::variable(6 + j, value))
     }
+    fn mass(&self) -> Gradient<N> { self.parameter(Parameter::Mass, self.at.mass) }
     /// The same for parameter `k` of this force alone.
     fn own(&self, k: usize, value: f64) -> Gradient<N> { self.parameter(Parameter::Own { force: self.force, k }, value) }
 }
@@ -118,8 +119,8 @@ impl Force<'_> {
     }
 
     /// Whether Orekit's derivatives of this force are known here. Not where its shadows turn with the Moon, nor for engines started by something
-    /// else than dates, nor for more than two parameters of the drag, or one if Orekit has derivatives by the mass too, as in orbit determination:
-    /// it takes the change of the density from another formula then (NEW-4 in docs/UPSTREAM-FINDINGS.md).
+    /// else than dates, nor for more than two parameters of the drag: Orekit takes the change of the density from another formula then (NEW-4 in
+    /// docs/UPSTREAM-FINDINGS.md). If it has derivatives by the `mass` too, as in orbit determination, it does so for more than one.
     pub(crate) fn differentiable(&self, number: usize, parameters: &[Parameter], mass: bool) -> bool {
         match self {
             Self::Light(Light { shadow: Shadow::Limbs(all), .. }) => all.iter().all(|h| h.place != Place::Moon),
@@ -220,9 +221,17 @@ impl Empirical {
 }
 
 impl Engine {
-    fn varied<const N: usize>(&self, x: &Varied<N>, earth: Rotation) -> Triple<Gradient<N>> {
-        let q = self.attitude.as_ref().map_or(x.attitude, |law| pointing::attitude(law, x.at.p, x.at.v, earth, false));
-        let vector = match &self.thrust {
+    /// How fast the mass changes while it burns.
+    pub(crate) fn flow_varied<const N: usize>(&self, x: &Varied<N>) -> Gradient<N> {
+        match self.thrust {
+            Thrust::Basic { flow, .. } => x.own(1, flow),
+            Thrust::Spherical { flow, .. } => self.vector(x).norm() * flow,
+            _ => Gradient::constant(self.flow(x.at.date)),
+        }
+    }
+
+    fn vector<const N: usize>(&self, x: &Varied<N>) -> Triple<Gradient<N>> {
+        match &self.thrust {
             Thrust::Basic { unit, thrust, .. } => Triple::from(*unit).scale(x.own(0, *thrust)),
             Thrust::Scaled { nominal: n, factors: f, .. } => Triple([x.own(0, f.x) * n.x, x.own(1, f.y) * n.y, x.own(2, f.z) * n.z]),
             Thrust::Spherical { thrust, alpha, delta, .. } => {
@@ -230,9 +239,14 @@ impl Engine {
                 Triple([ca * cd, sa * cd, sd]).scale(x.own(0, *thrust))
             }
             Thrust::Profile { .. } => self.thrust.at(x.at.date).into(),
-        };
+        }
+    }
+
+    fn varied<const N: usize>(&self, x: &Varied<N>, earth: Rotation) -> Triple<Gradient<N>> {
+        let q = self.attitude.as_ref().map_or(x.attitude, |law| pointing::attitude(law, x.at.p, x.at.v, earth, false));
+        let vector = self.vector(x);
         let norm = vector.norm();
-        if norm.v == 0.0 { return vector.scale(Gradient::constant(1.0 / x.at.mass)).rotate_back(q); }
-        vector.normalize().rotate_back(q).scale(norm / Gradient::constant(x.at.mass))
+        if norm.v == 0.0 { return vector.scale(x.mass().inverse()).rotate_back(q); }
+        vector.normalize().rotate_back(q).scale(norm / x.mass())
     }
 }

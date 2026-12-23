@@ -420,7 +420,7 @@ impl<'a> Shared<'a> {
 }
 
 /// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, and with derivatives and detectors looking for events if wanted. Returns -4 if the less common
-/// forces are not understood.
+/// forces are not understood, and -5 if Orekit's derivatives of one of them are not known here.
 #[allow(clippy::too_many_arguments)]
 unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch, out: *mut [f64; 7],
     calls: *mut i64, maneuvers: &[Maneuvers], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
@@ -430,6 +430,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
     let Some(more) = (unsafe { forces::read(ctx, set, n) }) else { return -4 };
+    if derivatives.as_ref().is_some_and(|d| more.iter().any(|m| !m.differentiable(d.parameters(), false))) { return -5; }
     let Some(shared) = Shared::new(ctx, set, jobs, &more) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }

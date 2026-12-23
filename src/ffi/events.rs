@@ -286,7 +286,8 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
     let rough = tables.as_ref().map(|g| Scene { grids: Some(g), ..scene });
     let watch = Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) };
     let derivatives = (!tangents.is_null()).then(|| unsafe { Derivatives::new(&parameters, n, dates, tangents) });
-    if unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, derivatives, Some(&watch)) } < 0 { return std::ptr::null_mut(); }
+    let failed = unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, derivatives, Some(&watch)) };
+    if failed < 0 { *count = failed; return std::ptr::null_mut(); }
     let mut rows = watch.rows.into_inner().unwrap();
     rows.sort_by_key(|r| r.satellite);
     hand_over(rows, count)

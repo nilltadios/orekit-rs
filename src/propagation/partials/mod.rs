@@ -40,6 +40,8 @@ pub enum Parameter {
     /// those of Orekit's `EpochDerivativesEquations`: of the Cartesian state whatever the variables, and without the jumps at the
     /// edges of the Earth's shadow.
     Epoch,
+    /// The mass at each date, for the accelerations alone. A propagation has no column for it, but orbit determination needs it to follow the mass.
+    Mass,
 }
 
 /// Derivatives at one date: how the variables that are integrated change with the start and with the parameters.
@@ -54,18 +56,25 @@ impl Tangent<'_> {
 }
 
 /// Orbit, then the matrix by rows, then the columns of the parameters.
-struct Variation<'a, 'w> { motion: Motion<'a, 'w>, partials: Partials<'a>, epoch: bool }
+///
+/// In orbit determination with engines, how the mass changes with the starting values and the parameters comes last. `mass` is then the number of
+/// [`Parameter::Mass`], the last one, which has no column.
+struct Variation<'a, 'w> { motion: Motion<'a, 'w>, partials: Partials<'a>, epoch: bool, mass: Option<usize> }
 
 impl<'a, 'w> Variation<'a, 'w> {
     fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
-        Self { motion, partials: Partials::new(parameters), epoch: parameters.contains(&Parameter::Epoch) }
+        Self { motion, partials: Partials::new(parameters), epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass) }
     }
 }
 
 const fn size(parameters: usize) -> usize { 7 + 36 + 6 * parameters }
+/// The same with the changes of the mass.
+const fn full_size(parameters: usize) -> usize { size(parameters) + 6 + parameters }
+/// Where the changes of the mass start.
+const fn tail(size: usize) -> usize { 43 + 6 * ((size - full_size(0)) / 7) }
 
 /// Where the matrix and each parameter start, and how many columns they have.
-fn columns<const N: usize>() -> impl Iterator<Item = (usize, usize)> { std::iter::once((7, 6)).chain((43..N).step_by(6).map(|c| (c, 1))) }
+fn columns(end: usize) -> impl Iterator<Item = (usize, usize)> { std::iter::once((7, 6)).chain((43..end).step_by(6).map(|c| (c, 1))) }
 
 fn orbit<const N: usize>(y: &[f64; N]) -> &State { y.first_chunk().expect("the orbit comes first") }
 
@@ -80,6 +89,19 @@ impl<const N: usize> Problem<N> for Variation<'_, '_> {
         let (matrix, columns) = slope[7..].split_at_mut(36);
         let (m, c) = y[7..].split_at(36);
         multiply::<6>(factor, m, matrix);
+        if let Some(mass) = self.mass {
+            let ((c, m), by_mass) = (c.split_at(tail(N) - 43), self.partials.columns[mass]);
+            let (columns, flow) = columns.split_at_mut(tail(N) - 43);
+            for i in 0..3 { for j in 0..6 { matrix[6 * (3 + i) + j] += by_mass[i] * m[j]; } }
+            for k in 0..mass {
+                let (part, extra) = (6 * k..6 * k + 6, self.partials.columns[k]);
+                let slope = &mut columns[part.clone()];
+                multiply::<1>(factor, &c[part], slope);
+                for i in 0..3 { slope[3 + i] = slope[3 + i] + by_mass[i] * m[6 + k] + extra[i]; }
+                flow[6 + k] = self.partials.flow[k];
+            }
+            return slope;
+        }
         for ((c, slope), extra) in c.chunks_exact(6).zip(columns.chunks_exact_mut(6)).zip(&self.partials.columns) {
             if self.epoch {
                 slope[..3].copy_from_slice(&c[3..]);
@@ -108,12 +130,16 @@ impl<const N: usize> Problem<N> for Variation<'_, '_> {
             t = date.since(self.motion.start);
             if let Some((jump, gradient)) = self.motion.jump(threshold, edge, date, &state) {
                 let old = y;
-                for (from, width) in columns::<N>() {
-                    for (i, jump) in jump.iter().enumerate() {
+                let tail = if self.mass.is_some() { tail(N) } else { N };
+                for (from, width) in columns(tail) {
+                    for (i, jump) in jump[..3].iter().enumerate() {
                         for j in 0..width {
                             y[from + (3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + jump * gradient[k] * old[from + k * width + j]);
                         }
                     }
+                }
+                for (mass, (from, width)) in y[tail..].iter_mut().zip((0..6).map(|j| (7 + j, 6)).chain((43..tail).step_by(6).map(|c| (c, 1)))) {
+                    *mass += (0..6).fold(0.0, |sum, k| sum + jump[3] * gradient[k] * old[from + k * width]);
                 }
             }
         }
@@ -154,11 +180,11 @@ impl Motion<'_, '_> {
     }
 
     /// What happens to the derivatives where a shadow ends, since a change of the start also changes when
-    /// that is: the change of the acceleration, and how much sooner the edge comes for a change of the state (s/m).
+    /// that is: the change of the acceleration and of the flow of propellant, and how much sooner the edge comes for a change of the state (s/m).
     ///
     /// Orekit takes the first over twice the accuracy of the date on both sides, so it is not zero though the force has no
     /// jump there.
-    fn jump(&mut self, threshold: f64, edge: Gradient<4>, date: Epoch, y: &State) -> Option<([f64; 3], [f64; 6])> {
+    fn jump(&mut self, threshold: f64, edge: Gradient<4>, date: Epoch, y: &State) -> Option<([f64; 4], [f64; 6])> {
         let forces = self.forces;
         let y = self.variables.to_cartesian(y, forces.mu)?;
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
@@ -221,7 +247,7 @@ impl Forces<'_> {
 
     /// Whether Orekit's derivatives with respect to these parameters, and to the mass if it has them, are known here.
     fn differentiable(&self, parameters: &[Parameter], mass: bool) -> bool {
-        self.more.is_none_or(|more| more.forces.iter().enumerate().all(|(i, f)| f.differentiable(i, parameters, mass)))
+        self.more.is_none_or(|more| more.differentiable(parameters, mass))
     }
 }
 
@@ -330,11 +356,23 @@ impl<'a, const N: usize> Course<'a, N> {
     }
 }
 
+/// The parameters and the mass, if there are engines whose flow may change with a parameter or at the edge of a shadow.
+fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>> {
+    forces.more.is_some_and(|m| m.burns()).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
+}
+
 /// Follows an orbit from `start` over all dates `wanted`, for which it goes to `from` first and then to `to`. `output` gets the date by
 /// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most eight parameters.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
+    if let Some(all) = with_mass(forces, parameters) {
+        return match parameters.len() {
+            0..=2 => follow_with::<{ full_size(2) }>(forces, &all, start, state, [from, to], steps, wanted, output),
+            3..=8 => follow_with::<{ full_size(8) }>(forces, &all, start, state, [from, to], steps, wanted, output),
+            _ => Err(Failure::TooManyParameters),
+        };
+    }
     match parameters.len() {
         0 => follow_with::<{ size(0) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         1 => follow_with::<{ size(1) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
@@ -357,6 +395,13 @@ fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start:
 /// Follows an orbit from `start` to `end` and gives `output` the same as [`follow`], for as many parameters. If the dates are equal, the rates are zero.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, output: impl FnOnce(Epoch, Snapshot)) -> Result<(), Failure> {
+    if let Some(all) = with_mass(forces, parameters) {
+        return match parameters.len() {
+            0..=2 => Course::<{ full_size(2) }>::new(forces, &all, start, state, steps).reach(end, output),
+            3..=8 => Course::<{ full_size(8) }>::new(forces, &all, start, state, steps).reach(end, output),
+            _ => Err(Failure::TooManyParameters),
+        };
+    }
     match parameters.len() {
         0 => Course::<{ size(0) }>::new(forces, parameters, start, state, steps).reach(end, output),
         1 => Course::<{ size(1) }>::new(forces, parameters, start, state, steps).reach(end, output),
@@ -389,7 +434,7 @@ fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &
     if epoch || variables == Variables::Cartesian { return Some(*y); }
     let jacobian = variables.jacobian(orbit(y), mu)?;
     let mut out = *y;
-    for (from, width) in columns::<N>() {
+    for (from, width) in columns(N) {
         for (i, row) in jacobian.iter().enumerate() {
             for j in 0..width { out[from + i * width + j] = (0..6).fold(0.0, |sum, k| sum + row[k] * y[from + k * width + j]); }
         }

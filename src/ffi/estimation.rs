@@ -27,10 +27,11 @@ pub struct Wanted { scale: f64, tolerance: f64, known: usize, parameters: *const
 #[repr(C)]
 pub struct Observations { count: usize, items: *const Measurement, observed: *const Observed, effects: Effects }
 
-/// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements, biases, corrections, manoeuvres, forces or parameters.
+/// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements, biases, corrections, manoeuvres, forces or parameters,
+/// and -8 if `derivatives` are needed and those of a force are not known here.
 /// # Safety
 /// The pointers must point to as many items as are counted.
-unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
+unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, derivatives: bool, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
     let (items, observed) = unsafe { (slice::from_raw_parts(given.items, given.count), slice::from_raw_parts(given.observed, given.count)) };
     let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale]| Guess::new(value, scale)).collect();
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
@@ -51,6 +52,7 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
     }).collect();
     let Some(observations) = observations else { return -5 };
     let (Some(more), Some(parameters)) = (unsafe { forces::read(ctx, set, 1) }, unsafe { partials::read(wanted.known, wanted.parameters) }) else { return -5 };
+    if derivatives && more.iter().any(|m| !m.differentiable(&parameters, true)) { return -8; }
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
     let plan = if wanted.maneuvers == 0 { &[] } else { unsafe { slice::from_raw_parts(wanted.plan, wanted.maneuvers) } };
     let Some(all) = collect(ctx, set, 1, plan) else { return -5 };
@@ -88,7 +90,7 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut 
     let method = if method == 0 { Method::GaussNewton } else { Method::LevenbergMarquardt };
     let limits = Limits { threshold, iterations: iterations.max(0) as usize, evaluations: evaluations.max(0) as usize };
     let mut state = job.state;
-    let result = unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
+    let result = unsafe { with_model(ctx, set, job, wanted, given, true, |model, observations| {
         let f = match fit(model, job.start, &job.state, observations, method, limits) { Ok(f) => f, Err(e) => return code(e) };
         state = f.state;
         for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
@@ -110,7 +112,7 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut 
 /// The pointers must point to as many items as are counted, `first` to 2 (6 + k)^2 numbers `out` to 19 + k + (6 + k)^2 for each measurement, and `smoothed` to (6 + k) (7 + k) for each measurement and the start.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, out: *mut f64, smoothed: *mut f64) -> i32 {
-    unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
+    unsafe { with_model(ctx, set, job, wanted, given, spread.is_none(), |model, observations| {
         let k = model.unknown_parameters();
         let (n, each) = (6 + k, 19 + k + (6 + k) * (6 + k));
         let matrices: Vec<Vec<f64>> = slice::from_raw_parts(first, 2 * n * n).chunks(n).map(<[f64]>::to_vec).collect();

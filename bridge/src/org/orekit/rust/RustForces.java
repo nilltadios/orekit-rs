@@ -254,6 +254,7 @@ public final class RustForces {
             MemorySegment out = arena.allocate(8L * size * n * m, 8);
             long status = (long) DERIVATIVES.invokeExact(c.handle, RustPropagation.write(arena, set.with(List.of(forces))), (long) n, RustTles.epochs(arena, dates), rows(arena, states, 7),
                 (long) parameters.size(), arena.allocateFrom(JAVA_INT, parameters.stream().mapToInt(RustPartials.Parameter::id).toArray()), out);
+            if (status == -5) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
             if (status != 0) throw new IllegalArgumentException("unknown force or parameter, or no ephemeris or space weather for it");
             double[][][] d = new double[n][m][];
             for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) d[i][j] = out.asSlice(8L * size * (i * (long) m + j), 8L * size).toArray(JAVA_DOUBLE);

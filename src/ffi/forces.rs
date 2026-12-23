@@ -233,7 +233,7 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
 /// Derivatives of the same accelerations, for each state and force: 18 with respect to position and velocity, by rows for the components, and then 3 for each of
 /// `count` parameters, numbered as in `ffi::partials`. NaN where they are not known; -3 for unknown parameters.
 /// # Safety
-/// As above, with `parameters` pointing to `count` numbers and `out` to `(18 + 3 * count) * n` doubles for each force.
+/// As above; -5 if Orekit's derivatives of one of the forces are not known here. With `parameters` pointing to `count` numbers and `out` to `(18 + 3 * count) * n` doubles for each force.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settings, n: usize, epochs: *const Epoch, states: *const [f64; 7],
@@ -241,6 +241,7 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     let Some(parameters) = (unsafe { super::partials::read(count, parameters) }) else { return -3 };
     let Some(More { forces, scene }) = all.first().filter(|m| !m.forces.is_empty()) else { return 0 };
+    if forces.iter().enumerate().any(|(i, f)| !f.differentiable(i, &parameters, false)) { return -5; }
     let size = 18 + 3 * count;
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len() * size)) };
     let mut seasons = Seasons::default();
@@ -249,7 +250,6 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation) };
         for (i, (force, out)) in forces.iter().zip(out.chunks_exact_mut(size)).enumerate() {
-            if !force.differentiable(i, &parameters, false) { out.fill(f64::NAN); continue; }
             let (state, columns) = of_force(&parameters, i, force, &s, &scene.attitude, &ground, &mut seasons);
             for (o, d) in out.iter_mut().zip(state.as_flattened().iter().chain(columns.as_flattened())) { *o = *d; }
         }

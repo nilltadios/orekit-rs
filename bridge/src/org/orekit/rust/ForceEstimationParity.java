@@ -8,7 +8,9 @@ import org.orekit.attitudes.AttitudeProvider;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.measurements.*;
 import org.orekit.forces.ForceModel;
+import org.orekit.forces.drag.AbstractDragForceModel;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
+import org.orekit.forces.maneuvers.Maneuver;
 import org.orekit.forces.radiation.*;
 import org.orekit.frames.Frame;
 import org.orekit.orbits.*;
@@ -18,6 +20,7 @@ import org.orekit.rust.ForceParity.*;
 import org.orekit.rust.ForcePartialsParity.Names;
 import org.orekit.rust.RustEstimation.*;
 import org.orekit.rust.RustForces.More;
+import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.*;
 
@@ -39,6 +42,8 @@ public final class ForceEstimationParity {
             for (String kind : kinds) {
                 Both b = ForcePartialsParity.known(kind, r, around);
                 if (!names.fits(b.java())) continue;
+                // Rust counts these from their values, which were set after the model was made
+                for (var d : b.java().getParametersDrivers()) if (d.getName().startsWith("spherical")) d.setReferenceValue(d.getValue());
                 names.add(forces.size(), b.java());
                 forces.add(b);
                 all.add(b.java());
@@ -155,6 +160,60 @@ public final class ForceEstimationParity {
         for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (cases - parameters[1]) + " cases", bad[way], all[way], String.format(" (Orekit throws in %d)", none[way]));
     }
 
+    /** Rust says so where it cannot give Orekit's derivatives, and in no other case. */
+    static void refusals(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
+        String[] ways = {"matrices", "matrices with a detector", "derivatives of one force", "fit", "extended filter", "unscented filter"};
+        long[] seeds = new SplittableRandom(78).longs(cases).toArray();
+        long[][] counts = new long[ways.length][3];
+        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+            SplittableRandom r = new SplittableRandom(seeds[i]);
+            CartesianOrbit o = PropagationParity.orbit(r, DATE.shiftedBy(r.nextDouble() * 1e6), field.getMu());
+            AbsoluteDate start = o.getDate(), end = start.shiftedBy(60);
+            Both b = draw(ForceParity.KINDS.get(i % ForceParity.KINDS.size()), r, new Around(o, start, 6000));
+            Names names = new Names();
+            names.add(0, b.java());
+            List<String> chosen = names.choose(r, 6, List.of(b.java()), 6).stream().filter(n -> !n.endsWith("attraction coefficient")).sorted().toList();
+            List<Parameter> parameters = chosen.stream().map(names.ids::get).toList();
+            boolean never = b.java() instanceof SolarRadiationPressure && b.name().isEmpty() && ForceParity.KINDS.get(i % ForceParity.KINDS.size()).endsWith("ellipsoid")
+                || b.java() instanceof Maneuver && !List.of("between dates", "in intervals").contains(b.name());
+            int air = b.java() instanceof AbstractDragForceModel ? chosen.size() : 0;
+            var law = RustManeuvers.Law.of(law(r));
+            var more = More.of(law, List.of(b.rust()));
+            var settings = new RustPropagation.Settings(null, planets, Set.of(), false, null, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
+            var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, OrbitParamsType.CARTESIAN), end, 0, 1.3, 0, 0);
+            var model = new Model(parameters, List.of(), new double[0][], 10, 1);
+            List<Observation> seen = IntStream.rangeClosed(1, 4).mapToObj(k -> new Observation(start.shiftedBy(12 * k), null, null, PropagationParity.values(o.shiftedBy(12.0 * k).getPVCoordinates()),
+                new double[] {1, 1, 1, 1, 1, 1}, new double[] {1, 1, 1, 1, 1, 1}, new int[] {-1, -1, -1, -1, -1, -1}, null, null)).toList();
+            int n = 6 + chosen.size();
+            double[][] covariance = new double[n][n];
+            for (int k = 0; k < n; k++) covariance[k][k] = 1e-4;
+            var all = settings.with(List.of(more));
+            var date = new RustEvents.Detector(RustEvents.Measure.date(end));
+            for (int way = 0; way < ways.length; way++) {
+                boolean expected = way < 5 && (never || air > (way < 3 ? 2 : 1)), refused = false;
+                String reason = "";
+                try {
+                    switch (way) {
+                        case 0 -> RustPartials.run(ctx, all, List.of(job), List.of(), parameters);
+                        case 1 -> RustEvents.propagate(new RustEvents.Scene(ctx, EventParity.earth, planets).with(law), all, List.of(job), null, List.of(date), List.of(), parameters);
+                        case 2 -> RustForces.derivatives(ctx, settings, more, List.of(start), new double[][] {values(o, 500)}, parameters);
+                        case 3 -> RustEstimation.fit(ctx, all, job, model, seen, Method.GAUSS_NEWTON, 1e-3, 3, 3);
+                        default -> RustEstimation.filter(ctx, all, job, model, seen, way == 4 ? null : new Spread(1, 2, 0), covariance, new double[n][n]);
+                    }
+                } catch (IllegalArgumentException e) {
+                    refused = e.getMessage().equals(RustPropagation.NO_DERIVATIVES);
+                    if (!refused) reason = e.getMessage();
+                }
+                synchronized (counts) {
+                    counts[way][0]++;
+                    if (expected) counts[way][1]++;
+                    if ((refused != expected || !reason.isEmpty()) && counts[way][2]++ < 3) System.out.printf("     case %d, %s %s, %s, %s: refused %b, expected %b %s%n", i, ForceParity.KINDS.get(i % ForceParity.KINDS.size()), b.name(), chosen, ways[way], refused, expected, reason);
+                }
+            }
+        });
+        for (int way = 0; way < ways.length; way++) report("refused, " + ways[way], counts[way][2], counts[way][0], String.format(" (%d of the cases to be refused)", counts[way][1]));
+    }
+
     /** A position, or position and velocity, for Orekit. */
     static ObservedMeasurement<?> observed(Observation o) {
         double[] v = o.value();
@@ -171,6 +230,9 @@ public final class ForceEstimationParity {
 
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
-        ForceParity.compare((ctx, planets, field, gravity) -> compare(ctx, planets, field, cases));
+        ForceParity.compare((ctx, planets, field, gravity) -> {
+            refusals(ctx, planets, field, 50 * ForceParity.KINDS.size());
+            compare(ctx, planets, field, cases);
+        });
     }
 }

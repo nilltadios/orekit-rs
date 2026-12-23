@@ -69,6 +69,11 @@ impl<'a> More<'a> {
         self.forces.iter().enumerate().find_map(|(i, f)| f.adjustable(i).into_iter().find(|a| a.parameter == parameter))
     }
 
+    /// Whether Orekit's derivatives with respect to these parameters, and to the mass if it has them, are known here.
+    pub(crate) fn differentiable(&self, parameters: &[Parameter], mass: bool) -> bool {
+        self.forces.iter().enumerate().all(|(i, f)| f.differentiable(i, parameters, mass))
+    }
+
     /// Changes a parameter of all forces that have it.
     pub(crate) fn adjust(&mut self, parameter: Parameter, value: f64) {
         for (i, f) in self.forces.iter_mut().enumerate() { f.adjust(i, parameter, value); }
