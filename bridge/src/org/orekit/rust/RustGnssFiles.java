@@ -53,6 +53,11 @@ public final class RustGnssFiles implements AutoCloseable {
     private static final MethodHandle COMBINE = Native.bind("orekit_rs_combinations",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG));
 
+    private static final MethodHandle SET_VERSION = Native.bind("orekit_rs_gnss_file_set_version", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE));
+    private static final MethodHandle WRITE = Native.bind("orekit_rs_gnss_file_write",
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle FREE_TEXT = Native.bind("orekit_rs_text_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
+
     private final Arena arena = Arena.ofShared();
     final MemorySegment handle;
 
@@ -153,6 +158,35 @@ public final class RustGnssFiles implements AutoCloseable {
 
     private int find(int table, int item, AbsoluteDate date) {
         try { return (int) SINEX_FIND.invokeExact(handle, table, (long) item, date.getSeconds(), date.getAttoSeconds()); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Sets the format version in which {@link #write} writes observations or clocks. */
+    public void setVersion(double version) {
+        try { SET_VERSION.invokeExact(handle, version); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * Writes observations or clocks, as {@code RinexObservationWriter} and {@code RinexClockWriter}, with the systems in the order of the file.
+     * The clock of the receiver, for observations, is a polynomial of the time since a date, as in {@code PolynomialClockModel}; without
+     * coefficients there is none.
+     */
+    public byte[] write(RustContext context, AbsoluteDate reference, double... clock) throws IOException {
+        try (Arena local = Arena.ofConfined()) {
+            MemorySegment date = reference == null ? local.allocate(16, 8) : local.allocateFrom(JAVA_LONG, reference.getSeconds(), reference.getAttoSeconds());
+            MemorySegment terms = local.allocateFrom(JAVA_DOUBLE, clock), length = local.allocate(JAVA_LONG), reason = local.allocate(400), text;
+            try { text = (MemorySegment) WRITE.invokeExact(context.handle, handle, date, terms, (long) clock.length, length, reason, reason.byteSize()); }
+            catch (Throwable t) { throw new IllegalStateException(t); }
+            return take(text, length, reason);
+        }
+    }
+
+    /** Copies a text written in Rust and frees it. */
+    static byte[] take(MemorySegment text, MemorySegment length, MemorySegment reason) throws IOException {
+        if (text.address() == 0) throw new IOException(reason.getString(0, StandardCharsets.UTF_8));
+        long n = length.get(JAVA_LONG, 0);
+        byte[] copy = text.reinterpret(n).toArray(JAVA_BYTE);
+        try { FREE_TEXT.invokeExact(text, n); } catch (Throwable t) { throw new IllegalStateException(t); }
+        return copy;
     }
 
     private static String unescape(String s) {

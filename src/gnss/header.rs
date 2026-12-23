@@ -161,7 +161,13 @@ impl<'a> FileScale<'a> {
             Self::Beidou => Scale::Beidou.to_epoch(date),
             Self::Tai => Scale::Tai.to_epoch(date),
             Self::Utc(utc) => Scale::Utc(utc).to_epoch(date),
-            Self::Glonass(utc) => Scale::Utc(utc).to_epoch_from(date, 180),
+            Self::Glonass(utc) => {
+                // as in Orekit, second 60 is already the next minute, so dates within a leap second come out one second late
+                let in_day = TimeOffset::new(60 * (60 * date.hour as i64 + date.minute as i64 - 180), 0) + date.second;
+                let (day, seconds) = (in_day.seconds.div_euclid(86400) as i32, in_day.seconds.rem_euclid(86400));
+                Scale::Utc(utc).to_epoch(&DateTime { date: Date::from_j2000_day(date.date.j2000_day() + day), hour: (seconds / 3600) as i32,
+                    minute: (seconds % 3600 / 60) as i32, second: TimeOffset::new(seconds % 60, in_day.attos) })
+            }
         })
     }
 }

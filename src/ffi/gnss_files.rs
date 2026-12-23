@@ -5,7 +5,7 @@ use crate::gnss::clock::ClockFile;
 use crate::gnss::combination::{Combination, Combined};
 use crate::gnss::observation::{uncompress, Observations};
 use crate::gnss::sinex::{BiasFile, Sinex};
-use crate::gnss::Records;
+use crate::gnss::{push_decimal, push_scientific, Records};
 use crate::math::Vector3;
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
@@ -85,6 +85,61 @@ pub extern "C" fn orekit_rs_gnss_file_table(file: &GnssFile, table: i32, size: &
     };
     *size = bytes as i64;
     start
+}
+
+/// Sets the format version in which a file with observations or clocks is written.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_gnss_file_set_version(file: &mut GnssFile, version: f64) {
+    match file { GnssFile::Observations(f) => f.header.version = version, GnssFile::Clocks(f) => f.header.version = version, _ => {} }
+}
+
+/// Writes a file with observations or clocks. The clock of the receiver, for observations, is a polynomial of the time (s) since a date
+/// with `terms` coefficients, or none. Returns the text, to be freed with `orekit_rs_text_free`, and its length; on failure null, and the
+/// reason, cut to `room` bytes and followed by a zero.
+/// # Safety
+/// `clock` must point to `terms` numbers and `reason` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gnss_file_write(ctx: &Context, file: &GnssFile, reference: &Epoch, clock: *const f64, terms: usize, length: &mut i64, reason: *mut u8,
+    room: usize) -> *mut u8 {
+    let clock = if terms == 0 { &[] } else { unsafe { slice::from_raw_parts(clock, terms) } };
+    let bias = |date: Epoch| { let t = date.since(*reference); clock.iter().rev().copied().reduce(|sum, c| t * sum + c).unwrap_or(0.0) };
+    let utc = &ctx.earth.utc;
+    let text = match file {
+        GnssFile::Observations(f) => f.write(utc, if terms > 0 { Some(&bias) } else { None }),
+        GnssFile::Clocks(f) => f.write(utc),
+        _ => Err("files of this kind cannot be written".into()),
+    };
+    unsafe { hand_over(text, length, reason, room) }
+}
+
+/// Gives a text to the caller, or the reason why there is none.
+/// # Safety
+/// `reason` must point to `room` bytes.
+pub(super) unsafe fn hand_over(text: Result<String, String>, length: &mut i64, reason: *mut u8, room: usize) -> *mut u8 {
+    match text {
+        Ok(text) => { *length = text.len() as i64; Box::into_raw(text.into_boxed_str().into_boxed_bytes()).cast() }
+        Err(why) => { unsafe { explain(&why, reason, room); } std::ptr::null_mut() }
+    }
+}
+
+/// # Safety
+/// `text` must be a text of `length` bytes from this library and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_text_free(text: *mut u8, length: usize) { drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(text, length)) }); }
+
+/// Writes numbers with the quick formatters, a line for each: in `width` characters with `precision` digits after the point, or with an
+/// exponent if `precision` is negative (`-` if that is not possible). Returns the length of the text, of which `room` bytes are written.
+/// # Safety
+/// `values` must point to `n` numbers and `out` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_format(width: i32, precision: i32, n: usize, values: *const f64, out: *mut u8, room: usize) -> i64 {
+    let mut text = String::new();
+    for &x in unsafe { slice::from_raw_parts(values, n) } {
+        if precision >= 0 { push_decimal(&mut text, x, width as usize, precision as usize); }
+        else if push_scientific(&mut text, x, width as usize).is_none() { text.push('-'); }
+        text.push('\n');
+    }
+    unsafe { give(&text, out, room) }
 }
 
 /// Uncompresses a Hatanaka compressed file into `out`, cut to `room` bytes. Returns the length of the whole text, or -1 after writing the
