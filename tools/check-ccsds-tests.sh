@@ -36,7 +36,7 @@ try "$c ACM" src/ccsds/turn.rs "let k = s.divide(norm);" "let k = s * norm.recip
 try "$c ACM" src/ccsds/acm.rs "(true, true) => start >= old" "(true, true) => start <= old"
 try "$c NDM" src/ccsds/ndm.rs "ndm.comments.push(normalized(&comment))" "ndm.comments.insert(0, normalized(&comment))"
 try "$c OPM" src/ccsds/write.rs "self.number(label, v / scale, &unit)" "self.number(label, v * (1.0 / scale), &unit)"
-try "$c CDM" src/ccsds/units.rs "Fraction(1, 2) => \"**0.5\".into()" "Fraction(1, 2) => \"**.5\".into()"
+try "$c CDM" src/units.rs "Fraction(1, 2) => \"**0.5\".into()" "Fraction(1, 2) => \"**.5\".into()"
 try "$c AEM" src/ccsds/aem.rs "*v /= unit" "*v *= 1.0 / unit"
 try "$c APM" src/ccsds/apm.rs "(\"IXY\", \"I12\")" "(\"IXY\", \"I21\")"
 try "$c OCM" src/ccsds/ocm.rs "push_value(&mut out.text, v / u.scale)" "push_value(&mut out.text, v * (1.0 / u.scale))"

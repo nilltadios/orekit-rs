@@ -16,6 +16,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
   [[ $test == EphemerisFile ]] && cases=40
+  [[ $test == Units ]] && cases=50000
+  [[ $test == TimeFiles ]] && cases=4000
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -211,4 +213,23 @@ try GravityFile $m "d * (1.0 / JULIAN_YEAR)" "d / JULIAN_YEAR"
 try GravityFile $m "hour: 12, minute: 0" "hour: 0, minute: 0"
 try GravityFile $m "*place != [0.0; 2]" "true"
 try GravityFile $m "before.len() < 2 &&" ""
+m=src/units.rs
+try Units $m "Fraction(1, 2) => t.scale.sqrt()" "Fraction(1, 2) => fast::pow(t.scale, 0.5)"
+try Units $m "scale: 1.0 / t.scale" "scale: t.scale"
+try Units $m "3 => fast::cbrt(s)" "3 => fast::pow(s, 1.0 / 3.0)"
+try Units $m "factor: from.scale / to.scale" "factor: from.scale * (1.0 / to.scale)"
+try Units $m "'\\u{a0}' | " ""
+m=src/time/leaps.rs
+try TimeFiles $m "unwrap_or(start.year)" "or(from_year)?"
+try TimeFiles $m "take_while(|j| **j <= first)" "take_while(|j| **j < first)"
+try TimeFiles $m "(b.1 - a.1).abs() > 0.5" "(b.1 - a.1) > 0.5"
+try TimeFiles $m "julian?.ceil()" "julian?.floor()"
+m=src/time/codes.rs
+try TimeFiles $m "b as i64 * n / d" "b as i64 * (n / d)"
+try TimeFiles $m "(time.seconds / 60).min(1439)" "(time.seconds / 60)"
+try TimeFiles $m "last.j2000_day() + number(&time[2..4])" "last.j2000_day() + 1 + number(&time[2..4])"
+m=src/compress.rs
+try TimeFiles $m "FIRST + table.entries.len() >= 1 << codes.width" "FIRST + table.entries.len() > 1 << codes.width"
+try TimeFiles $m ".div_ceil(group) * group" ".div_ceil(8) * 8"
+try TimeFiles $m "table.entries.len() < table.room" "table.entries.len() + 1 < table.room"
 exit $missed

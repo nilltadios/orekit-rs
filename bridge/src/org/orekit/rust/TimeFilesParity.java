@@ -193,12 +193,15 @@ public final class TimeFilesParity {
     }
 
     /** A file as made by {@code compress}, with codes of up to {@code longest} bits. When its table is full, or before that with some chance, it begins anew. */
-    static byte[] compressed(byte[] content, int longest, SplittableRandom r, int chance) {
+    static byte[] compressed(byte[] content, int longest, SplittableRandom r, int chance) { return compressed(content, longest, r, chance, 257); }
+
+    /** The first code of a string is 257, or 256 without block mode ({@code compress -C}), which never begins anew. */
+    static byte[] compressed(byte[] content, int longest, SplittableRandom r, int chance, int first) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        out.writeBytes(new byte[] {0x1F, (byte) 0x9D, (byte) (0x80 | longest)});
+        out.writeBytes(new byte[] {0x1F, (byte) 0x9D, (byte) ((first == 257 ? 0x80 : 0) | longest)});
         Map<List<Integer>, Integer> table = new HashMap<>();
         BitSet bits = new BitSet();
-        int width = 9, bit = 0, start = 0, made = 0, next = 257, code = -1;
+        int width = 9, bit = 0, start = 0, made = 0, next = first, code = -1;
         for (int i = 0; i <= content.length; i++) {
             int b = i < content.length ? content[i] & 0xFF : -1;
             Integer longer = code < 0 ? Integer.valueOf(b) : table.get(List.of(code, b));
@@ -209,13 +212,13 @@ public final class TimeFilesParity {
             // the reader knows a string only one code later
             if (next < 1 << longest) table.put(List.of(code, b), next++);
             boolean full = next == 1 << longest;
-            if (++made > 1 && next - 1 > (1 << width) - 1 && width < longest) { width++; start = bit; }
-            if (r.nextInt(full ? 40 : chance) == 0) {
+            if (++made > 1 && next - 1 > (1 << width) - 1 && width < longest) { bit = start + Math.ceilDiv(bit - start, 8 * width) * 8 * width; width++; start = bit; }
+            if (first == 257 && r.nextInt(full ? 40 : chance) == 0) {
                 for (int k = 0; k < width; k++) bits.set(bit + k, (256 >> k & 1) != 0);
                 bit += width;
                 bit = start + Math.ceilDiv(bit - start, 8 * width) * 8 * width;
                 table.clear();
-                width = 9; start = bit; made = 0; next = 257;
+                width = 9; start = bit; made = 0; next = first;
             }
             code = b;
         }

@@ -412,7 +412,36 @@ propagation by 17% of its variation, for eccentricities from 0.01 to 0.4; for J3
 
 The mean elements are not affected. The port copies all of this.
 
+## Units, times and compressed files
+
+Numbered from NEW-1 again, for a second round of numbers. The port copies NEW-3 and NEW-8 of this section and points as in NEW-1, refuses the numbers of NEW-1 that
+are too large, the files of NEW-5 and NEW-7 and codes as in NEW-4, and has nothing like NEW-2 and NEW-6.
+
+**NEW-1. `Unit.parse` misreads numbers without a message.** A point is a multiplication sign, so `2.5m` is 10 m, and `10.5 km` is 50 km. Whole numbers of more than 31 bits
+overflow: `4294967297 m` is 1 m.
+
+**NEW-3. Calendar segmented time codes are read as binary numbers.** CCSDS 301.0-B-4 has two decimal digits in each byte. The code `20 24 12 31 23 59 58` (hexadecimal) for
+2024-12-31T23:59:58 is refused for its month, 18, and `07 E8 0C 1F 17 3B 3A` is read as that date.
+
+**NEW-5. Some files made by `compress` cannot be read.** `UnixCompressFilter` ends in "file is corrupted" for files made with at most 12 or 14 bits (`compress -b 12`) once their
+table has been cleared, and for all files made without block mode (`compress -C`). `gzip -dc` reads them. It skips a wrong number of bytes when the table is cleared at
+codes of 10 to 15 bits, and without block mode it takes the first new code for 257, not 256. The default, 16 bits in block mode, is read correctly.
+
+**NEW-6. The stream of `UnixCompressFilter` can seem to end too early.** `read()` without arguments gives bytes from 128 as negative numbers: 233 is -23, and 255 is
+-1, which means the end of the stream.
+
+**NEW-7. Leap seconds can be lost.** `UTCTAIHistoryFilesLoader` skips lines that it does not recognize. With `37 s` instead of `37s` in the last line of
+`UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same.
+
 ## Small or internal
+
+**NEW-2. Units can be equal and have different hash codes.** `deg/yr` from `Unit.parse` and from `Unit.divide` are equal, as scales may differ by one unit in the last
+place, but a `HashSet` keeps both.
+
+**NEW-4. Unsegmented time codes with more than 7 bytes for the fraction of a second,** which the extended preamble allows, end in an `ArrayIndexOutOfBoundsException`.
+
+**NEW-8. The unit `ER` has the dimension of an electric current.** `UnitsConverter` turns 5 `ER` into 5 `A` and refuses to turn them into kilometres.
+
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.

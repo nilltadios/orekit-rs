@@ -72,7 +72,7 @@ impl Utc {
         let (mut ut1, mut tai) = (BTreeMap::new(), BTreeMap::new());
         for text in texts { bulletin(text, &mut ut1, &mut tai)?; }
         let (&first, &known) = tai.first_key_value().ok_or("there is no bulletin")?;
-        let jumps: Vec<i32> = ut1.iter().zip(ut1.iter().skip(1)).filter(|(a, b)| (b.1 - a.1 as &f64).abs() > 0.5).map(|(_, b)| *b.0).collect();
+        let jumps: Vec<i32> = ut1.iter().zip(ut1.iter().skip(1)).filter(|(a, b)| (b.1 - a.1).abs() > 0.5).map(|(_, b)| *b.0).collect();
         let mut offset: i32 = known - jumps.iter().take_while(|j| **j <= first).count() as i32;
         let mut models: Vec<Model> = jumps.iter().map(|&j| { offset += 1; whole_seconds(Date::from_mjd(j), offset) }).collect();
         for (&day, &value) in &tai {
