@@ -379,6 +379,10 @@ axes follow the Sun's equator, but the velocity of the satellite in the frame of
 2024-03-01 it gives 2.8e-11 m/s2; with the motion of the Earth along the axes of GCRF, like the velocity, the same formula gives 4.1e-11 m/s2 in a direction
 10 degrees away. The port copies this.
 
+**NEW-3. JB2008 gets wrong solar indices when threads share their table.** `JB2008SpaceEnvironmentData` keeps the entries around the latest date in fields
+without protection, so that one thread interpolates between the entries of another. No error is raised. Of 200,000 values of F10 for hourly dates in 2024, read by
+several threads from one table, about a quarter differ from those read by one thread (52,296 in one run; it varies), the worst by 32,000 solar flux units.
+
 ## Small or internal
 
 **NEW-2. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration

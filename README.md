@@ -20,7 +20,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
 | Brouwer-Lyddane (with drag parameter M2) and Eckstein-Hechler models: mean elements, positions, velocities | `src/analytical` | `AnalyticalParity` |
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
-| Less common forces: Lense-Thirring and de Sitter relativity, J2 alone, inertial forces for the barycentre of the solar system or in the Earth-fixed frame, sunlight with other bodies in the way, a conical or a cylindrical shadow, light and heat from the Earth (Knocke), ECOM2 | `src/forces` | `ForceParity` |
+| Less common forces: Lense-Thirring and de Sitter relativity, J2 alone, inertial forces for the barycentre of the solar system or in the Earth-fixed frame, sunlight with other bodies in the way, a conical or a cylindrical shadow, light and heat from the Earth (Knocke), ECOM2; drag and light on a box with a solar array or on any panels, for the attitudes of manoeuvres; drag by any of the density models | `src/forces` | `ForceParity` |
 | Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
 | Ground coordinates, CSSI space weather, Harris-Priester and NRLMSISE-00 density, drag | `src/ellipsoid.rs`, `src/atmosphere` | `AtmosphereParity`, `PropagationParity` |
 | Troposphere: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis and modified Hopfield delays; Niell, global, Chao and Vienna 1 and 3 mapping functions; GPT, GPT2, GPT2w and GPT3 weather; VMF grids | `src/troposphere` | `TroposphereParity` |
@@ -79,7 +79,7 @@ Keep using Java for those.
 
 Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters, the
 ITU-R P.834 troposphere, SSR ionosphere, MSAFE solar activity files, and post-seismic and tectonic displacement. JB2006, JB2008, DTM2000 and the
-exponential model give densities but cannot be chosen for the drag of a propagation, and stations do not move with
+exponential model can only be chosen for the drag of `RustForces`, JB2006 with constant activity, and stations do not move with
 their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
 below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
 

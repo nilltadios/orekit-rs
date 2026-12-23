@@ -195,5 +195,16 @@ try Force $m "inner + 1.5 * self.resolution < horizon" "inner + self.resolution 
 try Force $m "if day > 0.0 {" "if day > -0.01 {"
 try Force $m "sum + (c * cosine + s * sine)" "sum + c * cosine + s * sine"
 try Force $m "(2 * i + first) as f64 * u" "u * (2 * i) as f64 + first as f64 * u"
+try Force $m "if lit.is_nan() { return" "if false { return"
+m=src/forces/craft.rs
+try Force $m "let v2 = wind.norm_sq();
+        let v = v2.sqrt();" "let v = wind.norm();
+        let v2 = v * v;"
+try Force $m "(panel.area * along / pressure) * (panel.reflection - 1.0)" "panel.area * along * (panel.reflection - 1.0) / pressure"
+try Force $m "PI * i as f64 * golden" "PI * golden * i as f64"
+try Force $m "(1.0 - panel.lift) * f.abs()" "f.abs() - panel.lift * f.abs()"
+try Force $m "x: y.cross(axis).normalize()" "x: normal.normalize()"
+try Force $m "if panel.two_sided && along > 0.0" "if along > 0.0"
+try Force src/atmosphere/mod.rs "Known::Table(t) => t.at(date)" "Known::Table(t) => t.at(date.shifted(1e-3))"
 try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
 exit $missed
