@@ -60,8 +60,8 @@ public final class CcsdsBench {
         if (f.kind() != Kind.APM && f.kind() != Kind.OCM) {
             Object message = CcsdsParity.java(f);
             try (RustCcsds r = CcsdsParity.rust(f)) {
-                java = best(() -> CcsdsParity.write(message));
-                rust = best(r::write);
+                java = best(() -> CcsdsParity.write(message, RustCcsds.Style.TEXT, 0));
+                rust = best(() -> r.write(RustCcsds.Style.TEXT, 0));
             }
             System.out.printf("; write %.3f ms, Rust %.3f ms (%.0fx)", java, rust, java / rust);
         }

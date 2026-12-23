@@ -1,4 +1,10 @@
-//! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files).
+//! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files), and frames that turn with them.
+mod frames;
+mod pairs;
+pub mod moon;
+pub mod poles;
+pub use frames::{BodyAxes, BodyFrame, Center};
+
 use crate::lof::Number;
 use crate::math::gradient::Gradient;
 use crate::math::Vector3;
@@ -26,6 +32,8 @@ struct Track {
     coefficients: Vec<f64>,
 }
 
+const NOWHERE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+
 impl Track {
     /// Where a date is in its piece, from -1 to 1, and the coefficients of x, y and z there; `None` outside the span that was read.
     #[inline(always)]
@@ -40,8 +48,6 @@ impl Track {
         Some(((2.0 * since - self.duration) / self.duration, [x, y, z]))
     }
 }
-
-const NOWHERE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 
 #[derive(Clone, Debug)]
 pub struct Ephemeris { tracks: [Track; 11], earth_moon_ratio: f64, gm: [f64; 11] }

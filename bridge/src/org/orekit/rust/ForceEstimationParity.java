@@ -6,7 +6,7 @@ import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.attitudes.AttitudeProvider;
 import org.orekit.errors.OrekitException;
-import org.orekit.estimation.measurements.ObservedMeasurement;
+import org.orekit.estimation.measurements.*;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
 import org.orekit.forces.radiation.*;
@@ -88,7 +88,7 @@ public final class ForceEstimationParity {
                 Arrays.fill(weight, 1);
                 int[] bias = new int[value.length];
                 Arrays.fill(bias, -1);
-                seen.add(new Observation(null, false, date, null, null, value, sigma, weight, bias, null, r.nextInt(6) == 0 ? new Outlier(3, 5, false) : null));
+                seen.add(new Observation(date, null, null, value, sigma, weight, bias, null, r.nextInt(6) == 0 ? new Outlier(3, 5, false) : null));
             }
             PVCoordinates pv = truth.getPVCoordinates();
             double error = Math.pow(10, 3 * r.nextDouble()), scale = Math.pow(10, 2 * r.nextDouble()), tolerance = r.nextBoolean() ? 0.01 : 1;
@@ -113,7 +113,7 @@ public final class ForceEstimationParity {
                 builder.setAttitudeProvider(law(new SplittableRandom(turned)));
                 for (ForceModel f : fresh.all) builder.addForceModel(f);
                 for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(chosen.contains(d.getName()));
-                List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(o -> EstimationParity.observed(o, null, new double[0][])).toList();
+                List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(ForceEstimationParity::observed).toList();
                 if (way == 0) want[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
                 else {
                     Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : 8, covariance, added, way == 1 ? null : spread);
@@ -125,7 +125,7 @@ public final class ForceEstimationParity {
                 0.001, 300, false, 1).with(List.of(More.of(RustManeuvers.Law.of(law), w.forces.stream().map(Both::rust).toList())));
             var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, light ? 12 : 0, 1.3, 0, 0);
             var model = new Model(chosen.stream().map(w.names.ids::get).toList(), List.of(), new double[0][], scale, tolerance);
-            got[0] = new double[][] {EstimationParity.numbers(RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 12, 20))};
+            got[0] = new double[][] {EstimationParity.numbers(RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 30, 50))};
             for (int way = 1; way < 3; way++) {
                 Smoothed s = RustEstimation.smooth(ctx, settings, job, model, way == 1 ? seen : seen.subList(0, 8), way == 1 ? null : spread, covariance, added);
                 got[way] = s.after();
@@ -153,6 +153,16 @@ public final class ForceEstimationParity {
             }
         });
         for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (cases - parameters[1]) + " cases", bad[way], all[way], String.format(" (Orekit throws in %d)", none[way]));
+    }
+
+    /** A position, or position and velocity, for Orekit. */
+    static ObservedMeasurement<?> observed(Observation o) {
+        double[] v = o.value();
+        var satellite = new ObservableSatellite(0);
+        ObservedMeasurement<?> m = v.length == 3 ? new PositionMeasurement(o.date(), new Vector3D(v), o.sigma(), o.weight()[0], satellite)
+            : new PVMeasurement(o.date(), new Vector3D(v[0], v[1], v[2]), new Vector3D(v[3], v[4], v[5]), o.sigma(), o.weight()[0], satellite);
+        if (o.outlier() != null) EstimationParity.addFilter(m, o.outlier());
+        return m;
     }
 
     static double scale(List<ForceModel> forces, String name) {

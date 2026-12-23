@@ -3,6 +3,8 @@ use crate::ephemeris::number;
 use crate::math::fast::to_radians;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 
+mod write;
+
 /// A file of data.
 #[derive(Clone, Debug, Default)]
 pub struct Crd { pub comments: Vec<String>, pub passes: Vec<Pass> }
@@ -27,6 +29,8 @@ pub struct Pass {
 /// H1 and H2 records.
 #[derive(Clone, Debug, Default)]
 pub struct Station {
+    /// CRD, in the letters of the file.
+    pub format: String,
     pub version: i32,
     /// Year, month, day and hour of production.
     pub production: [i32; 4],
@@ -168,7 +172,7 @@ impl Crd {
         match kind {
             "00" => self.comments.push(line[2..].trim_matches(|c| c <= ' ').to_string()),
             "H1" => {
-                if !f.text(1)?.eq_ignore_ascii_case("CRD") { return None; }
+                pass.station.format = f.text(1).filter(|t| t.eq_ignore_ascii_case("CRD"))?;
                 pass.station.version = f.whole(2)?;
                 for (i, p) in pass.station.production.iter_mut().enumerate() { *p = f.whole(3 + i)?; }
                 Date::new(pass.station.production[0].clamp(-9999, 9999), pass.station.production[1], pass.station.production[2])?;
@@ -259,6 +263,13 @@ impl Pass {
     /// The configuration record with an identifier; the last one if there are several.
     pub fn configuration(&self, id: &str) -> Option<&Configuration> { self.configuration.iter().rev().find(|c| c.id == id) }
 
+    /// All configuration records that count, sorted by their identifiers.
+    pub fn configurations(&self) -> Vec<&Configuration> {
+        let mut all: Vec<_> = self.configuration.iter().filter(|c| self.configuration(&c.id).is_some_and(|last| std::ptr::eq(last, *c))).collect();
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        all
+    }
+
     /// Wavelength (m) of a range, from the record of its system.
     pub fn wavelength(&self, range: &Range) -> Option<f64> {
         match self.configuration(&range.system)? { Configuration { kind: 0, values, .. } => match values[0] { Value::Number(x) => Some(x), _ => None }, _ => None }
@@ -346,6 +357,16 @@ H9
         let between = pass.weather_at(a.date.shifted(0.5)).unwrap();
         assert!((between.temperature - 282.2).abs() < 1e-12 && between.humidity == 40.0);
         assert_eq!(pass.weather_at(a.date.shifted(-1e4)), Some(pass.weather[0]));
+    }
+
+    #[test]
+    fn written_records_are_read_again() {
+        let text = Crd::parse(FILE, &utc()).unwrap().write(&utc()).unwrap();
+        assert!(text.contains("C0 0 532.000 std ml1 mcp\n") || text.contains("C0 0    532.000 std ml1 mcp\n"), "{text}");
+        assert!(text.contains("\nH4  1 2018 02 01 23 14 58") || text.contains("\nH4 1 2018 02 01 23 14 58"), "{text}");
+        let again = Crd::parse(&text, &utc()).unwrap();
+        assert_eq!(again.write(&utc()).unwrap(), text);
+        assert_eq!(again.passes[0].ranges[1].date, Crd::parse(FILE, &utc()).unwrap().passes[0].ranges[1].date);
     }
 
     #[test]

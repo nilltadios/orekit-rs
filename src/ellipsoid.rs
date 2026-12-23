@@ -1,4 +1,12 @@
-//! The Earth's ellipsoid: latitude, longitude and altitude.
+//! The Earth's ellipsoid: latitude, longitude and altitude, lines of sight, plane sections and lines of constant azimuth.
+mod ellipse;
+mod lines;
+mod loxodrome;
+mod triaxial;
+pub use ellipse::{Ellipse, Plane};
+pub use loxodrome::{Loxodrome, LoxodromeArc};
+pub use triaxial::Triaxial;
+
 use crate::math::fast::{atan, atan2, hypot, normalize_angle, scalb, sin_cos};
 use crate::math::Vector3;
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -23,6 +31,13 @@ impl Geodetic {
 
     /// The local vertical, in the Earth-fixed frame.
     pub fn zenith(&self) -> Vector3 { Vector3::from_angles(self.longitude, self.latitude) }
+
+    pub fn north(&self) -> Vector3 {
+        let ((sp, cp), (sl, cl)) = (sin_cos(self.latitude), sin_cos(self.longitude));
+        Vector3::new(-cl * sp, -sl * sp, cp)
+    }
+
+    pub fn east(&self) -> Vector3 { let (s, c) = sin_cos(self.longitude); Vector3::new(-s, c, 0.0) }
 }
 
 impl Ellipsoid {

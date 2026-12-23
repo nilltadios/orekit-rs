@@ -107,6 +107,83 @@ public final class GnssProcessingParity {
         report("covariances that are not positive definite are refused");
     }
 
+    /** Acceptance tests of one's own, and other parameters in the same estimation, for which Orekit fails: there the parts that work are put together. */
+    static void someAmbiguities(int n) {
+        for (Method method : Method.values()) {
+            SplittableRandom r = new SplittableRandom(70 + method.ordinal());
+            int fixed = 0, alone = 0;
+            context = method + ", own acceptance";
+            for (int i = 0; i < n; i++) {
+                int all = 1 + r.nextInt(12), size = i % 3 == 0 ? all : 1 + r.nextInt(all), first = i % 2 == 0 ? 0 : r.nextInt(4);
+                RealMatrix covariance = covariance(r, first + all, i % 3);
+                int[] places = size == all ? IntStream.range(first, first + all).toArray() : r.ints(first, first + all).distinct().limit(size).toArray();
+                double[] estimates = r.doubles(size, -10, 10).toArray();
+                double probability = r.nextDouble(), gap = r.nextDouble();
+                int count = method == Method.BOOTSTRAPPING ? 1 : 1 + r.nextInt(4), chosen = r.nextInt(count);
+                AmbiguityAcceptance own = new AmbiguityAcceptance() {
+                    @Override public int numberOfCandidates() { return count; }
+                    @Override public IntegerLeastSquareSolution accept(IntegerLeastSquareSolution[] c) { return c[count - 1].getSquaredDistance() - c[0].getSquaredDistance() < gap && count > 1 ? null : c[chosen]; }
+                };
+                List<ParameterDriver> drivers = IntStream.range(0, size).mapToObj(k -> {
+                    ParameterDriver d = new AmbiguityDriver("G" + k, "station", 0.19);
+                    d.setValue(estimates[k]);
+                    d.setSelected(true);
+                    return d;
+                }).toList();
+                String want, got;
+                if (size == all) {
+                    // Orekit works with parameters before the ambiguities, but does not correct them
+                    alone++;
+                    try { want = Arrays.toString(new AmbiguitySolver(drivers, solver(method, probability), own).fixIntegerAmbiguities(first, drivers, covariance).stream().mapToLong(d -> (long) d.getValue()).toArray()); }
+                    catch (RuntimeException e) { want = "fails"; }
+                } else want = null;
+                String corrections = "";
+                try {
+                    IntegerLeastSquareSolution[] c = solver(method, probability).solveILS(count, estimates, places, covariance);
+                    IntegerLeastSquareSolution best = c.length < count ? null : own.accept(c);
+                    String integers = best == null ? "[]" : Arrays.toString(best.getSolution());
+                    if (best != null) {
+                        fixed++;
+                        RealVector gaps = MatrixUtils.createRealVector(IntStream.range(0, size).mapToDouble(k -> estimates[k] - best.getSolution()[k]).toArray());
+                        int[] others = IntStream.range(0, first + all).filter(k -> Arrays.stream(places).noneMatch(p -> p == k)).toArray();
+                        RealVector x = new QRDecomposer(1.0e-10).decompose(covariance.getSubMatrix(places, places)).solve(gaps);
+                        corrections = Arrays.toString(others.length == 0 ? new double[0] : covariance.getSubMatrix(others, places).operate(x).toArray());
+                    }
+                    if (want == null) want = integers;
+                } catch (RuntimeException e) { if (want == null) want = "fails"; }
+                try {
+                    var f = RustGnssProcessing.fix(method, probability, own, estimates, places, covariance);
+                    got = f.isEmpty() ? "[]" : Arrays.toString(f.get().integers()) + Arrays.toString(f.get().corrections());
+                } catch (IllegalArgumentException e) { got = "fails"; }
+                if (!want.equals("fails") && !want.equals("[]")) want += corrections;
+                compared += 1 + all;
+                if (!want.equals(got)) fail("problem " + i + " fixed at " + want + " and " + got);
+            }
+            report(context + ": " + n + " problems, " + fixed + " fixed, " + alone + " without other ambiguities");
+        }
+
+        context = "names of ambiguities";
+        SplittableRandom r = new SplittableRandom(77);
+        AmbiguityCache cache = new AmbiguityCache();
+        List<RustGnssProcessing.Ambiguity> all = new ArrayList<>();
+        List<ParameterDriver> want = new ArrayList<>(), different = new ArrayList<>();
+        for (int i = 0; i < 20 * n; i++) {
+            double f = switch (r.nextInt(4)) { case 0 -> 154; case 1 -> 100 + r.nextInt(100) / 8.0; case 2 -> 1e-3 * r.nextInt(200000); default -> Math.pow(10, 6 * r.nextDouble() - 3); };
+            double wavelength = Constants.SPEED_OF_LIGHT / (f * GnssSignal.F0);
+            if (r.nextInt(5) == 0) wavelength = Math.nextUp(wavelength);
+            var a = new RustGnssProcessing.Ambiguity("G" + r.nextInt(5), "station " + "é".repeat(r.nextInt(3)), wavelength);
+            all.add(a);
+            ParameterDriver d = cache.getAmbiguity(a.emitter(), a.receiver(), a.wavelength());
+            want.add(d);
+            if (d.getReferenceDate() == null) { d.setReferenceDate(AbsoluteDate.J2000_EPOCH); different.add(d); }
+        }
+        var got = RustGnssProcessing.places(all);
+        compared += all.size() + different.size();
+        if (!different.stream().map(ParameterDriver::getName).toList().equals(got.names())) fail("names " + different.size() + " " + got.names().size());
+        else for (int i = 0; i < all.size(); i++) if (different.get((int) got.places()[i]) != want.get(i)) fail("place " + i);
+        report(context + ": " + all.size() + ", " + different.size() + " different");
+    }
+
     /** Leaves out values, sets indicators of lost lock and weak signals, and makes phases slip. */
     static String disturbed(String text, SplittableRandom r) {
         boolean body = false;
@@ -289,6 +366,7 @@ public final class GnssProcessingParity {
         ctx = new RustContext(Setup.orekitData());
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 3000;
         ambiguities(n);
+        someAmbiguities(n);
         files(Math.max(1, n / 1000), n < 1000 ? 200_000 : 2_500_000);
         dop(n);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED, VALUES DIFFER");

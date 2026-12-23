@@ -1,4 +1,6 @@
-//! Gravity field files in ICGEM format, versions 1.0 and 2.0, with fully normalised coefficients.
+//! Gravity field files in ICGEM format, versions 1.0 and 2.0, and in some others, with fully normalised coefficients.
+mod formats;
+pub use formats::GravityFormat;
 use super::Gravity;
 use crate::math::fast::{sin_cos, TWO_PI};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};

@@ -12,7 +12,7 @@ use crate::math::matrix::{inverse, IDENTITY};
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
-use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityWork, Maneuvers, Parameter, Steps, Sunlight, Variables};
+use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityFormat, GravityWork, Maneuvers, Parameter, Steps, Sunlight, Variables};
 use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
@@ -20,11 +20,15 @@ use std::slice;
 
 mod analytical;
 mod attitudes;
+mod bodies;
 mod ccsds;
 mod collision;
+mod control;
+mod conversion;
 mod crd;
 mod covariance;
 mod dsst;
+mod earth_models;
 mod elements;
 mod environment;
 mod ephemeris;
@@ -39,12 +43,19 @@ mod gnss_attitudes;
 mod gnss_files;
 mod gnss_messages;
 mod gnss_processing;
+mod interpolation;
 mod partials;
+mod utilities;
+mod relative;
+mod shapes;
+mod tessellation;
+mod three_body;
+mod stored;
 mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 38;
+pub const ABI_VERSION: i32 = 45;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -511,18 +522,24 @@ pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements:
     propagate_kepler(&orbits, mu, dates, unsafe { slice::from_raw_parts_mut(out, n * m) }, threads.max(1) as usize);
 }
 
-/// Reads an ICGEM gravity field file. `size` holds the wanted degree and order and gets those found; `constants` gets
+/// Reads a gravity field file; `format` is 0: ICGEM, 1: SHM, 2: GRGS, 3: EGM, 4: EGM with the constants of WGS 84, 5: SHA. `size` holds the wanted degree and order and gets those found; `constants` gets
 /// the reference radius and mu; `cs` gets (C, S) at `date`, by order and then degree from max(2, order), and must have
-/// room for the wanted size. Returns 0, 1 if the file cannot be read or 2 if it does not cover the date.
+/// room for the wanted size. Returns 0, or 1 after an error, which is copied to `message`.
 /// # Safety
-/// `text` must point to `len` bytes, `size` to 2 integers, `constants` to 2 doubles and `cs` to
+/// `text` must point to `len` bytes, `message` to `room`, `size` to 2 integers, `constants` to 2 doubles and `cs` to
 /// `2 * (degree + 1) * (order + 1)` doubles.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gravity_read(text: *const u8, len: usize, date: &Epoch, size: *mut i64, constants: *mut f64, cs: *mut f64) -> i32 {
+pub unsafe extern "C" fn orekit_rs_gravity_read(format: i32, text: *const u8, len: usize, date: &Epoch, size: *mut i64, constants: *mut f64, cs: *mut f64,
+        message: *mut u8, room: usize, message_len: &mut usize) -> i32 {
     let (text, size, constants) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts_mut(size, 2), slice::from_raw_parts_mut(constants, 2)) };
     let cs = unsafe { slice::from_raw_parts_mut(cs, 2 * (size[0] as usize + 1) * (size[1] as usize + 1)) };
-    let Ok(file) = GravityFile::parse(text, size[0] as usize, size[1] as usize) else { return 1 };
-    let Ok(at) = file.at(*date) else { return 2 };
+    let (degree, order) = (size[0] as usize, size[1] as usize);
+    let formats = [GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
+    let file = match format { 0 => GravityFile::parse(text, degree, order), n => formats.get(n as usize - 1).ok_or("unknown format".into()).and_then(|f| GravityFile::parse_as(*f, text, degree, order)) };
+    let (file, at) = match file.and_then(|f| { let at = f.at(*date)?; Ok((f, at)) }) {
+        Ok(read) => read,
+        Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); return 1; }
+    };
     size.copy_from_slice(&[file.degree as i64, file.order as i64]);
     constants.copy_from_slice(&[file.radius, file.mu]);
     let terms = (0..=file.order).flat_map(|m| (m.max(2)..=file.degree).map(move |n| (n, m)));
@@ -624,6 +641,10 @@ pub unsafe extern "C" fn orekit_rs_sp3_new(ctx: &Context, text: *const u8, len: 
 /// `file` must come from `orekit_rs_sp3_new` and not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { drop(unsafe { Box::from_raw(file) }); }
+
+/// The file as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_sp3_write(ctx: &Context, file: &Sp3) -> *mut ccsds::Text { Box::into_raw(Box::new(file.write(&ctx.earth.utc))) }
 
 /// Number of satellites; `ids`, if not null, gets 3 characters for each, padded with spaces.
 /// # Safety

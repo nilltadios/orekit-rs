@@ -4,7 +4,7 @@ use crate::attitude::State;
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::gnss::attitude::{Block, Steering};
 use crate::math::Vector3;
-use crate::measurements::Satellite;
+use crate::measurements::{Clock, Satellite};
 use crate::time::Epoch;
 use std::slice;
 
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_attitudes(ephemeris: &Ephemeris, law: &L
     };
     for ((&date, orbit), out) in dates.iter().zip(orbits).zip(out) {
         let [position, velocity, acceleration] = orbit.state;
-        let start = Satellite { date: orbit.date, position, velocity, acceleration, mu };
+        let start = Satellite { date: orbit.date, position, velocity, acceleration, mu, clock: Clock::PERFECT };
         let satellite = |date: Epoch| {
             let Satellite { position: p, velocity, acceleration, .. } = start.after(date.since(orbit.date))?;
             let r2 = p.norm_sq();

@@ -1,0 +1,127 @@
+//! Solar and geomagnetic activity of the coming years, as NASA's Marshall Space Flight Center predicts it month by month.
+use super::dtm2000;
+use super::weather::Activity;
+use crate::math::fast::asinh;
+use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
+
+const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+/// How strong the activity is assumed to be: exceeded with a probability of 5, 50 or 95 percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strength { Strong, Average, Weak }
+
+/// The predictions of one or more files.
+pub struct Forecast { strength: Strength, months: Vec<Month> }
+
+#[derive(Clone, Copy, Debug)]
+struct Month { start: Epoch, file: Date, flux: f64, ap: f64 }
+
+fn midnight(utc: &Utc, date: Date) -> Epoch { Scale::Utc(utc).to_epoch(&DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO }) }
+
+/// Year and month of a line, and its numbers: flux for the three strengths, then magnetic index.
+fn read(line: &str) -> Option<(i32, i32, [f64; 6])> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let mut fields = line.split([' ', '\t']).filter(|f| !f.is_empty());
+    let (year, part) = fields.next()?.split_once('.')?;
+    if year.len() != 4 || !digits(year) || !digits(part) { return None; }
+    let name = fields.next()?;
+    let month = MONTHS.iter().position(|m| *m == name)? as i32 + 1;
+    let mut values = [0.0; 6];
+    for v in &mut values {
+        let field = fields.next()?;
+        let (a, b) = field.strip_prefix(['-', '+']).unwrap_or(field).split_once('.')?;
+        if !digits(a) || !digits(b) { return None; }
+        *v = field.parse().ok()?;
+    }
+    fields.next().is_none().then_some((year.parse().ok()?, month, values))
+}
+
+impl Forecast {
+    pub fn new(strength: Strength) -> Self { Self { strength, months: Vec::new() } }
+
+    /// Adds a file. Where files overlap, the later one counts. The error is the number of a line that does not belong among the
+    /// others, or 0 if there are no predictions at all.
+    pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
+        let k = self.strength as usize;
+        let mut file = None;
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim_matches(|c| c <= ' ');
+            if line.is_empty() { continue; }
+            let Some((year, month, values)) = read(line) else {
+                if file.is_some() { return Err(i + 1); }
+                continue;
+            };
+            // files start half a year before they are made
+            let made = *file.get_or_insert(if month > 6 { Date { year: year + 1, month: month - 6, day: 1 } } else { Date { year, month: month + 6, day: 1 } });
+            let new = Month { start: midnight(utc, Date { year, month, day: 1 }), file: made, flux: values[k], ap: values[3 + k] };
+            match self.months.binary_search_by_key(&new.start, |m| m.start) {
+                Ok(i) => { let old = &mut self.months[i]; if (old.file.year, old.file.month) < (made.year, made.month) { *old = new; } }
+                Err(i) => self.months.insert(i, new),
+            }
+        }
+        if self.months.is_empty() { Err(0) } else { Ok(()) }
+    }
+
+    /// First and last month.
+    pub fn dates(&self) -> Option<[Epoch; 2]> { Some([self.months.first()?.start, self.months.last()?.start]) }
+
+    /// The months around a date; none outside those of the files.
+    fn around(&self, date: Epoch) -> Option<[&Month; 2]> {
+        let [first, last] = self.dates()?;
+        if first == last || date < first || date > last { return None; }
+        let i = (self.months.partition_point(|m| m.start <= date) - 1).min(self.months.len() - 2);
+        Some([&self.months[i], &self.months[i + 1]])
+    }
+
+    fn interpolated(&self, date: Epoch, pick: impl Fn(&Month) -> f64) -> Option<f64> {
+        let [a, b] = self.around(date)?;
+        let dt = b.start.since(a.start);
+        Some(pick(a) * (b.start.since(date) / dt) + pick(b) * (date.since(a.start) / dt))
+    }
+
+    /// F10.7 (solar flux units).
+    pub fn flux(&self, date: Epoch) -> Option<f64> { self.interpolated(date, |m| m.flux) }
+    pub fn ap(&self, date: Epoch) -> Option<f64> { self.interpolated(date, |m| m.ap) }
+
+    /// When the prediction for the closest month was made.
+    pub fn file_date(&self, date: Epoch) -> Option<Date> {
+        let [a, b] = self.around(date)?;
+        Some(if date.since(a.start) < b.start.since(date) { a.file } else { b.file })
+    }
+
+    /// F10.7 averaged over the 81 days around a date, interpolated between the midnights next to it.
+    pub fn mean_flux(&self, utc: &Utc, date: Epoch) -> Option<f64> {
+        let today = Scale::Utc(utc).to_date_time(date).date;
+        let [start, end] = [today, Date::from_j2000_day(today.j2000_day() + 1)].map(|d| midnight(utc, d));
+        let (a, b) = (self.centred(start)?, self.centred(end)?);
+        Some((date.since(start) / end.since(start)) * (b - a) + a)
+    }
+
+    fn centred(&self, midnight: Epoch) -> Option<f64> {
+        let day = |i: i32| midnight.shifted(i as f64 * JULIAN_DAY);
+        let [start, end] = [day(-40), day(40)];
+        self.around(start).and(self.around(end))?;
+        let mut next = self.months.partition_point(|m| m.start <= start);
+        let mut sum = 0.0;
+        for i in -40..41 {
+            let date = day(i);
+            // a month that starts on the last day is not begun
+            while self.months[next].start <= date && self.months[next].start < end { next += 1; }
+            let (a, b) = (&self.months[next - 1], &self.months[next]);
+            let x = |d: Epoch| d.since(start);
+            sum += (x(date) - x(a.start)) * ((b.flux - a.flux) / (x(b.start) - x(a.start))) + a.flux;
+        }
+        Some(sum / 81.0)
+    }
+
+    /// Activity as NRLMSISE-00 needs it.
+    pub fn at(&self, utc: &Utc, date: Epoch) -> Option<Activity> {
+        Some(Activity { flux: self.flux(date.shifted(-JULIAN_DAY))?, mean_flux: self.mean_flux(utc, date)?, ap: self.ap(date)? })
+    }
+
+    /// Activity as DTM2000 needs it: Orekit takes the interpolated flux also for its mean.
+    pub fn for_dtm2000(&self, date: Epoch) -> Option<dtm2000::Indices> {
+        let (flux, kp) = (self.flux(date)?, 1.89 * asinh(0.154 * self.ap(date)?));
+        Some(dtm2000::Indices { flux, mean_flux: flux, kp3: kp, kp24: kp })
+    }
+}

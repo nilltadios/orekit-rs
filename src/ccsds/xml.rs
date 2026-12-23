@@ -40,6 +40,8 @@ impl<'a> Reader<'a> {
 
     pub fn line(&self) -> usize { 1 + self.text.as_bytes()[..self.at].iter().filter(|&&c| c == b'\n').count() }
 
+    pub fn position(&self) -> usize { self.at }
+
     /// None at the end of the document.
     pub fn next(&mut self) -> Result<Option<Event<'a>>, String> {
         if std::mem::take(&mut self.closed) { return Ok(self.open.pop().map(Event::End)); }

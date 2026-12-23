@@ -44,9 +44,14 @@ public final class GnssParity {
         int size() { return broadcasts.size() + glonass.size() + sbas.size(); }
     }
 
-    static Messages java(String text) throws IOException {
-        RinexNavigation n = new RinexNavigationParser(DataContext.getDefault().getTimeScales(), GCRF, itrf)
+    static Messages java(String text) throws IOException { return messages(file(text)); }
+
+    static RinexNavigation file(String text) throws IOException {
+        return new RinexNavigationParser(DataContext.getDefault().getTimeScales(), GCRF, itrf)
             .parse(new DataSource("x", () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    static Messages messages(RinexNavigation n) {
         List<GNSSOrbitalElements<?>> all = new ArrayList<>();
         for (var map : List.of(n.getGPSLegacyNavigationMessages(), n.getGPSCivilianNavigationMessages(), n.getGalileoNavigationMessages(), n.getBeidouLegacyNavigationMessages(),
             n.getBeidouCivilianNavigationMessages(), n.getQZSSLegacyNavigationMessages(), n.getQZSSCivilianNavigationMessages(), n.getNavICLegacyNavigationMessages(), n.getNavICL1NVNavigationMessages()))
@@ -218,14 +223,14 @@ public final class GnssParity {
         };
     }
 
-    /** The lines whose contents are read: not those of records without an orbit, nor the date of the program run. */
+    /** The lines whose contents are read. */
     static List<Integer> linesRead(List<String> lines) {
         List<Integer> out = new ArrayList<>();
         boolean orbit = true;
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i);
-            if (line.startsWith(">")) orbit = line.startsWith("> EPH") && !line.contains("OC");
-            if (orbit && !line.contains("PGM / RUN BY")) out.add(i);
+            if (line.startsWith(">")) orbit = !line.contains("OC");
+            if (orbit) out.add(i);
         }
         return out;
     }

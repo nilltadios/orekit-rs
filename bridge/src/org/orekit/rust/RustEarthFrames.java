@@ -4,7 +4,8 @@ import java.io.*;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.*;
-import java.util.List;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.frames.*;
 import org.orekit.time.AbsoluteDate;
@@ -24,6 +25,11 @@ public final class RustEarthFrames {
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_context_for", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT,
         ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+    private static final MethodHandle FILES = Native.bind("orekit_rs_context_files", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT,
+        ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle ENTRIES = Native.bind("orekit_rs_eop_entries", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    /** Numbers for each day of Earth orientation. */
+    static final int ENTRY = 13;
     private static final MethodHandle CHANGE = Native.bind("orekit_rs_frame_transforms",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle REALIZATION = Native.bind("orekit_rs_itrf_transforms",
@@ -47,6 +53,36 @@ public final class RustEarthFrames {
 
     /** Without any Earth orientation corrections. */
     public static RustContext uncorrected(Path orekitData, IERSConventions c) throws IOException { return context(orekitData, c, false, new byte[0], ""); }
+
+    /** Formats of {@link #files}, in the order of the Rust side. */
+    public enum EopFormat { BULLETIN_A, BULLETIN_B, XML, CSV }
+
+    /**
+     * From Earth orientation files of one format, by name.
+     * @throws IOException if a file is malformed, or Orekit would silently lose or misread some of it
+     */
+    public static RustContext files(Path orekitData, IERSConventions c, boolean tides, EopFormat format, Map<String, byte[]> files) throws IOException {
+        byte[] leaps = Files.readAllBytes(orekitData.resolve("tai-utc.dat")), versions = Files.readAllBytes(orekitData.resolve("itrf-versions.conf"));
+        var all = new ByteArrayOutputStream();
+        for (var file : files.entrySet()) { if (all.size() > 0) all.write(0); all.writeBytes(file.getKey().getBytes(StandardCharsets.UTF_8)); all.write(0); all.writeBytes(file.getValue()); }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
+            MemorySegment handle = (MemorySegment) FILES.invokeExact(Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, format.ordinal(), arena.allocateFrom(JAVA_BYTE, leaps), (long) leaps.length,
+                arena.allocateFrom(JAVA_BYTE, all.toByteArray()), (long) all.size(), arena.allocateFrom(JAVA_BYTE, versions), (long) versions.length, message, message.byteSize(), length);
+            if (handle.address() == 0) throw new IOException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8));
+            return new RustContext(handle);
+        } catch (IOException | RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Days of the Earth orientation, {@value #ENTRY} numbers each: seconds and attoseconds of the date, year of the ITRF, then the bits of the values in the order of {@code EOPEntry}'s getters. */
+    static long[] entries(RustContext c) {
+        try (Arena arena = Arena.ofConfined()) {
+            long n = (long) ENTRIES.invokeExact(c.handle, 0L, MemorySegment.NULL);
+            MemorySegment out = arena.allocate(JAVA_LONG, ENTRY * n);
+            n = (long) ENTRIES.invokeExact(c.handle, n, out);
+            return out.toArray(JAVA_LONG);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     private static RustContext context(Path data, IERSConventions c, boolean tides, byte[] eop, String name) throws IOException {
         byte[] leaps = Files.readAllBytes(data.resolve("tai-utc.dat")), versions = Files.readAllBytes(data.resolve("itrf-versions.conf"));

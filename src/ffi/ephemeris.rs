@@ -1,13 +1,14 @@
-//! Ephemeris files (OEM, CPF and STK).
+//! Ephemeris files (OEM, CPF, STK and IIRV).
+use super::ccsds::style;
 use super::Context;
-use crate::ephemeris::{Cpf, EphemerisFile, Frame, Oem, Point, Stk, Target};
+use crate::ephemeris::{Cpf, EphemerisFile, Frame, Iirv, Oem, Point, Stk, Target};
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
 
-pub enum Kind { Oem(Oem), Cpf(Cpf), Stk(Stk) }
+pub enum Kind { Oem(Oem), Cpf(Cpf), Stk(Stk), Iirv(Iirv) }
 
 impl Kind {
-    fn file(&self) -> &EphemerisFile { match self { Self::Oem(f) => &f.file, Self::Cpf(f) => &f.file, Self::Stk(f) => &f.file } }
+    fn file(&self) -> &EphemerisFile { match self { Self::Oem(f) => &f.file, Self::Cpf(f) => &f.file, Self::Stk(f) => &f.file, Self::Iirv(f) => &f.file } }
 }
 
 /// Numbers of one segment.
@@ -15,13 +16,13 @@ impl Kind {
 pub struct SegmentInfo { start: Epoch, stop: Epoch, points: i64, samples: i64, derivatives: i64, covariances: i64 }
 
 /// Copies as much of `text` as fits and returns its whole length.
-unsafe fn copy_text(text: &str, out: *mut u8, room: usize) -> usize {
+pub(super) unsafe fn copy_text(text: &str, out: *mut u8, room: usize) -> usize {
     unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len().min(room)) };
     text.len()
 }
 
-/// Reads a file of kind 0: OEM, 1: CPF or 2: STK. `setting` is the default interpolation degree of an OEM or the number
-/// of points for one interpolation of a CPF. Returns null on failure, with the reason in `message` and its length.
+/// Reads a file of kind 0: OEM, 1: CPF, 2: STK or 3: IIRV. `setting` is the default interpolation degree of an OEM, the number
+/// of points for one interpolation of a CPF or the year of an IIRV. Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
 #[unsafe(no_mangle)]
@@ -32,12 +33,29 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_new(ctx: &Context, kind: i32, 
         0 => Oem::parse(bytes, utc, setting).map(Kind::Oem),
         1 => Cpf::parse(&String::from_utf8_lossy(bytes), utc, setting as i64).map(Kind::Cpf),
         2 => Stk::parse(&String::from_utf8_lossy(bytes), utc).map(Kind::Stk),
+        3 => Iirv::parse(&String::from_utf8_lossy(bytes), setting, 10, utc).map(Kind::Iirv),
         _ => Err("unknown kind of file".into()),
     };
+    unsafe { hand_over(read, message, room, message_len) }
+}
+
+unsafe fn hand_over(read: Result<Kind, String>, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Kind {
     match read {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => { *message_len = unsafe { copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
     }
+}
+
+/// Makes an IIRV of `n` states with the settings and the satellite of another one. Fails like `orekit_rs_ephemeris_file_new`.
+/// # Safety
+/// `points` must point to `n` states and `message` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_iirv_new(ctx: &Context, like: &Kind, points: *const Point, n: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Kind {
+    let made = match like {
+        Kind::Iirv(m) => Iirv::from_points(m.settings.clone(), m.vectors[0].satellite, unsafe { slice::from_raw_parts(points, n) }, 7, &ctx.earth.utc).map(Kind::Iirv),
+        _ => Err("not an IIRV".into()),
+    };
+    unsafe { hand_over(made, message, room, message_len) }
 }
 
 /// # Safety
@@ -46,7 +64,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_new(ctx: &Context, kind: i32, 
 pub unsafe extern "C" fn orekit_rs_ephemeris_file_free(file: *mut Kind) { drop(unsafe { Box::from_raw(file) }); }
 
 /// Text `what` of the file, returning its length (-1 if there is none): 0: name of satellite `i`, 1: numbers of its
-/// segments, 2: frame of segment `i`, 3: header of a CPF or version of an STK file.
+/// segments, 2: frame of segment `i`, 3: header of a CPF, version of an STK file or settings and satellite of an IIRV.
 /// # Safety
 /// `out` must point to `room` bytes.
 #[unsafe(no_mangle)]
@@ -58,17 +76,23 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_text(file: &Kind, what: i32, i
         (2, _) => segment.map(|s| match &s.frame { Frame::Other(name) => name.clone(), known => format!("{known:?}").to_uppercase() }),
         (3, Kind::Cpf(f)) => Some(f.header.to_string()),
         (3, Kind::Stk(f)) => Some(f.version.clone()),
+        (3, Kind::Iirv(f)) => Some(f.to_string()),
         _ => None,
     };
     text.map_or(-1, |t| unsafe { copy_text(&t, out, room) } as i64)
 }
 
-/// Writes an OEM as `KEY = value` text and returns its length, or -1 with the reason in `out`, of length `message_len`.
+/// Writes an OEM in one of the formats of `orekit_rs_ccsds_write`, a CPF, with velocities if `format` is not 0, or an IIRV, then with the start of the message in every vector, and returns its length, or -1 with the reason in `out`, of length `message_len`.
 /// # Safety
 /// `out` must point to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ephemeris_file_write(ctx: &Context, file: &Kind, out: *mut u8, room: usize, message_len: &mut usize) -> i64 {
-    let text = if let Kind::Oem(oem) = file { oem.write(&ctx.earth.utc) } else { Err("only OEM files can be written".into()) };
+pub unsafe extern "C" fn orekit_rs_ephemeris_file_write(ctx: &Context, file: &Kind, format: i32, out: *mut u8, room: usize, message_len: &mut usize) -> i64 {
+    let text = match file {
+        Kind::Oem(f) => f.write(style(format, 0.0), &ctx.earth.utc),
+        Kind::Cpf(f) => f.write(format != 0, &ctx.earth.utc),
+        Kind::Iirv(f) => Ok(f.write(format != 0)),
+        Kind::Stk(_) => Err("STK files cannot be written".into()),
+    };
     match text {
         Ok(text) => unsafe { copy_text(&text, out, room) as i64 },
         Err(e) => { *message_len = unsafe { copy_text(&e, out, room) }.min(room); -1 }

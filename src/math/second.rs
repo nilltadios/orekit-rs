@@ -14,8 +14,10 @@ impl Second {
     pub fn vector(p: Vector3, v: Vector3, a: Vector3) -> [Self; 3] {
         [(p.x, v.x, a.x), (p.y, v.y, a.y), (p.z, v.z, a.z)].map(|(v, d, dd)| Self { v, d, dd })
     }
+    /// This number and a constant.
+    pub fn plus(self, x: f64) -> Self { Self { v: self.v + x, ..self } }
     /// A function of this number, given its value and derivatives here.
-    fn compose(self, [v, slope, bend]: [f64; 3]) -> Self {
+    pub fn compose(self, [v, slope, bend]: [f64; 3]) -> Self {
         Self { v, d: slope * self.d, dd: linear_combination([slope, bend], [self.dd, self.d * self.d]) }
     }
 }

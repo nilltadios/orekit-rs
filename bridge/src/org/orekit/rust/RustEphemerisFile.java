@@ -9,11 +9,11 @@ import java.util.*;
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Ephemeris files read and interpolated in Rust, with the results of OemParser, CPFParser and STKEphemerisFileParser and
+ * Ephemeris files read and interpolated in Rust, with the results of OemParser, CPFParser, STKEphemerisFileParser and IIRVParser and
  * of the propagators made from their files.
  */
 public final class RustEphemerisFile implements AutoCloseable {
-    public enum Format { OEM, CPF, STK }
+    public enum Format { OEM, CPF, STK, IIRV }
 
     /** Frame of interpolated states: that of the file, or one of the exact Rust frames (IERS 2010). */
     public enum Target { FILE, GCRF, ITRF }
@@ -29,11 +29,13 @@ public final class RustEphemerisFile implements AutoCloseable {
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_ephemeris_file_new",
         FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle IIRV = Native.bind("orekit_rs_iirv_new",
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ephemeris_file_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ephemeris_file_text",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_ephemeris_file_write",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle SEGMENT = Native.bind("orekit_rs_ephemeris_file_segment", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle POINTS = Native.bind("orekit_rs_ephemeris_file_points", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle COVARIANCES = Native.bind("orekit_rs_ephemeris_file_covariances", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS));
@@ -48,30 +50,55 @@ public final class RustEphemerisFile implements AutoCloseable {
     /**
      * Reads a file. For the frames of Orekit's CPF files, the context has to include tides.
      * @param setting degree of interpolation for OEM segments that give none (usually 1), or number of points for one
-     * interpolation in a CPF (usually 10); not used for STK
+     * interpolation in a CPF (usually 10), or year of the first vector in an IIRV; not used for STK
      * @throws IOException if the file is malformed or needs something that is not supported; the message says which
      */
     public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting) throws IOException {
-        this.context = context;
-        List<Satellite> sats = new ArrayList<>();
-        List<Segment> segs = new ArrayList<>();
+        this(context, read(context, format, file, setting));
+    }
+
+    private static MemorySegment read(RustContext context, Format format, byte[] file, int setting) throws IOException {
+        return made((arena, message, length) -> (MemorySegment) NEW.invokeExact(context.handle, format.ordinal(), setting, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
+            message, message.byteSize(), length));
+    }
+
+    private interface Maker { MemorySegment make(Arena arena, MemorySegment message, MemorySegment length) throws Throwable; }
+
+    private static MemorySegment made(Maker maker) throws IOException {
         String error = null;
+        MemorySegment handle;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
-            handle = (MemorySegment) NEW.invokeExact(context.handle, format.ordinal(), setting, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
-                message, message.byteSize(), length);
-            if (handle.address() == 0) {
-                error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
-            } else {
-                for (String id; (id = text(0, sats.size())) != null; ) sats.add(new Satellite(id, Arrays.stream(text(1, sats.size()).split(" ")).mapToInt(Integer::parseInt).toArray()));
-                MemorySegment info = arena.allocate(JAVA_LONG, 8);
-                while ((int) SEGMENT.invokeExact(handle, (long) segs.size(), info) != 0) {
-                    long[] v = info.toArray(JAVA_LONG);
-                    segs.add(new Segment(new long[] {v[0], v[1]}, new long[] {v[2], v[3]}, (int) v[4], v[5], (int) v[6], (int) v[7], text(2, segs.size())));
-                }
-            }
+            handle = maker.make(arena, message, length);
+            if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != null) throw new IOException(error);
+        return handle;
+    }
+
+    /**
+     * An IIRV message of n states, with the settings and the satellite of this one, as from IIRVBuilder.
+     * @param points as from {@link #points}, in the frame that the settings name
+     */
+    public RustEphemerisFile withStates(long n, MemorySegment points) throws IOException {
+        if (points.byteSize() < 88 * n) throw new IllegalArgumentException("buffer too small");
+        return new RustEphemerisFile(context, made((arena, message, length) -> (MemorySegment) IIRV.invokeExact(context.handle, handle, points, n, message, message.byteSize(), length)));
+    }
+
+    /** Takes over a file that was already read. */
+    RustEphemerisFile(RustContext context, MemorySegment handle) {
+        this.context = context;
+        this.handle = handle;
+        List<Satellite> sats = new ArrayList<>();
+        List<Segment> segs = new ArrayList<>();
+        try (Arena arena = Arena.ofConfined()) {
+            for (String id; (id = text(0, sats.size())) != null; ) sats.add(new Satellite(id, Arrays.stream(text(1, sats.size()).split(" ")).mapToInt(Integer::parseInt).toArray()));
+            MemorySegment info = arena.allocate(JAVA_LONG, 8);
+            while ((int) SEGMENT.invokeExact(handle, (long) segs.size(), info) != 0) {
+                long[] v = info.toArray(JAVA_LONG);
+                segs.add(new Segment(new long[] {v[0], v[1]}, new long[] {v[2], v[3]}, (int) v[4], v[5], (int) v[6], (int) v[7], text(2, segs.size())));
+            }
+        } catch (Throwable t) { throw new IllegalStateException(t); }
         satellites = List.copyOf(sats);
         segments = List.copyOf(segs);
     }
@@ -88,21 +115,29 @@ public final class RustEphemerisFile implements AutoCloseable {
         } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** Header values of a CPF separated by blanks, or first line of an STK file. */
+    /** Header values of a CPF separated by blanks, first line of an STK file, or settings and satellites of an IIRV between bars. */
     public String header() { return text(3, 0); }
 
     /**
-     * Writes an OEM as {@code KEY = value} text, with the bytes of Orekit's OemWriter.
+     * Writes an OEM with the bytes of Orekit's OemWriter.
      * @throws IOException if the message lacks something mandatory
      */
-    public byte[] write() throws IOException {
+    public byte[] write(RustCcsds.Style style) throws IOException { return write(style.ordinal()); }
+
+    /**
+     * Writes a CPF or an IIRV with the bytes of Orekit's writers.
+     * @param all whether velocities are written in a CPF, or the start of the message with every vector in an IIRV
+     */
+    public byte[] write(boolean all) throws IOException { return write(all ? 1 : 0); }
+
+    private byte[] write(int format) throws IOException {
         long points = segments.stream().mapToLong(Segment::points).sum(), covariances = segments.stream().mapToLong(Segment::covariances).sum();
         long n;
         String message = null;
         for (long room = 1000L * (1 + segments.size()) + 260 * points + 1000 * covariances; ; room = n) {
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment out = arena.allocate(room), length = arena.allocate(JAVA_LONG);
-                n = (long) WRITE.invokeExact(context.handle, handle, out, room, length);
+                n = (long) WRITE.invokeExact(context.handle, handle, format, out, room, length);
                 if (n >= 0 && n <= room) return out.asSlice(0, n).toArray(JAVA_BYTE);
                 if (n < 0) message = new String(out.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
             } catch (Throwable t) { throw new IllegalStateException(t); }

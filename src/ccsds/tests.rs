@@ -28,6 +28,11 @@ fn ocm() -> String {
         MAN_COMPOSITION = TIME_RELATIVE, DEPLOY_ID, MAN_DURA, THR_INTERP\n0 CUBE 5 ON\nMAN_STOP\n")
 }
 
+fn acm() -> String {
+    format!("CCSDS_ACM_VERS = 2.0\n{HEADER}META_START\nOBJECT_NAME = A\nTIME_SYSTEM = TAI\nEPOCH_TZERO = 2020-01-01T00:00:00\nMETA_STOP\nATT_START\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\n\
+        NUMBER_STATES = 6\nATT_TYPE = EULER_ANGLES\nRATE_TYPE = ANGVEL\nEULER_ROT_SEQ = ZYX\n0 0 0 0 0 0 1\n10 10 0 0 0 0 1\nATT_STOP\nMAN_START\nMAN_PURPOSE = X\nMAN_BEGIN_TIME = 60\nMAN_STOP\n")
+}
+
 type Outcome = Result<(), String>;
 
 #[test]
@@ -67,7 +72,7 @@ fn observations() -> Outcome {
 #[test]
 fn attitudes() -> Outcome {
     let m = Aem::parse(aem().as_bytes(), &utc())?;
-    let start = m.segments[0].epochs[0];
+    let start = m.segments[0].series.epochs[0];
     let middle = m.attitude("2020-001A", start.shifted(30.0))?.ok_or("no attitude")?;
     assert!((middle.rotation.angle() - std::f64::consts::FRAC_PI_2).abs() < 1e-12, "{middle:?}");
     assert!(m.attitude("2020-001A", start.shifted(61.0))?.is_none() && m.attitude("B", start).is_err());
@@ -87,12 +92,60 @@ fn tables_of_an_orbit() -> Outcome {
 }
 
 #[test]
+fn history_of_an_attitude() -> Outcome {
+    let m = Acm::parse(acm().as_bytes(), &utc())?;
+    let start = m.metadata.date("EPOCH_TZERO").ok_or("no date")?;
+    let turned = m.attitude(start.shifted(5.0))?.ok_or("no attitude")?;
+    assert!((turned.rotation.angle().to_degrees() - 5.0).abs() < 1e-12, "{turned:?}");
+    assert_eq!((m.attitudes[0].epochs[1], m.maneuvers[0].number("MAN_BEGIN_TIME")), (start.shifted(10.0), Some(60.0)));
+    assert!(Acm::parse(acm().replace("MAN_BEGIN_TIME = 60\n", "").as_bytes(), &utc()).is_err());
+    assert!(Acm::parse(acm().replace("10 10 0 0 0 0 1", "10 10 0 0 0 0 1 2").as_bytes(), &utc()).is_err());
+    Ok(())
+}
+
+#[test]
+fn messages_in_a_message() -> Outcome {
+    let header = "<header><CREATION_DATE>2020-01-01T00:00:00</CREATION_DATE><ORIGINATOR>X</ORIGINATOR></header>";
+    let one = format!("<tdm id=\"CCSDS_TDM_VERS\" version=\"2.0\">{header}<body><segment><metadata><TIME_SYSTEM>TAI</TIME_SYSTEM><PARTICIPANT_1>A</PARTICIPANT_1></metadata>\
+        <data><observation><EPOCH>2020-01-01T00:00:00</EPOCH><ANGLE_1>1</ANGLE_1></observation></data></segment></body></tdm>");
+    let read = |text: String| Ndm::parse(text.as_bytes(), &utc(), Defaults { mu: 3.986e14, mass: 1000.0 });
+    let m = read(format!("<?xml version=\"1.0\"?>\n<ndm><COMMENT>a</COMMENT>{one}{one}</ndm>"))?;
+    assert_eq!((m.comments.len(), m.messages.len()), (1, 2));
+    assert!(matches!(&m.messages[1], File::Tdm(t) if t.segments.len() == 1));
+    assert!(read(format!("<?xml version=\"1.0\"?>\n<ndm>{one}{}</ndm>", one.replace("TAI", "NONE"))).is_err());
+    Ok(())
+}
+
+/// A message that was written, in either format, has all it had before: it is written again with the same bytes.
+#[test]
+fn written_messages_are_read_again() -> Outcome {
+    let all = Defaults { mu: 3.986e14, mass: 1000.0 };
+    type Read = fn(&[u8], Defaults) -> Result<Box<dyn Message>, String>;
+    let kinds: [(String, Read); 5] = [
+        (opm(), |text, all| Ok(Box::new(Opm::parse(text, &utc(), all)?))), (tdm(), |text, _| Ok(Box::new(Tdm::parse(text, &utc())?))),
+        (aem(), |text, _| Ok(Box::new(Aem::parse(text, &utc())?))), (ocm(), |text, all| Ok(Box::new(Ocm::parse(text, &utc(), all.mu)?))),
+        (acm(), |text, _| Ok(Box::new(Acm::parse(text, &utc())?))),
+    ];
+    for (text, read) in kinds {
+        let m = read(text.as_bytes(), all)?;
+        for style in [Style::TEXT, Style::XML, Style { units: false, offset: 100.0, ..Style::XML }] {
+            let written = m.write_as(style, &utc())?;
+            assert_eq!(written.starts_with("<?xml"), style.xml);
+            assert_eq!(read(written.as_bytes(), all)?.write_as(Style::XML, &utc())?, m.write_as(Style::XML, &utc())?, "{written}");
+        }
+    }
+    let odd = Opm::parse(opm().replace("OBJECT_NAME = A", "OBJECT_NAME = A & B").as_bytes(), &utc(), all)?;
+    assert!(odd.write(&utc()).is_ok() && odd.write_as(Style::XML, &utc()).is_err());
+    Ok(())
+}
+
+#[test]
 fn cut_messages_give_errors_or_results_without_panic() {
     let all = Defaults { mu: 3.986e14, mass: 1000.0 };
-    for text in [opm(), tdm(), aem(), ocm()] {
+    for text in [opm(), tdm(), aem(), ocm(), acm()] {
         for n in 0..text.len() {
             let cut = &text.as_bytes()[..n];
-            let _ = (Opm::parse(cut, &utc(), all), Omm::parse(cut, &utc(), all), Cdm::parse(cut, &utc()), Tdm::parse(cut, &utc()), Aem::parse(cut, &utc()), Apm::parse(cut, &utc()), Ocm::parse(cut, &utc(), 1.0));
+            let _ = (Opm::parse(cut, &utc(), all), Omm::parse(cut, &utc(), all), Cdm::parse(cut, &utc()), Tdm::parse(cut, &utc()), Aem::parse(cut, &utc()), Apm::parse(cut, &utc()), Ocm::parse(cut, &utc(), 1.0), Acm::parse(cut, &utc()));
         }
     }
 }

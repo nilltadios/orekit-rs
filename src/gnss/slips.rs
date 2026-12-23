@@ -6,8 +6,7 @@
 use super::combination::{Combination, Combiner};
 use super::observation::Observations;
 use super::SatId;
-use crate::math::levenberg_marquardt::{minimize, Sample, Stopped};
-use crate::math::polynomial::Polynomial;
+use crate::math::levenberg_marquardt::{fit_polynomial, Stopped};
 use crate::time::Epoch;
 
 /// What is followed over time.
@@ -89,12 +88,6 @@ impl Detector {
 
 /// Value at a date of the polynomial closest to some values.
 fn expected(values: &[(f64, Epoch)], date: Epoch, degree: usize) -> Result<f64, Stopped> {
-    let times: Vec<f64> = values.iter().map(|v| v.1.since(date)).collect();
-    let powers: Vec<Vec<f64>> = std::iter::successors(Some(vec![1.0; times.len()]), |last| Some(last.iter().zip(&times).map(|(p, t)| p * t).collect())).take(degree + 1).collect();
-    let sample = |_, p: &[f64]| {
-        let curve = Polynomial::new(p.to_vec());
-        let residuals = values.iter().zip(&times).map(|(v, &t)| v.0 - curve.value(t)).collect();
-        Ok(Sample { point: p.to_vec(), residuals, columns: powers.clone(), more: () })
-    };
-    minimize(&vec![0.0; degree + 1], usize::MAX, usize::MAX, sample, |_, _| false).map(|o| o.sample.point[0])
+    let (times, values): (Vec<f64>, Vec<f64>) = values.iter().map(|v| (v.1.since(date), v.0)).unzip();
+    fit_polynomial(&times, &values, degree).map(|p| p[0])
 }

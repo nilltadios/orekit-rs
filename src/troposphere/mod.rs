@@ -1,13 +1,17 @@
 //! Delay of signals in the troposphere: zenith and slant delays, mapping functions and the weather they need.
 mod delays;
 mod gpt;
+mod itu;
 mod mapping;
 mod tables;
+mod tabulated;
 mod vienna;
 mod weather;
 pub use delays::{slant, MendesPavlis, Model};
 pub use gpt::{pressure_temperature, Climate, Gpt, Seasonal};
+pub use itu::{Itu, GRIDS};
 pub use mapping::{Mapping, Site};
+pub use tabulated::Table;
 pub use vienna::ViennaGrid;
 pub use weather::{Humidity, Weather};
 
@@ -49,12 +53,12 @@ fn bilinear<T: Real>([x0, x1]: [f64; 2], [y0, y1]: [f64; 2], [z00, z01, z10, z11
 }
 
 /// Largest degree of a spherical harmonic here.
-const DEGREE: usize = 12;
+const DEGREE: usize = 16;
 
 /// Factors of the powers of t in the Legendre functions, by degree, order and number of the term.
 static LEGENDRE: LazyLock<[[[f64; DEGREE / 2 + 1]; DEGREE + 1]; DEGREE + 1]> = LazyLock::new(|| {
     // the reference computes factorials beyond 20 with logarithms
-    let factorial = |n: usize| match n { 22 => FACTORIAL_22, 24 => FACTORIAL_24, _ => (1..=n as u64).product::<u64>() as f64 };
+    let factorial = |n: usize| match n { 21.. => FACTORIALS[(n - 22) / 2], _ => (1..=n as u64).product::<u64>() as f64 };
     let mut all = [[[0.0; DEGREE / 2 + 1]; DEGREE + 1]; DEGREE + 1];
     for n in 0..=DEGREE {
         for m in 0..=n {
@@ -66,11 +70,11 @@ static LEGENDRE: LazyLock<[[[f64; DEGREE / 2 + 1]; DEGREE + 1]; DEGREE + 1]> = L
     }
     all
 });
-const FACTORIAL_22: f64 = 1.1240007277776115E21;
-const FACTORIAL_24: f64 = 6.20448401733248E23;
+/// Of 22, 24 and so on to 32.
+const FACTORIALS: [f64; 6] = [1.1240007277776115E21, 6.20448401733248E23, 4.0329146112660256E26, 3.048883446117111E29, 2.652528598121894E32, 2.631308369336913E35];
 
 /// Legendre functions by degree and order, both below `N`.
-fn legendre<const N: usize>(t: f64) -> [[f64; N]; N] {
+pub(crate) fn legendre<const N: usize>(t: f64) -> [[f64; N]; N] {
     let powers: [f64; N] = std::array::from_fn(|k| powi(t, k as i64));
     let cosines: [f64; N] = std::array::from_fn(|m| pow(1.0 - t * t, 0.5 * m as f64));
     let mut p = [[0.0; N]; N];

@@ -1,0 +1,262 @@
+package org.orekit.rust;
+
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.function.*;
+import org.hipparchus.geometry.euclidean.threed.*;
+import org.orekit.attitudes.*;
+import org.orekit.bodies.*;
+import org.orekit.estimation.measurements.*;
+import org.orekit.estimation.measurements.gnss.*;
+import org.orekit.estimation.measurements.modifiers.*;
+import org.orekit.frames.*;
+import org.orekit.gnss.antenna.FrequencyPattern;
+import org.orekit.models.earth.*;
+import org.orekit.models.earth.ionosphere.*;
+import org.orekit.models.earth.troposphere.*;
+import org.orekit.models.earth.weather.*;
+import org.orekit.propagation.SpacecraftState;
+import org.orekit.rust.MeasurementParity.*;
+import org.orekit.rust.RustMeasurements.*;
+import org.orekit.time.*;
+import org.orekit.utils.*;
+import org.orekit.utils.drivers.ParameterDriver;
+
+import static org.orekit.rust.MeasurementParity.*;
+
+/** Compares corrected measurements with Orekit's modifiers, bit for bit, each correction alone and then several in any order. */
+public final class CorrectionParity {
+    private static final double C20 = Constants.EIGEN5C_EARTH_C20, RADIUS = Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS;
+
+    /** What a comparison does to a measurement. */
+    enum Sort { TROPOSPHERE, IONOSPHERE, REFRACTION, PARALLACTIC_REFRACTION, ABERRATION, CLOCK, CLOCK_FLATTENING, SHAPIRO, ANTENNAS }
+
+    /** Orekit's modifier, null if there is none for this kind, and the same for Rust. */
+    record Both(EstimationModifier<?> java, Effect rust) { }
+
+    /** Some of Orekit's modifiers need the participants, but do not say so (F190 in docs/UPSTREAM-FINDINGS.md). This one does nothing else. */
+    static final class Asking<T extends ObservedMeasurement<T>> implements EstimationModifier<T> {
+        public String getEffectName() { return "none"; }
+        public List<ParameterDriver> getParametersDrivers() { return List.of(); }
+        public void modifyWithoutDerivatives(EstimatedMeasurementBase<T> estimated) { }
+        public boolean dependsOnParticipantsStates() { return true; }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static void add(ObservedMeasurement<?> m, EstimationModifier<?> modifier) { ((ObservedMeasurement) m).addModifier(modifier); }
+
+    static Antenna antenna(SplittableRandom r, int i) {
+        LOFType[] types = Arrays.stream(LOFType.values()).toArray(LOFType[]::new);
+        var center = new Vector3D(4 * r.nextDouble() - 2, 4 * r.nextDouble() - 2, 4 * r.nextDouble() - 2);
+        return i % 3 == 0 ? new Antenna(center, null, rotation(r)) : new Antenna(center, types[r.nextInt(types.length)], rotation(r));
+    }
+
+    /** Orekit has the offset of a LofOffset only by three angles. */
+    static AttitudeProvider attitude(Antenna a) {
+        if (a.axes() == null) return new FrameAlignedProvider(a.offset(), GCRF);
+        double[] q = a.offset().getAngles(RotationOrder.XYZ, RotationConvention.FRAME_TRANSFORM);
+        return new LofOffset(GCRF, a.axes(), RotationOrder.XYZ, q[0], q[1], q[2]);
+    }
+
+    /** The antenna with the offset that Orekit makes of the angles. */
+    static Antenna rounded(Antenna a) { return attitude(a) instanceof LofOffset o ? new Antenna(a.center(), a.axes(), o.getOffset()) : a; }
+
+    static SpacecraftState turned(SpacecraftState s, Antenna a) { return s.withAttitude(attitude(a).getAttitude(s.getOrbit(), s.getDate(), GCRF)); }
+
+    static FrequencyPattern pattern(Antenna a) { return new FrequencyPattern(a.center(), null); }
+
+    static Both troposphere(SplittableRandom r, ObservedMeasurement<?> m) {
+        double pressure = 1e5 - 3e4 * r.nextDouble(), temperature = 260 + 40 * r.nextDouble(), micrometres = 0.4 + 0.8 * r.nextDouble();
+        double[] w = {3000 * r.nextDouble(), pressure, temperature, 2000 * r.nextDouble()};
+        var weather = new ConstantPressureTemperatureHumidityProvider(new PressureTemperatureHumidity(w[0], w[1], w[2], w[3], Double.NaN, Double.NaN));
+        var kind = List.of(RustTroposphere.Model.MODIFIED_SAASTAMOINEN, RustTroposphere.Model.MARINI_MURRAY, RustTroposphere.Model.MENDES_PAVLIS).get(r.nextInt(3));
+        TroposphericModel model = switch (kind) {
+            case MODIFIED_SAASTAMOINEN -> new ModifiedSaastamoinenModel(weather);
+            case MARINI_MURRAY -> new MariniMurray(micrometres, TroposphericModelUtils.MICRO_M, weather);
+            default -> new MendesPavlisModel(weather, micrometres, TroposphericModelUtils.MICRO_M);
+        };
+        return new Both(switch (m) {
+            case Range x -> new RangeTroposphericDelayModifier(model);
+            case RangeRate x -> new RangeRateTroposphericDelayModifier(model, x.isTwoWay());
+            case TurnAroundRange x -> new TurnAroundRangeTroposphericDelayModifier(model);
+            case BistaticRange x -> new BistaticRangeTroposphericDelayModifier(model);
+            case BistaticRangeRate x -> new BistaticRangeRateTroposphericDelayModifier(model);
+            case TDOA x -> new TDOATroposphericDelayModifier(model);
+            case Phase x -> new PhaseTroposphericDelayModifier(model);
+            default -> null;
+        }, Effect.troposphere(kind, micrometres, w));
+    }
+
+    static Both ionosphere(SplittableRandom r, ObservedMeasurement<?> m, OneAxisEllipsoid earth) {
+        double[] alpha = {4e-8 * (r.nextDouble() - 0.2), 4e-8 * (r.nextDouble() - 0.5), 1e-7 * (r.nextDouble() - 0.5), 1e-7 * (r.nextDouble() - 0.5)};
+        double[] beta = {2e5 * r.nextDouble(), 2e5 * (r.nextDouble() - 0.5), 3e5 * (r.nextDouble() - 0.5), 3e5 * (r.nextDouble() - 0.5)};
+        double f = 1e8 * Math.pow(100, r.nextDouble());
+        var model = new KlobucharIonoModel(earth, alpha, beta);
+        return new Both(switch (m) {
+            case Range x -> new RangeIonosphericDelayModifier(model, f);
+            case RangeRate x -> new RangeRateIonosphericDelayModifier(model, f, x.isTwoWay());
+            case AngularAzEl x -> new AngularIonosphericDelayModifier(model, f);
+            case TurnAroundRange x -> new TurnAroundRangeIonosphericDelayModifier(model, f);
+            case BistaticRange x -> new BistaticRangeIonosphericDelayModifier(model, f);
+            case BistaticRangeRate x -> new BistaticRangeRateIonosphericDelayModifier(model, f);
+            case TDOA x -> new TDOAIonosphericDelayModifier(model, f);
+            case Phase x -> new PhaseIonosphericDelayModifier(model, f);
+            case OneWayGNSSRange x -> new OneWayGNSSRangeIonosphericDelayModifier(model, f);
+            default -> null;
+        }, Effect.ionosphere(alpha, beta, f));
+    }
+
+    static Both clock(ObservedMeasurement<?> m) {
+        return new Both(switch (m) {
+            case Range x -> new RelativisticClockRangeModifier();
+            case RangeRate x -> new RelativisticClockRangeRateModifier(MU);
+            case Phase x -> new RelativisticClockPhaseModifier();
+            case OneWayGNSSRange x -> new RelativisticClockOneWayGNSSRangeModifier();
+            case OneWayGNSSRangeRate x -> new RelativisticClockOneWayGNSSRangeRateModifier(MU);
+            case OneWayGNSSPhase x -> new RelativisticClockOneWayGNSSPhaseModifier();
+            case InterSatellitesRange x -> new RelativisticClockInterSatellitesRangeModifier();
+            case InterSatellitesOneWayRangeRate x -> new RelativisticClockInterSatellitesOneWayRangeRateModifier(MU);
+            case InterSatellitesPhase x -> new RelativisticClockInterSatellitesPhaseModifier();
+            default -> null;
+        }, Effect.clockRelativity(MU));
+    }
+
+    static Both flattening(ObservedMeasurement<?> m) {
+        return new Both(switch (m) {
+            case Range x -> new RelativisticJ2ClockRangeModifier(MU, C20, RADIUS);
+            case Phase x -> new RelativisticJ2ClockPhaseModifier(MU, C20, RADIUS);
+            case OneWayGNSSRange x -> new RelativisticJ2ClockOneWayGNSSRangeModifier(MU, C20, RADIUS);
+            case OneWayGNSSPhase x -> new RelativisticJ2ClockOneWayGNSSPhaseModifier(MU, C20, RADIUS);
+            case InterSatellitesRange x -> new RelativisticJ2ClockInterSatellitesRangeModifier(MU, C20, RADIUS);
+            case InterSatellitesPhase x -> new RelativisticJ2ClockInterSatellitesPhaseModifier(MU, C20, RADIUS);
+            default -> null;
+        }, Effect.clockFlattening(MU, C20, RADIUS));
+    }
+
+    static Both shapiro(ObservedMeasurement<?> m) {
+        return new Both(switch (m) {
+            case Range x -> new ShapiroRangeModifier(MU);
+            case BistaticRange x -> new ShapiroBistaticRangeModifier(MU);
+            case Phase x -> new ShapiroPhaseModifier(MU);
+            case OneWayGNSSRange x -> new ShapiroOneWayGNSSRangeModifier(MU);
+            case OneWayGNSSPhase x -> new ShapiroOneWayGNSSPhaseModifier(MU);
+            case InterSatellitesRange x -> new ShapiroInterSatelliteRangeModifier(MU);
+            case InterSatellitesPhase x -> new ShapiroInterSatellitePhaseModifier(MU);
+            default -> null;
+        }, Effect.shapiro(MU));
+    }
+
+    static Both antennas(ObservedMeasurement<?> m, Antenna own, Antenna other) {
+        return new Both(switch (m) {
+            case Range x -> new PhaseCentersRangeModifier(pattern(other), pattern(own));
+            case Phase x -> new PhaseCentersPhaseModifier(pattern(other), pattern(own));
+            case TurnAroundRange x -> new OnBoardAntennaTurnAroundRangeModifier(own.center());
+            case OneWayGNSSRange x -> x.getObserver() instanceof GroundStation ? null : new OnBoardAntennaOneWayGNSSRangeModifier(own.center(), other.center(), attitude(other));
+            case OneWayGNSSPhase x -> x.getObserver() instanceof GroundStation ? null : new OnBoardAntennaOneWayGNSSPhaseModifier(own.center(), other.center(), attitude(other));
+            case InterSatellitesRange x -> new OnBoardAntennaInterSatellitesRangeModifier(own.center(), other.center());
+            case InterSatellitesPhase x -> new OnBoardAntennaInterSatellitesPhaseModifier(own.center(), other.center());
+            default -> null;
+        }, Effect.antennas(rounded(own), rounded(other)));
+    }
+
+    /** Any correction of a measurement; those of angles need the kind. */
+    static Both correction(SplittableRandom r, ObservedMeasurement<?> m, Sort sort, OneAxisEllipsoid earth, Antenna own, Antenna other) {
+        return switch (sort) {
+            case TROPOSPHERE -> troposphere(r, m);
+            case IONOSPHERE -> ionosphere(r, m, earth);
+            case REFRACTION -> {
+                double pressure = 1e5 - 3e4 * r.nextDouble(), temperature = 260 + 40 * r.nextDouble();
+                yield new Both(m instanceof AngularAzEl ? new AngularRadioRefractionModifier(new EarthStandardAtmosphereRefraction(pressure, temperature)) : null, Effect.refraction(pressure, temperature));
+            }
+            case PARALLACTIC_REFRACTION -> {
+                double height = 6e3 + 4e3 * r.nextDouble(), index = 1 + 5e-4 * r.nextDouble();
+                yield new Both(m instanceof AngularRaDec ? new ParallacticRefractionModifier(height, index) : null, Effect.parallacticRefraction(height, index));
+            }
+            case ABERRATION -> new Both(m instanceof AngularRaDec ? new AberrationModifier() : null, Effect.aberration(m instanceof AngularRaDec a
+                ? CelestialBodyFactory.getSolarSystemBarycenter().getPVCoordinates(m.getDate(), a.getReferenceFrame()).getVelocity() : Vector3D.ZERO));
+            case CLOCK -> clock(m);
+            case CLOCK_FLATTENING -> flattening(m);
+            case SHAPIRO -> shapiro(m);
+            case ANTENNAS -> antennas(m, own, other);
+        };
+    }
+
+    /** Adds the corrections to a measurement and gives them for Rust, or null if Orekit has none of them for this kind. */
+    static List<Effect> correct(SplittableRandom r, ObservedMeasurement<?> m, List<Sort> sorts, OneAxisEllipsoid earth, Antenna own, Antenna other) {
+        List<Effect> effects = new ArrayList<>();
+        boolean any = false;
+        for (Sort sort : sorts) {
+            Both both = correction(r, m, sort, earth, own, other);
+            effects.add(both.rust);
+            if (both.java != null) { add(m, both.java); any = true; }
+        }
+        add(m, new Asking<>());
+        return any ? effects : null;
+    }
+
+    static Details with(Details d, List<Effect> effects) { return new Details(d.clocks(), d.offsets(), effects, d.chosen()); }
+
+    static Case corrected(SplittableRandom r, int i, Case c, List<Sort> sorts, OneAxisEllipsoid earth) {
+        Antenna own = antenna(r, i), other = antenna(r, i / 3);
+        List<Effect> effects = correct(r, c.java(), sorts, earth, own, other);
+        Measurement m = c.rust();
+        return effects == null ? null : new Case(c.java(), new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), m.near(), m.axes(), m.second(), m.signal(), with(m.details(), effects)),
+            turned(c.state(), own), c.numbers());
+    }
+
+    static Pair corrected(SplittableRandom r, int i, Pair c, List<Sort> sorts, OneAxisEllipsoid earth) {
+        Antenna own = antenna(r, i), other = antenna(r, i / 3);
+        List<Effect> effects = correct(r, c.java(), sorts, earth, own, other);
+        Between m = c.rust();
+        SpacecraftState[] states = c.states().clone();
+        for (int k = 0; k < states.length; k++) states[k] = turned(states[k], k == 0 ? own : other);
+        return effects == null ? null : new Pair(c.java(), new Between(m.kind(), m.way(), m.date(), m.states(), m.wavelength(), m.ambiguity(), with(m.details(), effects)), states, c.numbers());
+    }
+
+    /** {@code n} cases, or none if Orekit has no such correction. With {@code sort} null some of all, in any order. */
+    static <T> List<T> cases(int n, SplittableRandom r, Sort sort, BiFunction<Integer, List<Sort>, T> make) {
+        List<T> all = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            List<Sort> sorts = new ArrayList<>(sort == null ? List.of(Sort.values()) : List.of(sort));
+            if (sort == null) { Collections.shuffle(sorts, new Random(r.nextLong())); sorts = sorts.subList(0, 1 + r.nextInt(sorts.size())); }
+            T c = make.apply(i, sorts);
+            if (c != null) all.add(c); else if (sort != null) return List.of();
+        }
+        return all;
+    }
+
+    public static void main(String[] args) throws Throwable {
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 1_000;
+        Path data = Setup.orekitData();
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        OneAxisEllipsoid earth = earth();
+        long failures;
+        List<Sort> sorts = new ArrayList<>(List.of(Sort.values()));
+        sorts.add(null);
+        try (RustContext ctx = new RustContext(data)) {
+            List<ToLongFunction<PrintStream>> jobs = new ArrayList<>();
+            for (Sort sort : sorts) {
+                String effect = sort == null ? "several" : sort.name();
+                for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
+                    boolean twoWay = way == 1;
+                    SplittableRandom r = new SplittableRandom(100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
+                    jobs.add(out -> {
+                        List<Case> all = cases(n, r, sort, (i, some) -> corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true), some, earth));
+                        return all.isEmpty() ? 0 : compareGround(out, effect + ", " + name(kind, twoWay), ctx, earth, all);
+                    });
+                }
+                for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
+                    SplittableRandom r = new SplittableRandom(5000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
+                    jobs.add(out -> {
+                        List<Pair> all = cases(n, r, sort, (i, some) -> corrected(r, i, link(r, i, start, kind, way, true), some, earth));
+                        return all.isEmpty() ? 0 : compareLinks(out, effect + ", " + name(kind, way), ctx, earth, all);
+                    });
+                }
+            }
+            failures = inOrder(jobs);
+        }
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}

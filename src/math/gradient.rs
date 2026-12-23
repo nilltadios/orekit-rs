@@ -84,6 +84,8 @@ impl<const N: usize> Timed for Gradient<N> {
 
 impl<const N: usize> Gradient<N> {
     pub(crate) fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
+    /// For whole numbers from 1 on.
+    pub(crate) fn powi(self, n: i64) -> Self { let p = fast::powi(self.v, n - 1); self.compose(p * self.v, n as f64 * p) }
     pub(crate) fn sinh(self) -> Self { self.compose(fast::sinh(self.v), fast::cosh(self.v)) }
     pub(crate) fn sinh_cosh(self) -> (Self, Self) {
         let (s, c) = fast::sinh_cosh(self.v);

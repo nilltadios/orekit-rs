@@ -3,10 +3,12 @@
 #[allow(clippy::approx_constant)]
 pub mod elliptic;
 pub mod fast;
+pub mod eigen;
 pub mod gradient;
 pub mod hermite;
 #[allow(clippy::approx_constant)]
 pub mod lanes;
+pub mod line;
 pub mod levenberg_marquardt;
 pub mod matrix;
 pub(crate) mod quaternion;
@@ -15,6 +17,8 @@ pub mod roots;
 pub mod rotation;
 pub mod special;
 pub(crate) mod second;
+pub mod sphere;
+pub(crate) mod taylor;
 mod tables;
 pub mod vector;
 
