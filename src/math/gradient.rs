@@ -2,6 +2,7 @@
 //! works on them as well as on plain numbers.
 use super::fast;
 use super::vector::{linear_combination, Vector3};
+use crate::frames::dual::Timed;
 use crate::lof::Number;
 use std::array::from_fn;
 use std::ops::{Add, Div, Mul, Neg, Sub};
@@ -62,6 +63,38 @@ impl<const N: usize> Number for Gradient<N> {
     #[inline(always)] fn square(self) -> Self { self.compose(self.v * self.v, 2.0 * self.v) }
     #[inline(always)] fn sqrt(self) -> Self { let s = self.v.sqrt(); self.compose(s, 1.0 / (2.0 * s)) }
     #[inline(always)] fn inverse(self) -> Self { let v = 1.0 / self.v; self.compose(v, -v * v) }
+}
+
+impl<const N: usize> Timed for Gradient<N> {
+    fn constant(v: f64) -> Self { Self { v, d: [0.0; N] } }
+    fn over(self, b: Self) -> Self { self / b }
+    fn atan(self) -> Self { self.compose(fast::atan(self.v), 1.0 / (1.0 + self.v * self.v)) }
+    fn atan2(self, x: Self) -> Self {
+        let inverse = 1.0 / (self.v * self.v + x.v * x.v);
+        Self { v: fast::atan2(self.v, x.v), d: from_fn(|i| (x.v * self.d[i] - x.d[i] * self.v) * inverse) }
+    }
+    fn sin_cos(self) -> (Self, Self) {
+        let (s, c) = fast::sin_cos(self.v);
+        (self.compose(s, c), self.compose(c, -s))
+    }
+    fn copysign(self, sign: f64) -> Self { if self.v.is_sign_negative() == sign.is_sign_negative() { self } else { -self } }
+    fn scalb(self, n: i32) -> Self { Self { v: fast::scalb(self.v, n), d: self.d.map(|d| fast::scalb(d, n)) } }
+}
+
+impl<const N: usize> Gradient<N> {
+    pub(crate) fn sinh(self) -> Self { self.compose(fast::sinh(self.v), fast::cosh(self.v)) }
+    pub(crate) fn sinh_cosh(self) -> (Self, Self) {
+        let (s, c) = fast::sinh_cosh(self.v);
+        (self.compose(s, c), self.compose(c, s))
+    }
+    pub(crate) fn asinh(self) -> Self { self.compose(fast::asinh(self.v), 1.0 / (self.v * self.v + 1.0).sqrt()) }
+    /// Whether the value and all derivatives are small compared with those of another number.
+    pub(crate) fn is_small(self, base: Self, threshold: f64) -> bool {
+        let small = |x: f64, y: f64| x.abs() <= (y * threshold).abs();
+        small(self.v, base.v) && self.d.iter().zip(base.d).all(|(&x, y)| small(x, y))
+    }
+    /// Sum of the sizes of the value and the derivatives.
+    pub(crate) fn size(self) -> f64 { self.d.iter().fold(self.v.abs(), |sum, d| sum + d.abs()) }
 }
 
 /// Numbers with the functions that forces need.
@@ -176,7 +209,7 @@ mod tests {
     #[test]
     fn derivatives_match_differences() {
         let f = |x: Gradient<2>, y: Gradient<2>| {
-            let (u, v) = (Triple([x, y, x * y]), Triple([y, x.square(), Gradient::constant(0.3)]));
+            let (u, v) = (Triple([x, y, x * y]), Triple([y, x.square(), Real::constant(0.3)]));
             u.cross(v).normalize().dot(u.orthogonal()) + u.angle(v) * (x / y).asin() + (y * 0.1).acos().sqrt() + x.under(2.0)
         };
         let at = |x: f64, y: f64| f(Gradient::variable(0, x), Gradient::variable(1, y));

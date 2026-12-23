@@ -36,11 +36,17 @@ try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second:
 try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
 try Attitude src/geodetic.rs "[r * cl, r * sl, sp * (n * (g * g))]" "[r * cl, r * sl, sp * (n * g * g)]"
 m=src/measurements.rs
-try Measurement $m "count > 10 ||" "count > 3 ||"
+try Measurement $m "count > 10 ||" "count > 1 ||"
 try Measurement $m "<= 2.0 * ulp(delay)" "<= 1e6 * ulp(delay)"
 try Measurement $m "Kind::Range { two_way: false } => one(date.since(satellite.stamp(date.shifted(-signal.first()?))) * C)" "Kind::Range { two_way: false } => one(signal.first()? * C)"
 try Measurement $m "let p = ellipsoid.geodetic(origin);" "let p = Geodetic { latitude, longitude, altitude };"
 try Measurement $m "(q - p).normalize().dot(w - v)" "(receiver - p).normalize().dot(w - v)"
-try Measurement $m "Some([wrap(sight.alpha(), near), sight.delta()])" "Some([normalize_angle(sight.alpha(), near), sight.delta()])"
+try Measurement $m "Some([wrap(sight.alpha(), near), sight.delta()])" "Some([wrap(sight.alpha(), 0.0), sight.delta()])"
 try Measurement $m "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?.normalize());" "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?);"
+m=src/measurements/partials.rs
+try Measurement $m "let rest = date.since(self.date) - number(whole.to_f64());" "let rest = date.shift - self.date.shift;"
+try Measurement $m "one((up + down) * (C / 2.0))" "one((up + down) * C / 2.0)"
+try Measurement $m "let q = turned(quaternion(spin.rotation), rate.0, date.shift);" "let q = quaternion(spin.rotation);"
+try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a = (-(r * v.norm_sq() / mu) + number(2.0)).inverse() * r;"
+try Measurement $m "let there = orbit.at(date.later(-signal.from(date.later(-signal.first()?), true)?))?;" "let there = orbit.shifted(-signal.from(date.later(-signal.first()?), true)?)?;"
 exit $missed

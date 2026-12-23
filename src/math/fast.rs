@@ -803,6 +803,23 @@ fn expm1_pair(x: f64) -> (f64, f64) {
     two_sum(ya, yb)
 }
 
+/// exp(v) - 1 and 1 - exp(-v), each in two parts, for a small positive number.
+fn small(v: f64) -> ((f64, f64), (f64, f64)) {
+    let (y, yb) = expm1_pair(v);
+    let den = 1.0 + y;
+    let recip = 1.0 / den;
+    let den_b = -(den - 1.0 - y) + yb;
+    let ratio = y * recip;
+    let ra = split_hi(ratio);
+    let mut rb = ratio - ra;
+    let za = split_hi(den);
+    let zb = den - za;
+    rb += (y - za * ra - za * rb - zb * ra - zb * rb) * recip;
+    rb += yb * recip;
+    rb += -y * den_b * recip * recip;
+    ((y, yb), (ra, rb))
+}
+
 pub fn sinh(x: f64) -> f64 {
     if x.is_nan() || x == 0.0 { return x; }
     let v = x.abs();
@@ -821,18 +838,7 @@ pub fn sinh(x: f64) -> f64 {
         let (s, e) = two_sum(s, -rb);
         (s + (yb + d + e)) * 0.5
     } else {
-        let (y, yb) = expm1_pair(v);
-        let den = 1.0 + y;
-        let recip = 1.0 / den;
-        let den_b = -(den - 1.0 - y) + yb;
-        let ratio = y * recip;
-        let ra = split_hi(ratio);
-        let mut rb = ratio - ra;
-        let za = split_hi(den);
-        let zb = den - za;
-        rb += (y - za * ra - za * rb - zb * ra - zb * rb) * recip;
-        rb += yb * recip;
-        rb += -y * den_b * recip * recip;
+        let ((y, yb), (ra, rb)) = small(v);
         let (s, d) = two_sum(y, ra);
         let (s, e) = two_sum(s, rb);
         (s + (yb + d + e)) * 0.5
@@ -855,6 +861,16 @@ pub fn cosh(x: f64) -> f64 {
     let (s, d) = two_sum(y, ra);
     let (s, e) = two_sum(s, rb);
     (s + (yb + d + e)) * 0.5
+}
+
+/// Both functions at once. The hyperbolic cosine of a small number is rounded differently from [`cosh`], as in `FastMath`.
+pub fn sinh_cosh(x: f64) -> (f64, f64) {
+    let v = x.abs();
+    if !(v > 0.0 && v <= 0.25) { return (sinh(x), cosh(x)); }
+    let ((y, yb), (ra, rb)) = small(v);
+    let (s, d) = two_sum(y, -ra);
+    let (s, e) = two_sum(s, -rb);
+    (sinh(x), (s + (yb + d + e) + 2.0) * 0.5)
 }
 
 pub fn tanh(x: f64) -> f64 {

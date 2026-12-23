@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.IntFunction;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
 import org.orekit.estimation.measurements.*;
@@ -13,10 +14,24 @@ import org.orekit.time.*;
 import org.orekit.utils.*;
 import org.orekit.utils.drivers.ParameterDriver;
 
-/** Compares the values of measurements with Orekit, bit for bit. */
+/** Compares measurements and their derivatives with Orekit, bit for bit. */
 public final class MeasurementParity {
     static final Frame GCRF = FramesFactory.getGCRF();
     static final double MU = Constants.EIGEN5C_EARTH_MU;
+
+    static long compare(String name, int width, int each, double[][] got, IntFunction<double[]> orekit) {
+        long bad = 0, none = 0;
+        for (int i = 0; i < got.length; i++) {
+            double[] expected;
+            try { expected = orekit.apply(i); } catch (RuntimeException e) { expected = null; none++; }
+            for (int j = 0; j < width * each; j++) {
+                double x = expected == null ? Double.NaN : expected[j], y = got[i][j];
+                if (x != y && !(Double.isNaN(x) && Double.isNaN(y)) && bad++ < 3) System.out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", name, i, j, x, y);
+            }
+        }
+        System.out.printf("%-4s %s: %,d values, %,d differ (Orekit throws for %d of %,d)%n", bad == 0 ? "PASS" : "FAIL", name, (long) width * each * got.length, bad, none, got.length);
+        return bad;
+    }
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 4000;
@@ -55,19 +70,19 @@ public final class MeasurementParity {
                     all.add(new Measurement(kind, twoWay, date, orbit.getDate(), state, point, near, GCRF.getStaticTransformTo(reference, date).getRotation()));
                     states.add(new SpacecraftState(orbit));
                 }
-                double[][] got = RustMeasurements.values(ctx, earth, MU, all);
-                long bad = 0, none = 0;
+                String name = kind + (way == 1 ? ", two-way" : "");
                 int width = kind.ordinal() < 2 ? 1 : 2;
-                for (int i = 0; i < n; i++) {
-                    double[] expected;
-                    try { expected = same.get(i).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {states.get(i)}).getEstimatedValue(); }
-                    catch (RuntimeException e) { expected = new double[] {Double.NaN, Double.NaN}; if (none++ == 0) e.printStackTrace(System.out); }
-                    for (int j = 0; j < width; j++) if (got[i][j] != expected[j] && !(Double.isNaN(got[i][j]) && Double.isNaN(expected[j]))) {
-                        if (bad++ < 3) System.out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", kind, i, j, expected[j], got[i][j]);
+                failures += compare(name, width, 1, RustMeasurements.values(ctx, earth, MU, all),
+                    i -> same.get(i).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {states.get(i)}).getEstimatedValue());
+                failures += compare(name + ", with derivatives", width, 7, RustMeasurements.valuesWithDerivatives(ctx, earth, MU, all), i -> {
+                    EstimatedMeasurement<?> e = same.get(i).estimate(0, 0, new SpacecraftState[] {states.get(i)});
+                    double[] row = new double[7 * width];
+                    for (int j = 0; j < width; j++) {
+                        row[7 * j] = e.getEstimatedValue()[j];
+                        System.arraycopy(e.getStateDerivatives(0)[j], 0, row, 7 * j + 1, 6);
                     }
-                }
-                failures += bad;
-                System.out.printf("%-4s %s%s: %,d values, %,d differ (Orekit throws for %d of %,d)%n", bad == 0 ? "PASS" : "FAIL", kind, way == 1 ? ", two-way" : "", (long) width * n, bad, none, n);
+                    return row;
+                });
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

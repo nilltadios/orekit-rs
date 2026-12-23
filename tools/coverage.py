@@ -22,7 +22,11 @@ propagation: AbstractMatricesHarvester=.5
 propagation/covariance: StateCovariance=.6
 propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
-attitudes: FrameAlignedProvider=.5 LofOffset=.5 NadirPointing=.5 BodyCenterPointing=.5 GroundPointing=.3
+attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
+  CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4
+estimation/measurements: Range=.6 RangeRate=.6 AngularAzEl=.6 AngularRaDec=.6 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.3
+estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8
+signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5
 forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3

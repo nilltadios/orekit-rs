@@ -6,6 +6,7 @@ use crate::frames::dual::Timed;
 use crate::frames::Spin;
 use crate::geodetic;
 use crate::lof::{from_axes, keplerian_jerk, Axis, Number};
+use crate::math::quaternion::{apply, revert, turned};
 use crate::math::second::Second;
 use crate::math::vector::linear_combination;
 use crate::math::{Convention, Rotation, Vector3};
@@ -256,27 +257,8 @@ impl Vector3 { fn fixed(self) -> [Second; 3] { Second::vector(self, Self::ZERO, 
 
 /// Quaternion to the Earth-fixed frame, turning at the rate of its date.
 fn earth_quaternion(earth: Spin) -> [Second; 4] {
-    let now = [earth.rotation.q0, earth.rotation.q1, earth.rotation.q2, earth.rotation.q3].map(Second::constant);
-    let axis = earth.rate.fixed();
-    let size = (axis[0].square() + axis[1].square() + axis[2].square()).sqrt();
-    if size.v == 0.0 { return now; }
-    let (s, c) = (size * Second { v: 0.0, d: 1.0, dd: 0.0 } * 0.5).sin_cos();
-    let k = s / size;
-    compose([c, k * axis[0], k * axis[1], k * axis[2]], now)
-}
-
-fn revert([q0, q1, q2, q3]: [Second; 4]) -> [Second; 4] { [-q0, q1, q2, q3] }
-
-/// The rotation `r` followed by `q`.
-fn compose([q0, q1, q2, q3]: [Second; 4], [r0, r1, r2, r3]: [Second; 4]) -> [Second; 4] {
-    [r0 * q0 - (r1 * q1 + r2 * q2 + r3 * q3), r1 * q0 + r0 * q1 + (r2 * q3 - r3 * q2),
-     r2 * q0 + r0 * q2 + (r3 * q1 - r1 * q3), r3 * q0 + r0 * q3 + (r1 * q2 - r2 * q1)]
-}
-
-fn apply([q0, q1, q2, q3]: [Second; 4], [x, y, z]: [Second; 3]) -> [Second; 3] {
-    let s = q1 * x + q2 * y + q3 * z;
-    let turned = |a: Second, b: Second, q: Second| (q0 * (a * q0 - b) + s * q) * 2.0 - a;
-    [turned(x, q2 * z - q3 * y, q1), turned(y, q3 * x - q1 * z, q2), turned(z, q1 * y - q2 * x, q3)]
+    let q = earth.rotation;
+    turned([q.q0, q.q1, q.q2, q.q3].map(Second::constant), earth.rate.fixed(), Second { v: 0.0, d: 1.0, dd: 0.0 })
 }
 
 #[cfg(test)]

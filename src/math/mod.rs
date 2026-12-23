@@ -7,6 +7,7 @@ pub mod hermite;
 #[allow(clippy::approx_constant)]
 pub mod lanes;
 pub mod matrix;
+pub(crate) mod quaternion;
 pub mod roots;
 pub mod rotation;
 pub(crate) mod second;

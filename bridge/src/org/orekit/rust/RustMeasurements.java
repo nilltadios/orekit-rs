@@ -10,10 +10,10 @@ import org.orekit.utils.PVCoordinates;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** Values of measurements from stations: the counterpart of {@code estimateWithoutDerivatives} for Range, RangeRate, AngularAzEl and AngularRaDec. */
+/** Measurements from stations: the counterpart of {@code estimateWithoutDerivatives} and {@code estimate} for Range, RangeRate, AngularAzEl and AngularRaDec. */
 public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final int SIZE = 152;
 
     private RustMeasurements() { }
@@ -30,10 +30,16 @@ public final class RustMeasurements {
     public record Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes) { }
 
     /** Two values for each measurement, the second one zero for ranges and their rates. */
-    public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) {
-        int n = all.size();
+    public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false); }
+
+    /** The same two values, each followed by its derivatives with respect to the position and velocity of the satellite; rounded differently, as in Orekit. */
+    public static double[][] valuesWithDerivatives(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, true); }
+
+    private static double[][] run(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, boolean derivatives) {
+        int n = all.size(), size = derivatives ? 112 : 16;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = arena.allocate((long) SIZE * n, 8), out = arena.allocate(16L * n, 8);
+            MemorySegment in = arena.allocate((long) SIZE * n, 8), out = arena.allocate((long) size * n, 8);
+            MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
             MemorySegment dates = RustTles.epochs(arena, all.stream().map(Measurement::date).toList()), states = RustTles.epochs(arena, all.stream().map(Measurement::stateDate).toList());
             for (int i = 0; i < n; i++) {
                 Measurement m = all.get(i);
@@ -48,9 +54,9 @@ public final class RustMeasurements {
                     m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()};
                 MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
             }
-            if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, out) != 0) throw new IllegalArgumentException("unknown measurement");
+            if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");
             double[][] result = new double[n][];
-            for (int i = 0; i < n; i++) result[i] = out.asSlice(16L * i, 16).toArray(JAVA_DOUBLE);
+            for (int i = 0; i < n; i++) result[i] = out.asSlice((long) size * i, size).toArray(JAVA_DOUBLE);
             return result;
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }

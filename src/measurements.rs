@@ -1,5 +1,8 @@
 //! Measurements of a satellite from a station on the ground, with the time the signal travels: ranges, range rates and angles.
 //! The satellite moves on its orbit without other forces from the given state to the time of the signal, as in Orekit.
+mod partials;
+pub use partials::measure_with_derivatives;
+
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Earth, Transform};
 use crate::ground::Station;
@@ -24,7 +27,7 @@ impl Satellite {
 
 /// A station that measures, with a perfect clock.
 #[derive(Clone, Copy, Debug)]
-pub struct Observer { station: Station, ellipsoid: Ellipsoid }
+pub struct Observer { station: Station, origin: Vector3, ellipsoid: Ellipsoid }
 
 impl Observer {
     /// From geodetic coordinates, which go to Earth-fixed ones and back first, since Orekit adds offsets to those.
@@ -32,7 +35,7 @@ impl Observer {
         let base = Station::new(&ellipsoid, latitude, longitude, altitude);
         let origin = base.rotation.apply_inverse(-base.rotation.apply(base.offset));
         let p = ellipsoid.geodetic(origin);
-        Self { station: Station::new(&ellipsoid, p.latitude, p.longitude, p.altitude), ellipsoid }
+        Self { station: Station::new(&ellipsoid, p.latitude, p.longitude, p.altitude), origin, ellipsoid }
     }
 
     /// Position and velocity in GCRF.
