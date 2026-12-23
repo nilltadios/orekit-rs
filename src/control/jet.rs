@@ -35,6 +35,7 @@ impl<T: Value> Partial<T> {
 
 impl<T: Value> Add for Partial<T> { type Output = Self; fn add(self, b: Self) -> Self { Self { v: self.v + b.v, d: from_fn(|i| self.d[i] + b.d[i]) } } }
 impl<T: Value> Sub for Partial<T> { type Output = Self; fn sub(self, b: Self) -> Self { Self { v: self.v - b.v, d: from_fn(|i| self.d[i] - b.d[i]) } } }
+#[allow(clippy::suspicious_arithmetic_impl)]
 impl<T: Value> Mul for Partial<T> { type Output = Self; fn mul(self, b: Self) -> Self { Self { v: self.v * b.v, d: from_fn(|i| self.d[i] * b.v + self.v * b.d[i]) } } }
 impl<T: Value> Mul<f64> for Partial<T> { type Output = Self; fn mul(self, b: f64) -> Self { Self { v: self.v * b, d: self.d.map(|d| d * b) } } }
 impl<T: Value> Div for Partial<T> {
