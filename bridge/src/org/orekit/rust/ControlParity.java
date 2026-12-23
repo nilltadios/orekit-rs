@@ -31,7 +31,6 @@ public final class ControlParity {
     static final Frame GCRF = FramesFactory.getGCRF();
     static final String NAME = "adjoint";
     static final int SAMPLES = 6;
-    static final double J2 = 1.0826e-3;
     static long failures = 0;
 
     /** Forces: other bodies, and the axis of J2 (0 for none, 1 for z of GCRF, 2 for that of the Earth). */
@@ -63,7 +62,7 @@ public final class ControlParity {
         List<ForceModel> models() {
             List<ForceModel> all = new ArrayList<>();
             for (var b : f.bodies) all.add(new ThirdBodyAttraction(body(b)));
-            if (f.axis > 0) all.add(new J2OnlyPerturbation(rust.mu(), PartialsParity.RADIUS, J2, f.axis == 1 ? GCRF : w.itrf));
+            if (f.axis > 0) all.add(new J2OnlyPerturbation(rust.mu(), PartialsParity.RADIUS, rust.oblateness().j2(), f.axis == 1 ? GCRF : w.itrf));
             all.add(new NewtonianAttraction(rust.mu()));
             return all;
         }
@@ -71,7 +70,7 @@ public final class ControlParity {
         CartesianAdjointEquationTerm[] terms() {
             List<CartesianAdjointEquationTerm> all = new ArrayList<>();
             for (var b : f.bodies) all.add(new CartesianAdjointThirdBodyTerm(body(b).getGM(), body(b)));
-            if (f.axis > 0) all.add(new CartesianAdjointJ2Term(rust.mu(), PartialsParity.RADIUS, J2, f.axis == 1 ? GCRF : w.itrf));
+            if (f.axis > 0) all.add(new CartesianAdjointJ2Term(rust.mu(), PartialsParity.RADIUS, rust.oblateness().j2(), f.axis == 1 ? GCRF : w.itrf));
             all.add(new CartesianAdjointKeplerianTerm(rust.mu()));
             return all.toArray(new CartesianAdjointEquationTerm[0]);
         }
@@ -113,7 +112,7 @@ public final class ControlParity {
         double flow = massless || kind == Kind.UNBOUNDED_ENERGY_NEGLECTING_MASS ? 0 : (r.nextInt(4) == 0 ? -1 : 1) / (Constants.G0_STANDARD_GRAVITY * (200 + 3000 * r.nextDouble()));
         // as an acceleration
         if (kind == Kind.FLIGHT_DURATION) thrust *= 1e-3;
-        return new Settings(Constants.EIGEN5C_EARTH_MU, w.planets, f.bodies, f.axis == 0 ? null : new Oblateness(J2, PartialsParity.RADIUS, f.axis == 2), new Cost(kind, thrust, epsilon), flow,
+        return new Settings(Constants.EIGEN5C_EARTH_MU * (1 + 0.1 * r.nextDouble()), w.planets, f.bodies, f.axis == 0 ? null : new Oblateness(1e-3 * (1 + r.nextDouble()), PartialsParity.RADIUS, f.axis == 2), new Cost(kind, thrust, epsilon), flow,
             r.nextBoolean() ? EventDetectionSettings.getDefaultEventDetectionSettings() : new EventDetectionSettings(60 + 500 * r.nextDouble(), 1e-3 * r.nextDouble() + 1e-9, 50), 0.001, 1000, 4);
     }
 
@@ -139,6 +138,13 @@ public final class ControlParity {
         System.arraycopy(v.toArray(), 0, state, 10, 3);
         if (s.massFlowRateFactor() != 0) state[13] = (r.nextDouble() - 0.5) * size / mass / Math.abs(s.massFlowRateFactor()) * (i % 2 == 0 ? 4 : 1e-2);
         return new Problem(o, state, o.getDate().shiftedBy((i % 3 == 0 ? -1 : 1) * r.nextDouble() * longest), i % 2 == 0 ? 0.01 : 10);
+    }
+
+    /** Makes the thrust of least fuel start or stop some time after the start, in the direction of the propagation. */
+    static void switchSoon(double[] y, double q, double time) {
+        double n = Math.sqrt(y[10] * y[10] + y[11] * y[11] + y[12] * y[12]), m = y[6], rate = -(y[7] * y[10] + y[8] * y[11] + y[9] * y[12]) / n / m;
+        double size = m * (1 + Math.abs(q) * y[13] - rate * time) / n;
+        if (size > 0) for (int j = 10; j < 13; j++) y[j] *= size;
     }
 
     static double[] values(SpacecraftState s) {
@@ -259,6 +265,8 @@ public final class ControlParity {
                 double miss = k % 7 == 0 ? 0 : Math.pow(10, -5 * r.nextDouble());
                 for (int j = 7; j < 14; j++) guess[j] *= 1 + miss * (r.nextDouble() - 0.5);
                 if (Double.isNaN(end[0])) end = p.state;
+                // mostly within the first step
+                if (kind == Kind.FUEL && k % 3 == 1) switchSoon(guess, s.rust.massFlowRateFactor(), Math.copySign(0.05 * r.nextDouble(), p.end.durationFrom(p.orbit.getDate())));
                 guesses.add(new Problem(p.orbit, guess, p.end, p.accuracy));
                 targets.add(new PVCoordinates(new Vector3D(end[0], end[1], end[2]), new Vector3D(end[3], end[4], end[5])));
             }
