@@ -41,7 +41,9 @@ public final class GnssFilesParity {
         if (differ != 0 || compared == 0) failures++;
         System.out.printf("%s %s: %,d values, %,d differ%n", differ == 0 && compared > 0 ? "PASS" : "FAIL", what, compared, differ);
         found.forEach((where, difference) -> System.out.println("     " + where + ": " + difference));
+        if (!alone.isEmpty()) System.out.println("     refused by Rust only: " + alone);
         found.clear();
+        alone.clear();
         compared = differ = 0;
     }
 
@@ -287,6 +289,7 @@ public final class GnssFilesParity {
             List<List<String>> records = rust.records();
             GnssFilesParity.compare(records(java), records);
             List<String> names = records.stream().filter(r -> r.getFirst().equals("clock")).map(r -> r.get(1)).toList();
+            if (!new TreeSet<>(names).equals(new TreeSet<>(java.getClockData().keySet()))) { fail("clocks " + names); return; }
             MemorySegment lines = rust.table(RustGnssFiles.Clocks.LINES), values = rust.table(RustGnssFiles.Clocks.VALUES);
             int[] next = new int[names.size()];
             compared++;
@@ -346,7 +349,10 @@ public final class GnssFilesParity {
             for (int n = R.nextInt(2, 4); n > 0; n--) {
                 int end = n == 1 ? most : R.nextInt(from, most + 1), back = 0;
                 String without = R.nextInt(3) == 0 && from < most ? lines[R.nextInt(from, most)].substring(0, 8) : "-";
-                StringBuilder part = new StringBuilder(text.substring(0, body));
+                String header = text.substring(0, body);
+                // reference clocks for some time only, which may overlap with that of other parts, or be empty
+                if (R.nextInt(3) == 0) header = header.replaceAll("(?m)^( {5}\\d ).{53}(# OF CLK REF)", "$1" + String.format("%-53s", String.format("%4d %02d %02d %2d %2d  0.000000 %4d %02d %02d %2d %2d  0.000000", 2003, R.nextInt(1, 7), 1, 0, 0, 2003, R.nextInt(7, 13), 1, 0, 0)) + "$2");
+                StringBuilder part = new StringBuilder(header);
                 for (int i = from; i < end; i++) if (!lines[i].startsWith(without)) part.append(lines[i]);
                 // the clocks of the next epoch, or of the last one of this part again
                 while (back < 300 && end - back > from + 1 && epoch(lines[end - back - 1]).equals(epoch(lines[end - 1]))) back++;
@@ -679,12 +685,28 @@ public final class GnssFilesParity {
     static DataSource[] sources(String text) { return Arrays.stream(text.split("\0")).map(t -> source("x", t)).toArray(DataSource[]::new); }
 
     /** Several files read as one: different ones, and the same with other digits. */
+    static final Pattern LAST = Pattern.compile("(?m)^ +\\d+ XPO +\\S+ +\\S+ +(?:\\S+ +)?(\\d\\d:\\d{3}:\\d{5})");
     static final Pattern POLE = Pattern.compile("\\bXPO +\\S+ +\\S+ +\\S+ +(\\d\\d:\\d{3}):\\d{5}");
 
     /** The same file if it has no Earth orientation, else one that ends up to six seconds after midnight of the day of the last estimate. */
     static String endingSoon(String text) {
         String last = POLE.matcher(text).results().map(m -> m.group(1)).max(Comparator.naturalOrder()).orElse(null);
         return last == null ? text : text.replaceFirst("^(%=SNX(?: +\\S+){5} )\\S{12}", "$1" + last + ":0000" + R.nextInt(7));
+    }
+
+    /** Files that end 0 to 6 s after their last estimate of Earth orientation, so that it is one of the seconds where Orekit repeats the first one. */
+    static void ends(Kind<Sinex> kind, List<Path> files) throws IOException {
+        int read = 0;
+        for (Path file : files) {
+            String text = text(file), last = LAST.matcher(text).results().map(m -> m.group(1)).max(Comparator.naturalOrder()).orElse(null);
+            if (last == null) continue;
+            for (int k = 0; k < 7; k++) {
+                String end = last.substring(0, 7) + String.format("%05d", Integer.parseInt(last.substring(7)) + k);
+                read += both(kind, file.getFileName() + " ends at " + end, text.replaceFirst("^(%=SNX(?: +\\S+){5} )\\S{12}", "$1" + end), false);
+            }
+        }
+        report("station files that end soon after an estimate, " + read + " read");
+        if (read == 0) failures++;
     }
 
     static <T> void joined(Kind<T> kind, String what, List<Path> files, int rounds) throws IOException {
@@ -696,7 +718,7 @@ public final class GnssFilesParity {
             for (int k = R.nextInt(2, 5); k > 0; k--) {
                 char[] one = (some.isEmpty() || R.nextInt(3) > 0 ? texts.get(R.nextInt(texts.size())) : some.getFirst()).toCharArray();
                 // values only, not names
-                if (R.nextBoolean()) for (int i = R.nextInt(2000); i < one.length - 1; i += R.nextInt(1, 2000)) if (one[i] == '.' && Character.isDigit(one[i + 1])) one[i + 1] = (char) ('0' + R.nextInt(10));
+                if (R.nextBoolean()) for (int i = R.nextInt(1, 2000); i < one.length - 1; i += R.nextInt(1, 2000)) if (one[i] == '.' && " 0-".indexOf(one[i - 1]) >= 0 && Character.isDigit(one[i + 1])) one[i + 1] = (char) ('0' + R.nextInt(10));
                 String text = R.nextInt(3) == 0 ? endingSoon(new String(one)) : new String(one);
                 some.add(R.nextInt(3) == 0 ? text.replaceAll("(?m)^ +\\d+ " + List.of("NUT_LN", "NUT_OB", "NUT_X", "NUT_Y").get(R.nextInt(4)) + " .*\\n", "") : text);
             }
@@ -708,8 +730,12 @@ public final class GnssFilesParity {
 
     record Kind<T>(RustGnssFiles.Kind kind, Function<String, T> java, BiConsumer<T, RustGnssFiles> compare) { }
 
+    static final Pattern TIME_SYSTEM = Pattern.compile("(?m)^ TIME_SYSTEM +(\\S+)");
+    /** Reasons why only Rust refused files, since the last report. */
+    static final Map<String, Integer> alone = new TreeMap<>();
+
     /** Reads a text on both sides; returns 1 if both read it, 0 if both refuse it, 2 if Rust refuses it on purpose. */
-    static <T> int both(Kind<T> kind, String name, String text, boolean show) {
+    static <T> int both(Kind<T> kind, String name, String text, boolean damaged) {
         T java = null;
         String why = "";
         context = name;
@@ -721,16 +747,18 @@ public final class GnssFilesParity {
             return 1;
         } catch (IOException e) {
             compared++;
-            if (java != null && deliberate(e.getMessage(), text)) { if (show) System.out.println("     only Rust refuses " + name + ": " + e.getMessage()); return 2; }
+            boolean known = damaged ? deliberate(e.getMessage(), text)
+                : e.getMessage().contains("ends within its header") || e.getMessage().contains("a time system after dates") && TIME_SYSTEM.matcher(text).results().map(m -> m.group(1)).distinct().count() > 1;
+            if (java != null && known) { alone.merge(e.getMessage().replaceAll(".*\\((.*?)\\):(?s:.*)|line \\d+.*|\\d+", "$1"), 1, Integer::sum); return 2; }
             if (java != null) fail("only Rust refuses it: " + e.getMessage());
-            else if (show) System.out.println("     both refuse " + name + ": " + why.lines().findFirst().orElse(""));
+            else if (!damaged) System.out.println("     both refuse " + name + ": " + why.lines().findFirst().orElse(""));
             return 0;
         }
     }
 
     static <T> void files(Kind<T> kind, String what, List<Path> files) throws IOException {
         int[] outcome = new int[3];
-        for (Path file : files) outcome[both(kind, file.getFileName().toString(), text(file), true)]++;
+        for (Path file : files) outcome[both(kind, file.getFileName().toString(), text(file), false)]++;
         report(what + ", " + outcome[1] + " files read, " + outcome[0] + " refused by both, " + outcome[2] + " by Rust only");
         if (outcome[1] == 0) failures++;
     }
@@ -772,7 +800,7 @@ public final class GnssFilesParity {
                 if (compact(lines.getFirst()) && lines.size() > 2 && lines.get(2).isBlank()) continue;
                 String text = String.join(R.nextInt(3) == 0 ? "\r\n" : "\n", lines) + "\n";
                 String now = at < lines.size() ? lines.get(at) : "";
-                outcome[both(kind, file.getFileName() + ", line " + (at + 1) + " [" + line + "] -> [" + now + "]", text, false)]++;
+                outcome[both(kind, file.getFileName() + ", line " + (at + 1) + " [" + line + "] -> [" + now + "]", text, true)]++;
             }
         }
         report(what + ", damaged, " + outcome[1] + " read, " + outcome[0] + " refused by both, " + outcome[2] + " by Rust only");
@@ -902,6 +930,7 @@ public final class GnssFilesParity {
         System.out.printf("     at %,d dates, Orekit gave an eccentricity or antenna that is not valid at %d, and none though there is one at %d%n", Stations.looked, Stations.invalid, Stations.missing);
         damaged(stations, "station files", sinex, 2 * rounds, 400);
         joined(stations, "joined station files", sinex, 4 * rounds);
+        ends(stations, sinex);
         Kind<SinexBias> biases = new Kind<>(RustGnssFiles.Kind.BIASES, Biases::java, Biases::compare);
         List<Path> biased = find("sinex/*.{bia,BSX}");
         files(biases, "bias files", biased);

@@ -40,6 +40,19 @@ public final class TimeFilesParity {
         return new Outcome("different", 0, name + (want == null ? ": only Rust reads it, Orekit: " + wrong : ": only Orekit reads it, Rust: " + why));
     }
 
+    /** The outcome, but a difference if Orekit does not skip the line that Rust cannot read: without this line, Orekit must read the same. */
+    static Outcome skipping(Outcome o, String name, Reader<byte[]> orekit, Reader<byte[]> rust, java.util.function.Function<byte[], byte[]> without, byte[] file) {
+        if (!o.kind().contains("only (cannot read")) return o;
+        try { rust.read(); } catch (Exception e) {
+            byte[] less = EphemerisFileParity.withoutLine(file, e.getMessage());
+            try { if (Arrays.equals(orekit.read(), without.apply(less))) return o; } catch (Exception x) { }
+            // Orekit takes "20.0 46137.1" for three numbers of LeapSecond.dat, and "1 0" or "1 ." for the last day in a line of UTC-TAI.history
+            if (e.getMessage().matches("(?s).*cannot read .*- .* \\d+ +[\\d.][\\d .]* \\d+s\\s*") || !e.getMessage().matches("(?s).*\\ds\\s*") && e.getMessage().replaceFirst(".*cannot read ", "").trim().split("\\s+").length < 7) return new Outcome("refused by Rust only (cannot read, Orekit makes up values)", 0, null);
+            return new Outcome("different", 0, name + ": Orekit does not skip the line, Rust: " + e.getMessage());
+        }
+        return o;
+    }
+
     static String excerpt(byte[] a, byte[] b) {
         int at = Math.max(0, Arrays.mismatch(a, b)), from = Math.max(0, at - 60);
         return a.length + " bytes, at " + at + ": ..." + new String(a, from, Math.min(a.length - from, 160), StandardCharsets.UTF_8).replace("\n", " // ");
@@ -93,7 +106,9 @@ public final class TimeFilesParity {
         List<AbsoluteDate> dates = IntStream.range(0, 20).mapToObj(i -> new AbsoluteDate(new TimeOffset(r.nextLong(-1_300_000_000L, 1_000_000_000L), r.nextLong(1_000_000_000_000_000_000L)))).toList();
         ByteArrayOutputStream all = new ByteArrayOutputStream();
         for (byte[] file : files) { if (file != files.getFirst()) all.write(0); all.writeBytes(file); }
-        return compare(name, stricter, () -> orekitLeaps(format, files, dates), () -> RustDates.leaps(format, all.toByteArray(), dates).getBytes(StandardCharsets.UTF_8));
+        Reader<byte[]> orekit = () -> orekitLeaps(format, files, dates), rust = () -> RustDates.leaps(format, all.toByteArray(), dates).getBytes(StandardCharsets.UTF_8);
+        Outcome o = compare(name, stricter, orekit, rust);
+        return files.size() > 1 ? o : skipping(o, name, orekit, rust, less -> orekitLeaps(format, List.of(less), dates), files.getFirst());
     }
 
     static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -174,7 +189,7 @@ public final class TimeFilesParity {
                 if (one < 0) { coarse += two >> 5 & 3; fine += two >> 2 & 7; }
                 byte[] time = bytes(r, coarse + fine + wrong);
                 AbsoluteDate epoch = r.nextInt(9) == 0 ? null : new AbsoluteDate(new TimeOffset(r.nextLong(-3_000_000_000L, 3_000_000_000L), r.nextLong(1_000_000_000_000_000_000L)));
-                return compare("CUC " + one + " " + two + " " + Arrays.toString(time), () -> line(AbsoluteDate.parseCCSDSUnsegmentedTimeCode(one, two, time, epoch)), () -> line(RustDates.unsegmented(c, one, two, time, epoch)));
+                return compare("CUC " + one + " " + two + " " + Arrays.toString(time), List.of(), () -> line(AbsoluteDate.parseCCSDSUnsegmentedTimeCode(one, two, time, epoch)), () -> line(RustDates.unsegmented(c, one, two, time, epoch)));
             }
             case 1 -> {
                 byte one = (byte) (noise ^ (0x40 | r.nextInt(16)));
@@ -184,7 +199,7 @@ public final class TimeFilesParity {
                 if (time.length > days + 3 && r.nextInt(8) > 0) for (int i = 0, ms = r.nextInt(3) == 0 ? r.nextInt(86_399_000, 86_401_100) : r.nextInt(86_400_000); i < 4; i++) time[days + i] = (byte) (ms >> 24 - 8 * i);
                 if (r.nextInt(4) == 0 && days == 2 && time.length > 1) { int day = List.of(41498, 41682, 57753, 41316, 37300).get(r.nextInt(5)) - 36204; time[0] = (byte) (day >> 8); time[1] = (byte) day; }
                 DateComponents epoch = r.nextInt(9) == 0 ? null : new DateComponents(DateComponents.MODIFIED_JULIAN_EPOCH, r.nextInt(-10_000, 80_000));
-                return compare("CDS " + one + " " + Arrays.toString(time) + " " + epoch, () -> line(AbsoluteDate.parseCCSDSDaySegmentedTimeCode(one, time, epoch, utc)), () -> line(RustDates.daySegmented(c, one, time, epoch)));
+                return compare("CDS " + one + " " + Arrays.toString(time) + " " + epoch, List.of(), () -> line(AbsoluteDate.parseCCSDSDaySegmentedTimeCode(one, time, epoch, utc)), () -> line(RustDates.daySegmented(c, one, time, epoch)));
             }
             default -> {
                 byte one = (byte) (noise ^ (0x50 | r.nextInt(16)));
@@ -193,7 +208,7 @@ public final class TimeFilesParity {
                 int[] parts = (one & 8) != 0 ? new int[] {year >> 8, year, day >> 8, day, r.nextInt(25), r.nextInt(61), r.nextInt(62)} : new int[] {year >> 8, year, r.nextInt(14), r.nextInt(33), r.nextInt(25), r.nextInt(61), r.nextInt(62)};
                 for (int i = 0; i < Math.min(7, time.length); i++) time[i] = (byte) parts[i];
                 for (int i = 7; i < time.length; i++) if (r.nextInt(4) > 0) time[i] = (byte) r.nextInt(100);
-                return compare("CCS " + one + " " + Arrays.toString(time), () -> line(AbsoluteDate.parseCCSDSCalendarSegmentedTimeCode(one, time, utc)), () -> line(RustDates.calendarSegmented(c, one, time)));
+                return compare("CCS " + one + " " + Arrays.toString(time), List.of(), () -> line(AbsoluteDate.parseCCSDSCalendarSegmentedTimeCode(one, time, utc)), () -> line(RustDates.calendarSegmented(c, one, time)));
             }
         }
     }
@@ -257,7 +272,7 @@ public final class TimeFilesParity {
             List<byte[]> all = new ArrayList<>();
             for (Path f : files(set.getValue())) all.add(EopFilesParity.bytes(f));
             LeapFormat format = set.getKey();
-            report(format + " of the tests", IntStream.range(0, all.size()).boxed().flatMap(i -> IntStream.range(i, format == LeapFormat.BULLETIN_A ? all.size() : i + 1).mapToObj(k -> leaps(format, all.subList(i, k + 1), new SplittableRandom(i), format + " " + i + " to " + k))));
+            report(format + " of the tests", IntStream.range(0, all.size()).boxed().flatMap(i -> IntStream.range(i, format == LeapFormat.BULLETIN_A ? all.size() : i + 1).mapToObj(k -> leaps(format, all.subList(i, k + 1), new SplittableRandom(i), format + " " + i + " to " + k, List.of()))));
             report(format + ", random", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
                 SplittableRandom q = new SplittableRandom(i);
                 return leaps(format, switch (format) { case HISTORY -> List.of(history(q)); case AGI -> List.of(agi(q)); default -> bulletins(q); }, q, format + " " + i, List.of());
@@ -273,11 +288,14 @@ public final class TimeFilesParity {
         try (RustContext c = new RustContext(data)) { report("time codes", IntStream.range(0, 25 * n).parallel().mapToObj(i -> code(c, new SplittableRandom(i)))); }
         List<byte[]> compressed = new ArrayList<>();
         for (Path f : files(".*[.]Z")) compressed.add(Files.readAllBytes(f));
-        report(".Z files of the tests", compressed.parallelStream().map(f -> compare("file", () -> orekitContent(f), () -> RustDates.uncompress(f))));
+        report(".Z files of the tests", compressed.parallelStream().map(f -> compare("file", List.of(), () -> orekitContent(f), () -> RustDates.uncompress(f))));
         report(".Z files, random", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
             SplittableRandom q = new SplittableRandom(i);
             byte[] content = content(q), file = compressed(content, q.nextInt(9, 17), q, List.of(200, 5000, 0).get(i % 3));
-            Outcome o = compare(".Z " + i, List.of(), () -> orekitContent(file), () -> RustDates.uncompress(file));
+            // what is not supported must be something that Orekit reads wrongly
+            boolean misread = false;
+            try { misread = !Arrays.equals(orekitContent(file), content); } catch (Exception e) { }
+            Outcome o = compare(".Z " + i, misread ? List.of("is not supported") : List.of(), () -> orekitContent(file), () -> RustDates.uncompress(file));
             try { return Arrays.equals(RustDates.uncompress(file), content) ? o : new Outcome("different", 0, ".Z " + i + " is not the content that was compressed"); } catch (IOException e) { return o; }
         }));
         report(".Z files, damaged", IntStream.range(0, n / 10).parallel().mapToObj(i -> {

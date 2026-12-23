@@ -84,7 +84,7 @@ public final class GravityFileParity {
                     String why = "";
                     try { got = RustGravity.read(format, file, degree, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                     outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                    if (want == null && got == null || got == null && i > 0 && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
+                    if (want == null && got == null || got == null && i >= 6 && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
                     boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && want.order() == got.order();
                     if (want != null) values += want.cs().length;
                     if (same) for (int k = 0; k < want.cs().length; k++) same &= Double.compare(want.cs()[k], got.cs()[k]) == 0;

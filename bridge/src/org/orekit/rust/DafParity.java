@@ -38,15 +38,15 @@ public final class DafParity {
     }
 
     /** Reads a file, and writes it with both orders of bytes. */
-    static Stream<TimeFilesParity.Outcome> compare(String name, byte[] file) {
+    static Stream<TimeFilesParity.Outcome> compare(String name, byte[] file, List<String> stricter) {
         // Orekit would not end, or take up to 2 GB
         try { RustDaf.text(file); } catch (IOException e) {
             if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong (size of the summaries|number of summaries, \\d{4,})")) return Stream.of(new TimeFilesParity.Outcome("not given to Orekit", 0, null));
         }
         DAF[] daf = {null};
-        var first = TimeFilesParity.compare(name, STRICTER, () -> text(daf[0] = read(file)), () -> RustDaf.text(file).getBytes(StandardCharsets.UTF_8));
+        var first = TimeFilesParity.compare(name, stricter, () -> text(daf[0] = read(file)), () -> RustDaf.text(file).getBytes(StandardCharsets.UTF_8));
         if (!first.kind().equals("same")) return Stream.of(first);
-        return Stream.concat(Stream.of(first), Stream.of(true, false).map(big -> TimeFilesParity.compare(name + (big ? " big" : " little") + " endian", STRICTER, () -> written(daf[0], big), () -> RustDaf.rewritten(file, big))));
+        return Stream.concat(Stream.of(first), Stream.of(true, false).map(big -> TimeFilesParity.compare(name + (big ? " big" : " little") + " endian", List.of(), () -> written(daf[0], big), () -> RustDaf.rewritten(file, big))));
     }
 
     static String words(SplittableRandom r, int length) { return IntStream.range(0, length).mapToObj(i -> "" + (r.nextInt(40) == 0 ? '\n' : (char) r.nextInt(32, 127))).collect(Collectors.joining()); }
@@ -69,14 +69,14 @@ public final class DafParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 20_000;
         List<byte[]> files = new ArrayList<>();
         for (Path f : TimeFilesParity.files("(?i).*[.](bsp|bpc)")) files.add(Files.readAllBytes(f));
-        TimeFilesParity.report("files of the tests", IntStream.range(0, files.size()).boxed().flatMap(i -> compare("file " + i, files.get(i))));
-        TimeFilesParity.report("random files", IntStream.range(0, n).parallel().boxed().flatMap(i -> compare("random " + i, random(new SplittableRandom(i)))));
+        TimeFilesParity.report("files of the tests", IntStream.range(0, files.size()).boxed().flatMap(i -> compare("file " + i, files.get(i), List.of())));
+        TimeFilesParity.report("random files", IntStream.range(0, n).parallel().boxed().flatMap(i -> compare("random " + i, random(new SplittableRandom(i)), List.of())));
         TimeFilesParity.report("damaged files", IntStream.range(0, 5 * n).parallel().boxed().flatMap(i -> {
             SplittableRandom r = new SplittableRandom(i);
             byte[] copy = i % 2 == 0 ? files.get(r.nextInt(files.size())).clone() : random(r);
             // most of it in the first records, which have the summaries
             for (int k = r.nextInt(1, 4); k > 0; k--) copy[r.nextInt(3) == 0 ? r.nextInt(copy.length) : 1024 * r.nextInt(copy.length / 1024 < 4 ? 1 : 4) + r.nextInt(r.nextBoolean() ? 96 : 1024)] = (byte) (r.nextInt(3) == 0 ? r.nextInt(6) : r.nextInt(256));
-            return compare("damaged " + i, r.nextInt(9) == 0 ? Arrays.copyOf(copy, r.nextInt(copy.length)) : copy);
+            return compare("damaged " + i, r.nextInt(9) == 0 ? Arrays.copyOf(copy, r.nextInt(copy.length)) : copy, STRICTER);
         }));
         System.out.println(TimeFilesParity.failures == 0 ? "ALL BIT-IDENTICAL" : TimeFilesParity.failures + " PARTS DIFFER");
         System.exit(TimeFilesParity.failures == 0 ? 0 : 1);
