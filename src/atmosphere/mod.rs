@@ -24,9 +24,9 @@ pub enum Atmosphere<'a> {
     /// Harris-Priester with the cosine exponent of its day-night bulge: 2 for low inclinations to 6 for polar orbits.
     HarrisPriester { ephemeris: &'a Ephemeris, exponent: f64 },
     /// NRLMSISE-00 with mean solar time and daily magnetic index.
-    Nrlmsise00(&'a SpaceWeather),
+    Nrlmsise00(Activities<'a>),
     JacchiaBowman { version: jacchia_bowman::Version, ephemeris: &'a Ephemeris, activity: Known<&'a SolarIndices, jacchia_bowman::Indices> },
-    Dtm2000 { ephemeris: &'a Ephemeris, activity: Known<&'a SpaceWeather, dtm2000::Indices> },
+    Dtm2000 { ephemeris: &'a Ephemeris, activity: Known<Activities<'a>, dtm2000::Indices> },
     /// Falls from `density` (kg/m^3) at `altitude` by a factor e every `scale` (m).
     Exponential { density: f64, altitude: f64, scale: f64 },
 }
@@ -34,6 +34,15 @@ pub enum Atmosphere<'a> {
 /// Solar and magnetic activity: from a table by date, or always the same.
 #[derive(Clone, Copy)]
 pub enum Known<Table, Indices> { Table(Table), Always(Indices) }
+
+/// Solar and magnetic activity by date: measured and then predicted for some weeks, or predicted for years.
+#[derive(Clone, Copy)]
+pub enum Activities<'a> { Measured(&'a SpaceWeather), Predicted(&'a Forecast) }
+
+impl Activities<'_> {
+    fn at(self, utc: &Utc, date: Epoch) -> Option<Activity> { match self { Self::Measured(w) => w.at(date), Self::Predicted(f) => f.at(utc, date) } }
+    fn for_dtm2000(self, utc: &Utc, date: Epoch) -> Option<dtm2000::Indices> { match self { Self::Measured(w) => w.for_dtm2000(date, utc), Self::Predicted(f) => f.for_dtm2000(date) } }
+}
 
 /// Drag on a sphere, or any satellite described by one coefficient.
 #[derive(Clone, Copy)]
@@ -55,12 +64,12 @@ impl Atmosphere<'_> {
                 jacchia_bowman(*version, &earth.utc, ellipsoid, date, p, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), &indices)
             }
             Self::Dtm2000 { ephemeris, activity } => {
-                let Some(indices) = (match activity { Known::Table(t) => t.for_dtm2000(date, &earth.utc), Known::Always(i) => Some(*i) }) else { return f64::NAN };
+                let Some(indices) = (match activity { Known::Table(t) => t.for_dtm2000(&earth.utc, date), Known::Always(i) => Some(*i) }) else { return f64::NAN };
                 dtm2000(&earth.utc, ellipsoid, date, p, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), &indices, &mut seasons.dtm2000)
             }
             Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
-            Self::Nrlmsise00(weather) => {
-                let Some(activity) = weather.at(date) else { return f64::NAN };
+            Self::Nrlmsise00(activities) => {
+                let Some(activity) = activities.at(&earth.utc, date) else { return f64::NAN };
                 let dut1 = |d| earth.eop.at(d).ut1_utc;
                 let ut1 = Scale::Ut1(&earth.utc, &dut1);
                 let now = ut1.to_date_time(date);

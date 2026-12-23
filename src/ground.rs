@@ -2,7 +2,7 @@
 //! `TopocentricFrame` below the exact Earth-fixed frame.
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Earth, Spin};
-use crate::math::fast::{atan2, sin_cos, TWO_PI};
+use crate::math::fast::{atan2, TWO_PI};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 
@@ -28,9 +28,7 @@ impl Station {
 
     /// The same for coordinates in the usual ranges, which must not be brought there twice: next to a longitude of 180 degrees that changes them.
     pub(crate) fn at(earth: &Ellipsoid, p: &Geodetic) -> Self {
-        let (s, c) = sin_cos(p.longitude);
-        let (east, zenith) = (Vector3::new(-s, c, 0.0), p.zenith());
-        Self { offset: -earth.position(p), rotation: Rotation::aligning([east, zenith], [Vector3::PLUS_I, Vector3::PLUS_K]) }
+        Self { offset: -earth.position(p), rotation: Rotation::aligning([p.east(), p.zenith()], [Vector3::PLUS_I, Vector3::PLUS_K]) }
     }
 
     /// The same station seen from a frame that `first` turns into the present one.

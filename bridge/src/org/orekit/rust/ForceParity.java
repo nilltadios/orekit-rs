@@ -1,6 +1,6 @@
 package org.orekit.rust;
 
-import java.nio.file.Path;
+import java.nio.file.*;
 import java.util.*;
 import java.util.function.Supplier;
 import java.util.stream.*;
@@ -52,6 +52,8 @@ public final class ForceParity {
     /** One for each thread, because it remembers the entries around the latest date. */
     static ThreadLocal<JB2008SpaceEnvironmentData> indices;
     static RustAirDensity.SolarIndices rustIndices;
+    static MarshallSolarActivityFutureEstimation predictions;
+    static RustEarthModels.Forecast rustPredictions;
 
     static void report(String name, long bad, long n, String more) {
         failures += bad;
@@ -143,7 +145,7 @@ public final class ForceParity {
         @Override public double get24HoursKp(AbsoluteDate d) { return x[3]; }
     }
 
-    static final List<String> MODELS = List.of("Harris-Priester", "NRLMSISE-00", "JB2006", "JB2008", "JB2008 from files", "DTM2000", "DTM2000 from space weather", "exponential");
+    static final List<String> MODELS = List.of("Harris-Priester", "NRLMSISE-00", "JB2006", "JB2008", "JB2008 from files", "DTM2000", "DTM2000 from space weather", "exponential", "NRLMSISE-00 with predictions", "DTM2000 with predictions");
 
     static Both drag(String model, Hull hull, DragSensitive java, SplittableRandom r) {
         double[] nine = r.doubles(9, 70, 220).toArray(), four = {uniform(r, 70, 220), uniform(r, 70, 220), uniform(r, 0, 9), uniform(r, 0, 9)};
@@ -157,6 +159,8 @@ public final class ForceParity {
             case "JB2008 from files" -> new One(Air.jb2008(rustIndices), new JB2008(indices.get(), sun, earth));
             case "DTM2000" -> new One(Air.dtm2000(four), new DTM2000(new Always(four), sun, earth));
             case "DTM2000 from space weather" -> new One(Air.dtm2000(), new DTM2000(weather, sun, earth));
+            case "NRLMSISE-00 with predictions" -> new One(Air.nrlmsise00(rustPredictions), new NRLMSISE00(predictions, sun, earth));
+            case "DTM2000 with predictions" -> new One(Air.dtm2000(rustPredictions), new DTM2000(predictions, sun, earth));
             default -> new One(Air.exponential(rho, h, scale), new SimpleExponentialAtmosphere(earth, rho, h, scale));
         };
         return new Both(model, Force.drag(air.rust, hull), new DragForce(air.java, java), air.rust);
@@ -596,10 +600,14 @@ public final class ForceParity {
         Path sol = data.resolve("Space-Environment-Data/SOLFSMY.TXT"), dtc = data.resolve("Space-Environment-Data/DTCFILE.TXT");
         weather = new CssiSpaceWeatherData(new DataSource(Setup.weather(data).toFile()), TimeScalesFactory.getUTC());
         indices = ThreadLocal.withInitial(() -> new JB2008SpaceEnvironmentData(new DataSource(sol.toFile()), new DataSource(dtc.toFile()), TimeScalesFactory.getUTC()));
-        try (RustContext ctx = new RustContext(data); RustWeather w = new RustWeather(ctx, Setup.weather(data)); var files = new RustAirDensity.SolarIndices(ctx, sol, dtc); RustGravity gravity = new RustGravity(field, DATE);
+        Path marshall = Path.of(System.getProperty("orekit.repo"), "src/test/resources/atmosphere/Jan2011F10.txt");
+        predictions = new MarshallSolarActivityFutureEstimation(new DataSource(marshall.toFile()), MarshallSolarActivityFutureEstimation.StrengthLevel.STRONG, TimeScalesFactory.getUTC());
+        try (RustContext ctx = new RustContext(data); RustWeather w = new RustWeather(ctx, Setup.weather(data));
+             var predicted = new RustEarthModels.Forecast(ctx, RustEarthModels.Forecast.Strength.STRONG, Files.readAllBytes(marshall)); var files = new RustAirDensity.SolarIndices(ctx, sol, dtc); RustGravity gravity = new RustGravity(field, DATE);
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), DATE.shiftedBy(-90 * 86400), DATE.shiftedBy(90 * 86400))) {
             rustWeather = w;
             rustIndices = files;
+            rustPredictions = predicted;
             var settings = settings(planets, null, field.getMu());
             if (ONE < 0) accelerations(ctx, settings, cases / 5, 400);
             overlaps(ctx, settings, 20 * cases);

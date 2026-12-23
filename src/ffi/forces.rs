@@ -3,7 +3,7 @@ use super::events::Reader;
 use super::maneuvers::{attitude, collect, Maneuver};
 use crate::attitude::Attitude;
 use super::{propagate_batch, Context, Job, Settings};
-use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Atmosphere, Known, SolarIndices, SpaceWeather};
+use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Activities, Atmosphere, Forecast, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Fleet, Scene};
@@ -57,14 +57,17 @@ impl<'a> Forces<'a> {
             m10: c.double()?, m10b: c.double()?, y10: c.double()?, y10b: c.double()?, storm: c.double()? });
         Some(match c.int()? {
             0 => Atmosphere::HarrisPriester { ephemeris: ephemeris?, exponent: c.double()? },
-            1 => Atmosphere::Nrlmsise00(self.weather?),
+            1 => Atmosphere::Nrlmsise00(Activities::Measured(self.weather?)),
             2 => Atmosphere::JacchiaBowman { version: Jb2006, ephemeris: ephemeris?, activity: Known::Always(nine(c)?) },
             3 => Atmosphere::JacchiaBowman { version: Jb2008, ephemeris: ephemeris?, activity: Known::Always(nine(c)?) },
             // an address that the caller vouches for
             4 => Atmosphere::JacchiaBowman { version: Jb2008, ephemeris: ephemeris?, activity: Known::Table(unsafe { (c.int()? as usize as *const SolarIndices).as_ref()? }) },
             5 => Atmosphere::Dtm2000 { ephemeris: ephemeris?, activity: Known::Always(dtm2000::Indices { flux: c.double()?, mean_flux: c.double()?, kp3: c.double()?, kp24: c.double()? }) },
-            6 => Atmosphere::Dtm2000 { ephemeris: ephemeris?, activity: Known::Table(self.weather?) },
+            6 => Atmosphere::Dtm2000 { ephemeris: ephemeris?, activity: Known::Table(Activities::Measured(self.weather?)) },
             7 => Atmosphere::Exponential { density: c.double()?, altitude: c.double()?, scale: c.double()? },
+            // addresses again
+            8 => Atmosphere::Nrlmsise00(Activities::Predicted(unsafe { (c.int()? as usize as *const Forecast).as_ref()? })),
+            9 => Atmosphere::Dtm2000 { ephemeris: ephemeris?, activity: Known::Table(Activities::Predicted(unsafe { (c.int()? as usize as *const Forecast).as_ref()? })) },
             _ => return None,
         })
     }
