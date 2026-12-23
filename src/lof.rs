@@ -204,10 +204,14 @@ fn quaternion<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> [
 }
 
 /// Quaternion of the change to a frame with the given axes.
-pub(crate) fn from_axes<T: Number>([x, y, z]: [[T; 3]; 3]) -> [T; 4] {
+pub(crate) fn from_axes<T: Number>(axes: [[T; 3]; 3]) -> [T; 4] { from_axes_with(axes, T::sqrt) }
+
+/// The same with another way to round square roots.
+#[inline(always)]
+pub(crate) fn from_axes_with<T: Number>([x, y, z]: [[T; 3]; 3], root: impl Fn(T) -> T) -> [T; 4] {
     // the largest component is found first, so that nothing is divided by a small number
     let large = |s: T| {
-        let q = (s + T::ONE).sqrt() * 0.5;
+        let q = root(s + T::ONE) * 0.5;
         (q, q.inverse() * 0.25)
     };
     let s = x[0] + y[1] + z[2];

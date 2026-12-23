@@ -1,7 +1,8 @@
 //! The Earth's magnetic field: models from WMM and IGRF files, and the field at a point.
-use crate::ellipsoid::Geodetic;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::frames::{Chain, StaticTransform};
 use crate::math::fast::{asin, atan2, cos, hypot, sin, sin_cos};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 
 /// Spherical harmonics in Schmidt's normalization (nT), for one year.
 #[derive(Clone, Debug)]
@@ -164,6 +165,16 @@ impl Field {
         let field = Vector3::new(x * c - z * s, y, x * s + z * c);
         let horizontal = hypot(field.x, field.y);
         Elements { field: field.scale(NT), inclination: atan2(field.z, horizontal), declination: atan2(field.y, field.x), total: NT * field.norm(), horizontal: NT * horizontal }
+    }
+
+    /// The change from an inertial frame to axes with x along what Orekit's `LocalMagneticFieldFrame` takes for the direction of the field, and
+    /// z towards its cross product with `reference`. That direction is not the one of the field: its parts towards north, east and down
+    /// are used as if they were along x, y and z of the Earth-fixed frame. `to_ground` leads from the inertial frame to that one.
+    pub fn axes(&self, position: Vector3, reference: Vector3, to_ground: &StaticTransform, work: &mut FieldWork) -> Rotation {
+        let p = to_ground.position(position);
+        let place = Geodetic::normalized(p.delta(), p.alpha(), p.norm() - Ellipsoid::WGS84.radius);
+        let field = to_ground.inverse().rotation.apply(self.at(&place, work).field);
+        Rotation::aligning([field, field.cross(reference)], [Vector3::PLUS_I, Vector3::PLUS_K])
     }
 
     fn east_at_pole(&self, sine: f64, ratio: f64, (s, c): (f64, f64)) -> f64 {

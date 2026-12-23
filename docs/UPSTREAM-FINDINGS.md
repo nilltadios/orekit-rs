@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F162
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F178
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -39,8 +39,74 @@ F142 to F149 are about writing RINEX files: the port copies them, but gives an e
 F150 to F152 are about models of the Earth's environment: the port copies F150, refuses the tables of F151, and never has the mean of F152.
 F153 and F154 are about ways of a chaser around its target: the port gives only the position and velocity of F153, and copies F154.
 F155 to F162 are about optimal control: the port copies them except F155.
+F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: the port copies all four.
+F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
+F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
+an error after 4 million nodes.
 
 ## Affects results
+
+**F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
+`LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
+the same arc is 9.9 km from its end. Along a meridian the end is reached to 4 mm. From (0 N, 0 E) to (60 N, 90 E) the miss is 28.9 km.
+
+**F164. The first point of a line of constant azimuth is at another altitude than the others.** For a `Loxodrome` at 1000 m that starts from a point at
+0 m, `pointAtDistance(0)` is at 0 m and `pointAtDistance(1)` at 1000 m.
+
+**F165. Velocities in the rotating frame of two bodies do not fit the positions.** A point at rest in the inertial frame of the Earth, as far away as
+the Moon, has a velocity in `CR3BPRotatingFrame` that is 0.106 m/s off the one from differences of its positions 20 s apart (999 m/s). For
+the Sun and Jupiter it is 0.173 m/s of 10277 m/s. `CR3BPRotatingTransformProvider` takes the rates of the three Cardan angles for the angular velocity.
+
+**F166. The static rotating frame of two bodies is upside down for dates with derivatives.** `CR3BPRotatingTransformProvider.getStaticTransform` for
+a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `AbsoluteDate`, for the Earth and the Moon as for the Sun and Jupiter.
+
+**F167. `LocalMagneticFieldFrame` is not aligned with the magnetic field.** Its x axis should be along the field. At 700 km altitude over (0, 0) it is
+89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
+`GeoMagneticField.calculateField` are used as if they were along x, y and z of the Earth-fixed frame.
+
+**F168. The correction of a Lyapunov orbit can fail, and says nothing.** For the orbit of 20000 km around L1 of the Earth and the Moon,
+`applyDifferentialCorrection` returns normally, but after one period the motion is 129935 km away from its start.
+`CR3BPDifferentialCorrection.computeLyapunov` takes the acceleration along y where the slope of the velocity along x needs the one along x, which
+`computeHalo` uses. For 10000 km the velocity along x at the crossing is 2e-7 after seven corrections, and 1e-14 after five with the acceleration along x. After
+30 corrections the last orbit is returned whatever is missing, for halo orbits as well.
+
+**F169. Multiple shooting mixes up its unknowns if some are fixed.** For a halo orbit in two arcs, `CR3BPMultipleShooter` reaches a wanted x of the second
+patch point to 2e-14. With y of the first patch point fixed as well, 7e-4 are still missing after 20 iterations. A closed orbit is found with y of the first
+patch point fixed, but not with y of the last one (13 units missing). `computeAdditionalJacobianMatrix` uses the number of a component as that of its column, although
+fixed components have no column. If that number is too large, an `ArrayIndexOutOfBoundsException` is thrown.
+
+**F170. Two bodies of similar mass are refused.** `CR3BPSystem` works for a mass ratio of 0.022 and throws "interval does not bracket a root" for 0.023,
+and so for Pluto and Charon (0.1085). It looks for L1 no further than 0.01 from an approximation for small ratios.
+
+**F171. One coefficient of Richardson's series is off by 0.6 %.** Around L1 of the Earth and the Moon `a31` is 0.91620, while the third harmonic of a
+small orbit found by integration gives 0.91083. Richardson's paper has 3 c3 (2 a23 - k b21) in it, `RichardsonExpansion` 2 c3 (2 a23 - k b21).
+
+**F172. The first guess for the period of a Lyapunov orbit is too long.** Around L1 of the Earth and the Moon it is 2.839 for 10000 km and 9.001 for 50000 km, while
+the corrected orbits have 2.704 and 2.713. `LyapunovOrbit` gives the size along y to `getLyapunovOrbitalPeriod`, which takes it for the size along x.
+
+**F173. The first guess of a Lyapunov orbit never leaves the x axis.** A quarter of a period after the start on an orbit of 1000 km,
+`computeLyapunovFirstGuess` gives y = 0 km, integration 1007 km. y and the velocity along x are always 0, so only the start is right.
+
+**F174. A stable manifold may not be one.** `LibrationOrbit.getManifolds` takes the first eigenvector for the unstable and the second for the stable manifold, but
+`EigenDecompositionNonSymmetric` does not sort them. For the halo orbit of 30000 km around L2 of the Earth and the Moon the second
+eigenvalue is 0.999999 + 0.001368 i; the stable one, 0.0396, is the fourth.
+
+**F175. State transition matrices in the rotating frame of two bodies are wrong.** After one unit of time on a halo orbit the derivative of x by the velocity along
+y at the start is 0.83205 from `NumericalPropagator.setupMatricesComputation`, 1.73173 from `STMEquations` and from differences.
+`CR3BPForceModel.dependsOnPositionOnly()` returns true, but the acceleration depends on the velocity.
+
+**F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
+program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles
+are the same, but the lists of tiles came in 24 different orders in 100 calls. The tiles found so far are kept in an `IdentityHashMap`, whose order depends on where objects are in memory, and
+meshes that overlap are merged in that order.
+
+**F177. The last corner of tiles that overlap is misplaced.** For tiles of 500 km towards north around 60 degrees of latitude with an overlap of 100 km,
+three corners are within 2 m of the place that the overlap asks for, the fourth is 2825 m away. `extractTiles` moves the fourth corner along the
+directions at the third one, `node2` instead of `node3`.
+
+**F178. Tiles near a pole can take forever.** For tiles of 1000 km towards north on a zone of 20 degrees around its center, 45 nodes are enough if the center is at 40 or 60 degrees
+of latitude; at 65 and 68 degrees the work was not finished after a million nodes and was stopped. The pole itself is outside these zones, so
+`EllipsoidTessellator` does not refuse them.
 
 **F66. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201

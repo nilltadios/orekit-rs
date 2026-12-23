@@ -1,8 +1,9 @@
 //! Satellites seen from stations on the ground: azimuth, elevation, range and range rate, as computed by Orekit's
 //! `TopocentricFrame` below the exact Earth-fixed frame.
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Earth, Spin};
+use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, Spin, StaticTransform, Transform};
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
+use crate::math::roots::{solve_to, Accuracy};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 
@@ -20,6 +21,24 @@ pub struct MovingStation { pub offset: Vector3, pub drift: Vector3, pub spin: Sp
 #[repr(C)]
 pub struct Look { pub azimuth: f64, pub elevation: f64, pub range: f64, pub range_rate: f64 }
 
+/// Azimuth from north towards east, elevation (rad) and distance (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tracking { pub azimuth: f64, pub elevation: f64, pub range: f64 }
+
+impl Tracking {
+    /// Where a point is, given by its coordinates towards east, north and the zenith.
+    pub fn new(local: Vector3) -> Self {
+        let azimuth = atan2(local.x, local.y);
+        Self { azimuth: if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth }, elevation: local.delta(), range: local.norm() }
+    }
+
+    /// Coordinates towards east, north and the zenith.
+    pub fn position(&self) -> Vector3 {
+        let ((sa, ca), (se, ce)) = (sin_cos(self.azimuth), sin_cos(self.elevation));
+        Vector3::new(self.range * ce * sa, self.range * ce * ca, self.range * se)
+    }
+}
+
 impl Station {
     /// A station fixed to the Earth, in the Earth-fixed frame.
     pub fn new(earth: &Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
@@ -32,6 +51,28 @@ impl Station {
     /// The same station seen from a frame that `first` turns into the present one.
     pub fn after(&self, first: Rotation) -> Self {
         Self { offset: first.apply_inverse(self.offset), rotation: first.compose(self.rotation, Convention::FrameTransform) }
+    }
+
+    /// The change from the Earth-fixed frame to east, north and zenith at the station.
+    pub fn frame(&self) -> StaticTransform { StaticTransform { translation: self.offset, rotation: self.rotation } }
+
+    /// The point that is seen from the station in some direction and distance.
+    pub fn point(&self, earth: &Ellipsoid, sight: Tracking) -> Geodetic {
+        let g = earth.geodetic(self.frame().inverse().position(sight.position()));
+        Geodetic::normalized(g.latitude, g.longitude, g.altitude)
+    }
+
+    /// The point in some direction where a satellite at `radius` from the center of the Earth is seen. `None` if there is none.
+    pub fn limit(&self, earth: &Ellipsoid, radius: f64, azimuth: f64, elevation: f64) -> Option<Geodetic> {
+        const CLOSE: f64 = 0.001;
+        let at = |range| self.point(earth, Tracking { azimuth, elevation, range });
+        let accuracy = Accuracy { absolute: CLOSE, relative: CLOSE / Ellipsoid::WGS84.radius, value: CLOSE };
+        solve_to(|range| earth.position(&at(range)).norm() - radius, (0.0, 2.0 * radius), accuracy, 1000).map(at)
+    }
+
+    /// Position and velocity of the station in a frame, given the change from there to the Earth-fixed frame.
+    pub fn state(&self, to_ground: &Transform) -> (Vector3, Vector3) {
+        to_ground.then(&Transform { translation: self.offset, velocity: Vector3::ZERO, spin: self.at_rest().spin }).inverse().position_velocity(Vector3::ZERO, Vector3::ZERO)
     }
 
     /// East, north and zenith coordinates of a position.
@@ -79,14 +120,31 @@ pub fn look(earth: &Earth, source: Source, stations: &[Station], dates: &[Epoch]
             for (i, o) in out.iter_mut().enumerate() {
                 let s = states[i * dates.len() + first + k];
                 let (p, v) = (Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]));
-                let local = fixed.local(p);
-                let azimuth = atan2(local.x, local.y);
-                *o = Look { azimuth: if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth }, elevation: local.delta(), range: local.norm(),
-                    range_rate: moving.range_rate(p, v) };
+                let Tracking { azimuth, elevation, range } = Tracking::new(fixed.local(p));
+                *o = Look { azimuth, elevation, range, range_rate: moving.range_rate(p, v) };
             }
         }
     };
     let share = dates.len().div_ceil(threads.max(1));
     if share == dates.len() { return run(0, out); }
     std::thread::scope(|s| for (i, out) in out.chunks_mut(share * row).enumerate() { s.spawn(move || run(i * share, out)); });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_is_seen_where_it_was_put() {
+        let earth = Ellipsoid::WGS84;
+        let station = Station::new(&earth, 0.8, 0.1, 200.0);
+        let sight = Tracking { azimuth: 4.0, elevation: 0.3, range: 2e6 };
+        let seen = Tracking::new(station.local(earth.position(&station.point(&earth, sight))));
+        assert!((seen.azimuth - 4.0).abs() < 1e-14 && (seen.elevation - 0.3).abs() < 1e-14 && (seen.range - 2e6).abs() < 1e-8);
+        let far = station.limit(&earth, 7e6, 4.0, 0.3).unwrap();
+        assert!((earth.position(&far).norm() - 7e6).abs() < 1e-2);
+        assert!(station.limit(&earth, 6e6, 4.0, 0.3).is_none());
+        let (p, v) = station.state(&Transform::IDENTITY);
+        assert!((p + station.offset).norm() < 1e-8 && v.norm() == 0.0);
+    }
 }

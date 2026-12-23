@@ -1,4 +1,4 @@
-//! Interpolation through samples of values and derivatives, evaluated at zero.
+//! Interpolation through samples of values and derivatives.
 use super::vector::linear_combination;
 use std::array::from_fn;
 
@@ -26,6 +26,16 @@ impl<const N: usize, const K: usize> Hermite<N, K> {
             self.x[n] = x;
             self.n += 1;
         }
+    }
+
+    /// The value at `x`.
+    pub fn at(&self, x: f64) -> [f64; K] {
+        let (mut v, mut c) = ([0.0; K], 1.0);
+        for (top, x0) in self.top.iter().zip(&self.x).take(self.n) {
+            for k in 0..K { v[k] += top[k] * c; }
+            c *= x - x0;
+        }
+        v
     }
 
     /// The value and the first `D - 1` derivatives at zero.

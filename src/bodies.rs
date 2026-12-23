@@ -1,4 +1,10 @@
-//! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files).
+//! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files), and frames that turn with them.
+mod frames;
+mod pairs;
+pub mod moon;
+pub mod poles;
+pub use frames::{BodyAxes, BodyFrame, Center};
+
 use crate::math::Vector3;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_DAY};
 
@@ -22,6 +28,23 @@ struct Track {
     starts: Vec<(Epoch, TimeOffset)>,
     /// For each piece, `terms` coefficients of x, then y, then z (m).
     coefficients: Vec<f64>,
+}
+
+const NOWHERE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+
+impl Track {
+    /// Time in the piece for a date, from -1 to 1, and its coefficients of x, y and z. `None` outside the span that was read.
+    #[inline(always)]
+    fn piece(&self, at: Moment) -> Option<(f64, [&[f64]; 3])> {
+        let i = self.starts.partition_point(|s| s.0 <= at.date);
+        if i == 0 { return None; }
+        let since = (at.tdb - self.starts[i - 1].1).to_f64();
+        if since > self.duration + 0.001 { return None; }
+        let n = self.terms;
+        let (x, rest) = self.coefficients[3 * n * (i - 1)..3 * n * i].split_at(n);
+        let (y, z) = rest.split_at(n);
+        Some(((2.0 * since - self.duration) / self.duration, [x, y, z]))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -131,16 +154,7 @@ impl Ephemeris {
     /// position, velocity and acceleration, NaN outside the span that was read.
     fn raw<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] {
         let track = &self.tracks[body as usize];
-        let i = track.starts.partition_point(|s| s.0 <= at.date);
-        let nan = [Vector3::new(f64::NAN, f64::NAN, f64::NAN); N];
-        if i == 0 { return nan; }
-        let since = (at.tdb - track.starts[i - 1].1).to_f64();
-        if since > track.duration + 0.001 { return nan; }
-        let t = (2.0 * since - track.duration) / track.duration;
-        let n = track.terms;
-        let c = &track.coefficients[3 * n * (i - 1)..3 * n * i];
-        let (x, rest) = c.split_at(n);
-        let (y, z) = rest.split_at(n);
+        let Some((t, [x, y, z])) = track.piece(at) else { return [NOWHERE; N] };
         let mut sums = [[0.0; 3]; N];
         sums[0] = [x[0], y[0], z[0]];
         // the polynomials of the last two degrees and their derivatives

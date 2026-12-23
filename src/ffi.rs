@@ -20,6 +20,7 @@ use std::slice;
 
 mod analytical;
 mod attitudes;
+mod bodies;
 mod ccsds;
 mod collision;
 mod control;
@@ -43,11 +44,14 @@ mod gnss_messages;
 mod gnss_processing;
 mod partials;
 mod relative;
+mod shapes;
+mod tessellation;
+mod three_body;
 mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 40;
+pub const ABI_VERSION: i32 = 41;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

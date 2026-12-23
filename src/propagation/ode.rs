@@ -52,7 +52,7 @@ pub struct Outcome<const N: usize> {
     /// Where integration ended, before the requested end if an event stopped it.
     pub t: f64,
     pub y: [f64; N],
-    /// Slope there, unless an event stopped the integration.
+    /// Slope there, as interpolated if an event stopped the integration.
     pub slope: [f64; N],
     /// Number of calls to `slope`.
     pub calls: u32,
@@ -211,6 +211,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 (t, y, until) = (te, ye, te);
                 stop = action == Action::Stop;
                 restarted = !stop;
+                if stop { slope = track.step.rates(te); }
                 if let Some(event) = occurred.last().filter(|_| restarted) {
                     (t, y) = problem.restart(event, &ye);
                     slope = problem.slope(t, &y);

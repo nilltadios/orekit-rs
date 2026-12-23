@@ -18,10 +18,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
-import java.util.stream.Stream;
+import java.util.stream.*;
 import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.geometry.partitioning.RegionFactory;
+import org.hipparchus.geometry.spherical.twod.*;
+import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
@@ -65,9 +68,11 @@ import org.orekit.gnss.attitude.GNSSAttitudeProvider;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.models.earth.displacement.*;
 import org.orekit.models.earth.ionosphere.GlobalIonosphereMapModel;
+import org.orekit.models.earth.tessellation.*;
 import org.orekit.models.earth.troposphere.*;
 import org.orekit.models.earth.weather.*;
 import org.orekit.orbits.*;
+import org.orekit.orbits.cr3bp.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.ToleranceProvider;
 import org.orekit.propagation.analytical.*;
@@ -76,8 +81,10 @@ import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
 import org.orekit.propagation.events.*;
+import org.orekit.propagation.events.functions.PlaneCrossingFunction;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
 import org.orekit.propagation.numerical.NumericalPropagator;
+import org.orekit.propagation.numerical.cr3bp.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 import org.orekit.utils.drivers.ParameterDriver;
@@ -2154,6 +2161,269 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Lines of constant azimuth on the ellipsoid. */
+    static void loxodromes() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getGCRF());
+        for (double[] d : new double[][] {{10, 0, 40, 0}, {10, 0, 40, 60}, {0, 0, 60, 90}}) {
+            GeodeticPoint from = new GeodeticPoint(Math.toRadians(d[0]), Math.toRadians(d[1]), 0), to = new GeodeticPoint(Math.toRadians(d[2]), Math.toRadians(d[3]), 0);
+            LoxodromeArc arc = new LoxodromeArc(from, to, earth);
+            double length = 0, step = (to.getLatitude() - from.getLatitude()) / 100000, e2 = earth.getEccentricitySquared();
+            for (int i = 0; i < 100000; i++) {
+                double s = Math.sin(from.getLatitude() + (i + 0.5) * step);
+                length += step * earth.getEquatorialRadius() * (1 - e2) / Math.pow(1 - e2 * s * s, 1.5) / Math.cos(arc.getAzimuth());
+            }
+            double miss = earth.transform(arc.pointAtDistance(arc.getDistance())).distance(earth.transform(to));
+            System.out.printf("F163 line of constant azimuth from (%.0f, %.0f) to (%.0f, %.0f): getDistance %.3f km, integrated %.3f km; the point at getDistance is %.3f m from the end%n",
+                d[0], d[1], d[2], d[3], arc.getDistance() / 1000, length / 1000, miss);
+        }
+        Loxodrome line = new Loxodrome(new GeodeticPoint(0.5, 0, 0), 1, earth, 1000);
+        System.out.println("F164 altitudes of the points at 0 m and 1 m of a line at 1000 m that starts from a point at 0 m: " + line.pointAtDistance(0).getAltitude() + " and " + line.pointAtDistance(1).getAltitude());
+    }
+
+    /** The rotating frame of two bodies: its velocities, and its static version for dates with derivatives. */
+    static void rotatingFrame() {
+        CelestialBody earth = CelestialBodyFactory.getEarth(), moon = CelestialBodyFactory.getMoon(), sun = CelestialBodyFactory.getSun(), jupiter = CelestialBodyFactory.getJupiter();
+        AbsoluteDate date = new AbsoluteDate(2020, 1, 10, TimeScalesFactory.getTDB());
+        for (CelestialBody[] c : new CelestialBody[][] {{earth, moon}, {sun, jupiter}}) {
+            Frame inertial = c[0].getInertiallyOrientedFrame(), rotating = new CR3BPRotatingFrame(c[1].getGM() / (c[0].getGM() + c[1].getGM()), c[0], c[1]);
+            double h = 10;
+            // a point at rest in the inertial frame, as far away as the second body
+            Vector3D p = new Vector3D(c[1].getPosition(date, inertial).getNorm(), new Vector3D(0.6, 0.48, 0.64));
+            Vector3D velocity = inertial.getTransformTo(rotating, date).transformPVCoordinates(new PVCoordinates(p)).getVelocity();
+            Vector3D later = inertial.getStaticTransformTo(rotating, date.shiftedBy(h)).transformPosition(p), earlier = inertial.getStaticTransformTo(rotating, date.shiftedBy(-h)).transformPosition(p);
+            Vector3D difference = later.subtract(earlier).scalarMultiply(1 / (2 * h));
+            System.out.printf("F165 %s-%s rotating frame: a point at rest in the inertial frame moves with %s m/s, by differences of its positions with %s m/s; apart by %.3f of %.3f m/s%n",
+                c[0].getName(), c[1].getName(), velocity, difference, velocity.distance(difference), difference.getNorm());
+            Rotation plain = rotating.getTransformProvider().getStaticTransform(date).getRotation();
+            Rotation field = rotating.getTransformProvider().getStaticTransform(new FieldAbsoluteDate<>(Binary64Field.getInstance(), date)).getRotation().toRotation();
+            System.out.printf("F166 %s-%s rotating frame, static change for a date with derivatives: turned by %.3f degrees from the plain one%n",
+                c[0].getName(), c[1].getName(), Math.toDegrees(Rotation.distance(plain, field)));
+        }
+    }
+
+    /** The axes along the magnetic field, compared with the field itself. */
+    static void magneticFrame() throws Exception {
+        Frame body = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        DataProvidersManager files = new DataProvidersManager();
+        files.addProvider(new DirectoryCrawler(java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth").toFile()));
+        GeoMagneticField field = new LazyLoadedGeoMagneticFields(files).getIGRF(2012.5);
+        var earth = ReferenceEllipsoid.getWgs84(body);
+        AbsoluteDate date = new AbsoluteDate(2012, 7, 1, TimeScalesFactory.getUTC());
+        for (double[] d : new double[][] {{0, 0}, {45, 0}, {-30, 120}, {89, 0}}) {
+            GeodeticPoint g = new GeodeticPoint(Math.toRadians(d[0]), Math.toRadians(d[1]), 7e5);
+            Vector3D b = field.calculateField(g.getLatitude(), g.getLongitude(), g.getAltitude()).getFieldVector();
+            Vector3D along = new Vector3D(b.getX(), g.getNorth(), b.getY(), g.getEast(), b.getZ(), g.getNadir());
+            // the frame of the body stands for the inertial one, so that no other change of frame takes part
+            Rotation r = new LocalMagneticFieldFrame(body, field, body).rotationFromInertial(date, new PVCoordinates(earth.transform(g), new Vector3D(7000, g.getEast(), 1000, g.getNorth())));
+            System.out.printf("F167 at %.0f, %.0f degrees the x axis of LocalMagneticFieldFrame is %.1f degrees away from the magnetic field%n",
+                d[0], d[1], Math.toDegrees(Vector3D.angle(r.applyInverseTo(Vector3D.PLUS_I), along)));
+        }
+    }
+
+    private static NumericalPropagator inRotatingFrame(CR3BPSystem system, double tolerance) {
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-14, 0.1, tolerance, tolerance), new FrameAlignedProvider(system.getRotatingFrame()));
+        p.setOrbitParamsType(null);
+        p.setIgnoreCentralAttraction(true);
+        p.addForceModel(new CR3BPForceModel(system));
+        return p;
+    }
+    private static SpacecraftState inRotatingFrame(CR3BPSystem system, PVCoordinates pv, double time) {
+        return new SpacecraftState(new AbsolutePVCoordinates(system.getRotatingFrame(), AbsoluteDate.ARBITRARY_EPOCH.shiftedBy(time), pv));
+    }
+    /** State with its derivatives after a time, or where it crosses the plane y = 0. */
+    private static SpacecraftState follow(CR3BPSystem system, STMEquations stm, PVCoordinates pv, double time, boolean stop) {
+        var p = inRotatingFrame(system, 1e-13);
+        p.addAdditionalDerivativesProvider(stm);
+        if (stop) p.addEventDetector(new PlaneCrossingDetector(new EventDetectionSettings(0.05, 1e-12, 100), (s, d, up) -> Action.STOP, new PlaneCrossingFunction(Vector3D.PLUS_J, system.getRotatingFrame())));
+        p.setInitialState(stm.setInitialPhi(inRotatingFrame(system, pv, 0)));
+        return p.propagate(AbsoluteDate.ARBITRARY_EPOCH.shiftedBy(time));
+    }
+
+    /** Orbits near the Lagrange points of Earth and Moon: systems, first guesses, corrections and manifolds. */
+    static void lagrangeOrbits() throws Exception {
+        CelestialBody sun = CelestialBodyFactory.getSun(), jupiter = CelestialBodyFactory.getJupiter();
+        for (double mu : new double[] {0.0121, 0.022, 0.023, 0.1085}) {
+            String result;
+            try { result = "L1 at x = " + new CR3BPSystem(sun, jupiter, 1e9, mu).getLPosition(LagrangianPoints.L1).getX(); } catch (MathRuntimeException e) { result = e.getMessage(); }
+            System.out.println("F170 system with a mass ratio of " + mu + ": " + result);
+        }
+        CR3BPSystem system = CR3BPFactory.getEarthMoonCR3BP();
+        var series = new RichardsonExpansion(system, LagrangianPoints.L1);
+
+        // the third harmonic of x on a small orbit in the plane is a31 times the third power of the first one
+        var small = new LyapunovOrbit(series, 1e6);
+        small.applyDifferentialCorrection();
+        int n = 64;
+        double first = 0, third = 0;
+        for (int i = 0; i < n; i++) {
+            double x = i == 0 ? small.getInitialPV().getPosition().getX() : follow(system, new STMEquations(system), small.getInitialPV(), small.getOrbitalPeriod() * i / n, false).getPosition().getX();
+            first += 2.0 / n * x * Math.cos(2 * Math.PI * i / n);
+            third += 2.0 / n * x * Math.cos(6 * Math.PI * i / n);
+        }
+        var a31 = RichardsonExpansion.class.getDeclaredField("a31");
+        a31.setAccessible(true);
+        double gamma = system.getGamma(LagrangianPoints.L1);
+        System.out.printf("F171 Richardson's coefficient a31 around L1: %.5f in Orekit, %.5f from a small orbit found by integration%n", a31.getDouble(series), third / gamma / Math.pow(-first / gamma, 3));
+
+        for (double width : new double[] {1e6, 1e7, 5e7}) {
+            var orbit = new LyapunovOrbit(series, width);
+            double guess = orbit.getOrbitalPeriod();
+            orbit.applyDifferentialCorrection();
+            System.out.printf("F172 Lyapunov orbit around L1, %.0f km: period %.4f by the series, %.4f after the correction%n", width / 1000, guess, orbit.getOrbitalPeriod());
+        }
+        double quarter = series.getLyapunovOrbitalPeriod(1e6) / 4;
+        PVCoordinates later = series.computeLyapunovFirstGuess(1e6, quarter, 0), integrated = follow(system, new STMEquations(system), small.getInitialPV(), small.getOrbitalPeriod() / 4, false).getPVCoordinates();
+        System.out.printf("F173 Lyapunov orbit of 1000 km a quarter of a period after the start: y = %.1f km by the series, %.1f km by integration%n",
+            later.getPosition().getY() * system.getDdim() / 1000, integrated.getPosition().getY() * system.getDdim() / 1000);
+
+        for (double width : new double[] {1e7, 2e7}) for (int axis = 1; axis >= 0; axis--) {
+            PVCoordinates pv = series.computeLyapunovFirstGuess(width, 0, 0);
+            StringBuilder history = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                var stm = new STMEquations(system);
+                SpacecraftState end = follow(system, stm, pv, series.getLyapunovOrbitalPeriod(width), true);
+                RealMatrix phi = stm.getStateTransitionMatrix(end);
+                double vx = end.getVelocity().getX(), a = end.getPVCoordinates().getAcceleration().toArray()[axis];
+                history.append(String.format(" %.0e", Math.abs(vx)));
+                pv = new PVCoordinates(pv.getPosition(), new Vector3D(0, pv.getVelocity().getY() - vx / (phi.getEntry(3, 4) - a * phi.getEntry(1, 4) / end.getVelocity().getY()), 0));
+            }
+            System.out.printf("F168 Lyapunov orbit of %.0f km, velocity along x at the crossing after each correction with the acceleration along %s:%s%n", width / 1000, axis == 0 ? "x" : "y (Orekit)", history);
+        }
+        var lost = new LyapunovOrbit(series, 2e7);
+        lost.applyDifferentialCorrection();
+        System.out.printf("F168 Lyapunov orbit of 20000 km from applyDifferentialCorrection: after one period it is %.0f km away from its start%n",
+            follow(system, new STMEquations(system), lost.getInitialPV(), lost.getOrbitalPeriod(), false).getPosition().distance(lost.getInitialPV().getPosition()) * system.getDdim() / 1000);
+
+        for (double height : new double[] {8e6, 3e7}) {
+            var halo = new HaloOrbit(new RichardsonExpansion(system, LagrangianPoints.L2), height, LibrationOrbitFamily.NORTHERN);
+            halo.applyDifferentialCorrection();
+            var stm = new STMEquations(system);
+            SpacecraftState end = follow(system, stm, halo.getInitialPV(), halo.getOrbitalPeriod(), false);
+            System.out.println("F174 eigenvalues for a halo orbit of " + height / 1000 + " km around L2, of which getManifolds takes the first as unstable and the second as stable: "
+                + Arrays.toString(new EigenDecompositionNonSymmetric(stm.getStateTransitionMatrix(end)).getEigenvalues()));
+        }
+    }
+
+    /** What is missing after 20 iterations of the multiple shooting, for the same orbit in two arcs. */
+    static void multipleShooting() {
+        CR3BPSystem system = CR3BPFactory.getEarthMoonCR3BP();
+        var halo = new HaloOrbit(new RichardsonExpansion(system, LagrangianPoints.L2), 3e7, LibrationOrbitFamily.SOUTHERN);
+        halo.applyDifferentialCorrection();
+        PVCoordinates start = halo.getInitialPV();
+        double x = follow(system, new STMEquations(system), start, halo.getOrbitalPeriod() / 2, false).getPosition().getX();
+        record Case(String name, int[][] fixed, boolean wanted, boolean closed) { }
+        for (Case c : List.of(new Case("nothing fixed, x of patch 1 wanted", new int[0][], true, false), new Case("y of patch 0 fixed, x of patch 1 wanted", new int[][] {{0, 1}}, true, false),
+                new Case("closed, y of patch 0 fixed", new int[][] {{0, 1}}, false, true), new Case("closed, y of patch 2 fixed", new int[][] {{2, 1}}, false, true))) {
+            List<SpacecraftState> guess = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                PVCoordinates pv = i == 0 ? start : follow(system, new STMEquations(system), start, halo.getOrbitalPeriod() * i / 2, false).getPVCoordinates();
+                guess.add(inRotatingFrame(system, new PVCoordinates(pv.getPosition(), pv.getVelocity().add(new Vector3D(0, 1e-3 * i, 0))), halo.getOrbitalPeriod() * i / 2));
+            }
+            List<NumericalPropagator> propagators = List.of(inRotatingFrame(system, 1e-13), inRotatingFrame(system, 1e-13));
+            List<STMEquations> stms = List.of(new STMEquations(system), new STMEquations(system));
+            for (int i = 0; i < 2; i++) propagators.get(i).addAdditionalDerivativesProvider(stms.get(i));
+            var shooter = new CR3BPMultipleShooter(guess, propagators, stms, 1e-11, 20);
+            shooter.setClosedOrbitConstraint(c.closed);
+            for (int[] f : c.fixed) shooter.setPatchPointComponentFreedom(f[0], f[1], false);
+            if (c.wanted) shooter.addConstraint(1, 0, x + 1e-3);
+            String result;
+            try {
+                List<SpacecraftState> s = shooter.compute();
+                double missing = c.wanted ? Math.abs(s.get(1).getPosition().getX() - x - 1e-3) : 0;
+                for (int i = 0; i < 2; i++) {
+                    SpacecraftState end = follow(system, new STMEquations(system), s.get(i).getPVCoordinates(), s.get(i + 1).getDate().durationFrom(s.get(i).getDate()), false);
+                    missing = Math.max(missing, Math.max(end.getPosition().distance(s.get(i + 1).getPosition()), end.getVelocity().distance(s.get(i + 1).getVelocity())));
+                }
+                if (c.closed) missing = Math.max(missing, Math.max(s.get(0).getPosition().distance(s.get(2).getPosition()), s.get(0).getVelocity().distance(s.get(2).getVelocity())));
+                result = String.format("%.1e missing after at most 20 iterations", missing);
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("F169 multiple shooting with " + c.name + ": " + result);
+        }
+    }
+
+    /** Derivatives of the motion in the rotating frame by the propagator, by the equations for them, and by differences. */
+    static void rotatingPartials() {
+        CR3BPSystem system = CR3BPFactory.getEarthMoonCR3BP();
+        PVCoordinates start = new HaloOrbit(new RichardsonExpansion(system, LagrangianPoints.L2), 3e7, LibrationOrbitFamily.SOUTHERN).getInitialPV();
+        var p = inRotatingFrame(system, 1e-13);
+        var harvester = p.setupMatricesComputation("stm", null, null);
+        p.setInitialState(inRotatingFrame(system, start, 0));
+        RealMatrix byPropagator = harvester.getStateTransitionMatrix(p.propagate(AbsoluteDate.ARBITRARY_EPOCH.shiftedBy(1)));
+        var stm = new STMEquations(system);
+        RealMatrix byEquations = stm.getStateTransitionMatrix(follow(system, stm, start, 1, false));
+        double h = 1e-5;
+        double[] x = new double[2];
+        for (int i = 0; i < 2; i++) x[i] = follow(system, new STMEquations(system), new PVCoordinates(start.getPosition(), start.getVelocity().add(new Vector3D(0, i == 0 ? -h : h, 0))), 1, false).getPosition().getX();
+        System.out.printf("F175 derivative of x after 1 unit of time by vy at the start: %.5f by the matrices of NumericalPropagator, %.5f by STMEquations, %.5f by differences%n",
+            byPropagator.getEntry(0, 4), byEquations.getEntry(0, 4), (x[1] - x[0]) / (2 * h));
+    }
+
+    /** A polygon with its corners around a center (degrees). */
+    private static SphericalPolygonsSet around(double latitude, double longitude, double radius, int n) {
+        Vector3D c = new Vector3D(Math.toRadians(longitude), Math.toRadians(latitude)), x = c.orthogonal(), y = c.crossProduct(x);
+        double a = Math.toRadians(radius);
+        return EllipsoidTessellator.buildSimpleZone(1e-10, IntStream.range(0, n).mapToObj(i -> 2 * Math.PI * i / n).map(t -> new Vector3D(Math.cos(a), c, Math.sin(a) * Math.cos(t), x, Math.sin(a) * Math.sin(t), y))
+            .map(v -> new GeodeticPoint(v.getDelta(), v.getAlpha(), 0)).toArray(GeodeticPoint[]::new));
+    }
+
+    /** Tiles that change from call to call, corners moved in the wrong direction, and a mesh without end near a pole. */
+    static void tiles() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        TileAiming north = new ConstantAzimuthAiming(earth, 0);
+        var factory = new RegionFactory<Sphere2D, S2Point, Circle, SubCircle>();
+        org.hipparchus.geometry.partitioning.Region<Sphere2D, S2Point, Circle, SubCircle> four = around(10, 0, 3, 8);
+        for (int k = 1; k < 4; k++) four = factory.union(four, around(10, 30 * k, 3, 8));
+        var orders = new TreeMap<String, Integer>();
+        for (int k = 0; k < 100; k++) {
+            var lists = new EllipsoidTessellator(earth, north, 2).tessellate((SphericalPolygonsSet) four.copySelf(), 3e5, 3e5, 0, 0, false, false);
+            orders.merge(lists.stream().map(l -> Math.round(Math.toDegrees(l.get(0).getCenter().getLongitude()) / 30) * 30 + "").collect(Collectors.joining(" ")), 1, Integer::sum);
+        }
+        System.out.println("F176 zones around 0, 30, 60 and 90 degrees of longitude, orders of the lists of tiles in 100 equal calls: " + orders.size() + " different ones, among them " + orders.keySet().stream().limit(4).toList());
+        // three parts whose meshes merge
+        org.hipparchus.geometry.partitioning.Region<Sphere2D, S2Point, Circle, SubCircle> near = around(10, 0, 1.2, 5);
+        for (double angle : new double[] {34.5, 36}) near = factory.union(near, around(10 + 3.65 * Math.cos(angle), 3.65 * Math.sin(angle), 1.2, 4));
+        Map<String, List<GeodeticPoint>> results = new TreeMap<>();
+        Map<String, Integer> counts = new TreeMap<>();
+        for (int k = 0; k < 200; k++) {
+            List<GeodeticPoint> centers = new EllipsoidTessellator(earth, north, 2).tessellate((SphericalPolygonsSet) near.copySelf(), 2.4e5, 2.4e5, 0, 0, false, false).stream().flatMap(List::stream).map(Tile::getCenter)
+                .sorted(Comparator.comparingDouble(GeodeticPoint::getLatitude).thenComparingDouble(GeodeticPoint::getLongitude)).toList();
+            String key = centers.stream().map(g -> g.getLatitude() + " " + g.getLongitude()).toList().toString();
+            results.putIfAbsent(key, centers);
+            counts.merge(key, 1, Integer::sum);
+        }
+        var all = new ArrayList<>(results.values());
+        double apart = 0;
+        for (GeodeticPoint g : all.get(0)) apart = Math.max(apart, all.get(all.size() - 1).stream().mapToDouble(o -> Vector3D.distance(earth.transform(g), earth.transform(o))).min().orElseThrow());
+        System.out.printf("F176 one zone of three parts close to each other, tiles of 240 km, 200 equal calls, sorted: %d different results, seen %s times, with %s tiles; a tile of one is up to %.4g m from the nearest one of another%n",
+            all.size(), counts.values(), all.stream().map(List::size).toList(), apart);
+
+        // the same mesh with and without overlap
+        SphericalPolygonsSet zone = around(60, 0, 8, 12);
+        List<Tile> plain = new EllipsoidTessellator(earth, north, 1).tessellate(zone, 4e5, 4e5, 0, 0, false, false).get(0), wider = new EllipsoidTessellator(earth, north, 1).tessellate(zone, 5e5, 5e5, 1e5, 1e5, false, false).get(0);
+        double[] worst = new double[4];
+        for (Tile p : plain) for (Tile t : wider) for (int k = 0; k < 4; k++) {
+            if (Vector3D.distance(earth.transform(p.getCenter()), earth.transform(t.getCenter())) > 5e4) continue;
+            GeodeticPoint corner = p.getVertices()[k];
+            Vector3D moved = earth.transform(t.getVertices()[k]).subtract(earth.transform(corner));
+            worst[k] = Math.max(worst[k], Math.hypot(moved.dotProduct(corner.getNorth()) - (k == 0 || k == 3 ? -5e4 : 5e4), moved.dotProduct(corner.getEast()) - (k < 2 ? 5e4 : -5e4)));
+        }
+        System.out.printf("F177 tiles towards north around 60 degrees of latitude with 100 km of overlap, corners not 50 km further along and across: off by up to %.0f, %.0f, %.0f and %.0f m%n", worst[0], worst[1], worst[2], worst[3]);
+
+        StringBuilder text = new StringBuilder();
+        for (double latitude : new double[] {40, 60, 65, 68}) {
+            int[] nodes = {0};
+            TileAiming counted = new TileAiming() {
+                @Override public List<GeodeticPoint> getSingularPoints() { return north.getSingularPoints(); }
+                @Override public Vector3D alongTileDirection(Vector3D point, GeodeticPoint g) { if (++nodes[0] == 1_000_000) throw new UnsupportedOperationException(); return north.alongTileDirection(point, g); }
+            };
+            try {
+                new EllipsoidTessellator(earth, counted, 1).tessellate(around(latitude, 0, 20, 12), 1e6, 1e6, 0, 0, false, false);
+                text.append(", " + nodes[0] + " at " + latitude);
+            } catch (UnsupportedOperationException e) { text.append(", stopped after 1000000 at " + latitude); }
+        }
+        System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -2202,6 +2472,13 @@ public final class UpstreamFindings {
         earthModels();
         relativeMotion();
         optimalControl();
+        loxodromes();
+        rotatingFrame();
+        magneticFrame();
+        lagrangeOrbits();
+        multipleShooting();
+        rotatingPartials();
+        tiles();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
