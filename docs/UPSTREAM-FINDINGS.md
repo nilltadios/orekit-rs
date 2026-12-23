@@ -31,6 +31,7 @@ F113 and F114 are about messages of receivers and correction services: a field w
 F115 to F118 are about subframes of GPS: the port copies them.
 F119 to F125 are about less common forces and torque-free attitudes: the port copies F119, F120 and F122 to F124, has no table that threads share (F121),
 and gives an attitude that is not a number where Orekit fails (F125).
+NEW-1 to NEW-3 are about intervals with drivers and derivatives by the date: the port copies NEW-1 and NEW-2, and always starts those derivatives from 0 (NEW-3).
 
 ## Affects results
 
@@ -449,6 +450,16 @@ axes follow the Sun's equator, but the velocity of the satellite in the frame of
 **F121. JB2008 gets wrong solar indices when threads share their table.** `JB2008SpaceEnvironmentData` keeps the entries around the latest date in fields
 without protection, so that one thread interpolates between the entries of another. No error is raised. Of 200,000 values of F10 for hourly dates in 2024, read by
 several threads from one table, about a quarter differ from those read by one thread (52,296 in one run; it varies), the worst by 32,000 solar flux units.
+
+**NEW-1. An interval that is moved is missed by `ParameterDrivenDateIntervalDetector`.** The time between two checks is chosen from the distance to the dates given to the constructor, not to those of the drivers.
+For an interval from 600 to 700 s, whose middle is then moved by 1000 s, a Keplerian propagation over 5000 s meets neither the start nor the stop. Without the move both events are found. Manoeuvres whose dates are estimated use this detector.
+
+**NEW-2. The duration of a `ParameterDrivenDateIntervalDetector` can end up wrong.** If the start is moved behind the stop, the driver of the duration stays at its lower limit of 0, and later changes are added to that.
+For an interval of 10 s whose start is set to 20 s and back to 0 s, the start and stop are the first ones again, but the driver says 20 s.
+
+**NEW-3. `EpochDerivativesEquations.setInitialJacobians` puts the derivatives for parameters in the wrong places.** The equations have one column more than there are parameters, for the date, but the values are stored as if they had not.
+With one parameter and starting values from 1 to 6, the derivatives of the position after 1 s are 1.00, 3.00 and 5.00 instead of 5.00, 7.00 and 9.00, those of the velocity are about 0 instead of 4 to 6, and those for the date
+get 2, 4 and 6 instead of 0. Starting values of 0, as `setInitialJacobians(state)` gives, are not affected.
 
 ## Small or internal
 

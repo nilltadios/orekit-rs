@@ -15,6 +15,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
+  [[ $test == Partials ]] && cases="epoch 12"
+  [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -24,7 +26,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1); [[ $result == *"VALUES DIFFER" ]]; then echo "CAUGHT $test, $result | $1: $3"
+  elif result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1); [[ $result == *"DIFFER" ]]; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
@@ -51,7 +53,7 @@ try Attitude src/attitude/table.rs "t.0 <= date" "t.0 < date"
 try Attitude src/attitude/table.rs "Sample { dt: epoch.since(date), gap, motion }" "Sample { dt: -date.since(epoch) * (1.0 + 1e-15), gap, motion }"
 try Attitude src/ccsds/turn.rs "0.5 * linear_combination([inv, -2.0 * inv * d[0]," "0.5 * linear_combination([inv, -inv * d[0],"
 try Attitude $m "if (p - from).dot(sight) < 0.0 { return None; }" ""
-try Attitude src/ellipsoid.rs "if (near - start).abs() < (far - start).abs() { near } else { far }" "near"
+try Attitude src/ellipsoid.rs "if (near - start).abs() < (far - start).abs() { near } else { far }" "far"
 try Attitude src/ellipsoid.rs "let near = if b < 0.0 { (b - s) / a } else { c / (b + s) };" "let near = (b - s) / a;"
 q=src/attitude/sequence.rs
 try Attitude $q "let wanted = if event.increasing" "let wanted = if !event.increasing"
@@ -309,4 +311,20 @@ m=src/forces/small.rs
 try Force $m "-1.5 * (mu / a).sqrt() / (a * a)" "-1.5 * mean_motion(a, mu) / a"
 try Force $m "let dt = 1.0e-5 /" "let dt = 1.0e-4 /"
 try Force $m "self.drift * (by[0][3] * dt - self.along(&first))" "self.drift * by[0][3] * dt - self.drift * self.along(&first)"
+m=src/propagation/partials/mod.rs
+try Partials $m "(0..6).fold(extra[i], |sum, k| sum + factor[i][k] * c[k])" "extra[i] + (0..6).fold(0.0, |sum, k| sum + factor[i][k] * c[k])"
+try Partials $m "filter(|_| !self.epoch)" "filter(|_| true)"
+try Partials $m "if epoch || variables ==" "if variables =="
+m=src/propagation/partials/forces.rs
+try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
+try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
+m=src/events/driven.rs
+try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
+try Event $m "self.value(limit) - old" "value - old"
+try Event $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, delta), (Duration, delta)]"
+try Event $m "let mut dates = vec![self.start, self.stop];" "let mut dates = self.dates().to_vec();"
+try Event $m "threshold: 1.0e-10" "threshold: 1.0e-6"
+m=src/events/live.rs
+try Event $m "is_none_or(|k| k.0 != year)" "is_none()"
+try Event $m "if *below { point.altitude = 0.0; }" ""
 exit $missed

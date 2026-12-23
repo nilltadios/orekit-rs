@@ -1801,6 +1801,50 @@ public final class UpstreamFindings {
         }
     }
 
+    /** ParameterDrivenDateIntervalDetector after its drivers have moved, and starting values for EpochDerivativesEquations. */
+    static void adjustableIntervals() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new KeplerianOrbit(7e6, 0.001, 1, 0, 0, 0, PositionAngleType.TRUE, FramesFactory.getGCRF(), date, mu);
+        for (double shift : new double[] {0, 1000}) {
+            var detector = new ParameterDrivenDateIntervalDetector("burn", date.shiftedBy(600), date.shiftedBy(700));
+            detector.getMedianDriver().setSelected(true);
+            detector.getMedianDriver().setValue(shift);
+            List<Double> met = new ArrayList<>();
+            var p = new KeplerianPropagator(orbit);
+            p.addEventDetector(detector.withHandler((s, d, up) -> { met.add(s.getDate().durationFrom(date)); return Action.CONTINUE; }));
+            p.propagate(date.shiftedBy(5000));
+            System.out.println("NEW-1 interval from " + detector.getStartDriver().getDate().durationFrom(date) + " to " + detector.getStopDriver().getDate().durationFrom(date) + " s, events at " + met);
+        }
+        var detector = new ParameterDrivenDateIntervalDetector("burn", date, date.shiftedBy(10));
+        detector.getStartDriver().setSelected(true);
+        for (double start : new double[] {20, 0}) {
+            detector.getStartDriver().setValue(start);
+            System.out.println("NEW-2 start at " + start + " s, stop at " + detector.getStopDriver().getDate().durationFrom(date) + " s: duration " + detector.getDurationDriver().getValue() + " s");
+        }
+        double[] first = {1, 2, 3, 4, 5, 6};
+        double[][] ends = new double[2][];
+        for (int k = 0; k < 2; k++) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 100, 1e-6, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.addForceModel(new org.orekit.forces.gravity.NewtonianAttraction(mu));
+            p.getAllForceModels().getFirst().getParametersDrivers().getFirst().setSelected(true);
+            var equations = new org.orekit.propagation.numerical.EpochDerivativesEquations("epoch", p);
+            double[][] one = new double[6][6], columns = new double[6][1];
+            for (int i = 0; i < 6; i++) { one[i][i] = 1; columns[i][0] = k * first[i]; }
+            p.setInitialState(equations.setInitialJacobians(new SpacecraftState(orbit), one, columns));
+            ends[k] = p.propagate(date.shiftedBy(1)).getAdditionalState("epoch");
+        }
+        double[] want = new double[6], got = new double[6];
+        for (int i = 0; i < 6; i++) {
+            got[i] = ends[1][36 + 2 * i];
+            want[i] = ends[0][36 + 2 * i];
+            for (int j = 0; j < 6; j++) want[i] += ends[0][6 * i + j] * first[j];
+        }
+        System.out.println("NEW-3 derivatives by mu after 1 s that were 1 to 6 at the start: " + Arrays.toString(got) + ", by the matrix " + Arrays.toString(want) + "; by the date, from 0: "
+            + Arrays.toString(java.util.stream.IntStream.range(0, 6).mapToDouble(i -> ends[1][37 + 2 * i]).toArray()));
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1809,6 +1853,7 @@ public final class UpstreamFindings {
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();
+        adjustableIntervals();
         partials();
         shadow();
         ccsdsMessages();

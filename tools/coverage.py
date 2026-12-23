@@ -16,7 +16,7 @@ bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.3 GeodeticPoin
 orbits: CartesianOrbit=.4 KeplerianOrbit=.7 CircularOrbit=.7 EquinoctialOrbit=.7 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility
 propagation/integration: AbstractIntegratedPropagator=.3
-propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 IntegrableJacobianColumnGenerator=.7
+propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
 propagation: AbstractMatricesHarvester=.5
 propagation/covariance: StateCovariance=.6
@@ -56,7 +56,7 @@ propagation/events: EventState AbstractDetector=.5 AbstractGeographicalDetector=
   ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8
   FilterType=.8 GroundAtNightDetector=.8 GroundFieldOfViewDetector=.8 InterSatDirectViewDetector=.8 LatitudeCrossingDetector=.8 LatitudeExtremumDetector=.8 LatitudeRangeCrossingDetector=.8
   LongitudeCrossingDetector=.8 LongitudeExtremumDetector=.8 LongitudeRangeCrossingDetector=.8 NegateDetector=.8 NodeDetector PlaneCrossingDetector=.8 PositionAngleDetector=.6
-  RelativeDistanceDetector=.8 SingleDateDetector=.8 TimeIntervalDetector=.8 Transformer=.8 VisibilityTrigger=.8 FieldOfViewDetector=.8
+  RelativeDistanceDetector=.8 SingleDateDetector=.8 TimeIntervalDetector=.8 Transformer=.8 VisibilityTrigger=.8 FieldOfViewDetector=.8 MagneticFieldDetector=.8 ParameterDrivenDateIntervalDetector=.8
 propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeodeticEventFunction=.5 AbstractGeodeticExtremumEventFunction=.5 AbstractTopocentricEventFunction=.5 AltitudeEventFunction=.5
   ApsideEventFunction=.5 BooleanEventFunction=.5 ElevationExtremumEventFunction=.5 ElevationValueCrossingFunction=.5 EventFunctionModifier=.3 GroundAtNightEventFunction=.5 LatitudeExtremumEventFunction=.5
   LatitudeValueCrossingFunction=.5 LongitudeExtremumEventFunction=.5 LongitudeValueCrossingFunction=.5 MaskedElevationEventFunction=.5 NegateEventFunction=.5 NodeEventFunction=.5
@@ -65,7 +65,7 @@ propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdapt
 propagation/events/handlers: ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.5 PolygonalFieldOfView=.4 SmoothFieldOfView=.2
 forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
-forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
+forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 ThirdBodyAttractionEpoch=.8 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
   OceanTides OceanTidesField
 forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics

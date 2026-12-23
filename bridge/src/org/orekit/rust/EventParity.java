@@ -338,9 +338,9 @@ public final class EventParity {
             return new Both(h -> new GroundFieldOfViewDetector(f, see.java).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, see.rust));
         });
         KINDS.put("adjustable interval", w -> {
-            Adjusted a = adjusted(w.r, w::date, w.to.durationFrom(w.from));
-            var now = a.rust.now();
-            return new Both(h -> a.java.withDetectionSettings(w.s).withHandler(h), now == null ? Measure.apside() : now.detector().measure());
+            // the comparison of the drivers has those that are refused
+            Adjusted a = java.util.stream.Stream.generate(() -> adjusted(w.r, w::date, w.to.durationFrom(w.from))).filter(x -> !x.refused).findFirst().orElseThrow();
+            return new Both(h -> a.java.withDetectionSettings(w.s).withHandler(h), a.rust.now().detector().measure());
         });
         KINDS.put("position angle", w -> {
             var type = new OrbitParamsType[] {OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL}[w.r.nextInt(3)];
@@ -396,7 +396,7 @@ public final class EventParity {
     }
     static boolean attitude(EventDetector d) {
         return d instanceof FieldOfViewDetector || d instanceof BooleanDetector b && b.getDetectors().stream().anyMatch(EventParity::attitude)
-            || d instanceof DetectorModifier m && attitude(m.getDetector());
+            || d instanceof DetectorModifier m && attitude(m.getDetector()) || d instanceof EventSlopeFilter<?> f && attitude(f.getDetector());
     }
 
     /** A detector with its answer to events. */
