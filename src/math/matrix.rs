@@ -70,7 +70,7 @@ pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl As
 }
 
 /// Turns columns into Householder vectors with the upper triangle of R before them. False if one depends on the others.
-fn decompose(q: &mut [impl AsMut<[f64]>], diagonal: &mut [f64], threshold: f64) -> bool {
+pub(crate) fn decompose(q: &mut [impl AsMut<[f64]>], diagonal: &mut [f64], threshold: f64) -> bool {
     for (k, d) in diagonal.iter_mut().enumerate() {
         let (done, rest) = q.split_at_mut(k + 1);
         let v = done[k].as_mut();

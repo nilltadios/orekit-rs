@@ -123,7 +123,7 @@ propagation/numerical: GLONASSNumericalPropagator=.7
 files/rinex/navigation: RinexNavigationParser=.6 RinexNavigation=.3 RinexNavigationHeader=.2 SbasId=.5
 files/rinex/navigation/parsers/ephemeris: AbstractEphemerisParser AbstractNavigationParser BeidouCnv123Parser BeidouD1D2Parser CivilianLevel1NavigationParser
   CivilianLevel2NavigationParser GalileoParser GlonassFdmaParser GPSCnavParser GPSLnavParser LegacyNavigationParser NavICL1NvParser NavICLnavParser QzssCnavParser QzssLnavParser SbasParser
-gnss: YUMAParser=.9 SEMParser=.9 PredefinedObservationType
+gnss: YUMAParser=.9 SEMParser=.9 PredefinedObservationType DOPComputer=.9 DOP=.7
 gnss/antenna: AntexLoader Antenna FrequencyPattern OneDVariation TwoDVariation PhaseCenterVariationFunction ReceiverAntenna SatelliteAntenna SatelliteType
 files/rinex: HatanakaCompressFilter AppliedDCBS AppliedPCVS
 files/rinex/observation: RinexObservationParser RinexObservation=.4 RinexObservationHeader=.4 ObservationData ObservationDataSet ObservationLabel PhaseShiftCorrection ScaleFactorCorrection
@@ -135,7 +135,10 @@ files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 Si
   AntennaKey DifferentialSignalBias ObservableSpecificSignalBias SatelliteDifferentialSignalBias SatelliteObservableSpecificSignalBias StationDifferentialSignalBias
   StationObservableSpecificSignalBias SinexEopEntry=.7
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
-  CombinedObservationData CombinedObservationDataSet=.5 CombinationType
+  CombinedObservationData CombinedObservationDataSet=.5 CombinationType AbstractSingleFrequencyCombination PhaseMinusCodeCombination GRAPHICCombination
+  AbstractLambdaMethod=.9 LambdaMethod ModifiedLambdaMethod IntegerBootstrapping AlternatingSampler IntegerLeastSquareSolution AmbiguitySolver=.5 SimpleRatioAmbiguityAcceptance
+  AbstractCycleSlipDetector CycleSlipDetectorResults GeometryFreeCycleSlipDetector PhaseMinusCodeCycleSlipDetector
+estimation/measurements/filtering: HatchFilter=.8 SingleFrequencyHatchFilter=.9 DualFrequencyHatchFilter=.8 SingleFrequencySmoother=.9 DualFrequencySmoother=.9 SmoothedObservationDataSet
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
 """

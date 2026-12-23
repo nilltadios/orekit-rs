@@ -48,7 +48,8 @@ impl Mask {
         Some(Self { points })
     }
 
-    fn elevation(&self, azimuth: f64) -> f64 {
+    /// For an azimuth from 0 to 2 pi.
+    pub fn elevation(&self, azimuth: f64) -> f64 {
         // the azimuth is NaN only where the position is
         let after = self.points.iter().position(|p| azimuth <= p[0]).unwrap_or(self.points.len() - 1).max(1);
         let ([az0, el0], [az1, el1]) = (self.points[after - 1], self.points[after]);

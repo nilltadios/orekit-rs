@@ -1,6 +1,6 @@
-//! Combinations of observations of the same kind on two signals, and of all four for Melbourne-Wübbena.
+//! Combinations of observations of the same kind on two signals, of all four for Melbourne-Wübbena, and of phase and range on one signal.
 //!
-//! As in Orekit, both signals need the same tracking code, every combination of two is given again with its signals exchanged if there are at
+//! As in Orekit, those on one signal take phases in cycles together with ranges in metres (NEW-6), both signals need the same tracking code, every combination of two is given again with its signals exchanged if there are at
 //! least four observations of its kind, except for the first and last ones, and Melbourne-Wübbena also takes pairs of signals that do not
 //! belong together (finding F71). Types without a signal in the system of the satellite are left out; Orekit fails on them.
 use super::observation::Observations;
@@ -13,13 +13,21 @@ const SPEED_OF_LIGHT: f64 = 299792458.0;
 /// In the order of the numbers used by the bridge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
-pub enum Combination { GeometryFree, IonosphereFree, NarrowLane, WideLane, MelbourneWubbena }
-
-impl Combination {
-    pub fn from_id(id: i32) -> Option<Self> { [Self::GeometryFree, Self::IonosphereFree, Self::NarrowLane, Self::WideLane, Self::MelbourneWubbena].get(usize::try_from(id).ok()?).copied() }
+pub enum Combination {
+    GeometryFree, IonosphereFree, NarrowLane, WideLane, MelbourneWubbena,
+    /// Phase minus range on one signal.
+    PhaseMinusCode,
+    /// Mean of phase and range on one signal.
+    Graphic,
 }
 
-/// Result for one row: metres for ranges, geometry-free phases and Melbourne-Wübbena, cycles for other phases.
+impl Combination {
+    pub fn from_id(id: i32) -> Option<Self> {
+        [Self::GeometryFree, Self::IonosphereFree, Self::NarrowLane, Self::WideLane, Self::MelbourneWubbena, Self::PhaseMinusCode, Self::Graphic].get(usize::try_from(id).ok()?).copied()
+    }
+}
+
+/// Result for one row: metres for ranges, geometry-free phases and Melbourne-Wübbena, cycles for other phases on two signals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Combined {
@@ -32,16 +40,16 @@ pub struct Combined {
 }
 
 #[derive(Clone, Copy)]
-struct Channel { place: u8, phase: bool, code: u8, /** Multiple of 10.23 MHz. */ ratio: f64, signal: [u8; 3] }
+pub(super) struct Channel { place: u8, phase: bool, code: u8, /** Multiple of 10.23 MHz. */ ratio: f64, pub signal: [u8; 3] }
 
 /// Observations of one kind in a row, in the order of their types.
 struct Values { channels: [(usize, f64); 64], n: usize }
 
 /// Combines the observations of satellites of one system.
-struct Combiner { kind: Combination, channels: Vec<Channel> }
+pub(super) struct Combiner { kind: Combination, channels: Vec<Channel> }
 
 impl Combiner {
-    fn new(kind: Combination, system: u8, types: &[ObsType]) -> Self {
+    pub fn new(kind: Combination, system: u8, types: &[ObsType]) -> Self {
         let channel = |(place, t): (usize, &ObsType)| {
             let phase = match t.0[0] { b'L' => true, b'C' | b'P' => false, _ => return None };
             let signal = t.signal(system)?;
@@ -60,7 +68,7 @@ impl Combiner {
     }
 
     /// Calls `f` with every combination of two and the channels it is made of.
-    fn pairs(&self, kind: Combination, row: &[f64], phase: bool, mut f: impl FnMut(f64, f64, [&Channel; 2])) {
+    pub fn pairs(&self, kind: Combination, row: &[f64], phase: bool, mut f: impl FnMut(f64, f64, [&Channel; 2])) {
         let v = self.values(row, phase);
         let v = &v.channels[..v.n];
         for &(i, first) in &v[..v.len().saturating_sub(1)] {
@@ -68,14 +76,31 @@ impl Combiner {
                 let (a, b) = (&self.channels[i], &self.channels[j]);
                 if a.signal == b.signal || a.code != b.code { continue; }
                 let frequency = frequency(kind, a.ratio, b.ratio);
-                let metres = |c: &Channel, x: f64| if phase { x * (SPEED_OF_LIGHT / (c.ratio * F0)) } else { x };
+                let metres = |c: &Channel, x: f64| if phase { x * wavelength(c.ratio) } else { x };
                 let value = value(kind, a.ratio, metres(a, first), b.ratio, metres(b, second));
                 f(if phase && !frequency.is_nan() { value * frequency / SPEED_OF_LIGHT } else { value }, frequency, [a, b]);
             }
         }
     }
 
+    /// Calls `f` with every phase (cycles) and range (m) on the same signal.
+    pub fn on_one_signal(&self, row: &[f64], mut f: impl FnMut(f64, f64, [&Channel; 2])) {
+        let [phases, ranges] = [true, false].map(|phase| self.values(row, phase));
+        for &(i, phase) in &phases.channels[..phases.n] {
+            for &(j, range) in &ranges.channels[..ranges.n] {
+                let (a, b) = (&self.channels[i], &self.channels[j]);
+                if a.signal == b.signal { f(phase, range, [a, b]); }
+            }
+        }
+    }
+
     fn combine(&self, row: &[f64], number: u32, out: &mut Vec<Combined>) {
+        if let Combination::PhaseMinusCode | Combination::Graphic = self.kind {
+            return self.on_one_signal(row, |phase, range, [a, b]| if a.code == b.code {
+                let value = if self.kind == Combination::Graphic { 0.5 * (phase + range) } else { phase - range };
+                out.push(Combined { value, frequency: a.ratio * F0, row: number, used: [a.place, b.place, 255, 255] });
+            });
+        }
         if self.kind != Combination::MelbourneWubbena {
             for phase in [false, true] {
                 self.pairs(self.kind, row, phase, |value, frequency, [a, b]| out.push(Combined { value, frequency, row: number, used: [a.place, b.place, 255, 255] }));
@@ -101,20 +126,32 @@ fn frequency(kind: Combination, r1: f64, r2: f64) -> f64 {
         }
         Combination::NarrowLane => r1 * F0 + r2 * F0,
         Combination::WideLane | Combination::MelbourneWubbena => r1 * F0 - r2 * F0,
-        Combination::GeometryFree => f64::NAN,
+        _ => f64::NAN,
     }
 }
 
 fn value(kind: Combination, r1: f64, x1: f64, r2: f64, x2: f64) -> f64 {
     match kind {
-        Combination::GeometryFree => (x2 - x1).abs(),
         Combination::IonosphereFree => { let (s1, s2) = (r1 * r1, r2 * r2); linear_combination([s1, -s2], [x1, x2]) / (s1 - s2) }
         Combination::NarrowLane => linear_combination([r1, r2], [x1, x2]) / (r1 + r2),
         Combination::WideLane | Combination::MelbourneWubbena => linear_combination([r1, -r2], [x1, x2]) / (r1 - r2),
+        _ => (x2 - x1).abs(),
     }
 }
 
 fn gcd(a: i32, b: i32) -> i32 { if b == 0 { a } else { gcd(b, a % b) } }
+
+/// In metres.
+fn wavelength(ratio: f64) -> f64 { SPEED_OF_LIGHT / (ratio * F0) }
+
+impl Channel {
+    pub fn wavelength(&self) -> f64 { wavelength(self.ratio) }
+}
+
+impl ObsType {
+    /// Of the signal it is measured on (m).
+    pub fn wavelength(&self, system: u8) -> Option<f64> { self.signal(system).and_then(ratio).map(wavelength) }
+}
 
 /// Carrier frequency as a multiple of 10.23 MHz.
 fn ratio(signal: &str) -> Option<f64> {

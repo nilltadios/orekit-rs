@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states and of what is made of GNSS observations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -175,4 +175,24 @@ try Crd $m "if x == -unit { f64::NAN }" "if x == -1.0 { f64::NAN }"
 try Crd $m "pass.ranges.last()?.date" "pass.ranges.first()?.date"
 try Crd $m ".replace(\" -na\", \" NaN\")" ""
 try Crd $m "x * before + y * after" "x + (y - x) * after"
+m=src/gnss/ambiguity.rs
+try GnssProcessing $m "diagonal[i] -= l * l * inverse;" "diagonal[i] -= l * (l * inverse);"
+try GnssProcessing $m "diagonal[i] -= l * l * d;" "diagonal[i] -= l * l * d * (1.0 + f64::EPSILON);"
+try GnssProcessing $m "if times > 0.0 {" "if times != 0.0 {"
+try GnssProcessing $m "distances[count - 1] * 1.1" "distances[count - 1] * 1.2"
+try GnssProcessing $m "radius = distance;" "radius = found[found.len().min(count) - 1].distance;"
+try GnssProcessing $m "if seen >= count { found.pop(); }" "if seen > count { found.pop(); }"
+try GnssProcessing $m "1.0 / (2.0 * d[0]) - 1.0)" "1.0 / (2.0 * d[0])) - 1.0"
+try GnssProcessing $m ".distance <= ratio)" ".distance < ratio)"
+m=src/gnss/slips.rs
+try GnssProcessing $m "track.last = (track.last + 1) % self.count;" "track.last = track.last % self.count;"
+try GnssProcessing $m ".abs() > self.gap" ".abs() >= self.gap"
+try GnssProcessing $m "a.wavelength() * phase - range" "phase - range"
+m=src/gnss/smoothing.rs
+try GnssProcessing $m "broken: true" "broken: false"
+try GnssProcessing $m "{ -metres } else" "{ metres } else"
+try GnssProcessing $m "if self.weight > window" "if self.weight >= window"
+try GnssProcessing $m "0 | 4.." "0 | 5.."
+try GnssProcessing src/gnss/dop.rs "(x + y + z + t).sqrt()" "(x + y + (z + t)).sqrt()"
+try GnssProcessing src/gnss/header.rs "7D:B2B" "7D:B02"
 exit $missed

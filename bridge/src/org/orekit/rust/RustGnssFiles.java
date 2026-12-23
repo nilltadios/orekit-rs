@@ -36,7 +36,7 @@ public final class RustGnssFiles implements AutoCloseable {
     public enum Clocks { LINES, VALUES }
 
     /** Combinations of observations, as made by {@code MeasurementCombinationFactory}. */
-    public enum Combination { GEOMETRY_FREE, IONOSPHERE_FREE, NARROW_LANE, WIDE_LANE, MELBOURNE_WUBBENA }
+    public enum Combination { GEOMETRY_FREE, IONOSPHERE_FREE, NARROW_LANE, WIDE_LANE, MELBOURNE_WUBBENA, PHASE_MINUS_CODE, GRAPHIC }
 
     private static final MethodHandle READ = Native.bind("orekit_rs_gnss_file_read",
         FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
