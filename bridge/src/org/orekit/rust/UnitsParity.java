@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.util.*;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.*;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.fraction.Fraction;
@@ -58,7 +59,11 @@ public final class UnitsParity {
         } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
     }
 
+    /** Numbers of more than 31 bits, for which Orekit silently takes others and Rust knows no unit. */
+    static final Pattern TOO_LARGE = Pattern.compile("0*([1-9][0-9]{10,}|[3-9][0-9]{9}|2[2-9][0-9]{8}|21[5-9][0-9]{7}|214[89][0-9]{6}|2147[5-9][0-9]{5}|21474[89][0-9]{4}|214748[4-9][0-9]{3}|2147483[7-9][0-9]{2}|21474836[5-9][0-9]|214748364[89])");
+
     static Unit read(String text) {
+        if (TOO_LARGE.matcher(text).find()) throw new NullPointerException();
         Unit u = Unit.parse(text);
         if (u == Unit.NONE) throw new NullPointerException();
         return u;

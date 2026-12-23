@@ -257,11 +257,12 @@ impl<'a> Lexer<'a> {
         let (mut value, mut n) = (0i32, 0);
         for c in digits.chars() {
             let Some(digit) = plain(c).and_then(|c| c.to_digit(10)) else { break };
-            value = value.wrapping_mul(10).wrapping_add(digit as i32);
+            // Orekit goes on with other numbers
+            value = value.checked_mul(10)?.checked_add(digit as i32)?;
             n += c.len_utf8();
         }
         self.text = &digits[n..];
-        (n > 0).then_some(Token::Integer(if sign == Some('-') { value.wrapping_neg() } else { value }))
+        (n > 0).then_some(Token::Integer(if sign == Some('-') { -value } else { value }))
     }
 
     fn chain(&mut self) -> Option<Vec<Term<'a>>> {
@@ -303,7 +304,7 @@ impl<'a> Lexer<'a> {
                 let Token::Integer(num) = self.next()?? else { return None };
                 let den = if self.eat(Token::Over)? { self.next()?? } else { Token::Integer(1) };
                 let Token::Integer(den) = den else { return None };
-                if self.eat(Token::Close)? && den != i32::MIN { Fraction::new(num as i64, den as i64) } else { None }
+                if self.eat(Token::Close)? { Fraction::new(num as i64, den as i64) } else { None }
             }
             _ => None,
         }

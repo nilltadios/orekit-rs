@@ -138,16 +138,19 @@ impl File<'_, '_> {
 }
 
 /// A line of a table: maybe year, month and day; then the modified Julian day and some numbers.
-struct Row { date: [i32; 3], mjd: i32, values: Vec<f64> }
+pub(crate) struct Row { pub date: [i32; 3], pub mjd: i32, pub values: Vec<f64> }
 
 /// Reads a line if it ends with a day and `n` numbers, and has whole numbers before them only if `dated`.
-fn row(line: &str, dated: bool, n: usize) -> Outcome<Option<Row>> {
+pub(crate) fn row(line: &str, dated: bool, n: usize) -> Outcome<Option<Row>> {
     let words: Vec<&str> = line.split(BLANK).filter(|w| !w.is_empty()).collect();
     let digits = |w: &str| !w.is_empty() && w.bytes().all(|c| c.is_ascii_digit());
     let whole = |w: &&str| digits(w.strip_prefix(['+', '-']).unwrap_or(w));
     let number = |w: &&str| w.bytes().all(|c| c.is_ascii_digit() || b"+-.eE".contains(&c)).then(|| w.parse::<f64>().ok()).flatten();
     let Some(at) = words.len().checked_sub(n + 1) else { return Ok(None) };
     let Some(values) = words[at + 1..].iter().map(number).collect::<Option<Vec<_>>>() else { return Ok(None) };
+    if dated && words[..at].iter().any(|w| !whole(w) && w.bytes().all(|c| c.is_ascii_digit() || b"+-".contains(&c)) && w.contains(char::is_numeric)) {
+        return Err(format!("the parts of a date are not separated: {line}"));
+    }
     if words[at].len() != 5 || !digits(words[at]) || !words[..at].iter().all(whole) || (at > 0) != dated || at > 3 { return Ok(None); }
     let mjd = words[at].parse().map_err(|_| "wrong day")?;
     let mut date = [0; 3];

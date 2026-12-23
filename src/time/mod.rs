@@ -1,9 +1,12 @@
 //! Exact dates, durations, calendar conversion and time scales.
 mod calendar;
+mod codes;
 mod iso;
+mod leaps;
 mod offset;
 mod scales;
 pub use calendar::{Date, DateTime};
+pub use codes::{calendar_segmented, day_segmented, unsegmented};
 pub use offset::TimeOffset;
 pub use scales::{Leap, Scale, Utc};
 

@@ -8,6 +8,7 @@ pub mod attitude;
 pub mod bodies;
 pub mod ccsds;
 pub mod collision;
+pub mod compress;
 pub mod covariance;
 pub mod crd;
 pub mod displacement;
