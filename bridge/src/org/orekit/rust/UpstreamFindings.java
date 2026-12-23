@@ -4,6 +4,7 @@ import org.orekit.data.DataContext;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
+import java.util.stream.Stream;
 import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
@@ -37,7 +38,7 @@ import org.orekit.files.rinex.navigation.*;
 import org.orekit.files.rinex.observation.*;
 import org.orekit.files.sinex.*;
 import org.orekit.files.stk.*;
-import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
+import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.maneuvers.*;
 import org.orekit.forces.radiation.*;
@@ -1710,10 +1711,104 @@ public final class UpstreamFindings {
             + ", getReserved8 = " + configuration.getReserved8());
     }
 
+    /** De Sitter's acceleration for a satellite along two frames around the Sun, and the empirical model of sunlight in the shadow. */
+    static void lessCommonForces() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        CelestialBody sun = CelestialBodyFactory.getSun(), body = CelestialBodyFactory.getEarth();
+        double c2 = Constants.SPEED_OF_LIGHT * Constants.SPEED_OF_LIGHT;
+        Vector3D across = sun.getPosition(date, gcrf).orthogonal().normalize();
+        SpacecraftState s = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, date, Constants.EIGEN5C_EARTH_MU));
+        var force = new DeSitterRelativity(body, sun);
+        Vector3D given = force.acceleration(s, force.getParameters());
+        Vector3D[] terms = Stream.of(sun.getInertiallyOrientedFrame(), sun.getIcrfAlignedFrame()).map(f -> {
+            var pv = body.getPVCoordinates(date, f);
+            return pv.getVelocity().crossProduct(pv.getPosition()).crossProduct(s.getVelocity()).scalarMultiply(-3 * sun.getGM() / (c2 * FastMath.pow(pv.getPosition().getNorm(), 3)));
+        }).toArray(Vector3D[]::new);
+        java.util.function.Function<Vector3D, String> text = v -> String.format("(%.3e, %.3e, %.3e)", v.getX(), v.getY(), v.getZ());
+        System.out.printf("F119 de Sitter's acceleration %s m/s2; computed with the Earth's motion along the axes of the Sun's equator %s, along those of GCRF, as the velocity is, %s: %.1f degrees apart%n",
+            text.apply(given), text.apply(terms[0]), text.apply(terms[1]), FastMath.toDegrees(Vector3D.angle(given, terms[1])));
+
+        var ecom = new ECOM2(0, 0, 0, sun, Constants.WGS84_EARTH_EQUATORIAL_RADIUS);
+        ecom.getParametersDrivers().get(1).setValue(-1e-7);
+        Vector3D behind = sun.getPosition(date, gcrf).normalize().scalarMultiply(-2.656e7);
+        double[] sizes = Stream.of(behind, across.scalarMultiply(2.656e7)).mapToDouble(p -> {
+            var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(p, new Vector3D(0, 0, 3.8e3)), gcrf, date, Constants.EIGEN5C_EARTH_MU));
+            return ecom.acceleration(state, ecom.getParameters()).getNorm();
+        }).toArray();
+        System.out.printf("F120 ECOM2 with D0 = -1e-7 m/s2: %.3g m/s2 in the middle of the Earth's shadow, %.3g in sunlight; it has %d event detectors for the shadow%n", sizes[0], sizes[1], ecom.getEventDetectors().count());
+    }
+
+    /** Empirical accelerations: a polynomial of the time, and one that follows another. */
+    static void empiricalAccelerations() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var model = new org.orekit.forces.empirical.PolynomialAccelerationModel("a", date, 2);
+        double[] p = {0, 0, 1e-12};
+        java.util.function.DoubleUnaryOperator given = dt -> model.signedAmplitude(new SpacecraftState(new CartesianOrbit(
+            new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), date.shiftedBy(dt), Constants.EIGEN5C_EARTH_MU)), p);
+        System.out.printf("F122 PolynomialAccelerationModel with the parameters 0, 0 and 1e-12: %.3e m/s2 at the reference date, %.3e after 10 s, where 1e-12 t^2 is 0 and 1.000e-10; after 1 s and 11 s that is 1.000e-12 and 1.210e-10%n",
+            given.applyAsDouble(0), given.applyAsDouble(10));
+        var spans = new org.orekit.forces.empirical.TimeSpanParametricAcceleration(Vector3D.PLUS_I, true, model);
+        spans.addAccelerationModelValidAfter(new org.orekit.forces.empirical.PolynomialAccelerationModel("b", date, 2), date.shiftedBy(3600));
+        var drag = new org.orekit.forces.drag.TimeSpanDragForce(null, new org.orekit.forces.drag.IsotropicDragBuilder(1).addDragCoeff(2).build());
+        drag.addDragSensitiveValidAfter(new org.orekit.forces.drag.IsotropicDragBuilder(1).addDragCoeff(3).build(), date.shiftedBy(3600));
+        System.out.printf("F123 event detectors for a change after an hour: %d in TimeSpanParametricAcceleration, %d in TimeSpanDragForce%n",
+            spans.getEventDetectors().count(), drag.getEventDetectors().count());
+    }
+
+    /** Solar indices for JB2008 from one table, for dates in several threads and in one. */
+    static void sharedSolarIndices() {
+        var files = Setup.orekitData().resolve("Space-Environment-Data");
+        var utc = TimeScalesFactory.getUTC();
+        var table = new org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData(new org.orekit.data.DataSource(files.resolve("SOLFSMY.TXT").toFile()),
+            new org.orekit.data.DataSource(files.resolve("DTCFILE.TXT").toFile()), utc);
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, utc);
+        int n = 200000;
+        java.util.function.IntToDoubleFunction f10 = i -> table.getF10(start.shiftedBy(3600.0 * (i * 7919L % 4000)));
+        double[] one = java.util.stream.IntStream.range(0, n).mapToDouble(f10).toArray(), many = java.util.stream.IntStream.range(0, n).parallel().mapToDouble(f10).toArray();
+        double[] off = java.util.stream.IntStream.range(0, n).mapToDouble(i -> Math.abs(many[i] - one[i])).filter(d -> d > 0).toArray();
+        System.out.printf("F121 F10 from one JB2008SpaceEnvironmentData: %d of %d values are different in several threads (varies), by up to %.0f sfu%n", off.length, n, java.util.Arrays.stream(off).max().orElse(0));
+    }
+
+    static void torqueFree() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        org.orekit.frames.Frame gcrf = FramesFactory.getGCRF();
+        var inertia = new org.orekit.attitudes.Inertia(new org.orekit.attitudes.InertiaAxis(1, Vector3D.PLUS_I), new org.orekit.attitudes.InertiaAxis(2, Vector3D.PLUS_J),
+            new org.orekit.attitudes.InertiaAxis(3, Vector3D.PLUS_K));
+        Vector3D w = new Vector3D(0.1, 0.2, 0.4);
+        var law = new org.orekit.attitudes.TorqueFree(new org.orekit.attitudes.Attitude(start, gcrf, Rotation.IDENTITY, w, Vector3D.ZERO), inertia);
+        // Euler's equations for these moments
+        Vector3D euler = new Vector3D((2 - 3) * w.getY() * w.getZ() / 1, (3 - 1) * w.getZ() * w.getX() / 2, (1 - 2) * w.getX() * w.getY() / 3);
+        Vector3D change = new Vector3D(1 / 0.002, law.getAttitude(null, start.shiftedBy(0.001), gcrf).getSpin().subtract(law.getAttitude(null, start.shiftedBy(-0.001), gcrf).getSpin()));
+        Vector3D given = law.getAttitude(null, start, gcrf).getRotationAcceleration();
+        System.out.println("F124 rotation acceleration of TorqueFree " + given + ", change of its rate per second " + change + ", by Euler's equations " + euler);
+        var r = new java.util.SplittableRandom(1);
+        for (int axis : new int[] {0, 2}) {
+            int n = 2000, failed = 0, nothing = 0;
+            java.util.Set<String> messages = new java.util.TreeSet<>();
+            for (int k = 0; k < n; k++) {
+                double[] m = r.doubles(3, 1, 3).sorted().toArray(), v = new double[3];
+                v[axis] = r.nextDouble(0.01, 0.1);
+                var body = new org.orekit.attitudes.Inertia(new org.orekit.attitudes.InertiaAxis(m[0], Vector3D.PLUS_I), new org.orekit.attitudes.InertiaAxis(m[1], Vector3D.PLUS_J),
+                    new org.orekit.attitudes.InertiaAxis(m[2], Vector3D.PLUS_K));
+                try {
+                    var turning = new org.orekit.attitudes.TorqueFree(new org.orekit.attitudes.Attitude(start, gcrf, Rotation.IDENTITY, new Vector3D(v), Vector3D.ZERO), body);
+                    if (Double.isNaN(turning.getAttitude(null, start.shiftedBy(10), gcrf).getRotation().getQ0())) nothing++;
+                } catch (org.hipparchus.exception.MathRuntimeException e) { failed++; messages.add(e.getMessage()); }
+            }
+            System.out.printf("F125 TorqueFree for a spin exactly around the axis of the %s moment: %d of %d bodies fail, %d more have no attitude after 10 s; %s%n",
+                axis == 0 ? "smallest" : "largest", failed, n, nothing, messages.stream().limit(3).toList());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) return;
+        lessCommonForces();
+        sharedSolarIndices();
+        empiricalAccelerations();
+        torqueFree();
         partials();
         shadow();
         ccsdsMessages();

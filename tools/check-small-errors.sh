@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, and of messages notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, and of messages notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -37,6 +37,28 @@ try Attitude $m "Vector3::PLUS_K.cross(phasing).normalize()" "Vector3::PLUS_K.cr
 try Attitude $m "p.cross(velocity).scale(1.0 / p.dot(p))" "p.cross(velocity).scale(1.0 / p.norm_sq())"
 try Attitude $m "axis.scale(rate / axis.norm())" "axis.normalize().scale(rate)"
 try Attitude $m "Self::North => ground(|sp, cp, sl, cl| [-(cl * sp)," "Self::North => ground(|sp, cp, sl, cl| [(cl * sp),"
+f=src/attitude/free.rs
+try Attitude $f "let n3 = if a1.cross(a2).dot(a3) > 0.0 { n3 } else { -n3 };" "let n3 = if a1.cross(a2).dot(a3) > 0.0 { -n3 } else { n3 };"
+try Attitude $f "absolute: [slope * period * 1.0e-13]" "absolute: [(slope * period * 1.0e-13).abs()]"
+try Attitude $f "s1 * t * v.cn * v.dn" "s1 * t * -v.sn * v.dn"
+try Attitude $f "let k = self.steps.partition_point(after)" "let k = (self.steps.partition_point(after) + 1)"
+try Attitude $f "else { t / time_scale - 0.5 * period }" "else { t / time_scale + 0.5 * period }"
+try Attitude src/math/elliptic.rs "if inner < 1.0e-9 { Method::NearZero }" "if inner < 1.0e-8 { Method::NearZero }"
+try Attitude src/math/elliptic.rs "turned = add(turned);
+        t1 +=" "t1 +="
+try Attitude src/math/elliptic.rs "2.0 * complete(self.m) - u" "complete(self.m) - u"
+try Attitude src/attitude/table.rs "t.0 <= date" "t.0 < date"
+try Attitude src/attitude/table.rs "Sample { dt: epoch.since(date), gap, motion }" "Sample { dt: -date.since(epoch) * (1.0 + 1e-15), gap, motion }"
+try Attitude src/ccsds/turn.rs "0.5 * linear_combination([inv, -2.0 * inv * d[0]," "0.5 * linear_combination([inv, -inv * d[0],"
+try Attitude $m "if (p - from).dot(sight) < 0.0 { return None; }" ""
+try Attitude src/ellipsoid.rs "if (near - start).abs() < (far - start).abs() { near } else { far }" "near"
+try Attitude src/ellipsoid.rs "let near = if b < 0.0 { (b - s) / a } else { c / (b + s) };" "let near = (b - s) / a;"
+q=src/attitude/sequence.rs
+try Attitude $q "let wanted = if event.increasing" "let wanted = if !event.increasing"
+try Attitude $q "if !forward && s.past != s.future { d.measure" "if false { d.measure"
+try Attitude $q "line.phase(date) != Phase::Law(if forward { s.past } else { s.future })" "line.phase(date) == Phase::Law(if forward { s.future } else { s.past })"
+try Attitude $q "line.first = Phase::Law(s.past);" "line.first = Phase::Law(self.first);"
+try Attitude $q "find(|p| p.0 <= date)" "find(|p| p.0 < date)"
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
 m=src/measurements.rs
@@ -238,4 +260,53 @@ try GpsSubFrame $m "w.int(10, 22, 8) << 3" "w.int(10, 22, 8) << 2"
 try GpsSubFrame $m "(4, 53..=55)" "(4, 53..=54)"
 try GpsSubFrame $m "24 - 6 * (i as u32 % 4 + 1)" "18 - 6 * ((i as u32 + 1) % 4)"
 try GpsSubFrame $m "Err(Failure::Invalid(page))" "Err(Failure::Invalid(number))"
+m=src/forces/gravity.rs
+try Force $m "let r = s.p.norm();
+    let r2 = r * r;" "let r2 = s.p.norm_sq();
+    let r = r2.sqrt();"
+try Force $m "to_radians(63.87)" "to_radians(63.870000001)"
+try Force $m "let five = 5.0 * (p.z * p.z) / r2;" "let five = 5.0 * (p.z * p.z / r2);"
+try Force src/bodies.rs "2.0 * t * old[k] + (2 * k) as f64 * old[k - 1] - older[k]" "2.0 * (t * old[k] + k as f64 * old[k - 1]) - older[k] * (1.0 + f64::EPSILON)"
+try Force src/bodies.rs "-moon.0.scale(k) + (barycenter.0 - sun.0)" "(barycenter.0 - moon.0.scale(k)) - sun.0"
+m=src/forces/light.rs
+try Force $m "translation: origin + frame.translation, ..frame }.position(p)" "..frame }.position(origin + p)"
+try Force $m "sum -= (1.0 - lit_fraction(&both)) * (both.sun * both.sun) / sun;" "sum -= (1.0 - lit_fraction(&both)) * ((both.sun * both.sun) / sun);"
+try Force $m "Place::Earth => Spin { rotation: earth, rate" "Place::Earth => Spin { rotation: Rotation::IDENTITY, rate"
+try Force $m "Sunlight::switch(k % 2," "Sunlight::switch(0,"
+try Force $m "let behind = -along;" "let behind = -along * (1.0 + 1e-9);"
+try Force $m "s.p.norm() / radius.abs() } else" "1.0 } else"
+try Force $m "if a >= b && c + b <= a { return 1.0 - b2 / a2; }" ""
+try Force $m "inner + 1.5 * self.resolution < horizon" "inner + self.resolution < horizon"
+try Force $m "if day > 0.0 {" "if day > -0.01 {"
+try Force $m "sum + (c * cosine + s * sine)" "sum + c * cosine + s * sine"
+try Force $m "(2 * i + first) as f64 * u" "(2 * i + 1) as f64 * u"
+try Force $m "if lit.is_nan() { return" "if false { return"
+m=src/forces/craft.rs
+try Force $m "let v2 = wind.norm_sq();
+        let v = v2.sqrt();" "let v = wind.norm();
+        let v2 = v * v;"
+try Force $m "(panel.area * along / pressure) * (panel.reflection - 1.0)" "panel.area * along * (panel.reflection - 1.0) / pressure"
+try Force $m "PI * i as f64 * golden" "PI * golden * i as f64"
+try Force $m "(1.0 - panel.lift) * f.abs()" "f.abs() - panel.lift * f.abs()"
+try Force $m "x: y.cross(axis).normalize()" "x: normal.normalize()"
+try Force $m "if panel.two_sided && along > 0.0" "if along > 0.0"
+try Force src/atmosphere/mod.rs "Known::Table(t) => t.at(date)" "Known::Table(t) => t.at(date.shifted(1e-3))"
+try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
+try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect()"
+try Force src/forces/spans.rs ".rev().find(|s| s.0 <= date)" ".find(|s| s.0 <= date)"
+m=src/forces/empirical.rs
+try Force $m "sum + (sum * dt + c)" "sum * dt + c"
+try Force $m "multiple as f64 * std::f64::consts::TAU / period" "multiple as f64 * (std::f64::consts::TAU / period)"
+m=src/forces/engine.rs
+try Force $m "vector.norm() * (-1.0 / (G0 * isp))" "-vector.norm() / (G0 * isp)"
+try Force $m "q.apply_inverse(vector.normalize()).scale(size / mass)" "q.apply_inverse(vector).scale(1.0 / mass)"
+try Force $m "Some(increasing == forward)" "Some(increasing)"
+try Force $m "(true, 1) => Some(!forward)" "(true, 1) => Some(false)"
+try Force $m "!(stop > 0.0)" "true"
+try Force $m "return if now == 0.0 {" "return if false {"
+try Force $m "if now == 0.0 { return g(0, later(0)) > 0.0 && forward; }" ""
+m=src/forces/small.rs
+try Force $m "-1.5 * (mu / a).sqrt() / (a * a)" "-1.5 * mean_motion(a, mu) / a"
+try Force $m "let dt = 1.0e-5 /" "let dt = 1.0e-4 /"
+try Force $m "self.drift * (by[0][3] * dt - self.along(&first))" "self.drift * by[0][3] * dt - self.drift * self.along(&first)"
 exit $missed

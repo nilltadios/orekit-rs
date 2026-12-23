@@ -274,12 +274,13 @@ impl Motion {
         Self { rotation: Rotation::new(now[0], now[1], now[2], now[3]), rate: rate(now, q.map(|q| q.d)), acceleration: rate(now, q.map(|q| q.dd)) }
     }
 
-    /// Modified Rodrigues vector, or that of the opposite quaternion if `sign` is -1, and its derivatives.
-    fn rodrigues(self, sign: f64) -> [[f64; 3]; 2] {
-        let [q, d, _] = self.derivatives(sign);
+    /// Modified Rodrigues vector, or that of the opposite quaternion if `sign` is -1, and its derivatives; the last one is halved.
+    fn rodrigues(self, sign: f64) -> [[f64; 3]; 3] {
+        let [q, d, dd] = self.derivatives(sign);
         let inv = 1.0 / (1.0 + q[0]);
         let r: [f64; 3] = std::array::from_fn(|i| inv * q[i + 1]);
-        [r, std::array::from_fn(|i| linear_combination([inv, -inv * r[i]], [d[i + 1], d[0]]))]
+        let first: [f64; 3] = std::array::from_fn(|i| linear_combination([inv, -inv * r[i]], [d[i + 1], d[0]]));
+        [r, first, std::array::from_fn(|i| 0.5 * linear_combination([inv, -2.0 * inv * d[0], -inv * r[i]], [dd[i + 1], first[i], dd[0]]))]
     }
 
     fn from_rodrigues(r: [[f64; 3]; 3]) -> Self {
@@ -296,12 +297,13 @@ impl Motion {
         Self { rotation: Rotation::new(q0, q1, q2, q3), rate: rate(q, [d0, d1, d2, d3]), acceleration: rate(q, [dd0, dd1, dd2, dd3]) }
     }
 
-    /// Hermite interpolation, which uses the rates of the samples if `with_rates`. None if two samples have the same date.
-    pub fn interpolate(samples: &[Sample], with_rates: bool) -> Option<Self> {
-        match samples.len() * if with_rates { 2 } else { 1 } {
-            ..=8 => interpolate::<8>(samples, with_rates),
-            ..=32 => interpolate::<32>(samples, with_rates),
-            ..=MOST_CONDITIONS => interpolate::<MOST_CONDITIONS>(samples, with_rates),
+    /// Hermite interpolation, which uses the rotations of the samples, their rates if `conditions` is 2, and also their accelerations
+    /// if it is 3. None if two samples have the same date.
+    pub fn interpolate(samples: &[Sample], conditions: usize) -> Option<Self> {
+        match samples.len() * conditions {
+            ..=8 => interpolate::<8>(samples, conditions),
+            ..=32 => interpolate::<32>(samples, conditions),
+            ..=MOST_CONDITIONS => interpolate::<MOST_CONDITIONS>(samples, conditions),
             _ => None,
         }
     }
@@ -311,17 +313,17 @@ impl Motion {
 #[derive(Clone, Copy)]
 pub struct Sample { pub dt: f64, pub gap: f64, pub motion: Motion }
 
-/// Limit for the number of samples used at once, times two with their rates.
+/// Limit for the number of samples used at once, times that of the conditions for each.
 pub const MOST_CONDITIONS: usize = 256;
 
-fn interpolate<const N: usize>(samples: &[Sample], with_rates: bool) -> Option<Motion> {
+fn interpolate<const N: usize>(samples: &[Sample], conditions: usize) -> Option<Motion> {
     let n = samples.len();
     if samples.windows(2).any(|w| w[1].gap == 0.0) { return None; }
     // keeps clear of the singularity of the Rodrigues vectors
     let step = 2.0 * PI / n as f64;
     let threshold = f64::min(-(1.0 - 1.0e-4), -fast::cos(step / 4.0));
     // the mean rate is taken off first
-    let mean = if with_rates {
+    let mean = if conditions > 1 {
         samples.iter().fold(Vector3::ZERO, |sum, s| sum + s.motion.rate).scale(1.0 / n as f64)
     } else {
         let sum = samples.windows(2).fold(Vector3::ZERO, |sum, w| sum + rate_between(w[0].motion.rotation, w[1].motion.rotation, w[1].gap));
@@ -341,7 +343,7 @@ fn interpolate<const N: usize>(samples: &[Sample], with_rates: bool) -> Option<M
                 offset = offset.after(Motion::still(Rotation::from_axis_angle(Vector3::PLUS_I, step, Convention::VectorOperator)));
                 continue 'attempts;
             }
-            table.add(dt, &fixed.rodrigues(sign)[..if with_rates { 2 } else { 1 }]);
+            table.add(dt, &fixed.rodrigues(sign)[..conditions]);
         }
         return Some(Motion::from_rodrigues(table.at_zero::<3>()).after(offset));
     }

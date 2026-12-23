@@ -23,7 +23,9 @@ propagation/covariance: StateCovariance=.6
 propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
 attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
-  CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4
+  CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6
+  AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.6 AbstractSwitchingAttitudeProvider=.4 FixedFrameBuilder=.5
+attitudes/transitions/models: AbstractFixedDurationTransitionModel=.5 FixedDurationTransitionModel TanyginTransitionModel=.6
 estimation/measurements: Range=.6 RangeRate=.6 AngularAzEl=.6 AngularRaDec=.6 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.3 PositionMeasurement=.7 PVMeasurement=.6
 estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8
 estimation/leastsquares: BatchLSEstimator=.5 AbstractBatchLSModel=.6 BatchLSModel=.5 MeasurementHandler=.7
@@ -44,9 +46,11 @@ propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGener
 propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6
 propagation/conversion: NumericalPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
-forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7
-forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5
-forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3
+forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.5 AbstractImpulseManeuver=.5 ImpulseProvider=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.5
+forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.4 SphericalConstantThrustPropulsionModel=.4
+  ThrustPropulsionModel=.4
+forces/empirical: AbstractParametricAcceleration=.5 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.5 TimeSpanParametricAcceleration=.4
+forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
 propagation/events: EventState AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
   AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
   ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8
@@ -60,13 +64,15 @@ propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeode
 propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdaptableIntervalFactory=.3
 propagation/events/handlers: ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.5 PolygonalFieldOfView=.4 SmoothFieldOfView=.2
-forces: ForceModel=.3
-forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 SolidTides SolidTidesField
+forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
+forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
   OceanTides OceanTidesField
 forces/gravity/potential: ICGEMFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
-forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3
-forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.4 ConicallyShadowedLightFluxModel=.4
+forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3 TimeSpanDragForce=.4
+forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.5 ConicallyShadowedLightFluxModel=.5 CylindricallyShadowedLightFluxModel=.5 AbstractSolarLightFluxModel=.5
+  AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.5 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
+forces/inertia: InertialForces=.4
 models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction
 models/earth/troposphere: AbstractChaoMappingFunction=.5 AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel=.5 ChaoMappingFunction=.5 GlobalMappingFunctionModel=.5
   MariniMurray=.5 MendesPavlisModel=.5 ModifiedHopfieldModel=.5 ModifiedSaastamoinenModel=.5 NiellMappingFunctionModel=.5 RevisedChaoMappingFunction=.5 TroposphericDelay=.7

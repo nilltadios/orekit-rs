@@ -1,16 +1,19 @@
 //! Attitudes with their rate and acceleration, for states in an inertial frame.
 use super::central;
 use crate::ccsds::Motion;
-use crate::ellipsoid::Ellipsoid;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::dual::Timed;
 use crate::frames::Spin;
 use crate::geodetic;
 use crate::lof::{from_axes, keplerian_jerk, Axis, Number};
+use crate::math::fast::atan2;
+use crate::math::hermite::Hermite;
 use crate::math::matrix::least_squares;
 use crate::math::quaternion::{apply, revert, turned};
 use crate::math::second::Second;
 use crate::math::vector::linear_combination;
 use crate::math::{Convention, Rotation, Vector3};
+use crate::time::TimeOffset;
 use std::array::from_fn;
 
 /// How far a rate may be from both of the vectors it follows, relative to their size.
@@ -117,6 +120,31 @@ impl Target {
             }
         })
     }
+}
+
+/// When [`seen`] looks, relative to its date.
+pub fn sight_shifts() -> [TimeOffset; 3] { [TimeOffset::new(-1, 900_000_000_000_000_000), TimeOffset::new(0, 0), TimeOffset::new(0, 100_000_000_000_000_000)] }
+
+/// Where an axis of the satellite, `direction`, meets the ellipsoid (`LofOffsetPointing`), in the inertial frame. Everything is given for
+/// 0.1 s earlier, for the date itself and for 0.1 s later: the position, the rotation to the satellite and the Earth. `None` if it
+/// looks past the Earth.
+pub fn seen(ellipsoid: &Ellipsoid, direction: Vector3, positions: [Vector3; 3], rotations: [Rotation; 3], earth: [Spin; 3]) -> Option<State> {
+    let mut table = Hermite::<3, 3>::new();
+    for (i, dt) in sight_shifts().map(TimeOffset::to_f64).into_iter().enumerate() {
+        let from = -rotations[i].apply(-positions[i]);
+        let turn = rotations[i].revert().compose(earth[i].rotation, Convention::FrameTransform);
+        let (sight, from) = (turn.apply(direction), turn.apply(from));
+        let along = Vector3::combine([1.0, Ellipsoid::WGS84.radius], [from, sight]) - from;
+        let size = along.norm_sq();
+        let p = ellipsoid.crossing(Vector3::combine([1.0, -from.dot(along) / size], [from, along]), along.scale(1.0 / size.sqrt()), from)?;
+        let g = 1.0 - ellipsoid.flattening;
+        let place = Geodetic::normalized(atan2(p.z, g * g * (p.x * p.x + p.y * p.y).sqrt()), atan2(p.y, p.x), 0.0);
+        let p = ellipsoid.position(&place);
+        if (p - from).dot(sight) < 0.0 { return None; }
+        table.add(dt, &[[p.x, p.y, p.z]]);
+    }
+    let [position, velocity, acceleration] = table.at_zero::<3>().map(|[x, y, z]| Vector3::new(x, y, z));
+    Some(Motion::uniform(earth[1].rotation, earth[1].rate).revert().apply(State { position, velocity, acceleration }))
 }
 
 /// See [`central`].

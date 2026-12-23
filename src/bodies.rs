@@ -176,6 +176,19 @@ impl Ephemeris {
 
     pub fn position(&self, body: Body, at: Moment) -> Vector3 { self.motion::<1>(body, at)[0] }
 
+    /// Position and velocity of the Earth from the Sun, along the axes of GCRF.
+    pub(crate) fn earth_from_sun(&self, at: Moment) -> (Vector3, Vector3) {
+        let [moon, barycenter, sun] = [Body::Moon, Body::EarthMoon, Body::Sun].map(|body| { let [p, v] = self.raw(body, at); (p, v) });
+        let k = 1.0 / (1.0 + self.earth_moon_ratio);
+        (-moon.0.scale(k) + (barycenter.0 - sun.0), -moon.1.scale(k) + (barycenter.1 - sun.1))
+    }
+
+    /// Acceleration of the Earth from the barycenter of the solar system.
+    pub(crate) fn acceleration_of_earth(&self, at: Moment) -> Vector3 {
+        let [moon, barycenter] = [Body::Moon, Body::EarthMoon].map(|body| self.raw::<3>(body, at)[2]);
+        -moon.scale(1.0 / (1.0 + self.earth_moon_ratio)) + barycenter
+    }
+
     /// The same position before the last sum: where the origin of the ephemeris of the body is, and the position from there.
     pub(crate) fn about_origin(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
         if matches!(body, Body::Moon | Body::EarthMoon) { return (Vector3::ZERO, self.position(body, at)); }

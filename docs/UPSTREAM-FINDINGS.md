@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F118
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F125
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -29,6 +29,8 @@ all ambiguities of a covariance or none (F105).
 F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
 F115 to F118 are about subframes of GPS: the port copies them.
+F119 to F125 are about less common forces and torque-free attitudes: the port copies F119, F120 and F122 to F124, has no table that threads share (F121),
+and gives an attitude that is not a number where Orekit fails (F125).
 
 ## Affects results
 
@@ -439,7 +441,33 @@ the last ones. For corrections of 1 to 30, `getERD` gives 1 2 3 3 4 5 6 7 7 8 9 
 **F118. Health of satellites 25 to 32 is shifted by one.** `SubFrame4E` stores the first health in the place of its reserved field. `getSvHealth(1)` is that of satellite 26, `getSvHealth(8)` is always 0, and
 `getReserved8` is the health of satellite 25.
 
+**F119. De Sitter's acceleration mixes two sets of axes.** `DeSitterRelativity` takes the motion of the Earth in `sun.getInertiallyOrientedFrame()`, whose
+axes follow the Sun's equator, but the velocity of the satellite in the frame of the propagation, and multiplies the two. For a satellite in low orbit on
+2024-03-01 it gives 2.8e-11 m/s2; with the motion of the Earth along the axes of GCRF, like the velocity, the same formula gives 4.1e-11 m/s2 in a direction
+10 degrees away. The port copies this.
+
+**F121. JB2008 gets wrong solar indices when threads share their table.** `JB2008SpaceEnvironmentData` keeps the entries around the latest date in fields
+without protection, so that one thread interpolates between the entries of another. No error is raised. Of 200,000 values of F10 for hourly dates in 2024, read by
+several threads from one table, about a quarter differ from those read by one thread (52,296 in one run; it varies), the worst by 32,000 solar flux units.
+
 ## Small or internal
+
+**F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
+is the same inside and outside: 1.00e-7 m/s2 in the middle of the shadow with D0 = -1e-7 m/s2. The port copies this.
+
+**F122. `PolynomialAccelerationModel` gives its polynomial one second late.** The loop over the parameters adds `amplitude * dt + parameters[i]` to the amplitude instead of
+replacing it, which is the same as a time that is 1 s longer. With the parameters 0, 0 and 1e-12 it gives 1.000e-12 m/s2 at the reference date and 1.210e-10 after 10 s, where
+1e-12 t^2 is 0 and 1.000e-10. A constant is not affected. The version for differentiated numbers does the same. The port copies this.
+
+**F123. The integration does not restart where one empirical acceleration follows another.** `TimeSpanParametricAcceleration` has no event detector for the dates of its changes, where
+`TimeSpanDragForce` has one, so that a step can lie across the jump. The port copies this.
+
+**F124. `TorqueFree` gives a wrong rotation acceleration around the first two axes.** For moments of inertia of 1, 2 and 3 and a rate of (0.1, 0.2, 0.4) rad/s, `getRotationAcceleration()` is
+(0.04, -0.08, -0.00667) rad/s2, but the rates that it gives itself change by (-0.08, 0.04, -0.00667) rad/s2, as Euler's equations say: the first two have the terms of the other axis. Rotation and rate are not affected.
+The port copies this.
+
+**F125. `TorqueFree` fails for many bodies that turn exactly around the axis of their smallest or largest moment.** With random moments between 1 and 3 and random rates around the first axis, the constructor throws
+"NaN appears during integration near time NaN" for 370 of 2000 bodies, and 333 more have an attitude that is not a number after 10 s. Around the axis of the largest moment these are 371 and 270. The port gives not a number too.
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.

@@ -18,6 +18,8 @@ pub enum Failure {
     Event(f64),
     /// More parameters to differentiate for than `propagate_with_partials` can take.
     TooManyParameters,
+    /// A force whose derivatives are not ported.
+    NoDerivatives,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }
@@ -58,6 +60,7 @@ pub struct Outcome<const N: usize> {
 }
 
 /// An accepted step.
+#[derive(Clone)]
 pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool }
 
 type At<const N: usize> = (f64, [f64; N]);
@@ -79,7 +82,7 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
 
 impl<const N: usize> Step<N> {
     /// Computes what `at` needs.
-    fn prepare(&mut self, problem: &mut impl Problem<N>) {
+    pub(crate) fn prepare(&mut self, problem: &mut impl Problem<N>) {
         for (s, row) in DENSE_A.iter().enumerate() {
             self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k));
         }
@@ -94,6 +97,11 @@ impl<const N: usize> Step<N> {
         let length = self.t1 - self.t0;
         if length.abs() <= self.t1.abs().next_up() - self.t1.abs() { return (self.t1, self.y1); }
         if !self.dense { self.prepare(problem); }
+        self.inside(t)
+    }
+    /// The same once the step is prepared, also a little beyond it.
+    pub(crate) fn inside(&self, t: f64) -> At<N> {
+        let length = self.t1 - self.t0;
         let (since, left) = (t - self.t0, self.t1 - t);
         let theta = since / length;
         let eta = 1.0 - theta;
