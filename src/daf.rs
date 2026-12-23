@@ -70,7 +70,7 @@ impl Daf {
             other => return Err(format!("unknown order of bytes {other}")),
         };
         let kind = ascii(&head[..8]);
-        if !kind.starts_with("DAF/") { return Err(format!("the file has the type {kind}")); }
+        if !kind.starts_with("DAF/") || kind.contains(['\n', '\r']) { return Err(format!("the file has the type {kind}")); }
         if head[CHECK_AT..CHECK_AT + TRANSFER_CHECK.len()] != *TRANSFER_CHECK { return Err("the file was damaged when it was transferred".into()); }
         let size = |at| usize::try_from(order.integer(&head[at..at + 4])).ok().filter(|n| *n <= 2 * NUMBERS).ok_or("wrong size of the summaries");
         let first_summary_record = usize::try_from(order.integer(&head[76..80])).ok().filter(|n| *n > 1).ok_or("wrong place of the first summary")?;
@@ -99,7 +99,7 @@ impl Daf {
         let (summaries, names) = (record(file, number)?, record(file, number + 1)?);
         let size = 8 * self.summary();
         let count = order.double(&summaries[16..24]) as i32;
-        let count = usize::try_from(count).ok().filter(|n| n * size <= RECORD - 24).ok_or("wrong number of summaries")?;
+        let count = usize::try_from(count).ok().filter(|n| n * size <= RECORD - 24).ok_or_else(|| format!("wrong number of summaries, {count}"))?;
         for (summary, name) in summaries[24..].chunks_exact(size).zip(names.chunks_exact(size)).take(count) {
             let (doubles, integers) = summary.split_at(8 * self.doubles);
             let integers: Vec<i32> = integers.chunks_exact(4).take(self.integers).map(|b| order.integer(b)).collect();

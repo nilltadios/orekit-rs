@@ -39,8 +39,10 @@ public final class DafParity {
 
     /** Reads a file, and writes it with both orders of bytes. */
     static Stream<TimeFilesParity.Outcome> compare(String name, byte[] file) {
-        // Orekit would not end
-        try { RustDaf.text(file); } catch (IOException e) { if (e.getMessage().endsWith("in a circle")) return Stream.of(new TimeFilesParity.Outcome("in a circle, not given to Orekit", 0, null)); }
+        // Orekit would not end, or take up to 2 GB
+        try { RustDaf.text(file); } catch (IOException e) {
+            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong (size of the summaries|number of summaries, \\d{4,})")) return Stream.of(new TimeFilesParity.Outcome("not given to Orekit", 0, null));
+        }
         DAF[] daf = {null};
         var first = TimeFilesParity.compare(name, STRICTER, () -> text(daf[0] = read(file)), () -> RustDaf.text(file).getBytes(StandardCharsets.UTF_8));
         if (!first.kind().equals("same")) return Stream.of(first);

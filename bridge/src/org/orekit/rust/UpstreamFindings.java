@@ -1,5 +1,6 @@
 package org.orekit.rust;
 
+import java.nio.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
@@ -1517,7 +1518,7 @@ public final class UpstreamFindings {
 
     interface Attempt { Object get() throws Exception; }
 
-    static Object attempt(Attempt a) { try { return a.get(); } catch (Exception e) { return e.toString(); } }
+    static Object attempt(Attempt a) { try { return a.get(); } catch (Exception | OutOfMemoryError e) { return e.toString(); } }
 
     /** What {@code gzip}, which also reads .Z files, makes of a file. */
     static byte[] gunzip(byte[] file) throws Exception {
@@ -1553,6 +1554,16 @@ public final class UpstreamFindings {
         Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
         String comments = DafParity.read(Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"))).getComments();
         System.out.println("NEW-9 spkw09_ex.bsp has comments with " + comments.length() + " characters, " + (comments.length() - comments.stripTrailing().length()) + " of them line ends after the last text");
+        byte[] file = Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"));
+        ByteBuffer numbers = ByteBuffer.wrap(file).order(file[88] == 'L' ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
+        int summaries = numbers.getInt(76);
+        numbers.putDouble(1024 * (summaries - 1) + 16, 50_000_000);
+        var memory = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = memory.getCurrentThreadAllocatedBytes();
+        System.out.println("NEW-11 " + file.length + " bytes with a number of summaries of 50 million: " + attempt(() -> DafParity.read(file).getArrays().size() + " arrays")
+            + ", " + (memory.getCurrentThreadAllocatedBytes() - before) / 1_000_000 + " MB taken");
+        numbers.putDouble(1024 * (summaries - 1) + 16, 1).putDouble(1024 * (summaries - 1), summaries);
+        System.out.println("NEW-11 the same with a summary record that names itself as the next one: " + attempt(() -> DafParity.read(file).getArrays().size() + " arrays"));
         TimeScales scales = DataContext.getDefault().getTimeScales();
         double mas = Math.toRadians(1.0 / 3_600_000);
         String text = Files.readString(folder.resolve("sinex/cod20842-small.snx"));

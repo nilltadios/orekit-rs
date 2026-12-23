@@ -415,7 +415,7 @@ The mean elements are not affected. The port copies all of this.
 ## Units, times and compressed files
 
 Numbered from NEW-1 again, for a second round of numbers. The port copies NEW-3, NEW-8, NEW-9 and NEW-10 of this section and points as in NEW-1, refuses the numbers of NEW-1 that
-are too large, the files of NEW-5 and NEW-7 and codes as in NEW-4, and has nothing like NEW-2 and NEW-6.
+are too large, the files of NEW-5, NEW-7 and NEW-11 and codes as in NEW-4, and has nothing like NEW-2 and NEW-6.
 
 **NEW-1. `Unit.parse` misreads numbers without a message.** A point is a multiplication sign, so `2.5m` is 10 m, and `10.5 km` is 50 km. Whole numbers of more than 31 bits
 overflow: `4294967297 m` is 1 m.
@@ -448,6 +448,9 @@ place, but a `HashSet` keeps both.
 
 **NEW-9. Comments of a DAF go on after their end.** `DAFParser` stops at the end mark within a record of 1024 bytes, but adds the records after it. `spkw09_ex.bsp` has no comments,
 the mark first and then zeros, and `getComments` gives 4000 line ends.
+
+**NEW-11. A small damaged DAF can use up all memory.** `DAFParser` does not check the number of summaries in a record against the size of the record before it asks for the memory, and it follows a
+summary record that names itself as the next one without end. Both changes to `spkw09_ex.bsp` end in an `OutOfMemoryError`.
 
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
