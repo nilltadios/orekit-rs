@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -220,4 +220,30 @@ m=src/ground.rs
 try Shapes $m "Geodetic::normalized(g.latitude, g.longitude, g.altitude)" "g"
 try Shapes $m "const CLOSE: f64 = 0.001;" "const CLOSE: f64 = 0.0001;"
 try Shapes $m "self.range * ce * sa" "self.range * (ce * sa)"
+m=src/three_body.rs
+try ThreeBody $m "-(1.0 + 5.0 * mu / 12.0)" "-(1.0 + 7.0 * mu / 12.0)"
+try ThreeBody $m "x2 - (1.0 - mu), -mu" "x2 - 1.0 + mu, -mu"
+try ThreeBody $m "(ephemeris.gm_of(larger) / distance).sqrt()" "((ephemeris.gm_of(larger) + ephemeris.gm_of(smaller)) / distance).sqrt()"
+m=src/three_body/motion.rs
+try ThreeBody $m "ddr = (1.0 - dr[i] * dr[i]) / r" "ddr = 1.0 / r - dr[i] * dr[i] / r"
+try ThreeBody $m "- slope[j] * dr[i] - slope[i] * dr[j]" "- slope[i] * dr[j] - slope[j] * dr[i]"
+try ThreeBody $m "by([xy, y2, yz]) + -2.0 * column[3]" "by([xy, y2, yz]) + 2.0 * column[3]"
+try ThreeBody $m "threshold: 1e-10" "threshold: 1e-9"
+m=src/three_body/richardson.rs
+try ThreeBody $m "(2.0 * c3 * (2.0 * a23" "(3.0 * c3 * (2.0 * a23"
+try ThreeBody $m "x + 1.0 - self.mu + self.side" "x + (1.0 - self.mu) + self.side"
+try ThreeBody $m "let ax = width / (self.gamma * self.distance) / self.k;" "let ax = width / (self.gamma * self.distance * self.k);"
+m=src/three_body/orbits.rs
+try ThreeBody $m "phi[3][4] - ay * phi[1][4] / vy" "phi[3][4] - ax * phi[1][4] / vy"
+try ThreeBody $m "missing[0].abs() <= 1e-8 && missing[1]" "missing[0].abs() <= 1e-8 || missing[1]"
+try ThreeBody $m "MASS: f64 = 1000.0" "MASS: f64 = 999.0"
+m=src/three_body/shooting.rs
+try ThreeBody $m "all.sort_by_key(|(key, _)| key % size);" "all.sort_by_key(|(key, _)| *key);"
+try ThreeBody $m "rows * columns > 4096" "rows * columns > 8192"
+try ThreeBody $m "free[first + i]" "free[free.len() - if first == 0 { free.len() } else { 6 } + i]"
+m=src/math/eigen.rs
+try ThreeBody $m "-0.4375 * s * s)" "-0.4375 * (s * s))"
+try ThreeBody $m "if t[idx][l].abs() > t[l][idx].abs()" "if t[idx][l].abs() >= t[l][idx].abs()"
+try ThreeBody $m "HALF_ULP * norm * (w.abs()" "f64::EPSILON * norm * (w.abs()"
+try ThreeBody src/propagation/ode.rs "if stop { slope = track.step.rates(te); }" ""
 exit $missed

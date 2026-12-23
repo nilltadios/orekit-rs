@@ -25,6 +25,7 @@ F87 to F100 are about attitudes, orbit determination, first orbits, collisions, 
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
 NEW-1 and NEW-2 are about lines of constant azimuth, NEW-3 and NEW-5 about frames: the port copies all four.
+NEW-6 to NEW-13 are about the circular restricted three-body problem: the port copies all but NEW-13, which concerns matrices it does not have.
 
 ## Affects results
 
@@ -45,6 +46,37 @@ a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `Absolu
 **NEW-5. `LocalMagneticFieldFrame` is not aligned with the magnetic field.** Its x axis should be along the field. At 700 km altitude over (0, 0) it is
 89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
 `GeoMagneticField.calculateField` are used as if they were along x, y and z of the Earth-fixed frame.
+
+**NEW-6. The correction of a Lyapunov orbit can fail, and says nothing.** For the orbit of 20000 km around L1 of the Earth and the Moon,
+`applyDifferentialCorrection` returns normally, but after one period the motion is 129935 km away from its start.
+`CR3BPDifferentialCorrection.computeLyapunov` takes the acceleration along y where the slope of the velocity along x needs the one along x, which
+`computeHalo` uses. For 10000 km the velocity along x at the crossing is 2e-7 after seven corrections, and 1e-14 after five with the acceleration along x. After
+30 corrections the last orbit is returned whatever is missing, for halo orbits as well.
+
+**NEW-7. Multiple shooting mixes up its unknowns if some are fixed.** For a halo orbit in two arcs, `CR3BPMultipleShooter` reaches a wanted x of the second
+patch point to 2e-14. With y of the first patch point fixed as well, 7e-4 are still missing after 20 iterations. A closed orbit is found with y of the first
+patch point fixed, but not with y of the last one (13 units missing). `computeAdditionalJacobianMatrix` uses the number of a component as that of its column, although
+fixed components have no column. If that number is too large, an `ArrayIndexOutOfBoundsException` is thrown.
+
+**NEW-8. Two bodies of similar mass are refused.** `CR3BPSystem` works for a mass ratio of 0.022 and throws "interval does not bracket a root" for 0.023,
+and so for Pluto and Charon (0.1085). It looks for L1 no further than 0.01 from an approximation for small ratios.
+
+**NEW-9. One coefficient of Richardson's series is off by 0.6 %.** Around L1 of the Earth and the Moon `a31` is 0.91620, while the third harmonic of a
+small orbit found by integration gives 0.91083. Richardson's paper has 3 c3 (2 a23 - k b21) in it, `RichardsonExpansion` 2 c3 (2 a23 - k b21).
+
+**NEW-10. The first guess for the period of a Lyapunov orbit is too long.** Around L1 of the Earth and the Moon it is 2.839 for 10000 km and 9.001 for 50000 km, while
+the corrected orbits have 2.704 and 2.713. `LyapunovOrbit` gives the size along y to `getLyapunovOrbitalPeriod`, which takes it for the size along x.
+
+**NEW-11. The first guess of a Lyapunov orbit never leaves the x axis.** A quarter of a period after the start on an orbit of 1000 km,
+`computeLyapunovFirstGuess` gives y = 0 km, integration 1007 km. y and the velocity along x are always 0, so only the start is right.
+
+**NEW-12. A stable manifold may not be one.** `LibrationOrbit.getManifolds` takes the first eigenvector for the unstable and the second for the stable manifold, but
+`EigenDecompositionNonSymmetric` does not sort them. For the halo orbit of 30000 km around L2 of the Earth and the Moon the second
+eigenvalue is 0.999999 + 0.001368 i; the stable one, 0.0396, is the fourth.
+
+**NEW-13. State transition matrices in the rotating frame of two bodies are wrong.** After one unit of time on a halo orbit the derivative of x by the velocity along
+y at the start is 0.83205 from `NumericalPropagator.setupMatricesComputation`, 1.73173 from `STMEquations` and from differences.
+`CR3BPForceModel.dependsOnPositionOnly()` returns true, but the acceleration depends on the velocity.
 
 **F66. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201

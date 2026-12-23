@@ -2,6 +2,7 @@
 // FastMath writes these constants out in digits; so does this copy.
 #[allow(clippy::approx_constant)]
 pub mod fast;
+pub mod eigen;
 pub mod gradient;
 pub mod hermite;
 #[allow(clippy::approx_constant)]

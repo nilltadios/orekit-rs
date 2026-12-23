@@ -29,6 +29,9 @@ pub(crate) fn dot_by_four(a: &[f64], b: &[f64]) -> f64 {
     (a.len() / 4 * 4..a.len()).fold(fours, |sum, k| sum + a[k] * b[k])
 }
 
+/// The same for longer rows, which `BlockRealMatrix` cuts into pieces.
+pub(crate) fn dot_in_blocks(a: &[f64], b: &[f64]) -> f64 { a.chunks(52).zip(b.chunks(52)).fold(0.0, |sum, (a, b)| sum + dot_by_four(a, b)) }
+
 pub(crate) fn transposed(a: &[Vec<f64>]) -> Vec<Vec<f64>> { (0..a[0].len()).map(|j| a.iter().map(|row| row[j]).collect()).collect() }
 
 /// a b
@@ -67,6 +70,29 @@ pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl As
         for (above, r) in above.iter_mut().zip(q[k].as_ref()) { for (a, c) in above.as_mut().iter_mut().zip(&*row) { *a -= c * r; } }
     }
     true
+}
+
+/// Turns `y` into the solution `x` of a x = y by an LU decomposition, for a square matrix given by its rows, which are overwritten. False if the
+/// solution is not finite; Hipparchus would return it all the same.
+pub(crate) fn solve_by_lu(a: &mut [Vec<f64>], y: &mut [f64]) -> bool {
+    let n = a.len();
+    for col in 0..n {
+        let mut best = (col, f64::NEG_INFINITY);
+        for row in 0..n {
+            a[row][col] = (0..row.min(col)).fold(a[row][col], |sum, i| sum - a[row][i] * a[i][col]);
+            if row >= col && a[row][col].abs() > best.1 { best = (row, a[row][col].abs()); }
+        }
+        a.swap(col, best.0);
+        y.swap(col, best.0);
+        let pivot = a[col][col];
+        for row in &mut a[col + 1..] { row[col] /= pivot; }
+    }
+    for col in 0..n { for i in col + 1..n { y[i] -= y[col] * a[i][col]; } }
+    for col in (0..n).rev() {
+        y[col] /= a[col][col];
+        for i in 0..col { y[i] -= y[col] * a[i][col]; }
+    }
+    y.iter().all(|c| c.is_finite())
 }
 
 /// Turns columns into Householder vectors with the upper triangle of R before them. False if one depends on the others.

@@ -11,12 +11,14 @@ time: AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
   RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.5 OriginTransformProvider=.5 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 TopocentricFrame=.6 TopocentricTransformProvider=.5
   L1TransformProvider=.5 L2TransformProvider=.5 CR3BPRotatingTransformProvider=.5 CR3BPRotatingFrame LocalMagneticFieldFrame=.5
-utils: FrameAdapter=.5 IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
+utils: AbstractMultipleShooting=.7 LagrangianPoints FrameAdapter=.5 IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
 bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.6 GeodeticPoint=.7 PredefinedIAUPoles=.5 IAUPole=.5 JPLCelestialBody=.6 JPLInertialTransformProvider=.5 JPLRotatingTransformProvider=.6
-  Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5
+  CR3BPSystem CR3BPFactory Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5
 orbits: CartesianOrbit=.4 KeplerianOrbit=.7 CircularOrbit=.7 EquinoctialOrbit=.7 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility
+orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
+propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.6 CR3BPMultipleShooter STMEquations
 propagation/integration: AbstractIntegratedPropagator=.3
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter

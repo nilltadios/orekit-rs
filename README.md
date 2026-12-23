@@ -18,6 +18,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
 | Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians; the Moon from a short series | `src/bodies` | `BodyFramesParity` |
 | Frames of two bodies: at the Lagrange points L1 and L2, and rotating about the center of mass; axes east, north and zenith at a station on any body, with its motion; axes along the magnetic field as in `LocalMagneticFieldFrame` | `src/bodies/pairs.rs`, `src/ground.rs`, `src/magnetic.rs` | `LocalFramesParity` |
+| Circular restricted three-body problem: Lagrange points, motion with state transition matrix, halo and Lyapunov orbits (Richardson's series, differential correction, manifolds), multiple shooting | `src/three_body` | `ThreeBodyParity` |
 | Ellipsoids: lines of sight, ground points of moving satellites, points at an altitude, plane sections and limb (also with three axes), lines of constant azimuth; points seen from a station and the farthest one | `src/ellipsoid`, `src/ground.rs` | `ShapesParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
 | Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
@@ -58,7 +59,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, frames by their
-CCSDS names, the rates of the frame along the magnetic field, poles given by the user, the libration of the Moon, Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
+CCSDS names, the rates of the frame along the magnetic field, poles given by the user, the libration of the Moon, multiple shooting outside the restricted three-body problem, Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
 formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF, CRD and STK written at all), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
@@ -117,7 +118,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for frames of the planets, geometry on ellipsoids, attitudes with their rates, measurements, orbit determination, first orbits, collisions, mean elements and two-line elements for states |
+| `tools/check-small-errors.sh` | the same for frames of the planets, the three-body problem, geometry on ellipsoids, attitudes with their rates, measurements, orbit determination, first orbits, collisions, mean elements and two-line elements for states |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -125,7 +126,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
-From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustBodyFrames`, `RustShapes`, `RustGravity`,
+From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustShapes`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement` and `RustGnssFiles` in `bridge/`, next to

@@ -6,7 +6,8 @@ import java.util.function.DoubleUnaryOperator;
 import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
-import org.hipparchus.linear.RealMatrix;
+import org.hipparchus.exception.MathRuntimeException;
+import org.hipparchus.linear.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
@@ -50,6 +51,7 @@ import org.orekit.models.earth.ionosphere.GlobalIonosphereMapModel;
 import org.orekit.models.earth.troposphere.*;
 import org.orekit.models.earth.weather.*;
 import org.orekit.orbits.*;
+import org.orekit.orbits.cr3bp.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.ToleranceProvider;
 import org.orekit.propagation.analytical.*;
@@ -58,8 +60,10 @@ import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
 import org.orekit.propagation.events.*;
+import org.orekit.propagation.events.functions.PlaneCrossingFunction;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
 import org.orekit.propagation.numerical.NumericalPropagator;
+import org.orekit.propagation.numerical.cr3bp.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
@@ -1505,6 +1509,144 @@ public final class UpstreamFindings {
         }
     }
 
+    private static NumericalPropagator inRotatingFrame(CR3BPSystem system, double tolerance) {
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-14, 0.1, tolerance, tolerance), new FrameAlignedProvider(system.getRotatingFrame()));
+        p.setOrbitParamsType(null);
+        p.setIgnoreCentralAttraction(true);
+        p.addForceModel(new CR3BPForceModel(system));
+        return p;
+    }
+    private static SpacecraftState inRotatingFrame(CR3BPSystem system, PVCoordinates pv, double time) {
+        return new SpacecraftState(new AbsolutePVCoordinates(system.getRotatingFrame(), AbsoluteDate.ARBITRARY_EPOCH.shiftedBy(time), pv));
+    }
+    /** State with its derivatives after a time, or where it crosses the plane y = 0. */
+    private static SpacecraftState follow(CR3BPSystem system, STMEquations stm, PVCoordinates pv, double time, boolean stop) {
+        var p = inRotatingFrame(system, 1e-13);
+        p.addAdditionalDerivativesProvider(stm);
+        if (stop) p.addEventDetector(new PlaneCrossingDetector(new EventDetectionSettings(0.05, 1e-12, 100), (s, d, up) -> Action.STOP, new PlaneCrossingFunction(Vector3D.PLUS_J, system.getRotatingFrame())));
+        p.setInitialState(stm.setInitialPhi(inRotatingFrame(system, pv, 0)));
+        return p.propagate(AbsoluteDate.ARBITRARY_EPOCH.shiftedBy(time));
+    }
+
+    /** Orbits near the Lagrange points of Earth and Moon: systems, first guesses, corrections and manifolds. */
+    static void lagrangeOrbits() throws Exception {
+        CelestialBody sun = CelestialBodyFactory.getSun(), jupiter = CelestialBodyFactory.getJupiter();
+        for (double mu : new double[] {0.0121, 0.022, 0.023, 0.1085}) {
+            String result;
+            try { result = "L1 at x = " + new CR3BPSystem(sun, jupiter, 1e9, mu).getLPosition(LagrangianPoints.L1).getX(); } catch (MathRuntimeException e) { result = e.getMessage(); }
+            System.out.println("NEW-8 system with a mass ratio of " + mu + ": " + result);
+        }
+        CR3BPSystem system = CR3BPFactory.getEarthMoonCR3BP();
+        var series = new RichardsonExpansion(system, LagrangianPoints.L1);
+
+        // the third harmonic of x on a small orbit in the plane is a31 times the third power of the first one
+        var small = new LyapunovOrbit(series, 1e6);
+        small.applyDifferentialCorrection();
+        int n = 64;
+        double first = 0, third = 0;
+        for (int i = 0; i < n; i++) {
+            double x = i == 0 ? small.getInitialPV().getPosition().getX() : follow(system, new STMEquations(system), small.getInitialPV(), small.getOrbitalPeriod() * i / n, false).getPosition().getX();
+            first += 2.0 / n * x * Math.cos(2 * Math.PI * i / n);
+            third += 2.0 / n * x * Math.cos(6 * Math.PI * i / n);
+        }
+        var a31 = RichardsonExpansion.class.getDeclaredField("a31");
+        a31.setAccessible(true);
+        double gamma = system.getGamma(LagrangianPoints.L1);
+        System.out.printf("NEW-9 Richardson's coefficient a31 around L1: %.5f in Orekit, %.5f from a small orbit found by integration%n", a31.getDouble(series), third / gamma / Math.pow(-first / gamma, 3));
+
+        for (double width : new double[] {1e6, 1e7, 5e7}) {
+            var orbit = new LyapunovOrbit(series, width);
+            double guess = orbit.getOrbitalPeriod();
+            orbit.applyDifferentialCorrection();
+            System.out.printf("NEW-10 Lyapunov orbit around L1, %.0f km: period %.4f by the series, %.4f after the correction%n", width / 1000, guess, orbit.getOrbitalPeriod());
+        }
+        double quarter = series.getLyapunovOrbitalPeriod(1e6) / 4;
+        PVCoordinates later = series.computeLyapunovFirstGuess(1e6, quarter, 0), integrated = follow(system, new STMEquations(system), small.getInitialPV(), small.getOrbitalPeriod() / 4, false).getPVCoordinates();
+        System.out.printf("NEW-11 Lyapunov orbit of 1000 km a quarter of a period after the start: y = %.1f km by the series, %.1f km by integration%n",
+            later.getPosition().getY() * system.getDdim() / 1000, integrated.getPosition().getY() * system.getDdim() / 1000);
+
+        for (double width : new double[] {1e7, 2e7}) for (int axis = 1; axis >= 0; axis--) {
+            PVCoordinates pv = series.computeLyapunovFirstGuess(width, 0, 0);
+            StringBuilder history = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                var stm = new STMEquations(system);
+                SpacecraftState end = follow(system, stm, pv, series.getLyapunovOrbitalPeriod(width), true);
+                RealMatrix phi = stm.getStateTransitionMatrix(end);
+                double vx = end.getVelocity().getX(), a = end.getPVCoordinates().getAcceleration().toArray()[axis];
+                history.append(String.format(" %.0e", Math.abs(vx)));
+                pv = new PVCoordinates(pv.getPosition(), new Vector3D(0, pv.getVelocity().getY() - vx / (phi.getEntry(3, 4) - a * phi.getEntry(1, 4) / end.getVelocity().getY()), 0));
+            }
+            System.out.printf("NEW-6 Lyapunov orbit of %.0f km, velocity along x at the crossing after each correction with the acceleration along %s:%s%n", width / 1000, axis == 0 ? "x" : "y (Orekit)", history);
+        }
+        var lost = new LyapunovOrbit(series, 2e7);
+        lost.applyDifferentialCorrection();
+        System.out.printf("NEW-6 Lyapunov orbit of 20000 km from applyDifferentialCorrection: after one period it is %.0f km away from its start%n",
+            follow(system, new STMEquations(system), lost.getInitialPV(), lost.getOrbitalPeriod(), false).getPosition().distance(lost.getInitialPV().getPosition()) * system.getDdim() / 1000);
+
+        for (double height : new double[] {8e6, 3e7}) {
+            var halo = new HaloOrbit(new RichardsonExpansion(system, LagrangianPoints.L2), height, LibrationOrbitFamily.NORTHERN);
+            halo.applyDifferentialCorrection();
+            var stm = new STMEquations(system);
+            SpacecraftState end = follow(system, stm, halo.getInitialPV(), halo.getOrbitalPeriod(), false);
+            System.out.println("NEW-12 eigenvalues for a halo orbit of " + height / 1000 + " km around L2, of which getManifolds takes the first as unstable and the second as stable: "
+                + Arrays.toString(new EigenDecompositionNonSymmetric(stm.getStateTransitionMatrix(end)).getEigenvalues()));
+        }
+    }
+
+    /** What is missing after 20 iterations of the multiple shooting, for the same orbit in two arcs. */
+    static void multipleShooting() {
+        CR3BPSystem system = CR3BPFactory.getEarthMoonCR3BP();
+        var halo = new HaloOrbit(new RichardsonExpansion(system, LagrangianPoints.L2), 3e7, LibrationOrbitFamily.SOUTHERN);
+        halo.applyDifferentialCorrection();
+        PVCoordinates start = halo.getInitialPV();
+        double x = follow(system, new STMEquations(system), start, halo.getOrbitalPeriod() / 2, false).getPosition().getX();
+        record Case(String name, int[][] fixed, boolean wanted, boolean closed) { }
+        for (Case c : List.of(new Case("nothing fixed, x of patch 1 wanted", new int[0][], true, false), new Case("y of patch 0 fixed, x of patch 1 wanted", new int[][] {{0, 1}}, true, false),
+                new Case("closed, y of patch 0 fixed", new int[][] {{0, 1}}, false, true), new Case("closed, y of patch 2 fixed", new int[][] {{2, 1}}, false, true))) {
+            List<SpacecraftState> guess = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                PVCoordinates pv = i == 0 ? start : follow(system, new STMEquations(system), start, halo.getOrbitalPeriod() * i / 2, false).getPVCoordinates();
+                guess.add(inRotatingFrame(system, new PVCoordinates(pv.getPosition(), pv.getVelocity().add(new Vector3D(0, 1e-3 * i, 0))), halo.getOrbitalPeriod() * i / 2));
+            }
+            List<NumericalPropagator> propagators = List.of(inRotatingFrame(system, 1e-13), inRotatingFrame(system, 1e-13));
+            List<STMEquations> stms = List.of(new STMEquations(system), new STMEquations(system));
+            for (int i = 0; i < 2; i++) propagators.get(i).addAdditionalDerivativesProvider(stms.get(i));
+            var shooter = new CR3BPMultipleShooter(guess, propagators, stms, 1e-11, 20);
+            shooter.setClosedOrbitConstraint(c.closed);
+            for (int[] f : c.fixed) shooter.setPatchPointComponentFreedom(f[0], f[1], false);
+            if (c.wanted) shooter.addConstraint(1, 0, x + 1e-3);
+            String result;
+            try {
+                List<SpacecraftState> s = shooter.compute();
+                double missing = c.wanted ? Math.abs(s.get(1).getPosition().getX() - x - 1e-3) : 0;
+                for (int i = 0; i < 2; i++) {
+                    SpacecraftState end = follow(system, new STMEquations(system), s.get(i).getPVCoordinates(), s.get(i + 1).getDate().durationFrom(s.get(i).getDate()), false);
+                    missing = Math.max(missing, Math.max(end.getPosition().distance(s.get(i + 1).getPosition()), end.getVelocity().distance(s.get(i + 1).getVelocity())));
+                }
+                if (c.closed) missing = Math.max(missing, Math.max(s.get(0).getPosition().distance(s.get(2).getPosition()), s.get(0).getVelocity().distance(s.get(2).getVelocity())));
+                result = String.format("%.1e missing after at most 20 iterations", missing);
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("NEW-7 multiple shooting with " + c.name + ": " + result);
+        }
+    }
+
+    /** Derivatives of the motion in the rotating frame by the propagator, by the equations for them, and by differences. */
+    static void rotatingPartials() {
+        CR3BPSystem system = CR3BPFactory.getEarthMoonCR3BP();
+        PVCoordinates start = new HaloOrbit(new RichardsonExpansion(system, LagrangianPoints.L2), 3e7, LibrationOrbitFamily.SOUTHERN).getInitialPV();
+        var p = inRotatingFrame(system, 1e-13);
+        var harvester = p.setupMatricesComputation("stm", null, null);
+        p.setInitialState(inRotatingFrame(system, start, 0));
+        RealMatrix byPropagator = harvester.getStateTransitionMatrix(p.propagate(AbsoluteDate.ARBITRARY_EPOCH.shiftedBy(1)));
+        var stm = new STMEquations(system);
+        RealMatrix byEquations = stm.getStateTransitionMatrix(follow(system, stm, start, 1, false));
+        double h = 1e-5;
+        double[] x = new double[2];
+        for (int i = 0; i < 2; i++) x[i] = follow(system, new STMEquations(system), new PVCoordinates(start.getPosition(), start.getVelocity().add(new Vector3D(0, i == 0 ? -h : h, 0))), 1, false).getPosition().getX();
+        System.out.printf("NEW-13 derivative of x after 1 unit of time by vy at the start: %.5f by the matrices of NumericalPropagator, %.5f by STMEquations, %.5f by differences%n",
+            byPropagator.getEntry(0, 4), byEquations.getEntry(0, 4), (x[1] - x[0]) / (2 * h));
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1539,6 +1681,9 @@ public final class UpstreamFindings {
         loxodromes();
         rotatingFrame();
         magneticFrame();
+        lagrangeOrbits();
+        multipleShooting();
+        rotatingPartials();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

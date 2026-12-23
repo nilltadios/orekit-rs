@@ -14,7 +14,7 @@ use crate::math::Vector3;
 use crate::time::Epoch;
 use std::slice;
 
-fn center(id: i32) -> Option<Center> { usize::try_from(id).ok().and_then(|i| Center::ALL.get(i).copied()) }
+pub(super) fn center(id: i32) -> Option<Center> { usize::try_from(id).ok().and_then(|i| Center::ALL.get(i).copied()) }
 
 /// A frame as the caller describes it. `other` is the second body, `ratio` the mass of it in units of both (not a number for that of
 /// the ephemeris), and `place` the latitude, longitude and altitude of a station.
@@ -22,7 +22,7 @@ fn center(id: i32) -> Option<Center> { usize::try_from(id).ok().and_then(|i| Cen
 #[repr(C)]
 pub struct FrameOf { center: i32, axes: i32, other: i64, ratio: f64, shape: Ellipsoid, place: [f64; 3] }
 
-fn frame(ephemeris: &Ephemeris, f: FrameOf) -> Option<BodyFrame> {
+pub(super) fn frame(ephemeris: &Ephemeris, f: FrameOf) -> Option<BodyFrame> {
     let main = center(f.center)?;
     let other = || center(f.other as i32);
     Some(BodyFrame::new(main, match f.axes {
@@ -37,7 +37,7 @@ fn frame(ephemeris: &Ephemeris, f: FrameOf) -> Option<BodyFrame> {
     }))
 }
 
-fn flat<const N: usize>(vectors: impl IntoIterator<Item = Vector3>) -> [f64; N] {
+pub(super) fn flat<const N: usize>(vectors: impl IntoIterator<Item = Vector3>) -> [f64; N] {
     let mut out = [0.0; N];
     for (o, v) in out.chunks_exact_mut(3).zip(vectors) { o.copy_from_slice(&[v.x, v.y, v.z]); }
     out
