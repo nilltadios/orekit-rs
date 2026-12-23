@@ -23,6 +23,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
 | Ground coordinates, CSSI space weather, Harris-Priester and NRLMSISE-00 density, drag | `src/ellipsoid.rs`, `src/atmosphere` | `AtmosphereParity`, `PropagationParity` |
 | Troposphere: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis and modified Hopfield delays; Niell, global, Chao and Vienna 1 and 3 mapping functions; GPT, GPT2, GPT2w and GPT3 weather; VMF grids | `src/troposphere` | `TroposphereParity` |
+| Weather, mapping functions and delays of ITU-R P.834, tables of tropospheric delays, the ionosphere of SSR messages, solar activity predicted by the Marshall Space Flight Center | `src/troposphere/itu.rs`, `tabulated.rs`, `src/ionosphere/vtec.rs`, `src/atmosphere/forecast.rs` | `EarthModelsParity` |
 | Ionosphere: Klobuchar, IONEX maps, NeQuick (Galileo and ITU) | `src/ionosphere` | `IonosphereParity` |
 | Magnetic field (IGRF, WMM), undulation of the geoid, refraction of light and radio waves | `src/magnetic.rs`, `src/geoid.rs`, `src/refraction.rs` | `MagneticParity` |
 | Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
@@ -78,13 +79,13 @@ good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDI
 velocity, not between other frames, and are not shifted in time or interpolated.
 Keep using Java for those.
 
-Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters, the
-ITU-R P.834 troposphere, SSR ionosphere, MSAFE solar activity files, and post-seismic and tectonic displacement. JB2006, JB2008, DTM2000 and the
+Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters,
+and post-seismic and tectonic displacement. Predicted solar activity is given at dates but cannot be chosen for the drag of a propagation. JB2006, JB2008, DTM2000 and the
 exponential model give densities but cannot be chosen for the drag of a propagation, and stations do not move with
 their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
 below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
 
-Of the observation, clock, antenna and station files, these parts are not there: writing them, `.gz` and `.Z` (uncompress in Java first),
+Of the observation, clock, antenna and station files, these parts are not there: `.gz` and `.Z` (uncompress in Java first),
 observation types, signals and time systems defined by the user, joining several clock or SINEX files, EOP series made from
 SINEX, and changes of the header in event records (skipped, or refused where Orekit fails).
 Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
@@ -129,7 +130,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
-`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
+`RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages` and `RustGpsSubFrames` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.

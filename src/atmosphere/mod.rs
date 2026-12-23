@@ -1,6 +1,7 @@
 //! Air density and drag.
 pub mod dtm2000;
 mod dtm_tables;
+mod forecast;
 mod harris_priester;
 pub mod jacchia_bowman;
 pub mod msis;
@@ -8,6 +9,7 @@ mod solar;
 mod tables;
 mod weather;
 
+pub use forecast::{Forecast, Strength};
 pub use solar::SolarIndices;
 pub use weather::{Activity, SpaceWeather};
 

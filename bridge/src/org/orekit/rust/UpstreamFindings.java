@@ -1777,6 +1777,37 @@ public final class UpstreamFindings {
         System.out.println("NEW-8 2016-12-31T23:59:60.5 UTC is " + leap.getComponents(moscow) + " in the GLONASS scale; built from that it is " + new AbsoluteDate(leap.getComponents(moscow), moscow).durationFrom(leap) + " s later");
     }
 
+    static void earthModels() throws Exception {
+        var layer = new org.orekit.gnss.metric.messages.ssr.subtype.SsrIm201Data();
+        layer.setHeightIonosphericLayer(450000);
+        layer.setSphericalHarmonicsDegree(2);
+        layer.setSphericalHarmonicsOrder(0);
+        layer.setCnm(new double[][] {{10}, {0}, {5}});
+        layer.setSnm(new double[][] {{0}, {0}, {0}});
+        var header = new org.orekit.gnss.metric.messages.ssr.subtype.SsrIm201Header();
+        header.setSsrEpoch1s(0);
+        var model = new org.orekit.models.earth.ionosphere.SsrVtecIonosphericModel(null, new org.orekit.gnss.metric.messages.ssr.subtype.SsrIm201(201, header, List.of(layer)));
+        var pole = new TopocentricFrame(new OneAxisEllipsoid(6378137, 1 / 298.257223563, FramesFactory.getGCRF()), new GeodeticPoint(FastMath.PI / 2, 0, 0), "pole");
+        double f = 1575.42e6, content = model.pathDelay(Vector3D.ZERO, new Vector3D(0, 0, 2e7), pole, AbsoluteDate.J2000_EPOCH, f, new double[0]) * f * f / 40.3e16;
+        System.out.printf("NEW-9 SSR ionosphere with C00 = 10 and C20 = 5 TECU: %.2f TECU above the pole; with fully normalized functions, as the format has them, %.2f%n", content, 10 + 5 * FastMath.sqrt(5));
+
+        Path atmosphere = Path.of(System.getProperty("orekit.repo"), "src/test/resources/atmosphere");
+        String table = Files.readString(atmosphere.resolve("tropospheric-delay.txt")).replaceFirst("(?m)^( 1500 .*) \\|  2\\.0$", "$1");
+        DataProvidersManager manager = new DataProvidersManager();
+        manager.addProvider((supported, visitor, m) -> {
+            try { visitor.loadData(new java.io.ByteArrayInputStream(table.getBytes()), "table"); } catch (Exception e) { throw new IllegalStateException(e); }
+            return true;
+        });
+        var fixed = new FixedTroposphericDelay("table", manager);
+        System.out.println("NEW-10 a table of delays without its last value for 1500 m is read; the delay at 1000 m: "
+            + attempt(() -> fixed.pathDelay(new org.orekit.utils.TrackingCoordinates(0, 0.5, 1e7), new GeodeticPoint(0, 0, 1000), new double[0], AbsoluteDate.J2000_EPOCH).getDelay()));
+
+        var activity = new MarshallSolarActivityFutureEstimation(new DataSource(atmosphere.resolve("Jan2011F10.txt").toFile()), MarshallSolarActivityFutureEstimation.StrengthLevel.STRONG);
+        AbsoluteDate last = activity.getMaxDate().shiftedBy(-40 * 86400);
+        String first = attempt(() -> activity.getAverageFlux(last));
+        activity.getAverageFlux(last.shiftedBy(-3600));
+        System.out.println("NEW-11 mean flux 40 days before the last month: " + first + "; the same again after asking for an hour earlier: " + attempt(() -> activity.getAverageFlux(last)));
+    }
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1814,6 +1845,7 @@ public final class UpstreamFindings {
         messages();
         subFrames();
         writers();
+        earthModels();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

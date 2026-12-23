@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, and of written RINEX files notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of written RINEX files, and of models of the Earth's environment notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -269,4 +269,30 @@ m=src/gnss/clock_writer.rs
 try RinexWriter $m "round(x / 0.001)" "(x / 0.001) as i64"
 try RinexWriter $m "const SAME: f64 = 1.0e-9;" "const SAME: f64 = 2.0e-6;"
 try RinexWriter $m "if r.constraint != 0.0" "if true"
+m=src/troposphere/itu.rs
+try EarthModels $m "-(0.00028 * 0.001) * altitude" "-0.00028 * (0.001 * altitude)"
+try EarthModels $m "vapor * pow(high / pressure, decrease + 1.0)" "vapor * pow(pressure / high, -(decrease + 1.0))"
+try EarthModels $m "nodes[row * COLUMNS][k] = nodes[(row + 1) * COLUMNS - 1][k];" ""
+try EarthModels $m "at(|c| c.pressure / c.gravity) * g" "at(|c| c.pressure)"
+try EarthModels $m "[(1, 0), (0, 0), (0, 1), (1, 1)].map" "[(1, 0), (0, 0), (1, 1), (0, 1)].map"
+try EarthModels $m "linear_combination([s, k], [k, s])" "2.0 * s * k"
+try EarthModels $m "maps[(i + 1) * MAP_ROWS - 1] = maps[(i + 1) * MAP_ROWS - 2];" ""
+try EarthModels $m "p.latitude >= 0.0" "p.latitude > 0.0"
+m=src/troposphere/tabulated.rs
+try EarthModels $m "saturating_sub(2)" "saturating_sub(3)"
+try EarthModels $m "w <= f64::from_bits(1)" "w < 0.0"
+try EarthModels $m "[parabola(0, 0), parabola(1, 0)" "[parabola(0, 0), parabola(1, 1)"
+try EarthModels $m "x[1..4].iter().filter(|&&k| k <= v)" "x[1..4].iter().filter(|&&k| k < v)"
+m=src/ionosphere/vtec.rs
+try EarthModels $m "n.min(self.order)" "n.min(self.order - 1)"
+try EarthModels $m "let content = if content > 0.0 { content } else { 0.0 };" ""
+try EarthModels $m "RADIUS: f64 = 6370000.0" "RADIUS: f64 = 6371000.0"
+try EarthModels $m "r < 0.0 && -across > tan(FRAC_PI_2 + r)" "false"
+try EarthModels src/troposphere/mod.rs "2.631308369336913E35" "2.6313083693369E35"
+m=src/atmosphere/forecast.rs
+try EarthModels $m "(old.file.year, old.file.month) < (made.year, made.month)" "(old.file.year, old.file.month) > (made.year, made.month)"
+try EarthModels $m "if month > 6 {" "if month > 7 {"
+try EarthModels $m "/ (x(b.start) - x(a.start))) + a.flux" "/ b.start.since(a.start)) + b.flux"
+try EarthModels $m "date.since(a.start) < b.start.since(date)" "date.since(a.start) < 1.3e6"
+try EarthModels $m "sum / 81.0" "sum * (1.0 / 81.0)"
 exit $missed

@@ -30,6 +30,7 @@ F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
 F115 to F118 are about subframes of GPS: the port copies them.
 NEW-1 to NEW-8 are about writing RINEX files: the port copies them, but gives an error instead of the exceptions of NEW-5 and NEW-7.
+NEW-9 to NEW-11 are about models of the Earth's environment: the port copies NEW-9, refuses the tables of NEW-10, and never has the mean of NEW-11.
 
 ## Affects results
 
@@ -452,7 +453,20 @@ and for mixed files it writes that line without multiplying. A range of 20,000 k
 
 **NEW-8. Dates in the GLONASS scale are 1 s late during a leap second.** 2016-12-31T23:59:60.5 UTC is 2017-01-01T02:59:60.5 in that scale, but an `AbsoluteDate` built from this is 1 s later. The clocks and observations of files in GLONASS time are read so.
 
+**NEW-9. The ionosphere of the IGS SSR messages is computed with other Legendre functions than the format has.** The IGS SSR format 1.00
+(section on the message IM201) defines the vertical electron content with "fully normalized associated Legendre functions";
+`SsrVtecIonosphericModel` uses `LegendrePolynomials`, which are not normalized. With C00 = 10 and C20 = 5 TECU the content above the pole is
+15.00 instead of 21.18 TECU.
+
 ## Small or internal
+
+**NEW-10. A table of tropospheric delays with a missing value is accepted, and fails later.** `FixedTroposphericDelay` compares only the first row with the
+number of elevations. Without the last value for 1500 m in `tropospheric-delay.txt`, the delay at 1000 m ends in an
+`ArrayIndexOutOfBoundsException`.
+
+**NEW-11. Whether there is a mean solar flux at one date depends on earlier calls.** `MarshallSolarActivityFutureEstimation.getAverageFlux`
+interpolates between two midnights, and needs months up to 40 days after both. At the last midnight that has them, a new object throws
+"unable to generate new data"; after a call for an hour earlier, it returns a value.
 
 **NEW-5. Some numbers cannot be written.** `FastScientificFormatter` with a width of 19 gives 20 characters for negative numbers whose digits round up to 10, such as -10.000000000000e-09 for -9.9999999999999e-9, which `RinexNavigationWriter`
 then refuses as too long. For numbers from 1e308 it throws an `ArrayIndexOutOfBoundsException`.
