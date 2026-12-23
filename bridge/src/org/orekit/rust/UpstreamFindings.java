@@ -2779,9 +2779,10 @@ public final class UpstreamFindings {
     }
 
     public static void main(String[] args) throws Exception {
+        // some leave threads behind, which would keep Java from ending
+        Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
-        // some leave threads behind
         if (args.length > 0) System.exit(0);
         lessCommonForces();
         sharedSolarIndices();
@@ -2868,5 +2869,6 @@ public final class UpstreamFindings {
         gnssFiles();
         detectors();
         jacobi();
+        System.exit(0);
     }
 }

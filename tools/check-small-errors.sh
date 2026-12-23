@@ -8,10 +8,12 @@ export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
 missed=0 only=${1:-} part=${2:-}
+# an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then
+run() { result=$(JAVA_LIMIT=600 tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
 compare() { # test, cases; true if something differs
   # orbit determination takes long: with all forces only if two-body motion shows nothing
-  if [[ $1 == Estimation ]]; then result=$(tools/java.sh EstimationParity $2 1 2>&1 | tail -1); [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
-  result=$(tools/java.sh ${1}Parity $2 2>&1 | tail -1)
+  if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
+  run ${1}Parity $2
   [[ $result =~ (DIFFER|FAILED)$ ]]
 }
 try() { # test, file, text to replace (must occur once), new text
