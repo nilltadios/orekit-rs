@@ -26,6 +26,7 @@ F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all s
 table that threads share (F93).
 NEW-1 to NEW-9 are about integer ambiguities and GNSS observations: the port copies NEW-1 to NEW-3 and NEW-6 to NEW-9, refuses covariances as in NEW-4, and fixes
 all ambiguities of a covariance or none (NEW-5).
+NEW-10 to NEW-12 are about attitudes of navigation satellites: the port copies them.
 
 ## Affects results
 
@@ -402,6 +403,18 @@ With errors of 1 m, smoothed ranges are within 9 mm after 250 s, but wrong by 1 
 
 **NEW-9. Smoothing with Doppler shifts uses the wrong sign for RINEX files.** `SingleFrequencyHatchFilter` adds the wavelength times the Doppler shift to the range, but in RINEX files the shift is positive when the range shrinks.
 In a file of Orekit's own tests, C1C of G01 changes from second to second by minus the wavelength times D1C within 6 cm, and by plus that within 529 m. If the threshold allows it, smoothed ranges are up to 61 km off.
+
+**NEW-10. The attitude of a navigation satellite in a turn depends on the dates asked for before.** The providers of `gnss.attitude` keep the turns they have met in a set and improve their
+start and end from each date asked for; the yaw at the start of the turn comes from its duration, so it changes with them. With the Sun 0.02 degrees above the plane of the orbit, a `GPSBlockIIR` asked for every second
+gives attitudes 111.7 degrees apart 287 s after noon, depending on whether it was asked in forward or in backward order; a `GPSBlockIIF` 114.7 degrees at 521 s. A provider asked for that date only gives about the
+backward one. `GPSBlockIIA` and, by up to 4 degrees, `Glonass` have the same problem.
+
+**NEW-11. A satellite can jump at the end of a turn.** With the Sun 0.5 degrees above the plane of the orbit, a `GPSBlockIIR` asked for every second in forward order turns by 17.7 degrees between
+620 s and 621 s after noon, although its yaw rate is limited to 0.2 degrees per second and it is asked for no date twice. The angular velocity it gives does not contain that jump.
+
+**NEW-12. Turns that are known are not found again.** `AbstractGNSSAttitudeProvider` keeps them in a `TreeSet` sorted by their last dates, but `TurnSpan.updateEnd` changes these dates while the turns are in the set,
+so its order is lost. After a `GPSBlockIIF` was asked for 121 dates around one noon in random order, the set has 7 turns for this single one, and `contains` does not find 5 of the 7. The result of `getTurnSpan` then
+depends on how the tree was balanced.
 
 ## Small or internal
 

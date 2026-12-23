@@ -45,6 +45,7 @@ import org.orekit.models.earth.*;
 import org.orekit.models.earth.atmosphere.JB2008;
 import org.orekit.gnss.*;
 import org.orekit.gnss.antenna.*;
+import org.orekit.gnss.attitude.GNSSAttitudeProvider;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.models.earth.displacement.*;
 import org.orekit.models.earth.ionosphere.GlobalIonosphereMapModel;
@@ -1591,6 +1592,51 @@ public final class UpstreamFindings {
 
     static double value(ObservationDataSet o, String type) { return o.getObservationData().stream().filter(d -> d.getObservationType().getName().equals(type)).mapToDouble(ObservationData::getValue).findFirst().orElse(Double.NaN); }
 
+    /** Attitudes of navigation satellites while they turn. */
+    static void turns() throws Exception {
+        CelestialBody sun = CelestialBodyFactory.getSun();
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate noon = new AbsoluteDate(2024, 1, 10, TimeScalesFactory.getUTC());
+        java.util.function.Function<SatelliteType, GNSSAttitudeProvider> provider = type -> type.buildAttitudeProvider(AbsoluteDate.PAST_INFINITY, AbsoluteDate.FUTURE_INFINITY, sun, gcrf, 1);
+        for (double elevation : new double[] {0.02, 0.5}) for (SatelliteType type : new SatelliteType[] {SatelliteType.BLOCK_IIR_M, SatelliteType.BLOCK_IIF}) {
+            CartesianOrbit orbit = nextToSun(noon, elevation);
+            GNSSAttitudeProvider forward = provider.apply(type), backward = provider.apply(type);
+            int n = 3600;
+            Rotation[] f = new Rotation[2 * n + 1], b = new Rotation[2 * n + 1];
+            for (int i = 0; i <= 2 * n; i++) f[i] = forward.getAttitude(orbit, noon.shiftedBy(i - n), gcrf).getRotation();
+            for (int i = 2 * n; i >= 0; i--) b[i] = backward.getAttitude(orbit, noon.shiftedBy(i - n), gcrf).getRotation();
+            int far = 0, jump = 1;
+            for (int i = 1; i <= 2 * n; i++) {
+                if (Rotation.distance(f[i], b[i]) > Rotation.distance(f[far], b[far])) far = i;
+                if (Rotation.distance(f[i], f[i - 1]) > Rotation.distance(f[jump], f[jump - 1])) jump = i;
+            }
+            System.out.printf("NEW-10 %s, Sun %.2f deg above the orbit: %d s after noon the attitudes asked for in forward and backward order are %.1f deg apart%n", type.getName(), elevation, far - n,
+                FastMath.toDegrees(Rotation.distance(f[far], b[far])));
+            if (elevation == 0.5 && type == SatelliteType.BLOCK_IIR_M) System.out.printf("NEW-11 %s, Sun %.2f deg above the orbit: in forward order it turns by %.1f deg from %d s to %d s after noon%n", type.getName(), elevation,
+                FastMath.toDegrees(Rotation.distance(f[jump], f[jump - 1])), jump - 1 - n, jump - n);
+        }
+        java.lang.reflect.Field field = Class.forName("org.orekit.gnss.attitude.AbstractGNSSAttitudeProvider").getDeclaredField("turns");
+        field.setAccessible(true);
+        CartesianOrbit orbit = nextToSun(noon, 0.5);
+        GNSSAttitudeProvider law = provider.apply(SatelliteType.BLOCK_IIF);
+        List<Integer> seconds = new ArrayList<>();
+        for (int i = -3600; i <= 3600; i += 60) seconds.add(i);
+        Collections.shuffle(seconds, new Random(1));
+        for (int s : seconds) law.getAttitude(orbit, noon.shiftedBy(s), gcrf);
+        @SuppressWarnings("unchecked") SortedSet<TimeStamped> known = (SortedSet<TimeStamped>) field.get(law);
+        int lost = 0;
+        for (TimeStamped t : known) if (!known.contains(t)) lost++;
+        System.out.println("NEW-12 BLOCK IIF, one noon at 121 dates in random order: " + known.size() + " turns are kept, and the set does not find " + lost + " of them");
+    }
+
+    /** A circular orbit of GPS at its noon, with the Sun some degrees above its plane. */
+    private static CartesianOrbit nextToSun(AbsoluteDate noon, double elevation) {
+        double beta = FastMath.toRadians(elevation), a = 26560e3, mu = Constants.EIGEN5C_EARTH_MU;
+        Vector3D s = CelestialBodyFactory.getSun().getPosition(noon, FramesFactory.getGCRF()).normalize(), w = new Vector3D(FastMath.sin(beta), s, FastMath.cos(beta), s.orthogonal());
+        Vector3D up = new Vector3D(1, s, -Vector3D.dotProduct(s, w), w).normalize();
+        return new CartesianOrbit(new TimeStampedPVCoordinates(noon, new Vector3D(a, up), new Vector3D(FastMath.sqrt(mu / a), Vector3D.crossProduct(w, up))), FramesFactory.getGCRF(), mu);
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1623,6 +1669,7 @@ public final class UpstreamFindings {
         propellant();
         ambiguities();
         processing();
+        turns();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
