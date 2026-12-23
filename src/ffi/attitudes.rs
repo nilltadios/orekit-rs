@@ -9,6 +9,9 @@ use std::slice;
 
 const AXES: [Axes; 10] = [Axes::Tnw, Axes::Qsw, Axes::Lvlh, Axes::LvlhCcsds, Axes::Vvlh, Axes::Vnc, Axes::Eqw, Axes::Ntw, Axes::Enu, Axes::Ned];
 
+/// Local axes by their number in [`AXES`], inertial if the other one is 1.
+pub(super) fn lof(axes: i32, inertial: i32) -> Option<Lof> { Some(Lof { axes: *AXES.get(usize::try_from(axes).ok()?)?, inertial: inertial == 1 }) }
+
 /// An attitude law, by number:
 /// 0 `motion` at `start`, turning on at its rate and acceleration;
 /// 1 the rotation of `motion` after local axes, `choice[0]` in `AXES`, inertial if `choice[1]` is 1;
@@ -21,7 +24,7 @@ const AXES: [Axes; 10] = [Axes::Tnw, Axes::Qsw, Axes::Lvlh, Axes::LvlhCcsds, Axe
 pub struct Law { kind: i32, choice: [i32; 3], start: Epoch, motion: [f64; 10], vectors: [Vector3; 3], rate: f64, ellipsoid: Ellipsoid }
 
 impl Law {
-    fn lof(&self) -> Option<Lof> { Some(Lof { axes: *AXES.get(usize::try_from(self.choice[0]).ok()?)?, inertial: self.choice[1] == 1 }) }
+    fn lof(&self) -> Option<Lof> { lof(self.choice[0], self.choice[1]) }
 
     /// `None` if the law is not understood; what Orekit refuses is not a number.
     fn at(&self, ctx: &Context, date: Epoch, s: State, body: State) -> Option<Motion> {

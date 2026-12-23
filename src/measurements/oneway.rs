@@ -1,5 +1,6 @@
 //! Signals that are only received, as in satellite navigation.
 use super::partials::{delay, Moment, Orbit, Running, Unknowns, V};
+use super::passage::End;
 use super::{Clock, Observer, Satellite, C};
 use crate::frames::Earth;
 use crate::math::gradient::{Gradient, Real, Triple};
@@ -34,8 +35,15 @@ impl OneWay {
     pub(super) fn ambiguity(self) -> f64 { if let Self::Phase { ambiguity, .. } = self { ambiguity } else { 0.0 } }
 }
 
-/// Seconds that a signal took, how much the clocks of the receiver and the sender are ahead and how fast that grows, where the signal was sent and where the satellite received it.
-pub(super) struct Way<T> { time: T, offsets: [T; 2], rates: [T; 2], sender: Motion<T>, receiver: Motion<T> }
+/// When a signal was sent and when it arrived, the seconds that it took, how much the clocks of the receiver and the sender are ahead and how fast that grows, where the signal was sent and where the satellite received it.
+pub(super) struct Way<T> { pub dates: [Epoch; 2], time: T, offsets: [T; 2], rates: [T; 2], sender: Motion<T>, receiver: Motion<T> }
+
+impl<T: Real> Way<T> {
+    pub fn ends(&self) -> [End; 2] {
+        let number = |v: Triple<T>| { let [x, y, z] = v.0.map(T::value); Vector3::new(x, y, z) };
+        [(self.dates[0], &self.sender), (self.dates[1], &self.receiver)].map(|(date, m)| End::new(date, (number(m.0), number(m.1))))
+    }
+}
 
 /// To `local`, which moves with a constant acceleration from its state to `date`, as Orekit has it here.
 pub(super) fn way(local: &Satellite, date: Epoch, clock: &Clock, sender: impl Fn(Epoch) -> Option<(Vector3, Vector3)>) -> Option<Way<f64>> {
@@ -44,7 +52,7 @@ pub(super) fn way(local: &Satellite, date: Epoch, clock: &Clock, sender: impl Fn
     let time = super::delay(receiver.0, arrival, 0.0, false, |d| Some(sender(d)?.0))?;
     let sent = arrival.shifted(-time);
     let [sender, receiver] = [sender(sent)?, receiver].map(|(p, v)| (p.into(), v.into()));
-    Some(Way { time, offsets: [local.clock.offset(date), clock.offset(sent)], rates: [local.clock.rate(date), clock.rate(sent)], sender, receiver })
+    Some(Way { dates: [sent, arrival], time, offsets: [local.clock.offset(date), clock.offset(sent)], rates: [local.clock.rate(date), clock.rate(sent)], sender, receiver })
 }
 
 /// The same with derivatives. The `place` of the sender is rounded differently from the position that goes with its velocity.
@@ -55,7 +63,7 @@ pub(super) fn way_with_derivatives<const N: usize>(local: Orbit<N>, date: Moment
     let receiver = local.straight(arrival.since(local.date));
     let time = delay(receiver.p, arrival, Gradient::constant(0.0), false, place)?;
     let sent = arrival.later(-time);
-    Some(Way { time, offsets: [offset, there.offset(sent)], rates: [here.rate(date), there.rate(sent)], sender: sender(sent)?, receiver: (receiver.p, receiver.v) })
+    Some(Way { dates: [sent.date, arrival.date], time, offsets: [offset, there.offset(sent)], rates: [here.rate(date), there.rate(sent)], sender: sender(sent)?, receiver: (receiver.p, receiver.v) })
 }
 
 /// What `satellite` should measure at `date`, by its clock, of a signal from a sender on a known path, which has another `clock`.
@@ -66,6 +74,10 @@ pub fn measure_from(kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Optio
 /// The same, followed by its derivatives with respect to the position and velocity of the satellite and to those of its three clock terms, the three of the sender and the ambiguity
 /// whose bits are set in `chosen`, the lowest first; the others stay zero.
 pub fn measure_from_with_derivatives(kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, date: Epoch, chosen: u32) -> Option<[f64; 14]> {
+    Some(kind.value(way_from(clock, sender, satellite, date, chosen)?, Unknowns { first: 6, chosen }.number(6, kind.ambiguity())).row())
+}
+
+pub(super) fn way_from(clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, date: Epoch, chosen: u32) -> Option<Way<Gradient<13>>> {
     let unknowns = Unknowns { first: 6, chosen };
     let moving = |d: Moment<13>| {
         let there = sender(d.date)?;
@@ -73,8 +85,7 @@ pub fn measure_from_with_derivatives(kind: OneWay, clock: &Clock, sender: impl F
         Some((there.p, there.v))
     };
     let clocks = [unknowns.clock(0, &satellite.clock), unknowns.clock(3, clock)];
-    let way = way_with_derivatives(Orbit::whole(satellite, 0), Moment::still(date), clocks, |d| Some(moving(d)?.0), moving)?;
-    Some(kind.value(way, unknowns.number(6, kind.ambiguity())).row())
+    way_with_derivatives(Orbit::whole(satellite, 0), Moment::still(date), clocks, |d| Some(moving(d)?.0), moving)
 }
 
 /// Angle (rad) by which the phase of a circularly polarized signal turns with the antennas, the one nearest to the `previous` one.

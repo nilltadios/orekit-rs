@@ -4,10 +4,12 @@ mod correction;
 mod links;
 mod oneway;
 mod partials;
-pub use correction::Correction;
+mod passage;
+pub use correction::{measure_corrected, measure_corrected_with_parameters, Antenna, Correction};
+pub use correction::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 pub use links::{measure_link, measure_link_with_derivatives, measure_link_with_parameters, Link};
 pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
-pub(crate) use partials::estimate;
+pub(crate) use correction::estimate_corrected;
 pub use partials::{measure_with_derivatives, measure_with_parameters, PARAMETERS};
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};
@@ -306,28 +308,6 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
 /// By how much a signal is later at the first station than at the second, by their clocks.
 fn later([first, second]: [&Observer; 2], here: Epoch, sent: Epoch, there: Epoch) -> f64 {
     (here.since(sent) + first.clock.offset(here)) - (there.since(sent) + second.clock.offset(there))
-}
-
-/// Seconds from the date of the satellite's state to when it sent or returned the signal, first found without an estimate.
-pub(crate) fn emission(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<f64> {
-    let measured = date;
-    let date = observer.clock.correct(date);
-    let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
-    let place = |o: &Observer, d: Epoch| Some(o.at(earth, d).0);
-    let relay = |emitter: &Observer| Some(signal.return_trip(date, None, false, |d| place(emitter, d))?[1]);
-    let delay = match kind {
-        Kind::Range { two_way: true } | Kind::RangeRate { two_way: true } => relay(observer)?,
-        Kind::BistaticRange { emitter } | Kind::BistaticRangeRate { emitter } => relay(&emitter)?,
-        Kind::TurnAroundRange { second } => {
-            let [down, up, ..] = signal.turn_around(measured.since(satellite.date), |d| place(observer, d), |d| place(&second, d))?;
-            return Some(satellite.date.shifted(measured.since(satellite.date) - down).shifted(-up).since(satellite.date));
-        }
-        Kind::Phase { .. } => return Some(date.since(satellite.date) - signal.from(satellite.date, false)?),
-        // Orekit leaves the state where it is
-        Kind::OneWay(_) => return Some(0.0),
-        _ => signal.first()?,
-    };
-    Some(date.shifted(-delay).since(satellite.date))
 }
 
 impl Signal<'_> {

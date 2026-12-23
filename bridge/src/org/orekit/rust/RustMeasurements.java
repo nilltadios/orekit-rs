@@ -6,6 +6,7 @@ import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
+import org.orekit.frames.LOFType;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.*;
 
@@ -18,10 +19,10 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
-    private static final int SIZE = 392, LINK_SIZE = 304, TURN_SIZE = 192;
+    private static final int SIZE = 400, LINK_SIZE = 312, TURN_SIZE = 192, EFFECT_SIZE = 184;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
     static final int PARAMETERS = 16, LINK_PARAMETERS = 7;
 
@@ -40,14 +41,66 @@ public final class RustMeasurements {
     /** The counterpart of {@code PolynomialClockModel}: a clock that is ahead by {@code offset + drift t + acceleration t²} (s), {@code t} seconds after the reference. */
     public record Clock(AbsoluteDate reference, double offset, double drift, double acceleration) { }
 
+    /** An antenna with its mean phase center (m) in the axes that {@code offset} leads to from the local ones, as for {@code LofOffset}, or from GCRF if these are null. A station has none, but east, north and up. */
+    public record Antenna(Vector3D center, LOFType axes, Rotation offset) { }
+
+    /** A modifier; the numbers are explained in src/ffi/measurements.rs. What Orekit has no modifier for does not change. */
+    public record Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather) {
+        private static Effect of(int kind, double... given) { return new Effect(kind, 0, new LOFType[2], given, new double[0]); }
+
+        /** By a model with derivatives: modified Saastamoinen, Marini-Murray or Mendes-Pavlis; the weather is altitude, pressure, temperature and pressure of water vapour (SI units), and the wavelength matters for the last two. */
+        public static Effect troposphere(RustTroposphere.Model model, double micrometres, double[] weather) { return new Effect(0, model.ordinal(), new LOFType[2], new double[] {micrometres}, weather); }
+        /** AngularRadioRefractionModifier with EarthStandardAtmosphereRefraction. */
+        public static Effect refraction(double pressure, double temperature) { return of(1, pressure, temperature); }
+        /** Klobuchar's model with its two times four coefficients. */
+        public static Effect ionosphere(double[] alpha, double[] beta, double frequency) {
+            return of(2, alpha[0], alpha[1], alpha[2], alpha[3], beta[0], beta[1], beta[2], beta[3], frequency);
+        }
+        /** ParallacticRefractionModifier. */
+        public static Effect parallacticRefraction(double height, double index) { return of(3, height, index); }
+        /** AberrationModifier, given the velocity of the barycenter of the solar system at the date of the measurement in its frame. */
+        public static Effect aberration(Vector3D barycenter) { return of(4, barycenter.toArray()); }
+        /** RelativisticClock...Modifier; the attraction matters for rates only. */
+        public static Effect clockRelativity(double mu) { return of(5, mu); }
+        /** RelativisticJ2Clock...Modifier. */
+        public static Effect clockFlattening(double mu, double c20, double radius) { return of(6, mu, c20, radius); }
+        /** Shapiro...Modifier. */
+        public static Effect shapiro(double mu) { return of(7, mu); }
+        /** PhaseCenters...Modifier and OnBoardAntenna...Modifier without phase center variations: the antenna of the (first) satellite, and that of the station or of the other satellite. */
+        public static Effect antennas(Antenna own, Antenna other) {
+            double[] given = Stream.of(own, other).flatMapToDouble(a -> DoubleStream.concat(DoubleStream.of(a.center.toArray()),
+                DoubleStream.of(a.offset.getQ0(), a.offset.getQ1(), a.offset.getQ2(), a.offset.getQ3()))).toArray();
+            return new Effect(8, 0, new LOFType[] {own.axes, other.axes}, given, new double[0]);
+        }
+    }
+
+    /** All effects of some items for the Rust side; those of each one are given by the number of the first and how many there are. */
+    private static MemorySegment effects(Arena arena, List<Details> items) {
+        List<Effect> all = items.stream().filter(d -> d != null).flatMap(d -> d.effects.stream()).toList();
+        MemorySegment data = arena.allocate((long) EFFECT_SIZE * Math.max(all.size(), 1), 8), list = arena.allocate(16, 8);
+        for (int i = 0; i < all.size(); i++) {
+            Effect e = all.get(i);
+            MemorySegment o = data.asSlice((long) EFFECT_SIZE * i, EFFECT_SIZE);
+            o.set(JAVA_INT, 0, e.kind);
+            o.set(JAVA_INT, 4, e.model);
+            for (int k = 0; k < 2; k++) MemorySegment.copy(e.axes[k] == null ? new int[] {-1, 0} : RustAttitudes.axes(e.axes[k]), 0, o, JAVA_INT, 8 + 8 * k, 2);
+            MemorySegment.copy(e.given, 0, o, JAVA_DOUBLE, 24, e.given.length);
+            MemorySegment.copy(e.weather, 0, o, JAVA_DOUBLE, 136, e.weather.length);
+        }
+        list.set(JAVA_LONG, 0, all.size());
+        list.set(ADDRESS, 8, data);
+        return list;
+    }
+
     /**
      * What a measurement with real clocks and stations needs besides. Clocks may be null for perfect ones, offsets for none.
      * @param clocks of the satellite, the station and the second station; between satellites, of the first and the other one
      * @param offsets of both stations to the east, to the north and up (m); null between satellites
+     * @param effects modifiers, in their order
      * @param chosen number of each parameter for which derivatives are wanted: 0 to 2 for the clock of the satellite, 3 to 5 for that of the station and 6 to 8 for its offset, 9 to 14 for the same of the second
      *     station, 15 for the ambiguity; between satellites 0 to 5 for the clocks and 6 for the ambiguity
      */
-    public record Details(List<Clock> clocks, List<Vector3D> offsets, int... chosen) {
+    public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, int... chosen) {
         long bits() { return Arrays.stream(chosen).mapToLong(i -> 1L << i).sum(); }
         /** Clocks from byte {@code at} on. */
         private void write(Arena arena, MemorySegment o, long at) {
@@ -95,6 +148,7 @@ public final class RustMeasurements {
     static MemorySegment write(Arena arena, List<Measurement> all) {
         int n = all.size();
         MemorySegment in = arena.allocate((long) SIZE * n, 8);
+        int effects = 0;
         MemorySegment dates = RustTles.epochs(arena, all.stream().map(Measurement::date).toList()), states = RustTles.epochs(arena, all.stream().map(Measurement::stateDate).toList());
         for (int i = 0; i < n; i++) {
             Measurement m = all.get(i);
@@ -115,6 +169,9 @@ public final class RustMeasurements {
             d.write(arena, o, 216);
             for (int k = 0; k < d.offsets.size(); k++) if (d.offsets.get(k) != null) MemorySegment.copy(d.offsets.get(k).toArray(), 0, o, JAVA_DOUBLE, 336 + 24 * k, 3);
             o.set(JAVA_LONG, 384, d.bits());
+            o.set(JAVA_INT, 392, effects);
+            o.set(JAVA_INT, 396, d.effects.size());
+            effects += d.effects.size();
         }
         return in;
     }
@@ -123,8 +180,8 @@ public final class RustMeasurements {
         int n = all.size(), size = derivatives ? 16 * (7 + PARAMETERS) : 16;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = write(arena, all), out = arena.allocate((long) size * n, 8);
-            MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
-            if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");
+            MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL, effects = effects(arena, all.stream().map(Measurement::details).toList());
+            if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, effects, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement or effect");
             return rows(out, n, size);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
@@ -136,11 +193,12 @@ public final class RustMeasurements {
     }
 
     /** One value for each measurement between satellites, or with {@code derivatives} each value followed by its derivatives with respect to position and velocity of the first satellite, then of the second, then to the 7 parameters of {@link Details}. */
-    public static double[][] links(double mu, List<Between> all, boolean derivatives) {
+    public static double[][] links(RustContext c, OneAxisEllipsoid earth, double mu, List<Between> all, boolean derivatives) {
         int n = all.size(), size = derivatives ? 8 * (13 + LINK_PARAMETERS) : 8;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate((long) LINK_SIZE * n, 8), out = arena.allocate((long) size * n, 8);
             MemorySegment dates = RustTles.epochs(arena, all.stream().flatMap(m -> Stream.of(m.date, m.states.get(0).getDate(), m.states.get(1).getDate())).toList());
+            int effects = 0;
             for (int i = 0; i < n; i++) {
                 Between m = all.get(i);
                 MemorySegment o = in.asSlice((long) LINK_SIZE * i, LINK_SIZE);
@@ -154,9 +212,12 @@ public final class RustMeasurements {
                 if (m.details == null) continue;
                 m.details.write(arena, o, 216);
                 o.set(JAVA_LONG, 296, m.details.bits());
+                o.set(JAVA_INT, 304, effects);
+                o.set(JAVA_INT, 308, m.details.effects.size());
+                effects += m.details.effects.size();
             }
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
-            if ((int) LINKS.invokeExact(mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");
+            if ((int) LINKS.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, effects(arena, all.stream().map(Between::details).toList()), plain, partials) != 0) throw new IllegalArgumentException("unknown measurement or effect");
             return rows(out, n, size);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }

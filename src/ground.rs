@@ -34,6 +34,9 @@ impl Station {
         Self { offset: first.apply_inverse(self.offset), rotation: first.compose(self.rotation, Convention::FrameTransform) }
     }
 
+    /// The change of frame back.
+    pub fn inverse(&self) -> Self { Self { offset: -self.rotation.apply(self.offset), rotation: self.rotation.revert() } }
+
     /// East, north and zenith coordinates of a position.
     pub fn local(&self, p: Vector3) -> Vector3 { self.rotation.apply(self.offset + p) }
 
