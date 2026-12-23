@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -17,6 +17,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Crd ]] && cases=1000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == RelativeMotion ]] && cases=4000
+  [[ $test == Utilities ]] && cases=2000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -475,4 +476,41 @@ m=src/control/corrector.rs
 try Control $m "c.abs() <= self.tolerance" "c.abs() <= 2.0 * self.tolerance"
 try Control $m "multiply(&multiply(&elements(variables.jacobian(&y, forces.mu))?, &matrix), &jacobian)" "multiply(&elements(variables.jacobian(&y, forces.mu))?, &multiply(&matrix, &jacobian))"
 try Control $m "velocity = Vector3::new(x, y, z) + velocity;" "velocity = Vector3::new(x, y, z).scale(0.999) + velocity;"
+m=src/waypoints.rs
+try Utilities $m "Ok(i) => sorted[i].1 = p.1," "Ok(_) => {}"
+try Utilities $m "self.waits_after || date == last.0" "self.waits_after"
+try Utilities $m "if date < first.0" "if date <= first.0"
+try Utilities $m "let x = pole.orthogonal();" "let x = pole.normalize().orthogonal();"
+try Utilities $m "(d + 1.0) * climb" "d * climb"
+try Utilities $m "cos(self.azimuth);" "sin(FRAC_PI_2 - self.azimuth);"
+try Utilities $m "if latitude < -FRAC_PI_2 { -FRAC_PI_2 }" "if latitude < -4.0 { -FRAC_PI_2 }"
+try Utilities $m "const SAME_LATITUDE: f64 = 1e-6;" "const SAME_LATITUDE: f64 = 1e-7;"
+try Utilities $m "distance.abs() < 1e-9 { return self.from; }" "distance.abs() < 1e-9 { return Geodetic { altitude: self.altitude, ..self.from }; }"
+try Utilities $m "log(tan(PI / 4.0 + latitude / 2.0)) + e / 2.0 * log((1.0 - s) / (1.0 + s))" "log(tan(PI / 4.0 + latitude / 2.0)) + e / 2.0 * (log(1.0 - s) - log(1.0 + s))"
+m=src/trend.rs
+try Utilities $m "o.weight.sqrt()" "o.weight"
+try Utilities $m "<= rms;" "<= 0.0;"
+try Utilities $m "columns.extend([c, s]);" "columns.extend([s, c]);"
+try Utilities $m "-w * w * (k[0] * c + k[1] * s)" "-w * (w * (k[0] * c + k[1] * s))"
+try Utilities $m "take_while(|d| *d < end)" "take_while(|d| *d <= end.shifted(step))"
+try Utilities $m "* k[i] * power; power *= t; }
+        for (w" "* (k[i] * power); power *= t; }
+        for (w"
+m=src/math/taylor.rs
+try Utilities $m "ratio * ee - 2.0 * (first * e)" "ratio * ee - 2.0 * first * e * (1.0 + f64::EPSILON)"
+try Utilities $m "v * w + 0.0, v * e + d * w + 0.0" "v * w, v * e + d * w"
+try Utilities $m "total.0[0] = linear_combination(a.map(|a| a.0[0]), b.map(|b| b.0[0]));" ""
+try Utilities $m "0.6 * Self::norm(u)" "0.7 * Self::norm(u)"
+m=src/ccsds/turn.rs
+try Utilities $m "dd.map(|c| 2.0 * c)" "dd"
+try Utilities $m "change.axis(Convention::VectorOperator)" "change.axis(Convention::FrameTransform)"
+try Utilities $m "(2.0e-15 - 1.0) * size" "-size"
+try Utilities $m "0.5 * acceleration * dt * dt" "0.5 * acceleration * (dt * dt)"
+n=src/propagation/normalization.rs
+try Utilities $n "square /= ((n - m + 1) * (n + m)) as f64;" "square /= (n - m + 1) as f64; square /= (n + m) as f64;"
+try Utilities $n "factor < f64::MIN_POSITIVE" "factor == 0.0"
+n=src/propagation/icgem/formats.rs
+try GravityFile $n "c * (1.0 / f)" "c / f"
+try GravityFile $n "d * (1.0 / JULIAN_YEAR / factors[i])" "d * (1.0 / (JULIAN_YEAR * factors[i]))"
+try GravityFile $n "plain: !line.to_lowercase()" "plain: line.to_lowercase()"
 exit $missed

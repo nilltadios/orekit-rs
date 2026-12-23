@@ -1,4 +1,5 @@
 //! Least squares by the method of Levenberg and Marquardt, with the rounding of Hipparchus' `LevenbergMarquardtOptimizer` and its usual settings.
+use super::polynomial::Polynomial;
 
 /// Residuals at a point, and the derivatives of what was subtracted with respect to each unknown; also anything that belongs to them.
 #[derive(Clone, Debug)]
@@ -20,12 +21,23 @@ const TOLERANCE: f64 = 1e-10;
 /// Orthogonal columns shorter than this do not count.
 const RANK: f64 = f64::MIN_POSITIVE;
 
+/// Coefficients of the polynomial of a degree closest to `values` at `times`.
+pub fn fit_polynomial(times: &[f64], values: &[f64], degree: usize) -> Result<Vec<f64>, Stopped> {
+    let powers: Vec<Vec<f64>> = std::iter::successors(Some(vec![1.0; times.len()]), |last| Some(last.iter().zip(times).map(|(p, t)| p * t).collect())).take(degree + 1).collect();
+    let sample = |_, p: &[f64]| {
+        let curve = Polynomial::new(p.to_vec());
+        let residuals = values.iter().zip(times).map(|(v, &t)| v - curve.value(t)).collect();
+        Ok(Sample { point: p.to_vec(), residuals, columns: powers.clone(), more: () })
+    };
+    minimize(&vec![0.0; degree + 1], usize::MAX, usize::MAX, sample, |_, _| false).map(|o| o.sample.point)
+}
+
 /// The Jacobian, made triangular by `decompose`; its rows are not permuted, but the columns are to be taken in the order `order`.
 struct Triangle { columns: Vec<Vec<f64>>, order: Vec<usize>, rank: usize, diagonal: Vec<f64>, norms: Vec<f64>, beta: Vec<f64> }
 
-/// Starts from `start`. `evaluate` gets the number of the iteration and a point, and may move that a little. `converged` decides from the last two points.
+/// Starts from `start`. `evaluate` gets the number of the iteration and a point, and may move that a little. `converged` decides from the last two samples.
 pub fn minimize<T, E: From<Stopped>>(start: &[f64], max_iterations: usize, max_evaluations: usize, mut evaluate: impl FnMut(usize, &[f64]) -> Result<Sample<T>, E>,
-    converged: impl Fn(&[f64], &[f64]) -> bool) -> Result<Optimum<T>, E> {
+    converged: impl Fn(&Sample<T>, &Sample<T>) -> bool) -> Result<Optimum<T>, E> {
     let width = start.len();
     let mut evaluations = 0;
     let mut sample = |iteration, point: &[f64]| {
@@ -106,7 +118,7 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], max_iterations: usize, max_e
             if accepted {
                 first = false;
                 norm = next.point.iter().zip(&scale).fold(0.0, |sum, (x, s)| { let x = s * x; sum + x * x }).sqrt();
-                if converged(&current.point, &next.point) { return Ok(Optimum { sample: next, iterations }); }
+                if converged(&current, &next) { return Ok(Optimum { sample: next, iterations }); }
                 std::mem::swap(&mut current, &mut next);
             }
             // Orekit has only one matrix for the derivatives, so those of a rejected point stay (F95 in docs/UPSTREAM-FINDINGS.md)

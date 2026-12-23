@@ -29,6 +29,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Magnetic field (IGRF, WMM), undulation of the geoid, refraction of light and radio waves | `src/magnetic.rs`, `src/geoid.rs`, `src/refraction.rs` | `MagneticParity` |
 | Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010); BLQ files | `src/displacement` | `DisplacementParity` |
+| Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target, ways between two places, manoeuvres along circles, lines and drops, orbits around the target | `src/relative` | `RelativeMotionParity` |
 | Optimal low thrust by adjoint equations: costs of time, energy and fuel, shooting for a wanted state; Lambert transfers corrected for any forces | `src/control` | `ControlParity` |
@@ -103,7 +104,7 @@ Integer ambiguities are fixed at values, not in the parameters of an estimation,
 Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (F101 to F103 and F106 to F109).
 
 Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (F139 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
-and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format without normalization.
+and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format with two tables. Ways through points are Earth-fixed, and trends start their fit from given coefficients.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
@@ -144,7 +145,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`,
-`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages` and `RustGpsSubFrames` in `bridge/`, next to
+`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

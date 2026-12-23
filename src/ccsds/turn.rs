@@ -1,8 +1,10 @@
 //! Rotations with their rate and acceleration, and the ways in which attitude messages write them.
 use super::dump::Columns;
+use crate::attitude::State;
 use crate::ephemeris::window;
 use crate::math::hermite::Hermite;
 use crate::math::second::Second;
+use crate::math::taylor::Taylor;
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::time::Epoch;
@@ -242,6 +244,36 @@ impl Motion {
         if acceleration == 0.0 { return linear; }
         Self { rotation: turn(self.acceleration, 0.5 * acceleration * dt * dt), rate: self.acceleration.scale(dt), acceleration: self.acceleration }.after(linear)
     }
+
+    /// The motion that takes a moving vector to another one, by the shortest way at each date. `None` if one of them is zero.
+    pub fn turning(from: State, to: State) -> Option<Self> {
+        let [u, v] = [from, to].map(|s| [jets(s.position), jets(s.velocity), jets(s.acceleration)]).map(|d| std::array::from_fn(|i| Taylor([d[0][i], d[1][i], d[2][i]])));
+        let size = Taylor::norm(u) * Taylor::norm(v);
+        if size.0[0] == 0.0 { return None; }
+        let dot = Taylor::sum(u, v);
+        let q = if dot.0[0] < (2.0e-15 - 1.0) * size.0[0] {
+            let w = Taylor::orthogonal(u);
+            [Taylor::ZERO, -w[0], -w[1], -w[2]]
+        } else {
+            let q0 = ((dot / size + Taylor::ONE) * 0.5).sqrt();
+            let k = Taylor::ONE / (q0 * size * 2.0);
+            let cross = |i: usize, j: usize| k * Taylor::sum([v[i], -v[j]], [u[j], u[i]]);
+            [q0, cross(1, 2), cross(2, 0), cross(0, 1)]
+        };
+        Some(Self::from_turn(Turn::<2>(q.map(|q| Jet(q.0)))))
+    }
+
+    /// The constant rate that leads from one rotation to another in some seconds.
+    pub fn rate_between(start: Rotation, end: Rotation, dt: f64) -> Vector3 {
+        let change = start.compose(end.revert(), Convention::VectorOperator);
+        change.axis(Convention::VectorOperator).scale(change.angle() / dt)
+    }
+
+    /// Modified Rodrigues vector, or that of the opposite quaternion if `sign` is -1, and its first two derivatives.
+    pub fn modified_rodrigues(self, sign: f64) -> [[f64; 3]; 3] { let [r, d, dd] = self.rodrigues(sign); [r, d, dd.map(|c| 2.0 * c)] }
+
+    /// The motion for such a vector.
+    pub fn from_modified_rodrigues([r, d, dd]: [[f64; 3]; 3]) -> Self { Self::from_rodrigues([r, d, dd]) }
 
     /// Quaternion and its first and second derivatives.
     fn derivatives(self, sign: f64) -> [[f64; 4]; 3] {

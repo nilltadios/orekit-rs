@@ -15,6 +15,7 @@ pub mod roots;
 pub mod rotation;
 pub mod special;
 pub(crate) mod second;
+pub(crate) mod taylor;
 mod tables;
 pub mod vector;
 

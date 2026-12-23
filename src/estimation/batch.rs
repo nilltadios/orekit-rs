@@ -47,7 +47,7 @@ pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observati
     let mut batch = Batch { model, start, mass: guess[6], observations, coefficients: model.coefficients(), unknowns, forward, order, light: vec![0.0; observations.len()] };
     let converged = |before: &[f64], now: &[f64]| now.iter().zip(before).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= limits.threshold;
     if method == Method::LevenbergMarquardt {
-        let optimum = minimize(&point, limits.iterations, limits.evaluations, |iteration, point| batch.evaluate(iteration, point), converged)?;
+        let optimum = minimize(&point, limits.iterations, limits.evaluations, |iteration, point| batch.evaluate(iteration, point), |a, b| converged(&a.point, &b.point))?;
         return Ok(batch.finish(optimum.sample, optimum.iterations));
     }
     let mut previous: Option<Vec<f64>> = None;

@@ -40,4 +40,6 @@ pub mod sp3;
 pub mod tides;
 pub mod time;
 pub mod tle;
+pub mod trend;
 pub mod troposphere;
+pub mod waypoints;
