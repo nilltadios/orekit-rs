@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates and of measurements notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements and of orbit determination notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -9,7 +9,8 @@ export OREKIT_RS_PROFILE=quick
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
 missed=0 only=${1:-}
 try() { # test, file, text to replace (must occur once), new text
-  local test=$1; shift
+  local test=$1 cases=200; shift
+  [[ $test == Estimation ]] && cases=7
   [[ -z $only || $only == "$test" ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -19,14 +20,14 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif result=$(tools/java.sh ${test}Parity 200 2>&1 | tail -1); [[ $result == *"VALUES DIFFER" ]]; then echo "CAUGHT $test, $result | $1: $3"
+  elif result=$(tools/java.sh ${test}Parity $cases 2>&1 | tail -1); [[ $result == *"VALUES DIFFER" ]]; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
 m=src/attitude/moving.rs
 try Attitude $m "let jerk = Vector3::combine([-3.0 * p.dot(v) / r2," "let jerk = Vector3::combine([-3.0 * (p.dot(v) / r2),"
 try Attitude $m "let second = (linear_combination(u, w) + v[0] * v[0]" "let second = (linear_combination(u, w) - v[0] * v[0]"
-try Attitude $m "(k..6).fold(0.0, |sum, i| sum + y[i] * v[i]) / (diagonal[k] * v[k])" "(k..6).fold(0.0, |sum, i| sum + y[i] * v[i]) / diagonal[k] / v[k]"
+try Attitude src/math/matrix.rs "sum + y[i] * v[i]) / (diagonal[k] * v[k]);" "sum + y[i] * v[i]) / diagonal[k] / v[k];"
 try Attitude $m "from_earth.rate.cross(v)]" "earth.rate.cross(v)]"
 try Attitude $m "Vector3::PLUS_K.cross(phasing).normalize()" "Vector3::PLUS_K.cross(phasing.normalize())"
 try Attitude $m "p.cross(velocity).scale(1.0 / p.dot(p))" "p.cross(velocity).scale(1.0 / p.norm_sq())"
@@ -46,8 +47,23 @@ try Measurement $m "let sight = axes.apply(signal.sight(date.shifted(-signal.fir
 m=src/measurements/partials.rs
 try Measurement $m "let q = turned(quaternion(spin.rotation), rate.0, date.shift);" "let q = quaternion(spin.rotation);"
 try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a = (-(r * v.norm_sq() / mu) + number(2.0)).inverse() * r;"
-try Measurement $m "let there = orbit.at(date.later(-signal.from(date.later(-signal.first()?), true)?))?;" "let there = orbit.shifted(-signal.from(date.later(-signal.first()?), true)?)?;"
+try Measurement $m "let there = orbit.at(date.later(-signal.from(emission, true)?))?;" "let there = orbit.shifted(-signal.from(emission, true)?)?;"
 try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))" "self.position.scale(self.mu / r / r / r)"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
+m=src/estimation.rs
+try Estimation $m "previous.is_some_and" "iterations > 1 && previous.is_none_or"
+try Estimation $m "let speed = mu * position / (v.norm() * p.norm_sq());" "let speed = mu * position / v.norm() / p.norm_sq();"
+try Estimation $m "point = std::array::from_fn(|i| (model.coordinate(i, point[i]) - guess[i]) / model.scales[i]);" ""
+try Estimation $m "o.date.since(date.shifted(dt))" "o.date.since(date)"
+try Estimation $m "(matrix[r][c] + dt * slope[r][c])" "matrix[r][c]"
+try Estimation $m "_ => 1e-6 })" "_ => 1e-3 })"
+try Estimation $m "let state = self.state(point);
+        let [_, _, _, speed, ..] = scales(&state," "let state = self.state(point);
+        let [_, _, _, speed, ..] = scales(self.guess,"
+try Estimation $m "let large = columns[0].len() * 6 > 4096;" "let large = false;"
+try Estimation $m "sum + (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3])" "sum + a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]"
+try Estimation $m "distance(first) <= distance(last)" "distance(first) >= distance(last)"
+try Estimation $m "next.sort_by_key(|n| n.0);" ""
+try Estimation src/propagation/ode.rs "theta * (2.0 - 3.0 * theta)," "2.0 * theta - 3.0 * theta * theta,"
 exit $missed

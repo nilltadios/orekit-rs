@@ -24,6 +24,7 @@ mod covariance;
 mod elements;
 mod environment;
 mod ephemeris;
+mod estimation;
 mod events;
 mod frames;
 mod gnss;
@@ -35,7 +36,7 @@ mod tides;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 30;
+pub const ABI_VERSION: i32 = 31;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -341,6 +342,34 @@ fn span(jobs: &[Job]) -> Option<(Epoch, Epoch)> {
     jobs.iter().flat_map(|j| [j.start, j.end]).fold(None, |s, d| Some(s.map_or((d, d), |(a, b): (Epoch, Epoch)| (a.min(d), b.max(d)))))
 }
 
+/// What the forces on all satellites of a batch have in common.
+struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, grid: Option<NutationGrid>, bodies: Vec<(Body, f64)>, light: Option<&'a Ephemeris>, atmosphere: Option<Atmosphere<'a>> }
+
+impl<'a> Shared<'a> {
+    /// `None` if the tides lack an ephemeris.
+    fn new(ctx: &'a Context, set: &'a Settings<'a>, jobs: &[Job]) -> Option<Self> {
+        if set.ephemeris.is_none() && set.tides.is_some_and(TideModels::needs_ephemeris) { return None; }
+        let light = set.ephemeris.filter(|_| jobs.iter().any(|j| j.area != 0.0));
+        let atmosphere = atmosphere(set.weather, set.ephemeris, set.bulge).filter(|_| jobs.iter().any(|j| j.drag_area != 0.0));
+        // the first step size trial may look a little outside the span; that falls back to the exact series
+        let grid = span(jobs).filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some())).map(|(a, b)| NutationGrid::new(a, b));
+        let bodies = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
+        Some(Self { ctx, set, grid, bodies, light, atmosphere })
+    }
+
+    fn forces<'b>(&'b self, job: &Job, maneuvers: Option<&'b Maneuvers<'b>>) -> Forces<'b> {
+        let Self { ctx, set, .. } = *self;
+        let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
+        Forces { mu: set.mu, gravity: set.gravity.map(|g| (g, &ctx.earth)), grid: self.grid.as_ref(),
+            bodies: set.ephemeris.map(|e| (e, self.bodies.as_slice())), relativity: set.relativity != 0,
+            sunlight: self.light.filter(|_| job.area != 0.0).map(|e|
+                (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
+            drag: self.atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
+                Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
+            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), maneuvers }
+    }
+}
+
 /// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, and either derivatives or detectors looking for
 /// events if wanted.
 #[allow(clippy::too_many_arguments)]
@@ -351,17 +380,11 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
-    if set.ephemeris.is_none() && set.tides.is_some_and(TideModels::needs_ephemeris) {
+    let Some(shared) = Shared::new(ctx, set, jobs) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }
         return n as i64;
-    }
-    let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
-    let light = set.ephemeris.filter(|_| jobs.iter().any(|j| j.area != 0.0));
-    let atmosphere = atmosphere(set.weather, set.ephemeris, set.bulge).filter(|_| jobs.iter().any(|j| j.drag_area != 0.0));
-    // the first step size trial may look a little outside the span; that falls back to the exact series
-    let grid = span(jobs).filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some())).map(|(a, b)| NutationGrid::new(a, b));
-    let bodies: Vec<(Body, f64)> = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
+    };
     let rows: Vec<&mut [[f64; 7]]> = if dates == 0 { jobs.iter().map(|_| &mut [][..]).collect() } else { out.chunks_mut(dates).collect() };
     let (parameters, tangents) = partials::Derivatives::split(derivatives, n);
     let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows).zip(tangents).enumerate());
@@ -371,13 +394,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             // taken one at a time, because satellites need very different numbers of steps
             let Some((i, ((job, row), tangents))) = next.lock().unwrap().next() else { return (failed, total) };
             row.fill([f64::NAN; 7]);
-            let forces = Forces { mu: set.mu, gravity: set.gravity.map(|g| (g, &ctx.earth)), grid: grid.as_ref(),
-                bodies: set.ephemeris.map(|e| (e, bodies.as_slice())), relativity: set.relativity != 0,
-                sunlight: light.filter(|_| job.area != 0.0).map(|e|
-                    (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
-                drag: atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
-                    Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
-                tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), maneuvers: maneuvers.get(i) };
+            let forces = shared.forces(job, maneuvers.get(i));
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
             let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu) };
             let back = |y: &[f64; 7]| if set.elements != 0 { *y } else { variables.to_cartesian(y, set.mu).unwrap_or([f64::NAN; 7]) };

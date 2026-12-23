@@ -1,6 +1,7 @@
 //! Measurements of a satellite from a station on the ground, with the time the signal travels: ranges, range rates and angles.
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
 mod partials;
+pub(crate) use partials::estimate;
 pub use partials::measure_with_derivatives;
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};

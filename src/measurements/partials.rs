@@ -149,6 +149,11 @@ impl Observer {
 
 /// The same as [`super::measure`], each number followed by its derivatives with respect to the position and velocity of the satellite.
 pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<[[f64; 7]; 2]> {
+    Some(estimate(kind, earth, observer, satellite, date)?.0)
+}
+
+/// The same, with the seconds from the date of the satellite's state to when the signal was there, first found without an estimate.
+pub(crate) fn estimate(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<([[f64; 7]; 2], f64)> {
     let still = |date: Epoch| Moment { date, shift: G::ZERO };
     let date = still(date);
     let orbit = Orbit { date: still(satellite.date), p: V::variables(0, satellite.position), v: V::variables(3, satellite.velocity), a: satellite.acceleration.into(), mu: satellite.mu };
@@ -156,26 +161,30 @@ pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, 
     let signal = Signal { orbit, date, receiver };
     let station = |d: Moment| observer.moving(earth, d).0;
     let row = |x: G| { let [a, b, c, d, e, f] = x.d; [x.v, a, b, c, d, e, f] };
-    let one = |x: G| Some([row(x), [0.0; 7]]);
-    let angles = |a: G, near: f64, b: G| Some([row(a + number(normalize_angle(a.v, near) - a.v)), row(b)]);
+    let one = |x: G, there: Moment| Some(([row(x), [0.0; 7]], there.date.since(satellite.date)));
+    let angles = |a: G, near: f64, b: G, there: Moment| Some(([row(a + number(normalize_angle(a.v, near) - a.v)), row(b)], there.date.since(satellite.date)));
     match kind {
-        Kind::Range { two_way: false } => one(signal.first()? * C),
+        Kind::Range { two_way: false } => {
+            let time = signal.first()?;
+            one(time * C, date.later(-time))
+        }
         Kind::Range { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, station)?;
-            one((up + down) * (C / 2.0))
+            one((up + down) * (C / 2.0), date.later(-down))
         }
         Kind::RangeRate { two_way: false } => {
-            let there = orbit.at(date.later(-signal.from(date.later(-signal.first()?), true)?))?;
-            one((receiver_velocity - there.v).dot((receiver - there.p).normalize()))
+            let emission = date.later(-signal.first()?);
+            let there = orbit.at(date.later(-signal.from(emission, true)?))?;
+            one((receiver_velocity - there.v).dot((receiver - there.p).normalize()), emission)
         }
         Kind::RangeRate { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, station)?;
-            let transit = date.later(-down);
-            let [up, down] = signal.return_trip(transit, Some(transit.later(-up)), station)?;
+            let first = date.later(-down);
+            let [up, down] = signal.return_trip(first, Some(first.later(-up)), station)?;
             let transit = date.later(-down);
             let there = orbit.at(transit)?;
             let (q, w) = observer.moving(earth, transit.later(-up));
-            one(((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v)) / 2.0)
+            one(((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v)) / 2.0, first)
         }
         Kind::AzimuthElevation { near } => {
             let emission = date.later(-signal.from(date, false)?);
@@ -189,15 +198,16 @@ pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, 
             let ((sp, cp), (sl, cl)) = (latitude.sin_cos(), longitude.sin_cos());
             let along = |x: [G; 3]| sight.dot(Triple(apply(back, x)));
             let azimuth = along([-sl, cl, G::ZERO]).atan2(along([-(cl * sp), -(sl * sp), cp]));
-            angles(azimuth, near, Real::asin(along([cl * cp, sl * cp, sp]) / sight.norm()))
+            angles(azimuth, near, Real::asin(along([cl * cp, sl * cp, sp]) / sight.norm()), emission)
         }
         Kind::RaDec { near, axes } => {
             let axes = quaternion(axes);
             // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only
             let guess = delay(receiver, date, G::ZERO, false, |d| Some(Triple(apply(axes, orbit.position(d)?.0))))?;
-            let sight = Triple(apply(axes, signal.sight(date.later(-guess))?.normalize().0));
+            let emission = date.later(-guess);
+            let sight = Triple(apply(axes, signal.sight(emission)?.normalize().0));
             let [x, y, z] = sight.0;
-            angles(y.atan2(x), near, Real::asin(z / sight.norm()))
+            angles(y.atan2(x), near, Real::asin(z / sight.norm()), emission)
         }
     }
 }

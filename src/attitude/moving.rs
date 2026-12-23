@@ -6,6 +6,7 @@ use crate::frames::dual::Timed;
 use crate::frames::Spin;
 use crate::geodetic;
 use crate::lof::{from_axes, keplerian_jerk, Axis, Number};
+use crate::math::matrix::least_squares;
 use crate::math::quaternion::{apply, revert, turned};
 use crate::math::second::Second;
 use crate::math::vector::linear_combination;
@@ -76,8 +77,8 @@ fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Option<Vector3> 
     let threshold = tolerance * f64::max(sizes[0], sizes[1]);
     let [a, b] = v;
     let columns = [[0.0, -a.z, a.y, 0.0, -b.z, b.y], [a.z, 0.0, -a.x, b.z, 0.0, -b.x], [-a.y, a.x, 0.0, -b.y, b.x, 0.0]];
-    let found = match solve(columns, [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z], threshold) {
-        Some(x) => x,
+    let found = match least_squares(columns, [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z], threshold) {
+        Some([x, y, z]) => Vector3::new(x, y, z),
         None => {
             let wanted = c.map(Vector3::norm);
             if wanted.iter().all(|&n| n <= threshold) { return Some(Vector3::ZERO); }
@@ -87,33 +88,6 @@ fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Option<Vector3> 
         }
     };
     if (0..2).any(|i| found.cross(v[i]).distance(c[i]) > threshold) { None } else { Some(found) }
-}
-
-/// Least squares by Householder reflections; `None` if the columns depend on each other.
-fn solve(mut q: [[f64; 6]; 3], mut y: [f64; 6], threshold: f64) -> Option<Vector3> {
-    let mut diagonal = [0.0; 3];
-    for k in 0..3 {
-        let norm = q[k][k..].iter().fold(0.0, |sum, c| sum + c * c).sqrt();
-        let a = if q[k][k] > 0.0 { -norm } else { norm };
-        diagonal[k] = a;
-        if a == 0.0 { continue; }
-        q[k][k] -= a;
-        let v = q[k];
-        for column in &mut q[k + 1..] {
-            let alpha = (k..6).fold(0.0, |sum, i| sum - column[i] * v[i]) / (a * v[k]);
-            for i in k..6 { column[i] -= alpha * v[i]; }
-        }
-    }
-    if diagonal.iter().any(|d| d.abs() <= threshold) { return None; }
-    for (k, v) in q.iter().enumerate() {
-        let dot = (k..6).fold(0.0, |sum, i| sum + y[i] * v[i]) / (diagonal[k] * v[k]);
-        for i in k..6 { y[i] += dot * v[i]; }
-    }
-    for k in (0..3).rev() {
-        y[k] /= diagonal[k];
-        for i in 0..k { y[i] -= y[k] * q[k][i]; }
-    }
-    Some(Vector3::new(y[0], y[1], y[2]))
 }
 
 /// A point of the Earth, or one that depends on where the satellite is.

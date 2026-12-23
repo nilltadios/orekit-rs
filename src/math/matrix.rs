@@ -52,6 +52,40 @@ pub fn inverse(m: &Matrix6, threshold: f64) -> Option<Matrix6> {
     Some(y)
 }
 
+/// Solves q x = y by Householder reflections; `None` if a column depends on the others.
+/// With fewer equations than unknowns, the last unknowns are 0.
+pub(crate) fn least_squares<const N: usize>(mut q: [impl AsMut<[f64]> + AsRef<[f64]>; N], mut y: impl AsMut<[f64]>, threshold: f64) -> Option<[f64; N]> {
+    let y = y.as_mut();
+    let m = y.len();
+    let known = N.min(m);
+    let mut diagonal = [0.0; N];
+    for k in 0..known {
+        let (done, rest) = q.split_at_mut(k + 1);
+        let v = done[k].as_mut();
+        let norm = v[k..].iter().fold(0.0, |sum, c| sum + c * c).sqrt();
+        let a = if v[k] > 0.0 { -norm } else { norm };
+        diagonal[k] = a;
+        if a == 0.0 { continue; }
+        v[k] -= a;
+        for column in rest {
+            let column = column.as_mut();
+            let alpha = (k..m).fold(0.0, |sum, i| sum - column[i] * v[i]) / (a * v[k]);
+            for i in k..m { column[i] -= alpha * v[i]; }
+        }
+    }
+    if diagonal[..known].iter().any(|d| d.abs() <= threshold) { return None; }
+    for (k, v) in q.iter().enumerate().take(known) {
+        let v = v.as_ref();
+        let dot = (k..m).fold(0.0, |sum, i| sum + y[i] * v[i]) / (diagonal[k] * v[k]);
+        for i in k..m { y[i] += dot * v[i]; }
+    }
+    for k in (0..known).rev() {
+        y[k] /= diagonal[k];
+        for i in 0..k { y[i] -= y[k] * q[k].as_ref()[i]; }
+    }
+    Some(std::array::from_fn(|i| if i < known { y[i] } else { 0.0 }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

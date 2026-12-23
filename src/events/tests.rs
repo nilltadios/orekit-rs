@@ -136,7 +136,7 @@ fn a_function_that_is_always_zero_is_given_up() {
         fn switch(&mut self, _: usize, _: f64, _: &[f64; 1]) -> f64 { 0.0 }
     }
     let steps = Steps { min: 1e-3, max: 10.0, absolute: [1.0], relative: [1.0] };
-    assert_eq!(integrate(&mut Still, &[1.0], 10.0, &steps, &[], |_, _| {}).unwrap_err(), Failure::Event(0.0));
+    assert_eq!(integrate(&mut Still, &[1.0], 10.0, &steps, &[], |_, _, _| {}).unwrap_err(), Failure::Event(0.0));
 }
 
 #[test]

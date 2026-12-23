@@ -180,7 +180,7 @@ fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6,
     // Cartesian derivatives are integrated whatever the variables
     let (variables, mu) = (variation.motion.variables, variation.motion.forces.mu);
     let mut outside = false;
-    let outcome = integrate(&mut variation, &y, end, &limits, wanted, |i, y| match in_variables(variables, mu, y) {
+    let outcome = integrate(&mut variation, &y, end, &limits, wanted, |i, y, _| match in_variables(variables, mu, y) {
         Some(y) => output(i, orbit(&y), Tangent(&y[7..])),
         None => outside = true,
     });
@@ -190,6 +190,46 @@ fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6,
     let y = in_variables(variables, mu, &y).ok_or(Failure::Singular)?;
     last(orbit(&y), Tangent(&y[7..]));
     Ok(Outcome { t, y: *orbit(&y), calls, events })
+}
+
+/// An orbit in Cartesian coordinates with its state transition matrix, which can be followed in several parts.
+#[derive(Clone, Copy)]
+pub(crate) struct Course { pub date: Epoch, y: [f64; size(0)] }
+
+/// Values and their rates of change: position, velocity and mass, and the matrix.
+pub(crate) struct Rates<'a> { pub state: &'a State, pub slope: &'a State, pub matrix: Tangent<'a>, pub matrix_slope: Tangent<'a> }
+
+impl Course {
+    pub fn new(date: Epoch, state: State) -> Self {
+        let mut y = [0.0; size(0)];
+        y[..7].copy_from_slice(&state);
+        for i in 0..6 { y[7 + 7 * i] = 1.0; }
+        Self { date, y }
+    }
+
+    /// Goes on to `end`, starting with the first step anew as Orekit does. `output` gets the date by which Orekit calls the state
+    /// at each of the dates `wanted`.
+    pub fn follow(&mut self, forces: &Forces, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Rates)) -> Result<(), Failure> {
+        let start = self.date;
+        if start == end { return Ok(()); }
+        let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+        let forward = end >= start;
+        let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
+        let motion = Motion { forces, variables: Variables::Cartesian, start, forward, work, watching: None, left_range: false };
+        let mut variation = Variation { motion, partials: Partials::new(&[]) };
+        let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; size(0)], relative: [0.0; size(0)] };
+        limits.absolute[..7].copy_from_slice(&steps.absolute);
+        limits.relative[..7].copy_from_slice(&steps.relative);
+        let span = end.since(start);
+        let outcome = integrate(&mut variation, &self.y, span, &limits, &wanted, |i, y, slope| {
+            let slope = slope();
+            output(i, start.shifted(wanted[i]), Rates { state: orbit(y), slope: orbit(&slope), matrix: Tangent(&y[7..]), matrix_slope: Tangent(&slope[7..]) });
+        });
+        if variation.motion.left_range { return Err(Failure::Singular); }
+        let Outcome { t, y, .. } = outcome?;
+        *self = Self { date: if t == span { end } else { start.shifted(t) }, y };
+        Ok(())
+    }
 }
 
 /// Turns derivatives of Cartesian coordinates into those of the variables.

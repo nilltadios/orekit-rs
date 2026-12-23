@@ -36,25 +36,31 @@ public final class RustMeasurements {
     /** The same two values, each followed by its derivatives with respect to the position and velocity of the satellite; rounded differently, as in Orekit. */
     public static double[][] valuesWithDerivatives(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, true); }
 
+    static MemorySegment write(Arena arena, List<Measurement> all) {
+        int n = all.size();
+        MemorySegment in = arena.allocate((long) SIZE * n, 8);
+        MemorySegment dates = RustTles.epochs(arena, all.stream().map(Measurement::date).toList()), states = RustTles.epochs(arena, all.stream().map(Measurement::stateDate).toList());
+        for (int i = 0; i < n; i++) {
+            Measurement m = all.get(i);
+            MemorySegment o = in.asSlice((long) SIZE * i, SIZE);
+            o.set(JAVA_INT, 0, m.kind.ordinal());
+            o.set(JAVA_INT, 4, m.twoWay ? 1 : 0);
+            MemorySegment.copy(dates, 16L * i, o, 8, 16);
+            MemorySegment.copy(states, 16L * i, o, 24, 16);
+            Vector3D p = m.state.getPosition(), v = m.state.getVelocity(), a = m.state.getAcceleration();
+            Rotation q = m.axes;
+            double[] values = {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), a.getX(), a.getY(), a.getZ(), m.station.getLatitude(), m.station.getLongitude(), m.station.getAltitude(),
+                m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()};
+            MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
+        }
+        return in;
+    }
+
     private static double[][] run(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, boolean derivatives) {
         int n = all.size(), size = derivatives ? 112 : 16;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = arena.allocate((long) SIZE * n, 8), out = arena.allocate((long) size * n, 8);
+            MemorySegment in = write(arena, all), out = arena.allocate((long) size * n, 8);
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
-            MemorySegment dates = RustTles.epochs(arena, all.stream().map(Measurement::date).toList()), states = RustTles.epochs(arena, all.stream().map(Measurement::stateDate).toList());
-            for (int i = 0; i < n; i++) {
-                Measurement m = all.get(i);
-                MemorySegment o = in.asSlice((long) SIZE * i, SIZE);
-                o.set(JAVA_INT, 0, m.kind.ordinal());
-                o.set(JAVA_INT, 4, m.twoWay ? 1 : 0);
-                MemorySegment.copy(dates, 16L * i, o, 8, 16);
-                MemorySegment.copy(states, 16L * i, o, 24, 16);
-                Vector3D p = m.state.getPosition(), v = m.state.getVelocity(), a = m.state.getAcceleration();
-                Rotation q = m.axes;
-                double[] values = {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), a.getX(), a.getY(), a.getZ(), m.station.getLatitude(), m.station.getLongitude(), m.station.getAltitude(),
-                    m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()};
-                MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
-            }
             if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");
             double[][] result = new double[n][];
             for (int i = 0; i < n; i++) result[i] = out.asSlice((long) size * i, size).toArray(JAVA_DOUBLE);

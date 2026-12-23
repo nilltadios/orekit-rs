@@ -115,17 +115,35 @@ impl<const N: usize> Step<N> {
         }
         (t, y)
     }
+    /// Slope of the interpolated state, once `at` was called for this step.
+    fn rates(&self, t: f64) -> [f64; N] {
+        let length = self.t1 - self.t0;
+        if !self.dense || length.abs() <= self.t1.abs().next_up() - self.t1.abs() { return self.k[12]; }
+        let theta = (t - self.t0) / length;
+        let (twice, square) = (2.0 * theta, theta * theta);
+        let f = [
+            1.0 - twice, theta * (2.0 - 3.0 * theta), twice * (theta * (twice - 3.0) + 1.0), square * (theta * (5.0 * theta - 8.0) + 3.0),
+            square * (theta * (theta * (15.0 - 6.0 * theta) - 12.0) + 3.0), square * (theta * (theta * (theta * (18.0 - 7.0 * theta) - 15.0) + 4.0)),
+        ];
+        let mut rates = [0.0; N];
+        for (s, d) in &D {
+            let q = (1..7).fold(d[0], |q, j| q + f[j - 1] * d[j]);
+            for (r, k) in rates.iter_mut().zip(&self.k[*s]) { *r += q * k; }
+        }
+        rates
+    }
 }
 
 const ORDER: f64 = 8.0;
 
 /// Integrates from 0 to `end`. `output` is called with the index and state for each of the times `wanted`, which
-/// must be in the order of integration; those beyond the end are skipped.
+/// must be in the order of integration; those beyond the end are skipped. It also gets a function for the slope there, as
+/// interpolated.
 pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, steps: &Steps<N>, wanted: &[f64],
-    mut output: impl FnMut(usize, &[f64; N])) -> Result<Outcome<N>, Failure> {
+    mut output: impl FnMut(usize, &[f64; N], &dyn Fn() -> [f64; N])) -> Result<Outcome<N>, Failure> {
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
-        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0); }
+        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
         return Ok(Outcome { t: 0.0, y: *y0, calls: 0, events: Vec::new() });
     }
     let forward = end > 0.0;
@@ -190,7 +208,8 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         started = true;
         // the state at a restart belongs to the next step, which may start from another one
         while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && !restarted) {
-            output(i, &step.at(w, &mut problem).1);
+            let (t, y) = step.at(w, &mut problem);
+            output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
         if stop || reached { return Ok(Outcome { t, y, calls: problem.calls, events: occurred }); }
