@@ -7,12 +7,12 @@ import java.util.stream.DoubleStream;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.MatrixUtils;
-import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
+import org.hipparchus.optim.nonlinear.vector.leastsquares.*;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
-import org.orekit.estimation.measurements.modifiers.Bias;
+import org.orekit.estimation.measurements.modifiers.*;
 import org.orekit.estimation.sequential.*;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.drag.*;
@@ -35,7 +35,7 @@ public final class EstimationParity {
     static final Frame GCRF = FramesFactory.getGCRF();
 
     record Case(CartesianOrbit guess, double mass, double scale, double tolerance, double threshold, List<Supplier<ObservedMeasurement<?>>> java, List<Observation> rust,
-        double[][] biases, boolean coefficient, double first, double[][] covariance, double[][] noise) {
+        double[][] biases, boolean coefficient, double first, double[][] covariance, double[][] noise, Method method) {
         /** The filter takes much longer than the fit, so it sees at most 40 of the measurements. */
         int filtered() { return Math.min(40, rust.size()); }
         /** With drivers that no estimator has touched. */
@@ -89,7 +89,8 @@ public final class EstimationParity {
             boolean twoWay = r.nextBoolean();
             GroundStation station = stations.get(s);
             Frame reference = twoWay ? GCRF : FramesFactory.getEME2000();
-            var o = new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), new double[sigma.length], sigma, weight, bias);
+            var o = new Observation(kind, twoWay, date, station.getBaseFrame().getPoint(), GCRF.getStaticTransformTo(reference, date).getRotation(), new double[sigma.length], sigma, weight, bias,
+                i % 3 == 0 || k % 2 == 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
             double[] value = observed(o, station, biases).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
                 o.value()[j] = value[j] + sigma[j] * (r.nextDouble() + r.nextDouble() - 1);
@@ -123,7 +124,7 @@ public final class EstimationParity {
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
         }
         return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, all, shown, coefficient,
-            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise);
+            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT);
     }
 
     static ObservedMeasurement<?> observed(Observation o, GroundStation station, double[][] biases) {
@@ -139,6 +140,7 @@ public final class EstimationParity {
             };
         for (ParameterDriver d : m.getParametersDrivers()) d.setReferenceDate(o.date());
         if (Arrays.stream(o.bias()).anyMatch(b -> b >= 0)) addBias(m, biases, o.bias());
+        if (o.outlier() != null) addFilter(m, o.outlier());
         return m;
     }
 
@@ -161,13 +163,18 @@ public final class EstimationParity {
         ((T) m).addModifier(bias);
     }
 
+    @SuppressWarnings("unchecked")
+    static <T extends ObservedMeasurement<T>> void addFilter(ObservedMeasurement<?> m, Outlier o) {
+        ((T) m).addModifier(o.dynamic() ? new DynamicOutlierFilter<>(o.warmup(), o.maxSigma()) : new OutlierFilter<>(o.warmup(), o.maxSigma()));
+    }
+
     /** State, root mean square, parameters, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
     static double[] orekit(Case c, List<ForceModel> forces) {
-        var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), c.builder(forces));
+        var estimator = new BatchLSEstimator(c.method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), c.builder(forces));
         List<ObservedMeasurement<?>> all = c.measurements();
         estimator.setParametersConvergenceThreshold(c.threshold);
         estimator.setMaxIterations(12);
-        estimator.setMaxEvaluations(100);
+        estimator.setMaxEvaluations(20);
         for (var m : all) estimator.addMeasurement(m);
         try {
             var out = new ArrayList<Double>();
@@ -176,15 +183,28 @@ public final class EstimationParity {
             for (double x : PropagationParity.values(state.getPVCoordinates())) out.add(x);
             out.add(state.getMass());
             out.add(estimator.getOptimum().getRMS());
-            for (var list : List.of(estimator.getPropagationParametersDrivers(true), estimator.getMeasurementsParametersDrivers(true))) for (var d : list.getDrivers()) out.add(d.getValue());
+            // the drivers of the measurements hold what was tried last, so the point says what was found (NEW-9)
+            double[] point = estimator.getOptimum().getPoint().toArray();
+            int k = 6;
+            for (var list : List.of(estimator.getPropagationParametersDrivers(true), estimator.getMeasurementsParametersDrivers(true))) for (var d : list.getDrivers()) out.add(d.getReferenceValue() + d.getScale() * point[k++]);
             int size = out.size() - 3;
             double[][] covariance;
             try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
+            // Orekit keeps the estimates of the last orbit it tried, which a method may have rejected; only those of the result are compared
+            double[] residuals = estimator.getOptimum().getResiduals().toArray(), tried = new double[residuals.length];
+            var estimated = estimator.getLastEstimations();
+            int row = 0;
+            for (var m : estimated.keySet()) for (int j = 0; j < m.getDimension(); j++) tried[row++] = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED ? 0
+                : 0 - m.getBaseWeight()[j] * (estimated.get(m).getEstimatedValue()[j] - m.getObservedValue()[j]) / m.getTheoreticalStandardDeviation()[j];
+            Arrays.sort(residuals);
+            Arrays.sort(tried);
+            if (!Arrays.equals(residuals, tried)) return out.stream().mapToDouble(x -> x).toArray();
             for (var m : all) {
+                boolean outlier = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED;
                 double[] value = estimator.getLastEstimations().get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
                 for (int j = 0; j < 6; j++) out.add(j < value.length ? value[j] : Double.NaN);
-                for (int j = 0; j < 6; j++) out.add(j < value.length ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
+                for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
             return out.stream().mapToDouble(x -> x).toArray();
         } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
@@ -218,7 +238,7 @@ public final class EstimationParity {
     static double[] join(double[]... parts) { return Arrays.stream(parts).flatMapToDouble(Arrays::stream).toArray(); }
 
     static double[] rust(RustContext ctx, RustPropagation.Settings set, Case c, double area) {
-        Fit f = RustEstimation.fit(ctx, set, job(set, c, area), model(set, c), c.rust, c.threshold, 12);
+        Fit f = RustEstimation.fit(ctx, set, job(set, c, area), model(set, c), c.rust, c.method, c.threshold, 12, 20);
         if (f.iterations() < 0) return new double[] {Double.NaN, f.iterations()};
         return join(new double[] {f.iterations()}, f.state(), new double[] {f.rms()}, f.parameters(), f.covariance(), join(f.estimates()));
     }

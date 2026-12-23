@@ -1,5 +1,6 @@
-//! Batch least squares with a Gauss-Newton optimizer, as `BatchLSEstimator`.
+//! Batch least squares, as `BatchLSEstimator`.
 use super::{rounded, Guess, Model, Observation, Unfit};
+use crate::math::levenberg_marquardt::{minimize, Sample};
 use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve};
 use crate::propagation::{follow, Parameter, State};
 use crate::time::Epoch;
@@ -13,18 +14,29 @@ pub struct Fit {
     pub iterations: usize,
     /// What each observation should have been, and that less what was observed, over the standard deviation and times the weight.
     pub estimates: Vec<[f64; 6]>, pub residuals: Vec<[f64; 6]>,
-    /// Root mean square of the residuals.
+    /// Which observations are left out as outliers.
+    pub left_out: Vec<bool>,
+    /// Root mean square of the residuals of the others.
     pub rms: f64,
     /// Covariance of the position, velocity and parameters; `None` if the measurements do not determine them all.
     pub covariance: Option<Vec<Vec<f64>>>,
 }
 
+/// How to go from one orbit to a better one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Method { GaussNewton,
+    /// Better from far away.
+    LevenbergMarquardt }
+
+/// When to end: when no scaled unknown changes by more than `threshold`; or else in vain.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits { pub threshold: f64, pub iterations: usize, pub evaluations: usize }
+
 /// Columns depend on each other below this.
 const SINGULAR: f64 = 1e-11;
 
-/// Finds the orbit in GCRF that fits the observations best, starting from a first guess. Ends when no scaled unknown changes by
-/// more than `threshold`.
-pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observation], threshold: f64, max_iterations: usize) -> Result<Fit, Unfit> {
+/// Finds the orbit in GCRF that fits the observations best, starting from a first guess.
+pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
     let mut order: Vec<usize> = (0..observations.len()).collect();
     order.sort_by_key(|&i| observations[i].date);
     let (&first, &last) = order.first().zip(order.last()).ok_or(Unfit::NoMeasurements)?;
@@ -33,15 +45,16 @@ pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observati
     let unknowns = model.unknowns(guess);
     let mut point = vec![0.0; unknowns.len()];
     let mut batch = Batch { model, start, mass: guess[6], observations, coefficients: model.coefficients(), unknowns, forward, order, light: vec![0.0; observations.len()] };
+    let converged = |before: &[f64], now: &[f64]| now.iter().zip(before).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= limits.threshold;
+    if method == Method::LevenbergMarquardt {
+        let optimum = minimize(&point, limits.iterations, limits.evaluations, |iteration, point| batch.evaluate(iteration, point), converged)?;
+        return Ok(batch.finish(optimum.sample, optimum.iterations));
+    }
     let mut previous: Option<Vec<f64>> = None;
-    for iterations in 1..=max_iterations {
-        // Orekit turns scaled values into real ones, back, and once more
-        for (p, u) in point.iter_mut().zip(&batch.unknowns) { *p = rounded(*p, u); }
-        let values: Vec<f64> = point.iter().zip(&batch.unknowns).map(|(p, u)| u.value + u.scale * p).collect();
-        let mut evaluation = batch.evaluate(&values)?;
-        if previous.is_some_and(|before| point.iter().zip(before).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= threshold) {
-            return Ok(batch.finish(values, evaluation, iterations));
-        }
+    for iterations in 1..=limits.iterations.min(limits.evaluations) {
+        let mut evaluation = batch.evaluate(iterations, &point)?;
+        point.copy_from_slice(&evaluation.point);
+        if previous.is_some_and(|before| converged(&before, &point)) { return Ok(batch.finish(evaluation, iterations)); }
         previous = Some(point.clone());
         let mut step = vec![0.0; point.len()];
         if !least_squares(&mut evaluation.columns, &mut evaluation.residuals, &mut step, SINGULAR) { return Err(Unfit::Singular); }
@@ -60,22 +73,30 @@ struct Batch<'a> {
     light: Vec<f64>,
 }
 
-/// Residuals, and minus their derivatives with respect to each scaled unknown, in the order in which the observations are met.
-struct Evaluation { rows: Vec<(usize, usize)>, residuals: Vec<f64>, columns: Vec<Vec<f64>>, estimates: Vec<[f64; 6]> }
+/// Which value of which observation each residual belongs to, in the order in which they are met; which observations are left out; and what they should be.
+struct Seen { rows: Vec<(usize, usize)>, left_out: Vec<bool>, estimates: Vec<[f64; 6]> }
+type Evaluation = Sample<Seen>;
 
 impl Batch<'_> {
+    fn values(&self, point: &[f64]) -> Vec<f64> { point.iter().zip(&self.unknowns).map(|(p, u)| u.value + u.scale * p).collect() }
     fn state(&self, values: &[f64]) -> State { std::array::from_fn(|i| if i < 6 { values[i] } else { self.mass }) }
 
-    fn evaluate(&mut self, values: &[f64]) -> Result<Evaluation, Unfit> {
+    fn evaluate(&mut self, iteration: usize, scaled: &[f64]) -> Result<Evaluation, Unfit> {
+        // Orekit turns scaled values into real ones, back, and once more
+        let point: Vec<f64> = scaled.iter().zip(&self.unknowns).map(|(p, u)| rounded(*p, u)).collect();
+        let values = self.values(&point);
+
         // the orbit is wanted when the signals were at the satellite, as far as that is known
         let mut next: Vec<(Epoch, usize)> = self.order.iter().map(|&i| (self.observations[i].date.shifted(-self.light[i]), i)).collect();
         next.sort_by_key(|n| n.0);
         let ends = [next[0].0.shifted(-1.0), next[next.len() - 1].0.shifted(1.0)];
         let ends = if self.forward { ends } else { next.reverse(); [ends[1], ends[0]] };
 
-        let (state, (coefficients, biases)) = (self.state(values), values[6..].split_at(self.coefficients.len()));
+        let (state, (coefficients, biases)) = (self.state(&values), values[6..].split_at(self.coefficients.len()));
         let forces = self.model.forces(coefficients);
-        let mut e = Evaluation { rows: Vec::new(), residuals: Vec::new(), columns: vec![Vec::new(); values.len()], estimates: vec![[f64::NAN; 6]; self.observations.len()] };
+        let count = self.observations.len();
+        let seen = Seen { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
+        let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: seen };
         let mut lost = None;
         let dates: Vec<Epoch> = next.iter().map(|n| n.0).collect();
         follow(&forces, &self.coefficients, self.start, &state, ends, &self.model.steps(&state), &dates, |k, date, at| {
@@ -83,10 +104,17 @@ impl Batch<'_> {
             let o = &self.observations[i];
             let Some(estimate) = self.model.estimate(o, date, at.state, at.slope, biases) else { lost = lost.or(Some(i)); return };
             self.light[i] = o.date.since(date.shifted(estimate.dt));
+            let out = o.is_outlier(&estimate.value, iteration, None);
+            e.more.left_out[i] = out;
             let (matrix, slope) = (at.tangent.matrix(), at.tangent_slope.matrix());
             for (j, value) in estimate.value.into_iter().enumerate().take(o.quantity.width()) {
-                e.estimates[i][j] = value;
-                e.rows.push((i, j));
+                e.more.estimates[i][j] = value;
+                e.more.rows.push((i, j));
+                if out {
+                    e.residuals.push(0.0);
+                    for column in &mut e.columns { column.push(0.0); }
+                    continue;
+                }
                 e.residuals.push(0.0 - o.weight[j] * (value - o.value[j]) / o.sigma[j]);
                 for (c, (column, unknown)) in e.columns.iter_mut().zip(&self.unknowns).enumerate() {
                     let partial = if c < 6 { estimate.along(j, matrix.map(|row| row[c]), slope.map(|row| row[c])) }
@@ -98,15 +126,18 @@ impl Batch<'_> {
         lost.map_or(Ok(e), |i| Err(Unfit::Measurement(i)))
     }
 
-    fn finish(&self, values: Vec<f64>, e: Evaluation, iterations: usize) -> Fit {
+    fn finish(&self, e: Evaluation, iterations: usize) -> Fit {
+        let values = self.values(&e.point);
+        let Seen { rows, left_out, estimates } = e.more;
         let mut residuals = vec![[f64::NAN; 6]; self.observations.len()];
-        for (&(i, j), r) in e.rows.iter().zip(&e.residuals) { residuals[i][j] = -r; }
+        for (&(i, j), r) in rows.iter().zip(&e.residuals) { residuals[i][j] = if left_out[i] { f64::NAN } else { -r }; }
         let sum = e.residuals.iter().fold(0.0, |sum, r| sum + r * r);
+        let used = rows.iter().filter(|r| !left_out[r.0]).count();
         let mut covariance = identity(values.len());
         let determined = solve(&mut normal(&e.columns), &mut covariance, SINGULAR);
         for (row, a) in covariance.iter_mut().zip(&self.unknowns) { for (c, b) in row.iter_mut().zip(&self.unknowns) { *c *= a.scale * b.scale; } }
-        Fit { state: self.state(&values), parameters: values[6..].to_vec(), iterations, estimates: e.estimates, residuals,
-            rms: (sum / e.residuals.len() as f64).sqrt(), covariance: determined.then_some(covariance) }
+        Fit { state: self.state(&values), parameters: values[6..].to_vec(), iterations, estimates, residuals,
+            rms: (sum / used as f64).sqrt(), left_out, covariance: determined.then_some(covariance) }
     }
 }
 
@@ -135,7 +166,7 @@ mod tests {
     const MU: f64 = 3.986004415e14;
     const TRUE: State = [7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0];
 
-    fn try_fit(measurements: usize) -> Result<Fit, Unfit> {
+    fn try_fit(measurements: usize, method: Method) -> Result<Fit, Unfit> {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, forces, start) = (Earth { utc, eop: Eop::EMPTY }, Forces { mu: MU, ..Forces::default() }, Epoch::J2000);
         let wgs84 = Ellipsoid { radius: 6378137.0, flattening: 1.0 / 298.257223563 };
@@ -147,22 +178,24 @@ mod tests {
             let satellite = Satellite { date, position: Vector3::new(state[0], state[1], state[2]), velocity: Vector3::new(state[3], state[4], state[5]), acceleration: Vector3::ZERO, mu: MU };
             let observer = Observer::new(wgs84, 0.5, i as f64, 100.0);
             let [a, b] = measure(kind, &earth, &observer, &satellite, date).unwrap();
-            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], bias: [None; 6] }
+            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], bias: [None; 6], outlier: None }
         }).collect();
         let guess = std::array::from_fn(|i| TRUE[i] + [900.0, -500.0, 700.0, 0.5, -0.8, 0.3, 0.0][i]);
         let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, biases: &[] };
-        fit(&model, start, &guess, &observations, 1e-6, 9)
+        fit(&model, start, &guess, &observations, method, Limits { threshold: 1e-6, iterations: 9, evaluations: 30 })
     }
 
     #[test]
     fn finds_the_orbit_that_was_observed() {
-        let fit = try_fit(20).unwrap();
-        for i in 0..6 { assert!((fit.state[i] - TRUE[i]).abs() < [1e-2, 1e-5][i / 3], "{:?}", fit.state); }
-        assert!(fit.rms < 1e-2);
-        let covariance = fit.covariance.unwrap();
-        assert!((0..6).all(|i| covariance[i][i] > 0.0));
+        for method in [Method::GaussNewton, Method::LevenbergMarquardt] {
+            let fit = try_fit(20, method).unwrap();
+            for i in 0..6 { assert!((fit.state[i] - TRUE[i]).abs() < [1e-2, 1e-5][i / 3], "{:?}", fit.state); }
+            assert!(fit.rms < 1e-2);
+            let covariance = fit.covariance.unwrap();
+            assert!((0..6).all(|i| covariance[i][i] > 0.0));
+        }
     }
 
     #[test]
-    fn nothing_observed() { assert!(matches!(try_fit(0), Err(Unfit::NoMeasurements))); }
+    fn nothing_observed() { assert!(matches!(try_fit(0, Method::GaussNewton), Err(Unfit::NoMeasurements))); }
 }

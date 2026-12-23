@@ -27,7 +27,7 @@ attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPoint
 estimation/measurements: Range=.6 RangeRate=.6 AngularAzEl=.6 AngularRaDec=.6 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.3 PositionMeasurement=.7 PVMeasurement=.6
 estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8
 estimation/leastsquares: BatchLSEstimator=.5 AbstractBatchLSModel=.6 BatchLSModel=.5 MeasurementHandler=.7
-estimation/measurements/modifiers: Bias
+estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter
 estimation/sequential: KalmanEstimator=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise MeasurementDecorator
 ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.7 ShortTermEncounter2DPOCMethodType
   AbstractShortTermEncounter2DPOCMethod=.2

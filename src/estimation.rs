@@ -3,11 +3,12 @@
 mod batch;
 mod filter;
 pub mod initial;
-pub use batch::{fit, Fit};
+pub use batch::{fit, Fit, Limits, Method};
 pub use filter::{Filter, Filtered};
 
 use crate::atmosphere::Drag;
 use crate::frames::Earth;
+use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
 use crate::measurements::{estimate, Kind, Observer, Satellite};
 use crate::propagation::{Failure, Forces, Parameter, Snapshot, State, Steps, Sunlight};
@@ -20,6 +21,20 @@ pub enum Quantity {
     /// In GCRF, as from a navigation receiver.
     Position,
     PositionVelocity,
+}
+
+impl Observation {
+    /// Whether to leave the measurement out, given its estimate, how many iterations or measurements there have been, and the expected standard deviations over those of the measurement.
+    fn is_outlier(&self, estimate: &[f64; 6], count: usize, expected: Option<&[f64]>) -> bool {
+        self.outlier.is_some_and(|f| f.expected == expected.is_some() && count > f.after && (0..self.quantity.width()).any(|j| {
+            let sigma = expected.map_or(self.sigma[j], |e| e[j] * self.sigma[j]);
+            (self.value[j] - estimate[j]).abs() > f.deviations * sigma
+        }))
+    }
+}
+
+impl From<Stopped> for Unfit {
+    fn from(s: Stopped) -> Self { match s { Stopped::TooManyIterations | Stopped::TooManyEvaluations => Self::TooManyIterations, _ => Self::Stuck } }
 }
 
 impl Quantity {
@@ -57,6 +72,15 @@ pub struct Observation {
     pub weight: [f64; 6],
     /// Number of the bias in each value, if one is to be found.
     pub bias: [Option<usize>; 6],
+    pub outlier: Option<Outlier>,
+}
+
+/// When a measurement is left out: if it is further from its estimate than so many standard deviations, after so many iterations of a fit or measurements of a filter.
+#[derive(Clone, Copy, Debug)]
+pub struct Outlier {
+    pub deviations: f64, pub after: usize,
+    /// For a filter: with the standard deviations that it expects of the difference, not those of the measurement. A fit then ignores this.
+    pub expected: bool,
 }
 
 /// A first guess of a parameter, and the size of a small change of it.
@@ -84,8 +108,10 @@ pub enum Unfit {
     Measurement(usize),
     /// The measurements do not determine the orbit.
     Singular,
-    /// The largest number of iterations was reached.
+    /// The largest number of iterations or evaluations was reached.
     TooManyIterations,
+    /// The method cannot go on: something is not a number, or does not allow the accuracy.
+    Stuck,
     NoMeasurements,
 }
 

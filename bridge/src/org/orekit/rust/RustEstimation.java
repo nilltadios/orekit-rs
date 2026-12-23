@@ -14,10 +14,10 @@ import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Orbit determination with a numerical propagator in Cartesian coordinates: {@link #fit} is the counterpart of {@code BatchLSEstimator}
- * with a {@code GaussNewtonOptimizer}, {@link #filter} that of {@code KalmanEstimator} with {@code ConstantProcessNoise}.
+ * with a {@code GaussNewtonOptimizer} or a {@code LevenbergMarquardtOptimizer}, {@link #filter} that of {@code KalmanEstimator} with {@code ConstantProcessNoise}.
  */
 public final class RustEstimation {
-    private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT, ADDRESS, ADDRESS));
+    private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     private RustEstimation() { }
@@ -26,8 +26,14 @@ public final class RustEstimation {
      * What was measured, as for Orekit's measurements.
      * @param kind null for a position in GCRF or, with six values, position and velocity; then station and axes are not used
      * @param bias number of the bias in each value, as with the modifier {@code Bias}, or -1
+     * @param outlier when to leave the measurement out, or null for never
      */
-    public record Observation(Kind kind, boolean twoWay, AbsoluteDate date, GeodeticPoint station, Rotation axes, double[] value, double[] sigma, double[] weight, int[] bias) { }
+    public record Observation(Kind kind, boolean twoWay, AbsoluteDate date, GeodeticPoint station, Rotation axes, double[] value, double[] sigma, double[] weight, int[] bias, Outlier outlier) { }
+
+    /** The counterpart of {@code OutlierFilter} or, if {@code dynamic}, of {@code DynamicOutlierFilter}. */
+    public record Outlier(int warmup, double maxSigma, boolean dynamic) { }
+
+    public enum Method { GAUSS_NEWTON, LEVENBERG_MARQUARDT }
 
     /**
      * What to look for besides the orbit, and how to integrate.
@@ -43,9 +49,9 @@ public final class RustEstimation {
 
     /**
      * @param iterations or why there is no result: -1 no propagation, -2 a signal cannot be followed, -3 the measurements do not
-     * determine the orbit, -4 too many iterations, -5 no measurements or unknown biases
+     * determine the orbit, -4 too many iterations, -5 no measurements or unknown biases, -6 the method is stuck
      * @param parameters drag coefficient, reflection coefficient and biases, as far as they were looked for
-     * @param estimates six estimated values and six weighted residuals for each measurement
+     * @param estimates six estimated values and six weighted residuals for each measurement, which are not numbers if it is left out
      * @param covariance of position, velocity and parameters, by rows
      */
     public record Fit(int iterations, double[] state, double[] parameters, double[][] estimates, double rms, double[] covariance) { }
@@ -55,13 +61,13 @@ public final class RustEstimation {
      * @param guess gives the first orbit and its mass, and the areas and coefficients for sunlight and drag
      * @param threshold of {@code setParametersConvergenceThreshold}
      */
-    public static Fit fit(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, double threshold, int maxIterations) {
+    public static Fit fit(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Method method, double threshold, int maxIterations, int maxEvaluations) {
         int n = all.size(), k = model.parameters();
         int[] iterations = new int[1];
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + k + (6 + k) * (6 + k)), 8);
             var result = RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                iterations[0] = (int) FIT.invokeExact(c.handle, s, job, wanted, given, threshold, maxIterations, out, summary);
+                iterations[0] = (int) FIT.invokeExact(c.handle, s, job, wanted, given, method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
                 return 0;
             });
             double[] numbers = summary.toArray(JAVA_DOUBLE);
@@ -109,15 +115,17 @@ public final class RustEstimation {
         int n = all.size();
         MemorySegment items = RustMeasurements.write(arena, all.stream().map(o -> new Measurement(o.kind == null ? Kind.RANGE : o.kind, o.twoWay, o.date, o.date, PVCoordinates.ZERO,
             o.station == null ? new GeodeticPoint(0, 0, 0) : o.station, o.value[0], o.axes == null ? Rotation.IDENTITY : o.axes)).toList());
-        MemorySegment observed = arena.allocate(176L * n, 8), given = arena.allocate(24, 8);
+        MemorySegment observed = arena.allocate(184L * n, 8), given = arena.allocate(24, 8);
         for (int i = 0; i < n; i++) {
             Observation o = all.get(i);
             double[][] three = {o.value, o.sigma, o.weight};
-            for (int j = 0; j < 3; j++) MemorySegment.copy(three[j], 0, observed, JAVA_DOUBLE, 176L * i + 48 * j, three[j].length);
+            for (int j = 0; j < 3; j++) MemorySegment.copy(three[j], 0, observed, JAVA_DOUBLE, 184L * i + 48 * j, three[j].length);
             int[] bias = Arrays.copyOf(o.bias, 8);
             Arrays.fill(bias, o.bias.length, 6, -1);
             bias[6] = o.kind == null ? o.value.length : 0;
-            MemorySegment.copy(bias, 0, observed, JAVA_INT, 176L * i + 144, 8);
+            if (o.outlier != null) bias[7] = o.outlier.dynamic ? -1 - o.outlier.warmup : o.outlier.warmup;
+            MemorySegment.copy(bias, 0, observed, JAVA_INT, 184L * i + 144, 8);
+            observed.set(JAVA_DOUBLE, 184L * i + 176, o.outlier == null ? 0 : o.outlier.maxSigma);
         }
         given.set(JAVA_LONG, 0, n);
         given.set(ADDRESS, 8, items);

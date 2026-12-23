@@ -3,16 +3,17 @@ use super::measurements::Measurement;
 use super::{Context, Job, Settings, Shared};
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
-use crate::estimation::{fit, Filter, Guess, Model, Observation, Quantity, Unfit};
+use crate::estimation::{fit, Filter, Guess, Limits, Method, Model, Observation, Outlier, Quantity, Unfit};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use std::slice;
 
 /// Observed values, their standard deviations and weights, and the numbers of their biases, or -1. `direct` is 0 for a
-/// measurement from a station, 3 for a position in GCRF, 6 for position and velocity.
+/// measurement from a station, 3 for a position in GCRF, 6 for position and velocity. `deviations` is that of an [`Outlier`], or 0 for none; `after` is negative if it is that of a filter
+/// with expected deviations, and then stands for -1 - `after`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, unused: i32 }
+pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, after: i32, deviations: f64 }
 
 /// Scale of positions, the error allowed in a step, whether to find the drag and reflection coefficients, and how many biases to
 /// find, with a first guess and the scale of each.
@@ -39,7 +40,8 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
         };
         let bias = o.bias.map(|b| usize::try_from(b).ok());
         if bias.iter().flatten().any(|&b| b >= biases.len()) { return None; }
-        Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, bias })
+        let outlier = (o.deviations > 0.0).then(|| Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
+        Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, bias, outlier })
     }).collect();
     let Some(observations) = observations else { return -5 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job)) else { return -1 };
@@ -48,9 +50,9 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
 }
 
 /// -1 if there is no propagation, -2 if a signal cannot be followed, -3 if the measurements do not determine the orbit, -4 after too
-/// many iterations, -5 for unknown measurements or biases or no measurements.
+/// many iterations, -5 for unknown measurements or biases or no measurements, -6 if the method is stuck.
 fn code(e: Unfit) -> i32 {
-    match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5 }
+    match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5, Unfit::Stuck => -6 }
 }
 
 /// Writes numbers one after the other; those missing are not a number.
@@ -62,17 +64,20 @@ fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
 /// The orbit that fits measurements best: replaces the state of the job, whose end and tolerances are not used. With k coefficients and
 /// biases, `summary` gets the root mean square of the residuals, the coefficients and biases, and the covariance by rows, which is
 /// not a number if the measurements do not determine everything; `estimates` gets six estimated values and six residuals for each measurement.
+/// The residuals of outliers are not numbers. `method` is 0 for Gauss-Newton and 1 for Levenberg-Marquardt.
 /// Returns the number of iterations or an error, see `code`.
 /// # Safety
 /// The pointers must point to as many items as are counted, `estimates` to one for each measurement, and `summary` to
 /// 1 + k + (6 + k)^2 numbers.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut Job, wanted: &Wanted, given: &Observations, threshold: f64, iterations: i32,
+pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut Job, wanted: &Wanted, given: &Observations, method: i32, threshold: f64, iterations: i32, evaluations: i32,
     estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+    let method = if method == 0 { Method::GaussNewton } else { Method::LevenbergMarquardt };
+    let limits = Limits { threshold, iterations: iterations.max(0) as usize, evaluations: evaluations.max(0) as usize };
     let mut state = job.state;
     let result = unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
-        let f = match fit(model, job.start, &job.state, observations, threshold, iterations.max(0) as usize) { Ok(f) => f, Err(e) => return code(e) };
+        let f = match fit(model, job.start, &job.state, observations, method, limits) { Ok(f) => f, Err(e) => return code(e) };
         state = f.state;
         for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
         let k = f.parameters.len();

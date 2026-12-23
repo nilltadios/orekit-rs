@@ -24,6 +24,8 @@ pub struct Filter<'a> {
 pub struct Filtered {
     /// What the measurement should have been, by the orbit before and after the correction.
     pub predicted: [f64; 6], pub corrected: [f64; 6],
+    /// Whether it was left out as an outlier.
+    pub left_out: bool,
 }
 
 impl<'a> Filter<'a> {
@@ -78,17 +80,24 @@ impl<'a> Filter<'a> {
         let mut difference = product(&sight, &by_transposed(&covariance, &sight, dot));
         for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
 
-        let mut gain = product(&sight, &covariance);
-        if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
-        let gain = transposed(&gain);
-        let innovation: Vec<f64> = (0..width).map(|j| (o.value[j] - predicted[j]) / o.sigma[j]).collect();
-        let mut rest = product(&gain, &sight);
-        for (i, row) in rest.iter_mut().enumerate() {
-            for x in &mut *row { *x = -*x; }
-            row[i] += 1.0;
+        let expected: Vec<f64> = (0..width).map(|j| difference[j][j].sqrt()).collect();
+        let left_out = o.is_outlier(&predicted, self.count + 1, None) || o.is_outlier(&predicted, self.count + 1, Some(&expected));
+        let mut change = vec![0.0; self.unknowns.len()];
+        if !left_out {
+            let mut gain = product(&sight, &covariance);
+            if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+            let gain = transposed(&gain);
+            let innovation: Vec<f64> = (0..width).map(|j| (o.value[j] - predicted[j]) / o.sigma[j]).collect();
+            for (c, row) in change.iter_mut().zip(&gain) { *c = dot_by_four(row, &innovation); }
+            let mut rest = product(&gain, &sight);
+            for (i, row) in rest.iter_mut().enumerate() {
+                for x in &mut *row { *x = -*x; }
+                row[i] += 1.0;
+            }
+            let from_noise = by_transposed(&gain, &gain, dot_by_four);
+            covariance = by_transposed(&product(&rest, &covariance), &rest, dot_by_four);
+            for (row, noise) in covariance.iter_mut().zip(from_noise) { for (c, n) in row.iter_mut().zip(noise) { *c += n; } }
         }
-        let covariance = by_transposed(&product(&rest, &covariance), &rest, dot_by_four);
-        let from_noise = by_transposed(&gain, &gain, dot_by_four);
 
         for i in 0..6 {
             self.unknowns[i].value = state[i];
@@ -96,18 +105,18 @@ impl<'a> Filter<'a> {
         }
         let known = 6 + coefficients.len();
         let mut values = Vec::with_capacity(self.point.len());
-        for (i, (x, u)) in self.point.iter_mut().zip(&self.unknowns).enumerate() {
-            let moved = *x + dot_by_four(&gain[i], &innovation);
+        for (i, ((x, u), c)) in self.point.iter_mut().zip(&self.unknowns).zip(change).enumerate() {
+            let moved = *x + c;
             *x = rounded(moved, u);
             // Orekit rounds once more when it makes a propagator
             values.push(u.value + u.scale * if i < known { *x } else { moved });
         }
         state[..6].copy_from_slice(&values[..6]);
         self.parameters = values.split_off(6);
-        self.covariance = covariance.iter().zip(from_noise).map(|(a, b)| a.iter().zip(b).map(|(a, b)| a + b).collect()).collect();
+        self.covariance = covariance;
         (self.date, self.state, self.count) = (date, state, self.count + 1);
         let corrected = model.estimate(o, date, &state, &[0.0; 7], &self.parameters[coefficients.len()..]).map_or([f64::NAN; 6], |e| e.value);
-        Ok(Filtered { predicted, corrected })
+        Ok(Filtered { predicted, corrected, left_out })
     }
 }
 
@@ -135,7 +144,7 @@ mod tests {
         for i in 1..20 {
             let date = start.shifted(300.0 * i as f64);
             let state = propagate(&forces, Variables::Cartesian, start, &truth, date, &steps, &[], |_, _| {}).unwrap().y;
-            let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], bias: [None; 6] };
+            let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], bias: [None; 6], outlier: None };
             filter.update(&observation).unwrap();
             assert_eq!(filter.date(), date);
             if i > 10 { for j in 0..6 { assert!((filter.state()[j] - state[j]).abs() < [0.5, 5e-4][j / 3], "{i} {j}"); } }

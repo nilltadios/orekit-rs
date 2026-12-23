@@ -1307,6 +1307,44 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Fits from 12 noisy pairs of angles of one station with a bias of both, until one ends after a step that the optimizer rejects. */
+    static void rejectedStep() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var satellite = new ObservableSatellite(0);
+        for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+        double[] one = {1, 1}, sigma = {1e-3, 1e-3}, zero = {0, 0}, scale = {1e-3, 1e-3}, least = {-1, -1};
+        for (int seed = 0; seed < 100; seed++) {
+            var r = new SplittableRandom(seed);
+            var first = new PVCoordinates(truth.getPosition().add(new Vector3D(3e5 * r.nextDouble(), 3e5 * r.nextDouble(), 3e5 * r.nextDouble())), truth.getVelocity());
+            var builder = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(first, gcrf, start, truth.getMu()), 1));
+            var estimator = new BatchLSEstimator(new org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer(), builder);
+            estimator.setMaxIterations(100);
+            estimator.setMaxEvaluations(100);
+            estimator.setParametersConvergenceThreshold(0);
+            for (int i = 0; i < 12; i++) {
+                var station = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(0.5, i % 3, 100), "station " + i % 3));
+                AbsoluteDate date = start.shiftedBy(60 * i);
+                for (var d : station.getParametersDrivers()) d.setReferenceDate(start);
+                double[] value = new AngularAzEl(station, date, zero, sigma, one, satellite)
+                    .estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(truth.shiftedBy(60 * i))}).getEstimatedValue();
+                var seen = new AngularAzEl(station, date, new double[] {value[0] + 2e-3 * r.nextDouble(), value[1] + 2e-3 * r.nextDouble()}, sigma, one, satellite);
+                var bias = new Bias<AngularAzEl>(new String[] {"azimuth bias", "elevation bias"}, zero, scale, least, one);
+                for (var d : bias.getParametersDrivers()) d.setSelected(true);
+                seen.addModifier(bias);
+                estimator.addMeasurement(seen);
+            }
+            try { estimator.estimate(); } catch (OrekitException e) { continue; }
+            double found = estimator.getOptimum().getPoint().getEntry(6) * scale[0], told = estimator.getMeasurementsParametersDrivers(true).getDrivers().get(0).getValue();
+            if (found == told) continue;
+            System.out.printf("NEW-9  fit %d: azimuth bias in the optimum %.17g, by its driver %.17g%n", seed, found, told);
+            return;
+        }
+        System.out.println("NEW-9  no fit ended after a rejected step");
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1332,6 +1370,7 @@ public final class UpstreamFindings {
         resonance();
         jacobi();
         shortPeriods();
+        rejectedStep();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
