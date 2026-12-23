@@ -164,6 +164,14 @@ gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Dat
 gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
 gnss/rflink/gps: SubFrame SubFrame1 SubFrame2 SubFrame3 SubFrame45 SubFrame4A SubFrame4A0 SubFrame4A1 SubFrame4B SubFrame4C SubFrame4D SubFrame4E SubFrame5B SubFrameAlmanac SubFrameDummyAlmanac
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
+propagation/relative: AbstractRelativeProvider RelativeProvider=.7
+propagation/relative/clohessywiltshire: ClohessyWiltshireEquations ClohessyWiltshireMatrices ClohessyWiltshireProvider ClohessyWiltshireRendezVous
+propagation/relative/yamanakaankersen: YamanakaAnkersenEquations YamanakaAnkersenMatrices YamanakaAnkersenProvider YamanakaAnkersenRendezVous
+propagation/relative/maneuver: AbstractRelativeManeuver=.4 ClohessyWiltshireManeuver YamanakaAnkersenManeuver
+control/relative: RelativeManeuverComputer=.8
+control/relative/forced: AbstractForcedMotion CircularMotion CustomMotion ForcedMotion LinearMotion TearDropMotion
+control/relative/natural: AbstractNaturalCircumnavigation CWNaturalCircumnavigation CoEllipticNaturalCircumnavigation NaturalCircumnavigation
+control/relative/theories: CWTheory YATheory RPOTheory
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
 """
 

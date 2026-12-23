@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of written RINEX files, and of models of the Earth's environment notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of written RINEX files, of models of the Earth's environment, and of relative motion notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -15,6 +15,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   [[ $test == InitialOrbit ]] && cases=3000
   [[ $test == Crd ]] && cases=1000
+  [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -295,4 +296,32 @@ try EarthModels $m "if month > 6 {" "if month > 7 {"
 try EarthModels $m "/ (x(b.start) - x(a.start))) + a.flux" "/ b.start.since(a.start)) + b.flux"
 try EarthModels $m "date.since(a.start) < b.start.since(date)" "date.since(a.start) < 1.3e6"
 try EarthModels $m "sum / 81.0" "sum * (1.0 / 81.0)"
+m=src/relative/mod.rs
+try RelativeMotion $m "6.0 * (s - nt)" "6.0 * s - 6.0 * nt"
+try RelativeMotion $m "(1.0 / n) * (4.0 * s - 3.0 * nt)" "(4.0 * s - 3.0 * nt) / n"
+try RelativeMotion $m "3.0 * r * r * j" "3.0 * (r * r) * j"
+try RelativeMotion $m "3.0 * e * s0 * (1.0 / r0 + 1.0 / (r0 * r0))" "3.0 * e * s0 * (1.0 + 1.0 / r0) / r0"
+try RelativeMotion $m "row.map(|x| x * (1.0 / (1.0 - e * e)))" "row.map(|x| x / (1.0 - e * e))"
+try RelativeMotion $m "product(&after, &product(&self.plane, &before))" "product(&product(&after, &self.plane), &before)"
+try RelativeMotion $m "+ v.scale(1.0 / (k2 * r0))" "+ v.scale(1.0 / k2 / r0)"
+try RelativeMotion $m "let turn = sin(nu - nu0);" "let turn = sin(nu) * cos(nu0) - cos(nu) * sin(nu0);"
+try RelativeMotion $m "if turn == 0.0 || determinant == 0.0 { return None; }" ""
+try RelativeMotion $m "if mu_a > 0.0 {" "if true {"
+try RelativeMotion $m "Theory::YamanakaAnkersen => target.true_anomaly() };" "Theory::YamanakaAnkersen => self.target };"
+try RelativeMotion $m "before = arriving;" "before = leaving;"
+try RelativeMotion $m "if from == to { return Some(s); }" ""
+try RelativeMotion $m "let last = targets[1].keplerian()?;" "let last = targets[0].keplerian()?;"
+try RelativeMotion src/lof.rs "c.value() == 0.0) {" "c.value() == 7.0) {"
+m=src/relative/paths.rs
+try RelativeMotion $m "first.position + hop.scale(i as f64)" "last.position - hop.scale(steps - i as f64)"
+try RelativeMotion $m "if self.retrograde { places.reverse(); }" "if self.retrograde { places[1..].reverse(); }"
+try RelativeMotion $m "w.date.shifted(i as f64 * self.period)" "w.date.shifted((i + 1) as f64 * self.period)"
+try RelativeMotion $m "Vector3::PLUS_J.scale(-self.radius * c)" "Vector3::PLUS_J.scale(self.radius * c)"
+try RelativeMotion $m "&& self.turn.abs() >= self.maneuver.abs()" "&& self.turn.abs() > 1.05 * self.maneuver.abs()"
+try RelativeMotion $m "-c - 1.5 * a * s" "-c - a * s"
+try RelativeMotion $m "0.06640133543139791" "0.0664013354313979"
+try RelativeMotion $m ".apply(velocity).scale(1.0 / sin_cos(inclination).1)" ".apply(velocity.scale(1.0 / sin_cos(inclination).1))"
+try RelativeMotion $m "quadrant < 1.5 * PI" "quadrant < 1.4 * PI"
+try RelativeMotion $m "2.0 * b / (2.0 * target.a)" "b / target.a * 1.0000000000000002"
+try RelativeMotion $m "+ along / target.a" "+ along / (target.a - drift)"
 exit $missed

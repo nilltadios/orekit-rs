@@ -31,6 +31,7 @@ F113 and F114 are about messages of receivers and correction services: a field w
 F115 to F118 are about subframes of GPS: the port copies them.
 NEW-1 to NEW-8 are about writing RINEX files: the port copies them, but gives an error instead of the exceptions of NEW-5 and NEW-7.
 NEW-9 to NEW-11 are about models of the Earth's environment: the port copies NEW-9, refuses the tables of NEW-10, and never has the mean of NEW-11.
+NEW-12 and NEW-13 are about ways of a chaser around its target: the port gives only the position and velocity of NEW-12, and copies NEW-13.
 
 ## Affects results
 
@@ -457,6 +458,15 @@ and for mixed files it writes that line without multiplying. A range of 20,000 k
 (section on the message IM201) defines the vertical electron content with "fully normalized associated Legendre functions";
 `SsrVtecIonosphericModel` uses `LegendrePolynomials`, which are not normalized. With C00 = 10 and C20 = 5 TECU the content above the pole is
 15.00 instead of 21.18 TECU.
+
+**NEW-12. The chaser of `CWNaturalCircumnavigation` leaves its target when its orbit is shifted.** `getChaserOrbit` keeps the acceleration that a chaser
+standing still in the turning axes would have as a non-Keplerian acceleration, up to 8e-5 m/s² for 200 m. Its way is closed: a
+`KeplerianPropagator` brings it back to 200 m behind the target after one revolution. `shiftedBy` brings it to 4148 m.
+
+**NEW-13. An offset across the orbit changes the size of the way of `CoEllipticNaturalCircumnavigation`.** The chaser gets the argument of perigee of
+the target although its node differs, so that its perigee has another direction in space. For a geosynchronous target with an eccentricity of 0.001, a
+radial extent of 100 m and an offset of 1000 m, the radial extent becomes 135 m for an inclination of 0.01 rad. For an inclination of 0 it is 45.7 km
+with an offset of 10 m, and the orbit is NaN without an offset.
 
 ## Small or internal
 

@@ -1,5 +1,7 @@
 package org.orekit.rust;
 
+import org.orekit.control.relative.natural.CoEllipticNaturalCircumnavigation;
+import org.orekit.control.relative.natural.CWNaturalCircumnavigation;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -1808,6 +1810,30 @@ public final class UpstreamFindings {
         activity.getAverageFlux(last.shiftedBy(-3600));
         System.out.println("NEW-11 mean flux 40 days before the last month: " + first + "; the same again after asking for an hour earlier: " + attempt(() -> activity.getAverageFlux(last)));
     }
+    static void relativeMotion() {
+        Frame frame = FramesFactory.getGCRF();
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        KeplerianOrbit target = new KeplerianOrbit(1e7, 0, 0.9, 1, 2, 0.5, PositionAngleType.TRUE, frame, date, mu);
+        Orbit chaser = new CWNaturalCircumnavigation(target, date, 200, 0).getChaserOrbit();
+        Orbit same = new CartesianOrbit(new PVCoordinates(chaser.getPosition(), chaser.getVelocity()), frame, date, mu);
+        double revolution = target.getKeplerianPeriod();
+        Vector3D there = target.shiftedBy(revolution).getPosition();
+        System.out.printf("NEW-12 chaser on a closed way 200 m behind its target; one revolution later, by shiftedBy: %.0f m; from the same position and velocity: %.0f m%n",
+            chaser.shiftedBy(revolution).getPosition().distance(there), same.shiftedBy(revolution).getPosition().distance(there));
+
+        for (double[] c : new double[][] {{0.9, 1000}, {0.1, 1000}, {0.01, 1000}, {0, 10}, {0, 0}}) {
+            KeplerianOrbit t = new KeplerianOrbit(4.2164e7, 0.001, c[0], 1, 2, 0.5, PositionAngleType.TRUE, frame, date, mu);
+            Orbit around = new CoEllipticNaturalCircumnavigation(t, 100, c[1], 0, 0, 1).getChaserOrbit();
+            double high = 0;
+            for (int i = 0; i < 360; i++) {
+                PVCoordinates pv = t.shiftedBy(i * t.getKeplerianPeriod() / 360).getPVCoordinates();
+                double x = LOFType.QSW.transformFromInertial(date, pv).transformPosition(around.shiftedBy(i * t.getKeplerianPeriod() / 360).getPosition()).getX();
+                high = Double.isNaN(x) ? x : FastMath.max(high, FastMath.abs(x));
+            }
+            System.out.printf("NEW-13 way around a target with inclination %.2f rad, radial extent 100 m and %.0f m across: radial extent %.0f m%n", c[0], c[1], high);
+        }
+    }
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1846,6 +1872,7 @@ public final class UpstreamFindings {
         subFrames();
         writers();
         earthModels();
+        relativeMotion();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
