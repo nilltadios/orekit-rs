@@ -1,7 +1,7 @@
 //! Satellites seen from stations on the ground: azimuth, elevation, range and range rate, as computed by Orekit's
 //! `TopocentricFrame` below the exact Earth-fixed frame.
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, Spin, StaticTransform, Transform};
+use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, FullTransform, Spin, StaticTransform, Transform};
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::roots::{solve_to, Accuracy};
 use crate::math::{Convention, Rotation, Vector3};
@@ -73,6 +73,9 @@ impl Station {
     pub fn state(&self, to_ground: &Transform) -> (Vector3, Vector3) {
         to_ground.then(&Transform { translation: self.offset, velocity: Vector3::ZERO, spin: self.at_rest().spin }).inverse().position_velocity(Vector3::ZERO, Vector3::ZERO)
     }
+
+    /// The same with the acceleration.
+    pub fn full_state(&self, to_ground: &FullTransform) -> [Vector3; 3] { to_ground.then(&self.frame().into()).inverse().apply([Vector3::ZERO; 3]) }
 
     /// East, north and zenith coordinates of a position.
     pub fn local(&self, p: Vector3) -> Vector3 { self.rotation.apply(self.offset + p) }

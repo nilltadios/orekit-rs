@@ -86,18 +86,21 @@ public final class LocalFramesParity {
                 GeodeticPoint p = ShapesParity.point(r);
                 var pv = new TopocentricFrame(shape, p, "station").getPVCoordinates(date, gcrf);
                 stations.dates().add(date);
-                stations.orekit().add(BodyFramesParity.join(pv.getPosition(), pv.getVelocity()));
+                stations.orekit().add(BodyFramesParity.join(pv.getPosition(), pv.getVelocity(), pv.getPosition(), pv.getVelocity(), pv.getAcceleration()));
                 stations.rust().add(RustBodyFrames.station(context, shape.getEquatorialRadius(), shape.getFlattening(), p.getLatitude(), p.getLongitude(), p.getAltitude(), List.of(date))[0]);
 
                 Reference reference = Reference.values()[i % 6];
                 var frame = new LocalMagneticFieldFrame(gcrf, orekit, LocalMagneticFieldFrame.LOFBuilderVector.valueOf(reference.name()), itrf);
                 Vector3D x = new Vector3D(6.5e6 + 3e7 * r.nextDouble() * r.nextDouble(), ShapesParity.unit(r)), v = new Vector3D(7000, ShapesParity.unit(r), 10, x.normalize().orthogonal());
                 magnetic.dates().add(date);
-                magnetic.orekit().add(BodyFramesParity.join(frame.rotationFromInertial(date, new PVCoordinates(x, v))));
-                magnetic.rust().add(RustBodyFrames.magneticAxes(context, field, reference, List.of(date), BodyFramesParity.join(x, v))[0]);
+                Vector3D a = i % 2 == 0 ? Vector3D.ZERO : new Vector3D(-3.986e14 / x.getNorm2Sq() / x.getNorm(), x);
+                var pva = new PVCoordinates(x, v, a);
+                Transform t = frame.transformFromInertial(date, pva);
+                magnetic.orekit().add(BodyFramesParity.join(t.getRotation(), t.getRotationRate(), t.getRotationAcceleration(), t.getTranslation(), t.getVelocity(), t.getAcceleration()));
+                magnetic.rust().add(RustBodyFrames.magneticFrames(context, field, reference, List.of(date), BodyFramesParity.join(x, v, a))[0]);
             }
-            stations.compare("stations on the Earth in GCRF");
-            magnetic.compare("axes along the magnetic field");
+            stations.compare("stations on the Earth in GCRF, with acceleration");
+            magnetic.compare("frames along the magnetic field");
         }
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
         System.exit(BodyFramesParity.failures == 0 ? 0 : 1);

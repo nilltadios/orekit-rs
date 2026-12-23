@@ -9,12 +9,12 @@ PORTED = """
 time: AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
-  RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.5 OriginTransformProvider=.5 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.6 TopocentricTransformProvider=.5
-  L1TransformProvider=.5 L2TransformProvider=.5 CR3BPRotatingTransformProvider=.5 CR3BPRotatingFrame LocalMagneticFieldFrame=.5
-utils: AbstractMultipleShooting=.7 LagrangianPoints FrameAdapter=.5 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
+  RapidDataAndPredictionColumnsLoader=.6 StaticTransform=.5 KinematicTransform=.5 Transform=.7 InterpolatingTransformProvider=.6 ShiftingTransformProvider=.6 TransformGenerator L1Frame L2Frame OriginTransformProvider=.5 LOFType=.8 LOF=.6 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.6 TopocentricTransformProvider=.5
+  L1TransformProvider=.5 L2TransformProvider=.5 CR3BPRotatingTransformProvider=.5 CR3BPRotatingFrame LocalMagneticFieldFrame=.8
+utils: GenericTimeStampedCache=.5 AbstractMultipleShooting=.7 LagrangianPoints FrameAdapter=.5 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator OccultationEngine TrackingCoordinates
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments
-bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.6 GeodeticPoint=.7 PredefinedIAUPoles=.5 IAUPole=.5 JPLCelestialBody=.6 JPLInertialTransformProvider=.5 JPLRotatingTransformProvider=.6
-  CR3BPSystem CR3BPFactory Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5
+bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.6 GeodeticPoint=.7 PredefinedIAUPoles=.5 IAUPole=.7 JPLCelestialBody=.6 JPLInertialTransformProvider=.5 JPLRotatingTransformProvider=.6
+  CR3BPSystem CR3BPFactory Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AnalyticalSolarPositionProvider=.5 JPLLibration AbstractAnalyticalPositionProvider=.5
 orbits: CartesianOrbit=.4 KeplerianOrbit=.7 CircularOrbit=.7 EquinoctialOrbit=.7 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility WalkerConstellation WalkerConstellationSlot
 models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction DivertedSingularityAiming EllipsoidTessellator HalfTrackSampler HalfTrackSpanHandler InsidePointFinder Mesh Tile TileAiming

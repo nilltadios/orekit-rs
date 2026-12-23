@@ -3,7 +3,9 @@ mod frames;
 mod pairs;
 pub mod moon;
 pub mod poles;
-pub use frames::{BodyAxes, BodyFrame, Center};
+pub mod sun;
+pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
+pub use poles::Pole;
 
 use crate::math::Vector3;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_DAY};
@@ -45,10 +47,45 @@ impl Track {
         let (y, z) = rest.split_at(n);
         Some(((2.0 * since - self.duration) / self.duration, [x, y, z]))
     }
+
+    /// The first `N` of value, rate and acceleration, NaN outside the span that was read.
+    fn at<const N: usize>(&self, at: Moment) -> [Vector3; N] {
+        let Some((t, [x, y, z])) = self.piece(at) else { return [NOWHERE; N] };
+        let mut sums = [[0.0; 3]; N];
+        sums[0] = [x[0], y[0], z[0]];
+        // the polynomials of the last two degrees and their derivatives
+        let (mut old, mut now) = ([0.0; N], [0.0; N]);
+        (old[0], now[0]) = (1.0, t);
+        if N > 1 { now[1] = 1.0; }
+        for ((x, y), z) in x.iter().zip(y).zip(z).skip(1) {
+            for (sum, p) in sums.iter_mut().zip(now) { for (s, c) in sum.iter_mut().zip([x, y, z]) { *s += c * p; } }
+            let older = old;
+            old = now;
+            now[0] = 2.0 * t * old[0] - older[0];
+            for k in 1..N { now[k] = 2.0 * t * old[k] + (2 * k) as f64 * old[k - 1] - older[k]; }
+        }
+        let scale = 2.0 / self.duration;
+        let mut unit = 1.0;
+        sums.map(|[x, y, z]| { let v = Vector3::new(x * unit, y * unit, z * unit); unit *= scale; v })
+    }
 }
 
 #[derive(Clone, Debug)]
-pub struct Ephemeris { tracks: [Track; 11], earth_moon_ratio: f64, gm: [f64; 11] }
+pub struct Ephemeris { tracks: [Track; 11], earth_moon_ratio: f64, gm: [f64; 11], poles: Vec<(Center, Pole)> }
+
+/// Libration of the Moon from an ephemeris file: the angles phi, theta and psi (rad), as Orekit's `JPLLibration` gives them.
+#[derive(Clone, Debug)]
+pub struct Libration(Track);
+
+impl Libration {
+    /// Reads the records between two dates; `None` reads everything.
+    pub fn parse(bytes: &[u8], span: Option<(Epoch, Epoch)>) -> Result<Self, String> {
+        File::new(bytes)?.track(12, "the libration", 1.0, span).map(Self)
+    }
+
+    /// The angles at a date, NaN outside the span that was read.
+    pub fn at(&self, at: Moment) -> [f64; 3] { let [Vector3 { x, y, z }] = self.0.at(at); [x, y, z] }
+}
 
 /// A date with its TDB reading, which is worth sharing between bodies.
 #[derive(Clone, Copy, Debug)]
@@ -87,91 +124,97 @@ fn reading(day: i32, offset: TimeOffset) -> DateTime {
     DateTime { date, hour: minutes / 60, minute: minutes % 60, second: TimeOffset { seconds: in_day.seconds % 60, attos: in_day.attos } }
 }
 
-impl Ephemeris {
-    /// Reads the records between two dates; `None` reads everything. Memory use grows with the span, by about
-    /// 16 kB per year at most for a planet and 29 kB for the Moon.
-    pub fn parse(bytes: &[u8], bodies: &[Body], span: Option<(Epoch, Epoch)>) -> Result<Self, String> {
-        let bad = |what: &str| format!("not a JPL ephemeris file: {what}");
+/// An ephemeris file: its bytes, the size of its records and the place of its contents in them.
+struct File<'a> { head: Record<'a>, size: usize, index: [[i64; 3]; 13] }
+
+fn bad(what: &str) -> String { format!("not a JPL ephemeris file: {what}") }
+
+impl<'a> File<'a> {
+    fn new(bytes: &'a [u8]) -> Result<Self, String> {
         if bytes.len() < 2860 { return Err(bad("too short")); }
         // the ephemeris number tells the byte order
         let big = i32::from_be_bytes(bytes[2840..2844].try_into().unwrap()) as u32 <= 1 << 15;
         let head = Record { bytes, big };
-        let index = |i: usize| [0, 4, 8].map(|k| head.int(if i == 12 { 2844 } else { 2696 + 12 * i } + k));
-        let size = (0..13).map(|i| { let [_, n, m] = index(i); n * m * if i == 11 { 2 } else { 3 } }).sum::<i64>();
-        if !(1..1 << 20).contains(&size) || (0..13).any(|i| index(i).iter().any(|&v| v < 0)) { return Err(bad("bad index")); }
+        let index: [[i64; 3]; 13] = std::array::from_fn(|i| [0, 4, 8].map(|k| head.int(if i == 12 { 2844 } else { 2696 + 12 * i } + k)));
+        let size = index.iter().enumerate().map(|(i, [_, n, m])| n * m * if i == 11 { 2 } else { 3 }).sum::<i64>();
+        if !(1..1 << 20).contains(&size) || index.iter().flatten().any(|&v| v < 0) { return Err(bad("bad index")); }
         let size = (size as usize + 2) * 8;
         if bytes.len() < 3 * size { return Err(bad("no data")); }
+        Ok(Self { head, size, index })
+    }
 
-        let constant = |name: &str| (0..400).find(|i| std::str::from_utf8(&bytes[252 + i * 6..258 + i * 6]).is_ok_and(|s| s.trim() == name))
-            .map(|i| head.double(size + 8 * i));
-        let au = constant("AU").unwrap_or(head.double(2680)) * 1000.0;
-        let earth_moon_ratio = constant("EMRAT").unwrap_or(head.double(2688));
-        if !(1.4e11..1.6e11).contains(&au) || !(80.0..82.0).contains(&earth_moon_ratio) { return Err(bad("bad constants")); }
-        let gm_of = |name: &str| constant(name).map_or(f64::NAN, |g| g * au * au * au / (JULIAN_DAY * JULIAN_DAY));
-        let mut gm = ["GM1", "GM2", "GMB", "GM4", "GM5", "GM6", "GM7", "GM8", "GM9", "", "GMS"].map(gm_of);
-        gm[Body::Moon as usize] = gm[Body::EarthMoon as usize] / (1.0 + earth_moon_ratio);
+    /// Value of a constant in the header.
+    fn constant(&self, name: &str) -> Option<f64> {
+        (0..400).find(|i| std::str::from_utf8(&self.head.bytes[252 + i * 6..258 + i * 6]).is_ok_and(|s| s.trim() == name)).map(|i| self.head.double(self.size + 8 * i))
+    }
 
-        let days = head.double(2668);
-        let mut tracks: [Track; 11] = Default::default();
-        for (r, record) in bytes[2 * size..].chunks_exact(size).enumerate() {
-            let record = Record { bytes: record, big };
+    /// The coefficients of three coordinates in `unit` between two dates.
+    fn track(&self, id: usize, name: &str, unit: f64, span: Option<(Epoch, Epoch)>) -> Result<Track, String> {
+        let [first, terms, pieces] = self.index[id].map(|v| v as usize);
+        let mut track = Track::default();
+        let days = self.head.double(2668);
+        for (r, record) in self.head.bytes[2 * self.size..].chunks_exact(self.size).enumerate() {
+            let record = Record { bytes: record, big: self.head.big };
             let start = record.date(0);
             let (from, to) = (Scale::Tdb.to_epoch(&start), Scale::Tdb.to_epoch(&record.date(8)));
             if span.is_some_and(|(a, b)| to < a || from > b) { continue; }
-            for &body in bodies {
-                let track = &mut tracks[body as usize];
-                let [first, terms, pieces] = index(body as usize).map(|v| v as usize);
-                if pieces == 0 { return Err(bad(&format!("no data for {body:?}"))); }
-                if first < 3 || (first - 1) as u128 + 3 * terms as u128 * pieces as u128 > size as u128 / 8 {
-                    return Err(bad(&format!("the data for {body:?} lie outside its records")));
+            if pieces == 0 { return Err(bad(&format!("no data for {name}"))); }
+            if first < 3 || (first - 1) as u128 + 3 * terms as u128 * pieces as u128 > self.size as u128 / 8 {
+                return Err(bad(&format!("the data for {name} lie outside its records")));
+            }
+            let duration = TimeOffset::from_f64(days).div(pieces as i64).mul(86400);
+            (track.duration, track.terms) = (duration.to_f64(), terms);
+            for i in 0..pieces {
+                let start = if i == 0 { from } else {
+                    let since_midnight = TimeOffset { seconds: (start.hour * 60 + start.minute) as i64 * 60, attos: 0 } + start.second;
+                    Scale::Tdb.to_epoch(&reading(start.date.j2000_day(), since_midnight + duration.mul(i as i64)))
+                };
+                // files split in two repeat a record
+                if track.starts.last().is_some_and(|s| s.0 >= start) {
+                    if r > 0 { continue; }
+                    return Err(bad("records out of order"));
                 }
-                let duration = TimeOffset::from_f64(days).div(pieces as i64).mul(86400);
-                (track.duration, track.terms) = (duration.to_f64(), terms);
-                for i in 0..pieces {
-                    let start = if i == 0 { from } else {
-                        let since_midnight = TimeOffset { seconds: (start.hour * 60 + start.minute) as i64 * 60, attos: 0 } + start.second;
-                        Scale::Tdb.to_epoch(&reading(start.date.j2000_day(), since_midnight + duration.mul(i as i64)))
-                    };
-                    // files split in two repeat a record
-                    if track.starts.last().is_some_and(|s| s.0 >= start) {
-                        if r > 0 { continue; }
-                        return Err(bad("records out of order"));
-                    }
-                    track.starts.push((start, Moment::new(start).tdb));
-                    let at = first - 1 + 3 * i * terms;
-                    track.coefficients.extend((at..at + 3 * terms).map(|j| 1000.0 * record.double(8 * j)));
-                }
+                track.starts.push((start, Moment::new(start).tdb));
+                let at = first - 1 + 3 * i * terms;
+                track.coefficients.extend((at..at + 3 * terms).map(|j| unit * record.double(8 * j)));
             }
         }
-        if bodies.iter().any(|&b| tracks[b as usize].starts.is_empty()) { return Err("the ephemeris file does not cover these dates".into()); }
-        Ok(Self { tracks, earth_moon_ratio, gm })
+        if track.starts.is_empty() { return Err("the ephemeris file does not cover these dates".into()); }
+        Ok(track)
     }
+}
+
+impl Ephemeris {
+    /// Reads the records between two dates; `None` reads everything. Memory use grows with the span, by about
+    /// 16 kB per year at most for a planet and 29 kB for the Moon.
+    pub fn parse(bytes: &[u8], bodies: &[Body], span: Option<(Epoch, Epoch)>) -> Result<Self, String> {
+        let file = File::new(bytes)?;
+        let au = file.constant("AU").unwrap_or(file.head.double(2680)) * 1000.0;
+        let earth_moon_ratio = file.constant("EMRAT").unwrap_or(file.head.double(2688));
+        if !(1.4e11..1.6e11).contains(&au) || !(80.0..82.0).contains(&earth_moon_ratio) { return Err(bad("bad constants")); }
+        let gm_of = |name: &str| file.constant(name).map_or(f64::NAN, |g| g * au * au * au / (JULIAN_DAY * JULIAN_DAY));
+        let mut gm = ["GM1", "GM2", "GMB", "GM4", "GM5", "GM6", "GM7", "GM8", "GM9", "", "GMS"].map(gm_of);
+        gm[Body::Moon as usize] = gm[Body::EarthMoon as usize] / (1.0 + earth_moon_ratio);
+        let mut tracks: [Track; 11] = Default::default();
+        for &body in bodies { tracks[body as usize] = file.track(body as usize, &format!("{body:?}"), 1000.0, span)?; }
+        Ok(Self { tracks, earth_moon_ratio, gm, poles: Vec::new() })
+    }
+
+    /// Turns a body by a pole of the user instead of that of the IAU, as with an `IAUPole` given to Orekit.
+    pub fn set_pole(&mut self, center: Center, pole: Pole) {
+        self.poles.retain(|(c, _)| *c != center);
+        self.poles.push((center, pole));
+    }
+
+    /// The pole that the user gave for a body.
+    pub(crate) fn pole_of(&self, center: Center) -> Option<&Pole> { self.poles.iter().find(|(c, _)| *c == center).map(|(_, p)| p) }
 
     /// Gravitational coefficient (m^3/s^2).
     pub fn gm(&self, body: Body) -> f64 { self.gm[body as usize] }
 
     /// Coordinates as stored in the file: the Moon from the Earth, the others from the solar system barycenter. The first `N` of
     /// position, velocity and acceleration, NaN outside the span that was read.
-    fn raw<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] {
-        let track = &self.tracks[body as usize];
-        let Some((t, [x, y, z])) = track.piece(at) else { return [NOWHERE; N] };
-        let mut sums = [[0.0; 3]; N];
-        sums[0] = [x[0], y[0], z[0]];
-        // the polynomials of the last two degrees and their derivatives
-        let (mut old, mut now) = ([0.0; N], [0.0; N]);
-        (old[0], now[0]) = (1.0, t);
-        if N > 1 { now[1] = 1.0; }
-        for ((x, y), z) in x.iter().zip(y).zip(z).skip(1) {
-            for (sum, p) in sums.iter_mut().zip(now) { for (s, c) in sum.iter_mut().zip([x, y, z]) { *s += c * p; } }
-            let older = old;
-            old = now;
-            now[0] = 2.0 * t * old[0] - older[0];
-            for k in 1..N { now[k] = 2.0 * t * old[k] + (2 * k) as f64 * old[k - 1] - older[k]; }
-        }
-        let scale = 2.0 / track.duration;
-        let mut unit = 1.0;
-        sums.map(|[x, y, z]| { let v = Vector3::new(x * unit, y * unit, z * unit); unit *= scale; v })
-    }
+    fn raw<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] { self.tracks[body as usize].at(at) }
 
     /// Position, velocity and acceleration in GCRF, or the first `N` of them. Needs the Moon and the Earth-Moon barycenter as
     /// well, except for the Moon itself.

@@ -68,6 +68,24 @@ impl FullTransform {
     }
 }
 
+impl FullTransform {
+    /// The change of frame some seconds later if its accelerations stay the same.
+    pub fn shifted(&self, dt: f64) -> Self {
+        let Self { translation: p, velocity: v, acceleration: a, turn } = *self;
+        Self { translation: Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, a]), velocity: Vector3::combine([1.0, dt], [v, a]), acceleration: a, turn: turn.shifted(dt) }
+    }
+}
+
+impl From<FullTransform> for Transform {
+    fn from(FullTransform { translation, velocity, turn, .. }: FullTransform) -> Self {
+        Self { translation, velocity, spin: Spin { rotation: turn.rotation, rate: turn.rate } }
+    }
+}
+
+impl From<FullTransform> for StaticTransform {
+    fn from(t: FullTransform) -> Self { Self { translation: t.translation, rotation: t.turn.rotation } }
+}
+
 impl From<StaticTransform> for FullTransform {
     fn from(t: StaticTransform) -> Self { Self { translation: t.translation, turn: Motion::still(t.rotation), ..Self::IDENTITY } }
 }

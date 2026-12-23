@@ -2220,6 +2220,43 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Interpolated frames and the rate of the frame along the magnetic field. */
+    static void movingFrames() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2012, 7, 1, TimeScalesFactory.getUTC());
+        TransformProvider still = new TransformProvider() {
+            public Transform getTransform(AbsoluteDate d) { return new Transform(d, Vector3D.PLUS_I); }
+            public <T extends org.hipparchus.CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) { throw new UnsupportedOperationException(); }
+        };
+        for (double span : new double[] {4.5 * 3600, 6 * 3600}) {
+            var provider = new InterpolatingTransformProvider(still, CartesianDerivativesFilter.USE_P, AngularDerivativesFilter.USE_R, 6, 3600, 10, span, 30 * 86400);
+            Thread t = new Thread(() -> provider.getTransform(date));
+            t.setDaemon(true);
+            t.start();
+            t.join(3000);
+            System.out.println("NEW-1 6 points an hour apart that may span " + span / 3600 + " hours: the first transform is " + (t.isAlive() ? "not done after 3 s" : "done"));
+        }
+
+        var cache = new GenericTimeStampedCache<Transform>(2, 2, 7200, 7200, new TransformGenerator(2, still, 3600));
+        AbsoluteDate[] days = {date, date.shiftedBy(86400), date.shiftedBy(2 * 86400)};
+        for (int i : new int[] {0, 1, 0, 0, 2}) { cache.getNeighbors(days[i]); Thread.sleep(3); }
+        int before = cache.getGenerateCalls();
+        cache.getNeighbors(days[0]);
+        System.out.println("NEW-3 a cache with two slots, asked for days 1, 2, 1, 1, 3 and then 1 again: " + (cache.getGenerateCalls() - before) + " new computation(s) for day 1, "
+            + "though day 2 was not used for longer");
+
+        Frame body = FramesFactory.getITRF(IERSConventions.IERS_2010, true), inertial = FramesFactory.getGCRF();
+        DataProvidersManager files = new DataProvidersManager();
+        files.addProvider(new DirectoryCrawler(java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth").toFile()));
+        var frame = new LocalMagneticFieldFrame(inertial, new LazyLoadedGeoMagneticFields(files).getIGRF(2012.5), body);
+        var orbit = new CircularOrbit(7078137, 0, 0, 1, 0.5, 0.3, PositionAngleType.TRUE, inertial, date, Constants.WGS84_EARTH_MU);
+        PVCoordinates pv = orbit.getPVCoordinates();
+        double dt = 1;
+        Rotation a = frame.rotationFromInertial(date.shiftedBy(-dt), orbit.shiftedBy(-dt).getPVCoordinates()), b = frame.rotationFromInertial(date.shiftedBy(dt), orbit.shiftedBy(dt).getPVCoordinates());
+        System.out.printf("NEW-2 rate of LocalMagneticFieldFrame on a circular orbit: %.3e rad/s, without the acceleration of the satellite %.3e rad/s, from rotations 2 s apart %.3e rad/s%n",
+            frame.transformFromInertial(date, pv).getRotationRate().getNorm(), frame.transformFromInertial(date, new PVCoordinates(pv.getPosition(), pv.getVelocity())).getRotationRate().getNorm(),
+            Rotation.distance(a, b) / (2 * dt));
+    }
+
     private static NumericalPropagator inRotatingFrame(CR3BPSystem system, double tolerance) {
         var p = new NumericalPropagator(new DormandPrince853Integrator(1e-14, 0.1, tolerance, tolerance), new FrameAlignedProvider(system.getRotatingFrame()));
         p.setOrbitParamsType(null);
@@ -2497,6 +2534,7 @@ public final class UpstreamFindings {
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         // last, because they can leave threads running
+        movingFrames();
         attitudes();
         gnssFiles();
         detectors();

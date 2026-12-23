@@ -1,6 +1,6 @@
 //! Rotation of the Sun, the Moon and the planets: poles and prime meridians of the IAU working group's report, as in Orekit's
 //! `PredefinedIAUPoles`.
-use super::{Center, Moment};
+use super::{Center, Ephemeris, Moment};
 use crate::frames::dual::Dual;
 use crate::lof::{from_axes_with, Number};
 use crate::math::fast;
@@ -83,6 +83,72 @@ const JUPITER_DELTA: Waves = &[(J[0], 0.000050), (J[1], 0.000404), (J[2], 0.0006
 
 const NEPTUNE: Line = (357.85, 52.316);
 
+/// An angle (degrees) that varies with time as in the reports of the IAU working group: a polynomial and waves.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Series {
+    /// Coefficients for time since J2000 in units of `unit`.
+    pub terms: [f64; 3],
+    /// Seconds.
+    pub unit: f64,
+    pub waves: Vec<Wave>,
+    /// The unit of time of the waves (seconds).
+    pub wave_unit: f64,
+}
+
+/// `sine` times the sine and `cosine` times the cosine of an angle that starts at `start` and turns by `rate` in a unit of time (degrees).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wave { pub start: f64, pub rate: f64, pub sine: f64, pub cosine: f64 }
+
+impl Series {
+    pub fn constant(angle: f64) -> Self { Self { terms: [angle, 0.0, 0.0], unit: JULIAN_CENTURY, waves: Vec::new(), wave_unit: JULIAN_DAY } }
+
+    /// In radians.
+    fn at<T: Angle>(&self, seconds: f64) -> T {
+        let (t, [a, b, c]) = (T::time(seconds, self.unit), self.terms);
+        let sum = (t * (t * c).plus(b)).plus(a);
+        let t = T::time(seconds, self.wave_unit);
+        self.waves.iter().fold(sum, |sum, w| {
+            let (s, c) = line((w.start, w.rate), t).radians().sin_cos();
+            sum + s * w.sine + c * w.cosine
+        }).radians()
+    }
+}
+
+/// The rotation of a body as given by the user, for [`Ephemeris::set_pole`](super::Ephemeris::set_pole).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pole {
+    /// Right ascension and declination of the north pole in ICRF.
+    pub north: [Series; 2],
+    /// The same for the direction from which the prime meridian is measured, if that is not the node of the equator with that of ICRF.
+    pub node: Option<[Series; 2]>,
+    /// Angle of the prime meridian from the node.
+    pub meridian: Series,
+}
+
+impl Pole {
+    fn vectors<T: Angle>(&self, seconds: f64) -> [[T; 3]; 2] {
+        let direction = |[alpha, delta]: &[Series; 2]| direction([alpha.at::<T>(seconds), delta.at::<T>(seconds)]);
+        let north = direction(&self.north);
+        [north, self.node.as_ref().map_or_else(|| node(north), direction)]
+    }
+}
+
+impl Ephemeris {
+    /// Quaternion of the change from ICRF to axes along the equator of a body.
+    pub(super) fn equator<T: Angle>(&self, center: Center, at: Moment) -> [T; 4] { equator(center, self.pole_of(center), at) }
+
+    /// Angle of the prime meridian of a body from the node (rad), or zero for a point that is not a body.
+    pub fn prime_meridian(&self, center: Center, at: Moment) -> f64 {
+        self.pole_of(center).map_or_else(|| prime_meridian(center, at), |p| p.meridian.at(since_j2000(at)))
+    }
+
+    /// The prime meridian now, and its rate over the next ten seconds.
+    pub(super) fn turning_meridian(&self, center: Center, at: Moment) -> (f64, f64) {
+        let (now, later) = (self.prime_meridian(center, at), self.prime_meridian(center, Moment::new(at.date.shifted_exact(TimeOffset { seconds: 10, attos: 0 }))));
+        (now, (later - now) / 10.0)
+    }
+}
+
 /// Seconds of TDB since the instant J2000.
 fn since_j2000(at: Moment) -> f64 {
     let epoch = Epoch::J2000;
@@ -137,12 +203,6 @@ pub fn prime_meridian(center: Center, at: Moment) -> f64 {
     })
 }
 
-/// The prime meridian now, and its rate over the next ten seconds.
-pub(super) fn turning_meridian(center: Center, at: Moment) -> (f64, f64) {
-    let (now, later) = (prime_meridian(center, at), prime_meridian(center, Moment::new(at.date.shifted_exact(TimeOffset { seconds: 10, attos: 0 }))));
-    (now, (later - now) / 10.0)
-}
-
 fn direction<T: Angle>([alpha, delta]: [T; 2]) -> [T; 3] {
     let ((sa, ca), (sd, cd)) = (alpha.sin_cos(), delta.sin_cos());
     [ca * cd, sa * cd, sd]
@@ -156,9 +216,11 @@ fn pole_and_node<T: Angle>(center: Center, seconds: f64) -> Option<[[T; 3]; 2]> 
         let alpha = (T::time(seconds, JULIAN_CENTURY) * -0.641).plus(90.0).radians();
         return Some([pole, direction([alpha, T::constant(0.0)])]);
     }
-    let [x, y, z] = [Vector3::PLUS_K.x, Vector3::PLUS_K.y, Vector3::PLUS_K.z].map(T::constant);
-    Some([pole, cross([x, y, z], pole)])
+    Some([pole, node(pole)])
 }
+
+/// Where the equator of a pole ascends through that of ICRF.
+fn node<T: Angle>(pole: [T; 3]) -> [T; 3] { cross([Vector3::PLUS_K.x, Vector3::PLUS_K.y, Vector3::PLUS_K.z].map(T::constant), pole) }
 
 /// The direction of the north pole and that of the node, which need not have the length 1.
 pub fn pole(center: Center, at: Moment) -> [Vector3; 2] {
@@ -176,8 +238,9 @@ fn normalize<T: Angle>(a: [T; 3]) -> [T; 3] {
 }
 
 /// Quaternion of the change from ICRF to axes with z along the pole and x towards the node.
-pub(super) fn equator<T: Angle>(center: Center, at: Moment) -> [T; 4] {
-    let Some([pole, node]) = pole_and_node::<T>(center, since_j2000(at)) else { return [1.0, 0.0, 0.0, 0.0].map(T::constant) };
+pub(super) fn equator<T: Angle>(center: Center, given: Option<&Pole>, at: Moment) -> [T; 4] {
+    let seconds = since_j2000(at);
+    let Some([pole, node]) = given.map(|p| p.vectors(seconds)).or_else(|| pole_and_node::<T>(center, seconds)) else { return [1.0, 0.0, 0.0, 0.0].map(T::constant) };
     let y = normalize(cross(pole, node));
     from_axes_with([normalize(cross(y, pole)), y, normalize(pole)], T::root)
 }

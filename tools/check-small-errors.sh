@@ -18,6 +18,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == RelativeMotion ]] && cases=4000
+  [[ $test == MovingFrames ]] && cases=1000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -473,11 +474,30 @@ try BodyFrames $m "(E[12], -0.0044)" "(E[12], -0.0043)"
 try BodyFrames $m "(d * -1.4e-12 + 13.17635815)" "13.17635815"
 try BodyFrames $m "(later - now) / 10.0" "(later - now) * 0.1"
 m=src/bodies/frames.rs
-try BodyFrames $m "STAY, rotation: quaternion(equator::<f64>(center, at))" "STAY, rotation: DualRotation(equator::<Dual>(center, at)).now()"
+try BodyFrames $m "STAY, rotation: quaternion(self.equator::<f64>(center, at))" "STAY, rotation: DualRotation(self.equator::<Dual>(center, at)).now()"
 try BodyFrames $m "self.earth_moon_ratio * self.gm(Body::Moon)" "self.gm(Body::EarthMoon) - self.gm(Body::Moon)"
 try BodyFrames src/bodies.rs "unit *= scale; v" "unit *= scale * (1.0 + f64::EPSILON); v"
 try BodyFrames src/bodies/moon.rs "481267.88088 * tt - 1.3972 * tt" "(481267.88088 - 1.3972) * tt"
 try BodyFrames src/frames/transform.rs "[1.0, 2.0, 1.0, 1.0]" "[1.0, 1.0, 1.0, 1.0]"
+try BodyFrames src/bodies/sun.rs "r * s * ce" "r * (s * ce)"
+try BodyFrames src/bodies/sun.rs "72.0 * s2" "72.1 * s2"
+try BodyFrames src/bodies.rs '"the libration", 1.0,' '"the libration", 1.0 + f64::EPSILON,'
+m=src/frames/interpolated.rs
+try MovingFrames $m "- (n as isize - 1) / 2" "- n as isize / 2"
+try MovingFrames $m "if t > goal { break; }" "break;"
+try MovingFrames $m "min_by_key(|&k| self.series[k].born)" "max_by_key(|&k| self.series[k].born)"
+try MovingFrames $m "low.max(guess.min(high))" "low"
+try MovingFrames $m "f.acceleration.scale(0.5)" "f.acceleration"
+try MovingFrames $m "f.shifted(date.since(t))" "*f"
+try MovingFrames src/frames/transform.rs "0.5 * dt * dt]" "0.5 * (dt * dt)]"
+m=src/bodies/frames.rs
+try MovingFrames $m "step: JULIAN_DAY / 24.0" "step: 3601.0"
+try MovingFrames $m "Interpolating::new(5," "Interpolating::new(6,"
+m=src/bodies/poles.rs
+try MovingFrames $m "(t * (t * c).plus(b)).plus(a)" "(t * t * c + t * b).plus(a)"
+try MovingFrames $m "sum + s * w.sine + c * w.cosine" "sum + (s * w.sine + c * w.cosine)"
+try MovingFrames src/ccsds/turn.rs "const SAFE: f64 = 0.999;" "const SAFE: f64 = 0.9999999;"
+try MovingFrames src/ccsds/turn.rs "> 1.0e-30" "> 1.0e-32"
 m=src/ellipsoid/ellipse.rs
 try Shapes $m "(root - beta) / alpha" "(root - beta) * (1.0 / alpha)"
 try Shapes $m "+ ratio_rate * along" ""
@@ -500,7 +520,10 @@ try LocalFrames $m "ratio / (d * d) + square - (1.0 + ratio)" "square + ratio / 
 try LocalFrames $m "0.01 * distance, STEPS" "0.02 * distance, STEPS"
 try LocalFrames $m "absolute: 1e-3, relative: 1e-14" "absolute: 1e-2, relative: 1e-14"
 try LocalFrames $m "Rotation::aligning([p, v]" "Rotation::aligning([p, v.normalize()]"
-try LocalFrames $m "[(-s).atan2(c), middle" "[(-s).atan2(c * 1.000000000000001), middle"
+try LocalFrames src/ccsds/turn.rs "return [s.atan2(c), angle * sign" "return [s.atan2(c * 1.000000000000001), angle * sign"
+try LocalFrames src/magnetic.rs "scale(1.0 / p.norm_sq())" "scale(1.0 / p.norm() / p.norm())"
+try LocalFrames src/magnetic.rs "if a == Vector3::ZERO" "if a != Vector3::ZERO"
+try LocalFrames src/frames/mod.rs "still(self.gcrf_to_cirf(date, &e, None))" "uniform(self.gcrf_to_cirf(date, &e, None), Vector3::new(1e-12, 0.0, 0.0))"
 try LocalFrames $m "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try LocalFrames $m "p.cross(v)], [Vector3::PLUS_I" "p.cross(v).normalize()], [Vector3::PLUS_I"
 try LocalFrames src/bodies/frames.rs "BodyAxes::L2(other) => self.libration_step(center, other, true, at)" "BodyAxes::L2(other) => self.libration_step(center, other, false, at)"

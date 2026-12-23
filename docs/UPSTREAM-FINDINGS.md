@@ -40,6 +40,7 @@ F150 to F152 are about models of the Earth's environment: the port copies F150, 
 F153 and F154 are about ways of a chaser around its target: the port gives only the position and velocity of F153, and copies F154.
 F155 to F162 are about optimal control: the port copies them except F155.
 F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: the port copies all four.
+NEW-1 to NEW-3 are about interpolated frames and the one along the magnetic field: the port refuses the spans of NEW-1 and copies the others.
 F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -63,6 +64,14 @@ a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `Absolu
 **F167. `LocalMagneticFieldFrame` is not aligned with the magnetic field.** Its x axis should be along the field. At 700 km altitude over (0, 0) it is
 89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
 `GeoMagneticField.calculateField` are used as if they were along x, y and z of the Earth-fixed frame.
+
+**NEW-1. An interpolated frame whose points may span too short a time never ends.** `InterpolatingTransformProvider` with 6 points an hour apart and a `maxSpan` of 4.5 hours
+does not return from its first `getTransform`; with 6 hours it does. `GenericTimeStampedCache` makes one point more than it needs at one end, drops points at the other end until
+the span fits, and then lacks some there. No argument is refused.
+
+**NEW-2. `LocalMagneticFieldFrame` does not turn if the acceleration of the satellite is known.** On a circular orbit at 700 km altitude `transformFromInertial` gives a rotation rate of 0 for
+the state of the orbit, and of 1.06e-3 rad/s for the same state without its acceleration, which is the rate of the orbit. Between rotations 2 s apart it is 3.35e-3 rad/s. The version of
+`rotationFromInertial` for differentiated numbers makes a constant of the rotation, and the other rate is that of frames tied to the direction to the center.
 
 **F168. The correction of a Lyapunov orbit can fail, and says nothing.** For the orbit of 20000 km around L1 of the Earth and the Moon,
 `applyDifferentialCorrection` returns normally, but after one period the motion is 129935 km away from its start.
@@ -562,6 +571,9 @@ several threads from one table, about a quarter differ from those read by one th
 
 **F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
 is the same inside and outside: 1.00e-7 m/s2 in the middle of the shadow with D0 = -1e-7 m/s2. The port copies this.
+
+**NEW-3. `GenericTimeStampedCache` drops the slot that was made first, not the one unused for longest.** With two slots, asked for days 1, 2, 1, 1 and 3, it drops day 1 and computes it again
+when it is asked for next. `lastAccess` is set when a slot is made and never again. The port copies this for interpolated frames.
 
 **F122. `PolynomialAccelerationModel` gives its polynomial one second late.** The loop over the parameters adds `amplitude * dt + parameters[i]` to the amplitude instead of
 replacing it, which is the same as a time that is 1 s longer. With the parameters 0, 0 and 1e-12 it gives 1.000e-12 m/s2 at the reference date and 1.210e-10 after 10 s, where

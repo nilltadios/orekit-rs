@@ -16,8 +16,9 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
 | Local orbital frames (all of `LOFType`), as rotations or full transforms | `src/lof.rs` | `LofParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
-| Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians; the Moon from a short series | `src/bodies` | `BodyFramesParity` |
-| Frames of two bodies: at the Lagrange points L1 and L2, and rotating about the center of mass; axes east, north and zenith at a station on any body, with its motion; axes along the magnetic field as in `LocalMagneticFieldFrame` | `src/bodies/pairs.rs`, `src/ground.rs`, `src/magnetic.rs` | `LocalFramesParity` |
+| Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians, or by those of the user; the Moon and the Sun from a short series; libration of the Moon | `src/bodies` | `BodyFramesParity`, `MovingFramesParity` |
+| Frames of two bodies: at the Lagrange points L1 and L2, with their motion as in `L1Frame` and `L2Frame`, and rotating about the center of mass; axes east, north and zenith at a station on any body, with its motion; frames along the magnetic field as in `LocalMagneticFieldFrame` | `src/bodies/pairs.rs`, `src/ground.rs`, `src/magnetic.rs` | `LocalFramesParity`, `MovingFramesParity` |
+| Interpolated changes of frame as in `InterpolatingTransformProvider` and `ShiftingTransformProvider`, the same for the same dates in the same order | `src/frames/interpolated.rs` | `MovingFramesParity` |
 | Circular restricted three-body problem: Lagrange points, motion with state transition matrix, halo and Lyapunov orbits (Richardson's series, differential correction, manifolds), multiple shooting | `src/three_body` | `ThreeBodyParity` |
 | Tiles and points that cover zones on the ground, along an azimuth, the track of a satellite or around a pole; regions on the sphere with their union, intersection, difference and complement | `src/tessellation.rs`, `src/math/sphere.rs` | `TessellationParity` |
 | Walker constellations (delta and star) from a reference orbit, with spares in between | `src/orbits/walker.rs` | `WalkerParity` |
@@ -71,7 +72,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, frames by their
-CCSDS names, the rates of the frame along the magnetic field, poles given by the user, the libration of the Moon, multiple shooting outside the restricted three-body problem, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
+CCSDS names, poles that are not a polynomial with waves, multiple shooting outside the restricted three-body problem, frames for dates with derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
 formats (Orekit itself cannot write STK and ORBEX files), geographic zones and footprints as events, directions of tiles defined by the user, the smallest cap around a zone, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than

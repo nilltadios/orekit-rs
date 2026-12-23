@@ -6,7 +6,7 @@ use crate::time::{Date, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 use std::f64::consts::PI;
 
 /// Julian date in UTC.
-fn julian_date(date: Epoch, utc: &Utc) -> f64 {
+pub(super) fn julian_date(date: Epoch, utc: &Utc) -> f64 {
     let noon = Date { year: -4712, month: 1, day: 1 }.j2000_day() as i64 * 86400;
     (date.0 + Scale::Utc(utc).offset_from_tai(date) - TimeOffset { seconds: noon, attos: 0 }).to_f64() / JULIAN_DAY
 }
