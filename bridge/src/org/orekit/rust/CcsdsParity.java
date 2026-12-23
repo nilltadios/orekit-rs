@@ -765,16 +765,31 @@ public final class CcsdsParity {
         return new Input(Kind.NDM, "made-up", s.append(random.nextInt(9) == 0 ? "<COMMENT>late</COMMENT>\n</ndm>" : "</ndm>\n").toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    static int madeUp(String what, int n, Supplier<Input> input) {
+    static int madeUp(String what, int n, Supplier<Input> input) { return madeUp(what, n, false, input); }
+
+    /** Only in damaged messages may Orekit lose or make up data. */
+    static int madeUp(String what, int n, boolean damaged, Supplier<Input> input) {
         compared = differ = 0;
         Map<String, Integer> outcomes = new TreeMap<>();
         for (int i = 0; i < n; i++) {
             String outcome = compare(input.get());
-            if (outcome.startsWith("only Rust") && !outcome.contains("is not supported") && differ++ == 0) first = outcome;
+            if (outcome.startsWith("only Rust") && !damaged && !outcome.contains("is not supported") && differ++ == 0) first = outcome;
             outcomes.merge(outcome.replaceAll("line \\d+: ", ""), 1, Integer::sum);
         }
         System.out.printf("%s made-up %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", what, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         return differ == 0 ? 0 : 1;
+    }
+
+    /** The examples, with NaN for one of their numbers at a time. */
+    static int notNumbers(List<Input> files) {
+        List<Input> changed = new ArrayList<>();
+        var number = java.util.regex.Pattern.compile("(?:= *|>)([-+]?\\d+(?:\\.\\d*)?(?:[eE][-+]?\\d+)?)(?= *(?:\\[.*\\] *)?(?:\\R|</))");
+        for (Input f : files) {
+            String text = new String(f.text, StandardCharsets.UTF_8);
+            number.matcher(text).results().limit(150).forEach(m -> changed.add(new Input(f.kind, f.name, (text.substring(0, m.start(1)) + "NaN" + text.substring(m.end(1))).getBytes(StandardCharsets.UTF_8))));
+        }
+        var next = changed.iterator();
+        return madeUp("copies with NaN for a number", changed.size(), true, next::next);
     }
 
     static void start() throws Exception {
@@ -798,6 +813,7 @@ public final class CcsdsParity {
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
+        failed += notNumbers(files);
         String only = args.length > 2 ? args[2] : "";
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
         if (only.isEmpty() || only.equals("OCM")) for (OrbitElementsType type : OrbitElementsType.values()) failed += madeUp("orbits of type " + type.name(), copies, () -> orbits(type));
