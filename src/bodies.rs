@@ -99,6 +99,9 @@ impl Ephemeris {
                 let track = &mut tracks[body as usize];
                 let [first, terms, pieces] = index(body as usize).map(|v| v as usize);
                 if pieces == 0 { return Err(bad(&format!("no data for {body:?}"))); }
+                if first < 3 || (first - 1) as u128 + 3 * terms as u128 * pieces as u128 > size as u128 / 8 {
+                    return Err(bad(&format!("the data for {body:?} lie outside its records")));
+                }
                 let duration = TimeOffset::from_f64(days).div(pieces as i64).mul(86400);
                 (track.duration, track.terms) = (duration.to_f64(), terms);
                 for i in 0..pieces {
@@ -171,5 +174,26 @@ impl Ephemeris {
         if matches!(body, Body::Moon | Body::EarthMoon) { return (Vector3::ZERO, self.position(body, at)); }
         let barycenter = self.raw(Body::Moon, at).0.scale(1.0 / (1.0 + self.earth_moon_ratio));
         (barycenter - self.raw(Body::EarthMoon, at).0, self.raw(body, at).0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The smallest file with Mercury only: one term and one piece per record, whose data start at `first`.
+    fn file(first: i32, terms: i32, pieces: i32) -> Vec<u8> {
+        let mut bytes = vec![0; 4000];
+        for (at, v) in [(2696, first), (2700, terms), (2704, pieces), (2840, 440)] { bytes[at..at + 4].copy_from_slice(&v.to_be_bytes()); }
+        for (at, v) in [(2668, 32.0_f64), (2680, 149_597_870.7), (2688, 81.3)] { bytes[at..at + 8].copy_from_slice(&v.to_be_bytes()); }
+        bytes
+    }
+
+    #[test]
+    fn data_outside_the_records_are_an_error() {
+        let read = |first, terms, pieces| Ephemeris::parse(&file(first, terms, pieces), &[Body::Mercury], None).map(|_| ());
+        assert_eq!(read(3, 1, 1), Ok(()));
+        assert_eq!(read(3, 2, 2), Ok(()));
+        for first in [0, 1, 2, 4, 1000, i32::MAX] { assert!(read(first, 1, 1).unwrap_err().contains("outside"), "{first}"); }
     }
 }
