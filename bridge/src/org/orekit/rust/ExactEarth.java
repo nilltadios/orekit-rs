@@ -16,6 +16,8 @@ final class ExactEarth implements TransformProvider {
     private final TimeScalarFunction era;
     private final boolean direct;
     final TimeScale ut1;
+    /** One date is often asked for many times in a row. */
+    private final ThreadLocal<Transform> last = new ThreadLocal<>();
 
     ExactEarth(boolean tides) throws Exception { this(tides, false); }
 
@@ -47,6 +49,12 @@ final class ExactEarth implements TransformProvider {
     }
 
     @Override public Transform getTransform(AbsoluteDate d) {
+        Transform t = last.get();
+        if (t == null || !t.getDate().equals(d)) last.set(t = compute(d));
+        return t;
+    }
+
+    private Transform compute(AbsoluteDate d) {
         Transform spin = new Transform(d, new Rotation(Vector3D.PLUS_K, era.value(d), RotationConvention.FRAME_TRANSFORM), tirf.getTransform(d).getRotationRate());
         return new Transform(d, cirf.getTransform(d), new Transform(d, spin, itrf.getTransform(d)));
     }
