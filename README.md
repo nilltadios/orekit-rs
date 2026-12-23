@@ -90,7 +90,7 @@ Keep using Java for those.
 
 Relative motion has no versions with derivatives. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
 
-Not ported from the models of the Earth's environment: versions with derivatives and with estimated parameters,
+Not ported from the models of the Earth's environment: versions with derivatives, except for the delays below,
 and post-seismic and tectonic displacement. Predicted solar activity is given at dates but cannot be chosen for the drag of a propagation. JB2006, JB2008, DTM2000 and the
 exponential model can only be chosen for the drag of `RustForces`, JB2006 with constant activity, and stations do not move with
 their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
@@ -137,7 +137,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits, less common forces, collisions, mean elements, two-line elements for states, what is made of GNSS observations and how navigation satellites turn |
+| `tools/check-small-errors.sh` | the same for attitudes with their rates, measurements, orbit determination, first orbits, less common forces, collisions, mean elements, two-line elements for states, what is made of GNSS observations, how navigation satellites turn, and the other parts that its first lines name |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
