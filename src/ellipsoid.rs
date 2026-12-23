@@ -1,6 +1,6 @@
 //! The Earth's ellipsoid: latitude, longitude and altitude.
 use crate::math::fast::{atan, atan2, hypot, normalize_angle, scalb, sin_cos};
-use crate::math::Vector3;
+use crate::math::{roots, Vector3};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +54,17 @@ impl Ellipsoid {
         let far = c / (a * near);
         let start = (close - p).dot(d);
         Some(Vector3::combine([1.0, if (near - start).abs() < (far - start).abs() { near } else { far }], [p, d]))
+    }
+
+    /// The lowest point on the way from one place to another, or `None` if it cannot be found.
+    pub(crate) fn lowest_between(&self, from: Vector3, to: Vector3) -> Option<Geodetic> {
+        let delta = to - from;
+        let point = |p: Vector3| { let g = self.geodetic(p); Geodetic::normalized(g.latitude, g.longitude, g.altitude) };
+        let ends = [point(from), point(to)];
+        if delta.dot(ends[0].zenith()) >= 0.0 { return Some(ends[0]); }
+        if delta.dot(ends[1].zenith()) <= 0.0 { return Some(ends[1]); }
+        let at = |x: f64| point(Vector3::combine([1.0 - x, x], [from, to]));
+        roots::solve(|x| delta.dot(at(x).zenith()), 0.0, 1.0, 1.0e-14, 1000).map(at)
     }
 
     /// Geodetic coordinates of an Earth-fixed position, by Fukushima's iteration (2006).

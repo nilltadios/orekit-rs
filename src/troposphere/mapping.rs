@@ -1,8 +1,11 @@
 //! Mapping functions: ratio of the delay along a line of sight to that at zenith.
 use super::tables::{GLOBAL_MAPPING, VIENNA_COS, VIENNA_SIN};
-use super::{legendre, linear};
+use super::{legendre, legendre_with_derivatives, linear};
 use crate::ellipsoid::Geodetic;
 use crate::math::fast::{cos, sin, sin_cos, tan, to_radians, TWO_PI};
+use crate::frames::dual::Timed;
+use crate::lof::Number;
+use crate::math::gradient::{Gradient, Real};
 use crate::math::vector::linear_combination;
 use std::f64::consts::PI;
 use std::sync::LazyLock;
@@ -19,29 +22,50 @@ pub struct Site {
     cos_latitude: f64,
     /// Global: mean (a hydrostatic, a wet) and amplitude. Vienna 3: seasonal terms of b (hydrostatic, wet) and c.
     fits: [[f64; 5]; 4],
+    /// Whether to round as Orekit does next to numbers with derivatives.
+    differentiable: bool,
 }
+
+/// First three coefficients of the hydrostatic and wet functions, or those of the older form by Chao.
+enum Shape { Fractions([[f64; 3]; 2], bool), Chao(f64, f64) }
+
+type G = Gradient<6>;
 
 /// Marini's continued fraction, 1 at zenith.
 pub(super) fn fraction([a, b, c]: [f64; 3], sine: f64) -> f64 {
     (1.0 + a / (1.0 + b / (1.0 + c))) / (sine + a / (sine + b / (sine + c)))
 }
 
+/// The same with derivatives.
+fn fraction_with_derivatives(k: [f64; 3], sine: G) -> G {
+    let [a, b, c] = k.map(<G as Real>::constant);
+    (a / (b / (c + G::ONE) + G::ONE) + G::ONE) / (a / (b / (c + sine) + sine) + sine)
+}
+
+/// Coefficients of the part of the hydrostatic mapping factor due to the height of the station.
+const HEIGHT: [f64; 3] = [2.53e-5, 5.49e-3, 1.14e-3];
+
 /// Part of the hydrostatic mapping factor due to the height of the station.
 fn height_correction(sine: f64, height: f64) -> f64 {
     let height = if height > 0.0 { height } else { 0.0 };
-    ((1.0 / sine) - fraction([2.53e-5, 5.49e-3, 1.14e-3], sine)) * (height / 1000.0)
+    ((1.0 / sine) - fraction(HEIGHT, sine)) * (height / 1000.0)
 }
 
 impl Site {
-    pub fn new(mapping: Mapping, point: Geodetic) -> Self {
+    pub fn new(mapping: Mapping, point: Geodetic) -> Self { Self::with(mapping, point, false) }
+
+    /// For [`Self::factors_with_derivatives`].
+    pub(crate) fn differentiable(mapping: Mapping, point: Geodetic) -> Self { Self::with(mapping, point, true) }
+
+    fn with(mapping: Mapping, point: Geodetic, differentiable: bool) -> Self {
         let (s, c) = (sin(point.latitude), cos(point.latitude));
         let fits = match mapping {
-            Mapping::Global => global(s, point.longitude),
-            Mapping::ViennaThree => vienna_three(s, point.longitude),
+            Mapping::Global => global(functions(s, differentiable), point.longitude),
+            Mapping::ViennaThree => vienna_three(functions(s, differentiable), point.longitude),
             _ => [[0.0; 5]; 4],
         };
         // the reference compares the sine with 0 here and the latitude with 0 for the season
-        Self { mapping, point, south: s <= 0.0, cos_latitude: c, fits }
+        Self { mapping, point, south: s <= 0.0, cos_latitude: c, fits, differentiable }
     }
 
     pub fn point(&self) -> &Geodetic { &self.point }
@@ -50,47 +74,79 @@ impl Site {
     /// coefficients (hydrostatic, wet), used by the Vienna functions only.
     pub fn factors(&self, elevation: f64, day: f64, a: [f64; 2]) -> [f64; 2] {
         let sine = sin(elevation);
-        let corrected = |h: [f64; 3], w: [f64; 3]| [fraction(h, sine) + height_correction(sine, self.point.altitude), fraction(w, sine)];
+        match self.shape(day, a) {
+            Shape::Fractions([h, w], corrected) => {
+                let h = fraction(h, sine);
+                [if corrected { h + height_correction(sine, self.point.altitude) } else { h }, fraction(w, sine)]
+            }
+            Shape::Chao(a, b) => {
+                let t = tan(elevation);
+                [1.0 / (sine + a / (t + b)), 1.0 / (sine + WET_CHAO[0] / (t + WET_CHAO[1]))]
+            }
+        }
+    }
+
+    /// The same with derivatives, for a site made by [`Self::differentiable`].
+    pub(crate) fn factors_with_derivatives(&self, elevation: G, day: f64, a: [f64; 2]) -> [G; 2] {
+        let sine = elevation.sin_cos().0;
+        match self.shape(day, a) {
+            Shape::Fractions([h, w], corrected) => {
+                let h = fraction_with_derivatives(h, sine);
+                [if corrected { h + (sine.inverse() - fraction_with_derivatives(HEIGHT, sine)) * (self.point.altitude.max(0.0) / 1000.0) } else { h }, fraction_with_derivatives(w, sine)]
+            }
+            Shape::Chao(a, b) => {
+                let t = elevation.tan();
+                [[a, b], WET_CHAO].map(|[a, b]| (sine + (t + <G as Real>::constant(b)).inverse() * a).inverse())
+            }
+        }
+    }
+
+    fn shape(&self, day: f64, a: [f64; 2]) -> Shape {
+        let corrected = |h: [f64; 3], w: [f64; 3]| Shape::Fractions([h, w], true);
         match self.mapping {
             Mapping::Niell => {
                 let (h, w) = niell(self.point.latitude, day);
                 corrected(h, w)
             }
             Mapping::Global => {
-                let (season, c) = self.season(day + 1.0, 365.25);
+                let (season, c) = self.season(day, 1.0, 365.25);
                 let [mean, amplitude, ..] = self.fits;
                 let a = |i: usize| mean[i] + amplitude[i] * cos(season - self.phase());
                 corrected([a(0), 0.0029, c], [a(1), 0.00146, 0.04391])
             }
             Mapping::ViennaOne => {
-                let (_, c) = self.season(day, 365.0);
+                let (_, c) = self.season(day, 0.0, 365.0);
                 corrected([a[0], 0.0029, c], [a[1], 0.00146, 0.04391])
             }
             Mapping::ViennaThree => {
                 let angle = (day / 365.25) * 2.0 * PI;
                 let ((s1, c1), (s2, c2)) = (sin_cos(angle), sin_cos(2.0 * angle));
                 let [bh, bw, ch, cw] = self.fits.map(|f| f[0] + f[1] * c1 + f[2] * s1 + f[3] * c2 + f[4] * s2);
-                [fraction([a[0], bh, ch], sine), fraction([a[1], bw, cw], sine)]
+                Shape::Fractions([[a[0], bh, ch], [a[1], bw, cw]], false)
             }
-            Mapping::Chao => chao(elevation, sine, 0.00143, 0.0445),
-            Mapping::RevisedChao => chao(elevation, sine, 0.00147, 0.0400),
+            Mapping::Chao => Shape::Chao(0.00143, 0.0445),
+            Mapping::RevisedChao => Shape::Chao(0.00147, 0.0400),
         }
     }
 
     fn phase(&self) -> f64 { if self.south { PI } else { 0.0 } }
 
     /// Angle of the season and third hydrostatic coefficient, common to Vienna 1 and the global functions.
-    fn season(&self, day: f64, year: f64) -> (f64, f64) {
+    fn season(&self, day: f64, more: f64, year: f64) -> (f64, f64) {
         let (c10, c11) = if self.south { (0.002, 0.007) } else { (0.001, 0.005) };
         let first = if self.point.latitude < 0.0 { 211.0 } else { 28.0 };
-        let angle = self.phase() + ((day - first) / year) * TWO_PI;
+        let since = if self.differentiable { day + (more - first) } else { day + more - first };
+        let angle = self.phase() + (since / year) * TWO_PI;
         (angle, 0.062 + ((cos(angle) + 1.0) * (c11 / 2.0) + c10) * (1.0 - self.cos_latitude))
     }
 }
 
-fn chao(elevation: f64, sine: f64, a: f64, b: f64) -> [f64; 2] {
-    let t = tan(elevation);
-    [1.0 / (sine + a / (t + b)), 1.0 / (sine + 0.00035 / (t + 0.017))]
+/// Coefficients of the wet function by Chao.
+const WET_CHAO: [f64; 2] = [0.00035, 0.017];
+
+/// Legendre functions of the sine of the latitude.
+fn functions<const N: usize>(sine: f64, differentiable: bool) -> [[f64; N]; N] {
+    if differentiable { legendre_with_derivatives::<N, 0>(Gradient { v: sine, d: [] }).map(|p| p.map(|p| p.v)) } else { legendre(sine) }
 }
 
 fn niell(latitude: f64, day: f64) -> ([f64; 3], [f64; 3]) {
@@ -117,8 +173,7 @@ fn niell(latitude: f64, day: f64) -> ([f64; 3], [f64; 3]) {
     (std::array::from_fn(|i| at(&AVERAGE[i]) - at(&AMPLITUDE[i]) * season), std::array::from_fn(|i| at(&WET[i])))
 }
 
-fn global(sine: f64, longitude: f64) -> [[f64; 5]; 4] {
-    let p = legendre::<10>(sine);
+fn global(p: [[f64; 10]; 10], longitude: f64) -> [[f64; 5]; 4] {
     let turns: [_; 10] = std::array::from_fn(|m| sin_cos(m as f64 * longitude));
     let mut fits = [[0.0; 5]; 4];
     let orders = (0..10).flat_map(|n| (0..=n).map(move |m| (n, m)));
@@ -129,8 +184,7 @@ fn global(sine: f64, longitude: f64) -> [[f64; 5]; 4] {
     fits
 }
 
-fn vienna_three(sine: f64, longitude: f64) -> [[f64; 5]; 4] {
-    let p = legendre::<13>(sine);
+fn vienna_three(p: [[f64; 13]; 13], longitude: f64) -> [[f64; 5]; 4] {
     let mut turns = [(0.0, 1.0); 13];
     let (s1, c1) = sin_cos(longitude);
     turns[1] = (s1, c1);

@@ -3,10 +3,9 @@ use crate::geodetic::{dual, latitude};
 use super::polygon::Polygon;
 use super::scene::{Frame, Object, View};
 use super::Measure;
-use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::ground::Station;
 use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, tan, to_degrees, to_radians, TWO_PI};
-use crate::math::{roots, Vector3};
+use crate::math::Vector3;
 use crate::propagation::sunlight::Sunlight;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -74,18 +73,6 @@ impl Field {
             Self::Polygon { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
         }
     }
-}
-
-fn zenith(g: &Geodetic) -> Vector3 { Vector3::from_angles(g.longitude, g.latitude) }
-
-/// Lowest altitude on the way from one point to another, or `None` if it cannot be found.
-fn lowest(earth: &Ellipsoid, from: Vector3, to: Vector3) -> Option<f64> {
-    let delta = to - from;
-    let ends = [earth.geodetic(from), earth.geodetic(to)];
-    if delta.dot(zenith(&ends[0])) >= 0.0 { return Some(ends[0].altitude); }
-    if delta.dot(zenith(&ends[1])) <= 0.0 { return Some(ends[1].altitude); }
-    let at = |x: f64| earth.geodetic(Vector3::combine([1.0 - x, x], [from, to]));
-    roots::solve(|x| delta.dot(zenith(&at(x))), 0.0, 1.0, 1.0e-14, 1000).map(|x| at(x).altitude)
 }
 
 /// Longitudes made positive, so that a range may cross the meridian opposite to Greenwich.
@@ -198,7 +185,7 @@ impl Measure {
                 (p - s.at.p).dot(v - s.at.v)
             }
             Self::DirectView(object, limit) =>
-                lowest(&s.scene.ellipsoid, s.position(Frame::Itrf), s.object(object, Frame::Itrf)).unwrap_or_else(|| s.fail()) - limit,
+                s.scene.ellipsoid.lowest_between(s.position(Frame::Itrf), s.object(object, Frame::Itrf)).map_or_else(|| s.fail(), |g| g.altitude) - limit,
             Self::InView { object, radius, wholly, field } => {
                 let sight = s.attitude().apply(s.object(object, Frame::Own) - s.at.p);
                 let radius = asin(radius / sight.norm());

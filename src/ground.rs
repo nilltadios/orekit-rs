@@ -23,16 +23,23 @@ pub struct Look { pub azimuth: f64, pub elevation: f64, pub range: f64, pub rang
 impl Station {
     /// A station fixed to the Earth, in the Earth-fixed frame.
     pub fn new(earth: &Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
-        let p = Geodetic::normalized(latitude, longitude, altitude);
+        Self::at(earth, &Geodetic::normalized(latitude, longitude, altitude))
+    }
+
+    /// The same for coordinates in the usual ranges, which must not be brought there twice: next to a longitude of 180 degrees that changes them.
+    pub(crate) fn at(earth: &Ellipsoid, p: &Geodetic) -> Self {
         let (s, c) = sin_cos(p.longitude);
         let (east, zenith) = (Vector3::new(-s, c, 0.0), p.zenith());
-        Self { offset: -earth.position(&p), rotation: Rotation::aligning([east, zenith], [Vector3::PLUS_I, Vector3::PLUS_K]) }
+        Self { offset: -earth.position(p), rotation: Rotation::aligning([east, zenith], [Vector3::PLUS_I, Vector3::PLUS_K]) }
     }
 
     /// The same station seen from a frame that `first` turns into the present one.
     pub fn after(&self, first: Rotation) -> Self {
         Self { offset: first.apply_inverse(self.offset), rotation: first.compose(self.rotation, Convention::FrameTransform) }
     }
+
+    /// From coordinates around the station back to the frame it is seen from.
+    pub(crate) fn inverse(&self) -> Self { Self { offset: -self.rotation.apply(self.offset), rotation: self.rotation.revert() } }
 
     /// East, north and zenith coordinates of a position.
     pub fn local(&self, p: Vector3) -> Vector3 { self.rotation.apply(self.offset + p) }

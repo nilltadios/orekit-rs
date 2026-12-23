@@ -37,10 +37,7 @@ impl Klobuchar {
         let magnetic = latitude + 0.064 * cos((longitude - 1.617) * PI);
         let polynomial = |k: &[f64; 4]| k[0] + (k[1] + (k[2] + k[3] * magnetic) * magnetic) * magnetic;
 
-        let now = Scale::Gps.to_date_time(date);
-        let in_day = (TimeOffset::new(now.hour as i64 * 3600 + now.minute as i64 * 60, 0) + now.second).to_f64();
-        let week_day = match (now.date.j2000_day() + 6) % 7 { d if d < 1 => d + 7, d => d };
-        let t = 43200.0 * longitude + (week_day as f64 * 86400.0 + in_day);
+        let t = 43200.0 * longitude + Self::time_of_week(date);
         let local = t - (t / 86400.0).floor() * 86400.0;
 
         let slant = 1.0 + 16.0 * powi(0.53 - elevation / PI, 3);
@@ -49,6 +46,14 @@ impl Klobuchar {
         let mut seconds = slant * (5.0 * 1e-9);
         if x.abs() < 1.570 { seconds += slant * (polynomial(&self.alpha).max(0.0) * (1.0 - powi(x, 2) / 2.0 + powi(x, 4) / 24.0)); }
         powi(1575.42e6 / frequency, 2) * 299792458.0 * seconds
+    }
+
+    /// Seconds since the start of the week, in which Sunday is the last day.
+    pub(super) fn time_of_week(date: Epoch) -> f64 {
+        let now = Scale::Gps.to_date_time(date);
+        let in_day = (TimeOffset::new(now.hour as i64 * 3600 + now.minute as i64 * 60, 0) + now.second).to_f64();
+        let week_day = match (now.date.j2000_day() + 6) % 7 { d if d < 1 => d + 7, d => d };
+        week_day as f64 * 86400.0 + in_day
     }
 
     pub fn path_delay(&self, date: Epoch, path: &Path, frequency: f64) -> f64 {

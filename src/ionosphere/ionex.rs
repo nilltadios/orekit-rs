@@ -1,10 +1,9 @@
 //! Maps of the total electron content, from IONEX files.
-use super::{number, Path, ToEarth};
+use super::{number, slant, Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::math::fast::{normalize_angle, pow, sin, to_radians};
+use crate::math::fast::{normalize_angle, pow, to_radians};
 use crate::math::Vector3;
 use crate::time::{DateTime, Epoch, Scale, Utc};
-use std::f64::consts::PI;
 
 /// How the content is found between the dates of two maps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,21 +18,21 @@ pub enum Interpolation {
 pub struct Ionex { files: Vec<File> }
 
 #[derive(Clone, Debug)]
-struct File {
+pub(super) struct File {
     latitudes: Vec<f64>, longitudes: Vec<f64>,
     /// Radius of the Earth and height of the layer (m).
-    radius: f64, height: f64,
+    pub(super) radius: f64, pub(super) height: f64,
     /// Whether the content is given along the line of sight.
-    slanted: bool,
-    maps: Vec<Map>,
+    pub(super) slanted: bool,
+    pub(super) maps: Vec<Map>,
 }
 
 /// Electron content (TECU) from the first latitude, longitude by longitude.
 #[derive(Clone, Debug)]
-struct Map { date: Epoch, content: Vec<f64> }
+pub(super) struct Map { pub(super) date: Epoch, pub(super) content: Vec<f64> }
 
 /// Angular velocity of the Earth in WGS84 (rad/s).
-const TURN: f64 = 7.292115e-5;
+pub(super) const TURN: f64 = 7.292115e-5;
 
 impl Ionex {
     /// Adds the maps of a file. The error is the number of the line that cannot be used, or 0 if the file as a whole
@@ -44,7 +43,7 @@ impl Ionex {
     }
 
     /// The file and the number of the map before a date.
-    fn find(&self, date: Epoch) -> Option<(&File, usize)> {
+    pub(super) fn find(&self, date: Epoch) -> Option<(&File, usize)> {
         let within = |f: &&File| f.maps[0].date <= date && date < f.maps[f.maps.len() - 1].date;
         if let Some(f) = self.files.iter().rev().find(within) { return Some((f, f.maps.partition_point(|m| m.date <= date) - 1)); }
         // the date of the very last map also counts
@@ -61,7 +60,7 @@ impl Ionex {
             let sight = (to_earth.position(p) - receiver).normalize();
             let Some(crossing) = at_altitude(earth, receiver, sight, file.height) else { return 0.0 };
             let content = file.content(before, how, date, crossing.delta(), crossing.alpha());
-            let content = if file.slanted { content } else { content * file.slant(elevation) };
+            let content = if file.slanted { content } else { content * slant(elevation, file.radius, file.height) };
             40.3e16 / (frequency * frequency) * content
         })
     }
@@ -88,12 +87,6 @@ fn at_altitude(earth: &Ellipsoid, from: Vector3, sight: Vector3, altitude: f64) 
 }
 
 impl File {
-    /// Ratio of the content along a line of sight to that at zenith.
-    fn slant(&self, elevation: f64) -> f64 {
-        let k = sin((0.5 * PI - elevation).abs()) * (self.radius / (self.radius + self.height));
-        1.0 / (1.0 - k * k).sqrt()
-    }
-
     fn content(&self, before: usize, how: Interpolation, date: Epoch, latitude: f64, longitude: f64) -> f64 {
         let Geodetic { latitude, longitude, .. } = Geodetic::normalized(latitude, longitude, 0.0);
         let maps = [&self.maps[before], &self.maps[before + 1]];
@@ -108,12 +101,17 @@ impl File {
     }
 
     fn interpolate(&self, content: &[f64], x: f64, y: f64) -> f64 {
-        let interval = |grid: &[f64], v: f64| grid.partition_point(|&k| k <= v).clamp(1, grid.len() - 1) - 1;
-        let (i, j, n) = (interval(&self.latitudes, x), interval(&self.longitudes, y), self.longitudes.len());
-        let (x0, x1, y0, y1) = (self.latitudes[i], self.latitudes[i + 1], self.longitudes[j], self.longitudes[j + 1]);
-        let [z00, z01, z10, z11] = [i * n + j, i * n + j + 1, (i + 1) * n + j, (i + 1) * n + j + 1].map(|k| content[k]);
+        let ([x0, x1, y0, y1], [z00, z01, z10, z11]) = self.around(content, x, y);
         let (dx0, dx1, dy0, dy1) = (x - x0, x1 - x, y - y0, y1 - y);
         (dx0 * (dy0 * z11 + dy1 * z10) + dx1 * (dy0 * z01 + dy1 * z00)) / ((x1 - x0) * (y1 - y0))
+    }
+
+    /// The lines of the grid next to a point, and the values where they cross.
+    pub(super) fn around(&self, content: &[f64], x: f64, y: f64) -> ([f64; 4], [f64; 4]) {
+        let interval = |grid: &[f64], v: f64| grid.partition_point(|&k| k <= v).clamp(1, grid.len() - 1) - 1;
+        let (i, j, n) = (interval(&self.latitudes, x), interval(&self.longitudes, y), self.longitudes.len());
+        ([self.latitudes[i], self.latitudes[i + 1], self.longitudes[j], self.longitudes[j + 1]],
+         [i * n + j, i * n + j + 1, (i + 1) * n + j, (i + 1) * n + j + 1].map(|k| content[k]))
     }
 }
 

@@ -7,9 +7,9 @@ use crate::troposphere::legendre;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Radius of the sphere on which the layers are defined (m).
-const RADIUS: f64 = 6370000.0;
+pub(super) const RADIUS: f64 = 6370000.0;
 /// Largest degree and order that a message can have, and one more.
-const SIZE: usize = 17;
+pub(super) const SIZE: usize = 17;
 
 impl Ionosphere {
     /// Delay (m) of a signal of some frequency (Hz); NaN for layers of a higher degree than messages can have.
@@ -24,6 +24,12 @@ impl Ionosphere {
 }
 
 impl Layer {
+    /// Whether the signal crosses the layer on the other side of the pole; `ca` is the cosine of the azimuth.
+    pub(super) fn beyond_pole(&self, psi: f64, ca: f64, latitude: f64) -> bool {
+        let (across, r) = (tan(psi) * ca, latitude);
+        r >= 0.0 && across > tan(FRAC_PI_2 - r) || r < 0.0 && -across > tan(FRAC_PI_2 + r)
+    }
+
     /// Electron content (TECU) along a line of sight; `time` is that of the message.
     fn slant(&self, time: f64, elevation: f64, azimuth: f64, point: &Geodetic) -> f64 {
         if self.degree.max(self.order) >= SIZE { return f64::NAN; }
@@ -33,9 +39,7 @@ impl Layer {
         let ((sa, ca), (sl, cl), (sp, cp)) = (sin_cos(azimuth), sin_cos(point.latitude), sin_cos(psi));
         let latitude = asin(sl * cp + cl * sp * ca);
         let east = asin(sin(psi) * sa / cos(latitude));
-        let (across, r) = (tan(psi) * ca, point.latitude);
-        let beyond_pole = r >= 0.0 && across > tan(FRAC_PI_2 - r) || r < 0.0 && -across > tan(FRAC_PI_2 + r);
-        let longitude = if beyond_pole { point.longitude + PI - east } else { point.longitude + east };
+        let longitude = if self.beyond_pole(psi, ca, point.latitude) { point.longitude + PI - east } else { point.longitude + east };
         let in_day = time - (time / 86400.0).floor() * 86400.0;
         let from_sun = normalize_angle(longitude + (in_day - 50400.0) * PI / 43200.0, PI);
 
@@ -45,7 +49,8 @@ impl Layer {
         for n in 0..=self.degree {
             for m in 0..=n.min(self.order) { content += self.cos[n][m] * (p[n][m] * turns[m].1) + self.sin[n][m] * (p[n][m] * turns[m].0); }
         }
-        let content = if content > 0.0 { content } else { 0.0 };
+        // a content that is not a number stays so
+        let content = if content <= 0.0 { 0.0 } else { content };
         content / sin(elevation + psi)
     }
 }

@@ -75,10 +75,10 @@ forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=
 forces/inertia: InertialForces=.4
 models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction
 models/earth/troposphere/iturp834: AbstractGrid ConstantGrid GridCell Gravity=.5 ITURP834MappingFunction=.5 ITURP834PathDelay=.5 ITURP834WeatherParametersProvider=.5 SeasonalGrid=.6
-models/earth/troposphere: AskneNordiusModel=.5 FixedTroposphericDelay=.5 AbstractChaoMappingFunction=.5 AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel=.5 ChaoMappingFunction=.5 GlobalMappingFunctionModel=.5
-  MariniMurray=.5 MendesPavlisModel=.5 ModifiedHopfieldModel=.5 ModifiedSaastamoinenModel=.5 NiellMappingFunctionModel=.5 RevisedChaoMappingFunction=.5 TroposphericDelay=.7
-  TroposphericModelUtils=.6 ViennaACoefficients ViennaModelCoefficientsLoader ViennaModelType ViennaOne=.5 ViennaThree=.5
-models/earth/ionosphere: SsrVtecIonosphericModel=.5 KlobucharIonoCoefficientsLoader=.8 GlobalIonosphereMapModel=.6 KlobucharIonoModel=.5 SingleLayerModelMappingFunction=.5
+models/earth/troposphere: AskneNordiusModel=.5 FixedTroposphericDelay=.5 AbstractChaoMappingFunction AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel ChaoMappingFunction GlobalMappingFunctionModel
+  MariniMurray MendesPavlisModel ModifiedHopfieldModel ModifiedSaastamoinenModel NiellMappingFunctionModel RevisedChaoMappingFunction TroposphericDelay=.7
+  TroposphericModelUtils=.9 ViennaACoefficients ViennaModelCoefficientsLoader ViennaModelType ViennaOne=.9 ViennaThree=.9 EstimatedModel=.8 ConstantViennaAProvider
+models/earth/ionosphere: SsrVtecIonosphericModel KlobucharIonoCoefficientsLoader=.8 GlobalIonosphereMapModel=.9 AbstractIonosphericModel EstimatedIonosphericModel IonosphericModel KlobucharIonoModel SingleLayerModelMappingFunction
 models/earth/ionosphere/nequick: CCIRLoader FourierTimeSeries=.5 ModipGrid=.6 NeQuickGalileo=.5 NeQuickItu=.5 NeQuickModel=.5 NeQuickParameters=.5 Ray=.5 Segment=.5
 models/earth/weather: AbstractGlobalPressureTemperature=.5 CellInterpolator EvaluatedGridEntry GlobalPressureTemperature2=.5 GlobalPressureTemperature2w=.5 GlobalPressureTemperature3=.5
   GlobalPressureTemperature=.6 GptNParser GridEntry Grid SeasonalModel SeasonalModelType

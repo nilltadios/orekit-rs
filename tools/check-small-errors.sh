@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, and of delays with derivatives notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -17,7 +17,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Crd ]] && cases=1000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == RelativeMotion ]] && cases=4000
-  [[ $test == Utilities ]] && cases=2000
+  [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -511,4 +511,38 @@ n=src/propagation/icgem/formats.rs
 try GravityFile $n "c * (1.0 / f)" "c / f"
 try GravityFile $n "d * (1.0 / JULIAN_YEAR / factors[i])" "d * (1.0 / (JULIAN_YEAR * factors[i]))"
 try GravityFile $n "plain: !line.to_lowercase()" "plain: line.to_lowercase()"
+m=src/troposphere/delays.rs
+try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"
+try DelayPartials $m "a * 4.0 * b * (a2 + b * 3.0), b2" "b * 4.0 * a * (a2 + b * 3.0), b2"
+try DelayPartials $m "tan * canonical_b(h) * tan * CANONICAL_L0" "tan * tan * canonical_b(h) * CANONICAL_L0"
+try DelayPartials $m "w.pressure * (pow(x, 5.225 - 1.0) * x)" "w.pressure * pow(x, 5.225)"
+try DelayPartials $m "(h * dry + w * (self.delay - dry), w.v)" "(h * dry + w * self.delay - w * dry, w.v)"
+try DelayPartials $m "Delay { zenith: [dry, wet], slant: [h * dry, w * wet] }" "Delay { zenith: [dry, self.delay], slant: [h * dry, w * wet] }"
+try DelayPartials src/troposphere/mapping.rs "day + (more - first)" "day + more - first"
+try DelayPartials src/troposphere/mapping.rs "(t + <G as Real>::constant(b)).inverse() * a)" "<G as Real>::constant(a) / (t + <G as Real>::constant(b)))"
+try DelayPartials src/troposphere/mapping.rs "if differentiable { legendre_with_derivatives" "if false { legendre_with_derivatives"
+try DelayPartials src/troposphere/mapping.rs "(self.point.altitude.max(0.0) / 1000.0)" "(self.point.altitude / 1000.0)"
+try DelayPartials src/troposphere/mod.rs "let square = -t.square() + Gradient::ONE;" "let square = (Gradient::ONE - t) * (Gradient::ONE + t);"
+try DelayPartials src/math/gradient.rs "let p = fast::powi(self.v, n - 1);
+        self.compose(p * self.v," "let p = fast::powi(self.v, n - 1);
+        self.compose(fast::powi(self.v, n),"
+m=src/ionosphere/partials.rs
+try DelayPartials $m "((angle + number(0.11)) / 0.0137).inverse()" "number(0.0137) / (angle + number(0.11))"
+try DelayPartials $m ".at_least(-0.416).at_most(0.416)" ".at_least(-0.416)"
+try DelayPartials $m "at_least(72000.0)" "at_least(80000.0)"
+try DelayPartials $m "x.v.abs() < 1.570" "x.v.abs() < 1.575"
+try DelayPartials $m "a + number(TWO_PI)" "a + number(PI)"
+try DelayPartials $m "Real::copysign(square.sqrt(), (from - closest).dot(direction))" "square.sqrt()"
+try DelayPartials $m "missing.v.abs() <= 1.0e-6" "missing.v.abs() <= 1.0e-3"
+try DelayPartials $m "/ number(dt[0] - dt[1])" "/ (dt[0] - dt[1])"
+try DelayPartials $m "if file.slanted { content }" "if !file.slanted { content }"
+try DelayPartials $m "content.at_least(0.0) / (elevation + psi)" "content / (elevation + psi)"
+try DelayPartials $m "+ p[n][m] * turns[m].0 * self.sin[n][m])" "+ p[n][m] * self.sin[n][m] * turns[m].0)"
+try DelayPartials $m "ratio.v * k + 0.0 / (1.0 - sine.v * sine.v).sqrt()" "ratio.v * k"
+try DelayPartials $m "let point = Geodetic::normalized(base.latitude, base.longitude, base.altitude);" "let point = Geodetic { longitude: base.longitude * (1.0 + 1e-15), ..base };"
+try DelayPartials src/ionosphere/mod.rs "elevation.abs() < 1.0e-5 &&" "false &&"
+try DelayPartials src/ionosphere/vtec.rs "r < 0.0 && -across > tan(FRAC_PI_2 + r)" "false"
+try DelayPartials src/ionosphere/vtec.rs "if content <= 0.0 { 0.0 }" "if !(content > 0.0) { 0.0 }"
+try DelayPartials src/ellipsoid.rs "if delta.dot(ends[1].zenith()) <= 0.0 { return Some(ends[1]); }" ""
+try DelayPartials src/ellipsoid.rs "Geodetic::normalized(g.latitude, g.longitude, g.altitude) };" "g };"
 exit $missed
