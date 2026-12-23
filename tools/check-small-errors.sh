@@ -167,7 +167,7 @@ m=src/estimation.rs
 try Estimation $m "clock: self.clock.changed(0, &now)" "clock: self.clock"
 try Estimation $m "sender.clock.changed(3, &now)" "sender.clock"
 try Estimation $m "21 => d[12]" "20 => d[12]"
-try Estimation $m "if value < u.least { u.least } else { value }" "value"
+try Estimation $m "if value < self.least { self.least } else { value }" "value"
 m=src/measurements.rs
 try Estimation $m "{ emitter: emitter.changed(9, now) },
         Kind::BistaticRangeRate" "{ emitter },

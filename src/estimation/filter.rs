@@ -116,7 +116,7 @@ impl<'a> Filter<'a> {
             let moved = *x + c;
             *x = rounded(moved, u);
             // Orekit rounds once more when it makes a propagator
-            values.push(u.value + u.scale * if i < known { *x } else { moved });
+            values.push(u.at(if i < known { *x } else { moved }));
         }
         state[..6].copy_from_slice(&values[..6]);
         self.parameters = values.split_off(6);

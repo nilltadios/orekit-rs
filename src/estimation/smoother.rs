@@ -57,7 +57,7 @@ impl Filter<'_> {
                 let change = by_transposed(&by_transposed(&predicted.gain, &transposed(&change), dot), &predicted.gain, dot_by_four);
                 for (row, change) in covariance.iter_mut().zip(change) { for (c, d) in row.iter_mut().zip(change) { *c += d; } }
             }
-            all.push(Smoothed { date: step.date, values: point.iter().zip(&step.unknowns).map(|(x, u)| u.value + u.scale * x).collect(), covariance: unscaled(&covariance, &step.unknowns) });
+            all.push(Smoothed { date: step.date, values: point.iter().zip(&step.unknowns).map(|(x, u)| u.at(*x)).collect(), covariance: unscaled(&covariance, &step.unknowns) });
             later = step.before.as_ref().map(|b| (point, covariance, b, step.dot));
         }
         all.reverse();

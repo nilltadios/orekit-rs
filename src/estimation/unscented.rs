@@ -140,7 +140,7 @@ impl Filter<'_> {
             let given = *x;
             *x = rounded(given, u);
             // Orekit rounds once more when it makes a propagator
-            u.value + u.scale * if i < known { *x } else { given }
+            u.at(if i < known { *x } else { given })
         }).collect();
         let parameters = values.split_off(6);
         let mut state = self.state;

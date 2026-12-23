@@ -78,7 +78,7 @@ struct Seen { rows: Vec<(usize, usize)>, left_out: Vec<bool>, estimates: Vec<[f6
 type Evaluation = Sample<Seen>;
 
 impl Batch<'_> {
-    fn values(&self, point: &[f64]) -> Vec<f64> { point.iter().zip(&self.unknowns).map(|(p, u)| u.value + u.scale * p).collect() }
+    fn values(&self, point: &[f64]) -> Vec<f64> { point.iter().zip(&self.unknowns).map(|(p, u)| u.at(*p)).collect() }
     fn state(&self, values: &[f64]) -> State { std::array::from_fn(|i| if i < 6 { values[i] } else { self.mass }) }
 
     fn evaluate(&mut self, iteration: usize, scaled: &[f64]) -> Result<Evaluation, Unfit> {

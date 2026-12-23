@@ -140,6 +140,12 @@ pub struct Guess { pub value: f64, pub scale: f64, pub least: f64 }
 impl Guess {
     /// Of a parameter that can have any value.
     pub fn new(value: f64, scale: f64) -> Self { Self { value, scale, least: f64::NEG_INFINITY } }
+
+    /// The real value for a scaled one, or the least; what is not a number stays so.
+    fn at(&self, scaled: f64) -> f64 {
+        let value = self.value + self.scale * scaled;
+        if value < self.least { self.least } else { value }
+    }
 }
 
 /// The forces, how to integrate, and what to look for besides the orbit.
@@ -293,9 +299,5 @@ impl Estimate {
     }
 }
 
-/// Turns a scaled value into a real one, if that is possible, and back, to one that stands for the same.
-fn rounded(scaled: f64, u: &Guess) -> f64 {
-    let value = u.value + u.scale * scaled;
-    // what is not a number stays so
-    ((if value < u.least { u.least } else { value }) - u.value) / u.scale
-}
+/// Turns a scaled value into a real one and back, to one that stands for the same.
+fn rounded(scaled: f64, u: &Guess) -> f64 { (u.at(scaled) - u.value) / u.scale }
