@@ -1746,10 +1746,9 @@ public final class UpstreamFindings {
         }
     }
 
-    static void filesOfArraysAndStations() throws Exception {
+    /** It uses up all memory, so {@link #main} runs it in a Java of its own. */
+    static void damagedArrays() throws Exception {
         Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
-        String comments = DafParity.read(Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"))).getComments();
-        System.out.println("F204 spkw09_ex.bsp has comments with " + comments.length() + " characters, " + (comments.length() - comments.stripTrailing().length()) + " of them line ends after the last text");
         byte[] file = Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"));
         ByteBuffer numbers = ByteBuffer.wrap(file).order(file[88] == 'L' ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
         int summaries = numbers.getInt(76);
@@ -1759,7 +1758,28 @@ public final class UpstreamFindings {
         System.out.println("F206 " + file.length + " bytes with a number of summaries of 50 million: " + outcome(() -> DafParity.read(file).getArrays().size() + " arrays")
             + ", " + (memory.getCurrentThreadAllocatedBytes() - before) / 1_000_000 + " MB taken");
         numbers.putDouble(1024 * (summaries - 1) + 16, 1).putDouble(1024 * (summaries - 1), summaries);
-        System.out.println("F206 the same with a summary record that names itself as the next one: " + outcome(() -> DafParity.read(file).getArrays().size() + " arrays"));
+        // when the memory is full, even a text cannot be made: so all is ready before, and printed after the memory is free again
+        String[] result = {"something else"}, all = {"is read", "java.lang.OutOfMemoryError"};
+        Thread run = new Thread(() -> { try { DafParity.read(file); result[0] = all[0]; } catch (OutOfMemoryError e) { result[0] = all[1]; } });
+        run.start();
+        run.join();
+        System.gc();
+        System.out.println("F206 the same with a summary record that names itself as the next one: " + result[0]);
+    }
+
+    /** One of the methods here in another Java with the same options. */
+    static void separately(String part) throws Exception {
+        List<String> command = new ArrayList<>(List.of(ProcessHandle.current().info().command().orElseThrow()));
+        command.addAll(java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments());
+        command.addAll(List.of("-cp", System.getProperty("java.class.path"), UpstreamFindings.class.getName(), part));
+        int exit = new ProcessBuilder(command).inheritIO().start().waitFor();
+        if (exit != 0) throw new IllegalStateException(part + " ended with " + exit);
+    }
+
+    static void filesOfArraysAndStations() throws Exception {
+        Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        String comments = DafParity.read(Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"))).getComments();
+        System.out.println("F204 spkw09_ex.bsp has comments with " + comments.length() + " characters, " + (comments.length() - comments.stripTrailing().length()) + " of them line ends after the last text");
         TimeScales scales = DataContext.getDefault().getTimeScales();
         double mas = Math.toRadians(1.0 / 3_600_000);
         String text = Files.readString(folder.resolve("sinex/cod20842-small.snx"));
@@ -2784,6 +2804,7 @@ public final class UpstreamFindings {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
+        separately("damagedArrays");
         lessCommonForces();
         sharedSolarIndices();
         empiricalAccelerations();
