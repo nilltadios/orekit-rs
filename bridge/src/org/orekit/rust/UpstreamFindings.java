@@ -1,5 +1,6 @@
 package org.orekit.rust;
 
+import org.orekit.data.DataContext;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
@@ -1637,6 +1638,37 @@ public final class UpstreamFindings {
         return new CartesianOrbit(new TimeStampedPVCoordinates(noon, new Vector3D(a, up), new Vector3D(FastMath.sqrt(mu / a), Vector3D.crossProduct(w, up))), FramesFactory.getGCRF(), mu);
     }
 
+    /** RTCM message of bits, a number for each width. */
+    static org.orekit.gnss.metric.messages.ParsedMessage rtcm(long... widthsAndValues) {
+        StringBuilder bits = new StringBuilder();
+        for (int i = 0; i < widthsAndValues.length; i += 2)
+            for (int k = (int) widthsAndValues[i] - 1; k >= 0; k--) bits.append(widthsAndValues[i + 1] >>> k & 1);
+        byte[] bytes = new byte[bits.length() / 8 + 1];
+        for (int i = 0; i < bits.length(); i++) if (bits.charAt(i) == '1') bytes[i / 8] |= (byte) (0x80 >> i % 8);
+        var message = new org.orekit.gnss.metric.parser.ByteArrayEncodedMessage(bytes);
+        message.start();
+        return new org.orekit.gnss.metric.parser.RtcmMessagesParser(List.of(0), DataContext.getDefault().getTimeScales(), FramesFactory.getGCRF(), FramesFactory.getGCRF()).parse(message, false);
+    }
+
+    /** Observations of two satellites on one signal, with rough ranges of 70 and 80 ms. */
+    static List<org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmCellData> two(int number, int first, int second, long fineRate) {
+        // the header, masks, whole milliseconds, the rest of the satellites' fields, and those of the signals
+        var message = rtcm(12, number, 12, 1, 30, 0, 1, 0, 3, 0, 7, 0, 2, 0, 2, 0, 1, 0, 3, 0, 64, 1L << 64 - first | 1L << 64 - second, 32, 1L << 30, 2, 3,
+            8, 70, 8, 80, 8, 0, 20, 0, 28, 0, 40, 0, 48, 0, 20, 0, 2, 0, 20, 0, 15, fineRate, 15, 0);
+        return ((org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmMessage<?>) message).getData();
+    }
+
+    static void messages() {
+        String none;
+        try { none = shown(two(1077, 1, 2, 1 << 14)); } catch (NullPointerException e) { none = "NullPointerException"; }
+        System.out.println("NEW-13 RTCM 1077 with GPS satellites 1 and 2: " + shown(two(1077, 1, 2, 0)) + "; the same without a fine rate for the first (DF404 = 100000000000000): " + none);
+        System.out.println("NEW-14 RTCM 1097 with rough ranges of 0.07 s and 0.08 s, for bits 1 and 2 of the satellite mask: " + shown(two(1097, 1, 2, 0)) + "; for bits 53 and 54: " + shown(two(1097, 53, 54, 0)));
+    }
+
+    static String shown(List<org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmCellData> cells) {
+        return cells.stream().map(c -> c.getSatelliteData().getSatellite().getPRN() + ": " + c.getSatelliteData().getIntMillisRoughRange() + " s").toList().toString();
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         partials();
@@ -1670,6 +1702,7 @@ public final class UpstreamFindings {
         ambiguities();
         processing();
         turns();
+        messages();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

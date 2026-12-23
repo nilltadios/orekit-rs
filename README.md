@@ -36,6 +36,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
 | Integer ambiguities (LAMBDA, modified LAMBDA, bootstrapping, ratio test), cycle slips (geometry-free, phase minus code), ranges smoothed by phases or Doppler shifts (Hatch), combinations of phase and range on one signal, dilution of precision | `src/gnss/ambiguity.rs`, `slips.rs`, `smoothing.rs`, `combination.rs`, `dop.rs` | `GnssProcessingParity`, `GnssFilesParity` |
 | Attitudes of navigation satellites (GPS IIA, IIR, IIF, GLONASS, Galileo, BeiDou, others) with their turns near noon and midnight of the orbit | `src/gnss/attitude.rs` | `GnssAttitudeParity` |
+| Messages of receivers and correction services: RTCM 3 (ephemerides, MSM7 observations, orbit and clock corrections) and IGS SSR (also biases, yaw, accuracy, ionosphere) | `src/gnss/rtcm.rs` | `GnssMessageParity` |
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
 | Ground stations: azimuth, elevation, range, range rate | `src/ground.rs` | `GroundParity` |
@@ -88,7 +89,7 @@ observation types, signals and time systems defined by the user, joining several
 SINEX, and changes of the header in event records (skipped, or refused where Orekit fails).
 Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
-Integer ambiguities are fixed at values, not in the parameters of an estimation; other orders of candidates than by distance, acceptance tests of one's own, phase wind-up, and the filters of measurements by elevation or residual are missing.
+Integer ambiguities are fixed at values, not in the parameters of an estimation; other orders of candidates than by distance, acceptance tests of one's own, phase wind-up, and the filters of measurements by elevation or residual are missing. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing.
 Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (NEW-1 to NEW-3 and NEW-6 to NEW-9).
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
@@ -129,7 +130,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustSp3`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`,
-`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing` and `RustGnssAttitudes` in `bridge/`, next to
+`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes` and `RustGnssMessages` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
 

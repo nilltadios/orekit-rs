@@ -27,6 +27,7 @@ table that threads share (F93).
 NEW-1 to NEW-9 are about integer ambiguities and GNSS observations: the port copies NEW-1 to NEW-3 and NEW-6 to NEW-9, refuses covariances as in NEW-4, and fixes
 all ambiguities of a covariance or none (NEW-5).
 NEW-10 to NEW-12 are about attitudes of navigation satellites: the port copies them.
+NEW-13 and NEW-14 are about messages of receivers and correction services: a field without data is not a number in the port (NEW-13), which copies NEW-14.
 
 ## Affects results
 
@@ -415,6 +416,13 @@ backward one. `GPSBlockIIA` and, by up to 4 degrees, `Glonass` have the same pro
 **NEW-12. Turns that are known are not found again.** `AbstractGNSSAttitudeProvider` keeps them in a `TreeSet` sorted by their last dates, but `TurnSpan.updateEnd` changes these dates while the turns are in the set,
 so its order is lost. After a `GPSBlockIIF` was asked for 121 dates around one noon in random order, the set has 7 turns for this single one, and `contains` does not find 5 of the 7. The result of `getTurnSpan` then
 depends on how the tree was balanced.
+
+**NEW-13. One field without data loses a whole RTCM or IGS SSR message.** `DataType.INT_14` and the others for signed numbers return null for the lowest number, which means "no data", and
+`DataField.doubleValue` and `intValue` use it without a check. An RTCM message 1077 with two satellites, in which the fine rate of one signal is missing (DF404 = 100000000000000), as for a receiver that measures no
+Doppler shift, ends in a `NullPointerException`, also for the other satellite. The same happens to ephemerides and corrections.
+
+**NEW-14. Satellites with reserved numbers get the data of each other.** `Rtcm1077` and the like look up satellites by their numbers, and those from reserved bits of the mask all have the number -1.
+For bits 53 and 54 of an RTCM message 1097 with rough ranges of 0.07 s and 0.08 s, both have 0.08 s.
 
 ## Small or internal
 

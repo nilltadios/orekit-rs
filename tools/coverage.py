@@ -141,6 +141,15 @@ estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombi
 estimation/measurements/filtering: HatchFilter=.8 SingleFrequencyHatchFilter=.9 DualFrequencyHatchFilter=.8 SingleFrequencySmoother=.9 DualFrequencySmoother=.9 SmoothedObservationDataSet
 gnss/attitude: AbstractGNSSAttitudeProvider=.6 BeidouGeo=.6 BeidouIGSO=.6 BeidouMeo=.6 GenericGNSS=.6 Glonass=.6 GNSSAttitudeContext=.9 GNSSAttitudeProvider GPSBlockIIA=.6 GPSBlockIIF=.6
   GPSBlockIIR=.6 Galileo=.6 TurnSpan
+gnss/metric/parser: DataType RtcmDataField IgsSsrDataField Units RtcmMessageType=.9 IgsSsrMessageType=.9 RtcmMessagesParser=.5 IgsSsrMessagesParser=.5 AbstractEncodedMessage ByteArrayEncodedMessage
+gnss/metric/messages/common: ClockCorrection OrbitCorrection SignalInSpaceAccuracy CodeBias SsrUpdateInterval PhaseBias UserRangeAccuracy GlonassUserRangeAccuracy
+gnss/metric/messages/rtcm/ephemeris: Rtcm1019Data=.8 Rtcm1020Data=.8 Rtcm1042Data=.8 Rtcm1044Data=.8 Rtcm1045Data=.8 Rtcm1046Data=.8 RtcmEphemerisData
+gnss/metric/messages/rtcm/correction: RtcmCorrectionData RtcmCorrectionHeader RtcmClockCorrectionData RtcmCombinedCorrectionData RtcmOrbitCorrectionData RtcmOrbitCorrectionHeader RtcmCorrectionMessage=.5
+gnss/metric/messages/rtcm/msm: RtcmMsmSatelliteData RtcmMsmSignalData RtcmMsmCellData RtcmMsmMessage=.5
+gnss/metric/messages/rtcm/msm/headers: RtcmMsmHeader RtcmMsmSignalId RtcmMsmGlonassHeader
+gnss/metric/messages/ssr: SsrHeader SsrData
+gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Data SsrIgm05Data SsrIgm06Data SsrIgm07Data SsrIgm01Header SsrIgm03Header SsrIgm06Header SsrIgmData SsrIgmHeader SsrIgmMessage=.5
+gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
 """
