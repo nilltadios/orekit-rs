@@ -1,6 +1,7 @@
 //! Numerical orbit propagation in Cartesian coordinates or orbital elements.
 pub(crate) mod dp853;
 pub(crate) mod events;
+mod free;
 mod gravity;
 mod icgem;
 mod maneuvers;
@@ -9,6 +10,7 @@ mod partials;
 pub(crate) mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
+pub use free::{propagate_free, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Plane, Pull, Shooting};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::G0;
@@ -168,7 +170,8 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
 }
 
 /// One propagation, with times in seconds from its start.
-struct Motion<'a, 'w> { forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, work: Work,
+struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the forces if there is no central body.
+    free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, forward: bool, work: Work,
     watching: Option<&'w mut Watching<'a>>,
     /// The events of the less common forces, each by the number of the force and its own number there.
     more: Vec<(usize, usize)>,
@@ -182,7 +185,7 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, variables: Variables, start: Epo
 impl<'a, 'w> Motion<'a, 'w> {
     fn new(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let mut motion = Self { forces, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), left_range: false };
+        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), left_range: false };
         if let Some(more) = forces.more {
             motion.more = more.events();
             motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
@@ -215,10 +218,14 @@ impl<'a, 'w> Motion<'a, 'w> {
 }
 
 impl Motion<'_, '_> {
+    fn cartesian_slope(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
+        match self.free { None => self.forces.derivative_along(date, y, &mut self.work, along), Some(free) => free.derivative_along(date, y, &mut self.work, along) }
+    }
+
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
         let date = self.start.shifted(t);
         if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
-        if self.variables == Variables::Cartesian { return self.forces.derivative_along(date, y, &mut self.work, along); }
+        if self.variables == Variables::Cartesian { return self.cartesian_slope(date, y, along); }
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
         let rates = Rates { partials: &at.partials, sum: [0.0; 6] };
@@ -238,13 +245,15 @@ impl Problem<7> for Motion<'_, '_> {
         let light = self.forces.sunlight.iter().flat_map(|_| Sunlight::EVENTS);
         let watched = self.watching.iter().flat_map(|w| w.events());
         let more = self.forces.more.iter().flat_map(|m| m.forces.iter().flat_map(|f| f.events()));
-        m.iter().flat_map(|m| m.impulse_events()).chain(watched).chain(light).chain(more).chain(m.iter().flat_map(|m| m.burn_events())).collect()
+        let plane = self.free.and_then(|f| f.stop).map(|p| Event { max_check: p.max_check, threshold: p.threshold, max_calls: p.max_calls as u32, action: Action::Stop });
+        m.iter().flat_map(|m| m.impulse_events()).chain(watched).chain(light).chain(more).chain(m.iter().flat_map(|m| m.burn_events())).chain(plane).collect()
     }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
         let event = match self.watched(event) {
             Ok(k) => return self.seen(y).map_or(f64::NAN, |(w, y, a)| w.switch(k, t, &y, a)),
             Err(event) => event,
         };
+        if let Some(plane) = self.plane(event) { return Vector3::new(y[0], y[1], y[2]).dot(plane.normal.normalize()); }
         let date = self.start.shifted(t);
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return m.burn_switch(i, date); }
@@ -272,6 +281,7 @@ impl Problem<7> for Motion<'_, '_> {
             Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a)),
             Err(event) => event,
         };
+        if self.free.is_some() { return None; }
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return Some(m.burn_check(i, self.start.shifted(t), self.forward)); }
         self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a)))
@@ -306,6 +316,10 @@ impl Problem<7> for Motion<'_, '_> {
 enum Source<'a> { Impulse(&'a Maneuvers<'a>, usize), Sunlight(usize), More(&'a More<'a>, usize, usize), Burn(&'a Maneuvers<'a>, usize) }
 
 impl<'a> Motion<'a, '_> {
+    /// The plane where a motion without a central body ends, if the event is that; it comes after the edges of the shadow.
+    fn plane(&self, event: usize) -> Option<Plane> {
+        self.free.and_then(|f| f.stop).filter(|_| event == if self.forces.sunlight.is_some() { Sunlight::EVENTS.len() } else { 0 })
+    }
     /// The number of a detector that watches the propagation, or else the number that an event of the forces has without them.
     fn watched(&self, event: usize) -> Result<usize, usize> {
         let (first, n) = (self.forces.maneuvers.map_or(0, |m| m.impulses.len()), self.watching.as_ref().map_or(0, |w| w.len()));

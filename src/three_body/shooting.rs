@@ -39,6 +39,25 @@ pub struct Shooting<'a> {
 /// Whether Hipparchus keeps a matrix of this size in blocks, which has its own order of sums.
 fn in_blocks(rows: usize, columns: usize) -> bool { rows * columns > 4096 }
 
+/// The smallest change that would make up for what is missing if all were linear, given the slopes by rows.
+pub(crate) fn least_change(slopes: &[Vec<f64>], mut missing: Vec<f64>) -> Result<Vec<f64>, Error> {
+    let dot = if in_blocks(slopes.len(), slopes[0].len()) { dot_in_blocks } else { dot };
+    if !solve_by_lu(&mut by_transposed(slopes, slopes, dot), &mut missing) { return Err(Error::Singular); }
+    Ok(transposed(slopes).into_iter().map(|column| dot(&column, &missing)).collect())
+}
+
+/// The wanted components by number, in the order of Java's `HashMap`, which decides how the equations are rounded.
+pub(crate) fn in_order(wanted: &[(usize, usize, f64)]) -> Vec<(usize, f64)> {
+    let (mut all, mut size): (Vec<(usize, f64)>, _) = (Vec::new(), 16);
+    for &(patch, component, value) in wanted {
+        let key = 6 * patch + component;
+        match all.iter_mut().find(|(k, _)| *k == key) { Some(old) => old.1 = value, None => all.push((key, value)) }
+    }
+    while 4 * all.len() > 3 * size { size *= 2; }
+    all.sort_by_key(|(key, _)| key % size);
+    all
+}
+
 impl Shooting<'_> {
     /// Moves the patches and their dates; the first date stays. As in Orekit they come back as they are after the last iteration, close enough or not.
     /// Singular equations are an error here, while Orekit goes on with what is not a number.
@@ -46,7 +65,7 @@ impl Shooting<'_> {
         let arcs = patches.len() - 1;
         let mut free = vec![true; 6 * patches.len()];
         for &(patch, component) in self.fixed { free[6 * patch + component] = false; }
-        let wanted = self.in_order();
+        let wanted = in_order(self.wanted);
         let mut times: Vec<f64> = patches.windows(2).map(|p| p[1].date.since(p[0].date)).collect();
         for _ in 0..self.iterations {
             let follow = |(i, patch): (usize, &Patch)| {
@@ -54,14 +73,10 @@ impl Shooting<'_> {
                 propagate(self.mu, &start, between_dates(times[i]), false, &self.steps[i], &[], |_, _| ()).map_err(Error::Lost)
             };
             let ends = patches[..arcs].iter().enumerate().map(follow).collect::<Result<Vec<_>, _>>()?;
-            let mut missing = self.missing(patches, &ends, &wanted);
+            let missing = self.missing(patches, &ends, &wanted);
             if missing.iter().fold(0.0, |sum, c| sum + c * c).sqrt() < self.tolerance { break; }
 
-            // the smallest change that would be enough if all were linear
-            let slopes = self.slopes(&free, &ends, &wanted)?;
-            let dot = if in_blocks(slopes.len(), slopes[0].len()) { dot_in_blocks } else { dot };
-            if !solve_by_lu(&mut by_transposed(&slopes, &slopes, dot), &mut missing) { return Err(Error::Singular); }
-            let mut change = transposed(&slopes).into_iter().map(|column| dot(&column, &missing));
+            let mut change = least_change(&self.slopes(&free, &ends, &wanted)?, missing)?.into_iter();
             let mut date = patches[0].date;
             for (i, patch) in patches.iter_mut().enumerate() {
                 let mut c = patch.components();
@@ -75,18 +90,6 @@ impl Shooting<'_> {
             }
         }
         Ok(())
-    }
-
-    /// The wanted components by number, in the order of Java's `HashMap`, which decides how the equations are rounded.
-    fn in_order(&self) -> Vec<(usize, f64)> {
-        let (mut all, mut size): (Vec<(usize, f64)>, _) = (Vec::new(), 16);
-        for &(patch, component, value) in self.wanted {
-            let key = 6 * patch + component;
-            match all.iter_mut().find(|(k, _)| *k == key) { Some(old) => old.1 = value, None => all.push((key, value)) }
-        }
-        while 4 * all.len() > 3 * size { size *= 2; }
-        all.sort_by_key(|(key, _)| key % size);
-        all
     }
 
     /// How far the ends of the arcs are from the next patch, and the other constraints from what they ask for.

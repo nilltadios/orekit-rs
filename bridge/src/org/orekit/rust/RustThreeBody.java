@@ -168,7 +168,7 @@ public final class RustThreeBody {
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    private static MemorySegment write(Arena arena, List<Constraint> list) {
+    static MemorySegment write(Arena arena, List<Constraint> list) {
         MemorySegment s = arena.allocate(24L * list.size() + 8, 8);
         for (int i = 0; i < list.size(); i++) {
             s.set(JAVA_LONG, 24L * i, list.get(i).patch);

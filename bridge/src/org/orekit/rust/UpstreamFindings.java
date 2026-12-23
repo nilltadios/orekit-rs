@@ -83,6 +83,7 @@ import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.PlaneCrossingFunction;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
+import org.orekit.propagation.numerical.EpochDerivativesEquations;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.propagation.numerical.cr3bp.*;
 import org.orekit.time.*;
@@ -2257,6 +2258,72 @@ public final class UpstreamFindings {
             Rotation.distance(a, b) / (2 * dt));
     }
 
+    /** Motion around the Earth-Moon system without a central body, with the Sun as given. */
+    private static NumericalPropagator withoutCenter(Frame frame, org.orekit.forces.ForceModel... forces) {
+        double[] absolute = {1e-3, 1e-3, 1e-3, 1e-9, 1e-9, 1e-9, 1e-3};
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1e5, absolute, new double[7]), new FrameAlignedProvider(frame));
+        p.setOrbitParamsType(null);
+        p.setIgnoreCentralAttraction(true);
+        for (var f : forces) p.addForceModel(f);
+        return p;
+    }
+
+    static void freeMotion() throws Exception {
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        CelestialBody earth = CelestialBodyFactory.getEarth(), moon = CelestialBodyFactory.getMoon(), sun = CelestialBodyFactory.getSun();
+
+        var far = new AbsolutePVCoordinates(gcrf, date, new PVCoordinates(new Vector3D(1.5e8, 2e7, 1e7), new Vector3D(-200, 1500, 300)));
+        List<SpacecraftState> patches = new ArrayList<>(List.of(new SpacecraftState(far).withMass(500)));
+        var first = withoutCenter(gcrf, new SingleBodyAbsoluteAttraction(earth), new ThirdBodyAttractionEpoch(moon));
+        first.setInitialState(patches.getFirst());
+        SpacecraftState end = first.propagate(date.shiftedBy(86400));
+        patches.add(new SpacecraftState(new AbsolutePVCoordinates(gcrf, end.getDate(), new PVCoordinates(end.getPosition().add(new Vector3D(1000, 0, 0)), end.getVelocity()))).withMass(500));
+        var arc = withoutCenter(gcrf, new SingleBodyAbsoluteAttraction(earth), new ThirdBodyAttractionEpoch(moon));
+        var shooter = new MultipleShooter(patches, List.of(arc), List.of(new EpochDerivativesEquations("derivatives", arc)), 1e-9, 5);
+        System.out.println("NEW-4 masses of the patch points before MultipleShooter.compute(): 500 kg, after it: " + shooter.compute().stream().map(x -> x.getMass() + " kg").toList());
+
+        var low = new AbsolutePVCoordinates(gcrf, date, new PVCoordinates(new Vector3D(7e6, 1e5, 2e5), new Vector3D(100, 5000, 5500)));
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        var lowField = new FieldAbsolutePVCoordinates<>(field, low);
+        System.out.printf("NEW-5 Earth-fixed position: %s from AbsolutePVCoordinates, %s from FieldAbsolutePVCoordinates%n", low.getPosition(date, itrf), lowField.getPosition(lowField.getDate(), itrf).toVector3D());
+
+        var one = new SingleBodyAbsoluteAttraction(earth);
+        var withParameter = withoutCenter(gcrf, one);
+        one.getParametersDrivers().getFirst().setSelected(true);
+        withParameter.setInitialState(new SpacecraftState(far));
+        withParameter.setupMatricesComputation("stm", null, null);
+        try { withParameter.propagate(date.shiftedBy(3600)); System.out.println("NEW-6 derivatives by a parameter without an orbit work"); }
+        catch (org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalStateException e) { System.out.println("NEW-6 derivatives by a parameter without an orbit: " + e.getMessage()); }
+
+        for (boolean selected : new boolean[] {false, true}) {
+            var attraction = new SingleBodyAbsoluteAttraction(earth);
+            var p = withoutCenter(gcrf, attraction, new ThirdBodyAttractionEpoch(moon));
+            attraction.getParametersDrivers().getFirst().setSelected(selected);
+            var equations = new EpochDerivativesEquations("derivatives", p);
+            p.setInitialState(equations.setInitialJacobians(new SpacecraftState(far)));
+            double[] d = p.propagate(date.shiftedBy(86400)).getAdditionalState("derivatives");
+            System.out.printf("NEW-7 %s parameter selected: the last six numbers, which MultipleShooter takes for the derivatives by the epoch: %s%n", selected ? "one" : "no",
+                java.util.Arrays.toString(java.util.Arrays.copyOfRange(d, d.length - 6, d.length)));
+        }
+
+        for (var force : List.of(new ThirdBodyAttractionEpoch(moon), new ThirdBodyAttraction(moon), new SingleBodyAbsoluteAttraction(moon))) {
+            Vector3D[] ends = new Vector3D[3];
+            double[] derivatives = null;
+            for (int i = 0; i < 3; i++) {
+                AbsoluteDate start = date.shiftedBy(600 * (i - 1));
+                var p = withoutCenter(gcrf, new SingleBodyAbsoluteAttraction(earth), force);
+                var equations = new EpochDerivativesEquations("derivatives", p);
+                p.setInitialState(equations.setInitialJacobians(new SpacecraftState(new AbsolutePVCoordinates(gcrf, start, far.getPVCoordinates()))));
+                SpacecraftState last = p.propagate(start.shiftedBy(86400));
+                ends[i] = last.getPosition();
+                if (i == 1) derivatives = last.getAdditionalState("derivatives");
+            }
+            System.out.printf("NEW-8 change of the position after a day by the epoch with %s: %s m/s from the equations, %s m/s from differences%n", force.getClass().getSimpleName(),
+                new Vector3D(derivatives[36], derivatives[37], derivatives[38]), ends[2].subtract(ends[0]).scalarMultiply(1.0 / 1200));
+        }
+    }
+
     private static NumericalPropagator inRotatingFrame(CR3BPSystem system, double tolerance) {
         var p = new NumericalPropagator(new DormandPrince853Integrator(1e-14, 0.1, tolerance, tolerance), new FrameAlignedProvider(system.getRotatingFrame()));
         p.setOrbitParamsType(null);
@@ -2535,6 +2602,7 @@ public final class UpstreamFindings {
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         // last, because they can leave threads running
         movingFrames();
+        freeMotion();
         attitudes();
         gnssFiles();
         detectors();

@@ -1,0 +1,140 @@
+package org.orekit.rust;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.util.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.rust.RustBodyFrames.*;
+import org.orekit.rust.RustThreeBody.Constraint;
+import org.orekit.time.*;
+import org.orekit.utils.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** Motion without a central body, in the frame of any body: the counterpart of a {@code NumericalPropagator} with {@code AbsolutePVCoordinates}, and {@code MultipleShooter}. */
+public final class RustFreeMotion {
+    /**
+     * {@code CR3BPForceModel}, {@code SingleBodyAbsoluteAttraction}, {@code SingleBodyRelativeAttraction}, {@code ThirdBodyAttraction} (and {@code ThirdBodyAttractionEpoch}) and
+     * {@code InertialForces}. The order matches the Rust side.
+     */
+    public enum Kind { RESTRICTED, ABSOLUTE, RELATIVE, THIRD, INERTIAL }
+    /**
+     * An acceleration.
+     * @param value gravitational coefficient of the body, or the mass ratio for {@code RESTRICTED}
+     * @param from the frame that {@code INERTIAL} refers to
+     */
+    public record Pull(Kind kind, Center body, double value, BodyFrame from) {
+        public static Pull restricted(double massRatio) { return new Pull(Kind.RESTRICTED, Center.EARTH, massRatio, GCRF); }
+        public static Pull of(Kind kind, Center body, double gm) { return new Pull(kind, body, gm, GCRF); }
+        public static Pull inertial(BodyFrame from) { return new Pull(Kind.INERTIAL, Center.EARTH, 0, from); }
+    }
+    /** A plane through the origin where the motion ends. */
+    public record Plane(Vector3D normal, double maxCheck, double threshold, int maxCalls) { }
+    /**
+     * How to move.
+     * @param central gravitational coefficient of the origin, or NaN for none
+     * @param stop where to stop, or null
+     */
+    public record Motion(BodyFrame frame, double central, Plane stop, List<Pull> pulls) {
+        void write(Arena arena, MemorySegment s) {
+            MemorySegment.copy(frame.write(arena), 0, s, 0, 64);
+            s.set(JAVA_DOUBLE, 64, central);
+            s.set(ADDRESS, 72, stop == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, stop.normal.getX(), stop.normal.getY(), stop.normal.getZ(), stop.maxCheck, stop.threshold, stop.maxCalls));
+            MemorySegment all = arena.allocate(80L * pulls.size() + 8, 8);
+            for (int i = 0; i < pulls.size(); i++) {
+                Pull p = pulls.get(i);
+                all.set(JAVA_INT, 80L * i, p.kind.ordinal());
+                all.set(JAVA_INT, 80L * i + 4, p.body.ordinal());
+                all.set(JAVA_DOUBLE, 80L * i + 8, p.value);
+                MemorySegment.copy(p.from.write(arena), 0, all, 80L * i + 16, 64);
+            }
+            s.set(JAVA_LONG, 80, pulls.size());
+            s.set(ADDRESS, 88, all);
+        }
+    }
+    /** What to add to the states: nothing, derivatives with respect to the start and to parameters, or those with respect to the start and its date as in {@code EpochDerivativesEquations}. */
+    public enum Partials { NONE, PARAMETERS, EPOCH }
+    /** Time and slope at the end, and position, velocity, mass and derivatives there and at the dates wanted; those not reached are zero. */
+    public record Result(double time, double[] slope, double[] last, double[][] sampled) { }
+    /** Thrown where Orekit throws. */
+    public static final class Lost extends RuntimeException { Lost(String message) { super(message); } }
+
+    private static final BodyFrame GCRF = new BodyFrame(Center.EARTH, Axes.ICRF);
+    private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_free_propagate",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle SHOOT = Native.bind("orekit_rs_free_shoot",
+        FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT));
+
+    private RustFreeMotion() { }
+
+    /**
+     * Follows one spacecraft.
+     * @param set the ephemeris, the steps and forces near the Earth, which need GCRF; the central attraction there is for relativity only
+     * @param parameters 0 central attraction, 1 drag coefficient, 2 reflection coefficient, 3 and up the coefficients of the pulls
+     */
+    public static Result propagate(RustContext c, RustPropagation.Settings set, Motion motion, RustPropagation.Job job, List<AbsoluteDate> dates, Partials partials, int... parameters) {
+        int width = 7 + switch (partials) { case NONE -> 0; case PARAMETERS -> 36 + 6 * parameters.length; case EPOCH -> 42; };
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, (dates.size() + 1L) * width + 8), free = arena.allocate(96, 8), wanted = arena.allocate(4L * parameters.length + 4, 4);
+            motion.write(arena, free);
+            MemorySegment.copy(parameters, 0, wanted, JAVA_INT, 0, parameters.length);
+            int[] status = new int[1];
+            RustPropagation.run(set, List.of(job), dates, (s, n, all, m, epochs, unused, calls) -> {
+                status[0] = (int) PROPAGATE.invokeExact(c.handle, s, free, all, partials.ordinal(), (long) parameters.length, wanted, m, epochs, out);
+                return 0;
+            });
+            if (status[0] < 0) throw new IllegalArgumentException("unknown body, frame or parameter, or forces that do not fit the frame");
+            if (status[0] > 0) throw new Lost("the motion could not be followed");
+            double[] a = out.toArray(JAVA_DOUBLE);
+            int end = width * dates.size();
+            double[][] sampled = new double[dates.size()][];
+            for (int i = 0; i < sampled.length; i++) sampled[i] = Arrays.copyOfRange(a, width * i, width * (i + 1));
+            return new Result(a[end], Arrays.copyOfRange(a, end + 1, end + 8), Arrays.copyOfRange(a, end + 8, a.length), sampled);
+        }
+    }
+
+    /** A point on a trajectory. The mass only counts until the first correction, after which Orekit takes 1000 kg. */
+    public record Patch(AbsoluteDate date, PVCoordinates pv, double mass) { }
+
+    /**
+     * Moves points on a trajectory until the arcs between them join.
+     * @param settings for each arc the ephemeris and the steps
+     * @param motions of each arc, in the same frame
+     * @param tolerances of each arc
+     * @param fixed components that keep their values, or the date if the component is -1
+     * @param wanted components that must get their values
+     * @param length unit of length (m) for the equations, as {@code time} (s) for times
+     */
+    public static List<Patch> shoot(List<RustPropagation.Settings> settings, List<Motion> motions, List<double[][]> tolerances, List<Patch> patches, List<Constraint> fixed, List<Constraint> wanted,
+            double length, double time, double tolerance, int iterations) {
+        int n = motions.size();
+        if (patches.size() != n + 1 || settings.size() != n || tolerances.size() != n) throw new IllegalArgumentException("one more patch than arcs is needed");
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment sets = arena.allocate(112L * n, 8), free = arena.allocate(96L * n, 8), limits = arena.allocate(112L * n, 8), s = arena.allocate(72L * (n + 1), 8);
+            for (int i = 0; i < n; i++) {
+                MemorySegment.copy(RustPropagation.write(arena, settings.get(i)), 0, sets, 112L * i, 112);
+                motions.get(i).write(arena, free.asSlice(96L * i, 96));
+                for (int k = 0; k < 2; k++) MemorySegment.copy(tolerances.get(i)[k], 0, limits, JAVA_DOUBLE, 112L * i + 56L * k, 7);
+            }
+            MemorySegment epochs = RustTles.epochs(arena, patches.stream().map(Patch::date).toList());
+            for (int i = 0; i <= n; i++) {
+                Patch p = patches.get(i);
+                MemorySegment.copy(epochs, 16L * i, s, 72L * i, 16);
+                MemorySegment.copy(p.pv.getPosition().toArray(), 0, s, JAVA_DOUBLE, 72L * i + 16, 3);
+                MemorySegment.copy(p.pv.getVelocity().toArray(), 0, s, JAVA_DOUBLE, 72L * i + 40, 3);
+                s.set(JAVA_DOUBLE, 72L * i + 64, p.mass);
+            }
+            int status = (int) SHOOT.invokeExact((long) n, sets, free, limits, s, (long) fixed.size(), RustThreeBody.write(arena, fixed), (long) wanted.size(), RustThreeBody.write(arena, wanted),
+                arena.allocateFrom(JAVA_DOUBLE, length, time), tolerance, iterations);
+            if (status > 0) throw new Lost(status == 1 ? "the motion could not be followed" : status == 3 ? "singular equations" : "not enough variables");
+            if (status < 0) throw new IllegalArgumentException("unknown body, frame or component");
+            List<Patch> out = new ArrayList<>();
+            for (int i = 0; i <= n; i++) {
+                double[] a = s.asSlice(72L * i + 16, 56).toArray(JAVA_DOUBLE);
+                out.add(new Patch(new AbsoluteDate(new TimeOffset(s.get(JAVA_LONG, 72L * i), s.get(JAVA_LONG, 72L * i + 8))),
+                    new PVCoordinates(new Vector3D(a[0], a[1], a[2]), new Vector3D(a[3], a[4], a[5])), a[6]));
+            }
+            return out;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+}

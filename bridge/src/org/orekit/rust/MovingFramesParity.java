@@ -100,6 +100,18 @@ public final class MovingFramesParity {
         return dates;
     }
 
+    /** A frame that does not turn, with an origin that moves with the cube of time. */
+    static TransformProvider moving() {
+        return new TransformProvider() {
+            @Override public Transform getTransform(AbsoluteDate date) {
+                double t = date.durationFrom(AbsoluteDate.J2000_EPOCH);
+                Vector3D path = new Vector3D(1e-12, -2e-13, 3e-13);
+                return new Transform(date, new PVCoordinates(path.scalarMultiply(t * t * t), path.scalarMultiply(3.0 * t * t), path.scalarMultiply(6.0 * t)));
+            }
+            @Override public <T extends CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> date) { throw new UnsupportedOperationException(); }
+        };
+    }
+
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 3000;
         Path data = Setup.orekitData();
@@ -108,11 +120,12 @@ public final class MovingFramesParity {
 
         try (RustContext context = new RustContext(data)) {
             Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
-            TransformProvider cirf = ExactEarth.peel(itrf.getParent().getParent()), earth = new ExactEarth(false);
+            TransformProvider cirf = ExactEarth.peel(itrf.getParent().getParent()), earth = new ExactEarth(false), path = moving();
             for (boolean shifting : new boolean[] {false, true}) {
                 var table = new BodyFramesParity.Table();
                 for (int k = 0; k < n / 15; k++) {
-                    boolean fixed = k % 2 == 1;
+                    int kind = k % 3;
+                    boolean fixed = kind == 1;
                     CartesianDerivativesFilter c = CartesianDerivativesFilter.values()[r.nextInt(3)];
                     AngularDerivativesFilter a = AngularDerivativesFilter.values()[r.nextInt(3)];
                     int points = 2 + r.nextInt(7), slots = 1 + r.nextInt(5);
@@ -120,7 +133,7 @@ public final class MovingFramesParity {
                     if (k == 0) { c = CartesianDerivativesFilter.USE_PVA; a = AngularDerivativesFilter.USE_R; points = 6; slots = 100; }
                     double step = k == 0 ? 3600 : fixed ? 60 + 3000 * r.nextDouble() : 600 + 8000 * r.nextDouble(), span = k == 0 ? Constants.JULIAN_YEAR : step * (points + 0.01 + 60 * r.nextDouble()),
                         gap = k == 0 ? 30 * 86400 : step * 30 * r.nextDouble();
-                    TransformProvider raw = fixed ? earth : cirf, provider = shifting ? new ShiftingTransformProvider(raw, c, a, points, step, slots, span, gap)
+                    TransformProvider raw = kind == 2 ? path : fixed ? earth : cirf, provider = shifting ? new ShiftingTransformProvider(raw, c, a, points, step, slots, span, gap)
                         : new InterpolatingTransformProvider(raw, c, a, points, step, slots, span, gap);
                     var dates = walk(r, from.shiftedBy(2e8 + 6e8 * r.nextDouble()), 60, step, FastMath.max(gap, 10 * step), 1e7);
                     for (AbsoluteDate d : dates) {
@@ -130,7 +143,7 @@ public final class MovingFramesParity {
                         table.orekit().add(BodyFramesParity.join(t.getRotation(), t.getRotationRate(), t.getRotationAcceleration(), t.getTranslation(), t.getVelocity(), t.getAcceleration()));
                     }
                     table.dates().addAll(dates);
-                    Collections.addAll(table.rust(), RustBodyFrames.interpolated(context, fixed, shifting, points, new int[] {c.getMaxOrder() + 1, a.getMaxOrder() + 1}, new double[] {step, slots, span, gap}, dates));
+                    Collections.addAll(table.rust(), RustBodyFrames.interpolated(context, kind, shifting, points, new int[] {c.getMaxOrder() + 1, a.getMaxOrder() + 1}, new double[] {step, slots, span, gap}, dates));
                 }
                 table.compare(shifting ? "ShiftingTransformProvider" : "InterpolatingTransformProvider");
             }

@@ -1,0 +1,192 @@
+//! Motion without a central body, or in the frame of any body: what Orekit does with `AbsolutePVCoordinates` and no orbit type.
+mod shooting;
+pub use shooting::{Arc, Patch, Shooting};
+
+use super::partials::{Along, EpochVariation};
+use super::{integrate, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
+use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
+use crate::ccsds::Motion as Turn;
+use crate::frames::FullTransform;
+use crate::lof::Number;
+use crate::math::gradient::{Gradient, Triple};
+use crate::math::Vector3;
+use crate::three_body::restricted;
+use crate::time::Epoch;
+use std::array::from_fn;
+
+/// An acceleration in the frame of the motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pull {
+    /// Two bodies that circle each other, in the units and the turning frame of the restricted problem; `mu` is the mass of the smaller one in
+    /// units of both (`CR3BPForceModel`).
+    Restricted { mu: f64 },
+    /// Attraction of a body (`SingleBodyAbsoluteAttraction`).
+    Absolute { body: Center, gm: f64 },
+    /// The same with the acceleration of the body in the frame (`SingleBodyRelativeAttraction`).
+    Relative { body: Center, gm: f64 },
+    /// Attraction of a body less its attraction on the origin of the frame (`ThirdBodyAttraction`, `ThirdBodyAttractionEpoch`).
+    Third { body: Center, gm: f64 },
+    /// What the frame adds because it moves and turns as seen from an inertial one (`InertialForces`).
+    Inertial(BodyFrame),
+}
+
+/// Where the motion ends: at a plane through the origin of the frame, given by its normal (`PlaneCrossingDetector`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Plane { pub normal: Vector3, pub max_check: f64, pub threshold: f64, pub max_calls: f64 }
+
+/// How a spacecraft moves in a frame. Accelerations are added in the order of the fields.
+pub struct Free<'a> {
+    ephemeris: &'a Ephemeris,
+    frame: BodyFrame,
+    pulls: Vec<Pull>,
+    others: Forces<'a>,
+    /// Gravitational coefficient of an attraction by the origin, if there is one.
+    central: Option<f64>,
+    pub stop: Option<Plane>,
+}
+
+impl<'a> Free<'a> {
+    /// `others` are forces near the Earth, of which `mu` is only used for relativity. They need the frame to be GCRF, and cannot be maneuvers or less
+    /// common forces.
+    pub fn new(ephemeris: &'a Ephemeris, frame: BodyFrame, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, &'static str> {
+        let near_earth = others.gravity.is_some() || others.bodies.is_some_and(|(_, b)| !b.is_empty()) || others.relativity || others.sunlight.is_some() || others.drag.is_some() || others.tides.is_some();
+        if others.more.is_some() || others.maneuvers.is_some() { return Err("maneuvers and less common forces need an orbit"); }
+        if near_earth && frame != BodyFrame::GCRF { return Err("forces near the Earth need GCRF"); }
+        if pulls.iter().any(|p| matches!(p, Pull::Inertial(from) if !from.is_inertial())) { return Err("inertial forces need an inertial frame to refer to"); }
+        if !frame.is_inertial() && !pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) { return Err("a frame that is not inertial needs inertial forces"); }
+        Ok(Self { ephemeris, frame, pulls, others, central, stop: None })
+    }
+
+    pub(super) fn derivative_along(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along) -> State {
+        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
+        let moment = Moment::new(date);
+        let mut a = Vector3::ZERO;
+        for (i, pull) in self.pulls.iter().enumerate() {
+            let parameter = Parameter::Attraction(i);
+            a = a + match *pull {
+                Pull::Restricted { mu } => {
+                    along.add_partials(parameter, || restricted(mu, Triple::variables(0, p), v.into()));
+                    let Triple([x, y, z]) = restricted(mu, Triple([p.x, p.y, p.z]), Triple([v.x, v.y, v.z]));
+                    Vector3::new(x, y, z)
+                }
+                Pull::Absolute { body, gm } => {
+                    let body = self.ephemeris.position_in(body, self.frame, moment);
+                    along.add_partials(parameter, || {
+                        let to_body = Triple::from(body) - Triple::variables(0, p);
+                        let r2 = to_body.norm_sq();
+                        to_body.scale(Gradient::variable(6, gm) / (r2 * r2.sqrt()))
+                    });
+                    let to_body = body - p;
+                    let r2 = to_body.norm_sq();
+                    to_body.scale(gm / (r2 * r2.sqrt()))
+                }
+                Pull::Relative { body, gm } => {
+                    let [body, _, acceleration] = self.ephemeris.state_in(body, self.frame, moment);
+                    along.add_partials(parameter, || {
+                        let to_body = Triple::from(body) - Triple::variables(0, p);
+                        to_body.normalize().scale(Gradient::variable(6, gm) / to_body.norm_sq())
+                    });
+                    let to_body = body - p;
+                    to_body.normalize().scale(gm / to_body.norm_sq()) + acceleration
+                }
+                Pull::Third { body, gm } => {
+                    let center = body;
+                    let body = self.ephemeris.position_in(center, self.frame, moment);
+                    along.third_body(p, body, gm);
+                    along.add_epoch(|| {
+                        let [_, velocity, _] = self.ephemeris.state_in(center, self.frame, moment);
+                        third_body_epoch(p, body, velocity, gm)
+                    });
+                    third_body(p, body, gm)
+                }
+                Pull::Inertial(from) => {
+                    let change = self.ephemeris.full_transform(from, self.frame, moment);
+                    along.add_partials(parameter, || inertial_partials(&change, p, v));
+                    inertial(&change, p, v)
+                }
+            };
+        }
+        let mut a = self.others.add_accelerations(date, y, work, along, a);
+        if let Some(mu) = self.central {
+            along.central(p, mu);
+            if mu > 0.0 {
+                let r2 = p.norm_sq();
+                a = a + p.scale(-mu / (r2 * r2.sqrt()));
+            }
+        }
+        [y[3], y[4], y[5], a.x, a.y, a.z, 0.0]
+    }
+}
+
+fn inertial(change: &FullTransform, p: Vector3, v: Vector3) -> Vector3 {
+    let Turn { rotation, rate, acceleration } = change.turn;
+    rotation.apply(change.acceleration) - Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)])
+}
+
+fn inertial_partials(change: &FullTransform, p: Vector3, v: Vector3) -> Triple<Gradient<7>> {
+    let (rate, acceleration) = (Triple::from(change.turn.rate), Triple::from(change.turn.acceleration));
+    let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));
+    let parts = [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)];
+    Triple::from(change.turn.rotation.apply(change.acceleration)) - Triple::weighted([2.0, 1.0, 1.0], parts)
+}
+
+/// Change with time of the acceleration by a third body at `body`, because it moves.
+fn third_body_epoch(p: Vector3, body: Vector3, velocity: Vector3, gm: f64) -> [f64; 3] {
+    let body = Triple::<Gradient<3>>::variables(0, body);
+    let to_body = body - p.into();
+    let over_cube = |u: Triple<Gradient<3>>| { let r2 = u.norm_sq(); u.scale((r2 * r2.sqrt()).inverse()) };
+    let a = Triple::weighted([gm, -gm], [over_cube(to_body), over_cube(body)]);
+    a.0.map(|a| a.d[0] * velocity.x + a.d[1] * velocity.y + a.d[2] * velocity.z)
+}
+
+/// Follows a state (m, m/s, kg) in the frame of the motion from `start` to `end`. `output` gets the index and state for each date in `wanted`, which must go from `start` towards `end`.
+pub fn propagate_free(free: &Free, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
+    let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    let mut motion = Motion::free(free, start, end >= start)?;
+    integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y))
+}
+
+/// The same with derivatives with respect to the state at the start and to at most 16 parameters.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_free_with_partials(free: &Free, start: Epoch, state: &State, parameters: &[Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
+    super::partials::run_free(Motion::free(free, start, end >= start)?, state, parameters, end.since(start), steps, wanted, output, last)
+}
+
+/// The same with derivatives with respect to the state at the start, by rows after the state, and then to the date of the start, as `EpochDerivativesEquations` has them: only the
+/// motion of the bodies in [`Pull::Third`] counts for the date.
+pub fn propagate_free_with_epoch(free: &Free, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &[f64; 49]))
+    -> Result<Outcome<49>, Failure> {
+    let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    // Orekit solves equations for this matrix, and they give zeros with a minus sign
+    let y: [f64; 49] = from_fn(|i| if i < 7 { state[i] } else if i >= 43 { 0.0 } else if (i - 7).is_multiple_of(7) { 1.0 } else { -0.0 });
+    let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; 49], relative: [0.0; 49] };
+    limits.absolute[..7].copy_from_slice(&steps.absolute);
+    limits.relative[..7].copy_from_slice(&steps.relative);
+    integrate(&mut EpochVariation::new(Motion::free(free, start, end >= start)?), &y, end.since(start), &limits, &wanted, |i, y, _| output(i, y))
+}
+
+impl<'a> Motion<'a, 'a> {
+    fn free(free: &'a Free<'a>, start: Epoch, forward: bool) -> Result<Self, Failure> {
+        let mut motion = Self::new(&free.others, Variables::Cartesian, start, forward, None)?;
+        motion.free = Some(free);
+        Ok(motion)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bodies::tests::file;
+
+    #[test]
+    fn a_free_body_goes_straight_on_and_ends_at_a_plane() {
+        let ephemeris = Ephemeris::parse(&file(3, 1, 1), &[], None).unwrap();
+        let mut free = Free::new(&ephemeris, BodyFrame::GCRF, vec![], Forces::default(), None).unwrap();
+        free.stop = Some(Plane { normal: Vector3::new(0.0, 2.0, 0.0), max_check: 10.0, threshold: 1e-9, max_calls: 100.0 });
+        let steps = Steps { min: 1e-3, max: 100.0, absolute: [1e-3; 7], relative: [0.0; 7] };
+        let end = propagate_free(&free, Epoch::J2000, &[1.0, -500.0, 0.0, 2.0, 10.0, 0.0, 5.0], Epoch::J2000.shifted(1000.0), &steps, &[], |_, _| ()).unwrap();
+        assert!((end.t - 50.0).abs() < 1e-8 && (end.y[0] - 101.0).abs() < 1e-7);
+    }
+}

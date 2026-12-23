@@ -31,6 +31,10 @@ pub(crate) trait Along {
     fn thrust(&mut self, _i: usize, _burn: &Burn, _state: [Vector3; 2], _mass: f64, _to_earth: Rotation) {}
     /// Attraction of the central body.
     fn central(&mut self, _p: Vector3, _mu: f64) {}
+    /// Another acceleration, given with its derivatives with respect to position, velocity and a parameter.
+    fn add_partials(&mut self, _parameter: Parameter, _a: impl FnOnce() -> Triple<Gradient<7>>) {}
+    /// Change of an acceleration with time.
+    fn add_epoch(&mut self, _d: impl FnOnce() -> [f64; 3]) {}
 }
 
 impl Along for () {}
@@ -42,15 +46,21 @@ pub(super) struct Partials<'a> {
     pub factor: [[f64; 6]; 3],
     /// With respect to the parameters.
     pub columns: [[f64; 3]; 16],
+    /// With respect to time.
+    pub epoch: [f64; 3],
+    /// Whether the shadow of the Earth is taken as if the inertial position of the satellite were Earth-fixed, which Orekit does for derivatives
+    /// of an `AbsolutePVCoordinates` (NEW-5).
+    pub unturned: bool,
     work: HessianWork,
 }
 
 impl<'a> Partials<'a> {
-    pub fn new(parameters: &'a [Parameter]) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], work: HessianWork::default() } }
+    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], epoch: [0.0; 3], unturned, work: HessianWork::default() } }
 
     pub fn reset(&mut self) {
         self.factor = [[0.0; 6]; 3];
         self.columns = [[0.0; 3]; 16];
+        self.epoch = [0.0; 3];
     }
 
     /// Adds an acceleration whose first `S` variables are position (and velocity), and the last one `parameter`.
@@ -67,6 +77,9 @@ impl<'a> Partials<'a> {
 }
 
 impl Along for Partials<'_> {
+    fn add_partials(&mut self, parameter: Parameter, a: impl FnOnce() -> Triple<Gradient<7>>) { self.add::<6, 7>(a(), parameter); }
+    fn add_epoch(&mut self, d: impl FnOnce() -> [f64; 3]) { for (sum, d) in self.epoch.iter_mut().zip(d()) { *sum += d; } }
+
     fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
         let (a, jacobian) = field.acceleration_and_jacobian(cs, q.apply(p), work, &mut self.work);
         let a = q.apply_inverse(a);
@@ -122,8 +135,9 @@ impl Along for Partials<'_> {
     fn sunlight(&mut self, light: &Sunlight, p: Vector3, sun: Vector3, q: Rotation, mass: f64) {
         let from_sun = Triple::<Gradient<4>>::variables(0, p) - sun.into();
         // the Earth-fixed position is linear in the inertial one
-        let fixed = q.apply(p);
-        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| q.apply(e));
+        let turn = if self.unturned { Rotation::IDENTITY } else { q };
+        let fixed = turn.apply(p);
+        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| turn.apply(e));
         let part = |v: f64, of: fn(Vector3) -> f64| Gradient { v, d: from_fn(|i| if i < 3 { of(axes[i]) } else { 0.0 }) };
         let fixed = Triple([part(fixed.x, |v| v.x), part(fixed.y, |v| v.y), part(fixed.z, |v| v.z)]);
         let a = Sunlight::flux(from_sun, &light.angles_of(fixed, q.apply(sun).into())).scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.area));

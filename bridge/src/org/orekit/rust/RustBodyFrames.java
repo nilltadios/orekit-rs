@@ -136,12 +136,13 @@ public final class RustBodyFrames {
 
     /**
      * The counterpart of {@code InterpolatingTransformProvider} and {@code ShiftingTransformProvider} for the change from GCRF to CIRF or to ITRF, for dates in this order.
+     * @param raw 0 for CIRF, 1 for ITRF, 2 for a frame that does not turn and whose origin moves with the cube of the time since J2000, for comparisons
      * @param conditions 1 for values, 2 with rates, 3 with accelerations, for the translation and the rotation
      * @param grid step, number of slots, longest span and interval for new slots
      */
-    public static double[][] interpolated(RustContext context, boolean itrf, boolean shifting, int points, int[] conditions, double[] grid, List<AbsoluteDate> dates) {
+    public static double[][] interpolated(RustContext context, int raw, boolean shifting, int points, int[] conditions, double[] grid, List<AbsoluteDate> dates) {
         return rows(dates, 19, (arena, epochs, out) -> {
-            if ((int) INTERPOLATED.invokeExact(context.handle, itrf ? 1 : 0, shifting ? 1 : 0, (long) points, arena.allocateFrom(JAVA_INT, conditions), arena.allocateFrom(JAVA_DOUBLE, grid),
+            if ((int) INTERPOLATED.invokeExact(context.handle, raw, shifting ? 1 : 0, (long) points, arena.allocateFrom(JAVA_INT, conditions), arena.allocateFrom(JAVA_DOUBLE, grid),
                 (long) dates.size(), epochs, out) != 0) throw new IllegalArgumentException("not a grid");
         });
     }

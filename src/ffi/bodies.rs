@@ -113,7 +113,8 @@ pub unsafe extern "C" fn orekit_rs_libration(bytes: *const u8, len: usize, n: us
 }
 
 /// Changes from GCRF to a frame of the Earth at `n` dates, in the order of the dates, through Orekit's `InterpolatingTransformProvider` or, if `shifting` is
-/// not zero, its `ShiftingTransformProvider`, as [`orekit_rs_body_transforms`] writes them. `raw` is 0 for CIRF and 1 for ITRF. `conditions` tells how much of the samples is
+/// not zero, its `ShiftingTransformProvider`, as [`orekit_rs_body_transforms`] writes them. `raw` is 0 for CIRF, 1 for ITRF and 2 for a frame
+/// that keeps its axes while its origin moves with the cube of time, for comparisons. `conditions` tells how much of the samples is
 /// used for the translation and for the rotation: 1 for values, 2 with rates, 3 with accelerations; `grid` is the step between dates, the number of series, the longest
 /// span of a series and the gap that starts a new one. Returns -1 if this cannot be done.
 /// # Safety
@@ -126,7 +127,11 @@ pub unsafe extern "C" fn orekit_rs_interpolated_transforms(ctx: &Context, raw: i
     let Some(mut direct) = Interpolating::new(points, Conditions { translation, rotation }, Grid { step, series: series as usize, span, gap }) else { return -1 };
     let (e, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
     let mut exact = |date: Epoch| {
-        if raw != 0 { return ctx.earth.gcrf_to_itrf_full(date); }
+        if raw == 1 { return ctx.earth.gcrf_to_itrf_full(date); }
+        if raw == 2 {
+            let (t, path) = (date.since(Epoch::J2000), Vector3::new(1e-12, -2e-13, 3e-13));
+            return FullTransform { translation: path.scale(t * t * t), velocity: path.scale(3.0 * t * t), acceleration: path.scale(6.0 * t), ..FullTransform::IDENTITY };
+        }
         let turn = Motion::still(ctx.earth.gcrf_to_cirf(date, &ctx.earth.eop.at(date), None));
         FullTransform { turn, ..FullTransform::IDENTITY }
     };

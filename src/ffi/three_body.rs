@@ -10,7 +10,7 @@ use crate::three_body::{earth_moon_distance, jupiter_distance, potential, propag
 use crate::time::Epoch;
 use std::slice;
 
-fn status(result: Result<(), Error>) -> i32 {
+pub(super) fn status(result: Result<(), Error>) -> i32 {
     match result { Ok(()) => 0, Err(Error::Lost(_)) => 1, Err(Error::NoCrossing) => 2, Err(Error::Singular) => 3, Err(Error::Unsolvable) => 4 }
 }
 
@@ -125,7 +125,12 @@ pub unsafe extern "C" fn orekit_rs_three_body_propagate(mu: f64, limits: &Limits
 
 /// A constraint for a component of a patch.
 #[repr(C)]
-pub struct Constraint { patch: i64, component: i64, value: f64 }
+pub struct Constraint { pub(super) patch: i64, pub(super) component: i64, pub(super) value: f64 }
+
+impl Constraint {
+    /// Whether there are such a patch, among one more than there are arcs, and such a component from `first` on.
+    pub(super) fn fits(&self, arcs: usize, first: i64) -> bool { (0..=arcs as i64).contains(&self.patch) && (first..6).contains(&self.component) }
+}
 
 /// Moves `n` patches until the arcs between them join. `limits` has steps for each of the `n - 1` arcs; `fixed` constraints keep a component as it is, the
 /// others ask for a value. Returns a status, or -1 for a component that does not exist.
@@ -138,7 +143,7 @@ pub unsafe extern "C" fn orekit_rs_three_body_shoot(mu: f64, closed: i32, tolera
     if n < 2 { return -1; }
     let (fixed, wanted) = unsafe { (slice::from_raw_parts(fixed, fixed_count), slice::from_raw_parts(wanted, wanted_count)) };
     let (patches, limits) = unsafe { (slice::from_raw_parts_mut(patches, n), slice::from_raw_parts(limits, n - 1)) };
-    if fixed.iter().chain(wanted).any(|c| !(0..n as i64).contains(&c.patch) || !(0..6).contains(&c.component)) { return -1; }
+    if fixed.iter().chain(wanted).any(|c| !c.fits(n - 1, 0)) { return -1; }
     let fixed: Vec<_> = fixed.iter().map(|c| (c.patch as usize, c.component as usize)).collect();
     let wanted: Vec<_> = wanted.iter().map(|c| (c.patch as usize, c.component as usize, c.value)).collect();
     let steps: Vec<_> = limits.iter().map(steps).collect();

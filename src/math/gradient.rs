@@ -141,6 +141,10 @@ pub(crate) struct Triple<T>(pub [T; 3]);
 impl<T: Real> From<Vector3> for Triple<T> { #[inline(always)] fn from(v: Vector3) -> Self { Self([v.x, v.y, v.z].map(T::constant)) } }
 
 impl<const N: usize> Triple<Gradient<N>> {
+    /// a[0] u[0] + a[1] u[1] + ... with weights that are constant, compensated.
+    pub fn weighted<const M: usize>(a: [f64; M], u: [Self; M]) -> Self {
+        Self(from_fn(|i| Gradient { v: linear_combination(a, u.map(|u| u.0[i].v)), d: from_fn(|k| linear_combination(a, u.map(|u| u.0[i].d[k]))) }))
+    }
     /// Three variables, the first with number `first`.
     #[inline(always)]
     pub fn variables(first: usize, v: Vector3) -> Self {

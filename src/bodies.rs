@@ -255,11 +255,11 @@ impl Ephemeris {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The smallest file with Mercury only: one term and one piece per record, whose data start at `first`.
-    fn file(first: i32, terms: i32, pieces: i32) -> Vec<u8> {
+    pub(crate) fn file(first: i32, terms: i32, pieces: i32) -> Vec<u8> {
         let mut bytes = vec![0; 4000];
         for (at, v) in [(2696, first), (2700, terms), (2704, pieces), (2840, 440)] { bytes[at..at + 4].copy_from_slice(&v.to_be_bytes()); }
         for (at, v) in [(2668, 32.0_f64), (2680, 149_597_870.7), (2688, 81.3)] { bytes[at..at + 8].copy_from_slice(&v.to_be_bytes()); }

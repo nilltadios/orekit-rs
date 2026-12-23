@@ -41,7 +41,9 @@ F153 and F154 are about ways of a chaser around its target: the port gives only 
 F155 to F162 are about optimal control: the port copies them except F155.
 F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: the port copies all four.
 NEW-1 to NEW-3 are about interpolated frames and the one along the magnetic field: the port refuses the spans of NEW-1 and copies the others.
-F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
+NEW-4 to NEW-8 are about motion without a central body: the port copies NEW-4, NEW-5 and NEW-8, gives the derivatives of NEW-6 as Orekit does if their first
+values are already in the state, and has no parameters where NEW-7 needs them.
+F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
 
@@ -103,6 +105,22 @@ eigenvalue is 0.999999 + 0.001368 i; the stable one, 0.0396, is the fourth.
 **F175. State transition matrices in the rotating frame of two bodies are wrong.** After one unit of time on a halo orbit the derivative of x by the velocity along
 y at the start is 0.83205 from `NumericalPropagator.setupMatricesComputation`, 1.73173 from `STMEquations` and from differences.
 `CR3BPForceModel.dependsOnPositionOnly()` returns true, but the acceleration depends on the velocity.
+
+**NEW-4. `MultipleShooter` forgets the mass of the spacecraft.** Two patch points of 500 kg come back from `compute()` with 1000 kg: from the first correction on
+the states are made anew without it, so forces that depend on the mass change between iterations.
+
+**NEW-5. `FieldAbsolutePVCoordinates.getPosition(date, frame)` ignores the frame.** For a satellite at 7000 km it gives the coordinates in GCRF when asked for those in ITRF, thousands of km from what
+`AbsolutePVCoordinates` gives. It takes the change of frame from its own frame to itself. The shadow of the Earth is therefore in the wrong place in the derivatives of
+`SolarRadiationPressure` without an orbit, and those derivatives are not corrected at its edge.
+
+**NEW-6. Derivatives by parameters need an orbit.** With `AbsolutePVCoordinates` and a selected parameter of a force, a propagation after `setupMatricesComputation` ends with "orbit not defined, state
+rather contains an absolute position-velocity-acceleration". It works if the state at the start already has additional data with the name of the parameter.
+
+**NEW-7. `MultipleShooter` reads wrong derivatives by the epoch if a parameter is selected.** `EpochDerivativesEquations` puts the columns of the parameters and of the epoch side by side, by rows, but the last six
+numbers are taken for the column of the epoch. After a day near the Earth and the Moon these start with -0.1334 m/s without a parameter, and with -3.6e-12 with one.
+
+**NEW-8. Derivatives by the epoch count one kind of force only.** After a day at 150000 km from the Earth, the position changes with the epoch by (-0.133; 0.089; 0.054) m/s because the Moon
+moves. `EpochDerivativesEquations` gives that with `ThirdBodyAttractionEpoch`, but zero with `ThirdBodyAttraction`, `SingleBodyAbsoluteAttraction` and all other forces, without a warning.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles

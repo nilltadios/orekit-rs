@@ -35,6 +35,7 @@ mod estimation;
 mod events;
 mod forces;
 mod frames;
+mod free;
 mod gnss;
 mod maneuvers;
 mod measurements;

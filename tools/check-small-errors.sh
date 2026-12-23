@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -19,6 +19,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == MovingFrames ]] && cases=1000
+  [[ $test == FreeMotion ]] && cases=400
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -483,12 +484,12 @@ try BodyFrames src/bodies/sun.rs "r * s * ce" "r * (s * ce)"
 try BodyFrames src/bodies/sun.rs "72.0 * s2" "72.1 * s2"
 try BodyFrames src/bodies.rs '"the libration", 1.0,' '"the libration", 1.0 + f64::EPSILON,'
 m=src/frames/interpolated.rs
-try MovingFrames $m "- (n as isize - 1) / 2" "- n as isize / 2"
+try MovingFrames $m "date.shifted(k as f64 * self.grid.step)" "date.shifted((k as f64 - 1.0) * self.grid.step)"
 try MovingFrames $m "if t > goal { break; }" "break;"
 try MovingFrames $m "min_by_key(|&k| self.series[k].born)" "max_by_key(|&k| self.series[k].born)"
 try MovingFrames $m "low.max(guess.min(high))" "low"
 try MovingFrames $m "f.acceleration.scale(0.5)" "f.acceleration"
-try MovingFrames $m "f.shifted(date.since(t))" "*f"
+try MovingFrames $m "f.shifted(date.since(t))" "FullTransform { ..*f }"
 try MovingFrames src/frames/transform.rs "0.5 * dt * dt]" "0.5 * (dt * dt)]"
 m=src/bodies/frames.rs
 try MovingFrames $m "step: JULIAN_DAY / 24.0" "step: 3601.0"
@@ -559,6 +560,26 @@ try ThreeBody $m "-0.4375 * s * s)" "-0.4375 * (s * s))"
 try ThreeBody $m "if t[idx][l].abs() > t[l][idx].abs()" "if t[idx][l].abs() >= t[l][idx].abs()"
 try ThreeBody $m "HALF_ULP * norm * (w.abs()" "f64::EPSILON * norm * (w.abs()"
 try ThreeBody src/propagation/ode.rs "if stop { slope = track.step.rates(te); }" ""
+m=src/propagation/free.rs
+try FreeMotion $m "to_body.scale(gm / (r2 * r2.sqrt()))" "to_body.scale(gm / r2 / r2.sqrt())"
+try FreeMotion $m "to_body.scale(Gradient::variable(6, gm) / (r2 * r2.sqrt()))" "to_body.normalize().scale(Gradient::variable(6, gm) / r2)"
+try FreeMotion $m "to_body.normalize().scale(gm / to_body.norm_sq()) + acceleration" "to_body.normalize().scale(gm / to_body.norm_sq())"
+try FreeMotion $m "Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)])" "Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), Vector3::ZERO])"
+try FreeMotion $m "let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));" "let (p, v) = (Triple::variables(0, p), v.into());"
+try FreeMotion $m "along.central(p, mu);" ""
+try FreeMotion $m "if mu > 0.0 {" "if mu >= 0.0 && p.x > 0.0 {"
+try FreeMotion $m "a.d[0] * velocity.x + a.d[1] * velocity.y" "a.d[1] * velocity.y + a.d[0] * velocity.x"
+try FreeMotion $m "{ 1.0 } else { -0.0 });" "{ 1.0 } else { 0.0 });"
+try FreeMotion src/propagation/mod.rs "dot(plane.normal.normalize())" "dot(plane.normal)"
+try FreeMotion src/propagation/partials/mod.rs "if self.free.is_some() { return None; }" ""
+try FreeMotion src/propagation/partials/forces.rs "if self.unturned { Rotation::IDENTITY } else { q }" "q"
+m=src/propagation/free/shooting.rs
+try FreeMotion $m "const MASS: f64 = 1000.0;" "const MASS: f64 = 1000.1;"
+try FreeMotion $m "(true, false) => slope / self.time" "(true, false) => slope * (1.0 / self.time)"
+try FreeMotion $m "if dated[i + 1] { out[row][date] = 1.0; }" ""
+try FreeMotion $m "if key >= count" "if key > count"
+try FreeMotion $m "end.y[43 + k] / units[k / 3]" "end.y[43 + k] / units[0]"
+try FreeMotion $m "let units = [speed, speed / self.time];" "let units = [speed, self.length / (self.time * self.time)];"
 m=src/math/sphere.rs
 try Tessellation $m "(normalize_angle(limits[j], a) - a).abs() > tolerance" "(normalize_angle(limits[j], a) - a).abs() > 0.0"
 try Tessellation $m "[low, (low + width) - low]" "[low, PI]"

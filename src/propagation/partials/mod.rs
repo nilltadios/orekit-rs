@@ -20,6 +20,8 @@ pub enum Parameter {
     CentralAttraction,
     DragCoefficient,
     ReflectionCoefficient,
+    /// Gravitational coefficient of the pull with this number, for [`super::Pull::Absolute`] and [`super::Pull::Relative`].
+    Attraction(usize),
     /// Thrust (N) of the burn with this number, for a constant rate of change of the mass.
     Thrust(usize),
 }
@@ -106,6 +108,8 @@ impl Motion<'_, '_> {
     /// Orekit takes the first over twice the accuracy of the date on both sides, so it is not zero though the force has no
     /// jump there.
     fn jump(&mut self, edge: usize, date: Epoch, y: &State) -> Option<([f64; 3], [f64; 6])> {
+        // Orekit looks for the edge with derivatives by its value, which is another one here (NEW-5), and leaves the derivatives as they are if there is none
+        if self.free.is_some() { return None; }
         let forces = self.forces;
         let y = self.variables.to_cartesian(y, forces.mu)?;
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
@@ -113,7 +117,7 @@ impl Motion<'_, '_> {
         let dt = if self.forward { -twice } else { twice };
         let [before, after] = [dt, -dt].map(|dt| {
             let p = p + v.scale(dt);
-            forces.derivative(date.shifted(dt), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work)
+            forces.derivative_along(date.shifted(dt), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, &mut ())
         });
         let (light, ephemeris, earth) = forces.sunlight.as_ref()?;
         let spin = forces.to_earth_fixed(earth, date, &mut self.work);
@@ -129,6 +133,29 @@ impl Motion<'_, '_> {
         let [x, y, z, t] = if edge == 0 { g + angles.sun } else { g - angles.sun }.d;
         Some((std::array::from_fn(|i| after[3 + i] - before[3 + i]), [x, y, z, 0.0, 0.0, 0.0].map(|d| d * (1.0 / t))))
     }
+}
+
+/// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.
+pub(super) struct EpochVariation<'a> { motion: Motion<'a, 'a>, partials: Partials<'a> }
+
+impl<'a> EpochVariation<'a> { pub fn new(motion: Motion<'a, 'a>) -> Self { Self { motion, partials: Partials::new(&[], true) } } }
+
+impl Problem<49> for EpochVariation<'_> {
+    const CONTROLLED: usize = 7;
+    fn slope(&mut self, t: f64, y: &[f64; 49]) -> [f64; 49] {
+        self.partials.reset();
+        let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
+        let mut slope = [0.0; 49];
+        slope[..7].copy_from_slice(&motion);
+        multiply::<6>(&self.partials.factor, &y[7..], &mut slope[7..]);
+        let c = &y[43..];
+        slope[43..46].copy_from_slice(&c[3..]);
+        for i in 0..3 { slope[46 + i] = (0..6).fold(self.partials.epoch[i], |sum, k| sum + self.partials.factor[i][k] * c[k]); }
+        slope
+    }
+    fn events(&self) -> Vec<Event> { self.motion.events() }
+    fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }
+    fn max_check(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
 }
 
 /// Rate of change of `W` columns of derivatives, given those of the acceleration.
@@ -153,17 +180,29 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
     if forces.more.is_some() { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
-    let motion = Motion::new(forces, variables, start, forward, None)?;
-    let variation = Variation { motion, partials: Partials::new(parameters) };
-    let span = end.since(start);
+    run_sized(Motion::new(forces, variables, start, forward, None)?, state, first, parameters, end.since(start), steps, &wanted, output, last)
+}
+
+/// The same for a motion without a central body.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_free<'a>(motion: Motion<'a, 'a>, state: &State, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
+    let wanted: Vec<f64> = wanted.iter().map(|d| d.since(motion.start)).collect();
+    run_sized(motion, state, &IDENTITY, parameters, span, steps, &wanted, output, last)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_sized<'a>(motion: Motion<'a, 'a>, state: &State, first: &Matrix6, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[f64],
+    output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
+    let variation = Variation { partials: Partials::new(parameters, motion.free.is_some()), motion };
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
     match parameters.len() {
-        0 => run::<{ size(0) }>(variation, state, first, span, steps, &wanted, output, last),
-        1 => run::<{ size(1) }>(variation, state, first, span, steps, &wanted, output, last),
-        2 => run::<{ size(2) }>(variation, state, first, span, steps, &wanted, output, last),
-        3 | 4 => run::<{ size(4) }>(variation, state, first, span, steps, &wanted, output, last),
-        5..=8 => run::<{ size(8) }>(variation, state, first, span, steps, &wanted, output, last),
-        9..=16 => run::<{ size(16) }>(variation, state, first, span, steps, &wanted, output, last),
+        0 => run::<{ size(0) }>(variation, state, first, span, steps, wanted, output, last),
+        1 => run::<{ size(1) }>(variation, state, first, span, steps, wanted, output, last),
+        2 => run::<{ size(2) }>(variation, state, first, span, steps, wanted, output, last),
+        3 | 4 => run::<{ size(4) }>(variation, state, first, span, steps, wanted, output, last),
+        5..=8 => run::<{ size(8) }>(variation, state, first, span, steps, wanted, output, last),
+        9..=16 => run::<{ size(16) }>(variation, state, first, span, steps, wanted, output, last),
         _ => Err(Failure::TooManyParameters),
     }
 }
@@ -205,7 +244,7 @@ impl<'a, const N: usize> Course<'a, N> {
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
-        let mut variation = Variation { motion, partials: Partials::new(self.parameters) };
+        let mut variation = Variation { motion, partials: Partials::new(self.parameters, false) };
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
             let slope = slope();
