@@ -11,8 +11,30 @@ pub struct Accuracy { pub absolute: f64, pub relative: f64, pub value: f64 }
 
 /// The root itself as Hipparchus's solver gives it with its usual relative and function accuracy.
 pub fn solve(f: impl FnMut(f64) -> f64, min: f64, max: f64, absolute: f64, max_calls: u32) -> Option<f64> {
-    let (a, b) = bracket(f, min, max, Accuracy { absolute, relative: 1e-14, value: 1e-15 }, max_calls)?;
+    solve_to(f, (min, max), Accuracy { absolute, relative: 1e-14, value: 1e-15 }, max_calls)
+}
+
+/// The root itself with any accuracy.
+pub fn solve_to(f: impl FnMut(f64) -> f64, (min, max): (f64, f64), accuracy: Accuracy, max_calls: u32) -> Option<f64> {
+    let (a, b) = bracket(f, min, max, accuracy, max_calls)?;
     Some(if a.1.abs() < b.1.abs() { a.0 } else { b.0 })
+}
+
+/// Looks for a change of sign around `start` in steps of `step`, within `min` and `max`, like Hipparchus's `UnivariateSolverUtils.bracket`.
+pub fn surround(mut f: impl FnMut(f64) -> f64, start: f64, (min, max): (f64, f64), step: f64, max_steps: u32) -> Option<(f64, f64)> {
+    if !(min < start && start < max) { return None; }
+    let (mut a, mut b, mut delta) = ((start, f64::NAN), (start, f64::NAN), 0.0);
+    for i in 0..max_steps {
+        if a.0 <= min && b.0 >= max { break; }
+        let (near, far) = (a, b);
+        delta += step;
+        let (x, y) = ((start - delta).max(min), (start + delta).min(max));
+        (a, b) = ((x, f(x)), (y, f(y)));
+        if i == 0 {
+            if a.1 * b.1 <= 0.0 { return Some((a.0, b.0)); }
+        } else if a.1 * near.1 <= 0.0 { return Some((a.0, near.0)); } else if b.1 * far.1 <= 0.0 { return Some((far.0, b.0)); }
+    }
+    None
 }
 
 /// Bracketing Brent solver of order 5, the same steps as Hipparchus's `BracketingNthOrderBrentSolver`. `f` must

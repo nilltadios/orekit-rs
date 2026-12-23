@@ -1,7 +1,8 @@
 //! Geometry on ellipsoids for the C interface: every function takes rows of doubles and writes rows of doubles, not numbers where there is no result.
 use crate::ccsds::Motion;
 use crate::ellipsoid::{Ellipse, Ellipsoid, Geodetic, Loxodrome, LoxodromeArc, Triaxial};
-use crate::frames::{FullTransform, StaticTransform};
+use crate::frames::{Chain, FullTransform, StaticTransform};
+use crate::ground::{Station, Tracking};
 use crate::math::line::Line;
 use crate::math::Vector3;
 use std::slice;
@@ -18,6 +19,7 @@ impl Row<'_> {
     fn vector(&mut self) -> Vector3 { let [x, y, z] = self.numbers(); Vector3::new(x, y, z) }
     fn vectors<const N: usize>(&mut self) -> [Vector3; N] { std::array::from_fn(|_| self.vector()) }
     fn point(&mut self) -> Geodetic { let [latitude, longitude, altitude] = self.numbers(); Geodetic::normalized(latitude, longitude, altitude) }
+    fn sight(&mut self) -> Tracking { let [azimuth, elevation, range] = self.numbers(); Tracking { azimuth, elevation, range } }
     fn line(&mut self) -> Line { let [p, d] = self.vectors(); Line::along(p, d) }
     fn ellipsoid(&mut self) -> Ellipsoid { let [radius, flattening] = self.numbers(); Ellipsoid { radius, flattening } }
     fn triaxial(&mut self) -> Triaxial { let [a, b, c] = self.numbers(); Triaxial { a, b, c } }
@@ -92,6 +94,23 @@ fn operation(op: i32) -> Option<Operation> {
         }),
         // point: zenith, north, east
         12 => (3, 9, |r| { let g = r.point(); r.put_vectors(&[g.zenith(), g.north(), g.east()]); }),
+        // ellipsoid, station, azimuth, elevation, distance: point there, and its coordinates towards east, north and the zenith
+        13 => (8, 6, |r| {
+            let (e, station, sight) = (r.ellipsoid(), r.numbers::<3>(), r.sight());
+            r.put_point(Station::new(&e, station[0], station[1], station[2]).point(&e, sight));
+            r.put_vectors(&[sight.position()]);
+        }),
+        // ellipsoid, station, radius, azimuth, elevation: farthest point seen
+        14 => (8, 3, |r| {
+            let (e, [latitude, longitude, altitude, radius, azimuth, elevation]) = (r.ellipsoid(), r.numbers());
+            if let Some(g) = Station::new(&e, latitude, longitude, altitude).limit(&e, radius, azimuth, elevation) { r.put_point(g); }
+        }),
+        // ellipsoid, station, change to the frame of the body, position: azimuth, elevation, distance
+        15 => (27, 3, |r| {
+            let (e, [latitude, longitude, altitude], change, p) = (r.ellipsoid(), r.numbers(), r.change(), r.vector());
+            let t = Tracking::new(change.then(&Station::new(&e, latitude, longitude, altitude).frame()).position(p));
+            r.put(&[t.azimuth, t.elevation, t.range]);
+        }),
         _ => return None,
     })
 }

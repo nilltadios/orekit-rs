@@ -17,7 +17,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Local orbital frames (all of `LOFType`), as rotations or full transforms | `src/lof.rs` | `LofParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
 | Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians; the Moon from a short series | `src/bodies` | `BodyFramesParity` |
-| Ellipsoids: lines of sight, ground points of moving satellites, points at an altitude, plane sections and limb (also with three axes), lines of constant azimuth | `src/ellipsoid` | `ShapesParity` |
+| Frames of two bodies: at the Lagrange points L1 and L2, and rotating about the center of mass; axes east, north and zenith at a station on any body, with its motion; axes along the magnetic field as in `LocalMagneticFieldFrame` | `src/bodies/pairs.rs`, `src/ground.rs`, `src/magnetic.rs` | `LocalFramesParity` |
+| Ellipsoids: lines of sight, ground points of moving satellites, points at an altitude, plane sections and limb (also with three axes), lines of constant azimuth; points seen from a station and the farthest one | `src/ellipsoid`, `src/ground.rs` | `ShapesParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
 | Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
 | Brouwer-Lyddane (with drag parameter M2) and Eckstein-Hechler models: mean elements, positions, velocities | `src/analytical` | `AnalyticalParity` |
@@ -56,8 +57,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | ICGEM gravity files | `src/propagation/icgem.rs` | `GravityFileParity` |
 
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
-resets on the way in the analytical models, other frames (topocentric,
-CCSDS names), poles given by the user, the libration of the Moon, Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
+resets on the way in the analytical models, frames by their
+CCSDS names, the rates of the frame along the magnetic field, poles given by the user, the libration of the Moon, Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
 formats (among them the CCSDS messages ACM and NDM, messages written as XML, and APM, OCM, CPF, CRD and STK written at all), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than

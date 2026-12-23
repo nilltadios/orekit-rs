@@ -11,19 +11,44 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustBodyFrames {
     /** The order matches the Rust side. */
     public enum Center { MERCURY, VENUS, EARTH_MOON, MARS, JUPITER, SATURN, URANUS, NEPTUNE, PLUTO, MOON, SUN, EARTH, SOLAR_SYSTEM_BARYCENTER }
-    /** Aligned with ICRF, along the equator of the body ({@code getInertiallyOrientedFrame}), or turning with it ({@code getBodyOrientedFrame}). */
-    public enum Axes { ICRF, EQUATOR, FIXED }
+    /**
+     * Aligned with ICRF, along the equator of the body ({@code getInertiallyOrientedFrame}), or turning with it ({@code getBodyOrientedFrame}); with a
+     * second body {@code L1Frame}, {@code L2Frame} and {@code CR3BPRotatingFrame}; {@code TopocentricFrame} for a station.
+     */
+    public enum Axes { ICRF, EQUATOR, FIXED, L1, L2, ROTATING, STATION }
+    /** The vector that completes the field of the Earth in {@code LocalMagneticFieldFrame}. */
+    public enum Reference { PLUS_POSITION, PLUS_VELOCITY, PLUS_MOMENTUM, MINUS_POSITION, MINUS_VELOCITY, MINUS_MOMENTUM }
     /** What a change of frame contains: {@code StaticTransform}, {@code KinematicTransform} or {@code Transform}. */
     public enum Detail { STATIC, KINEMATIC, FULL }
-    /** A frame of a body. */
-    public record BodyFrame(Center center, Axes axes) {
-        MemorySegment write(Arena arena) { return arena.allocateFrom(JAVA_INT, center.ordinal(), axes.ordinal()); }
+    /**
+     * A frame of a body.
+     * @param other the second body, for {@code L1}, {@code L2} and {@code ROTATING}
+     * @param massRatio mass of the second body in units of both, or NaN for that of the ephemeris
+     * @param station radius and flattening of the body, latitude, longitude and altitude, for {@code STATION}
+     */
+    public record BodyFrame(Center center, Axes axes, Center other, double massRatio, double... station) {
+        public BodyFrame(Center center, Axes axes) { this(center, axes, center, Double.NaN, new double[5]); }
+        public BodyFrame(Center center, Axes axes, Center other) { this(center, axes, other, Double.NaN, new double[5]); }
+        public BodyFrame(Center center, double radius, double flattening, double latitude, double longitude, double altitude) {
+            this(center, Axes.STATION, center, Double.NaN, radius, flattening, latitude, longitude, altitude);
+        }
+        MemorySegment write(Arena arena) {
+            MemorySegment s = arena.allocate(64, 8);
+            s.set(JAVA_INT, 0, center.ordinal());
+            s.set(JAVA_INT, 4, axes.ordinal());
+            s.set(JAVA_LONG, 8, other.ordinal());
+            s.set(JAVA_DOUBLE, 16, massRatio);
+            for (int i = 0; i < 5; i++) s.set(JAVA_DOUBLE, 24 + 8 * i, station[i]);
+            return s;
+        }
     }
 
     private static final MethodHandle TRANSFORMS = Native.bind("orekit_rs_body_transforms", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_body_states", FunctionDescriptor.of(JAVA_DOUBLE, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle POLES = Native.bind("orekit_rs_poles", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle MOON = Native.bind("orekit_rs_analytical_moon", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle STATION = Native.bind("orekit_rs_station_states", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle MAGNETIC = Native.bind("orekit_rs_magnetic_axes", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
 
     private RustBodyFrames() { }
 
@@ -66,5 +91,19 @@ public final class RustBodyFrames {
     /** The counterpart of {@code AnalyticalLunarPositionProvider}: positions in EME2000 and in GCRF. */
     public static double[][] analyticalMoon(RustContext context, List<AbsoluteDate> dates) {
         return rows(dates, 6, (arena, epochs, out) -> { MOON.invokeExact(context.handle, (long) dates.size(), epochs, out); });
+    }
+
+    /** Position and velocity in GCRF of a station fixed to the Earth. */
+    public static double[][] station(RustContext context, double radius, double flattening, double latitude, double longitude, double altitude, List<AbsoluteDate> dates) {
+        return rows(dates, 6, (arena, epochs, out) -> {
+            STATION.invokeExact(context.handle, arena.allocateFrom(JAVA_DOUBLE, radius, flattening), arena.allocateFrom(JAVA_DOUBLE, latitude, longitude, altitude), (long) dates.size(), epochs, out);
+        });
+    }
+
+    /** Quaternions from GCRF to the axes of {@code LocalMagneticFieldFrame}, for positions and velocities in GCRF, six numbers for each date. */
+    public static double[][] magneticAxes(RustContext context, RustMagneticField field, Reference reference, List<AbsoluteDate> dates, double[] states) {
+        return rows(dates, 4, (arena, epochs, out) -> {
+            int ok = (int) MAGNETIC.invokeExact(context.handle, field.handle, reference.ordinal(), (long) dates.size(), epochs, arena.allocateFrom(JAVA_DOUBLE, states), out);
+        });
     }
 }

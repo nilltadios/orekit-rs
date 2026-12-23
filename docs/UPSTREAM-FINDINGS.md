@@ -24,7 +24,7 @@ and refuses the files of F81 and F83, messages that would lose parameters as in 
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
-NEW-1 and NEW-2 are about lines of constant azimuth: the port copies both.
+NEW-1 and NEW-2 are about lines of constant azimuth, NEW-3 and NEW-5 about frames: the port copies all four.
 
 ## Affects results
 
@@ -34,6 +34,17 @@ the same arc is 9.9 km from its end. Along a meridian the end is reached to 4 mm
 
 **NEW-2. The first point of a line of constant azimuth is at another altitude than the others.** For a `Loxodrome` at 1000 m that starts from a point at
 0 m, `pointAtDistance(0)` is at 0 m and `pointAtDistance(1)` at 1000 m.
+
+**NEW-3. Velocities in the rotating frame of two bodies do not fit the positions.** A point at rest in the inertial frame of the Earth, as far away as
+the Moon, has a velocity in `CR3BPRotatingFrame` that is 0.106 m/s off the one from differences of its positions 20 s apart (999 m/s). For
+the Sun and Jupiter it is 0.173 m/s of 10277 m/s. `CR3BPRotatingTransformProvider` takes the rates of the three Cardan angles for the angular velocity.
+
+**NEW-4. The static rotating frame of two bodies is upside down for dates with derivatives.** `CR3BPRotatingTransformProvider.getStaticTransform` for
+a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `AbsoluteDate`, for the Earth and the Moon as for the Sun and Jupiter.
+
+**NEW-5. `LocalMagneticFieldFrame` is not aligned with the magnetic field.** Its x axis should be along the field. At 700 km altitude over (0, 0) it is
+89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
+`GeoMagneticField.calculateField` are used as if they were along x, y and z of the Earth-fixed frame.
 
 **F66. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201

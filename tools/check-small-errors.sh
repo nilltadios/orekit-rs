@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of collisions, of mean elements and of two-line elements for states notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -205,4 +205,19 @@ try Shapes $m "c.abs() < 1e-6" "c.abs() < 1e-9"
 try Shapes $m "const THRESHOLD: f64 = 1e-6;" "const THRESHOLD: f64 = 1e-9;"
 try Shapes $m "body.isometric_latitude(latitude) - body.isometric_latitude(from)" "body.isometric_latitude(self.end.latitude) - body.isometric_latitude(from)"
 try Shapes src/math/line.rs "(point - self.origin).dot(self.direction)" "point.dot(self.direction)"
+m=src/bodies/pairs.rs
+try LocalFrames $m "ratio / (d * d) + square - (1.0 + ratio)" "square + ratio / (d * d) - (ratio + 1.000001)"
+try LocalFrames $m "0.01 * distance, STEPS" "0.02 * distance, STEPS"
+try LocalFrames $m "absolute: 1e-3, relative: 1e-14" "absolute: 1e-2, relative: 1e-14"
+try LocalFrames $m "Rotation::aligning([p, v]" "Rotation::aligning([p, v.normalize()]"
+try LocalFrames $m "[(-s).atan2(c), middle" "[(-s).atan2(c * 1.000000000000001), middle"
+try LocalFrames $m "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
+try LocalFrames $m "p.cross(v)], [Vector3::PLUS_I" "p.cross(v).normalize()], [Vector3::PLUS_I"
+try LocalFrames src/bodies/frames.rs "BodyAxes::L2(other) => self.libration_step(center, other, true, at)" "BodyAxes::L2(other) => self.libration_step(center, other, false, at)"
+try LocalFrames src/magnetic.rs "p.norm() - Ellipsoid::WGS84.radius" "p.norm() - 6378136.6"
+try LocalFrames src/ground.rs "velocity: Vector3::ZERO, spin: self.at_rest().spin })" "velocity: Vector3::PLUS_I, spin: self.at_rest().spin })"
+m=src/ground.rs
+try Shapes $m "Geodetic::normalized(g.latitude, g.longitude, g.altitude)" "g"
+try Shapes $m "const CLOSE: f64 = 0.001;" "const CLOSE: f64 = 0.0001;"
+try Shapes $m "self.range * ce * sa" "self.range * (ce * sa)"
 exit $missed

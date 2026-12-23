@@ -1,5 +1,6 @@
 //! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files), and frames that turn with them.
 mod frames;
+mod pairs;
 pub mod moon;
 pub mod poles;
 pub use frames::{BodyAxes, BodyFrame, Center};

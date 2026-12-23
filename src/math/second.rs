@@ -1,5 +1,5 @@
 //! Numbers that carry their first and second time derivatives, with the rounding of Hipparchus' `UnivariateDerivative2`.
-use super::fast::{atan, atan2, scalb, sin_cos};
+use super::fast::{acos, asin, atan, atan2, scalb, sin_cos};
 use super::vector::{linear_combination, Vector3};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -12,6 +12,16 @@ impl Second {
     /// Coordinates with their first two derivatives.
     pub fn vector(p: Vector3, v: Vector3, a: Vector3) -> [Self; 3] {
         [(p.x, v.x, a.x), (p.y, v.y, a.y), (p.z, v.z, a.z)].map(|(v, d, dd)| Self { v, d, dd })
+    }
+    pub fn asin(self) -> Self {
+        let inverse = 1.0 / (1.0 - self.v * self.v);
+        let s = inverse.sqrt();
+        self.compose([asin(self.v), s, s * self.v * inverse])
+    }
+    pub fn acos(self) -> Self {
+        let inverse = 1.0 / (1.0 - self.v * self.v);
+        let s = -inverse.sqrt();
+        self.compose([acos(self.v), s, s * self.v * inverse])
     }
     /// A function of this number, given its value and derivatives here.
     fn compose(self, [v, slope, bend]: [f64; 3]) -> Self {

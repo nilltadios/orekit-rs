@@ -52,7 +52,7 @@ public final class BodyFramesParity {
 
     static Frame frame(BodyFrame f) {
         CelestialBody b = body(f.center());
-        return switch (f.axes()) { case ICRF -> b.getIcrfAlignedFrame(); case EQUATOR -> b.getInertiallyOrientedFrame(); case FIXED -> b.getBodyOrientedFrame(); };
+        return switch (f.axes()) { case ICRF -> b.getIcrfAlignedFrame(); case EQUATOR -> b.getInertiallyOrientedFrame(); default -> b.getBodyOrientedFrame(); };
     }
 
     static CelestialBody body(Center c) {
@@ -110,7 +110,7 @@ public final class BodyFramesParity {
             }
             report("gravitational coefficients", 13, bad, first);
             List<BodyFrame> frames = new ArrayList<>();
-            for (Center c : Center.values()) for (Axes a : Axes.values()) frames.add(new BodyFrame(c, a));
+            for (Center c : Center.values()) for (Axes a : List.of(Axes.ICRF, Axes.EQUATOR, Axes.FIXED)) frames.add(new BodyFrame(c, a));
             Table[] changes = {new Table(), new Table(), new Table()};
             Table states = new Table();
             // dates in clusters, because Orekit reads its file again for each new hundred days

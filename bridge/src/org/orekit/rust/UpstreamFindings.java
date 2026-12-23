@@ -1465,6 +1465,46 @@ public final class UpstreamFindings {
         System.out.println("NEW-2 altitudes of the points at 0 m and 1 m of a line at 1000 m that starts from a point at 0 m: " + line.pointAtDistance(0).getAltitude() + " and " + line.pointAtDistance(1).getAltitude());
     }
 
+    /** The rotating frame of two bodies: its velocities, and its static version for dates with derivatives. */
+    static void rotatingFrame() {
+        CelestialBody earth = CelestialBodyFactory.getEarth(), moon = CelestialBodyFactory.getMoon(), sun = CelestialBodyFactory.getSun(), jupiter = CelestialBodyFactory.getJupiter();
+        AbsoluteDate date = new AbsoluteDate(2020, 1, 10, TimeScalesFactory.getTDB());
+        for (CelestialBody[] c : new CelestialBody[][] {{earth, moon}, {sun, jupiter}}) {
+            Frame inertial = c[0].getInertiallyOrientedFrame(), rotating = new CR3BPRotatingFrame(c[1].getGM() / (c[0].getGM() + c[1].getGM()), c[0], c[1]);
+            double h = 10;
+            // a point at rest in the inertial frame, as far away as the second body
+            Vector3D p = new Vector3D(c[1].getPosition(date, inertial).getNorm(), new Vector3D(0.6, 0.48, 0.64));
+            Vector3D velocity = inertial.getTransformTo(rotating, date).transformPVCoordinates(new PVCoordinates(p)).getVelocity();
+            Vector3D later = inertial.getStaticTransformTo(rotating, date.shiftedBy(h)).transformPosition(p), earlier = inertial.getStaticTransformTo(rotating, date.shiftedBy(-h)).transformPosition(p);
+            Vector3D difference = later.subtract(earlier).scalarMultiply(1 / (2 * h));
+            System.out.printf("NEW-3 %s-%s rotating frame: a point at rest in the inertial frame moves with %s m/s, by differences of its positions with %s m/s; apart by %.3f of %.3f m/s%n",
+                c[0].getName(), c[1].getName(), velocity, difference, velocity.distance(difference), difference.getNorm());
+            Rotation plain = rotating.getTransformProvider().getStaticTransform(date).getRotation();
+            Rotation field = rotating.getTransformProvider().getStaticTransform(new FieldAbsoluteDate<>(Binary64Field.getInstance(), date)).getRotation().toRotation();
+            System.out.printf("NEW-4 %s-%s rotating frame, static change for a date with derivatives: turned by %.3f degrees from the plain one%n",
+                c[0].getName(), c[1].getName(), Math.toDegrees(Rotation.distance(plain, field)));
+        }
+    }
+
+    /** The axes along the magnetic field, compared with the field itself. */
+    static void magneticFrame() throws Exception {
+        Frame body = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        DataProvidersManager files = new DataProvidersManager();
+        files.addProvider(new DirectoryCrawler(java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth").toFile()));
+        GeoMagneticField field = new LazyLoadedGeoMagneticFields(files).getIGRF(2012.5);
+        var earth = ReferenceEllipsoid.getWgs84(body);
+        AbsoluteDate date = new AbsoluteDate(2012, 7, 1, TimeScalesFactory.getUTC());
+        for (double[] d : new double[][] {{0, 0}, {45, 0}, {-30, 120}, {89, 0}}) {
+            GeodeticPoint g = new GeodeticPoint(Math.toRadians(d[0]), Math.toRadians(d[1]), 7e5);
+            Vector3D b = field.calculateField(g.getLatitude(), g.getLongitude(), g.getAltitude()).getFieldVector();
+            Vector3D along = new Vector3D(b.getX(), g.getNorth(), b.getY(), g.getEast(), b.getZ(), g.getNadir());
+            // the frame of the body stands for the inertial one, so that no other change of frame takes part
+            Rotation r = new LocalMagneticFieldFrame(body, field, body).rotationFromInertial(date, new PVCoordinates(earth.transform(g), new Vector3D(7000, g.getEast(), 1000, g.getNorth())));
+            System.out.printf("NEW-5 at %.0f, %.0f degrees the x axis of LocalMagneticFieldFrame is %.1f degrees away from the magnetic field%n",
+                d[0], d[1], Math.toDegrees(Vector3D.angle(r.applyInverseTo(Vector3D.PLUS_I), along)));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -1497,6 +1537,8 @@ public final class UpstreamFindings {
         laserRanges();
         propellant();
         loxodromes();
+        rotatingFrame();
+        magneticFrame();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

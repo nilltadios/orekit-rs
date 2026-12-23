@@ -68,8 +68,12 @@ impl FullTransform {
     }
 }
 
+impl From<StaticTransform> for FullTransform {
+    fn from(t: StaticTransform) -> Self { Self { translation: t.translation, turn: Motion::still(t.rotation), ..Self::IDENTITY } }
+}
+
 /// Changes of frame of any detail that can be put together.
-pub(crate) trait Chain: Copy {
+pub trait Chain: Copy {
     const IDENTITY: Self;
     /// This change of frame followed by `next`.
     fn then(&self, next: &Self) -> Self;

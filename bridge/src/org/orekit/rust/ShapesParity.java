@@ -189,6 +189,29 @@ public final class ShapesParity {
             }));
         });
         compare(RustShapes.DIRECTIONS, r, i -> { GeodeticPoint p = point(r); return new Case(new Row(3).put(p).v, results(() -> new Object[] {p.getZenith(), p.getNorth(), p.getEast()})); });
+        java.util.function.Supplier<Double> direction = () -> r.nextInt(6) == 0 ? r.nextInt(5) * Math.PI / 2 : 7 * r.nextDouble() - 0.5, height = () -> r.nextInt(6) == 0 ? Math.PI / 2 : 1.6 * r.nextDouble() - 0.03;
+        compare(RustShapes.POINT_SEEN, r, i -> {
+            int k = r.nextInt(5);
+            GeodeticPoint p = point(r);
+            var sight = new TrackingCoordinates(direction.get(), height.get(), i % 20 == 0 ? 0 : shapes[k][0] * r.nextDouble());
+            return new Case(row.apply(RustShapes.POINT_SEEN).put(shapes[k], p, sight.getAzimuth(), sight.getElevation(), sight.getRange()).v, results(() -> new Object[] {
+                new TopocentricFrame(ellipsoids[k], p, "station").pointAtDistance(sight.getAzimuth(), sight.getElevation(), sight.getRange()), TopocentricFrame.getTopocentricPosition(sight)}));
+        });
+        compare(RustShapes.LIMIT_SEEN, r, i -> {
+            int k = r.nextInt(5);
+            GeodeticPoint p = point(r);
+            double radius = shapes[k][0] * (i % 10 == 0 ? 0.9 : 1.02 + 6 * r.nextDouble() * r.nextDouble()), azimuth = direction.get(), elevation = height.get();
+            return new Case(row.apply(RustShapes.LIMIT_SEEN).put(shapes[k], p, radius, azimuth, elevation).v, results(() -> new Object[] {new TopocentricFrame(ellipsoids[k], p, "station").computeLimitVisibilityPoint(radius, azimuth, elevation)}));
+        });
+        compare(RustShapes.TRACKING, r, i -> {
+            int k = r.nextInt(5), f = r.nextInt(20);
+            GeodeticPoint p = point(r);
+            Vector3D x = position(r, 2 * shapes[k][0]);
+            return new Case(row.apply(RustShapes.TRACKING).put(shapes[k], p, changes[f], x).v, results(() -> {
+                TrackingCoordinates t = new TopocentricFrame(ellipsoids[k], p, "station").getTrackingCoordinates(x, frames[f], DATE);
+                return new Object[] {t.getAzimuth(), t.getElevation(), t.getRange()};
+            }));
+        });
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

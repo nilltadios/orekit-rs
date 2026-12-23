@@ -6,7 +6,8 @@ import java.lang.invoke.MethodHandle;
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Geometry on ellipsoids: the counterpart of {@code Ellipsoid}, {@code Ellipse}, {@code Loxodrome}, {@code LoxodromeArc} and most of {@code OneAxisEllipsoid}.
+ * Geometry on ellipsoids: the counterpart of {@code Ellipsoid}, {@code Ellipse}, {@code Loxodrome}, {@code LoxodromeArc}, most of {@code OneAxisEllipsoid}
+ * and what {@code TopocentricFrame} does without other frames.
  * Each operation takes rows of numbers and gives rows of numbers, not numbers where Orekit throws or returns null.
  */
 public enum RustShapes {
@@ -35,7 +36,13 @@ public enum RustShapes {
     /** Radius, flattening, two points, altitude (NaN for the mean), fraction: azimuth, length, altitude, point at the fraction. */
     LOXODROME_ARC(10, 6),
     /** Latitude, longitude, altitude: zenith, north and east. */
-    DIRECTIONS(3, 9);
+    DIRECTIONS(3, 9),
+    /** Radius, flattening, station, azimuth, elevation, distance: latitude, longitude and altitude of the point there, and its coordinates at the station. */
+    POINT_SEEN(8, 6),
+    /** Radius, flattening, station, distance from the center, azimuth, elevation: latitude, longitude and altitude of the point in that direction. */
+    LIMIT_SEEN(8, 3),
+    /** Radius, flattening, station, change to the frame of the body, point: azimuth, elevation, distance. */
+    TRACKING(27, 3);
 
     private static final MethodHandle RUN = Native.bind("orekit_rs_shapes", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     /** Lengths of the rows. */
