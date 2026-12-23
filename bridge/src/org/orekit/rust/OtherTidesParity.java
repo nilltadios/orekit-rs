@@ -70,21 +70,24 @@ public final class OtherTidesParity {
 
     static List<ForceModel> attraction(Frame frame, List<NormalizedSphericalHarmonicsProvider> fields) { return fields.stream().map(f -> (ForceModel) new HolmesFeatherstoneAttractionModel(frame, f)).toList(); }
 
-    /** A satellite near a body, whose frame turns with it or not, with the tides of that body. */
+    /** A satellite near a body, in a frame that turns with it or not or is centered elsewhere, with the tides of that body. */
     static FreeMotionParity.Trip trip(SplittableRandom r, RustEphemeris planets, RustTides tides, Center c, BodyFrame fixed, List<NormalizedSphericalHarmonicsProvider> fields, double radius, List<Center> raisers, int i, AbsoluteDate start) throws Exception {
         double gm = BodyFramesParity.body(c).getGM();
         // force models remember who uses them: every propagation needs its own
         List<ForceModel> others = attraction(BodyFramesParity.frame(fixed), fields);
-        Axes axes = Axes.values()[i % 3];
-        Pair frame = FreeMotionParity.frame(c, axes, c);
+        // some motions are given from another center than that of the body
+        boolean elsewhere = i % 4 == 3;
+        Axes axes = elsewhere ? Axes.ICRF : Axes.values()[i % 3];
+        Pair frame = FreeMotionParity.frame(!elsewhere ? c : c == Center.EARTH || c == Center.MOON ? Center.EARTH_MOON : Center.SOLAR_SYSTEM_BARYCENTER, axes, c);
         List<Pull> pulls = new ArrayList<>();
+        if (elsewhere) pulls.add(Pull.of(Kind.ABSOLUTE, c, gm));
         for (Center b : raisers) if (b != Center.SOLAR_SYSTEM_BARYCENTER && b != Center.EARTH_MOON) pulls.add(Pull.of(Kind.THIRD, b, BodyFramesParity.body(b).getGM()));
         if (axes == Axes.FIXED) pulls.add(Pull.inertial(new BodyFrame(c, Axes.EQUATOR)));
         var orbit = new KeplerianOrbit(radius * (1.2 + 2 * r.nextDouble()), 0.1 * r.nextDouble(), Math.PI * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN,
             BodyFramesParity.body(c).getInertiallyOrientedFrame(), start, gm);
         PVCoordinates pv = orbit.getPVCoordinates(frame.orekit());
         double span = (i % 4 == 0 ? -1 : 1) * r.nextDouble() * 4 * orbit.getKeplerianPeriod();
-        return new FreeMotionParity.Trip(frame, new Motion(frame.rust(), i % 5 == 0 ? Double.NaN : gm, null, pulls, tides, fixed), others, null, FreeMotionParity.settings(planets, 1e-3, 1000),
+        return new FreeMotionParity.Trip(frame, new Motion(frame.rust(), elsewhere || i % 5 == 0 ? Double.NaN : gm, null, pulls, tides, fixed), others, null, FreeMotionParity.settings(planets, 1e-3, 1000),
             new RustPropagation.Job(start, pv, 100, FreeMotionParity.tolerances(0.1, 1e-4, 0), start.shiftedBy(span)));
     }
 

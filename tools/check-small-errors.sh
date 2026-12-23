@@ -569,7 +569,7 @@ try FreeMotion $m "Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(
 try FreeMotion $m "let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));" "let (p, v) = (Triple::variables(0, p), v.into());"
 try FreeMotion $m "along.central(p, mu);" ""
 try FreeMotion $m "if mu > 0.0 {" "if mu >= 0.0 && p.x > 0.0 {"
-try FreeMotion $m "a.d[0] * velocity.x + a.d[1] * velocity.y" "a.d[1] * velocity.y + a.d[0] * velocity.x"
+try FreeMotion $m "a.d[0] * velocity.x + a.d[1] * velocity.y + a.d[2] * velocity.z" "a.d[0] * velocity.x + (a.d[1] * velocity.y + a.d[2] * velocity.z)"
 try FreeMotion $m "{ 1.0 } else { -0.0 });" "{ 1.0 } else { 0.0 });"
 try FreeMotion src/propagation/mod.rs "dot(plane.normal.normalize())" "dot(plane.normal)"
 try FreeMotion src/propagation/partials/mod.rs "if self.free.is_some() { return None; }" ""
