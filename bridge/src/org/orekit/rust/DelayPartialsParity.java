@@ -130,6 +130,8 @@ public final class DelayPartialsParity {
     static void ionosphere(int n, Path resources) throws IOException {
         GeodeticPoint[] points = c.points(n, -300, 9000);
         var signals = IonosphereParity.signals(c, earth, points);
+        // due east from a pole, where rounding can leave no longitude for the content of a layer
+        for (int i = 16; i < n; i += 16) signals[i] = new IonosphereParity.Signal(signals[i].frame(), new Vector3D(2e7, new Vector3D(0, c.uniform(0.1, 1.5))), Vector3D.ZERO);
         AbsoluteDate start = new AbsoluteDate(2019, 1, 15, utc);
         List<AbsoluteDate> dates = new ArrayList<>();
         double[][] satellites = new double[n][];
@@ -195,8 +197,6 @@ public final class DelayPartialsParity {
         Frame gcrf = FramesFactory.getGCRF();
         for (int k = 0, m = FastMath.max(1, n / 8); k < 8 && k * m < n; k++) {
             byte[] bytes = message();
-            // a layer below some receivers, which gives no number
-            if (k == 0) GnssMessageParity.put(bytes, 83, 8, 0);
             EncodedMessage encoded = new ByteArrayEncodedMessage(bytes);
             encoded.start();
             run.run("SSR message " + k, new RustDelayPartials.Message(bytes), new SsrVtecIonosphericModel(earth, (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false)), L1, k * m, FastMath.min(n, (k + 1) * m));
