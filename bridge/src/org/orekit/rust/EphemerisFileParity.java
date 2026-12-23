@@ -334,9 +334,12 @@ public final class EphemerisFileParity {
     }
 
     /** A file without the line whose number is the first one in a message. */
-    static byte[] withoutLine(byte[] file, String message) {
+    static byte[] withoutLine(byte[] file, String message) { return withLine(file, message, ""); }
+
+    /** The same with another text for the line, which has its own end. */
+    static byte[] withLine(byte[] file, String message, String other) {
         List<String> lines = new ArrayList<>(List.of(new String(file, StandardCharsets.UTF_8).split("(?<=\n)|(?<=\r)(?!\n)")));
-        lines.remove(Integer.parseInt(message.replaceAll("(?s)\\D*(\\d+).*", "$1")) - 1);
+        lines.set(Integer.parseInt(message.replaceAll("(?s)\\D*(\\d+).*", "$1")) - 1, other);
         return String.join("", lines).getBytes(StandardCharsets.UTF_8);
     }
 
