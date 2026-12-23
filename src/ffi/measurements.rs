@@ -2,13 +2,19 @@
 use super::Context;
 use crate::ellipsoid::Ellipsoid;
 use crate::math::{Rotation, Vector3};
-use crate::measurements::{measure, measure_link, measure_link_with_derivatives, measure_with_derivatives, Kind, Link, Observer, Satellite};
+use crate::measurements::{measure, measure_from, measure_from_with_derivatives, measure_link, measure_link_with_derivatives, measure_with_derivatives, wind_up, Kind, Link, Observer, OneWay, Satellite};
 use crate::time::Epoch;
 
 /// A measurement of a satellite in GCRF: `kind` 0 range, 1 range rate, 2 azimuth and elevation, 3 right ascension and declination,
-/// 4 turn-around range, 5 bistatic range, 6 its rate, 7 difference of arrival times, 8 of frequencies. From 4 on there is a `second` station.
+/// 4 turn-around range, 5 bistatic range, 6 its rate, 7 difference of arrival times, 8 of frequencies, 9 phase, 10 to 12 what
+/// [`one_way`] has as 0 to 2, measured by the satellite. Kinds 4 to 8 have a `second` station; `signal` is the frequency for 8, else wavelength and ambiguity.
 #[repr(C)]
-pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], frequency: f64 }
+pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], signal: [f64; 2] }
+
+/// 0 range, 1 range rate, 2 phase.
+fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
+    Some(match kind { 0 => OneWay::Range, 1 => OneWay::RangeRate, 2 => OneWay::Phase { wavelength, ambiguity }, _ => return None })
+}
 
 fn observer(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3]) -> Observer { Observer::new(earth, latitude, longitude, altitude) }
 
@@ -27,8 +33,9 @@ impl Measurement {
             5 => Kind::BistaticRange { emitter: observer(earth, self.second) },
             6 => Kind::BistaticRangeRate { emitter: observer(earth, self.second) },
             7 => Kind::ArrivalTime { second: observer(earth, self.second) },
-            8 => Kind::ArrivalFrequency { second: observer(earth, self.second), frequency: self.frequency },
-            _ => return None,
+            8 => Kind::ArrivalFrequency { second: observer(earth, self.second), frequency: self.signal[0] },
+            9 => Kind::Phase { wavelength: self.signal[0], ambiguity: self.signal[1] },
+            kind => Kind::OneWay(one_way(kind - 10, self.signal)?),
         })
     }
     pub(super) fn observer(&self, earth: Ellipsoid) -> Observer { observer(earth, self.station) }
@@ -56,20 +63,33 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
     0
 }
 
-/// What the first of two satellites in GCRF measures: `kind` 0 range.
+/// What the first of two satellites in GCRF measures: `kind` as for [`one_way`].
+/// `way` is 0 for a signal of the other one, 1 for one that the other one returns (ranges only), 2 for one of a satellite on a known orbit.
 #[repr(C)]
-pub struct Between { kind: i32, two_way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2] }
+pub struct Between { kind: i32, way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2], signal: [f64; 2] }
 
 /// The values of `n` measurements between satellites, which are not numbers where Orekit finds no orbit. Or in `partials`, each value followed by its derivatives with
-/// respect to the position and velocity of both satellites. Returns 1 for an unknown kind.
+/// respect to the position and velocity of both satellites, zero for one on a known orbit. Returns 1 for an unknown kind.
 /// # Safety
 /// `items` must point to `n` items, and so must `partials`, or `out` if that is null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_measure_links(mu: f64, n: usize, items: *const Between, out: *mut f64, partials: *mut [f64; 13]) -> i32 {
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
-        let kind = match m.kind { 0 => Link::Range { two_way: m.two_way != 0 }, _ => return 1 };
+        let Some(kind) = one_way(m.kind, m.signal) else { return 1 };
         let [local, remote] = [0, 1].map(|k| satellite(m.state_dates[k], &m.states[k], mu));
+        if m.way == 2 {
+            let sender = |d: Epoch| remote.after(d.since(remote.date));
+            if partials.is_null() {
+                unsafe { *out.add(i) = measure_from(kind, sender, &local, m.date).unwrap_or(f64::NAN) };
+            } else {
+                let mut row = [0.0; 13];
+                row[..7].copy_from_slice(&measure_from_with_derivatives(kind, sender, &local, m.date).unwrap_or([f64::NAN; 7]));
+                unsafe { *partials.add(i) = row };
+            }
+            continue;
+        }
+        let kind = if kind == OneWay::Range { Link::Range { two_way: m.way == 1 } } else { Link::OneWay(kind) };
         if partials.is_null() {
             unsafe { *out.add(i) = measure_link(kind, [&local, &remote], m.date).unwrap_or(f64::NAN) };
         } else {
@@ -77,4 +97,24 @@ pub unsafe extern "C" fn orekit_rs_measure_links(mu: f64, n: usize, items: *cons
         }
     }
     0
+}
+
+/// Two ends of a signal and the dipoles of the antennas there, all in GCRF. With `on_ground`, those of the receiver are east and north of the `station` at `date`.
+#[repr(C)]
+pub struct Turn { ends: [[f64; 3]; 2], dipoles: [[[f64; 3]; 2]; 2], on_ground: i64, date: Epoch, station: [f64; 3] }
+
+/// The wind-up (rad) for each of `n` signals between the same antennas, one after the other.
+/// # Safety
+/// `items` and `out` must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_wind_up(ctx: &Context, radius: f64, flattening: f64, n: usize, items: *const Turn, out: *mut f64) {
+    let vector = |[x, y, z]: [f64; 3]| Vector3::new(x, y, z);
+    let mut angle = 0.0;
+    for i in 0..n {
+        let t = unsafe { &*items.add(i) };
+        let mut dipoles = t.dipoles.map(|d| d.map(vector));
+        if t.on_ground != 0 { dipoles[1] = observer(Ellipsoid { radius, flattening }, t.station).dipoles(&ctx.earth, t.date); }
+        angle = wind_up(t.ends.map(vector), dipoles, angle);
+        unsafe { *out.add(i) = angle };
+    }
 }

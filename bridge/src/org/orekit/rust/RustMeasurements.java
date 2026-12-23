@@ -13,21 +13,27 @@ import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Measurements from stations and between satellites: the counterpart of {@code estimateWithoutDerivatives} and {@code estimate} for Range, RangeRate, AngularAzEl, AngularRaDec, TurnAroundRange,
- * BistaticRange, BistaticRangeRate, TDOA, FDOA and InterSatellitesRange.
+ * BistaticRange, BistaticRangeRate, TDOA, FDOA, Phase, OneWayGNSSRange, OneWayGNSSRangeRate, OneWayGNSSPhase, InterSatellitesRange,
+ * InterSatellitesOneWayRangeRate and InterSatellitesPhase, and of wind-up.
  */
 public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int SIZE = 208, LINK_SIZE = 200;
+    private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final int SIZE = 216, LINK_SIZE = 216, TURN_SIZE = 192;
 
     private RustMeasurements() { }
 
     /** The order matches the Rust side. */
-    public enum Kind { RANGE, RANGE_RATE, AZIMUTH_ELEVATION, RA_DEC, TURN_AROUND_RANGE, BISTATIC_RANGE, BISTATIC_RANGE_RATE, ARRIVAL_TIME, ARRIVAL_FREQUENCY }
+    public enum Kind { RANGE, RANGE_RATE, AZIMUTH_ELEVATION, RA_DEC, TURN_AROUND_RANGE, BISTATIC_RANGE, BISTATIC_RANGE_RATE, ARRIVAL_TIME, ARRIVAL_FREQUENCY, PHASE,
+        ONE_WAY_RANGE, ONE_WAY_RANGE_RATE, ONE_WAY_PHASE }
 
     /** The order matches the Rust side. */
-    public enum Link { RANGE }
+    public enum Link { RANGE, RANGE_RATE, PHASE }
+
+    /** How the signal gets to the first satellite: from the other one, from the first one by the other one, or from another one on a known orbit. */
+    public enum Way { ONE, TWO, KNOWN }
 
     /**
      * A measurement of a satellite whose state in GCRF is known at {@code stateDate}.
@@ -36,17 +42,20 @@ public final class RustMeasurements {
      * @param near the first angle is given within half a turn of this one (rad)
      * @param axes rotation from GCRF to the frame of right ascension and declination
      * @param second the second station of a turn-around range, the emitter of a bistatic one, or the second receiver, else null
-     * @param frequency of the satellite (Hz), for the difference of the frequencies at arrival
+     * @param signal the frequency of the satellite (Hz) for the difference of the frequencies at arrival, wavelength (m) and ambiguity for a phase, else null
      */
-    public record Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes, GeodeticPoint second, double frequency) {
+    public record Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes, GeodeticPoint second, double[] signal) {
         /** With one station. */
         public Measurement(Kind kind, boolean twoWay, AbsoluteDate date, AbsoluteDate stateDate, PVCoordinates state, GeodeticPoint station, double near, Rotation axes) {
-            this(kind, twoWay, date, stateDate, state, station, near, axes, null, 0);
+            this(kind, twoWay, date, stateDate, state, station, near, axes, null, null);
         }
     }
 
     /** What the first of two satellites with states in GCRF measures; {@code date} is when the signal arrives there. */
-    public record Between(Link kind, boolean twoWay, AbsoluteDate date, List<TimeStampedPVCoordinates> states) { }
+    public record Between(Link kind, Way way, AbsoluteDate date, List<TimeStampedPVCoordinates> states, double wavelength, double ambiguity) { }
+
+    /** Two ends of a signal, and the dipoles of the emitter and the receiver, in GCRF. If the receiver is a {@code station}, its dipoles are east and north there at {@code date}. */
+    public record Turn(Vector3D[] ends, Vector3D[] emitter, Vector3D[] receiver, GeodeticPoint station, AbsoluteDate date) { }
 
     /** Two values for each measurement, the second one zero for ranges and their rates. */
     public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false); }
@@ -68,7 +77,8 @@ public final class RustMeasurements {
             Vector3D p = m.state.getPosition(), v = m.state.getVelocity(), a = m.state.getAcceleration();
             Rotation q = m.axes;
             double[] values = {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), a.getX(), a.getY(), a.getZ(), m.station.getLatitude(), m.station.getLongitude(), m.station.getAltitude(),
-                m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), 0, 0, 0, m.frequency};
+                m.near, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), 0, 0, 0, 0, 0};
+            if (m.signal != null) System.arraycopy(m.signal, 0, values, 20, m.signal.length);
             if (m.second != null) System.arraycopy(new double[] {m.second.getLatitude(), m.second.getLongitude(), m.second.getAltitude()}, 0, values, 17, 3);
             MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
         }
@@ -101,14 +111,36 @@ public final class RustMeasurements {
                 Between m = all.get(i);
                 MemorySegment o = in.asSlice((long) LINK_SIZE * i, LINK_SIZE);
                 o.set(JAVA_INT, 0, m.kind.ordinal());
-                o.set(JAVA_INT, 4, m.twoWay ? 1 : 0);
+                o.set(JAVA_INT, 4, m.way.ordinal());
                 MemorySegment.copy(dates, 48L * i, o, 8, 48);
                 double[] states = m.states.stream().flatMap(s -> Stream.of(s.getPosition(), s.getVelocity(), s.getAcceleration())).flatMapToDouble(v -> DoubleStream.of(v.toArray())).toArray();
                 MemorySegment.copy(states, 0, o, JAVA_DOUBLE, 56, states.length);
+                o.set(JAVA_DOUBLE, 200, m.wavelength);
+                o.set(JAVA_DOUBLE, 208, m.ambiguity);
             }
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
             if ((int) LINKS.invokeExact(mu, (long) n, in, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement");
             return rows(out, n, size);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** How far the phase is turned by the antennas (rad) for signals between the same ones, each angle being the nearest to the one before. */
+    public static double[] windUp(RustContext c, OneAxisEllipsoid earth, List<Turn> all) {
+        int n = all.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate((long) TURN_SIZE * n, 8), out = arena.allocate(8L * n, 8);
+            MemorySegment dates = RustTles.epochs(arena, all.stream().map(Turn::date).toList());
+            for (int i = 0; i < n; i++) {
+                Turn t = all.get(i);
+                MemorySegment o = in.asSlice((long) TURN_SIZE * i, TURN_SIZE);
+                double[] vectors = Stream.of(t.ends, t.emitter, t.receiver).flatMap(Arrays::stream).flatMapToDouble(v -> DoubleStream.of(v.toArray())).toArray();
+                MemorySegment.copy(vectors, 0, o, JAVA_DOUBLE, 0, 18);
+                o.set(JAVA_LONG, 144, t.station == null ? 0 : 1);
+                MemorySegment.copy(dates, 16L * i, o, 152, 16);
+                if (t.station != null) MemorySegment.copy(new double[] {t.station.getLatitude(), t.station.getLongitude(), t.station.getAltitude()}, 0, o, JAVA_DOUBLE, 168, 3);
+            }
+            WIND_UP.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), (long) n, in, out);
+            return out.toArray(JAVA_DOUBLE);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 }

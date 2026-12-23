@@ -1389,6 +1389,37 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Modifiers that need the ends of the signal, in an estimate without derivatives and in one with them. */
+    static void modifiersWithoutDerivatives() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        GeodeticPoint below = earth.transform(orbit.getPosition(), orbit.getFrame(), start);
+        var station = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.05, below.getLongitude(), 0), "station"));
+        var satellite = new ObservableSatellite(0);
+        SpacecraftState[] state = {new SpacecraftState(orbit)};
+        var phase = new org.orekit.estimation.measurements.gnss.Phase(station, start, 0, 0.19, 1, 1, satellite, new org.orekit.estimation.measurements.gnss.AmbiguityCache());
+        phase.addModifier(new org.orekit.estimation.measurements.gnss.WindUpFactory().getWindUp(org.orekit.gnss.SatelliteSystem.GPS, 1, org.orekit.estimation.measurements.gnss.Dipole.CANONICAL_I_J, "x"));
+        var range = new Range(station, false, start, 0, 1, 1, satellite);
+        range.addModifier(new org.orekit.estimation.measurements.modifiers.RelativisticClockRangeModifier());
+        for (var m : List.of(phase, range)) {
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            String plain;
+            try { plain = String.valueOf(m.estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0]); } catch (RuntimeException e) { plain = e.toString(); }
+            System.out.printf("NEW-3 %s with %s: %s with derivatives; without: %s%n", m.getMeasurementType(), m.getModifiers().get(0).getEffectName(), m.estimate(0, 0, state).getEstimatedValue()[0], plain);
+        }
+        // the same way up and down, as half of it and as a whole
+        var there = new Range(station, true, start, 0, 1, 1, satellite);
+        there.addModifier(new org.orekit.estimation.measurements.modifiers.ShapiroRangeModifier(orbit.getMu()));
+        var whole = new BistaticRange(station, station, start, 0, 1, 1, satellite);
+        whole.addModifier(new org.orekit.estimation.measurements.modifiers.ShapiroBistaticRangeModifier(orbit.getMu()));
+        for (var m : List.of(there, whole)) {
+            for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+            var e = m.estimateWithoutDerivatives(0, 0, state);
+            System.out.printf("NEW-4 %s %.3f m, Shapiro effect %.4f mm%n", m.getMeasurementType(), e.getOriginalEstimatedValue()[0], (e.getEstimatedValue()[0] - e.getOriginalEstimatedValue()[0]) * 1000);
+        }
+    }
+
     /** A file of laser ranges of a pass over the leap second at the end of 2016, from a station and with a comment in which words start with "na". */
     static void laserRanges() throws java.io.IOException {
         String text = """
@@ -1500,6 +1531,7 @@ public final class UpstreamFindings {
         outlier();
         delayRate();
         twoStations();
+        modifiersWithoutDerivatives();
         laserRanges();
         propellant();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

@@ -5,8 +5,11 @@ import java.util.*;
 import java.util.function.IntFunction;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
+import org.orekit.attitudes.*;
 import org.orekit.estimation.measurements.*;
+import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.frames.*;
+import org.orekit.gnss.SatelliteSystem;
 import org.orekit.orbits.*;
 import org.orekit.propagation.SpacecraftState;
 import org.orekit.rust.RustMeasurements.*;
@@ -58,32 +61,113 @@ public final class MeasurementParity {
 
     static SpacecraftState[] both(List<CartesianOrbit> orbits) { return orbits.stream().map(SpacecraftState::new).toArray(SpacecraftState[]::new); }
 
+    static void setAmbiguity(ObservedMeasurement<?> m, double ambiguity) {
+        for (ParameterDriver d : m.getParametersDrivers()) if (d instanceof AmbiguityDriver) d.setValue(ambiguity);
+    }
+
+    static Rotation rotation(SplittableRandom r) { return new Rotation(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5, true); }
+
+    static Vector3D[] turned(Dipole d, Rotation r) { return new Vector3D[] {r.applyInverseTo(d.getPrimary()), r.applyInverseTo(d.getSecondary())}; }
+
+    static Dipole dipole(SplittableRandom r) { return new Dipole(rotation(r).applyTo(Vector3D.PLUS_I), rotation(r).applyTo(Vector3D.PLUS_J)); }
+
+    /** The antennas of the receiver and the emitter turn at random, or a little each time and then many times around. */
+    static long windUp(RustContext ctx, OneAxisEllipsoid earth, int n, AbsoluteDate start) {
+        long failures = 0;
+        for (int type = 0; type < 6; type++) {
+            boolean steady = type > 2;
+            SplittableRandom r = new SplittableRandom(type);
+            ObservableSatellite local = new ObservableSatellite(0), remote = new ObservableSatellite(1);
+            var known = new ObserverSatellite("known", orbit(r, 1, start));
+            var point = new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble());
+            var station = new GroundStation(new TopocentricFrame(earth, point, "station"));
+            for (MeasurementParticipant x : List.of(local, remote, known, station)) for (ParameterDriver d : x.getParametersDrivers()) d.setReferenceDate(start);
+            Dipole emitter = dipole(r), receiver = dipole(r);
+            Rotation sent = rotation(r);
+            CartesianOrbit first = orbit(r, 1, start), second = orbit(r, 0, start);
+            var spin = new Vector3D(0.3, -0.5, 0.8);
+            List<Turn> turns = new ArrayList<>();
+            double[][] expected = new double[n][];
+            var fromSatellite = new WindUpFactory().getWindUp(SatelliteSystem.GPS, 1, emitter, "x");
+            var oneWay = new OneWayGNSSWindUpFactory().getWindUp(SatelliteSystem.GPS, 1, emitter, "x", receiver, new FrameAlignedProvider(sent, GCRF));
+            var between = new InterSatellitesWindUpFactory().getWindUp(SatelliteSystem.GPS, 1, emitter, SatelliteSystem.GPS, 2, receiver);
+            for (int i = 0; i < n; i++) {
+                if (!steady) { first = orbit(r, i, start.shiftedBy(1e7 * r.nextDouble())); second = orbit(r, i, first.getDate()); }
+                Rotation[] q = new Rotation[2];
+                for (int k = 0; k < 2; k++) q[k] = steady ? new Rotation(spin, (k == 0 ? 0.3 : -0.2) * i, RotationConvention.FRAME_TRANSFORM) : rotation(r);
+                SpacecraftState[] states = new SpacecraftState[type % 3 == 2 ? 2 : 1];
+                for (int k = 0; k < states.length; k++) {
+                    var o = k == 0 ? first : second;
+                    states[k] = new SpacecraftState(o, new Attitude(GCRF, new TimeStampedAngularCoordinates(o.getDate(), q[k], Vector3D.ZERO, Vector3D.ZERO)));
+                }
+                AbsoluteDate date = first.getDate();
+                TimeStampedPVCoordinates[] ends;
+                switch (type % 3) {
+                    case 0 -> {
+                        var m = new Phase(station, date, 0, 0.19, 1, 1, local, new AmbiguityCache());
+                        m.addModifier(fromSatellite);
+                        ends = m.estimate(0, 0, states).getParticipants();
+                        expected[i] = new double[] {fromSatellite.getAngularWindUp()};
+                    }
+                    case 1 -> {
+                        var m = new OneWayGNSSPhase(known, date, 0, 0.19, 1, 1, local, new AmbiguityCache());
+                        m.addModifier(oneWay);
+                        ends = m.estimate(0, 0, states).getParticipants();
+                        expected[i] = new double[] {oneWay.getAngularWindUp()};
+                    }
+                    default -> {
+                        var m = new InterSatellitesPhase(local, remote, date, 0, 0.19, 1, 1, new AmbiguityCache());
+                        m.addModifier(between);
+                        ends = m.estimate(0, 0, states).getParticipants();
+                        expected[i] = new double[] {between.getAngularWindUp()};
+                    }
+                }
+                turns.add(new Turn(new Vector3D[] {ends[0].getPosition(), ends[1].getPosition()}, turned(emitter, type % 3 == 0 ? q[0] : type % 3 == 1 ? sent : q[1]), turned(receiver, q[0]),
+                    type % 3 == 0 ? point : null, ends[1].getDate()));
+            }
+            double[] got = RustMeasurements.windUp(ctx, earth, turns);
+            double most = Arrays.stream(got).map(Math::abs).max().orElse(0) / (2 * Math.PI);
+            failures += compare("WIND-UP " + List.of("at a station", "from a satellite on a known orbit", "between satellites").get(type % 3) + ", up to %.1f turns".formatted(most), 1, 1,
+                Arrays.stream(got).mapToObj(x -> new double[] {x}).toArray(double[][]::new), i -> expected[i]);
+        }
+        return failures;
+    }
+
     /** Measurements between two satellites. */
     static long links(int n, AbsoluteDate start) {
         long failures = 0;
-        for (Link kind : Link.values()) for (int way = 0; way < 2; way++) {
-            boolean twoWay = way == 1;
-            SplittableRandom r = new SplittableRandom(1000 + 10 * kind.ordinal() + way);
+        for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
+            SplittableRandom r = new SplittableRandom(1000 + 10 * kind.ordinal() + way.ordinal());
             List<Between> all = new ArrayList<>();
             List<ObservedMeasurement<?>> same = new ArrayList<>();
-            List<List<CartesianOrbit>> orbits = new ArrayList<>();
             ObservableSatellite local = new ObservableSatellite(0), remote = new ObservableSatellite(1);
             for (var s : List.of(local, remote)) for (ParameterDriver d : s.getParametersDrivers()) d.setReferenceDate(start);
+            SpacecraftState[][] states = new SpacecraftState[n][];
             for (int i = 0; i < n; i++) {
                 AbsoluteDate date = start.shiftedBy(1e7 * r.nextDouble());
                 double apart = Math.pow(10, 3 * r.nextDouble());
                 List<CartesianOrbit> two = List.of(orbit(r, i, i % 10 == 7 ? date : date.shiftedBy(apart * (r.nextDouble() - 0.5))), orbit(r, i / 2, i % 10 == 7 ? date : date.shiftedBy(apart * (r.nextDouble() - 0.5))));
-                orbits.add(two);
-                all.add(new Between(kind, twoWay, date, List.of(given(i, two.get(0)), given(i / 2, two.get(1)))));
-                same.add(new InterSatellitesRange(local, remote, twoWay, date, 0, 1, 1));
+                var known = new ObserverSatellite("known", two.get(1));
+                for (ParameterDriver d : known.getParametersDrivers()) d.setReferenceDate(start);
+                double wavelength = 0.1 + 0.2 * r.nextDouble(), ambiguity = Math.rint(1e6 * (r.nextDouble() - 0.5));
+                all.add(new Between(kind, way, date, List.of(given(i, two.get(0)), given(i / 2, two.get(1))), wavelength, ambiguity));
+                states[i] = both(way == Way.KNOWN ? two.subList(0, 1) : two);
+                ObservedMeasurement<?> m = switch (kind) {
+                    case RANGE -> way == Way.KNOWN ? new OneWayGNSSRange(known, date, 0, 1, 1, local) : new InterSatellitesRange(local, remote, way == Way.TWO, date, 0, 1, 1);
+                    case RANGE_RATE -> way == Way.KNOWN ? new OneWayGNSSRangeRate(known, date, 0, 1, 1, local) : new InterSatellitesOneWayRangeRate(local, remote, date, 0, 1, 1);
+                    case PHASE -> way == Way.KNOWN ? new OneWayGNSSPhase(known, date, 0, wavelength, 1, 1, local, new AmbiguityCache())
+                        : new InterSatellitesPhase(local, remote, date, 0, wavelength, 1, 1, new AmbiguityCache());
+                };
+                setAmbiguity(m, ambiguity);
+                same.add(m);
             }
-            String name = "BETWEEN SATELLITES " + kind + (twoWay ? ", two-way" : "");
-            failures += compare(name, 1, 1, RustMeasurements.links(MU, all, false), i -> same.get(i).estimateWithoutDerivatives(0, 0, both(orbits.get(i))).getEstimatedValue());
+            String name = "BETWEEN SATELLITES " + kind + (way == Way.TWO ? ", two-way" : way == Way.KNOWN ? " on a known orbit" : "");
+            failures += compare(name, 1, 1, RustMeasurements.links(MU, all, false), i -> same.get(i).estimateWithoutDerivatives(0, 0, states[i]).getEstimatedValue());
             failures += compare(name + ", with derivatives", 1, 13, RustMeasurements.links(MU, all, true), i -> {
-                EstimatedMeasurement<?> e = same.get(i).estimate(0, 0, both(orbits.get(i)));
+                EstimatedMeasurement<?> e = same.get(i).estimate(0, 0, states[i]);
                 double[] row = new double[13];
                 row[0] = e.getEstimatedValue()[0];
-                for (int k = 0; k < 2; k++) System.arraycopy(e.getStateDerivatives(k)[0], 0, row, 1 + 6 * k, 6);
+                for (int k = 0; k < states[i].length; k++) System.arraycopy(e.getStateDerivatives(k)[0], 0, row, 1 + 6 * k, 6);
                 return row;
             });
         }
@@ -111,13 +195,13 @@ public final class MeasurementParity {
                     var point = new GeodeticPoint(i % 50 == 0 ? Math.PI / 2 : Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble());
                     var station = new GroundStation(new TopocentricFrame(earth, point, "station"));
                     for (ParameterDriver d : station.getParametersDrivers()) d.setReferenceDate(orbit.getDate());
-                    boolean pair = kind.ordinal() > 3;
+                    boolean pair = kind.ordinal() > 3 && kind.ordinal() < 9;
                     // the second station is up to some 100 km away or anywhere
                     double far = i % 3 == 0 ? 3 : 0.05;
                     var other = pair ? new GeodeticPoint(Math.clamp(point.getLatitude() + far * (r.nextDouble() - 0.5), -1.5, 1.5), point.getLongitude() + far * (r.nextDouble() - 0.5), 4000 * r.nextDouble()) : null;
                     var second = pair ? new GroundStation(new TopocentricFrame(earth, other, "second")) : null;
                     if (pair) for (ParameterDriver d : second.getParametersDrivers()) d.setReferenceDate(orbit.getDate());
-                    double near = 20 * r.nextDouble() - 10, frequency = pair ? 1e9 * r.nextDouble() : 0;
+                    double near = 20 * r.nextDouble() - 10, frequency = pair ? 1e9 * r.nextDouble() : 0, wavelength = 0.1 + 0.2 * r.nextDouble(), ambiguity = Math.rint(1e6 * (r.nextDouble() - 0.5));
                     double[] observed = {near, 0}, one = {1, 1};
                     Frame reference = r.nextBoolean() ? GCRF : FramesFactory.getEME2000();
                     boolean twoWay = way == 1;
@@ -131,8 +215,13 @@ public final class MeasurementParity {
                         case BISTATIC_RANGE_RATE -> new BistaticRangeRate(second, station, date, 0, 1, 1, satellite);
                         case ARRIVAL_TIME -> new TDOA(station, second, date, 0, 1, 1, satellite);
                         case ARRIVAL_FREQUENCY -> new FDOA(station, second, frequency, date, 0, 1, 1, satellite);
+                        case PHASE -> new Phase(station, date, 0, wavelength, 1, 1, satellite, new AmbiguityCache());
+                        case ONE_WAY_RANGE -> new OneWayGNSSRange(station, date, 0, 1, 1, satellite);
+                        case ONE_WAY_RANGE_RATE -> new OneWayGNSSRangeRate(station, date, 0, 1, 1, satellite);
+                        case ONE_WAY_PHASE -> new OneWayGNSSPhase(station, date, 0, wavelength, 1, 1, satellite, new AmbiguityCache());
                     });
-                    all.add(new Measurement(kind, twoWay, date, orbit.getDate(), state, point, near, GCRF.getStaticTransformTo(reference, date).getRotation(), other, frequency));
+                    setAmbiguity(same.get(i), ambiguity);
+                    all.add(new Measurement(kind, twoWay, date, orbit.getDate(), state, point, near, GCRF.getStaticTransformTo(reference, date).getRotation(), other, pair ? new double[] {frequency} : new double[] {wavelength, ambiguity}));
                     states.add(new SpacecraftState(orbit));
                 }
                 String name = kind + (way == 1 ? ", two-way" : "");
@@ -149,6 +238,7 @@ public final class MeasurementParity {
                     return row;
                 });
             }
+            failures += windUp(ctx, earth, n / 4, start);
         }
         failures += links(n, start);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

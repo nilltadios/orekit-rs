@@ -136,6 +136,8 @@ files/sinex: SinexParser=.8 Sinex=.7 AbstractSinexParser=.7 SinexParseInfo=.8 Si
   StationObservableSpecificSignalBias SinexEopEntry=.7
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType
+  Phase=.6 AbstractOneWayGNSS=.6 OneWayGNSSRange=.6 OneWayGNSSRangeRate=.6 OneWayGNSSPhase=.6 AbstractInterSatellitesMeasurement=.6 InterSatellitesPhase=.6 InterSatellitesOneWayRangeRate=.6
+  CommonParametersWithDerivatives=.6 CommonParametersWithoutDerivatives=.6 AbstractWindUp=.8 WindUp=.8 OneWayGNSSWindUp=.8 InterSatellitesWindUp=.8 Dipole=.8
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
 control/heuristics/lambert: LambertSolver=.9 HouseholderParameters LambertPathType LambertSolution LambertBoundaryConditions LambertBoundaryVelocities
 """

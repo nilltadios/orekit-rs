@@ -2,9 +2,11 @@
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
 mod correction;
 mod links;
+mod oneway;
 mod partials;
 pub use correction::Correction;
 pub use links::{measure_link, measure_link_with_derivatives, Link};
+pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
 pub(crate) use partials::estimate;
 pub use partials::measure_with_derivatives;
 
@@ -28,7 +30,8 @@ impl Satellite {
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> { self.after(date.since(self.date)).map(|s| (s.position, s.velocity)) }
 
-    fn after(&self, dt: f64) -> Option<Self> {
+    /// All of it `dt` seconds later.
+    pub fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
         if dt == 0.0 { return Some(Self { date, ..*self }); }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
@@ -44,6 +47,11 @@ impl Satellite {
         if self.acceleration.norm_sq() != 0.0 { return self.acceleration; }
         let r2 = self.position.norm_sq();
         self.position.scale(-self.mu / (r2 * r2.sqrt()))
+    }
+    /// Position and velocity after `dt` seconds with the same acceleration all the way, instead of on an orbit.
+    fn straight(&self, dt: f64) -> (Vector3, Vector3) {
+        let a = self.whole_acceleration();
+        (Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.position, self.velocity, a]), Vector3::combine([1.0, dt], [self.velocity, a]))
     }
     /// The date a state has after a shift to `date`, which goes through a rounded number of seconds.
     fn stamp(&self, date: Epoch) -> Epoch { self.date.shifted(date.since(self.date)) }
@@ -98,6 +106,10 @@ pub enum Kind {
     ArrivalTime { second: Observer },
     /// How much higher its frequency is there (Hz), if the satellite sends at `frequency`.
     ArrivalFrequency { second: Observer, frequency: f64 },
+    /// Distance in cycles, of which the first `ambiguity` are unknown to the station.
+    Phase { wavelength: f64, ambiguity: f64 },
+    /// What the satellite itself measures of a signal of the station.
+    OneWay(OneWay),
 }
 
 /// Seconds a signal needs from where `emitter` was to `receiver`. `guess` is an estimate of when it left, `offset` seconds before it
@@ -246,6 +258,11 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let change = if date.since(sent) - there.since(sent) > 0.0 { -change } else { change };
             one(change * (-frequency / C))
         }
+        Kind::Phase { wavelength, ambiguity } => one(signal.from(satellite.date, false)? * (C / wavelength) + ambiguity),
+        Kind::OneWay(kind) => {
+            let (time, sender, receiver) = oneway::way(satellite, date, |d| Some(observer.at(earth, d)))?;
+            one(kind.value(time, sender, receiver))
+        }
     }
 }
 
@@ -261,6 +278,9 @@ pub(crate) fn emission(kind: Kind, earth: &Earth, observer: &Observer, satellite
             let [down, up, ..] = signal.turn_around(|d| place(observer, d), |d| place(&second, d))?;
             return Some(satellite.date.shifted(date.since(satellite.date) - down).shifted(-up).since(satellite.date));
         }
+        Kind::Phase { .. } => return Some(date.since(satellite.date) - signal.from(satellite.date, false)?),
+        // Orekit leaves the state where it is
+        Kind::OneWay(_) => return Some(0.0),
         _ => signal.first()?,
     };
     Some(date.shifted(-delay).since(satellite.date))

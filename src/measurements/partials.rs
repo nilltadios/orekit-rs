@@ -1,13 +1,13 @@
 //! Measurements with their derivatives with respect to the state of the satellite. Their values are rounded differently from those
 //! without derivatives, as in Orekit.
-use super::{has_other_forces, ulp, Kind, Observer, Satellite, C, PER_C};
+use super::{has_other_forces, oneway, ulp, Kind, Observer, Satellite, C, PER_C};
 use crate::frames::dual::Timed;
 use crate::frames::Earth;
 use crate::geodetic;
-use crate::lof::Number;
+use crate::lof::{from_axes, Axis, Number};
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Real, Triple};
-use crate::math::quaternion::{apply, revert, turned};
+use crate::math::quaternion::{apply, compose, revert, turned};
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 use std::array::from_fn;
@@ -39,6 +39,9 @@ impl<const N: usize> Orbit<N> {
     pub fn of(s: &Satellite, first: usize) -> Self {
         Self { date: Moment::still(s.date), p: V::variables(first, s.position), v: V::variables(first + 3, s.velocity), a: s.acceleration.into(), mu: s.mu }
     }
+    /// With the central attraction in the acceleration, also if none is given.
+    pub fn whole(s: &Satellite, first: usize) -> Self { Self::of(&Satellite { acceleration: s.whole_acceleration(), ..*s }, first) }
+    pub fn fixed(s: &Satellite) -> Self { Self { p: s.position.into(), v: s.velocity.into(), ..Self::whole(s, 0) } }
     pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
         let date = self.date.later(dt);
         if dt == Gradient::ZERO { return Some(Self { date, ..self }); }
@@ -54,7 +57,7 @@ impl<const N: usize> Orbit<N> {
     }
     pub fn position(self, at: Moment<N>) -> Option<V<N>> { Some(self.shifted(at.since(self.date))?.p) }
     /// Later with the same acceleration all the way, instead of on an orbit.
-    fn straight(self, dt: Gradient<N>) -> Self {
+    pub fn straight(self, dt: Gradient<N>) -> Self {
         let position = Triple(from_fn(|i| Real::combine3([Gradient::ONE, dt, dt.square() * 0.5], [self.p.0[i], self.v.0[i], self.a.0[i]])));
         Self { date: self.date.later(dt), p: position, v: V::combine([Gradient::ONE, dt], [self.v, self.a]), ..self }
     }
@@ -117,7 +120,7 @@ fn hyperbola<const N: usize>(s0: Gradient<N>, c0: Gradient<N>, mean: Gradient<N>
 }
 
 /// See [`super::delay`].
-fn delay<const N: usize>(receiver: V<N>, guess: Moment<N>, offset: Gradient<N>, warm: bool, emitter: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<Gradient<N>> {
+pub(super) fn delay<const N: usize>(receiver: V<N>, guess: Moment<N>, offset: Gradient<N>, warm: bool, emitter: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<Gradient<N>> {
     settle(receiver, offset, warm, |shift| emitter(guess.later(shift)))
 }
 
@@ -191,6 +194,17 @@ impl Observer {
         let p = Triple(apply(q, V::from(self.origin).0));
         (p, Triple([Gradient::ZERO; 3]) - rate.cross(p))
     }
+
+    /// The position again, but by way of the frame of the station at its latitude, longitude and altitude, which is rounded differently.
+    fn in_own_frame<const N: usize>(&self, earth: &Earth, date: Moment<N>) -> V<N> {
+        let place = geodetic::normalized(geodetic::coordinates(&self.ellipsoid, V::from(self.origin).0));
+        let ((sp, cp), (sl, cl)) = (place[0].sin_cos(), place[1].sin_cos());
+        let (east, zenith) = (Axis([-sl, cl, Gradient::ZERO]), Axis([cl * cp, sl * cp, sp]));
+        let south = east.cross(zenith).normalize();
+        let axes = from_axes([east.normalize().0, south.opposite().0, south.cross(east).normalize().0]);
+        let itrf = quaternion(earth.gcrf_to_itrf(date.date, None).rotation);
+        Triple(apply(compose(revert(itrf), revert(axes)), apply(axes, geodetic::position(&self.ellipsoid, place))))
+    }
 }
 
 /// The same as [`super::measure`], each number followed by its derivatives with respect to the position and velocity of the satellite.
@@ -236,12 +250,10 @@ pub(crate) fn estimate(kind: Kind, earth: &Earth, observer: &Observer, satellite
             let emission = date.later(-signal.from(date, false)?);
             let itrf = quaternion(earth.gcrf_to_itrf(date.date, None).rotation);
             let back = revert(itrf);
-            let [mut latitude, mut longitude, altitude] = geodetic::coordinates(&observer.ellipsoid, apply(itrf, receiver.0));
-            latitude.v = normalize_angle(latitude.v, std::f64::consts::FRAC_PI_2);
-            longitude.v = normalize_angle(longitude.v, 0.0);
-            let receiver = Triple(apply(back, geodetic::position(&observer.ellipsoid, [latitude, longitude, altitude])));
+            let place = geodetic::normalized(geodetic::coordinates(&observer.ellipsoid, apply(itrf, receiver.0)));
+            let receiver = Triple(apply(back, geodetic::position(&observer.ellipsoid, place)));
             let sight = Signal { receiver, ..signal }.sight(emission)?.normalize();
-            let ((sp, cp), (sl, cl)) = (latitude.sin_cos(), longitude.sin_cos());
+            let ((sp, cp), (sl, cl)) = (place[0].sin_cos(), place[1].sin_cos());
             let along = |x: [G; 3]| sight.dot(Triple(apply(back, x)));
             let azimuth = along([-sl, cl, G::ZERO]).atan2(along([-(cl * sp), -(sl * sp), cp]));
             angles(azimuth, near, Real::asin(along([cl * cp, sl * cp, sp]) / sight.norm()), emission)
@@ -256,8 +268,7 @@ pub(crate) fn estimate(kind: Kind, earth: &Earth, observer: &Observer, satellite
             angles(y.atan2(x), near, Real::asin(z / sight.norm()), emission)
         }
         Kind::TurnAroundRange { second } => {
-            let whole = Satellite { acceleration: satellite.whole_acceleration(), ..*satellite };
-            let [down, up, out, start] = signal.turn_around(Orbit::of(&whole, 0), station, |d| place(&second, d))?;
+            let [down, up, out, start] = signal.turn_around(Orbit::whole(satellite, 0), station, |d| place(&second, d))?;
             let back = satellite.date.shifted(date.date.since(satellite.date) - down.v);
             one(((down + up) + (out + start)) * (0.5 * C), Moment::still(back.shifted(-up.v)))
         }
@@ -285,6 +296,14 @@ pub(crate) fn estimate(kind: Kind, earth: &Earth, observer: &Observer, satellite
             let orbit = orbit.at(sent)?;
             let rate = |(q, w): (V<6>, V<6>)| (q - orbit.p).normalize().dot(w - orbit.v);
             one((rate((receiver, receiver_velocity)) - rate(second.moving(earth, sent.later(there)))) * (-frequency / C), sent)
+        }
+        Kind::Phase { wavelength, ambiguity } => {
+            let time = Signal { receiver: observer.in_own_frame(earth, date), ..signal }.from(orbit.date, false)?;
+            Some(([row(time * (C / wavelength) + number(ambiguity)), [0.0; 7]], date.date.since(satellite.date) - time.v))
+        }
+        Kind::OneWay(kind) => {
+            let (time, sender, receiver) = oneway::way_with_derivatives(Orbit::whole(satellite, 0), date, station, |d| Some(observer.moving(earth, d)))?;
+            one(kind.value(time, sender, receiver), orbit.date)
         }
     }
 }

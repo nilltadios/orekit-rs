@@ -407,6 +407,13 @@ The acceleration by later burns, drag and sunlight is then wrong too. The extend
 **NEW-2. A turn-around range is different with derivatives, if the state is not at the date of the measurement.** `TurnAroundRange` moves the satellite along its orbit without derivatives, but with a constant
 acceleration with them. For a satellite at 620 km, 10 s after the state the ranges differ by 0.70 m, after 60 s by 223 m. The estimators ask for states at the date of the measurement, where they agree. The port copies both.
 
+**NEW-3. Wind-up and the relativity of clocks fail in estimates without derivatives.** `AbstractWindUp` and most of the `RelativisticClock...Modifier` classes use the participants of an estimate, but
+`dependsOnParticipantsStates` says that they do not, so `estimateWithoutDerivatives` gives them none. With a wind-up modifier on a `Phase`, or a `RelativisticClockRangeModifier` on a `Range`, it throws an
+`ArrayIndexOutOfBoundsException`; `estimate` works. The unscented Kalman filter calls the one that fails.
+
+**NEW-4. Bistatic ranges get half of the Shapiro effect.** `ShapiroBistaticRangeModifier` adds half of the sum over both legs, as for a two-way `Range`, which is half of the way. But a `BistaticRange` is the whole way.
+With one station as emitter and receiver, a `Range` of 705533.737 m and a `BistaticRange` of 1411067.475 m both change by 0.9364 mm.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`
