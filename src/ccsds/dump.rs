@@ -2,6 +2,7 @@
 //! Numbers are given by their bits.
 use super::block::{Block, Value};
 use super::names::{Center, FrameKind};
+use super::write::{Style, Writer};
 use super::{Header, User};
 use crate::time::{Epoch, Utc};
 use std::fmt::Write;
@@ -14,8 +15,16 @@ pub struct Columns<'a> { pub epochs: &'a [Epoch], pub kinds: &'a [u8], pub value
 
 pub trait Message {
     fn dump(&self, out: &mut Dump);
-    /// The message as `KEY = value` text, the same as Orekit writes with its default settings; fails if something mandatory is missing.
-    fn write(&self, _utc: &Utc) -> Result<String, String> { Err("messages of this kind cannot be written".into()) }
+    /// Adds the message to a text; fails if something mandatory is missing.
+    fn put(&self, out: &mut Writer) -> Result<(), String>;
+    /// The message as `KEY = value` text, the same as Orekit writes with its default settings.
+    fn write(&self, utc: &Utc) -> Result<String, String> { self.write_as(Style::TEXT, utc) }
+    /// The same bytes as Orekit writes, in the text format or in XML.
+    fn write_as(&self, style: Style, utc: &Utc) -> Result<String, String> {
+        let mut out = Writer::new(style, utc);
+        self.put(&mut out)?;
+        out.finish()
+    }
     /// The table number `i` of the message.
     fn columns(&self, _i: usize) -> Option<Columns<'_>> { None }
 }

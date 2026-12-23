@@ -145,7 +145,7 @@ public final class EphemerisFileParity {
             new WriterBuilder().buildOemWriter().writeMessage(new KvnGenerator(text, OemWriter.KVN_PADDING_WIDTH, "", 0, 0), java);
             want = text.toString();
         } catch (IOException | RuntimeException e) { want = "cannot be written"; }
-        try { got = new String(rust.write(), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
+        try { got = new String(rust.write(RustCcsds.Style.TEXT), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
         List<String> a = want.lines().toList(), b = got.lines().toList();
         for (int i = 0; i < Math.max(a.size(), b.size()); i++) same("line " + (i + 1) + " written", i < a.size() ? a.get(i) : "", i < b.size() ? b.get(i) : "");
         same("bytes written", want.length(), got.length());
@@ -451,7 +451,7 @@ public final class EphemerisFileParity {
             WriterBuilder builder = new WriterBuilder();
             try (RustEphemerisFile rust = rust(f)) {
                 double java = seconds(() -> { try { builder.buildOemWriter().writeMessage(new KvnGenerator(new StringBuilder(), 20, "", 0, 0), oem); } catch (IOException e) { throw new UncheckedIOException(e); } });
-                double own = seconds(() -> { try { rust.write(); } catch (IOException e) { throw new UncheckedIOException(e); } });
+                double own = seconds(() -> { try { rust.write(RustCcsds.Style.TEXT); } catch (IOException e) { throw new UncheckedIOException(e); } });
                 System.out.printf("     written in %.1f ms, Rust %.2f ms (%.0fx)%n", 1e3 * java, 1e3 * own, java / own);
             }
         }

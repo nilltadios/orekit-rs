@@ -116,6 +116,29 @@ fn messages_in_a_message() -> Outcome {
     Ok(())
 }
 
+/// A message that was written, in either format, has all it had before: it is written again with the same bytes.
+#[test]
+fn written_messages_are_read_again() -> Outcome {
+    let all = Defaults { mu: 3.986e14, mass: 1000.0 };
+    type Read = fn(&[u8], Defaults) -> Result<Box<dyn Message>, String>;
+    let kinds: [(String, Read); 5] = [
+        (opm(), |text, all| Ok(Box::new(Opm::parse(text, &utc(), all)?))), (tdm(), |text, _| Ok(Box::new(Tdm::parse(text, &utc())?))),
+        (aem(), |text, _| Ok(Box::new(Aem::parse(text, &utc())?))), (ocm(), |text, all| Ok(Box::new(Ocm::parse(text, &utc(), all.mu)?))),
+        (acm(), |text, _| Ok(Box::new(Acm::parse(text, &utc())?))),
+    ];
+    for (text, read) in kinds {
+        let m = read(text.as_bytes(), all)?;
+        for style in [Style::TEXT, Style::XML, Style { units: false, offset: 100.0, ..Style::XML }] {
+            let written = m.write_as(style, &utc())?;
+            assert_eq!(written.starts_with("<?xml"), style.xml);
+            assert_eq!(read(written.as_bytes(), all)?.write_as(Style::XML, &utc())?, m.write_as(Style::XML, &utc())?, "{written}");
+        }
+    }
+    let odd = Opm::parse(opm().replace("OBJECT_NAME = A", "OBJECT_NAME = A & B").as_bytes(), &utc(), all)?;
+    assert!(odd.write(&utc()).is_ok() && odd.write_as(Style::XML, &utc()).is_err());
+    Ok(())
+}
+
 #[test]
 fn cut_messages_give_errors_or_results_without_panic() {
     let all = Defaults { mu: 3.986e14, mass: 1000.0 };

@@ -7,6 +7,7 @@ use super::odm::User;
 use super::token::*;
 use super::turn::{from_angles, Motion, Order, Series};
 use super::units::Unit;
+use super::write::{push_value, Writer};
 use super::Header;
 use crate::math::{Rotation, Vector3};
 use crate::time::{Epoch, Utc};
@@ -129,7 +130,7 @@ impl Acm {
         for h in &covariances { h.metadata.require(&["COV_TYPE"])?; }
         if let Some(p) = &r.physical {
             if p.frame("CP_REF_FRAME").is_some() { p.require(&["CP"])?; }
-            if INERTIA.iter().any(|k| p.get(k).is_some()) { p.present(&INERTIA).map_err(|e| format!("{e}: moments of inertia would be made up"))?; }
+            if INERTIA.iter().any(|k| p.get(k).is_some()) { p.require(&INERTIA).map_err(|e| format!("{e}: moments of inertia would be made up"))?; }
         }
         for m in &r.maneuvers { check_maneuver(m)?; }
         if let Some(d) = &r.determination { check_determination(d, &r.sensors)?; }
@@ -172,12 +173,84 @@ impl Message for Acm {
         if let Some(user) = &self.user { out.user(user); }
     }
 
+    fn put(&self, out: &mut Writer) -> Outcome {
+        let m = &self.metadata;
+        let rows: usize = self.attitudes.iter().chain(&self.covariances).map(|h| h.epochs.len()).sum();
+        out.start(&FORMAT, 33, 6000 + 150 * rows, &self.header)?;
+        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), m.date("EPOCH_TZERO"));
+        out.enter("segment", "");
+        out.enter("metadata", "META");
+        out.comments(m.comments());
+        for k in &METADATA.keys[1..] {
+            match k.name {
+                "EPOCH_TZERO" => out.required(m, &["TIME_SYSTEM", k.name])?,
+                "NEXT_LEAP_TAIMUTC" if m.get("NEXT_LEAP_EPOCH").is_none() => {}
+                "NEXT_LEAP_TAIMUTC" => out.required(m, &[k.name])?,
+                name => out.others(m, &[name]),
+            }
+        }
+        out.exit();
+        out.enter("data", "");
+        for h in &self.attitudes {
+            let m = &h.metadata;
+            write_history(out, h, ["att", "ATT", "attLine"], &attitude_units(m)?, |name| name != "EULER_ROT_SEQ" || m.text("ATT_TYPE") == Some("EULER_ANGLES"));
+        }
+        if let Some(p) = &self.physical {
+            out.enter("phys", "PHYS");
+            out.block(p, |_| true);
+            out.exit();
+        }
+        for h in &self.covariances { write_history(out, h, ["cov", "COV", "covLine"], units(&COVARIANCE_TYPES, h.metadata.text("COV_TYPE").unwrap_or_default()), |_| true); }
+        for m in &self.maneuvers {
+            out.enter("man", "MAN");
+            out.block(m, |name| name != "TARGET_MOM_FRAME" || m.get("TARGET_MOMENTUM").is_some());
+            out.exit();
+        }
+        if let Some(d) = &self.determination {
+            out.enter("ad", "AD");
+            out.block(d, |_| true);
+            for s in &self.sensors { write_sensor(out, s)?; }
+            out.exit();
+        }
+        out.user(self.user.as_ref(), "user", "USER");
+        out.exit();
+        out.exit();
+        out.end();
+        Ok(())
+    }
+
     /// Attitudes, covariances, and then the attitudes again as motions, without lines for those that cannot be converted.
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
         let (n, m) = (self.attitudes.len(), self.covariances.len());
         if i >= n + m { return self.motions.get(i - n - m).map(|s| s.as_ref().map_or(Columns { epochs: &[], kinds: &[], values: &[], width: 0 }, Series::columns)); }
         Some(if i < n { &self.attitudes[i] } else { &self.covariances[i - n] }.columns())
     }
+}
+
+fn write_history(out: &mut Writer, h: &History, [xml, text, line]: [&'static str; 3], units: &[&str], keep: impl Fn(&str) -> bool) {
+    out.enter(xml, text);
+    out.block(&h.metadata, keep);
+    let scales: Vec<f64> = units.iter().map(|u| Unit::parse(u).unwrap_or(Unit::ONE).scale).collect();
+    for (&epoch, row) in h.epochs.iter().zip(h.values.chunks_exact(h.width.max(1))) {
+        out.row(line, |out| {
+            out.push_date(epoch);
+            for (v, scale) in row.iter().zip(&scales) {
+                out.text.push(' ');
+                push_value(&mut out.text, v / scale);
+            }
+        });
+    }
+    out.exit();
+}
+
+/// The number of deviations is written only if there are any, even if it is 0.
+fn write_sensor(out: &mut Writer, s: &Block) -> Outcome {
+    out.enter("SENSOR", "SENSOR");
+    out.required(s, &["SENSOR_NUMBER", "SENSOR_USED"])?;
+    if let Some(noise) = s.list("SENSOR_NOISE_STDDEV") { out.entry("NUMBER_SENSOR_NOISE_COVARIANCE", &noise.len().to_string()); }
+    out.others(s, &["SENSOR_NOISE_STDDEV", "SENSOR_FREQUENCY"]);
+    out.exit();
+    Ok(())
 }
 
 fn units(kinds: &[(&str, &'static [&'static str])], name: &str) -> &'static [&'static str] { kinds.iter().find(|k| k.0 == name).map_or(&[], |k| k.1) }
@@ -197,7 +270,7 @@ fn attitude_units(m: &Block) -> Outcome<Vec<&'static str>> {
 
 fn check_maneuver(m: &Block) -> Outcome {
     m.require(&["MAN_PURPOSE"])?;
-    if m.number("MAN_END_TIME").is_some() && m.number("MAN_DURATION").is_some() { return Err("both MAN_END_TIME and MAN_DURATION".into()); }
+    if m.get("MAN_END_TIME").is_some() && m.get("MAN_DURATION").is_some() { return Err("both MAN_END_TIME and MAN_DURATION".into()); }
     if m.frame("TARGET_MOM_FRAME").is_some() { m.require(&["TARGET_MOMENTUM"])?; }
     m.require(&["MAN_BEGIN_TIME"])
 }

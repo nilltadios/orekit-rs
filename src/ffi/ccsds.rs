@@ -1,7 +1,7 @@
 //! CCSDS messages.
 use super::Context;
 use super::ephemeris::Kind;
-use crate::ccsds::{Defaults, Dump, File, Motion, ROOTS};
+use crate::ccsds::{Defaults, Dump, File, Motion, Style, ROOTS};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
@@ -51,16 +51,21 @@ pub extern "C" fn orekit_rs_ccsds_ephemeris(file: &File) -> *mut Kind {
     if let File::Oem(oem) = file { Box::into_raw(Box::new(Kind::Oem(oem.clone()))) } else { std::ptr::null_mut() }
 }
 
-/// Makes a text, to be read with the functions below: all values of the message (`what` 0, see `ccsds::Dump`)
-/// or the message in `KEY = value` format (1).
+/// How messages are written: as `KEY = value` text (0), or XML without (1) or with (2) units.
+pub(super) fn style(format: i32, offset: f64) -> Style { Style { xml: format > 0, units: format == 2, offset } }
+
+/// All values of the message (see `ccsds::Dump`) as a text to be read with the functions below.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_ccsds_text(ctx: &Context, file: &File, what: i32) -> *mut Text {
-    let text = match what {
-        0 => { let mut dump = Dump::default(); file.message().dump(&mut dump); Ok(dump.text) }
-        1 => file.message().write(&ctx.earth.utc),
-        _ => Err("unknown text".into()),
-    };
-    Box::into_raw(Box::new(text))
+pub extern "C" fn orekit_rs_ccsds_text(file: &File) -> *mut Text {
+    let mut dump = Dump::default();
+    file.message().dump(&mut dump);
+    Box::into_raw(Box::new(Ok(dump.text)))
+}
+
+/// Writes the message to a text to be read with the functions below, see `style` and `ccsds::Style`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ccsds_write(ctx: &Context, file: &File, format: i32, offset: f64) -> *mut Text {
+    Box::into_raw(Box::new(file.message().write_as(style(format, offset), &ctx.earth.utc)))
 }
 
 /// Length of the text, or of the error message with its sign changed (and one less).
@@ -69,7 +74,7 @@ pub extern "C" fn orekit_rs_ccsds_text_length(text: &Text) -> i64 { match text {
 
 /// Copies the text or the error message to `out` and frees it.
 /// # Safety
-/// `text` must come from `orekit_rs_ccsds_text` and not be used afterwards, `out` must have room for it.
+/// `text` must come from one of the functions above and not be used afterwards, `out` must have room for it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_text_take(text: *mut Text, out: *mut u8) {
     let text = match *unsafe { Box::from_raw(text) } { Ok(t) | Err(t) => t };

@@ -1,6 +1,7 @@
 //! Navigation data messages, which hold several other messages in one XML file, and a common type for all messages.
 use super::dump::{Columns, Dump, Message};
 use super::token::{is_xml, normalized, Outcome};
+use super::write::Writer;
 use super::xml::{Event, Reader as Xml};
 use super::{Acm, Aem, Apm, Cdm, Defaults, Ocm, Omm, Opm, Tdm};
 use crate::ephemeris::Oem;
@@ -99,13 +100,23 @@ impl Message for Ndm {
         out.section("ndm");
         out.comments(&self.comments);
     }
+
+    /// Unlike Orekit, this can also write one with a CDM in it.
+    fn put(&self, out: &mut Writer) -> Outcome {
+        if !out.xml() { return Err("a message with several others has to be XML".into()); }
+        out.enter("ndm", "");
+        out.comments(&self.comments);
+        self.messages.iter().try_for_each(|m| m.message().put(out))?;
+        out.exit();
+        Ok(())
+    }
 }
 
 /// Only the header; segments have functions of their own.
 impl Message for Oem {
     fn dump(&self, out: &mut Dump) { out.header(&self.header); }
 
-    fn write(&self, utc: &Utc) -> Result<String, String> { Oem::write(self, utc) }
+    fn put(&self, out: &mut Writer) -> Outcome { Oem::put(self, out) }
 
     fn columns(&self, _i: usize) -> Option<Columns<'_>> { None }
 }

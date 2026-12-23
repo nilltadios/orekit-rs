@@ -24,7 +24,8 @@ and refuses the files of F81 and F83, messages that would lose parameters as in 
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
 F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
-NEW-1 to NEW-4 are about more CCSDS messages: the port copies NEW-1 and refuses the files of NEW-2 and NEW-3.
+NEW-1 to NEW-8 are about more CCSDS messages: the port copies NEW-1, NEW-5 and NEW-8, refuses the files of NEW-2 and NEW-3 and text as in NEW-6,
+and avoids NEW-4 and NEW-7.
 
 ## Affects results
 
@@ -341,6 +342,13 @@ perturbations block, `TrajectoryStateHistory.getCoordinates()` uses the value gi
 has no lines for the other two. An OPM with a manoeuvre without `MAN_DURATION`, which the parser accepts, cannot be written, and accelerations of an OPM are left
 out. From a CDM of version 2, among others `CLASSIFICATION`, `CONJUNCTION_ID` and the alternate covariance are left out, and so are user-defined parameters.
 
+**NEW-5. An AEM of version 1 written as XML can have another attitude.** With `ATTITUDE_TYPE = QUATERNION/ANGVEL` and `QUATERNION_TYPE = FIRST`,
+the four numbers are written with the names Q1, Q2, Q3 and QC, in this order, although the first one is the scalar component. The quaternion
+(0.8, 0.6, 0, 0) is read again from the file as (0, 0.8, 0.6, 0).
+
+**NEW-7. The second conjunction data message from one `CdmWriter` lacks the relative metadata.** They are written only the first time.
+Without them, among others the time of closest approach and the miss distance are gone, and `CdmParser` refuses the message.
+
 **F87. Yaw compensation of a fixed target gives a random yaw angle.** `YawCompensation` turns the satellite so that the target slides
 along its X axis, but accepts a `TargetPointing`, whose target does not slide. Its velocity over the ground is then a rounding error,
 and the yaw angles of six attitudes one second apart are -80.58, -83.00, -81.10, -80.51, 100.83 and -75.56 degrees, without a message. With
@@ -440,6 +448,11 @@ throw a `NullPointerException` if the message has no such value. The third value
 `UNKNOWN` in a CDM is refused. An XML element whose last child has the same name gives a `NullPointerException`.
 
 **NEW-4. An NDM with a CDM can be read but not written.** `NdmWriter` throws an `OrekitInternalError` for it.
+
+**NEW-6. Messages with `&` or `<` in a text are written as XML that cannot be read.** `XmlGenerator` does not escape them, as in the object name `A & B`.
+
+**NEW-8. The dates of manoeuvres in an OCM are written with rounded seconds.** With `TIME_ABSOLUTE`, 40.123456789012345678 s become
+40.123456789012344 s, while all other dates keep all of their digits.
 
 **F29. The number of points announced in an STK `.e` file is not checked.** A file that announces 1,000 points and has 3 is
 read without a message.

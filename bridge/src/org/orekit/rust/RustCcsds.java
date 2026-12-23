@@ -64,7 +64,8 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle NEW = Native.bind("orekit_rs_ccsds_new",
         FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ccsds_free", FunctionDescriptor.ofVoid(ADDRESS));
-    private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS));
+    private static final MethodHandle WRITE = Native.bind("orekit_rs_ccsds_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE));
     private static final MethodHandle LENGTH = Native.bind("orekit_rs_ccsds_text_length", FunctionDescriptor.of(JAVA_LONG, ADDRESS));
     private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_ccsds_table", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
@@ -127,11 +128,6 @@ public final class RustCcsds implements AutoCloseable {
         return new RustEphemerisFile(context, copy);
     }
 
-    private byte[] text(int what) throws IOException {
-        try { return take((MemorySegment) TEXT.invokeExact(context.handle, handle, what)); }
-        catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
-    }
-
     /** Takes over a text from Rust, or throws the error that is there instead. */
     static byte[] take(MemorySegment made) throws IOException {
         byte[] text;
@@ -150,20 +146,27 @@ public final class RustCcsds implements AutoCloseable {
     public List<Section> sections() {
         List<Section> sections = new ArrayList<>();
         try {
-            for (String line : new String(text(0), StandardCharsets.UTF_8).split("\n")) {
+            for (String line : new String(take((MemorySegment) TEXT.invokeExact(handle)), StandardCharsets.UTF_8).split("\n")) {
                 if (line.startsWith("[")) sections.add(new Section(line.substring(1, line.length() - 1), new ArrayList<>(), new LinkedHashMap<>()));
                 else if (line.startsWith("#")) sections.getLast().comments.add(plain(line.substring(1)));
                 else sections.getLast().values.put(plain(line.substring(0, line.indexOf('='))), plain(line.substring(line.indexOf('=') + 1)));
             }
-        } catch (IOException e) { throw new IllegalStateException(e); }
+        } catch (Throwable t) { throw new IllegalStateException(t); }
         return sections;
     }
 
+    /** Lines of keys and values, or XML, where numbers may have the names of their units. */
+    public enum Style { TEXT, XML, XML_WITH_UNITS }
+
     /**
-     * The message in the text format, the same as Orekit writes with its default settings.
-     * @throws IOException if something is missing that must be there, or messages of this kind are not written
+     * The message with the same bytes as Orekit writes.
+     * @param offset dates of an OCM or ACM up to this time (s) from its EPOCH_TZERO are written as seconds from it
+     * @throws IOException if something is missing that must be there, or the message cannot be written in this style
      */
-    public String write() throws IOException { return new String(text(1), StandardCharsets.UTF_8); }
+    public String write(Style style, double offset) throws IOException {
+        try { return new String(take((MemorySegment) WRITE.invokeExact(context.handle, handle, style.ordinal(), offset)), StandardCharsets.UTF_8); }
+        catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     /**
      * Table of a message in the memory of Rust, usable until the message is closed.

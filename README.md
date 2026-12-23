@@ -29,8 +29,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Displacement of stations by solid tides and ocean loading (IERS 2010); BLQ files | `src/displacement` | `DisplacementParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | SP3 precise orbits and clocks | `src/sp3.rs` | `Sp3Parity` |
-| Ephemeris files: CCSDS OEM (text and XML; written as text), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
-| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM (text and XML; all but APM, OCM and ACM written as text), and NDM, which hold several of them or OEM; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
+| Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`; states between their points | `src/ephemeris` | `EphemerisFileParity` |
+| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
@@ -56,7 +56,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, other frames (topocentric, of other
 bodies, CCSDS names), Bulletin A and B, CSV and XML Earth orientation files, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
-formats (among them CCSDS messages written as XML, and APM, OCM, ACM, CPF, CRD and STK written at all), geographic zones and footprints, magnetic field
+formats (among them SP3, CPF, CRD and STK written at all), geographic zones and footprints, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
 than the Earth and Moon that hide the light, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
@@ -101,7 +101,7 @@ NaN without rates (NEW-1 in `docs/UPSTREAM-FINDINGS.md`). Refused, although Orek
 data; TDM, AEM, OCM and ACM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
 incomplete attitudes in an AEM; APM without `EPOCH`; CDM without `MISS_DISTANCE` or with user-defined parameters in several objects;
 keys after the first line of a table in an OCM or ACM; ACM with manoeuvres without `MAN_BEGIN_TIME`, incomplete moments of inertia or more columns than announced. A message without `CREATION_DATE` cannot be written, where
-Orekit puts in the present time.
+Orekit puts in the present time, nor XML with `&` or `<` in a text, which Orekit does not escape. Writing does not keep all of a message, just as in Orekit (F85).
 
 ## Running it
 

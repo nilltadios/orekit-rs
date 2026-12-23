@@ -1421,6 +1421,43 @@ public final class UpstreamFindings {
         }, ndm);
     }
 
+    /** Messages that are not the same once they were written and read again. */
+    static void writtenMessages() throws Exception {
+        WriterBuilder writers = new WriterBuilder();
+        String head = "CREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n";
+        String turning = "CCSDS_AEM_VERS = 1.0\n" + head + "META_START\nOBJECT_NAME = X\nOBJECT_ID = 2021-001A\nCENTER_NAME = EARTH\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nATTITUDE_DIR = A2B\nTIME_SYSTEM = UTC\n"
+            + "START_TIME = 2021-04-13T00:00:00\nSTOP_TIME = 2021-04-13T00:01:00\nATTITUDE_TYPE = QUATERNION/ANGVEL\nQUATERNION_TYPE = FIRST\nMETA_STOP\nDATA_START\n2021-04-13T00:00:00 0.8 0.6 0 0 0 0 0\n2021-04-13T00:01:00 0.8 0.6 0 0 0 0 0\nDATA_STOP\n";
+        Reading quaternion = s -> {
+            var r = parsers().buildAemParser().parseMessage(text(s)).getSegments().get(0).getData().getAngularCoordinates().get(0).getRotation();
+            return r.getQ0() + " " + r.getQ1() + " " + r.getQ2() + " " + r.getQ3();
+        };
+        show("NEW-5  AEM of type QUATERNION/ANGVEL with the scalar component first", quaternion, turning);
+        show("NEW-5  the same, written as XML and read again", s -> quaternion.read(xml(g -> writers.buildAemWriter().writeMessage(g, parsers().buildAemParser().parseMessage(text(s))))), turning);
+
+        String opm = ccsds("odm/opm/OPMExample1.txt").replaceAll("(?m)^(OBJECT_NAME *= ).*$", "$1A & B");
+        show("NEW-6  OPM of the object A & B, written as XML and read again",
+            s -> parsers().buildOpmParser().parseMessage(text(xml(g -> writers.buildOpmWriter().writeMessage(g, parsers().buildOpmParser().parseMessage(text(s)))))).getMetadata().getObjectName(), opm);
+
+        Cdm cdm = parsers().buildCdmParser().parseMessage(text(ccsds("cdm/CDMExample1.txt")));
+        var writer = writers.buildCdmWriter();
+        for (String time : List.of("first", "second")) show("NEW-7  a CDM written the " + time + " time with one writer, characters and miss distance read again", s -> {
+            String written = xml(g -> writer.writeMessage(g, cdm));
+            return written.length() + " " + parsers().buildCdmParser().parseMessage(text(written)).getRelativeMetadata().getMissDistance();
+        }, "");
+
+        String burn = "CCSDS_OCM_VERS = 3.0\n" + head + "META_START\nTIME_SYSTEM = UTC\nEPOCH_TZERO = 2021-04-13T00:00:00\nMETA_STOP\nMAN_START\nMAN_ID = A\nMAN_DEVICE_ID = B\nMAN_PURPOSE = OTHER\nMAN_REF_FRAME = RTN\n"
+            + "MAN_COMPOSITION = TIME_ABSOLUTE,MAN_DURA\nMAN_UNITS = [n/a,s]\n2021-04-13T00:00:40.123456789012345678 1\nMAN_STOP\n";
+        show("NEW-8  OCM with a manoeuvre at 40.123456789012345678 s, written", s -> xml(g -> writers.buildOcmWriter().writeMessage(g, parsers().buildOcmParser().parseMessage(text(s)))).replaceAll("(?s).*<manLine>|</manLine>.*", ""), burn);
+    }
+
+    interface Writing { void write(org.orekit.files.ccsds.utils.generation.Generator g) throws Exception; }
+
+    static String xml(Writing writing) throws Exception {
+        StringBuilder out = new StringBuilder();
+        writing.write(new org.orekit.files.ccsds.utils.generation.XmlGenerator(out, 2, "x", 0, false, null));
+        return out.toString();
+    }
+
     /** The mass after a burn that needs 10 kg, by a propagator and by two filters that see a measurement before and one after it. */
     static void propellant() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1490,6 +1527,7 @@ public final class UpstreamFindings {
         shadow();
         ccsdsMessages();
         attitudeHistories();
+        writtenMessages();
         ephemerisFiles();
         environment();
         spaceWeather();

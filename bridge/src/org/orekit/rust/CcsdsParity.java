@@ -20,7 +20,7 @@ import org.orekit.files.ccsds.ndm.adm.aem.*;
 import org.orekit.files.ccsds.ndm.adm.apm.*;
 import org.orekit.files.ccsds.ndm.cdm.*;
 import org.orekit.files.ccsds.ndm.odm.*;
-import org.orekit.files.ccsds.ndm.odm.oem.Oem;
+import org.orekit.files.ccsds.ndm.odm.oem.*;
 import org.orekit.files.ccsds.ndm.tdm.*;
 import org.orekit.files.ccsds.ndm.odm.StateVectorKey;
 import org.orekit.files.ccsds.ndm.odm.ocm.*;
@@ -29,12 +29,13 @@ import org.orekit.files.ccsds.ndm.odm.opm.*;
 import org.orekit.files.ccsds.ndm.odm.opm.Maneuver;
 import org.orekit.files.ccsds.ndm.odm.opm.ManeuverKey;
 import org.orekit.files.ccsds.section.*;
-import org.orekit.files.ccsds.utils.generation.KvnGenerator;
+import org.orekit.files.ccsds.utils.generation.*;
 import org.orekit.files.general.AttitudeEphemerisFile;
 import org.orekit.frames.Frame;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
 import org.orekit.rust.RustCcsds.Kind;
 import org.orekit.rust.RustCcsds.Section;
+import org.orekit.rust.RustCcsds.Style;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.*;
 
@@ -50,7 +51,7 @@ public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
     static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata", "segment without attitudes", "attitude without EPOCH", "incomplete attitude", "end of data without start", "message without EPOCH",
-        "user-defined parameters in more than one object", "MAN_BEGIN_TIME is missing", "moments of inertia would be made up", "has to be XML");
+        "user-defined parameters in more than one object", "MAN_BEGIN_TIME is missing", "moments of inertia would be made up", "has to be XML", "needs all of");
 
     record Input(Kind kind, String name, byte[] text) { }
 
@@ -390,22 +391,27 @@ public final class CcsdsParity {
     }
 
     /** Lets an outer frame that Orekit cannot use alone be another one; that does not change the orientation. */
-    static void simplify(AttitudeEndpoints ends) {
+    /** Replaces the outer frame, and returns what undoes this. */
+    static Runnable simplify(AttitudeEndpoints ends) {
+        FrameFacade a = ends.getFrameA(), b = ends.getFrameB();
         FrameFacade frame = new FrameFacade(org.orekit.frames.FramesFactory.getEME2000(), CelestialBodyFrame.EME2000, null, null, "EME2000");
         if (ends.getFrameA().asSpacecraftBodyFrame().isPresent()) ends.setFrameB(frame); else ends.setFrameA(frame);
+        return () -> { ends.setFrameA(a); ends.setFrameB(b); };
     }
 
     static void attitudes(Apm m, RustCcsds rust) {
         for (int i = 0; i < m.getSegments().size(); i++) {
             ApmData d = m.getSegments().get(i).getData();
             RustCcsds.Table table = rust.table(i);
-            d.getQuaternionBlock().ifPresent(b -> simplify(b.getEndpoints()));
-            d.getEulerBlock().ifPresent(b -> simplify(b.getEndpoints()));
-            d.getSpinStabilizedBlock().ifPresent(b -> simplify(b.getEndpoints()));
+            List<Runnable> undo = new ArrayList<>();
+            d.getQuaternionBlock().ifPresent(b -> undo.add(simplify(b.getEndpoints())));
+            d.getEulerBlock().ifPresent(b -> undo.add(simplify(b.getEndpoints())));
+            d.getSpinStabilizedBlock().ifPresent(b -> undo.add(simplify(b.getEndpoints())));
             Attitude a = null;
             try { a = d.getAttitude(null, null); } catch (org.orekit.errors.OrekitException e) { }
             same("number of attitudes", a == null ? 0L : 1L, table.rows());
             for (int j = 0; a != null && j < 10; j++) same("attitude, value " + j, motion(a.getOrientation())[j], table.value(0, j));
+            undo.forEach(Runnable::run);
         }
     }
 
@@ -498,32 +504,61 @@ public final class CcsdsParity {
         }
     }
 
-    /** Compares one file; returns what happened to it. */
     /** Text of a message by Orekit. */
-    static String write(Object message) throws IOException {
-        WriterBuilder b = new WriterBuilder();
+    static String write(Object message, Style style, double offset) throws IOException {
         StringBuilder out = new StringBuilder();
+        int width = switch (message) {
+            case Opm m -> OpmWriter.KVN_PADDING_WIDTH;
+            case Omm m -> OmmWriter.KVN_PADDING_WIDTH;
+            case Oem m -> OemWriter.KVN_PADDING_WIDTH;
+            case Ocm m -> OcmWriter.KVN_PADDING_WIDTH;
+            case Cdm m -> CdmWriter.KVN_PADDING_WIDTH;
+            case Tdm m -> TdmWriter.KVN_PADDING_WIDTH;
+            case Aem m -> AemWriter.KVN_PADDING_WIDTH;
+            case Apm m -> ApmWriter.KVN_PADDING_WIDTH;
+            case Acm m -> AcmWriter.KVN_PADDING_WIDTH;
+            default -> 0;
+        };
+        Generator generator = style == Style.TEXT ? new KvnGenerator(out, width, "", offset, 0)
+            : new XmlGenerator(out, XmlGenerator.DEFAULT_INDENT, "", offset, style == Style.XML_WITH_UNITS, XmlGenerator.NDM_XML_V3_SCHEMA_LOCATION);
+        WriterBuilder b = new WriterBuilder();
         switch (message) {
-            case Opm m -> b.buildOpmWriter().writeMessage(new KvnGenerator(out, OpmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-            case Omm m -> b.buildOmmWriter().writeMessage(new KvnGenerator(out, OmmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-            case Cdm m -> b.buildCdmWriter().writeMessage(new KvnGenerator(out, CdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-            case Tdm m -> b.buildTdmWriter().writeMessage(new KvnGenerator(out, TdmWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
-            case Aem m -> b.buildAemWriter().writeMessage(new KvnGenerator(out, AemWriter.KVN_PADDING_WIDTH, "", 0, 0), m);
+            case Opm m -> b.buildOpmWriter().writeMessage(generator, m);
+            case Omm m -> b.buildOmmWriter().writeMessage(generator, m);
+            case Oem m -> b.buildOemWriter().writeMessage(generator, m);
+            case Ocm m -> b.buildOcmWriter().writeMessage(generator, m);
+            case Cdm m -> b.buildCdmWriter().writeMessage(generator, m);
+            case Tdm m -> b.buildTdmWriter().writeMessage(generator, m);
+            case Aem m -> b.buildAemWriter().writeMessage(generator, m);
+            case Apm m -> b.buildApmWriter().writeMessage(generator, m);
+            case Acm m -> b.buildAcmWriter().writeMessage(generator, m);
+            case Ndm m -> b.buildNdmWriter().writeMessage(generator, m);
             default -> throw new IllegalStateException();
         }
         return out.toString();
     }
 
-    /** Compares the texts that both write. */
-    static String written(Input f, Object java, RustCcsds rust) {
-        if (List.of(Kind.APM, Kind.OCM, Kind.ACM, Kind.NDM, Kind.OEM).contains(f.kind)) return "";
+    /** Whether Orekit would write the present time into a message. */
+    static boolean undated(Object message) {
+        return message instanceof Ndm n ? n.getConstituents().stream().anyMatch(CcsdsParity::undated) : ((NdmConstituent<?, ?>) message).getHeader().getCreationDate() == null;
+    }
+
+    /** Compares the texts that both write in all styles. */
+    static String written(Object java, RustCcsds rust) {
+        if (undated(java)) return ", without CREATION_DATE";
+        if (java instanceof Ndm n && n.getConstituents().stream().anyMatch(Cdm.class::isInstance)) return ", with a CDM that Orekit cannot write";
+        double offset = random.nextBoolean() ? 0 : Math.pow(10, random.nextDouble(0, 6));
+        Set<String> outcomes = new TreeSet<>();
+        for (Style style : Style.values()) if (style != Style.TEXT || !(java instanceof Ndm)) outcomes.add(written(java, rust, style, offset));
+        return String.join("", outcomes);
+    }
+
+    static String written(Object java, RustCcsds rust, Style style, double offset) {
         String want = null, got = null, why = null;
-        if (((NdmConstituent<?, ?>) java).getHeader().getCreationDate() == null) return ", without CREATION_DATE";
-        try {
-            want = write(java);
-        } catch (IOException | RuntimeException e) { why = e.toString(); }
-        try { got = rust.write(); } catch (IOException e) { why += " / " + e.getMessage(); }
+        try { want = write(java, style, offset); } catch (IOException | RuntimeException e) { why = e.toString(); }
+        try { got = rust.write(style, offset); } catch (IOException e) { why = why == null ? e.getMessage() : why + " / " + e.getMessage(); }
         if (want == null && got == null) return ", refused by both writers";
+        if (got == null && why.contains("escaped")) return ", not well-formed if written by Orekit";
         if (want == null || got == null) {
             if (differ++ == 0) first = "written by one only: " + why;
             return ", written by one";
@@ -561,6 +596,7 @@ public final class CcsdsParity {
         differ += EphemerisFileParity.differ;
     }
 
+    /** Compares one file; returns what happened to it. */
     static String compare(Input f) {
         Object java = null;
         String refused = null;
@@ -571,7 +607,7 @@ public final class CcsdsParity {
                 return "only Orekit refuses it: " + refused;
             }
             contents(java, rust);
-            return "read by both" + written(f, java, rust);
+            return "read by both" + written(java, rust);
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
             if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
@@ -642,6 +678,7 @@ public final class CcsdsParity {
             if (!line.contains("_VERS") && !line.startsWith("<?xml")) {
                 line = WHOLE.matcher(line).replaceAll(m -> m.group() + ".0");
                 line = NUMBER.matcher(line).replaceAll(m -> {
+                    if (random.nextInt(500) == 0) return "NaN";
                     double v = Double.parseDouble(m.group()) * random.nextDouble(0.999, 1.001);
                     return random.nextBoolean() ? Double.toString(v) : String.format("%." + random.nextInt(3, 17) + "e", v);
                 });

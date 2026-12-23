@@ -112,10 +112,16 @@ impl Context<'_> {
     pub fn date(&self, text: &str) -> Outcome<Epoch> {
         let scale = scale(self.system.ok_or("TIME_SYSTEM must come before dates")?, self.utc);
         match self.origin {
-            Some(origin) if !text.contains('T') => Ok(origin.shifted(read_number(text)?)),
+            Some(origin) if !text.contains('T') => after(origin, text),
             _ => read_date(text, scale),
         }
     }
+}
+
+/// The date at a number of seconds from another one.
+pub fn after(origin: Epoch, seconds: &str) -> Outcome<Epoch> {
+    let seconds = read_number(seconds)?;
+    if seconds.is_nan() { Err("a time that is NaN is not supported".into()) } else { Ok(origin.shifted(seconds)) }
 }
 
 /// The values found for the keys of a table.

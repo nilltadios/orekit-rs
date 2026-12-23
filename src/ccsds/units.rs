@@ -123,6 +123,28 @@ impl Fraction {
     fn times(self, o: Self) -> Option<Self> { Self::new(self.0 as i64 * o.0 as i64, self.1 as i64 * o.1 as i64) }
 }
 
+/// The name of a unit as messages have it, such as `km**2/s`; None for `n/a`.
+pub(super) fn in_messages(text: &str) -> Option<String> {
+    let mut lexer = Lexer { text, last: None, pushed: false };
+    let terms = lexer.chain()?;
+    if lexer.next()?.is_some() { return None; }
+    let (over, times): (Vec<_>, Vec<_>) = terms.iter().partition(|t| t.power.0 < 0);
+    let name = |t: &&Term| {
+        let scale = if t.scale == 1.0 { String::new() } else { t.scale.to_string() };
+        let base = if matches!(t.base, "°" | "◦") { "deg" } else { t.base };
+        let power = match Fraction(t.power.0.abs(), t.power.1) {
+            Fraction::ONE => String::new(),
+            Fraction(1, 2) => "**0.5".into(),
+            Fraction(3, 2) => "**1.5".into(),
+            Fraction(n, 1) => format!("**{n}"),
+            Fraction(n, d) => format!("**{n} / {d}"),
+        };
+        format!("{scale}{base}{power}")
+    };
+    let times = if times.is_empty() { "1".into() } else { times.iter().map(name).collect::<Vec<_>>().join("*") };
+    Some(over.iter().map(name).fold(times, |all, t| format!("{all}/{t}")))
+}
+
 struct Lexer<'a> { text: &'a str, last: Option<Token<'a>>, pushed: bool }
 
 /// The outer Option of these functions is None on errors, the inner one at the end of the text.

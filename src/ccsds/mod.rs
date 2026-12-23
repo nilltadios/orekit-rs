@@ -29,6 +29,7 @@ pub use ocm::{History, Ocm};
 pub use odm::{Defaults, Omm, Opm, Segment, User};
 pub use tdm::{Tdm, Track, KINDS};
 pub use turn::{Motion, Series};
+pub use write::Style;
 
 use crate::time::Epoch;
 

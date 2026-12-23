@@ -33,7 +33,7 @@ public final class RustEphemerisFile implements AutoCloseable {
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ephemeris_file_text",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_ephemeris_file_write",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle SEGMENT = Native.bind("orekit_rs_ephemeris_file_segment", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle POINTS = Native.bind("orekit_rs_ephemeris_file_points", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle COVARIANCES = Native.bind("orekit_rs_ephemeris_file_covariances", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS));
@@ -102,17 +102,17 @@ public final class RustEphemerisFile implements AutoCloseable {
     public String header() { return text(3, 0); }
 
     /**
-     * Writes an OEM as {@code KEY = value} text, with the bytes of Orekit's OemWriter.
+     * Writes an OEM with the bytes of Orekit's OemWriter.
      * @throws IOException if the message lacks something mandatory
      */
-    public byte[] write() throws IOException {
+    public byte[] write(RustCcsds.Style style) throws IOException {
         long points = segments.stream().mapToLong(Segment::points).sum(), covariances = segments.stream().mapToLong(Segment::covariances).sum();
         long n;
         String message = null;
         for (long room = 1000L * (1 + segments.size()) + 260 * points + 1000 * covariances; ; room = n) {
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment out = arena.allocate(room), length = arena.allocate(JAVA_LONG);
-                n = (long) WRITE.invokeExact(context.handle, handle, out, room, length);
+                n = (long) WRITE.invokeExact(context.handle, handle, style.ordinal(), out, room, length);
                 if (n >= 0 && n <= room) return out.asSlice(0, n).toArray(JAVA_BYTE);
                 if (n < 0) message = new String(out.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
             } catch (Throwable t) { throw new IllegalStateException(t); }

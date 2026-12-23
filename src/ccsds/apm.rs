@@ -5,6 +5,7 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::token::*;
 use super::turn::{Kind as Sort, Layout, Motion, Order};
+use super::write::Writer;
 use super::Header;
 use crate::time::{Epoch, Utc};
 use std::borrow::Cow;
@@ -123,6 +124,13 @@ impl Message for Apm {
         }
     }
 
+    fn put(&self, out: &mut Writer) -> Outcome {
+        out.start(&FORMAT, 17, 4000, &self.header)?;
+        self.segments.iter().try_for_each(|s| s.write(out, self.header.version < 2.0))?;
+        out.end();
+        Ok(())
+    }
+
     /// The attitude of a segment as a table with one row.
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
         self.segments.get(i).map(|s| Columns { epochs: &std::slice::from_ref(&s.epoch)[..s.motion.len() / 10], kinds: &[], values: &s.motion, width: 10 })
@@ -130,6 +138,87 @@ impl Message for Apm {
 }
 
 impl Pose {
+    fn write(&self, out: &mut Writer, old: bool) -> Outcome {
+        let m = &self.metadata;
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.enter("segment", "");
+        out.enter("metadata", "");
+        out.comments(m.comments());
+        out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
+        out.others(m, &["CENTER_NAME"]);
+        out.required(m, &["TIME_SYSTEM"])?;
+        out.exit();
+        out.enter("data", "");
+        out.comments(&self.comments);
+        if !old { out.leaf("EPOCH", "", |out| out.push_date(self.epoch)); }
+        let text = |name| if old { "" } else { name };
+        if let Some(q) = &self.quaternion {
+            out.enter("quaternionState", text("QUAT"));
+            out.comments(q.comments());
+            if old { out.date("EPOCH", Some(self.epoch)); }
+            write_frames(out, q, old.then_some(["Q_FRAME_A", "Q_FRAME_B"]));
+            out.enter("quaternion", "");
+            out.required(q, &["Q1", "Q2", "Q3", "QC"])?;
+            out.exit();
+            if q.require(&["Q1_DOT", "Q2_DOT", "Q3_DOT", "QC_DOT"]).is_ok() {
+                out.enter(if old { "quaternionRate" } else { "quaternionDot" }, "");
+                // Orekit gives them no unit
+                for name in ["Q1_DOT", "Q2_DOT", "Q3_DOT", "QC_DOT"] { out.number(name, q.number(name).unwrap_or(f64::NAN), ""); }
+                out.exit();
+            }
+            out.exit();
+        }
+        if let Some(e) = &self.euler {
+            out.enter(if old { "eulerElementsThree" } else { "eulerAngleState" }, text("EULER"));
+            out.comments(e.comments());
+            write_frames(out, e, old.then_some(["EULER_FRAME_A", "EULER_FRAME_B"]));
+            let order = e.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing")?;
+            if old {
+                out.entry("EULER_ROT_SEQ", &order.replace('X', "1").replace('Y', "2").replace('Z', "3"));
+                out.entry("RATE_FRAME", if e.flag("RATE_FRAME") == Some(true) { "EULER_FRAME_A" } else { "EULER_FRAME_B" });
+            } else { out.entry("EULER_ROT_SEQ", order); }
+            for (names, end) in [(ANGLES, "ANGLE"), (RATES, "RATE")] {
+                if end == "RATE" && e.require(&RATES).is_err() { continue; }
+                for (name, axis) in names.iter().zip(order.chars()) {
+                    let label = if old { format!("{axis}_{end}") } else { name.to_string() };
+                    out.value(e, name, &label);
+                }
+            }
+            out.exit();
+        }
+        if let Some(v) = &self.velocity {
+            out.enter("angularVelocity", "ANGVEL");
+            out.block(v, |_| true);
+            out.exit();
+        }
+        if let Some(s) = &self.spin {
+            out.enter(if old { "eulerElementsSpin" } else { "spin" }, text("SPIN"));
+            out.comments(s.comments());
+            write_frames(out, s, old.then_some(["SPIN_FRAME_A", "SPIN_FRAME_B"]));
+            out.required(s, &SPIN_KEYS)?;
+            if s.require(&MOMENTUM).is_ok() { out.others(s, &MOMENTUM); } else if s.require(&NUTATION).is_ok() { out.others(s, &NUTATION); }
+            out.exit();
+        }
+        if let Some(i) = &self.inertia {
+            out.enter(if old { "spacecraftParameters" } else { "inertia" }, text("INERTIA"));
+            out.comments(i.comments());
+            out.others(i, &["INERTIA_REF_FRAME"]);
+            for (name, number) in [("IXX", "I11"), ("IYY", "I22"), ("IZZ", "I33"), ("IXY", "I12"), ("IXZ", "I13"), ("IYZ", "I23")] { out.value(i, name, if old { number } else { name }); }
+            out.exit();
+        }
+        for m in &self.maneuvers {
+            out.enter("maneuverParameters", text("MAN"));
+            out.comments(m.comments());
+            out.required(m, &["MAN_EPOCH_START", "MAN_DURATION", "MAN_REF_FRAME"])?;
+            for (name, axis) in [("MAN_TOR_1", "MAN_TOR_X"), ("MAN_TOR_2", "MAN_TOR_Y"), ("MAN_TOR_3", "MAN_TOR_Z")] { out.value(m, name, if old { name } else { axis }); }
+            out.others(m, &["MAN_DELTA_MASS"]);
+            out.exit();
+        }
+        out.exit();
+        out.exit();
+        Ok(())
+    }
+
     /// The attitude as Orekit computes it: from the outer frame to the axes of the spacecraft, but for messages that give
     /// the other direction it is inverted once too often. Orekit takes angular velocities as if they were given along the
     /// axes of the spacecraft, whatever ANGVEL_FRAME is. None if there are only moments of inertia.
@@ -185,6 +274,13 @@ const MOMENTUM: [&str; 3] = ["MOMENTUM_ALPHA", "MOMENTUM_DELTA", "NUTATION_VEL"]
 
 /// The key that says from which frame a rotation goes.
 fn direction(block: &Block) -> &'static str { match block.table.name { "quaternion" => "Q_DIR", "spin" => "SPIN_DIR", _ => "EULER_DIR" } }
+
+/// Both frames, which have other names and a direction in version 1.
+fn write_frames(out: &mut Writer, block: &Block, old: Option<[&str; 2]>) {
+    for (i, name) in ["REF_FRAME_A", "REF_FRAME_B"].into_iter().enumerate() { out.value(block, name, old.map_or(name, |o| o[i])); }
+    let direction = direction(block);
+    if old.is_some() { out.entry(direction, if block.flag(direction) == Some(false) { "B2A" } else { "A2B" }); }
+}
 
 /// All of some numbers, or none.
 fn together(block: &Block, names: &[&str]) -> Outcome<bool> {

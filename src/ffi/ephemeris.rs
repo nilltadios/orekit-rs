@@ -1,4 +1,5 @@
 //! Ephemeris files (OEM, CPF and STK).
+use super::ccsds::style;
 use super::Context;
 use crate::ephemeris::{Cpf, EphemerisFile, Frame, Oem, Point, Stk, Target};
 use crate::time::{Epoch, TimeOffset};
@@ -63,12 +64,12 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_text(file: &Kind, what: i32, i
     text.map_or(-1, |t| unsafe { copy_text(&t, out, room) } as i64)
 }
 
-/// Writes an OEM as `KEY = value` text and returns its length, or -1 with the reason in `out`, of length `message_len`.
+/// Writes an OEM in one of the formats of `orekit_rs_ccsds_write` and returns its length, or -1 with the reason in `out`, of length `message_len`.
 /// # Safety
 /// `out` must point to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ephemeris_file_write(ctx: &Context, file: &Kind, out: *mut u8, room: usize, message_len: &mut usize) -> i64 {
-    let text = if let Kind::Oem(oem) = file { oem.write(&ctx.earth.utc) } else { Err("only OEM files can be written".into()) };
+pub unsafe extern "C" fn orekit_rs_ephemeris_file_write(ctx: &Context, file: &Kind, format: i32, out: *mut u8, room: usize, message_len: &mut usize) -> i64 {
+    let text = if let Kind::Oem(oem) = file { oem.write(style(format, 0.0), &ctx.earth.utc) } else { Err("only OEM files can be written".into()) };
     match text {
         Ok(text) => unsafe { copy_text(&text, out, room) as i64 },
         Err(e) => { *message_len = unsafe { copy_text(&e, out, room) }.min(room); -1 }
