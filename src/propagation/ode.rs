@@ -18,6 +18,8 @@ pub enum Failure {
     Event(f64),
     /// More parameters to differentiate for than `propagate_with_partials` can take.
     TooManyParameters,
+    /// A force whose derivatives are not ported.
+    NoDerivatives,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }

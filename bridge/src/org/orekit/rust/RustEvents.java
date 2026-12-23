@@ -20,7 +20,7 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustEvents {
     /** What the Rust side reads: doubles as their bits, dates as seconds and attoseconds, choices as numbers. */
-    private static long[] code(Object... parts) {
+    static long[] code(Object... parts) {
         LongStream.Builder out = LongStream.builder();
         for (Object p : parts) switch (p) {
             case Integer i -> out.add(i);
@@ -40,7 +40,7 @@ public final class RustEvents {
     }
 
     /** Something that Rust can read. */
-    private interface Part { long[] code(); }
+    interface Part { long[] code(); }
 
     /** A frame in which the satellite is looked at. */
     public record Frame(long[] code) implements Part {

@@ -127,18 +127,23 @@ impl Ephemeris {
     /// Gravitational coefficient (m^3/s^2).
     pub fn gm(&self, body: Body) -> f64 { self.gm[body as usize] }
 
+    /// The track of a body, the time between -1 and 1 in its piece for a date, and the coefficients of that piece.
+    fn piece(&self, body: Body, at: Moment) -> Option<(&Track, f64, &[f64])> {
+        let track = &self.tracks[body as usize];
+        let i = track.starts.partition_point(|s| s.0 <= at.date);
+        if i == 0 { return None; }
+        let since = (at.tdb - track.starts[i - 1].1).to_f64();
+        if since > track.duration + 0.001 { return None; }
+        let t = (2.0 * since - track.duration) / track.duration;
+        Some((track, t, &track.coefficients[3 * track.terms * (i - 1)..3 * track.terms * i]))
+    }
+
     /// Coordinates as stored in the file: the Moon from the Earth, the others from the solar system barycenter.
     /// Returns NaN outside the span that was read.
     fn raw(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
-        let track = &self.tracks[body as usize];
-        let i = track.starts.partition_point(|s| s.0 <= at.date);
         let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-        if i == 0 { return (nan, nan); }
-        let since = (at.tdb - track.starts[i - 1].1).to_f64();
-        if since > track.duration + 0.001 { return (nan, nan); }
-        let t = (2.0 * since - track.duration) / track.duration;
+        let Some((track, t, c)) = self.piece(body, at) else { return (nan, nan) };
         let n = track.terms;
-        let c = &track.coefficients[3 * n * (i - 1)..3 * n * i];
         let (x, rest) = c.split_at(n);
         let (y, z) = rest.split_at(n);
         let (mut p, mut v) = ([x[0], y[0], z[0]], [0.0; 3]);
@@ -168,6 +173,34 @@ impl Ephemeris {
     }
 
     pub fn position(&self, body: Body, at: Moment) -> Vector3 { self.position_velocity(body, at).0 }
+
+    /// Position and velocity of the Earth from the Sun, along the axes of GCRF.
+    pub(crate) fn earth_from_sun(&self, at: Moment) -> (Vector3, Vector3) {
+        let (moon, barycenter, sun) = (self.raw(Body::Moon, at), self.raw(Body::EarthMoon, at), self.raw(Body::Sun, at));
+        let k = 1.0 / (1.0 + self.earth_moon_ratio);
+        (-moon.0.scale(k) + (barycenter.0 - sun.0), -moon.1.scale(k) + (barycenter.1 - sun.1))
+    }
+
+    /// Acceleration of the Earth from the barycenter of the solar system.
+    pub(crate) fn acceleration_of_earth(&self, at: Moment) -> Vector3 {
+        -self.raw_acceleration(Body::Moon, at).scale(1.0 / (1.0 + self.earth_moon_ratio)) + self.raw_acceleration(Body::EarthMoon, at)
+    }
+
+    /// Second derivative of the coordinates in the file.
+    fn raw_acceleration(&self, body: Body, at: Moment) -> Vector3 {
+        let Some((track, t, c)) = self.piece(body, at) else { return Vector3::new(f64::NAN, f64::NAN, f64::NAN) };
+        let (mut p_old, mut p, mut q_old, mut q, mut r_old, mut r) = (1.0, t, 0.0, 1.0, 0.0, 0.0);
+        let mut a = [0.0; 3];
+        for i in 1..track.terms {
+            for (k, a) in a.iter_mut().enumerate() { *a += c[k * track.terms + i] * r; }
+            (p_old, p) = (p, 2.0 * t * p - p_old);
+            (q_old, q) = (q, 2.0 * t * q + 2.0 * p_old - q_old);
+            (r_old, r) = (r, 2.0 * t * r + 4.0 * q_old - r_old);
+        }
+        let scale = 2.0 / track.duration;
+        let scale = scale * scale;
+        Vector3::new(a[0] * scale, a[1] * scale, a[2] * scale)
+    }
 
     /// The same position before the last sum: where the origin of the ephemeris of the body is, and the position from there.
     pub(crate) fn about_origin(&self, body: Body, at: Moment) -> (Vector3, Vector3) {

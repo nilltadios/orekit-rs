@@ -56,7 +56,7 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
         Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, bias, correction, outlier })
     }).collect();
     let Some(observations) = observations else { return -5 };
-    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job)) else { return -1 };
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
     let thrusts: Vec<usize> = wanted.thrusts.iter().filter_map(|&i| usize::try_from(i).ok()).collect();
     let plan = if wanted.maneuvers == 0 { &[] } else { unsafe { slice::from_raw_parts(wanted.plan, wanted.maneuvers) } };
     let Some(all) = collect(ctx, set, 1, plan) else { return -5 };

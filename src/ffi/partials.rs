@@ -59,5 +59,5 @@ pub unsafe extern "C" fn orekit_rs_propagate_partials(ctx: &Context, set: &Setti
     let tangents = unsafe { slice::from_raw_parts_mut(tangents, n * (dates + 1) * (36 + 6 * count)) };
     tangents.fill(f64::NAN);
     let derivatives = Derivatives { parameters: &parameters, out: tangents };
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, Some(derivatives), None) }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &all, &[], Some(derivatives), None) }
 }

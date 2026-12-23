@@ -3,6 +3,7 @@ package org.orekit.rust;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
+import java.util.stream.Stream;
 import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.analysis.solvers.BracketingNthOrderBrentSolver;
 import org.hipparchus.geometry.euclidean.threed.*;
@@ -35,7 +36,7 @@ import org.orekit.files.rinex.navigation.*;
 import org.orekit.files.rinex.observation.*;
 import org.orekit.files.sinex.*;
 import org.orekit.files.stk.*;
-import org.orekit.forces.gravity.HolmesFeatherstoneAttractionModel;
+import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.maneuvers.*;
 import org.orekit.forces.radiation.*;
@@ -1442,8 +1443,37 @@ public final class UpstreamFindings {
         System.out.println("F95  no fit ended after a rejected step");
     }
 
+    /** De Sitter's acceleration for a satellite along two frames around the Sun, and the empirical model of sunlight in the shadow. */
+    static void lessCommonForces() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        CelestialBody sun = CelestialBodyFactory.getSun(), body = CelestialBodyFactory.getEarth();
+        double c2 = Constants.SPEED_OF_LIGHT * Constants.SPEED_OF_LIGHT;
+        Vector3D across = sun.getPosition(date, gcrf).orthogonal().normalize();
+        SpacecraftState s = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, date, Constants.EIGEN5C_EARTH_MU));
+        var force = new DeSitterRelativity(body, sun);
+        Vector3D given = force.acceleration(s, force.getParameters());
+        Vector3D[] terms = Stream.of(sun.getInertiallyOrientedFrame(), sun.getIcrfAlignedFrame()).map(f -> {
+            var pv = body.getPVCoordinates(date, f);
+            return pv.getVelocity().crossProduct(pv.getPosition()).crossProduct(s.getVelocity()).scalarMultiply(-3 * sun.getGM() / (c2 * FastMath.pow(pv.getPosition().getNorm(), 3)));
+        }).toArray(Vector3D[]::new);
+        java.util.function.Function<Vector3D, String> text = v -> String.format("(%.3e, %.3e, %.3e)", v.getX(), v.getY(), v.getZ());
+        System.out.printf("NEW-1 de Sitter's acceleration %s m/s2; computed with the Earth's motion along the axes of the Sun's equator %s, along those of GCRF, as the velocity is, %s: %.1f degrees apart%n",
+            text.apply(given), text.apply(terms[0]), text.apply(terms[1]), FastMath.toDegrees(Vector3D.angle(given, terms[1])));
+
+        var ecom = new ECOM2(0, 0, 0, sun, Constants.WGS84_EARTH_EQUATORIAL_RADIUS);
+        ecom.getParametersDrivers().get(1).setValue(-1e-7);
+        Vector3D behind = sun.getPosition(date, gcrf).normalize().scalarMultiply(-2.656e7);
+        double[] sizes = Stream.of(behind, across.scalarMultiply(2.656e7)).mapToDouble(p -> {
+            var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(p, new Vector3D(0, 0, 3.8e3)), gcrf, date, Constants.EIGEN5C_EARTH_MU));
+            return ecom.acceleration(state, ecom.getParameters()).getNorm();
+        }).toArray();
+        System.out.printf("NEW-2 ECOM2 with D0 = -1e-7 m/s2: %.3g m/s2 in the middle of the Earth's shadow, %.3g in sunlight; it has %d event detectors for the shadow%n", sizes[0], sizes[1], ecom.getEventDetectors().count());
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
+        lessCommonForces();
         partials();
         shadow();
         ccsdsMessages();

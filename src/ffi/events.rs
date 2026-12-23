@@ -17,16 +17,18 @@ use std::slice;
 use std::sync::Mutex;
 
 /// What is still to be read; every method gives `None` if it makes no sense.
-struct Reader<'a> { rest: std::slice::Iter<'a, i64>, ellipsoid: Ellipsoid }
+pub(super) struct Reader<'a> { rest: std::slice::Iter<'a, i64>, ellipsoid: Ellipsoid }
 
-impl Reader<'_> {
-    fn int(&mut self) -> Option<i64> { self.rest.next().copied() }
-    fn flag(&mut self) -> Option<bool> { Some(self.int()? != 0) }
-    fn double(&mut self) -> Option<f64> { Some(f64::from_bits(self.int()? as u64)) }
-    fn date(&mut self) -> Option<Epoch> { Some(Epoch(TimeOffset { seconds: self.int()?, attos: self.int()? })) }
-    fn vector(&mut self) -> Option<Vector3> { Some(Vector3::new(self.double()?, self.double()?, self.double()?)) }
+impl<'a> Reader<'a> {
+    pub fn new(code: &'a [i64], ellipsoid: Ellipsoid) -> Self { Self { rest: code.iter(), ellipsoid } }
+    pub fn at_end(&self) -> bool { self.rest.as_slice().is_empty() }
+    pub fn int(&mut self) -> Option<i64> { self.rest.next().copied() }
+    pub fn flag(&mut self) -> Option<bool> { Some(self.int()? != 0) }
+    pub fn double(&mut self) -> Option<f64> { Some(f64::from_bits(self.int()? as u64)) }
+    pub fn date(&mut self) -> Option<Epoch> { Some(Epoch(TimeOffset { seconds: self.int()?, attos: self.int()? })) }
+    pub fn vector(&mut self) -> Option<Vector3> { Some(Vector3::new(self.double()?, self.double()?, self.double()?)) }
 
-    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> { (0..self.int()?).map(|_| item(self)).collect() }
+    pub fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> { (0..self.int()?).map(|_| item(self)).collect() }
 
     fn station(&mut self) -> Option<Station> {
         let Vector3 { x: latitude, y: longitude, z: altitude } = self.vector()?;
@@ -136,9 +138,9 @@ impl Reader<'_> {
 
 /// All detectors in a list that starts with their number, or `None` if it makes no sense.
 fn detectors(code: &[i64], ellipsoid: Ellipsoid) -> Option<Vec<Detector>> {
-    let mut reader = Reader { rest: code.iter(), ellipsoid };
+    let mut reader = Reader::new(code, ellipsoid);
     let detectors = reader.list(Reader::detector)?;
-    reader.rest.as_slice().is_empty().then_some(detectors)
+    reader.at_end().then_some(detectors)
 }
 
 /// Satellites: `kind` is 0 for two-line elements and 1 for analytical models, both behind `models`, or 2 for `n` Keplerian

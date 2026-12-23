@@ -150,10 +150,11 @@ fn multiply<const W: usize>(factor: &[[f64; 6]; 3], x: &[f64], out: &mut [f64]) 
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
+    if forces.more.is_some() { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-    let motion = Motion { forces, variables, start, forward, work, watching: None, left_range: false };
+    let motion = Motion { forces, variables, start, forward, work, watching: None, more: Vec::new(), left_range: false };
     let variation = Variation { motion, partials: Partials::new(parameters) };
     let span = end.since(start);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
@@ -201,10 +202,11 @@ impl<'a, const N: usize> Course<'a, N> {
     fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
         let start = self.date;
         if start == end { return Ok(()); }
+        if self.forces.more.is_some() { return Err(Failure::NoDerivatives); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let work = Work { firing: self.forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let motion = Motion { forces: self.forces, variables: Variables::Cartesian, start, forward, work, watching: None, left_range: false };
+        let motion = Motion { forces: self.forces, variables: Variables::Cartesian, start, forward, work, watching: None, more: Vec::new(), left_range: false };
         let mut variation = Variation { motion, partials: Partials::new(self.parameters) };
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
