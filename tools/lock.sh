@@ -1,10 +1,10 @@
 # Sourced: waits until few enough copies of this repository use the same resource, then holds it until exit.
 # Heavy builds and Java runs take turns, so that several worktrees cannot run the machine out of memory:
-# one build at a time, and two Java runs on Linux (one on the smaller Mac).
-#   lock build|java        lock java all: nobody else, for a script that starts several Java runs itself
+# on Linux two quick builds and two Java runs, on the smaller Mac one of each.
+#   lock build|java        lock build all, lock java all: nobody else, for a full build or several Java runs at once
 lock() {
   local path="${XDG_RUNTIME_DIR:-/tmp}/orekit-rs-$1" slots=1 since=$SECONDS
-  if [ "$1" = java ] && [ "$(uname)" = Linux ]; then slots=2; fi
+  if [ "$(uname)" = Linux ]; then slots=2; fi
   if [ "${2:-}" != all ] && try "$path" $slots; then return; fi
   echo "waiting for another $1 run" >&2
   if [ "${2:-}" = all ]; then
@@ -30,8 +30,8 @@ take() {
   else perl -e 'use Fcntl ":flock"; open(my $f, ">&=", $ARGV[0]) or die; exit !flock($f, LOCK_EX | (@ARGV > 1 ? LOCK_NB : 0))' -- "$@"; fi
 }
 
-# Runs a heavy build at low priority, on Linux with a memory cap.
+# Runs a heavy build at low priority, on Linux with a memory cap: 5 GB, or as many as BUILD_GB says.
 capped() {
-  if command -v systemd-run >/dev/null; then systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=2G nice -n 10 "$@"
+  if command -v systemd-run >/dev/null; then systemd-run --user --scope --quiet -p MemoryMax=${BUILD_GB:-5}G -p MemorySwapMax=2G nice -n 10 "$@"
   else nice -n 10 "$@"; fi
 }
