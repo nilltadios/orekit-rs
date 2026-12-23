@@ -246,7 +246,6 @@ impl Chaser {
 
 /// Moves a state from one frame around the target, which is at the same date, to another. `None` if the axes are not defined.
 fn between(from: Lof, to: Lof, target: &Target, s: State) -> Option<State> {
-    if from == to { return Some(s); }
     let [p, v, a] = target.state();
     let (position, velocity) = from.to(to, p, v, a).position_velocity(s.position, s.velocity);
     (!position.x.is_nan()).then_some(State { position, velocity, ..s })
