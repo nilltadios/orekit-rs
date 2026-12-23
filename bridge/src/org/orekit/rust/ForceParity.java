@@ -182,7 +182,8 @@ public final class ForceParity {
 
     static Both draw(String kind, SplittableRandom r, Around w) {
         Crafts craft = craft(r);
-        var settings = r.nextBoolean() ? null : new EventDetectionSettings(uniform(r, 20, 90), FastMath.pow(10, uniform(r, -9, -4)), 100);
+        // with a cylinder also steps from the day side into the shadow
+        var settings = r.nextBoolean() ? null : new EventDetectionSettings(uniform(r, 20, kind.equals("sunlight with a cylinder") ? 900 : 90), FastMath.pow(10, uniform(r, -9, -4)), 100);
         return switch (kind) {
             case "Lense-Thirring" -> new Both(Force.lenseThirring(Constants.EIGEN5C_EARTH_MU), new LenseThirringRelativity(Constants.EIGEN5C_EARTH_MU, earth.getBodyFrame()));
             case "de Sitter" -> new Both(Force.deSitter(sun.getGM()), new DeSitterRelativity(CelestialBodyFactory.getEarth(), sun));
