@@ -20,7 +20,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Bytes of what Rust gets for each observation. */
     private static final long SIZE = 248;
@@ -145,15 +145,16 @@ public final class RustEstimation {
     /**
      * The counterpart of {@code SemiAnalyticalUnscentedKalmanEstimator} with a builder that propagates mean elements. Takes the measurements in the order of time.
      * @param guess its end is not used
+     * @param scale the position scale of the orbit factory (m)
      * @param covariance of the mean elements
      * @param noise what each measurement adds to it, unless {@code growing} is not null
      */
-    public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
+    public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment last = arena.allocate(64, 8), out = arena.allocate(480L * all.size(), 8), numbers = arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, java.util.stream.Stream.of(covariance, noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
             MemorySegment grows = growing == null ? MemorySegment.NULL : growing.write(arena);
-            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), observations(arena, all), numbers, first,
+            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, observations(arena, all), numbers, first,
                 grows, last, out);
             return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, last.asSlice(16, 48).toArray(JAVA_DOUBLE), rows(out, all.size(), 60));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }

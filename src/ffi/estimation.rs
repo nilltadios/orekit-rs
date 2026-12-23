@@ -167,7 +167,7 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &J
 /// The settings must be valid, `first` must point to 72 numbers, and `out` to 60 for each measurement.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, given: &Observations, spread: &[f64; 3], first: *const f64, growing: Option<&Growing>, last: &mut (Epoch, [f64; 6]), out: *mut [f64; 60]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, scale: f64, given: &Observations, spread: &[f64; 3], first: *const f64, growing: Option<&Growing>, last: &mut (Epoch, [f64; 6]), out: *mut [f64; 60]) -> i32 {
     let (matrices, out) = unsafe { (slice::from_raw_parts(first, 72), slice::from_raw_parts_mut(out, given.count)) };
     let matrices: Vec<Vec<f64>> = matrices.chunks(6).map(<[f64]>::to_vec).collect();
     for o in &mut *out { o.fill(f64::NAN); }
@@ -177,7 +177,7 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let model = MeanModel {
         forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
-        kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..6],
+        kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..6], scale,
         noise: growing.as_ref().map_or(Noise::Constant(&matrices[6..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
     };
     let result = model.filter(&observations, &self::spread(spread, 6), |i, f| {

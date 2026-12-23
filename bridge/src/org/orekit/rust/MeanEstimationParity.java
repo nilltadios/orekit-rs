@@ -30,7 +30,7 @@ public final class MeanEstimationParity {
     static final Frame GCRF = FramesFactory.getGCRF();
 
     /** The {@code world} makes the measurements for Orekit, which changes their order. */
-    record Case(Job guess, PropagationType kind, List<Plan> plans, Function<Plan, ObservedMeasurement<?>> java, List<Observation> rust, double[][] covariance, double[][] noise, Growing growing, Spread spread) { }
+    record Case(Job guess, double scale, PropagationType kind, List<Plan> plans, Function<Plan, ObservedMeasurement<?>> java, List<Observation> rust, double[][] covariance, double[][] noise, Growing growing, Spread spread) { }
 
     /** Always the same steps. */
     record Steps(Settings set, Job job) implements ODEIntegratorBuilder {
@@ -84,14 +84,14 @@ public final class MeanEstimationParity {
         double[] local = new double[6];
         for (int j = 0; j < 6; j++) local[j] = error * (j < 3 ? e[0] : Math.sqrt(set.mu() / e[0]));
         var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), real.reflection(), real.dragArea(), real.dragCoefficient());
-        return new Case(guess, i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
+        return new Case(guess, Math.pow(10, 2 * r.nextDouble()), i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
             i % 3 == 2 ? EstimationParity.growing(r, local) : null, r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()));
     }
 
     /** As {@link MeanFiltered}, with the code 1 if Orekit throws. */
     static MeanFiltered orekit(Case c, Settings set, List<DSSTForceModel> models) {
         Mean m = c.guess.start();
-        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(MeanElementsParity.orbit(m), 1, PositionAngleType.MEAN), new Steps(set, c.guess), PropagationType.MEAN, c.kind);
+        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(MeanElementsParity.orbit(m), c.scale, PositionAngleType.MEAN), new Steps(set, c.guess), PropagationType.MEAN, c.kind);
         builder.setMass(m.mass());
         for (var f : models) builder.addForceModel(f);
         var spread = c.spread.alpha() == 0 ? new JulierUnscentedTransform(6, c.spread.kappa()) : new MerweUnscentedTransform(6, c.spread.alpha(), c.spread.beta(), c.spread.kappa());
@@ -114,7 +114,7 @@ public final class MeanEstimationParity {
     record Result(long values, long bad, int missing, boolean thrown, int code, String text) { }
 
     static Result compared(RustContext ctx, Settings set, Case c, String name, int i, List<DSSTForceModel> models) {
-        MeanFiltered java = orekit(c, set, models), rust = RustEstimation.filterMean(ctx, set.elements(c.kind, PropagationType.MEAN), c.guess, c.rust, c.spread, c.covariance, c.noise, c.growing);
+        MeanFiltered java = orekit(c, set, models), rust = RustEstimation.filterMean(ctx, set.elements(c.kind, PropagationType.MEAN), c.guess, c.scale, c.rust, c.spread, c.covariance, c.noise, c.growing);
         var text = new StringBuilder();
         long values = 0, bad = 0;
         int missing = 0;

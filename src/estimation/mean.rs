@@ -2,7 +2,7 @@
 use super::filter::{add, Filtered, Matrix};
 use super::{Noise, Observation, Spread, Unfit};
 use crate::covariance::Place;
-use crate::dsst::{Elements, Forces, Kind, Mean, Orbit, ShortPeriods, State};
+use crate::dsst::{Elements, Forces, Kind, Mean, Orbit, State};
 use crate::math::fast::powi;
 use crate::math::matrix::{dot, identity};
 use crate::measurements::Satellite;
@@ -13,7 +13,9 @@ use crate::time::Epoch;
 /// What is known before the measurements: how mean elements change, the elements (mean or osculating) and mass at some date, the covariance of the mean elements, and what each measurement adds to it.
 /// The noise that grows is about elements with the mean longitude.
 #[derive(Clone, Copy)]
-pub struct MeanModel<'a> { pub forces: Forces<'a>, pub steps: Steps<7>, pub start: Epoch, pub kind: Kind, pub state: State, pub covariance: &'a [Vec<f64>], pub noise: Noise<'a> }
+pub struct MeanModel<'a> { pub forces: Forces<'a>, pub steps: Steps<7>, pub start: Epoch, pub kind: Kind, pub state: State, pub covariance: &'a [Vec<f64>], pub noise: Noise<'a>,
+    /// Size of a small change of the position (m), which decides about the last digits of the result.
+    pub scale: f64 }
 
 /// After a measurement.
 #[derive(Clone, Debug)]
@@ -44,24 +46,34 @@ impl MeanModel<'_> {
         let mut mean = Mean::new(self.forces, self.kind, self.start, &self.state).map_err(Unfit::Propagation)?;
         let mut filter = MeanFilter { model: self, spread, point: vec![0.0; 6], covariance: self.covariance.to_vec(), count: 0, last: (self.start, mean.state()[0]) };
         mean.advance(first, &self.steps).map_err(Unfit::Propagation)?;
-        let (mut order, mut failed, mut found) = (order.into_iter().peekable(), None, self.start_elements());
+        let (mut order, mut failed, scales) = (order.into_iter().peekable(), None, self.scales());
+        let (mut date, mut nominal, mut found) = (self.start, first_six(&self.state), first_six(&self.state));
         mean.walk(first.shifted(last.since(first).next_up()), &self.steps, |end, short, at| {
             while let Some(i) = order.next_if(|&i| observations[i].date < end) {
-                let (date, y, slope) = at(observations[i].date);
-                let six = |y: State| std::array::from_fn(|i| y[i]);
-                let nominal = Nominal { date, elements: six(y), rates: six(slope), terms: terms(short, date, &y) };
-                match filter.update(&observations[i], &nominal) { Ok(f) => output(i, f), Err(e) => { failed = Some(e); return false } }
-                found = (date, std::array::from_fn(|i| nominal.elements[i] + filter.point[i]));
+                let (y, slope);
+                (date, y, slope) = at(observations[i].date);
+                (nominal, found) = (first_six(&y), first_six(&y));
+                let now = Nominal { date, elements: nominal, rates: first_six(&slope), terms: short.differences(date, &Orbit::mean(&y)) };
+                match filter.update(&observations[i], &now) { Ok(f) => output(i, f), Err(e) => { failed = Some(e); return false } }
             }
+            // Orekit does so after each step, thus once more after a step without measurements at the end (NEW-5 in docs/UPSTREAM-FINDINGS.md)
+            for (x, correction) in found.iter_mut().zip(&filter.point) { *x += correction; }
             true
         }).map_err(Unfit::Propagation)?;
-        failed.map_or(Ok(found), Err)
+        // Orekit scales the difference and back
+        failed.map_or(Ok((date, std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])))), Err)
     }
 
-    fn start_elements(&self) -> (Epoch, Elements) { (self.start, std::array::from_fn(|i| self.state[i])) }
+    /// How much each element changes with the position and a velocity that fits.
+    fn scales(&self) -> Elements {
+        let (orbit, mu) = (Equinoctial::new(first_six(&self.state), Anomaly::Mean), self.forces.mu);
+        let (p, v) = orbit.position_velocity(mu);
+        let speed = mu * self.scale / (v.norm() * p.norm_sq());
+        orbit.jacobian(Anomaly::True, mu, p, v).matrix().map(|row| row.iter().enumerate().fold(0.0, |sum, (i, x)| sum + x.abs() * if i < 3 { self.scale } else { speed }))
+    }
 }
 
-fn terms(short: &ShortPeriods, date: Epoch, y: &State) -> Elements { short.differences(date, &Orbit::mean(y)) }
+fn first_six(y: &State) -> Elements { std::array::from_fn(|i| y[i]) }
 
 impl MeanFilter<'_> {
     fn update(&mut self, o: &Observation, nominal: &Nominal) -> Result<MeanFiltered, Unfit> {
