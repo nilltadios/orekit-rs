@@ -34,6 +34,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
+  # each of the many models is drawn rarely, and a delay by a station below the horizon, which is no number, needs parameters of a clock that are to be found
+  [[ $test == Correction && $2 =~ constant|spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||let\ axes|0\.11 ]] && cases=1000
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000

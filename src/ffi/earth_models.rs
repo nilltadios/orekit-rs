@@ -121,7 +121,7 @@ pub unsafe extern "C" fn orekit_rs_ionosphere_partials(given: &Given, radius: f6
     let earth = Ellipsoid { radius, flattening };
     let (d, s, f) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(satellites, n), slice::from_raw_parts(fixed, n)) };
     fill(unsafe { slice::from_raw_parts_mut(values, n) }, threads, |i| source.delay(&earth, d[i], [Vector3::new(s[i][0][0], s[i][1][0], s[i][2][0]), f[i]], frequency).unwrap_or(f64::NAN));
-    fill(unsafe { slice::from_raw_parts_mut(partials, n) }, threads, |i| source.delay_with_derivatives(&earth, d[i], Triple(s[i].map(gradient)), f[i], frequency).map_or([f64::NAN; 8], row));
+    fill(unsafe { slice::from_raw_parts_mut(partials, n) }, threads, |i| source.delay_with_derivatives(&earth, d[i], Triple(s[i].map(gradient)), f[i], frequency).filter(|(g, _)| !g.v.is_nan()).map_or([f64::NAN; 8], row));
     0
 }
 
