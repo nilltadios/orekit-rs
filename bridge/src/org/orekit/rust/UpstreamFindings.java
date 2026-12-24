@@ -2777,15 +2777,20 @@ public final class UpstreamFindings {
         CelestialBody earth = CelestialBodyFactory.getEarth(), moon = CelestialBodyFactory.getMoon();
         Frame around = moon.getInertiallyOrientedFrame();
         var state = new SpacecraftState(new AbsolutePVCoordinates(around, date, new PVCoordinates(new Vector3D(3e6, 1e5, 2e5), new Vector3D(-50, 1200, 300))));
-        for (CelestialBody target : List.of(earth, moon)) {
+        var flat = new SpacecraftState(new AbsolutePVCoordinates(around, date, new PVCoordinates(new Vector3D(3e6, 1e5, 0), new Vector3D(-50, 1200, 0))));
+        var detectors = new LinkedHashMap<String, EventDetector>();
+        detectors.put("an AlignmentDetector for the Earth", new org.orekit.propagation.events.AlignmentDetector(60, 1e-6, earth, 0.5).withHandler(new ContinueOnEvent()));
+        detectors.put("an AlignmentDetector for the Moon", new org.orekit.propagation.events.AlignmentDetector(60, 1e-6, moon, 0.5).withHandler(new ContinueOnEvent()));
+        detectors.put("a NodeDetector in the plane of the motion", new org.orekit.propagation.events.NodeDetector(around).withHandler(new ContinueOnEvent()));
+        for (var detector : detectors.entrySet()) {
             var p = withoutCenter(around, new SingleBodyAbsoluteAttraction(moon));
-            p.setInitialState(state);
-            p.addEventDetector(new org.orekit.propagation.events.AlignmentDetector(60, 1e-6, target, 0.5).withHandler(new ContinueOnEvent()));
+            p.setInitialState(detector.getKey().startsWith("a Node") ? flat : state);
+            p.addEventDetector(detector.getValue());
             Thread run = new Thread(() -> p.propagate(date.shiftedBy(600)));
             run.setDaemon(true);
             run.start();
             run.join(5000);
-            System.out.println("NEW-1 600 s around the Moon with an AlignmentDetector for the " + target.getName() + ": " + (run.isAlive() ? "still running after 5 s" : "finished"));
+            System.out.println("NEW-1 600 s around the Moon with " + detector.getKey() + ": " + (run.isAlive() ? "still running after 5 s" : "finished"));
         }
 
         for (boolean own : new boolean[] {false, true}) for (boolean derivatives : new boolean[] {false, true}) {

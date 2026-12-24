@@ -140,7 +140,7 @@ moves. `EpochDerivativesEquations` gives that with `ThirdBodyAttractionEpoch`, b
 
 **NEW-1. A propagation does not end with an `AlignmentDetector` for a body at the origin of the frame.** In a frame around the Moon without a central body, 600 s with a detector for the
 Moon itself are still running after 5 s, while one for the Earth finishes. The direction to such a body is a zero vector, so the function is always 0, and `EventState.reinitializeBegin` moves the start by
-half the threshold until it is not (as in F77).
+half the threshold until it is not (as in F77). The same happens with a `NodeDetector` for motion that stays in its plane.
 
 **NEW-2. Empirical accelerations with an attitude of their own have no derivatives without an orbit.** `ParametricAcceleration` with an attitude provider works with `AbsolutePVCoordinates`, but with
 `EpochDerivativesEquations` or `setupMatricesComputation` the propagation ends with "orbit not defined, state rather contains an absolute position-velocity-acceleration".

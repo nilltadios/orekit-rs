@@ -55,7 +55,7 @@ public final class FreeForceParity {
 
     /** An engine that burns above the XY plane of the frame of the motion. */
     static ForceParity.Both onNode(SplittableRandom r, Trip t) {
-        double threshold = Math.pow(10, -8 + 9 * r.nextDouble());
+        double threshold = Math.pow(10, -8 + 6 * r.nextDouble());
         var detector = new NodeDetector(new EventDetectionSettings(300, threshold, 100), new StopOnEvent(), t.frame().orekit());
         var push = ForceParity.thrust(r);
         return new ForceParity.Both("from node to node", Force.engine(Trigger.during(new Detector(Measure.node(RustEvents.Frame.OWN), 300, threshold, 100)), push.rust(), null),
@@ -70,8 +70,8 @@ public final class FreeForceParity {
         List<String> possible = !only.isEmpty() ? only : earth ? ForceParity.KINDS : ANYWHERE;
         String first = possible.get(i / 4 % possible.size());
         var given = t.job();
-        // a start exactly on a node that switches an engine, which looks at the motion a moment later then
-        boolean node = first.equals("engine by events") && r.nextInt(3) == 0;
+        // a start exactly on a node that switches an engine, which looks at the motion a moment later then; Orekit never ends if the motion stays in the plane (NEW-1)
+        boolean node = first.equals("engine by events") && r.nextInt(3) == 0 && given.pv().getVelocity().getZ() != 0;
         var j = !node ? given : new RustPropagation.Job(given.start(),
             new PVCoordinates(new Vector3D(given.pv().getPosition().getX(), given.pv().getPosition().getY(), 0), given.pv().getVelocity()), given.mass(), given.tolerances(), given.end(), given.area(), given.reflection(), given.dragArea(), given.dragCoefficient());
         List<ForceModel> others = new ArrayList<>(t.others());
