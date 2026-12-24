@@ -29,7 +29,7 @@ try() { # test, file, text to replace (must occur once), new text
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases=2000
   # these show only in one of some hundred filters
-  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
+  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal|\*\ 0\.0\ \+ ]] && cases=200
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
@@ -311,7 +311,7 @@ try MeanEstimation $m "-1.5 * o.date" "-1.5000001 * o.date"
 try MeanEstimation $m "powi(self.last.1, 5)" "powi(nominal.elements[0], 5)"
 try MeanEstimation $m "observations[i].date < end" "observations[i].date < end.shifted(-60.0)"
 try MeanEstimation $m "Way::Unscented(_) => *x + self.point[i]" "Way::Unscented(_) => nominal[i] + self.point[i]"
-try MeanEstimation $m "nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])" "found[i]"
+try MeanEstimation $m "nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])" "nominal[i]"
 try MeanEstimation $m "orbit.jacobian(Anomaly::True, mu" "orbit.jacobian(Anomaly::Mean, mu"
 try MeanEstimation $m "self.count + 1, Some(&deviations)" "self.count, Some(&deviations)"
 try MeanEstimation $m "acceleration: orbit.acceleration(mu, &nominal.rates)" "acceleration: orbit.acceleration(mu, &[0.0; 6])"
@@ -331,12 +331,12 @@ try MeanEstimation $m "+ change.terms[i][j]" "+ change.terms[j][i]"
 try MeanEstimation $m "fold(orbit, |o, &dt| o.shifted(mu, dt))" "fold(orbit, |o, _| o)"
 e=src/measurements/ellipse.rs
 try MeanEstimation $e "let a = r / (-energy + number(2.0));" "let a = (-energy + number(2.0)).inverse() * r;"
-try MeanEstimation $e "(x - d * z * wx) / r" "(x - z * d * wx) / r"
+try MeanEstimation $e "(x - d * z * wx) / r" "(x - d * (z * wx)) / r"
 try MeanEstimation $e "a * (f * c + g * s) / r" "a * ((f * c + g * s) / r)"
 try MeanEstimation $e "+ rate * dt" "+ rate * dt.v"
 try MeanEstimation $e "(one - (ex2 + ey2)).sqrt()" "(one - ex2 - ey2).sqrt()"
 try MeanEstimation $e "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
-try MeanEstimation src/measurements/partials.rs "elements: Some(e.shifted(first)?), date" "elements: Some(if first.v == 0.0 { e } else { e.shifted(first)? }), date"
+try MeanEstimation src/measurements/partials.rs "elements: Some(e.shifted(first)?), date" "elements: Some(e), date"
 try MeanEstimation $m "+ elements[2] * elements[2] >= 1.0" "+ elements[2] * elements[2] >= 1e9"
 try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satellite, 0).by_position()" "Orbit::of(&satellite, 0)"
 try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
@@ -345,7 +345,7 @@ try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.st
 f=src/dsst.rs
 try MeanPartials $f "|| q2 + p2 + one)" "|| one + q2 + p2)"
 try MeanPartials $f "|| (x.a / radius).inverse())" "|| T::constant(radius) / x.a)"
-try MeanPartials $f "(x.a.abs().inverse() * mu).sqrt() / x.a.abs() * (r2 * r2)" "x.mean_motion(mu) * (r2 * r2)"
+try MeanPartials $f "x.a.abs() * (r2 * r2) * 0.75" "x.a.abs() * (r2 * r2 * 0.75)"
 try MeanPartials $f "add(newtonian(&x, self.forces.mu));" ""
 f=src/dsst/zonal.rs
 try MeanPartials $f "|| last + by_a + by_e)" "|| by_a + by_e + last)"
