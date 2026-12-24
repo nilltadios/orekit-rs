@@ -145,8 +145,6 @@ impl Forces<'_> {
     pub(crate) fn acceleration(&self, date: Epoch, y: &State, work: &mut Work) -> Vector3 { self.add_accelerations(date, y, work, &mut (), Vector3::ZERO) }
 
     /// Time derivative of a GCRF state.
-    pub fn derivative(&self, date: Epoch, y: &State, work: &mut Work) -> State { self.derivative_along(date, y, work, &mut ()) }
-
     fn derivative_along(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along) -> State {
         let a = self.add_accelerations(date, y, work, along, Vector3::ZERO);
         along.central(Vector3::new(y[0], y[1], y[2]), self.mu);
@@ -359,7 +357,7 @@ impl<'a> Motion<'a, '_> {
     #[allow(clippy::type_complexity)]
     fn watcher(&mut self, source: &Source, y: &State) -> Option<(&mut Watching<'a>, usize, Option<State>, Option<f64>)> {
         let &Source::More(_, i, k) = source else { return None };
-        if self.watchers[i].is_none() { return None; }
+        self.watchers[i].as_ref()?;
         let (y, a) = self.cartesian(y).unzip();
         Some((self.watchers[i].as_mut()?, k, y, a.flatten()))
     }
@@ -377,6 +375,7 @@ impl<'a> Motion<'a, '_> {
 /// Propagates `state` from `start` to `end`. `output` receives the index and state for each date in `wanted`,
 /// which must go from `start` towards `end`. All states are in `variables`. In elements, Orekit may fail where this does
 /// not: it also evaluates forces at points that this integrator can leave out, and refuses elements out of range there.
+#[allow(clippy::too_many_arguments)]
 pub fn propagate(forces: &Forces, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
     propagate_watching(forces, variables, start, state, end, steps, wanted, output, None)

@@ -1,6 +1,6 @@
 //! Orbits that also know how their elements change, as Orekit's `Orbit`: when forces other than the attraction of the
 //! central body act, the rates of the elements hold their acceleration.
-use super::smooth::{anomaly, argument, ellipse_ahead, hyperbola_ahead, Origin, Smooth};
+use super::smooth::{anomaly, argument, kepler_ahead, Origin, Smooth};
 use super::{cartesian, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Partials};
 use crate::frames::dual::{Dual, Timed};
 use crate::math::fast::{atan, pow, sin_cos, tan};
@@ -412,26 +412,6 @@ impl Orbit {
         let ([a, b, c], [d, e, f]) = (q.0, w.0);
         Some([a, b, c, d, e, f].map(|x| x.d))
     }
-}
-
-/// Two-body motion with numbers that carry derivatives.
-fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, dt: f64) -> Option<(Triple<T>, Triple<T>)> {
-    let r = p.norm();
-    let a = r / (-(r * v.norm_sq() / mu)).plus(2.0);
-    let open = a.value() < 0.0;
-    let size = if open { -a } else { a };
-    let sigma = p.dot(v) / mu.sqrt();
-    let c0 = (-(r / a)).plus(1.0);
-    let s0 = sigma / size.sqrt();
-    let mean = (mu / (size * size * size)).sqrt() * dt;
-    let (s, c) = if open { hyperbola_ahead(s0, c0, mean)?.sinh_cosh() } else { ellipse_ahead(s0, c0, mean)?.sin_cos() };
-    let rest = (-c).plus(1.0);
-    let f = (-(a / r * rest)).plus(1.0);
-    let g = a * sigma / mu.sqrt() * rest + r * (size / mu).sqrt() * s;
-    let q = Triple::combine([f, g], [p, v]);
-    let r1 = q.norm();
-    let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), (-(a / r1 * rest)).plus(1.0));
-    Some((q, Triple::combine([df, dg], [p, v])))
 }
 
 /// Rates of the semi-major axis and the inclination vector.

@@ -3,7 +3,7 @@
 use super::{Anomaly, A, B};
 use crate::frames::dual::{Dual, Timed};
 use crate::math::fast::{asinh, cbrt, cosh, sinh, sinh_cosh, tanh};
-use crate::math::gradient::Gradient;
+use crate::math::gradient::{Gradient, Real, Triple};
 use std::f64::consts::{PI, TAU};
 
 /// Numbers with first derivatives.
@@ -211,7 +211,7 @@ fn solve<T: Smooth>(mut x: T, step: impl Fn(T) -> T) -> Option<T> {
 }
 
 /// Change of the eccentric anomaly of an ellipse for a change of its mean anomaly.
-pub(crate) fn ellipse_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
+fn ellipse_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
     solve(mean, |x| {
         let (s, c) = x.sin_cos();
         (x + s0 * (-c).plus(1.0) - c0 * s - mean).over((s0 * s - c0 * c).plus(1.0))
@@ -219,7 +219,7 @@ pub(crate) fn ellipse_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
 }
 
 /// The same for a hyperbola.
-pub(crate) fn hyperbola_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
+fn hyperbola_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
     /// Largest hyperbolic sine to start from.
     const LARGEST: f64 = 1.0e3;
     let start = mean.sinh();
@@ -228,4 +228,24 @@ pub(crate) fn hyperbola_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
         let c = (s * s).plus(1.0).root();
         (s.asinh() + s0 * (-c).plus(1.0) - c0 * s + mean).over(c.inverse() - (s0 * s).over(c) - c0)
     }).map(T::asinh)
+}
+
+/// Two-body motion with numbers that carry derivatives.
+pub(crate) fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, dt: f64) -> Option<(Triple<T>, Triple<T>)> {
+    let r = p.norm();
+    let a = r / (-(r * v.norm_sq() / mu)).plus(2.0);
+    let open = a.value() < 0.0;
+    let size = if open { -a } else { a };
+    let sigma = p.dot(v) / mu.sqrt();
+    let c0 = (-(r / a)).plus(1.0);
+    let s0 = sigma / size.sqrt();
+    let mean = (mu / (size * size * size)).sqrt() * dt;
+    let (s, c) = if open { hyperbola_ahead(s0, c0, mean)?.sinh_cosh() } else { ellipse_ahead(s0, c0, mean)?.sin_cos() };
+    let rest = (-c).plus(1.0);
+    let f = (-(a / r * rest)).plus(1.0);
+    let g = a * sigma / mu.sqrt() * rest + r * (size / mu).sqrt() * s;
+    let q = Triple::combine([f, g], [p, v]);
+    let r1 = q.norm();
+    let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), (-(a / r1 * rest)).plus(1.0));
+    Some((q, Triple::combine([df, dg], [p, v])))
 }

@@ -247,7 +247,7 @@ fn section(line: &str, number: char) -> Option<&str> {
     (capitals(first) && capitals(second) && third.starts_with(|c: char| c.is_ascii_uppercase())).then_some(title)
 }
 
-fn title<'a>(line: &'a str) -> &'a str { if line.starts_with(BLANK) { line.trim_start_matches(BLANK) } else { "" } }
+fn title(line: &str) -> &str { if line.starts_with(BLANK) { line.trim_start_matches(BLANK) } else { "" } }
 
 fn starts_final_values(line: &str) -> bool { ["Final values", "Final Bulletin B values"].iter().any(|t| title(line).starts_with(t)) }
 

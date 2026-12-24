@@ -549,7 +549,7 @@ impl BiasReader<'_> {
         if !station.is_empty() && satellite.prn != -1 { return Err("a bias of both a satellite and a station"); }
         let differential = kind == "DSB";
         let [signal, other] = signals;
-        let other = Some(other).filter(|_| differential);
+        let other = differential.then_some(other);
         let key = (differential, satellite, [station.clone(), signal.clone(), other.clone().unwrap_or_default()]);
         let i = *self.index.entry(key).or_insert(self.file.series.len());
         if i == self.file.series.len() { self.file.series.push(BiasSeries { satellite, station, signal, other, biases: Vec::new() }); }

@@ -27,3 +27,25 @@ incremental = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(orekit_rs_portable)"] }
+
+# What clippy would write otherwise, but is meant so here.
+[lints.clippy]
+# arithmetic with the operations, the constants and the comparisons with NaN of the Java code
+approx_constant = "allow"
+excessive_precision = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+assign_op_pattern = "allow"
+misrefactored_assign_op = "allow"
+manual_is_multiple_of = "allow"
+manual_range_contains = "allow"
+suspicious_arithmetic_impl = "allow"
+# formulas with indices
+needless_range_loop = "allow"
+# names, types and tables that read well
+should_implement_trait = "allow"
+wrong_self_convention = "allow"
+misnamed_getters = "allow"
+new_without_default = "allow"
+type_complexity = "allow"
+large_enum_variant = "allow"
+match_overlapping_arm = "allow"

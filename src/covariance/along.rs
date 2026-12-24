@@ -128,6 +128,7 @@ pub fn kepler(r: Reference, start: &Orbit, date: Epoch, dates: &[Epoch], out: &m
     debug_assert!(done.is_ok());
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Rejected> {
     let k = start.keplerian().ok_or(Rejected::NotElliptic)?;
     let model = if osculating { BrouwerLyddane::from_osculating(date, k, start.mu, field, m2, BrouwerLyddane::SEARCH) } else { BrouwerLyddane::from_mean(date, k, field, m2) }?;

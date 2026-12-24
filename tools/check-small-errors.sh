@@ -1396,7 +1396,7 @@ try Matrices $m "fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }" "fn o
 try Matrices $m "Self(self.0 * b.0.inverse())" "Self(self.0 / b.0)"
 try Matrices $m "if N == 7 { Gradient::variable(6, m2) } else { number(m2) }" "number(m2)"
 try Matrices $m "let (s, c) = if h.v == 0.0 { node.sin_cos() } else { (hy / h, hx / h) };" "let (s, c) = node.sin_cos();"
-try Matrices $m "let sigma = p.dot(v) / mu.sqrt();" "let sigma = p.dot(v) * mu.sqrt().inverse();"
+try Matrices src/orbits/smooth.rs "let sigma = p.dot(v) / mu.sqrt();" "let sigma = p.dot(v) * mu.sqrt().inverse();"
 try Matrices src/orbits/smooth.rs "const LARGEST: f64 = 1.0e3;" "const LARGEST: f64 = 1.0e2;"
 m=src/analytical/partials/brouwer_lyddane.rs
 try Matrices $m "let w22 = over(open * ecf.plus(2.0), n2);" "let w22 = open * ecf.plus(2.0) / n2;"

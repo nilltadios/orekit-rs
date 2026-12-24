@@ -82,7 +82,7 @@ impl<'a> Tesseral<'a> {
     /// The indices s for a resonance, in the order of the sum.
     fn range(&self, j: i32) -> Vec<i32> {
         let degree = self.field.degree as i32;
-        (0..=(self.e_powers + j).min(degree)).flat_map(|s| [Some(s), Some(-s).filter(|_| s > 0 && s <= (self.e_powers - j).min(degree))]).flatten().collect()
+        (0..=(self.e_powers + j).min(degree)).flat_map(|s| [Some(s), (s > 0 && s <= (self.e_powers - j).min(degree)).then_some(-s)]).flatten().collect()
     }
 
     fn add_hansen(&mut self, s: i32, j: i32, m: i32) {
@@ -136,7 +136,7 @@ impl<'a> Tesseral<'a> {
         let (degree, order) = (self.field.degree as i32, self.field.order as i32);
         self.angles().into_iter().flat_map(|(m, j)| {
             let last = if j == 0 { 4.min(degree - 2) } else { 4.min(order) };
-            let range: Vec<i32> = (0..=last).flat_map(|s| [Some(s), Some(-s).filter(|_| s > 0)]).flatten().collect();
+            let range: Vec<i32> = (0..=last).flat_map(|s| [Some(s), (s > 0).then_some(-s)]).flatten().collect();
             let Some(sums) = self.sum(m, j, &range, &place) else { return [[x.a * f64::NAN; 6]; 2] };
             let [c, s] = [0, 1].map(|i| place.rates(sums.map(|u| u[i]), false));
             let time = (n * j as f64 - T::constant(m as f64 * self.rate)).inverse();

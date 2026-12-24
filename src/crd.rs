@@ -296,7 +296,7 @@ impl Configuration {
             });
         }
         // the serial number of the timer
-        if let (3, Some(Value::Text(t))) = (kind, values.get_mut(3)) { if t.eq_ignore_ascii_case("NaN") { *t = "na".into(); } }
+        if let (3, Some(Value::Text(t))) = (kind, values.get_mut(3)) && t.eq_ignore_ascii_case("NaN") { *t = "na".into(); }
         Some(Self { kind, id: f.text(id)?, values })
     }
 }

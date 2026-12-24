@@ -10,9 +10,9 @@ pub(crate) mod moving;
 use super::{BrouwerLyddane, EcksteinHechler, Rejected, Search, Zonal};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
-use crate::math::gradient::{Gradient, Real, Triple};
+use crate::math::gradient::{Gradient, Triple};
 use crate::math::Vector3;
-use crate::orbits::smooth::{anomaly, argument, ellipse_ahead, hyperbola_ahead, Origin, Smooth};
+use crate::orbits::smooth::{anomaly, argument, kepler_ahead, Origin, Smooth};
 use crate::orbits::Anomaly;
 use crate::time::Epoch;
 use std::f64::consts::{PI, TAU};
@@ -69,26 +69,6 @@ pub(crate) fn rows<const N: usize>(start: &Start, dates: &[Epoch], out: &mut [Ro
         }
         *out = rows;
     }
-}
-
-/// Two-body motion with numbers that carry derivatives.
-fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, dt: f64) -> Option<(Triple<T>, Triple<T>)> {
-    let r = p.norm();
-    let a = r / (-(r * v.norm_sq() / mu)).plus(2.0);
-    let open = a.value() < 0.0;
-    let size = if open { -a } else { a };
-    let sigma = p.dot(v) / mu.sqrt();
-    let c0 = (-(r / a)).plus(1.0);
-    let s0 = sigma / size.sqrt();
-    let mean = (mu / (size * size * size)).sqrt() * dt;
-    let (s, c) = if open { Smooth::sinh_cosh(hyperbola_ahead(s0, c0, mean)?) } else { ellipse_ahead(s0, c0, mean)?.sin_cos() };
-    let rest = (-c).plus(1.0);
-    let f = (-(a / r * rest)).plus(1.0);
-    let g = a * sigma / mu.sqrt() * rest + r * (size / mu).sqrt() * s;
-    let q = Triple::combine([f, g], [p, v]);
-    let r1 = q.norm();
-    let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), (-(a / r1 * rest)).plus(1.0));
-    Some((q, Triple::combine([df, dg], [p, v])))
 }
 
 /// Position and velocity.
