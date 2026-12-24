@@ -751,6 +751,10 @@ public final class CcsdsParity {
             for (int i = 0; i < 3; i++) s.append(10 * i).append(random.doubles(c.getUnits().size(), 0, 1e-3).mapToObj(v -> " " + v).collect(Collectors.joining())).append('\n');
             s.append("COV_STOP\n");
         }
+        s.append("AD_START\nATTITUDE_STATES = QUATERNION\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\n");
+        for (String key : List.of("SIGMA_U", "SIGMA_V", "RATE_PROCESS_NOISE_STDDEV")) if (random.nextInt(4) > 0) s.append(key + " = " + random.nextDouble(1e-5) + "\n");
+        s.append("SENSOR_START\nSENSOR_NUMBER = 1\nSENSOR_USED = AST1\nNUMBER_SENSOR_NOISE_COVARIANCE = 2\nSENSOR_NOISE_STDDEV = " + random.nextDouble() + " " + random.nextDouble()
+            + "\nSENSOR_FREQUENCY = " + random.nextDouble(20) + "\nSENSOR_STOP\nAD_STOP\n");
         return new Input(Kind.ACM, "made-up", s.toString().getBytes(StandardCharsets.UTF_8));
     }
 
