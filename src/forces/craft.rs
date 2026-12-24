@@ -9,22 +9,32 @@ use std::f64::consts::PI;
 /// The shape of a satellite, for light.
 #[derive(Clone)]
 pub enum Craft<'a> {
-    /// A sphere, by its cross section (m^2) times the factor for reflected light.
-    Sphere(f64),
+    /// A sphere: a factor for the whole effect, its cross section (m^2) and what light does there.
+    Sphere { factor: f64, area: f64, surface: Surface },
     Panels(Panels<'a>),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Surface {
+    /// `IsotropicRadiationSingleCoefficient`.
+    Single { reflection: f64 },
+    /// `IsotropicRadiationClassicalConvention`: coefficients of absorption and of specular reflection.
+    Classical { absorption: f64, specular: f64 },
+    /// `IsotropicRadiationCNES95Convention`: the specular part is a share of what is not absorbed.
+    Cnes95 { absorption: f64, specular: f64 },
 }
 
 /// The shape of a satellite, for air.
 #[derive(Clone)]
 pub enum Hull<'a> {
-    /// Cross section (m^2) and drag coefficient (`IsotropicDrag`).
-    Sphere { area: f64, coefficient: f64 },
+    /// A factor for the whole effect, cross section (m^2) and drag coefficient (`IsotropicDrag`).
+    Sphere { factor: f64, area: f64, coefficient: f64 },
     Panels(Panels<'a>),
 }
 
 /// `BoxAndSolarArraySpacecraft`: panels that do not shade each other, and a factor for their whole effect.
 #[derive(Clone)]
-pub struct Panels<'a> { panels: Vec<Panel<'a>>, factor: f64 }
+pub struct Panels<'a> { pub(crate) panels: Vec<Panel<'a>>, pub(crate) factor: f64 }
 
 #[derive(Clone, Copy)]
 pub struct Panel<'a> {
@@ -57,7 +67,7 @@ impl<'a> Facing<'a> {
         Self::Turning { rate, date, x: y.cross(axis).normalize(), y }
     }
 
-    fn normal(&self, s: &Satellite) -> Vector3 {
+    pub(super) fn normal(&self, s: &Satellite) -> Vector3 {
         match self {
             Self::Fixed(normal) => *normal,
             Self::At { axis, body, ephemeris } => {
@@ -144,23 +154,25 @@ impl<'a> Panels<'a> {
     }
 }
 
-impl Craft<'_> {
-    /// `IsotropicRadiationSingleCoefficient`.
-    pub fn sphere(area: f64, reflection: f64) -> Self { Self::Sphere(area * reflection) }
-    /// `IsotropicRadiationClassicalConvention`: coefficients of absorption and of specular reflection.
-    pub fn classical(area: f64, absorption: f64, specular: f64) -> Self { Self::Sphere(area * (1.0 + 4.0 * (1.0 - absorption - specular) / 9.0)) }
-    /// `IsotropicRadiationCNES95Convention`: the specular part is a share of what is not absorbed.
-    pub fn cnes95(area: f64, absorption: f64, specular: f64) -> Self {
-        Self::Sphere(area * (1.0 + 4.0 * (1.0 - absorption) * (1.0 - specular) / 9.0))
+impl Surface {
+    /// The force on a cross section of 1 m^2 over the pressure.
+    fn push(&self) -> f64 {
+        match self {
+            Self::Single { reflection } => *reflection,
+            Self::Classical { absorption, specular } => 1.0 + 4.0 * (1.0 - absorption - specular) / 9.0,
+            Self::Cnes95 { absorption, specular } => 1.0 + 4.0 * (1.0 - absorption) * (1.0 - specular) / 9.0,
+        }
     }
+}
 
+impl Craft<'_> {
     /// Whether it depends on the attitude.
     pub(super) fn turns(&self) -> bool { matches!(self, Self::Panels(_)) }
 
     /// Acceleration by a flux (N/m^2).
     pub(super) fn pushed(&self, s: &Satellite, flux: Vector3) -> Vector3 {
         match self {
-            Self::Sphere(k) => flux.scale(k / s.mass),
+            Self::Sphere { factor, area, surface } => flux.scale(factor * area * surface.push() / s.mass),
             Self::Panels(p) => p.lit(s, flux),
         }
     }
@@ -172,7 +184,7 @@ impl Hull<'_> {
     /// Acceleration by air of a density (kg/m^3) that moves past at a velocity.
     pub(super) fn pushed(&self, s: &Satellite, density: f64, wind: Vector3) -> Vector3 {
         match self {
-            Self::Sphere { area, coefficient } => wind.scale(wind.norm() * density * coefficient * area / (2.0 * s.mass)),
+            Self::Sphere { factor, area, coefficient } => wind.scale(wind.norm() * density * (factor * coefficient) * area / (2.0 * s.mass)),
             Self::Panels(_) if density.is_nan() => wind.scale(density),
             Self::Panels(p) => p.blown(s, density, wind),
         }

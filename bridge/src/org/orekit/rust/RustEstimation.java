@@ -3,11 +3,12 @@ package org.orekit.rust;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
-import java.util.stream.IntStream;
+import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.GeodeticPoint;
 import org.orekit.frames.LOFType;
 import org.orekit.rust.RustMeasurements.*;
+import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.time.*;
 import org.orekit.utils.PVCoordinates;
 
@@ -77,22 +78,26 @@ public final class RustEstimation {
 
     /**
      * What to look for besides the orbit, and how to integrate.
-     * @param drag whether to find the drag coefficient too, starting from that of the first guess
-     * @param reflection the same for the reflection coefficient
+     * @param parameters of the forces to find too, at most 8, starting from their values there or in the first guess; Orekit takes them in the order of their names
      * @param maneuvers with first guesses of their thrusts
-     * @param thrusts numbers of the burns among them whose thrust to find too, at most two
      * @param others first guess and scale of each number of the observations that is to be found: biases, terms of clocks, offsets of stations, ambiguities. Orekit sorts them by their names
      * @param scale position scale of the orbit factory (m)
      * @param tolerance error of the position allowed in a step, as given to {@code DormandPrince853IntegratorBuilder} (m)
      */
-    public record Model(boolean drag, boolean reflection, List<RustManeuvers.Maneuver> maneuvers, int[] thrusts, double[][] others, double scale, double tolerance) {
-        int parameters() { return (drag ? 1 : 0) + (reflection ? 1 : 0) + thrusts.length + others.length; }
+    public record Model(List<Parameter> parameters, List<RustManeuvers.Maneuver> maneuvers, double[][] others, double scale, double tolerance) {
+        /** Finds the drag coefficient, the reflection coefficient and the thrusts of some of the burns. */
+        public Model(boolean drag, boolean reflection, List<RustManeuvers.Maneuver> maneuvers, int[] thrusts, double[][] others, double scale, double tolerance) {
+            this(Stream.of(drag ? Stream.of(Parameter.DRAG_COEFFICIENT) : Stream.<Parameter>empty(), reflection ? Stream.of(Parameter.REFLECTION_COEFFICIENT) : Stream.<Parameter>empty(),
+                Arrays.stream(thrusts).mapToObj(Parameter::thrust)).flatMap(s -> s).toList(), maneuvers, others, scale, tolerance);
+        }
+
+        int unknown() { return parameters.size() + others.length; }
     }
 
     /**
      * @param iterations or why there is no result: -1 no propagation, -2 a signal cannot be followed, -3 the measurements do not
      * determine the orbit, -4 too many iterations, -5 no measurements, or unknown ones or effects, -6 the method is stuck
-     * @param parameters drag coefficient, reflection coefficient, thrusts and numbers of the observations, as far as they were looked for
+     * @param parameters those of the forces and numbers of the observations, as far as they were looked for
      * @param estimates six estimated values and six weighted residuals for each measurement, which are not numbers if it is left out
      * @param covariance of position, velocity and parameters, by rows
      */
@@ -104,12 +109,13 @@ public final class RustEstimation {
      * @param threshold of {@code setParametersConvergenceThreshold}
      */
     public static Fit fit(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Method method, double threshold, int maxIterations, int maxEvaluations) {
-        int n = all.size(), k = model.parameters();
+        int n = all.size(), k = model.unknown();
         int[] iterations = new int[1];
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + k + (6 + k) * (6 + k)), 8);
             var result = RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
                 iterations[0] = (int) FIT.invokeExact(c.handle, s, job, wanted, given, method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
+                if (iterations[0] == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
                 return 0;
             });
             double[] numbers = summary.toArray(JAVA_DOUBLE);
@@ -118,11 +124,11 @@ public final class RustEstimation {
     }
 
     /**
-     * A Kalman filter over the measurements in the given order. Gives after each one position, velocity and mass, the drag and
-     * reflection coefficients, thrusts and numbers of the observations as far as they are looked for, the covariance by rows, and the six values as predicted and as
+     * A Kalman filter over the measurements in the given order. Gives after each one position, velocity and mass, the parameters of the
+     * forces and numbers of the observations as far as they are looked for, the covariance by rows, and the six values as predicted and as
      * corrected; not numbers from where the filter fails.
      * @param spread null for an extended filter, or how an unscented one spreads its orbits
-     * @param covariance of the first guess: position, velocity, coefficients, thrusts, numbers of the observations
+     * @param covariance of the first guess: position, velocity, parameters, numbers of the observations
      * @param noise what each measurement adds to it
      */
     public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
@@ -173,18 +179,20 @@ public final class RustEstimation {
 
     /**
      * @param after what {@link #filter} gives
-     * @param smoothed by all measurements: position, velocity, coefficients, thrusts and numbers of the observations, and their covariance by rows, at the start and at each measurement; zeros if the filter fails
+     * @param smoothed by all measurements: position, velocity, parameters and numbers of the observations, and their covariance by rows, at the start and at each measurement; zeros if the filter fails
      */
     public record Smoothed(double[][] after, double[][] smoothed) { }
 
     private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing, boolean smooth) {
-        int k = model.parameters(), each = 19 + k + (6 + k) * (6 + k), smoothed = (6 + k) * (7 + k);
+        int k = model.unknown(), each = 19 + k + (6 + k) * (6 + k), smoothed = (6 + k) * (7 + k);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(8L * each * all.size(), 8), better = smooth ? arena.allocate(8L * smoothed * (all.size() + 1), 8) : MemorySegment.NULL;
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, IntStream.range(0, 2).mapToObj(i -> i == 0 ? covariance : noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
             MemorySegment numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa), grows = growing == null ? MemorySegment.NULL : growing.write(arena);
             RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                if ((int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, grows, out, better) == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
+                int bad = (int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, grows, out, better);
+                if (bad == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
+                if (bad == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
                 return 0;
             });
             return new Smoothed(rows(out, all.size(), each), smooth ? rows(better, all.size() + 1, smoothed) : null);
@@ -200,13 +208,12 @@ public final class RustEstimation {
         for (int i = 0; i < model.others.length; i++) MemorySegment.copy(model.others[i], 0, others, JAVA_DOUBLE, 16L * i, 2);
         wanted.set(JAVA_DOUBLE, 0, model.scale);
         wanted.set(JAVA_DOUBLE, 8, model.tolerance);
-        wanted.set(JAVA_INT, 16, model.drag ? 1 : 0);
-        wanted.set(JAVA_INT, 20, model.reflection ? 1 : 0);
-        wanted.set(JAVA_LONG, 24, model.others.length);
-        wanted.set(ADDRESS, 32, others);
-        wanted.set(JAVA_LONG, 40, model.maneuvers.size());
-        wanted.set(ADDRESS, 48, RustManeuvers.write(arena, List.of(model.maneuvers)));
-        for (int i = 0; i < 2; i++) wanted.set(JAVA_INT, 56 + 4 * i, i < model.thrusts.length ? model.thrusts[i] : -1);
+        wanted.set(JAVA_LONG, 16, model.parameters.size());
+        wanted.set(ADDRESS, 24, RustPartials.write(arena, model.parameters));
+        wanted.set(JAVA_LONG, 32, model.others.length);
+        wanted.set(ADDRESS, 40, others);
+        wanted.set(JAVA_LONG, 48, model.maneuvers.size());
+        wanted.set(ADDRESS, 56, RustManeuvers.write(arena, List.of(model.maneuvers)));
         return wanted;
     }
 

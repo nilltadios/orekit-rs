@@ -8,13 +8,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.geometry.spherical.twod.*;
 import org.hipparchus.ode.events.Action;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
+import org.orekit.data.*;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.geometry.fov.*;
 import org.orekit.models.earth.EarthStandardAtmosphereRefraction;
+import org.orekit.models.earth.GeoMagneticFieldFactory.FieldModel;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
@@ -27,6 +30,7 @@ import org.orekit.rust.RustEvents.*;
 import org.orekit.rust.RustManeuvers.Law;
 import org.orekit.time.*;
 import org.orekit.utils.*;
+import org.orekit.utils.drivers.ParameterDriver;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -170,6 +174,78 @@ public final class EventParity {
         return new Seeing(new PolygonalFieldOfView(center, cone, meridian, half, n, margin), Field.polygon(center, cone, meridian, half, n, margin));
     }
 
+    static final List<FieldModel> MODELS = List.of(FieldModel.WMM, FieldModel.IGRF);
+    /** The files of Orekit's tests, which have both models of the magnetic field. */
+    static final Path FIELDS = Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth");
+    static final LazyLoadedDataContext geomagnetic = new LazyLoadedDataContext();
+    static List<RustMagneticField.Models> magnetic() throws Exception {
+        geomagnetic.getDataProvidersManager().addProvider(new DirectoryCrawler(Setup.orekitData().toFile()));
+        geomagnetic.getDataProvidersManager().addProvider(new DirectoryCrawler(FIELDS.toFile()));
+        return List.of(new RustMagneticField.Models(FIELDS.resolve("WMM.COF")), new RustMagneticField.Models(FIELDS.resolve("IGRF.COF")));
+    }
+
+    /** An interval whose limits have been changed in the same way on both sides, if Orekit does not refuse that. */
+    record Adjusted(ParameterDrivenDateIntervalDetector java, RustEvents.Driven rust, boolean refused) {
+        List<ParameterDriver> drivers() { return List.of(java.getStartDriver(), java.getStopDriver(), java.getMedianDriver(), java.getDurationDriver()); }
+    }
+
+    static Adjusted adjusted(SplittableRandom r, java.util.function.Supplier<AbsoluteDate> date, double span) {
+        AbsoluteDate a = date.get(), b = date.get();
+        double most = Math.abs(span) / 4;
+        if (r.nextInt(8) > 0 && b.isBefore(a)) { AbsoluteDate c = a; a = b; b = c; }
+        double duration = r.nextInt(10) == 0 ? 0 : most * r.nextDouble();
+        boolean around = r.nextInt(3) == 0;
+        var both = new Adjusted(around ? new ParameterDrivenDateIntervalDetector("span", a, duration) : new ParameterDrivenDateIntervalDetector("span", a, b), around ? RustEvents.Driven.around(a, duration) : RustEvents.Driven.of(a, b), false);
+        var rust = both.rust;
+        for (int i = r.nextInt(9); i > 0; i--) {
+            // mostly one of those that may be selected
+            List<ParameterDriver> drivers = both.drivers();
+            int k = r.nextInt(4);
+            var limit = RustEvents.Limit.values()[k];
+            if (r.nextInt(3) == 0) {
+                boolean on = !drivers.get(k).isSelected();
+                if (on && r.nextInt(20) > 0) for (int j = 0; j < 4; j++) if (j / 2 != k / 2 && drivers.get(j).isSelected()) { drivers.get(j).setSelected(false); rust = rust.select(RustEvents.Limit.values()[j], false); }
+                rust = rust.select(limit, on);
+                try { drivers.get(k).setSelected(on); } catch (OrekitException e) { return new Adjusted(both.java, rust, true); }
+            } else {
+                double value = drivers.get(k).getValue() + most * (2 * r.nextDouble() - 1);
+                drivers.get(k).setValue(value);
+                rust = rust.set(limit, value);
+            }
+        }
+        return new Adjusted(both.java, rust, false);
+    }
+
+    /** The drivers and the settings of intervals with adjustable limits. */
+    static long drivers(RustContext ctx, int n) {
+        SplittableRandom r = new SplittableRandom(5);
+        long bad = 0, refused = 0, met = 0;
+        var orbit = new KeplerianOrbit(7e6, 0.001, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, epoch, MU);
+        for (int i = 0; i < n; i++) {
+            Adjusted a = adjusted(r, () -> epoch.shiftedBy(1e4 * r.nextDouble()), 1e4);
+            var now = a.rust.now();
+            if (a.refused || now == null) { refused++; if (a.refused != (now == null)) bad++; continue; }
+            var d = a.java;
+            double[] want = a.drivers().stream().mapToDouble(ParameterDriver::getValue).toArray();
+            boolean same = Arrays.equals(want, now.values()) && now.start().equals(d.getStartDriver().getDate()) && now.stop().equals(d.getStopDriver().getDate())
+                && now.detector().threshold() == d.getThreshold() && now.detector().maxIter() == d.getMaxIterationCount();
+            List<Event> log = new ArrayList<>();
+            var p = new KeplerianPropagator(orbit);
+            p.addEventDetector(d.withHandler((s, x, up) -> { log.add(new Event(0, 0, s.getDate(), up ? Change.INCREASING : Change.DECREASING)); return Action.CONTINUE; }));
+            boolean back = r.nextBoolean();
+            AbsoluteDate from = epoch.shiftedBy(back ? 1.5e4 : -5e3), to = epoch.shiftedBy(back ? -5e3 : 1.5e4);
+            p.propagate(from, to);
+            try (Arena arena = Arena.ofConfined()) {
+                var fleet = Fleet.kepler(MU, 1, arena.allocateFrom(ValueLayout.JAVA_DOUBLE, 7e6, 0.001, 1, 0, 0, 0), RustTles.epochs(arena, List.of(epoch)));
+                same &= log.equals(RustEvents.find(new Scene(ctx, earth, null), fleet, List.of(now.detector()), from, to, true, false, 1));
+            }
+            met += log.size();
+            if (!same && bad++ == 0) System.out.println("  first: " + i + " " + Arrays.toString(want) + " " + Arrays.toString(now.values()) + " " + log);
+        }
+        System.out.printf("%-4s drivers of adjustable intervals: %,d of %,d differ, %,d refused by both, %,d events%n", bad == 0 ? "PASS" : "FAIL", bad, n, refused, met);
+        return bad;
+    }
+
     /** The same measure in both languages, for every detector. */
     static final Map<String, Function<World, Both>> KINDS = new LinkedHashMap<>();
 
@@ -262,6 +338,27 @@ public final class EventParity {
             org.orekit.frames.Frame f = p == null ? itrf : w.topo(p);
             return new Both(h -> new GroundFieldOfViewDetector(f, see.java).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, see.rust));
         });
+        KINDS.put("region below", w -> {
+            SphericalPolygonsSet zone = region(w, w.between(0.02, 1.2));
+            double margin = w.r.nextBoolean() ? 0 : w.angle(0.05);
+            return new Both(h -> new GeographicZoneDetector(earth, zone, margin).withDetectionSettings(w.s).withHandler(h), Measure.zone(zone, margin));
+        });
+        KINDS.put("footprint", w -> {
+            // Orekit's points vary for some regions (F176)
+            for (int k = 0; ; k++) {
+                double size = w.between(0.02, 0.3), step = size * 6.4e6 * w.between(0.1, 0.5);
+                SphericalPolygonsSet zone = region(w, size);
+                List<String> samples = Stream.generate(() -> sampled(zone, step)).limit(4).distinct().toList();
+                if (samples.size() > 1 || samples.getFirst().isEmpty()) continue;
+                Seeing see = seeing(w, w.r.nextBoolean() ? Vector3D.PLUS_K : direction(w), w.between(0.05, 1.2), w.angle(0.05));
+                return new Both(h -> new FootprintOverlapDetector(see.java, earth, zone, step).withDetectionSettings(w.s).withHandler(h), Measure.footprint(see.rust, earth, zone, step));
+            }
+        });
+        KINDS.put("adjustable interval", w -> {
+            // the comparison of the drivers has those that are refused
+            Adjusted a = java.util.stream.Stream.generate(() -> adjusted(w.r, w::date, w.to.durationFrom(w.from))).filter(x -> !x.refused).findFirst().orElseThrow();
+            return new Both(h -> a.java.withDetectionSettings(w.s).withHandler(h), a.rust.now().detector().measure());
+        });
         KINDS.put("position angle", w -> {
             var type = new OrbitParamsType[] {OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL}[w.r.nextInt(3)];
             var kind = PositionAngleType.values()[w.r.nextInt(3)];
@@ -269,6 +366,12 @@ public final class EventParity {
             return new Both(h -> new PositionAngleDetector(type, kind, x).withDetectionSettings(w.s).withHandler(h), Measure.positionAngle(type, kind, x, w.s.getThreshold(), w.s.getMaxIterationCount()));
         });
         List<String> leaves = List.copyOf(KINDS.keySet());
+        // for other years than the rest
+        KINDS.put("magnetic field", w -> {
+            int model = w.r.nextInt(2);
+            boolean low = w.r.nextBoolean();
+            return Both.of(w.between(1e-5, 6e-5), 1, x -> new Both(h -> new MagneticFieldDetector(600, 1e-6, x, MODELS.get(model), earth, low, geomagnetic).withDetectionSettings(w.s).withHandler(h), Measure.magneticField(model, x, low)));
+        });
         // the filters ask this measure, which has no memory
         List<String> plain = List.of("node", "altitude", "latitude range", "time interval", "elevation", "eclipse", "distance");
         List<String> combined = List.of("not", "and", "or", "one direction", "enabled", "later or earlier");
@@ -295,6 +398,9 @@ public final class EventParity {
         });
     }
 
+    /** All that can be asked at any time. */
+    static List<String> common() { return KINDS.keySet().stream().filter(k -> !k.equals("magnetic field")).toList(); }
+
     /** One that the motion of the satellite allows. */
     static String pick(World w, List<String> names) {
         while (true) { String name = names.get(w.r.nextInt(names.size())); if (shifts(w.satellite.motion) || !name.equals("position angle")) return name; }
@@ -306,8 +412,33 @@ public final class EventParity {
         while (true) { Both b = any.apply(w); if (!attitude(b.java.apply(new ContinueOnEvent()))) return b; }
     }
     static boolean attitude(EventDetector d) {
-        return d instanceof FieldOfViewDetector || d instanceof BooleanDetector b && b.getDetectors().stream().anyMatch(EventParity::attitude)
-            || d instanceof DetectorModifier m && attitude(m.getDetector());
+        return d instanceof FieldOfViewDetector || d instanceof FootprintOverlapDetector || d instanceof BooleanDetector b && b.getDetectors().stream().anyMatch(EventParity::attitude)
+            || d instanceof DetectorModifier m && attitude(m.getDetector()) || d instanceof EventSlopeFilter<?> f && attitude(f.getDetector());
+    }
+
+    /** A region on the ground, sometimes of several parts or with a hole. */
+    private static SphericalPolygonsSet region(World w, double size) {
+        for (;;) {
+            var zone = shape(w, size);
+            // Hipparchus fails for some regions that reach over more than half of the Earth (F228)
+            try { zone.getEnclosingCap(); return zone; } catch (NullPointerException e) { }
+        }
+    }
+    private static SphericalPolygonsSet shape(World w, double size) {
+        S2Point centre = TessellationParity.point(w.r);
+        var zone = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, centre, size, 3 + w.r.nextInt(6), w.r.nextInt(3) == 0 ? 0 : 0.7));
+        if (w.r.nextInt(3) > 0) return zone;
+        boolean hole = w.r.nextBoolean();
+        var other = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, TessellationParity.away(centre, hole ? 0 : w.between(0, 2 * size), 1), 0.4 * size, 5, 0.3));
+        return TessellationParity.combine(hole ? RustTessellation.Operation.DIFFERENCE : RustTessellation.Operation.UNION, zone, other);
+    }
+
+    /** The points of a footprint, or nothing if Orekit cannot make them. */
+    private static String sampled(SphericalPolygonsSet zone, double step) {
+        try {
+            var points = new org.orekit.models.earth.tessellation.EllipsoidTessellator(earth, new org.orekit.models.earth.tessellation.DivertedSingularityAiming(zone), 1).sample(zone, step, step);
+            return points.stream().flatMap(List::stream).map(p -> p.getLatitude() + " " + p.getLongitude()).sorted().toList().toString();
+        } catch (OrekitException e) { return ""; }
     }
 
     /** A detector with its answer to events. */
@@ -345,13 +476,13 @@ public final class EventParity {
 
     static List<Event> rust(Tools t, Case c) throws Exception {
         try (Arena arena = Arena.ofConfined(); Models m = Models.of(t.ctx, arena, List.of(c.satellite)); Models o = Models.of(t.ctx, arena, c.others)) {
-            Scene scene = new Scene(t.ctx, earth, t.planets).with(o.fleet).with(c.rustLaw);
+            Scene scene = new Scene(t.ctx, earth, t.planets).with(o.fleet).with(c.rustLaw).with(t.magnetic);
             return RustEvents.find(scene, m.fleet, c.detectors.stream().map(Asked::rust).toList(),
                 c.from, c.to, true, false, 1);
         }
     }
 
-    record Tools(RustContext ctx, RustEphemeris planets) { }
+    record Tools(RustContext ctx, RustEphemeris planets, List<RustMagneticField.Models> magnetic) { }
 
     /** Counts for one kind of detector. */
     static final class Count { long cases, events, stops, failed, borders, tangents, refused, bad; String first; }
@@ -403,7 +534,7 @@ public final class EventParity {
     static final int ONE = Integer.getInteger("case", -1);
     static AbsoluteDate epoch;
 
-    static Satellite satellite(SplittableRandom r, Motion motion, Satellite near) {
+    static Satellite satellite(SplittableRandom r, Motion motion, Satellite near, AbsoluteDate epoch) {
         UTCScale utc = TimeScalesFactory.getUTC();
         AbsoluteDate at = epoch.shiftedBy((r.nextDouble() * 6 - 3) * 86400);
         if (motion == Motion.TLE) return new Satellite(motion, Satellites.random(1 + r.nextInt(7), r, utc, at), null);
@@ -439,10 +570,12 @@ public final class EventParity {
         boolean shifts = kind.equals("position angle") || kind.equals("later or earlier");
         Motion[] motions = {Motion.TLE, Motion.TLE, Motion.KEPLER, Motion.KEPLER, Motion.BROUWER_LYDDANE, Motion.ECKSTEIN_HECHLER};
         Case c = null;
+        // the magnetic field is another one each year, and its models end in 2020
+        AbsoluteDate epoch = !kind.equals("magnetic field") ? EventParity.epoch : new AbsoluteDate(2016 + r.nextInt(5), 1, 1, TimeScalesFactory.getUTC()).shiftedBy(r.nextBoolean() ? -43200 - 0.25 * r.nextInt(2) : -1e7);
         while (c == null) {
-            Satellite s = satellite(r, motions[r.nextInt(shifts ? 4 : 6)], null);
+            Satellite s = satellite(r, motions[r.nextInt(shifts ? 4 : 6)], null, epoch);
             Motion other = Motion.values()[r.nextInt(2)];
-            List<Satellite> others = Stream.generate(() -> satellite(r, other, s)).limit(1 + r.nextInt(3)).toList();
+            List<Satellite> others = Stream.generate(() -> satellite(r, other, s, epoch)).limit(1 + r.nextInt(3)).toList();
             // few different dates, so that both sides meet the same frames again
             AbsoluteDate from = epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * new double[] {12345.678, 30000, 86400}[r.nextInt(8) == 0 ? 2 : r.nextInt(2)]);
             Rotation q = new Rotation(direction(new World(r, s, others, null, from, to, null, null)), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
@@ -456,9 +589,9 @@ public final class EventParity {
             };
             try { s.java(law.java); } catch (OrekitException e) { continue; }
             List<Asked> all = new ArrayList<>(List.of(asked(r, s, others, from, to, kind)));
-            while (!ALONE && r.nextInt(3) == 0) {
+            while (!ALONE && epoch == EventParity.epoch && r.nextInt(3) == 0) {
                 if (r.nextInt(3) == 0) { Asked a = all.getFirst(); all.add(new Asked(a.kind, a.world, a.both, a.response)); continue; }
-                String more = List.copyOf(KINDS.keySet()).get(r.nextInt(KINDS.size()));
+                String more = common().get(r.nextInt(KINDS.size() - 1));
                 if (shifts(s.motion) || !(more.equals("position angle") || more.equals("later or earlier"))) all.add(asked(r, s, others, from, to, more));
             }
             c = new Case(s, others, law.java, law.rust, all, from, to);
@@ -522,7 +655,8 @@ public final class EventParity {
         epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, TimeScalesFactory.getUTC());
         try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
             Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
-            Tools t = new Tools(ctx, planets);
+            Tools t = new Tools(ctx, planets, magnetic());
+            if (Stream.of(only.split(",", -1)).anyMatch("drivers"::startsWith)) bad += drivers(ctx, 40 * cases);
             for (String kind : KINDS.keySet()) {
                 if (Stream.of(only.split(",", -1)).noneMatch(kind::startsWith)) continue;
                 Count n = new Count();

@@ -483,7 +483,7 @@ fn main() {
         let formula: Vec<Detector> = detectors.iter().cloned().chain([Measure::Angle(Turn { angle: Angle::Latitude, kind: Anomaly::True, value: 0.7, threshold: 1e-8, max_calls: 100 }),
             Measure::Shifted { of: Box::new(Measure::Apside), increasing: 100.0, decreasing: -50.0, keep_date: false }].map(Detector::new)).collect();
         let others = events::Fleet::Kepler { orbits: &orbits[40..43], mu: MU };
-        let scene = |grids| Scene { earth, grids, ellipsoid, ephemeris: Some(&planets), others, attitude: Attitude::Nadir(ellipsoid) };
+        let scene = |grids| Scene { earth, grids, ellipsoid, ephemeris: Some(&planets), others, attitude: Attitude::Nadir(ellipsoid), magnetic: [None; 2] };
         let mut h = Hash::new("event detectors");
         for (to, together) in [(1e5, false), (-5e4, true)] {
             let search = events::Search { fleet: events::Fleet::Kepler { orbits: &orbits[..20], mu: MU }, detectors: &formula, scene: scene(None), from: start, to: start.shifted(to), together };

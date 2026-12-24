@@ -2,12 +2,15 @@
 //! attoseconds, and a choice as its number in the order of the `match` that reads it.
 use super::analytical::Models;
 use super::maneuvers::{attitude, propagate_maneuvers, Maneuver};
+use super::partials::Derivatives;
 use super::{Context, Job, Settings};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{Angle, Dates, Detector, Field, Fleet, Frame, Interval, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching};
+use crate::events::{Angle, Cap, Dates, Detector, Driven, Field, Fleet, Footprint, Frame, Interval, Limit, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching, Zone};
 use crate::frames::{Earth, EarthFrame, NutationGrid, TemeGrid};
 use crate::ground::Station;
+use crate::magnetic::MagneticModels;
+use crate::math::sphere::{Point, Region};
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::propagation::{Failure, Outcome};
@@ -125,8 +128,24 @@ impl<'a> Reader<'a> {
             33 => Measure::Enabled { of: boxed(self)?, when: boxed(self)? },
             34 => Measure::LatitudeRate,
             35 => Measure::LongitudeRate,
+            36 => Measure::Magnetic { model: usize::try_from(self.int()?).ok()?, below: self.flag()?, limit: self.double()? },
+            37 => { let (margin, (region, cap)) = (self.double()?, self.region()?); Measure::Zone(Box::new(Zone::new(&region, cap, margin).ok()?)) }
+            38 => {
+                let body = Ellipsoid { radius: self.double()?, flattening: self.double()? };
+                let (step, field, (region, cap)) = (self.double()?, self.field()?, self.region()?);
+                if !(step > 0.0) { return None; }
+                Measure::Footprint(Box::new(Footprint::new(body, &region, cap, step, field).ok()?))
+            }
             _ => return None,
         })
+    }
+
+    /// A region on the unit sphere and the smallest cap around it.
+    fn region(&mut self) -> Option<(Region, Cap)> {
+        let tolerance = self.double()?;
+        let centre = Point { theta: self.double()?, phi: self.double()?, vector: self.vector()? };
+        let radius = self.double()?;
+        Some((Region::from_numbers(&self.list(Self::double)?, tolerance)?, Cap { centre, radius }))
     }
 
     pub fn detector(&mut self) -> Option<Detector> {
@@ -135,6 +154,32 @@ impl<'a> Reader<'a> {
             response: *[Response::Continue, Response::Stop, Response::StopIncreasing, Response::StopDecreasing].get(usize::try_from(self.int()?).ok()?)?,
             interval: self.interval(DEPTH)?, measure: self.measure(DEPTH)? })
     }
+
+    /// An interval by its limits, or its middle and duration, and what is done to it: a number from 0 to 3 is set, or selected or not.
+    fn driven(&mut self) -> Option<Driven> {
+        let mut driven = if self.flag()? { Driven::around(self.date()?, self.double()?) } else { Driven::new(self.date()?, self.date()?) };
+        self.list(|r| {
+            let limit = *[Limit::Start, Limit::Stop, Limit::Median, Limit::Duration].get(usize::try_from(r.int()?).ok()?)?;
+            if r.flag()? { let value = r.double()?; driven.set(limit, value); Some(()) } else { let on = r.flag()?; driven.select(limit, on).then_some(()) }
+        })?;
+        Some(driven)
+    }
+}
+
+/// Describes an interval as its start, its stop, the seconds by which these and the middle have moved from their first dates and the
+/// duration, with the settings of its detector: accuracy (s), number of calls and shortest gap (s). Returns 1 if it makes no sense or something
+/// is selected that Orekit refuses.
+/// # Safety
+/// `code` must point to `length` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_driven_interval(length: usize, code: *const i64, dates: &mut [Epoch; 2], values: &mut [f64; 4], settings: &mut [f64; 3]) -> i32 {
+    let mut reader = Reader::new(unsafe { slice::from_raw_parts(code, length) }, Ellipsoid { radius: 0.0, flattening: 0.0 });
+    let Some(driven) = reader.driven().filter(|_| reader.at_end()) else { return 1 };
+    let detector = driven.detector();
+    *dates = driven.dates();
+    *values = [Limit::Start, Limit::Stop, Limit::Median, Limit::Duration].map(|l| driven.value(l));
+    *settings = [detector.threshold, detector.max_calls.into(), if let Interval::Dates { gap, .. } = detector.interval { gap } else { f64::NAN }];
+    0
 }
 
 /// All detectors in a list that starts with their number, or `None` if it makes no sense.
@@ -174,7 +219,7 @@ impl Moving {
 /// and the attitude of those that they watch.
 #[repr(C)]
 pub struct Watcher<'a> { radius: f64, flattening: f64, ephemeris: Option<&'a Ephemeris>, pub(super) others: &'a Moving, attitude: i64, axes: [f64; 4],
-    length: usize, code: *const i64 }
+    magnetic: [Option<&'a MagneticModels>; 2], length: usize, code: *const i64 }
 
 pub(super) type Grids = Option<(NutationGrid, TemeGrid)>;
 
@@ -185,7 +230,7 @@ impl<'a> Watcher<'a> {
         let attitude = attitude(i32::try_from(self.attitude).ok()?, &self.axes, ellipsoid)?;
         let others = unsafe { self.others.fleet(orbits) };
         Some((detectors(unsafe { slice::from_raw_parts(self.code, self.length) }, ellipsoid)?,
-            Scene { earth, grids: grids.as_ref(), ellipsoid, ephemeris: self.ephemeris, others, attitude }))
+            Scene { earth, grids: grids.as_ref(), ellipsoid, ephemeris: self.ephemeris, others, attitude, magnetic: self.magnetic }))
     }
 }
 
@@ -238,13 +283,15 @@ impl Watched<'_> {
 
 /// Propagates like `orekit_rs_propagate_maneuvers` while the detectors in `watcher` look for events, which may stop a satellite: its
 /// job then holds the state there. Returns the events by satellite, in the order they were met, to be freed with
-/// `orekit_rs_events_free`; null if something is not understood or a detector cannot be used in numerical propagation.
+/// `orekit_rs_events_free`; null if something is not understood or a detector cannot be used in numerical propagation. Unless `tangents` is null, it gets the derivatives of
+/// `orekit_rs_propagate_partials` for `wanted` parameters.
 /// # Safety
-/// As for `orekit_rs_propagate_maneuvers` and `orekit_rs_events_find`.
+/// As for `orekit_rs_propagate_partials` and `orekit_rs_events_find`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
-    out: *mut [f64; 7], calls: *mut i64, maneuvers: usize, plan: *const Maneuver, watcher: &Watcher, count: &mut i64) -> *mut EventRow {
+    out: *mut [f64; 7], calls: *mut i64, maneuvers: usize, plan: *const Maneuver, watcher: &Watcher, count: &mut i64, wanted: usize, parameters: *const i32, tangents: *mut f64) -> *mut EventRow {
+    let Some(parameters) = (unsafe { super::partials::read(wanted, parameters) }) else { return std::ptr::null_mut() };
     let span = super::span(unsafe { slice::from_raw_parts(jobs, n) });
     let (orbits, grids) = (unsafe { watcher.others.orbits() }, span.and_then(|(a, b)| grids(set.fast != 0, a, b)));
     let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
@@ -254,7 +301,9 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
     let tables = quick.and_then(|(a, b)| self::grids(true, a, b));
     let rough = tables.as_ref().map(|g| Scene { grids: Some(g), ..scene });
     let watch = Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) };
-    if unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, Some(&watch)) } < 0 { return std::ptr::null_mut(); }
+    let derivatives = (!tangents.is_null()).then(|| unsafe { Derivatives::new(&parameters, n, dates, tangents) });
+    let failed = unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, derivatives, Some(&watch)) };
+    if failed < 0 { *count = failed; return std::ptr::null_mut(); }
     let mut rows = watch.rows.into_inner().unwrap();
     rows.sort_by_key(|r| r.satellite);
     hand_over(rows, count)

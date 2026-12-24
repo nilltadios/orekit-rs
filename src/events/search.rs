@@ -5,11 +5,13 @@ use super::scene::{Fleet, Place, Scene, Sky, View};
 use super::{Change, Detector, Interval, Measure, Response};
 use crate::frames::{Conventions, Earth, NutationGrid, TemeGrid};
 use crate::math::Vector3;
+use crate::orbits::Keplerian;
 use crate::propagation::events::{next_check, walk, At, EventState, Lost, Track};
 use crate::propagation::{Action, Event, Occurrence};
 use crate::time::Epoch;
 use crate::tle::ResonanceCursor;
 use std::cell::Cell;
+use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct Search<'a> {
@@ -79,6 +81,8 @@ struct Satellite<'a> {
     index: usize,
     cursor: ResonanceCursor,
     places: Vec<Option<Place>>,
+    /// The orbits from which the motion goes on, each from its date.
+    restarts: Vec<(Epoch, Keplerian)>,
     recent: [Option<Instant>; 4],
     oldest: usize,
     /// Where the motion model or a detector stopped working.
@@ -89,7 +93,7 @@ struct Satellite<'a> {
 
 impl<'a> Satellite<'a> {
     fn new(search: &'a Search<'a>, shared: &'a Shared, rough: Option<&'a Scene<'a>>) -> Self {
-        Self { search, shared, rough, index: usize::MAX, cursor: ResonanceCursor::default(), places: vec![None; shared.dates.len()],
+        Self { search, shared, rough, index: usize::MAX, cursor: ResonanceCursor::default(), places: vec![None; shared.dates.len()], restarts: Vec::new(),
             recent: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None) }
     }
 
@@ -99,8 +103,20 @@ impl<'a> Satellite<'a> {
         (self.index, self.cursor) = (index, ResonanceCursor::default());
     }
 
+    /// Goes on from the orbit at a date, if the motion is Keplerian. Others are not changed by a restart.
+    fn restart(&mut self, date: Epoch) {
+        let place = self.view(date).at;
+        let (Some(orbit), Fleet::Kepler { .. }) = (place.orbit, &self.search.fleet) else { return };
+        self.restarts.push((date, orbit));
+        self.places.fill(None);
+        self.recent = [const { None }; 4];
+    }
+
     fn compute(&mut self, date: Epoch) -> Place {
-        self.search.fleet.at(self.index, date, &mut self.cursor).unwrap_or_else(|| {
+        let (fleet, forward) = (&self.search.fleet, self.search.to >= self.search.from);
+        let known = self.restarts.iter().rev().find(|r| if forward { r.0 <= date } else { date < r.0 });
+        let place = match known { Some(from) => Fleet::Kepler { orbits: slice::from_ref(from), mu: fleet.mu() }.at(0, date, &mut self.cursor), None => fleet.at(self.index, date, &mut self.cursor) };
+        place.unwrap_or_else(|| {
             if self.broken.get().is_none() { self.broken.set(Some(date)); }
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
             Place { p: nan, v: nan, a: None, orbit: None }
@@ -181,7 +197,7 @@ impl Track for Flight<'_, '_> {
 impl Response {
     /// What to do about an event of this direction.
     pub(super) fn to(self, increasing: bool) -> Action {
-        let stop = match self { Self::Continue => false, Self::Stop => true, Self::StopIncreasing => increasing, Self::StopDecreasing => !increasing };
+        let stop = match self { Self::Restart => return Action::ResetDerivatives, Self::Continue => false, Self::Stop => true, Self::StopIncreasing => increasing, Self::StopDecreasing => !increasing };
         if stop { Action::Stop } else { Action::Continue }
     }
 }
@@ -252,6 +268,8 @@ impl Search<'_> {
         -> Result<(), Lost<Epoch>> {
         satellite.broken.set(None);
         satellite.recent = [const { None }; 4];
+        if !satellite.restarts.is_empty() { satellite.places.fill(None); }
+        satellite.restarts.clear();
         let (forward, first) = (self.to >= self.from, detectors.start);
         let used = &self.detectors[detectors];
         let live = used.iter().map(|d| Live::new(&d.measure, forward, Some(&satellite.view(self.from)))).collect();
@@ -260,7 +278,19 @@ impl Search<'_> {
         let (from, to) = ((self.from, ()), (self.to, ()));
         let mut flight = Flight { satellite, first, live, found };
         let begun = states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &from, &mut flight));
-        let end = begun.and_then(|()| walk(&mut states, from, to, &mut flight, occurred));
+        let end = begun.and_then(|()| {
+            let mut from = from;
+            loop {
+                match walk(&mut states, from, to, &mut flight, occurred)? {
+                    Some((Action::ResetDerivatives, at)) => {
+                        flight.satellite.restart(at.0);
+                        for l in &mut flight.live { l.restart(); }
+                        from = at;
+                    }
+                    end => return Ok(end),
+                }
+            }
+        });
         let Flight { satellite, found, .. } = flight;
         if let Some(date) = satellite.broken.get() { return Err(Lost(date)); }
         if let (Some((_, (date, ()))), Some(&last)) = (end?, found.last()) { found.push(Found { date, change: Change::Stopped, ..last }); }
@@ -295,7 +325,7 @@ impl Measure {
     /// Whether it depends on the attitude.
     pub(crate) fn turns(&self) -> bool {
         match self {
-            Self::InView { .. } => true,
+            Self::InView { .. } | Self::Footprint(_) => true,
             Self::Not(m) | Self::Slope { of: m, .. } | Self::Shifted { of: m, .. } => m.turns(),
             Self::Enabled { of, when } => of.turns() || when.turns(),
             Self::All(m) | Self::Any(m) => m.iter().any(Self::turns),

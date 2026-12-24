@@ -322,10 +322,11 @@ public final class EstimationParity {
     }
 
     /** State, root mean square, parameters, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
-    static double[] orekit(Case c, List<ForceModel> forces) {
-        var estimator = new BatchLSEstimator(c.method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), c.builder(forces));
-        List<ObservedMeasurement<?>> all = c.measurements();
-        estimator.setParametersConvergenceThreshold(c.threshold);
+    static double[] orekit(Case c, List<ForceModel> forces) { return orekit(c.builder(forces), c.measurements(), c.method, c.threshold); }
+
+    static double[] orekit(NumericalPropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold) {
+        var estimator = new BatchLSEstimator(method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), builder);
+        estimator.setParametersConvergenceThreshold(threshold);
         estimator.setMaxIterations(30);
         estimator.setMaxEvaluations(50);
         for (var m : all) estimator.addMeasurement(m);
@@ -363,23 +364,30 @@ public final class EstimationParity {
         } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
     }
 
+    /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */
+    static final double[] LOST = {};
+
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
     static Smoothed orekitFilter(Case c, List<ForceModel> forces, boolean unscented) {
-        List<ObservedMeasurement<?>> given = c.measurements(), all = given.subList(0, c.filtered(unscented));
+        return orekitFilter(c.builder(forces), c.measurements(), c.filtered(unscented), c.covariance, provider(c.covariance, c.noise, c.growing, c.covariance.length - c.others.length), unscented ? c.spread : null);
+    }
+
+    /** @param spread null for an extended filter */
+    static Smoothed orekitFilter(NumericalPropagatorBuilder builder, List<ObservedMeasurement<?>> given, int first, double[][] covariance, CovarianceMatrixProvider noise, Spread spread) {
+        List<ObservedMeasurement<?>> all = given.subList(0, first);
         var parameters = new ParameterDriversList();
         for (var m : given) for (var d : m.getParametersDrivers()) if (d.isSelected()) parameters.add(d);
         parameters.sort();
-        var noise = provider(c.covariance, c.noise, c.growing, c.covariance.length - c.others.length);
-        int n = c.covariance.length;
+        int n = covariance.length;
         AbstractKalmanEstimator estimator;
         Function<ObservedMeasurement<?>, Propagator[]> step;
-        if (unscented) {
-            var spread = c.spread.alpha() == 0 ? new JulierUnscentedTransform(n, c.spread.kappa()) : new MerweUnscentedTransform(n, c.spread.alpha(), c.spread.beta(), c.spread.kappa());
-            var filter = new UnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(c.builder(forces), noise).unscentedTransformProvider(spread).build();
+        if (spread != null) {
+            var transform = spread.alpha() == 0 ? new JulierUnscentedTransform(n, spread.kappa()) : new MerweUnscentedTransform(n, spread.alpha(), spread.beta(), spread.kappa());
+            var filter = new UnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(builder, noise).unscentedTransformProvider(transform).build();
             estimator = filter;
             step = filter::estimationStep;
         } else {
-            var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(c.builder(forces), noise).build();
+            var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, null).addPropagationConfiguration(builder, noise).build();
             estimator = filter;
             step = filter::estimationStep;
         }
@@ -402,7 +410,10 @@ public final class EstimationParity {
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
-        } catch (OrekitException | MathRuntimeException e) { return new Smoothed(out, null); }
+        } catch (OrekitException | MathRuntimeException e) {
+            if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
+            return new Smoothed(out, null);
+        }
     }
 
     static double[] six(double[] x) { return DoubleStream.concat(Arrays.stream(x), DoubleStream.generate(() -> Double.NaN)).limit(6).toArray(); }
@@ -410,7 +421,11 @@ public final class EstimationParity {
     static double[] join(double[]... parts) { return Arrays.stream(parts).flatMapToDouble(Arrays::stream).toArray(); }
 
     static double[] rust(RustContext ctx, RustPropagation.Settings set, Case c, double area) {
-        Fit f = RustEstimation.fit(ctx, set, job(set, c, area), model(set, c), c.rust, c.method, c.threshold, 30, 50);
+        return numbers(RustEstimation.fit(ctx, set, job(set, c, area), model(set, c), c.rust, c.method, c.threshold, 30, 50));
+    }
+
+    /** In the order of {@link #orekit}. */
+    static double[] numbers(Fit f) {
         if (f.iterations() < 0) return new double[] {Double.NaN, f.iterations()};
         return join(new double[] {f.iterations()}, f.state(), new double[] {f.rms()}, f.parameters(), f.covariance(), join(f.estimates()));
     }
@@ -461,13 +476,13 @@ public final class EstimationParity {
             Smoothed rust = c.growing == null ? RustEstimation.smooth(ctx, settings, job(settings, c, area), model(settings, c), seen, way == 1 ? c.spread : null, c.covariance, c.noise)
                 : RustEstimation.smooth(ctx, settings, job(settings, c, area), model(settings, c), seen, way == 1 ? c.spread : null, c.covariance, c.growing);
             double[][] steps = java.after(), same = rust.after(), smooth = java.smoothed(), better = rust.smoothed();
-            for (int k = 0; k < steps.length; k++) for (int j = 0; j < same[k].length; j++) {
+            for (int k = 0; k < steps.length && steps[k] != LOST; k++) for (int j = 0; j < same[k].length; j++) {
                 int m = k, value = j;
                 check(counts, way, steps[k] == null ? Double.NaN : steps[k][j], same[k][j], text, () -> name + FILTERS[f] + " %d, measurement %d, value %d".formatted(i, m, value));
             }
             if (steps[steps.length - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;
-            for (int k = 0; k < better.length; k++) for (int j = 0; j < better[k].length; j++) {
+            if (steps[steps.length - 1] != LOST) for (int k = 0; k < better.length; k++) for (int j = 0; j < better[k].length; j++) {
                 int m = k, value = j;
                 check(counts, 2, smooth == null ? 0 : smooth[k][j], better[k][j], text, () -> name + FILTERS[f] + " %d, smoothed %d, value %d".formatted(i, m, value));
             }

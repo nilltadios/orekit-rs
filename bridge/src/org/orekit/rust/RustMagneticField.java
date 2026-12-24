@@ -28,7 +28,7 @@ public final class RustMagneticField implements AutoCloseable {
 
     /** The models of a file like WMM.COF or IGRF.COF. */
     public static final class Models implements AutoCloseable {
-        private final MemorySegment handle;
+        final MemorySegment handle;
 
         public Models(Path file) throws IOException {
             byte[] text = Files.readAllBytes(file);

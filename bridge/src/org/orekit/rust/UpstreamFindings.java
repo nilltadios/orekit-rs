@@ -2378,6 +2378,88 @@ public final class UpstreamFindings {
         }
     }
 
+    /** ParameterDrivenDateIntervalDetector after its drivers have moved, and starting values for EpochDerivativesEquations. */
+    static void adjustableIntervals() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new KeplerianOrbit(7e6, 0.001, 1, 0, 0, 0, PositionAngleType.TRUE, FramesFactory.getGCRF(), date, mu);
+        for (double shift : new double[] {0, 1000}) {
+            var detector = new ParameterDrivenDateIntervalDetector("burn", date.shiftedBy(600), date.shiftedBy(700));
+            detector.getMedianDriver().setSelected(true);
+            detector.getMedianDriver().setValue(shift);
+            List<Double> met = new ArrayList<>();
+            var p = new KeplerianPropagator(orbit);
+            p.addEventDetector(detector.withHandler((s, d, up) -> { met.add(s.getDate().durationFrom(date)); return Action.CONTINUE; }));
+            p.propagate(date.shiftedBy(5000));
+            System.out.println("F223 interval from " + detector.getStartDriver().getDate().durationFrom(date) + " to " + detector.getStopDriver().getDate().durationFrom(date) + " s, events at " + met);
+        }
+        var detector = new ParameterDrivenDateIntervalDetector("burn", date, date.shiftedBy(10));
+        detector.getStartDriver().setSelected(true);
+        for (double start : new double[] {20, 0}) {
+            detector.getStartDriver().setValue(start);
+            System.out.println("F224 start at " + start + " s, stop at " + detector.getStopDriver().getDate().durationFrom(date) + " s: duration " + detector.getDurationDriver().getValue() + " s");
+        }
+        double[] first = {1, 2, 3, 4, 5, 6};
+        double[][] ends = new double[2][];
+        for (int k = 0; k < 2; k++) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 100, 1e-6, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.addForceModel(new org.orekit.forces.gravity.NewtonianAttraction(mu));
+            p.getAllForceModels().getFirst().getParametersDrivers().getFirst().setSelected(true);
+            var equations = new org.orekit.propagation.numerical.EpochDerivativesEquations("epoch", p);
+            double[][] one = new double[6][6], columns = new double[6][1];
+            for (int i = 0; i < 6; i++) { one[i][i] = 1; columns[i][0] = k * first[i]; }
+            p.setInitialState(equations.setInitialJacobians(new SpacecraftState(orbit), one, columns));
+            ends[k] = p.propagate(date.shiftedBy(1)).getAdditionalState("epoch");
+        }
+        double[] want = new double[6], got = new double[6];
+        for (int i = 0; i < 6; i++) {
+            got[i] = ends[1][36 + 2 * i];
+            want[i] = ends[0][36 + 2 * i];
+            for (int j = 0; j < 6; j++) want[i] += ends[0][6 * i + j] * first[j];
+        }
+        System.out.println("F225 derivatives by mu after 1 s that were 1 to 6 at the start: " + Arrays.toString(got) + ", by the matrix " + Arrays.toString(want) + "; by the date, from 0: "
+            + Arrays.toString(java.util.stream.IntStream.range(0, 6).mapToDouble(i -> ends[1][37 + 2 * i]).toArray()));
+    }
+
+    /** F226 and F227: what matrices change when parameters are selected, or have the same name. */
+    static void sharedParameters() {
+        var date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(6678000, 0, 0), new Vector3D(0, 5000, 5900)), FramesFactory.getGCRF(), date, mu);
+        var sun = CelestialBodyFactory.getSun();
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        double[] derivatives = new double[5];
+        // the last two with the mass among the states, as orbit determination has them
+        for (int n = 0; n < 5; n++) {
+            var hulls = new org.orekit.forces.drag.TimeSpanDragForce(new org.orekit.models.earth.atmosphere.HarrisPriester(sun, earth), new org.orekit.forces.drag.IsotropicDragBuilder(1000).addDragCoeff(2).build());
+            hulls.addDragSensitiveValidAfter(new org.orekit.forces.drag.IsotropicDragBuilder(1000).addDragCoeff(2).build(), date.shiftedBy(1e6));
+            for (int k = 0; k < 1 + n % 3; k++) hulls.getParametersDrivers().get(k).setSelected(true);
+            var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 100, 1e-6, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.addForceModel(new NewtonianAttraction(mu));
+            p.addForceModel(hulls);
+            p.setInitialState(new SpacecraftState(orbit));
+            var harvester = p.setupMatricesComputation("stm", n < 3 ? null : org.hipparchus.linear.MatrixUtils.createRealIdentityMatrix(7), null);
+            derivatives[n] = harvester.getStateTransitionMatrix(p.propagate(date.shiftedBy(6000))).getEntry(0, 0);
+        }
+        System.out.println("F226 derivative of x by x after 6000 s with 1, 2 and 3 parameters of the drag selected: " + derivatives[0] + ", " + derivatives[1] + ", " + derivatives[2] + "; in a 7x7 matrix with 1 and 2: " + derivatives[3] + ", " + derivatives[4]);
+
+        Vector3D[] ends = new Vector3D[2];
+        for (int k = 0; k < 2; k++) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 100, 1e-6, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.addForceModel(new NewtonianAttraction(mu));
+            // a body that reflects much, and a sail that reflects little
+            p.addForceModel(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(10, 1.9)));
+            p.addForceModel(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(100, 1.1)));
+            p.setInitialState(new SpacecraftState(orbit));
+            if (k == 1) p.setupMatricesComputation("stm", null, null);
+            ends[k] = p.propagate(date.shiftedBy(86400)).getPosition();
+        }
+        System.out.println("F227 position after a day with matrices, no parameter selected, " + ends[1].distance(ends[0]) + " m from that without");
+    }
+
     private static <T> String attempt(java.util.concurrent.Callable<T> c) { try { return String.valueOf(c.call()); } catch (Exception e) { return e.toString().replaceFirst("^[a-z.]*", ""); } }
 
     private static String rinexLine(String contents, String label) { return String.format("%-60s%s%n", contents, label); }
@@ -2845,6 +2927,27 @@ public final class UpstreamFindings {
         System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
     }
 
+    /** Regions that reach over more than half of the Earth. */
+    static void wideRegions() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var factory = new RegionFactory<Sphere2D, S2Point, Circle, SubCircle>();
+        for (int longitude = 60; longitude <= 180; longitude += 30) {
+            var both = (SphericalPolygonsSet) factory.union(around(10, 0, 40, 5), around(-30, longitude, 30, 5));
+            String result = both.getSize() + " sr";
+            try { new GeographicZoneDetector(earth, both, 0); result += ", detector made"; } catch (NullPointerException e) { result += ", " + e.getClass().getSimpleName() + " in " + e.getStackTrace()[0].getMethodName(); }
+            System.out.println("F228 pentagons of 40 deg around (10, 0) and of 30 deg around (-30, " + longitude + "): " + result);
+        }
+        int[] failed = new int[2], all = new int[2];
+        for (int n = 4; n <= 6; n++) for (int one = 10; one <= 50; one += 10) for (int two = 10; two <= one; two += 10) for (int latitude = -60; latitude <= 60; latitude += 30) for (int longitude = 5; longitude <= 180; longitude += 25) {
+            var both = (SphericalPolygonsSet) factory.union(around(10, 0, one, n), around(latitude, longitude, two, n));
+            double apart = Math.toDegrees(Vector3D.angle(new Vector3D(0, Math.toRadians(10)), new Vector3D(Math.toRadians(longitude), Math.toRadians(latitude))));
+            int wide = apart + one + two > 180 ? 1 : 0;
+            all[wide]++;
+            try { new GeographicZoneDetector(earth, both, 0); } catch (NullPointerException e) { failed[wide]++; }
+        }
+        System.out.println("F228 " + failed[1] + " of " + all[1] + " pairs that reach over more than 180 deg fail, and " + failed[0] + " of " + all[0] + " others");
+    }
+
     /** F179 to F182: covariances along a trajectory and between dates. */
     static void covariancesBetweenDates() {
         Frame gcrf = FramesFactory.getGCRF();
@@ -2971,7 +3074,10 @@ public final class UpstreamFindings {
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();
+        adjustableIntervals();
         partials();
+        sharedParameters();
+        wideRegions();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();

@@ -47,6 +47,11 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
   # an order of adding days that matters in few cases
   [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases=12000
+  [[ $test == Partials ]] && cases="epoch 12"
+  [[ $test == ForcePartials ]] && cases=100
+  [[ $test == ForceEstimation ]] && cases=120
+  [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
+  [[ $test == Event && $2 =~ zone|boundary ]] && cases="150 region,footprint"
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   # without an error the comparison must pass, or it would seem to catch all of them
   if [[ $checked != *" $test:$cases "* ]]; then
@@ -90,14 +95,20 @@ try Attitude src/attitude/table.rs "t.0 <= date" "t.0 < date"
 try Attitude src/attitude/table.rs "Sample { dt: epoch.since(date), gap, motion }" "Sample { dt: -date.since(epoch) * (1.0 + 1e-15), gap, motion }"
 try Attitude src/ccsds/turn.rs "0.5 * linear_combination([inv, -2.0 * inv * d[0]," "0.5 * linear_combination([inv, -inv * d[0],"
 try Attitude $m "if (p - from).dot(sight) < 0.0 { return None; }" ""
-try Attitude src/ellipsoid.rs "if (near - start).abs() < (far - start).abs() { near } else { far }" "near"
+try Attitude src/ellipsoid.rs "if (near - start).abs() < (far - start).abs() { near } else { far }" "far"
 try Attitude src/ellipsoid.rs "let near = if b < 0.0 { (b - s) / a } else { c / (b + s) };" "let near = (b - s) / a;"
 q=src/attitude/sequence.rs
 try Attitude $q "let wanted = if event.increasing" "let wanted = if !event.increasing"
 try Attitude $q "if !forward && s.past != s.future { d.measure" "if false { d.measure"
 try Attitude $q "line.phase(date) != Phase::Law(if forward { s.past } else { s.future })" "line.phase(date) == Phase::Law(if forward { s.future } else { s.past })"
-try Attitude $q "line.first = Phase::Law(s.past);" "line.first = Phase::Law(self.first);"
+try Attitude $q "splice(..0, [(start, turn), (end, line.first)])" "splice(..0, [(start, turn), (end, Phase::Law(s.past))])"
 try Attitude $q "find(|p| p.0 <= date)" "find(|p| p.0 < date)"
+try Attitude $q "if s.duration == 0.0 { d.response = Response::Restart; } else " ""
+try Attitude $q "line.later.insert(0, (date, line.first));" "line.later.push((date, line.first));"
+try Attitude $q "if forward { line.later.push((date, Phase::Law(s.future))); }" "if forward { line.later.push((date, Phase::Law(s.past))); }"
+try Attitude src/events/search.rs "self.restarts.push((date, orbit));" ""
+try Attitude src/events/search.rs "if forward { r.0 <= date } else { date < r.0 }" "if forward { r.0 < date } else { date <= r.0 }"
+try Attitude src/events/search.rs "for l in &mut flight.live { l.restart(); }" ""
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
 m=src/measurements.rs
@@ -196,7 +207,7 @@ m=src/estimation.rs
 try Estimation $m "let speed = mu * position / (v.norm() * p.norm_sq());" "let speed = mu * position / v.norm() / p.norm_sq();"
 try Estimation $m "(column[r] + first * rate[r] + second * rate[r])" "(column[r] + (first + second) * rate[r])"
 try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&other)" "o.bias[j] == Some(other)"
-try Estimation $m "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
+try Estimation src/forces/partials/mod.rs "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
 try Estimation $m "(self.value[j] - predicted[j]) / self.sigma[j]" "(self.value[j] - predicted[j]) * (1.0 / self.sigma[j])"
@@ -224,7 +235,7 @@ m=src/estimation.rs
 try Estimation $m "clock: self.clock.changed(0, &now)" "clock: self.clock"
 try Estimation $m "sender.clock.changed(3, &now)" "sender.clock"
 try Estimation $m "21 => d[12]" "20 => d[12]"
-try Estimation $m "if value < self.least { self.least } else { value }" "value"
+try Estimation $m "if value < least { least } else if value > most { most } else { value }" "value"
 m=src/measurements.rs
 try Estimation $m "{ emitter: emitter.changed(9, now) },
         Kind::BistaticRangeRate" "{ emitter },
@@ -464,13 +475,13 @@ try Force $m "let five = 5.0 * (p.z * p.z) / r2;" "let five = 5.0 * (p.z * p.z /
 try Force src/bodies.rs "2.0 * t * old[k] + (2 * k) as f64 * old[k - 1] - older[k]" "2.0 * (t * old[k] + k as f64 * old[k - 1]) - older[k] * (1.0 + f64::EPSILON)"
 try Force src/bodies.rs "-moon.0.scale(k) + (barycenter.0 - sun.0)" "(barycenter.0 - moon.0.scale(k)) - sun.0"
 m=src/forces/light.rs
-try Force $m "translation: origin + frame.translation, ..frame }.position(p)" "..frame }.position(origin + p)"
-try Force $m "sum -= (1.0 - lit_fraction(&both)) * (both.sun * both.sun) / sun;" "sum -= (1.0 - lit_fraction(&both)) * ((both.sun * both.sun) / sun);"
+try Force $m "translation: origin + frame.translation, ..frame }.position(sun)" "..frame }.position(origin + sun)"
+try Force $m "(T::ONE - lit_fraction(&both)) * (both.sun * both.sun) / sun;" "(T::ONE - lit_fraction(&both)) * ((both.sun * both.sun) / sun);"
 try Force $m "Place::Earth => Spin { rotation: earth, rate" "Place::Earth => Spin { rotation: Rotation::IDENTITY, rate"
 try Force $m "Sunlight::switch(k % 2," "Sunlight::switch(0,"
 try Force $m "let behind = -along;" "let behind = -along * (1.0 + 1e-9);"
-try Force $m "s.p.norm() / radius.abs() } else" "1.0 } else"
-try Force $m "if a >= b && c + b <= a { return 1.0 - b2 / a2; }" ""
+try Force $m ".norm() / radius.abs() - 1.0 }" ".norm() / radius.abs() - 0.9999 }"
+try Force $m "if av >= bv && cv + bv <= av { return T::ONE - b2 / a2; }" ""
 try Force $m "inner + 1.5 * self.resolution < horizon" "inner + self.resolution < horizon"
 try Force $m "if day > 0.0 {" "if day > -0.01 {"
 try Force $m "sum + (c * cosine + s * sine)" "sum + c * cosine + s * sine"
@@ -493,7 +504,7 @@ m=src/forces/empirical.rs
 try Force $m "sum + (sum * dt + c)" "sum * dt + c"
 try Force $m "multiple as f64 * std::f64::consts::TAU / period" "multiple as f64 * (std::f64::consts::TAU / period)"
 m=src/forces/engine.rs
-try Force $m "vector.norm() * (-1.0 / (G0 * isp))" "-vector.norm() / (G0 * isp)"
+try Force $m "flow: -cost.of(unit.scale(thrust)) / (G0 * isp)" "flow: cost.of(unit.scale(thrust)) * (-1.0 / (G0 * isp))"
 try Force $m "q.apply_inverse(vector.normalize()).scale(size / mass)" "q.apply_inverse(vector).scale(1.0 / mass)"
 try Force $m "Some(increasing == forward)" "Some(increasing)"
 try Force $m "(true, 1) => Some(!forward)" "(true, 1) => Some(false)"
@@ -504,6 +515,81 @@ m=src/forces/small.rs
 try Force $m "-1.5 * (mu / a).sqrt() / (a * a)" "-1.5 * mean_motion(a, mu) / a"
 try Force $m "let dt = 1.0e-5 /" "let dt = 1.0e-4 /"
 try Force $m "self.drift * (by[0][3] * dt - self.along(&first))" "self.drift * by[0][3] * dt - self.drift * self.along(&first)"
+m=src/propagation/partials/mod.rs
+try Partials $m "(0..6).fold(extra[i], |sum, k| sum + factor[i][k] * c[k])" "extra[i] + (0..6).fold(0.0, |sum, k| sum + factor[i][k] * c[k])"
+try Partials $m "if self.epoch { None } else {" "if false { None } else {"
+try Partials $m "if epoch || variables ==" "if variables =="
+try ForcePartials $m "((edge.v - g).abs() < 1.0e-11).then_some" "true.then_some"
+m=src/propagation/partials/forces.rs
+try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
+try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
+m=src/propagation/partials/forces.rs
+try ForcePartials $m "let whole = self.parameters.contains(&Parameter::Epoch);" "let whole = true;"
+try ForcePartials $m "(1.0 / mass) * light.area * light.reflection" "(1.0 / mass) * (light.area * light.reflection)"
+m=src/propagation/partials/pointing.rs
+try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
+try ForcePartials $m "Attitude::Fixed(q) => [q.q0," "Attitude::Fixed(q) => [-q.q0,"
+m=src/forces/partials/craft.rs
+try ForcePartials $m "-(k * d)]" "-(k * d.v)]"
+try ForcePartials $m "plus(dot * panel.reflection / pressure, -(diffuse / 3.0))" "(dot * panel.reflection / pressure - Gradient::constant(diffuse) * (1.0 / 3.0))"
+try ForcePartials $m "k: 2 * span + i" "k: 2 * span + 1 - i"
+try ForcePartials $m "{ [DragFactor, DragCoefficient] }" "{ [DragCoefficient, DragFactor] }"
+try ForcePartials $m "f.abs() * (1.0 - panel.lift)" "f.abs() - f.abs() * panel.lift"
+m=src/forces/partials/light.rs
+try ForcePartials $m "let first = 2 * self.b.1.len() + 1;" "let first = 2 * self.b.1.len();"
+try ForcePartials $m "let cell = first.rotate(turn);" "let cell = first.rotate(turn.map(|q| Gradient::constant(q.v)));"
+try ForcePartials $m "moving + (turning - rate)" "moving"
+try ForcePartials $m "let radius = if k == 0 { -radius } else { radius };" ""
+try ForcePartials $m "plus(if k == 0 { edge.abs() } else { edge } / aside, -1.0)" "edge - aside"
+try ForcePartials $m "plus((p - towards.scale(along)).norm() / Gradient::constant(radius), -1.0)" "plus((p - towards.scale(along)).norm(), -radius)"
+m=src/forces/partials/mod.rs
+try ForcePartials $m "p.dot(j) * 3.0 / r2" "p.dot(j) * (3.0 / r2.v)"
+try ForcePartials $m "self.sizes.values().take(k)" "self.sizes.values().take(0)"
+try ForcePartials $m "vector.normalize().rotate_back(q).scale(norm / x.mass())" "vector.rotate_back(q).scale(Gradient::constant(1.0 / x.at.mass))"
+try ForcePartials $m "if norm.v == 0.0 {" "if false {"
+try ForcePartials $m "Triple::from(turning).cross(x.v)" "Triple::from(turning).cross(x.at.v.into())"
+try ForcePartials $m "| Measure::Night { .. }" ""
+try ForceEstimation $m "+ (mass as usize) < 3" "< 3"
+try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
+try ForceEstimation $m "self.vector(x).norm() * flow" "Gradient::constant(self.flow(x.at.date) * flow.signum().abs())"
+m=src/forces/partials/craft.rs
+try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
+try ForceEstimation $m "(x.mass() * 2.0)" "Gradient::constant(x.at.mass * 2.0)"
+try ForceEstimation $m "force.scale(x.mass().inverse())" "force.scale(Gradient::constant(1.0 / x.at.mass))"
+m=src/propagation/partials/mod.rs
+try ForcePartials $m "v: v.scale(coasting(p, v, self.forces.mu))" "v"
+try ForcePartials $m "self.work.with_rate = true;" ""
+try ForcePartials src/math/gradient.rs "Self::from(spin.rate).0, time" "Self::from(-spin.rate).0, time"
+try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
+try ForceEstimation $m "matrix[6 * (3 + i) + j] += by_mass[i] * m[j];" ""
+m=src/propagation/partials/forces.rs
+try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
+try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
+try ForceEstimation $m "Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass)" "Gradient::constant(-norm.v) / Gradient::<1>::variable(0, mass)"
+m=src/events/driven.rs
+try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
+try Event $m "self.value(limit) - old" "value - old"
+try Event $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, delta), (Duration, delta)]"
+try Event $m "let mut dates = vec![self.start, self.stop];" "let mut dates = self.dates().to_vec();"
+try Event $m "threshold: 1.0e-10" "threshold: 1.0e-6"
+m=src/events/live.rs
+try Event $m "is_none_or(|k| k.0 != year)" "is_none()"
+try Event $m "if *below { point.altitude = 0.0; }" ""
+m=src/events/zone.rs
+try Event $m "if crude - self.margin > fast::max(self.margin.abs(), 0.01) { return crude - self.margin; }" ""
+try Event $m "self.boundary.offset(p) - self.margin" "self.boundary.offset(p) + self.margin"
+try Event $m "let n = (edge.length * body.radius / step).ceil();" "let n = (edge.length * body.radius / step).floor();"
+try Event $m "Aiming::diverted(cap.centre.opposite())" "Aiming::diverted(cap.centre)"
+try Event $m "points.extend(Tessellator" "points = Vec::new(); points.extend(Tessellator"
+try Event $m "< -0.01 { return PI; }" "< 0.01 { return PI; }"
+try Event $m "if sight.dot(*zenith) <= 0.0" "if true"
+m=src/math/sphere/boundary.rs
+try Event $m "if inside == Some(true) { -nearest } else { nearest }" "nearest"
+try Event $m "self.approach(far, p, nearest, inside);" ""
+try Event $m "if distance < *nearest { *nearest = distance; }" "*nearest = distance;"
+try Event $m "if parts().any(|c| c.arcs.iter()" "if parts().all(|c| c.arcs.iter()"
+try Event $m "for (part, reversed) in [(&border.inner, false), (&border.outer, true)]" "for (part, reversed) in [(&border.inner, false)]"
+try Event $m "edges[previous].edge.length += own.length;" ""
 m=src/crd/write.rs
 try Crd $m "t.second.attos >= 500_000_000_000_000_000" "t.second.attos >= 0"
 try Crd $m "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (1, 1.0e-3)" "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (2, 1.0e-3)"

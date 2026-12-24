@@ -2,13 +2,14 @@
 //! detector first asks for it, and what depends on the date alone is shared by satellites at common dates.
 use super::moon;
 use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model, Rejected};
-use crate::attitude::{central, towards_moving, Attitude};
+use crate::attitude::Attitude;
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::{Dual, DualRotation};
 use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, TemeGrid, Transform};
 use crate::geodetic;
 use crate::ground::Station;
+use crate::magnetic::MagneticModels;
 use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
@@ -104,6 +105,7 @@ pub enum Object {
 }
 
 /// The world in which satellites move.
+#[derive(Clone, Copy)]
 pub struct Scene<'a> {
     pub earth: &'a Earth,
     /// Speed up the frames; `None` for results bit-identical to Orekit's exact frames.
@@ -116,6 +118,8 @@ pub struct Scene<'a> {
     pub others: Fleet<'a>,
     /// How the watched satellites are oriented, for fields of view.
     pub attitude: Attitude,
+    /// Models of the magnetic field.
+    pub magnetic: [Option<&'a MagneticModels>; 2],
 }
 
 /// What depends on the date only.
@@ -248,7 +252,7 @@ impl<'a> View<'a> {
             Object::Body(b) => {
                 if let (Frame::Moon, Some(e)) = (to, self.scene.ephemeris) {
                     // Orekit adds up the origins first
-                    let (origin, p) = e.about_origin(*b, Moment::new(self.date));
+                    let [origin, p] = e.about_origin(*b, Moment::new(self.date));
                     let t = self.sky.place(self.scene, Frame::Gcrf, to);
                     return Transform { translation: origin + t.translation, ..t }.position(p);
                 }
@@ -290,22 +294,19 @@ impl<'a> View<'a> {
         }
     }
 
+    /// From the Earth-fixed frame to the axes of the satellite.
+    pub fn from_ground(&self) -> Rotation {
+        let back = self.sky.itrf(self.scene).rotation.revert();
+        let own = if self.own == Frame::Teme { back.compose(self.sky.teme(self.scene).revert(), Convention::FrameTransform) } else { back };
+        own.compose(self.attitude(), Convention::FrameTransform)
+    }
+
     /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation unless they
     /// are `frozen`.
     pub fn attitude(&self) -> Rotation {
         let (p, v) = (self.at.p, self.at.v);
         if self.frozen { return self.scene.attitude.rotation(p, v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation); }
-        match &self.scene.attitude {
-            Attitude::Nadir(earth) => {
-                let q = self.itrf().now();
-                towards_moving(q.apply_inverse(geodetic::below(earth, q.apply(p))), p, v)
-            }
-            Attitude::Centre(earth) => {
-                let q = self.sky.motion(self.scene, self.own, Frame::Itrf).spin.rotation;
-                towards_moving(q.apply_inverse(central(earth, q.apply(p))), p, v)
-            }
-            law => law.rotation(p, v, || Rotation::IDENTITY),
-        }
+        self.scene.attitude.rotation_with_rate(p, v, [&|| self.itrf().now(), &|| self.sky.motion(self.scene, self.own, Frame::Itrf).spin.rotation])
     }
 
     /// From the satellite's own frame to the Earth-fixed one, with its rate.

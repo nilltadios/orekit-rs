@@ -167,10 +167,15 @@ public final class RustAttitudes {
     }
 
     /** A switching condition; the laws are given by their place in the list. The detector must not depend on the attitude. */
-    public record Switch(RustEvents.Detector detector, boolean onIncrease, boolean onDecrease, int past, int future, double duration, AngularDerivativesFilter filter) { }
+    public record Switch(RustEvents.Detector detector, boolean onIncrease, boolean onDecrease, int past, int future, double duration, AngularDerivativesFilter filter) {
+        /** One of AttitudesSwitcher, without a transition. All switches of a sequence must be of the same kind to give Orekit's results. */
+        public static Switch atOnce(RustEvents.Detector detector, boolean onIncrease, boolean onDecrease, int past, int future) {
+            return new Switch(detector, onIncrease, onDecrease, past, future, 0, AngularDerivativesFilter.USE_R);
+        }
+    }
 
     /**
-     * AttitudesSequence for one satellite on a Keplerian orbit in GCRF, after its propagation from one date to another, possibly backward. Laws that need a body are not
+     * AttitudesSequence, or AttitudesSwitcher if all switches are at once, for one satellite on a Keplerian orbit in GCRF, after its propagation from one date to another, possibly backward. Laws that need a body are not
      * a number. Null if the propagation fails.
      * @param first the law at the start, which is the first active one
      */

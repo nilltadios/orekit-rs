@@ -86,7 +86,7 @@ impl Search<'_> {
     pub fn run(&self, threads: usize) -> (Vec<Found>, Vec<Failed>) {
         let &Self { fleet, earth, grids, ellipsoid, ephemeris, from, to, together, .. } = self;
         let detectors: Vec<Detector> = self.watches.iter().map(|w| w.detector(ellipsoid)).collect();
-        let scene = Scene { earth, grids, ellipsoid, ephemeris, others: Fleet::NONE, attitude: Attitude::Fixed(Rotation::IDENTITY) };
+        let scene = Scene { earth, grids, ellipsoid, ephemeris, others: Fleet::NONE, attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
         // none of these detectors is refused
         let (found, failed) = events::Search { fleet, detectors: &detectors, scene, from, to, together }.run(threads).unwrap_or_default();
         (found.iter().map(|f| Found { satellite: f.satellite, watch: f.detector, date: f.date, increasing: f.change == Change::Increasing }).collect(),

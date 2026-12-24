@@ -1,9 +1,10 @@
 //! Detectors at work: measures together with what they remember during one propagation.
-use super::scene::{Place, Sky, View};
+use super::scene::{Frame, Place, Sky, View};
 use super::{Interval, Measure, Turn};
+use crate::magnetic::{Field, FieldWork};
 use crate::math::{fast, roots, Vector3};
 use crate::orbits::{cartesian, Elements};
-use crate::time::Epoch;
+use crate::time::{Epoch, Scale};
 use std::f64::consts::PI;
 
 /// What a filter makes of a value.
@@ -94,6 +95,8 @@ enum Memory {
     Enabled(History, f64),
     /// Each with the date from which it is used, or up to which for a search backward.
     Angle(Vec<(Option<Epoch>, Unrolled)>),
+    /// The field of one year.
+    Magnetic(Option<(i32, Field)>, FieldWork),
 }
 
 /// A measure in use.
@@ -112,6 +115,7 @@ impl<'a> Live<'a> {
             Measure::LongitudeCrossing(_) => (Memory::Enabled(History::new(forward), f64::NAN), Vec::new()),
             Measure::Dates(dates) => (Memory::Dates(dates.first), Vec::new()),
             Measure::Angle(turn) => (Memory::Angle(start.map(|s| (None, Unrolled::new(s, turn, 1.0))).into_iter().collect()), Vec::new()),
+            Measure::Magnetic { .. } => (Memory::Magnetic(None, FieldWork::default()), Vec::new()),
             _ => (Memory::Nothing, Vec::new()),
         };
         Self { measure, forward, memory, parts }
@@ -161,6 +165,18 @@ impl<'a> Live<'a> {
                     if spans.get(k).is_some_and(|p| p.0 == Some(date)) { spans[k].1 = used; } else { spans.insert(k, (Some(date), used)); }
                 }
                 delta
+            }
+            (Measure::Magnetic { .. }, _) if s.rough => f64::NAN,
+            (Measure::Magnetic { model, below, limit }, Memory::Magnetic(known, work)) => {
+                let year = Scale::Utc(&s.scene.earth.utc).to_date_time(s.date).date.year;
+                if known.as_ref().is_none_or(|k| k.0 != year) {
+                    let Some(field) = s.scene.magnetic.get(*model).copied().flatten().and_then(|m| m.at(year.into())) else { return s.fail() };
+                    *known = Some((year, field));
+                }
+                let Some((_, field)) = known else { return s.fail() };
+                let mut point = s.scene.ellipsoid.geodetic(s.position(Frame::Itrf));
+                if *below { point.altitude = 0.0; }
+                field.at(&point, work).total - limit
             }
             (measure, _) => measure.at(s),
         }

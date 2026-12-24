@@ -8,11 +8,11 @@ use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::forces::More;
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
-use crate::math::matrix::inverse;
+use crate::math::matrix::{inverse, IDENTITY};
 use crate::math::vector::linear_combination;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
-use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityFormat, GravityWork, Maneuvers, Steps, Sunlight, Variables};
+use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityFormat, GravityWork, Maneuvers, Parameter, Steps, Sunlight, Variables};
 use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
@@ -60,7 +60,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 48;
+pub const ABI_VERSION: i32 = 49;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -368,7 +368,12 @@ pub struct Settings<'a> {
     variables: i32, angle: i32,
     /// The states given and returned are these variables too, instead of Cartesian.
     elements: i32,
+    /// The less common forces on every satellite of the batch, see `ffi::forces`; none if `forces_length` is 0.
+    forces: *const i64, forces_length: usize,
 }
+
+// what it points to is only read
+unsafe impl Sync for Settings<'_> {}
 
 fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephemeris>, exponent: f64) -> Option<Atmosphere<'a>> {
     weather.map(|w| Atmosphere::Nrlmsise00(Activities::Measured(w))).or(ephemeris.map(|ephemeris| Atmosphere::HarrisPriester { ephemeris, exponent }))
@@ -383,7 +388,7 @@ fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephem
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagate(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64) -> i64 {
-    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[], &[], None, None) }
+    unsafe { propagate_batch(ctx, set, n, jobs, dates, epochs, out, calls, &[], None, None) }
 }
 
 /// The earliest and latest date of all jobs.
@@ -419,17 +424,19 @@ impl<'a> Shared<'a> {
     }
 }
 
-/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, its less common forces unless `more` is empty, and either derivatives or detectors looking for
-/// events if wanted.
+/// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, and with derivatives and detectors looking for events if wanted. Returns -4 if the less common
+/// forces are not understood, and -5 if Orekit's derivatives of one of them are not known here.
 #[allow(clippy::too_many_arguments)]
 unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch, out: *mut [f64; 7],
-    calls: *mut i64, maneuvers: &[Maneuvers], more: &[More], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
+    calls: *mut i64, maneuvers: &[Maneuvers], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
     let Some(variables) = Variables::from_ids(set.variables, set.angle) else { return -1 };
     let jobs = unsafe { slice::from_raw_parts_mut(jobs, n) };
     let (wanted, out): (&[Epoch], &mut [[f64; 7]]) = if dates == 0 { (&[], &mut []) } else {
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
-    let Some(shared) = Shared::new(ctx, set, jobs, more) else {
+    let Some(more) = (unsafe { forces::read(ctx, set, n) }) else { return -4 };
+    if derivatives.as_ref().is_some_and(|d| more.iter().any(|m| !m.differentiable(d.parameters(), false))) { return -5; }
+    let Some(shared) = Shared::new(ctx, set, jobs, &more) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }
         return n as i64;
@@ -451,11 +458,14 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
                 .and_then(|y| {
                     let output = |i: usize, y: &[f64; 7]| row[i] = back(y);
                     if let Some(p) = parameters {
-                        let [x, y0, z, vx, vy, vz, _] = job.state;
-                        let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) }
-                            else { variables.jacobian_from_cartesian(Vector3::new(x, y0, z), Vector3::new(vx, vy, vz), set.mu) };
-                        let first = jacobian.and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular)?;
-                        return partials::propagate(&forces, variables, job.start, &y, &first, p, job.end, &steps, wanted, tangents, output);
+                        let first = if p.contains(&Parameter::Epoch) { IDENTITY } else {
+                            let [x, y0, z, vx, vy, vz, _] = job.state;
+                            let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) }
+                                else { variables.jacobian_from_cartesian(Vector3::new(x, y0, z), Vector3::new(vx, vy, vz), set.mu) };
+                            jacobian.and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular)?
+                        };
+                        let run = |watching: Option<&mut _>| partials::propagate(&forces, variables, job.start, &y, &first, p, job.end, &steps, wanted, tangents, output, watching);
+                        return match watch { Some(watch) => watch.follow(i, job.start, run), None => run(None) };
                     }
                     let Some(watch) = watch else { return propagate(&forces, variables, job.start, &y, job.end, &steps, wanted, output) };
                     watch.follow(i, job.start, |watching| propagate_watching(&forces, variables, job.start, &y, job.end, &steps, wanted, output, watching))

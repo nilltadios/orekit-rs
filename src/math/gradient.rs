@@ -1,8 +1,9 @@
 //! Numbers that carry a fixed number of partial derivatives, with the rounding of Hipparchus' `Gradient`, and code that
 //! works on them as well as on plain numbers.
 use super::fast;
+use super::quaternion::{apply, turned};
 use super::vector::{linear_combination, Vector3};
-use crate::frames::dual::Timed;
+use crate::frames::{dual::Timed, Spin};
 use crate::lof::Number;
 use std::array::from_fn;
 use std::ops::{Add, Div, Mul, Neg, Sub};
@@ -12,6 +13,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 pub struct Gradient<const N: usize> { pub v: f64, pub d: [f64; N] }
 
 impl<const N: usize> Gradient<N> {
+    pub const fn constant(v: f64) -> Self { Self { v, d: [0.0; N] } }
     /// Variable number `i`.
     pub fn variable(i: usize, v: f64) -> Self { Self { v, d: from_fn(|k| if k == i { 1.0 } else { 0.0 }) } }
     /// Function of this number, given its value and derivative here.
@@ -117,6 +119,10 @@ pub(crate) trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
     fn under(self, c: f64) -> Self;
     fn asin(self) -> Self;
     fn acos(self) -> Self;
+    /// Angle of the point with this height and the distance `x`.
+    fn polar(self, x: Self) -> Self;
+    /// A vector after a motion, which is given for positions and for their changes.
+    fn moved(u: Triple<Self>, position: impl Fn(Vector3) -> Vector3, change: impl Fn(Vector3) -> Vector3) -> Triple<Self>;
     fn abs(self) -> Self { if self.value().is_sign_negative() { -self } else { self } }
     fn copysign(self, sign: Self) -> Self { if self.value().is_sign_negative() == sign.value().is_sign_negative() { self } else { -self } }
     /// The larger of this and a constant, and the smaller.
@@ -130,6 +136,8 @@ impl Real for f64 {
     #[inline(always)] fn under(self, c: f64) -> Self { c / self }
     fn asin(self) -> Self { fast::asin(self) }
     fn acos(self) -> Self { fast::acos(self) }
+    fn polar(self, x: Self) -> Self { fast::atan2(self, x) }
+    #[inline(always)] fn moved(Triple([x, y, z]): Triple<Self>, position: impl Fn(Vector3) -> Vector3, _: impl Fn(Vector3) -> Vector3) -> Triple<Self> { position(Vector3::new(x, y, z)).into() }
 }
 
 impl<const N: usize> Real for Gradient<N> {
@@ -142,6 +150,27 @@ impl<const N: usize> Real for Gradient<N> {
     #[inline(always)] fn under(self, c: f64) -> Self { self.inverse() * c }
     fn asin(self) -> Self { self.compose(fast::asin(self.v), 1.0 / (1.0 - self.v * self.v).sqrt()) }
     fn acos(self) -> Self { self.compose(fast::acos(self.v), -1.0 / (1.0 - self.v * self.v).sqrt()) }
+    fn polar(self, x: Self) -> Self { self.atan2(x) }
+    fn moved(Triple([x, y, z]): Triple<Self>, position: impl Fn(Vector3) -> Vector3, change: impl Fn(Vector3) -> Vector3) -> Triple<Self> {
+        let value = position(Vector3::new(x.v, y.v, z.v));
+        let d: [Vector3; N] = from_fn(|i| change(Vector3::new(x.d[i], y.d[i], z.d[i])));
+        Triple([Self { v: value.x, d: d.map(|d| d.x) }, Self { v: value.y, d: d.map(|d| d.y) }, Self { v: value.z, d: d.map(|d| d.z) }])
+    }
+}
+
+impl Triple<Gradient<4>> {
+    /// A vector that depends on a position, by its changes along three axes, and on time.
+    pub fn moving(v: Vector3, axes: [Vector3; 3], rate: Vector3) -> Self {
+        let part = |of: fn(Vector3) -> f64| Gradient { v: of(v), d: [of(axes[0]), of(axes[1]), of(axes[2]), of(rate)] };
+        Self([part(|v| v.x), part(|v| v.y), part(|v| v.z)])
+    }
+
+    /// Such a position in a frame that turns as `spin`, rounded as Orekit's derivative of a turned frame by time.
+    pub fn seen_in(self, spin: &Spin) -> Self {
+        let q = spin.rotation;
+        let time = Gradient { v: 0.0, d: [0.0, 0.0, 0.0, 1.0] };
+        Self(apply(turned([q.q0, q.q1, q.q2, q.q3].map(<Gradient<4> as Timed>::constant), Self::from(spin.rate).0, time), self.0))
+    }
 }
 
 /// Vector of numbers of one kind.
@@ -172,6 +201,8 @@ impl<T: Real> Triple<T> {
     }
     /// a u + b v, compensated.
     #[inline(always)] pub fn combine(a: [T; 2], [u, v]: [Self; 2]) -> Self { Self(from_fn(|i| T::combine(a, [u.0[i], v.0[i]]))) }
+    /// a u + b v + c w, compensated.
+    pub fn combine3(a: [T; 3], [u, v, w]: [Self; 3]) -> Self { Self(from_fn(|i| T::combine3(a, [u.0[i], v.0[i], w.0[i]]))) }
     pub fn distance(self, b: Self) -> T { (b - self).norm() }
 
     /// See [`Vector3::orthogonal`].
@@ -201,18 +232,21 @@ impl<T: Real> Triple<T> {
         (dot / n).acos()
     }
 
-    /// Applies the inverse of the rotation with quaternion `q`.
-    pub fn rotate_back(self, [q0, q1, q2, q3]: [T; 4]) -> Self {
+    /// Applies the rotation with quaternion `q`.
+    pub fn rotate(self, [m0, q1, q2, q3]: [T; 4]) -> Self {
         let [x, y, z] = self.0;
         let s = q1 * x + q2 * y + q3 * z;
-        let m0 = -q0;
         Self([(m0 * (x * m0 - (q2 * z - q3 * y)) + s * q1) * 2.0 - x,
               (m0 * (y * m0 - (q3 * x - q1 * z)) + s * q2) * 2.0 - y,
               (m0 * (z * m0 - (q1 * y - q2 * x)) + s * q3) * 2.0 - z])
     }
+
+    /// Applies its inverse.
+    pub fn rotate_back(self, [q0, q1, q2, q3]: [T; 4]) -> Self { self.rotate([-q0, q1, q2, q3]) }
 }
 
 impl<T: Real> Add for Triple<T> { type Output = Self; #[inline(always)] fn add(self, b: Self) -> Self { Self(from_fn(|i| self.0[i] + b.0[i])) } }
+impl<T: Real> Neg for Triple<T> { type Output = Self; fn neg(self) -> Self { Self(self.0.map(|c| -c)) } }
 impl<T: Real> Sub for Triple<T> { type Output = Self; #[inline(always)] fn sub(self, b: Self) -> Self { Self(from_fn(|i| self.0[i] - b.0[i])) } }
 
 #[cfg(test)]

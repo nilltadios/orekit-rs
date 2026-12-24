@@ -2,7 +2,7 @@
 use super::jet::Value;
 use super::{Dynamics, State};
 use crate::lof::Number;
-use crate::math::gradient::{Gradient, Real};
+use crate::math::gradient::Gradient;
 use crate::math::matrix::dot;
 use crate::math::Vector3;
 use crate::propagation::dp853::{A, C};

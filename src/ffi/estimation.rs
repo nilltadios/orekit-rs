@@ -2,7 +2,7 @@
 use super::maneuvers::{collect, Maneuver};
 use super::measurements::{some, Effects, Measurement};
 use super::frames::text;
-use super::{dsst, Context, Job, Settings, Shared};
+use super::{dsst, forces, partials, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
@@ -11,7 +11,7 @@ use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
 use crate::measurements::{Correction, Kind, PARAMETERS};
-use crate::propagation::Steps;
+use crate::propagation::{Forces, Steps};
 use crate::time::Epoch;
 use std::slice;
 
@@ -22,10 +22,10 @@ use std::slice;
 #[derive(Clone, Copy)]
 pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, after: i32, deviations: f64, found: [i32; PARAMETERS] }
 
-/// Scale of positions, the error allowed in a step, whether to find the drag and reflection coefficients, and how many biases and [`PARAMETERS`] of the
-/// observations to find, with a first guess and the scale of each. Then the manoeuvres, and the numbers of at most two burns whose thrust is to be found, or -1.
+/// Scale of positions, the error allowed in a step, which parameters of the forces to find, by their numbers as in `partials`, and how many biases and [`PARAMETERS`] of the
+/// observations to find, with a first guess and the scale of each. Then the manoeuvres.
 #[repr(C)]
-pub struct Wanted { scale: f64, tolerance: f64, drag: i32, reflection: i32, count: usize, others: *const [f64; 2], maneuvers: usize, plan: *const Maneuver, thrusts: [i32; 2] }
+pub struct Wanted { scale: f64, tolerance: f64, known: usize, parameters: *const i32, count: usize, others: *const [f64; 2], maneuvers: usize, plan: *const Maneuver }
 
 /// Measurements; those that are direct have their dates only, and `near` is not used, nor the state of others from a station.
 #[repr(C)]
@@ -66,23 +66,26 @@ impl Observations {
     }
 }
 
-/// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements, biases, corrections or manoeuvres.
+/// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements, biases, corrections, manoeuvres, forces or parameters,
+/// and -8 if `derivatives` are needed and those of a force are not known here.
 /// # Safety
 /// The pointers must point to as many items as are counted.
-unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
+unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, derivatives: bool, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
     let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale]| Guess::new(value, scale)).collect();
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let Some(corrections) = (unsafe { given.effects.all() }) else { return -5 };
     let observations = unsafe { given.read(&corrections, others.len(), ellipsoid, set.mu) };
     let Some(observations) = observations else { return -5 };
-    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
-    let thrusts: Vec<usize> = wanted.thrusts.iter().filter_map(|&i| usize::try_from(i).ok()).collect();
+    let (Some(more), Some(parameters)) = (unsafe { forces::read(ctx, set, 1) }, unsafe { partials::read(wanted.known, wanted.parameters) }) else { return -5 };
+    if derivatives && more.iter().any(|m| !m.differentiable(&parameters, true)) { return -8; }
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
     let plan = if wanted.maneuvers == 0 { &[] } else { unsafe { slice::from_raw_parts(wanted.plan, wanted.maneuvers) } };
     let Some(all) = collect(ctx, set, 1, plan) else { return -5 };
-    let maneuvers = all.first();
-    if thrusts.iter().any(|&i| i >= maneuvers.map_or(0, |m| m.burns.len())) { return -5; }
-    run(&Model { forces: &shared.forces(job, maneuvers), earth: &ctx.earth, min_step: set.min_step, max_step: set.max_step, tolerance: wanted.tolerance, scale: wanted.scale,
-        drag_coefficient: wanted.drag != 0, reflection_coefficient: wanted.reflection != 0, thrusts: &thrusts, others: &others }, &observations)
+    let forces = Forces { more: more.first(), ..shared.forces(job, all.first()) };
+    let model = Model { forces: &forces, earth: &ctx.earth, min_step: set.min_step, max_step: set.max_step, tolerance: wanted.tolerance, scale: wanted.scale,
+        parameters: &parameters, others: &others };
+    if parameters.iter().any(|&p| model.guess(p).is_none()) { return -5; }
+    run(&model, &observations)
 }
 
 /// -1 if there is no propagation, -2 if a signal cannot be followed, -3 if the measurements do not determine the orbit, -4 after too
@@ -97,7 +100,7 @@ fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
     out.fill_with(|| numbers.next().unwrap_or(f64::NAN));
 }
 
-/// The orbit that fits measurements best: replaces the state of the job, whose end and tolerances are not used. With k coefficients, thrusts and
+/// The orbit that fits measurements best: replaces the state of the job, whose end and tolerances are not used. With k parameters and
 /// numbers of the observations, `summary` gets the root mean square of the residuals, these k numbers, and the covariance by rows, which is
 /// not a number if the measurements do not determine everything; `estimates` gets six estimated values and six residuals for each measurement.
 /// The residuals of outliers are not numbers. `method` is 0 for Gauss-Newton and 1 for Levenberg-Marquardt.
@@ -112,7 +115,7 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut 
     let method = if method == 0 { Method::GaussNewton } else { Method::LevenbergMarquardt };
     let limits = Limits { threshold, iterations: iterations.max(0) as usize, evaluations: evaluations.max(0) as usize };
     let mut state = job.state;
-    let result = unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
+    let result = unsafe { with_model(ctx, set, job, wanted, given, true, |model, observations| {
         let f = match fit(model, job.start, &job.state, observations, method, limits) { Ok(f) => f, Err(e) => return code(e) };
         state = f.state;
         for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
@@ -129,7 +132,7 @@ fn spread(&[alpha, beta, kappa]: &[f64; 3], n: usize) -> Spread { if alpha == 0.
 
 /// A Kalman filter over the measurements in the order given: an extended one if `spread` is null, otherwise an unscented one by Merwe with these alpha, beta and kappa, or by Julier
 /// if alpha is 0. `first` holds the covariance of the first guess by rows and then what
-/// each measurement adds to it, unless `growing` is not null. With k coefficients, thrusts and numbers of the observations, `out` gets for each measurement position, velocity, mass, these k
+/// each measurement adds to it, unless `growing` is not null. With k parameters and numbers of the observations, `out` gets for each measurement position, velocity, mass, these k
 /// numbers, the covariance by rows, and six values as predicted and as corrected. Returns 0, or an error, see
 /// `code`; then what was not reached is not a number. If `smoothed` is not null and there is no error, it gets position, velocity, these numbers and their covariance at the
 /// start and at each measurement, by all measurements.
@@ -137,7 +140,7 @@ fn spread(&[alpha, beta, kappa]: &[f64; 3], n: usize) -> Spread { if alpha == 0.
 /// The pointers must point to as many items as are counted, `first` to 2 (6 + k)^2 numbers `out` to 19 + k + (6 + k)^2 for each measurement, and `smoothed` to (6 + k) (7 + k) for each measurement and the start.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, growing: Option<&Growing>, out: *mut f64, smoothed: *mut f64) -> i32 {
-    unsafe { with_model(ctx, set, job, wanted, given, |model, observations| {
+    unsafe { with_model(ctx, set, job, wanted, given, spread.is_none(), |model, observations| {
         let k = model.unknown_parameters();
         let (n, each) = (6 + k, 19 + k + (6 + k) * (6 + k));
         let matrices: Vec<Vec<f64>> = slice::from_raw_parts(first, 2 * n * n).chunks(n).map(<[f64]>::to_vec).collect();

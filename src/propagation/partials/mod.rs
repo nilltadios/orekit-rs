@@ -1,16 +1,22 @@
 //! State transition matrix and derivatives with respect to parameters of the forces, integrated along with the orbit.
 //!
 //! They follow the steps chosen for the orbit alone, as in Orekit, so asking for them does not change the orbit.
+pub(crate) mod air;
 mod forces;
-mod pointing;
+pub(crate) mod pointing;
 pub(super) use forces::Along;
+pub(crate) use forces::of_force;
 use forces::Partials;
 
-use super::{integrate, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, State, Steps, Sunlight, Variables};
+use super::{integrate, Action, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
+use crate::events::Watching;
+use crate::forces::{Force, Ground, Satellite};
+use crate::frames::dual::Timed;
+use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::matrix::{Matrix6, IDENTITY};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 
 /// A parameter to differentiate with respect to.
@@ -20,8 +26,22 @@ pub enum Parameter {
     CentralAttraction,
     DragCoefficient,
     ReflectionCoefficient,
+    /// Factors for all drag and for all pressure of light on the satellite.
+    DragFactor, LightFactor,
+    /// Share of the light that a satellite absorbs.
+    Absorption,
+    /// Gravitational coefficient of another body.
+    Attraction(Body),
     /// Thrust (N) of the burn with this number, for a constant rate of change of the mass.
     Thrust(usize),
+    /// Parameter `k`, in Orekit's order, of the less common force with this number alone.
+    Own { force: usize, k: usize },
+    /// Date of the start, on which the attraction of other bodies depends since they move. If it is one of the parameters, all derivatives are
+    /// those of Orekit's `EpochDerivativesEquations`: of the Cartesian state whatever the variables, and without the jumps at the
+    /// edges of the Earth's shadow.
+    Epoch,
+    /// The mass at each date, for the accelerations alone. A propagation has no column for it, but orbit determination needs it to follow the mass.
+    Mass,
 }
 
 /// Derivatives at one date: how the variables that are integrated change with the start and with the parameters.
@@ -36,16 +56,29 @@ impl Tangent<'_> {
 }
 
 /// Orbit, then the matrix by rows, then the columns of the parameters.
-struct Variation<'a> { motion: Motion<'a, 'a>, partials: Partials<'a> }
+///
+/// In orbit determination with engines, how the mass changes with the starting values and the parameters comes last. `mass` is then the number of
+/// [`Parameter::Mass`], the last one, which has no column.
+struct Variation<'a, 'w> { motion: Motion<'a, 'w>, partials: Partials<'a>, epoch: bool, mass: Option<usize> }
+
+impl<'a, 'w> Variation<'a, 'w> {
+    fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
+        Self { motion, partials: Partials::new(parameters), epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass) }
+    }
+}
 
 const fn size(parameters: usize) -> usize { 7 + 36 + 6 * parameters }
+/// The same with the changes of the mass.
+const fn full_size(parameters: usize) -> usize { size(parameters) + 6 + parameters }
+/// Where the changes of the mass start.
+const fn tail(size: usize) -> usize { 43 + 6 * ((size - full_size(0)) / 7) }
 
 /// Where the matrix and each parameter start, and how many columns they have.
-fn columns<const N: usize>() -> impl Iterator<Item = (usize, usize)> { std::iter::once((7, 6)).chain((43..N).step_by(6).map(|c| (c, 1))) }
+fn columns(end: usize) -> impl Iterator<Item = (usize, usize)> { std::iter::once((7, 6)).chain((43..end).step_by(6).map(|c| (c, 1))) }
 
 fn orbit<const N: usize>(y: &[f64; N]) -> &State { y.first_chunk().expect("the orbit comes first") }
 
-impl<const N: usize> Problem<N> for Variation<'_> {
+impl<const N: usize> Problem<N> for Variation<'_, '_> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         self.partials.reset();
@@ -56,7 +89,25 @@ impl<const N: usize> Problem<N> for Variation<'_> {
         let (matrix, columns) = slope[7..].split_at_mut(36);
         let (m, c) = y[7..].split_at(36);
         multiply::<6>(factor, m, matrix);
+        if let Some(mass) = self.mass {
+            let ((c, m), by_mass) = (c.split_at(tail(N) - 43), self.partials.columns[mass]);
+            let (columns, flow) = columns.split_at_mut(tail(N) - 43);
+            for i in 0..3 { for j in 0..6 { matrix[6 * (3 + i) + j] += by_mass[i] * m[j]; } }
+            for k in 0..mass {
+                let (part, extra) = (6 * k..6 * k + 6, self.partials.columns[k]);
+                let slope = &mut columns[part.clone()];
+                multiply::<1>(factor, &c[part], slope);
+                for i in 0..3 { slope[3 + i] = slope[3 + i] + by_mass[i] * m[6 + k] + extra[i]; }
+                flow[6 + k] = self.partials.flow[k];
+            }
+            return slope;
+        }
         for ((c, slope), extra) in c.chunks_exact(6).zip(columns.chunks_exact_mut(6)).zip(&self.partials.columns) {
+            if self.epoch {
+                slope[..3].copy_from_slice(&c[3..]);
+                for i in 0..3 { slope[3 + i] = (0..6).fold(extra[i], |sum, k| sum + factor[i][k] * c[k]); }
+                continue;
+            }
             multiply::<1>(factor, c, slope);
             for i in 0..3 { slope[3 + i] += extra[i]; }
         }
@@ -65,24 +116,30 @@ impl<const N: usize> Problem<N> for Variation<'_> {
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
-    /// The derivatives change at the edges of the Earth's shadow only. They go on as they were through an impulse, as in
+    fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
+    fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
+    /// The derivatives change at the edges of shadows only. They go on as they were through an impulse, as in
     /// Orekit, though its direction may depend on the state.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
         let (mut t, state) = self.motion.restart(event, orbit(y));
         let mut y = *y;
         y[..7].copy_from_slice(&state);
-        if let Some(edge) = self.shadow_edge(event.event) {
+        if let Some((threshold, edge)) = if self.epoch { None } else { self.motion.crossed(event.event, t, &state) } {
             let date = self.motion.start.shifted(t);
             // Orekit goes on from the date
             t = date.since(self.motion.start);
-            if let Some((jump, gradient)) = self.motion.jump(edge, date, &state) {
+            if let Some((jump, gradient)) = self.motion.jump(threshold, edge, date, &state) {
                 let old = y;
-                for (from, width) in columns::<N>() {
-                    for (i, jump) in jump.iter().enumerate() {
+                let tail = if self.mass.is_some() { tail(N) } else { N };
+                for (from, width) in columns(tail) {
+                    for (i, jump) in jump[..3].iter().enumerate() {
                         for j in 0..width {
                             y[from + (3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + jump * gradient[k] * old[from + k * width + j]);
                         }
                     }
+                }
+                for (mass, (from, width)) in y[tail..].iter_mut().zip((0..6).map(|j| (7 + j, 6)).chain((43..tail).step_by(6).map(|c| (c, 1)))) {
+                    *mass += (0..6).fold(0.0, |sum, k| sum + jump[3] * gradient[k] * old[from + k * width]);
                 }
             }
         }
@@ -91,43 +148,106 @@ impl<const N: usize> Problem<N> for Variation<'_> {
     fn every_point(&self) -> bool { self.motion.every_point() }
 }
 
-impl Variation<'_> {
-    /// Which edge of the shadow an event is, if any: 0 for the umbra or 1 for the penumbra.
-    fn shadow_edge(&self, event: usize) -> Option<usize> {
-        self.motion.forces.sunlight.as_ref()?;
-        event.checked_sub(self.motion.forces.maneuvers.map_or(0, |m| m.impulses.len())).filter(|&i| i < Sunlight::EVENTS.len())
-    }
-}
-
 impl Motion<'_, '_> {
-    /// What happens to the derivatives where an edge of the shadow is crossed, since a change of the start also changes when
-    /// that is: the change of the acceleration, and how much sooner the edge comes for a change of the state (s/m).
+    /// The shadow that ends at an event and the accuracy of its dates: the first one of all forces whose function has the same value there,
+    /// as in Orekit. The function comes with its derivatives with respect to the position and to time.
+    fn crossed(&mut self, event: usize, t: f64, y: &State) -> Option<(f64, Gradient<4>)> {
+        let watching = self.watching.as_ref().map_or(0, |w| w.len());
+        let first = self.forces.maneuvers.map_or(0, |m| m.impulses.len()) + watching;
+        let events = Problem::events(self);
+        let all: Vec<usize> = (first..events.len()).filter(|&i| match self.source(i - watching) {
+            Source::Sunlight(_) => true,
+            Source::More(more, i, _) => matches!(more.forces[i], Force::Light(_) | Force::Solar(_)),
+            _ => false,
+        }).collect();
+        if !all.contains(&event) { return None; }
+        let g = self.switch(event, t, y);
+        let date = self.start.shifted(t);
+        let y = self.variables.to_cartesian(y, self.forces.mu)?;
+        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
+        let s = Satellite { date, p, v: v.scale(coasting(p, v, self.forces.mu)), mass: y[6], attitude: Rotation::IDENTITY };
+        all.into_iter().find_map(|i| {
+            let edge = match self.source(i - watching) {
+                Source::Sunlight(k) => self.forces.edge(k, &s, &mut self.work),
+                Source::More(more, i, k) => {
+                    let force = &more.forces[i];
+                    force.edge(k, &s, &Ground { earth: more.scene.earth, spin: self.forces.spin_for(more, force.turns(), date, &mut self.work) })
+                }
+                _ => None,
+            }?;
+            ((edge.v - g).abs() < 1.0e-11).then_some((events[i].threshold, edge))
+        })
+    }
+
+    /// What happens to the derivatives where a shadow ends, since a change of the start also changes when
+    /// that is: the change of the acceleration and of the flow of propellant, and how much sooner the edge comes for a change of the state (s/m).
     ///
     /// Orekit takes the first over twice the accuracy of the date on both sides, so it is not zero though the force has no
     /// jump there.
-    fn jump(&mut self, edge: usize, date: Epoch, y: &State) -> Option<([f64; 3], [f64; 6])> {
+    fn jump(&mut self, threshold: f64, edge: Gradient<4>, date: Epoch, y: &State) -> Option<([f64; 4], [f64; 6])> {
         let forces = self.forces;
         let y = self.variables.to_cartesian(y, forces.mu)?;
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        let twice = Sunlight::EVENTS[edge].threshold * 2.0;
+        let twice = threshold * 2.0;
         let dt = if self.forward { -twice } else { twice };
+        self.work.with_rate = true;
         let [before, after] = [dt, -dt].map(|dt| {
             let p = p + v.scale(dt);
             forces.derivative(date.shifted(dt), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work)
         });
-        let (light, ephemeris, earth) = forces.sunlight.as_ref()?;
-        let spin = forces.to_earth_fixed(earth, date, &mut self.work);
-        // derivatives with respect to the position and to time
-        let fixed = |(p, dp): (Vector3, Vector3), axes: [Vector3; 3]| {
-            let part = |of: fn(Vector3) -> f64| Gradient::<4> { v: of(p), d: [of(axes[0]), of(axes[1]), of(axes[2]), of(dp)] };
-            Triple([part(|v| v.x), part(|v| v.y), part(|v| v.z)])
-        };
-        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| spin.position(e));
-        let (sun, moving) = ephemeris.position_velocity(Body::Sun, Moment::new(date));
-        let angles = light.angles_of(fixed(spin.position_velocity(p, v), axes), fixed(spin.position_velocity(sun, moving), [Vector3::ZERO; 3]));
-        let g = angles.separation - angles.earth;
-        let [x, y, z, t] = if edge == 0 { g + angles.sun } else { g - angles.sun }.d;
+        self.work.with_rate = false;
+        let [x, y, z, t] = edge.d;
         Some((std::array::from_fn(|i| after[3 + i] - before[3 + i]), [x, y, z, 0.0, 0.0, 0.0].map(|d| d * (1.0 / t))))
+    }
+}
+
+/// Derivative of the Lagrange coefficient g at the start of a motion along a Kepler orbit. It is 1 but for rounding, and Orekit multiplies the velocity by it to find
+/// how fast a satellite meets the edge of a shadow.
+fn coasting(p: Vector3, v: Vector3, mu: f64) -> f64 {
+    let whole = Gradient::<1>::constant;
+    let dt = Gradient { v: 0.0, d: [1.0] };
+    let (p, v, mu) = (Triple::<Gradient<1>>::from(p), Triple::from(v), whole(mu));
+    let r = p.norm();
+    let twice: Gradient<1> = r * v.norm_sq() / mu;
+    let a = r / (-twice + whole(2.0));
+    let sigma = p.dot(v) / mu.sqrt();
+    let c = -(r / a) + Gradient::ONE;
+    let size = if a.v >= 0.0 { a } else { -a };
+    let s = sigma / size.sqrt();
+    let mean = (mu / (size * size * size)).sqrt() * dt;
+    // nothing has moved yet, but Newton's method goes on until the derivatives no longer change either
+    let elliptic = a.v >= 0.0;
+    let mut x = if elliptic { mean } else { mean.sinh_cosh().0 };
+    for _ in 0..50 {
+        let (f, slope) = if elliptic {
+            let (sine, cosine) = x.sin_cos();
+            (x + s * (-cosine + Gradient::ONE) - c * sine - mean, s * sine - c * cosine + Gradient::ONE)
+        } else {
+            let cosine = (x * x + Gradient::ONE).sqrt();
+            (x.asinh() + s * (-cosine + Gradient::ONE) - c * x + mean, cosine.inverse() - s * x / cosine - c)
+        };
+        let step = f / slope;
+        x = x - step;
+        if step.v.abs() + step.d[0].abs() <= 1.0e-10 || step.d[0].abs() <= (x.d[0] * 1.0e-13).abs() { break; }
+    }
+    let (sine, cosine) = if elliptic { x.sin_cos() } else { x.asinh().sinh_cosh() };
+    let less = -cosine + Gradient::ONE;
+    (a * sigma / mu.sqrt() * less + r * (size / mu).sqrt() * sine).d[0]
+}
+
+impl Forces<'_> {
+    /// See [`Force::edge`].
+    fn edge(&self, k: usize, s: &Satellite, work: &mut Work) -> Option<Gradient<4>> {
+        let (light, ephemeris, earth) = self.sunlight.as_ref()?;
+        let spin = self.to_earth_fixed(earth, s.date, work);
+        let (sun, moving) = ephemeris.varied(Body::Sun, Moment::new(s.date));
+        let satellite = Triple::moving(s.p, [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K], s.v);
+        Some(Sunlight::switch(k, &light.angles_of(satellite.seen_in(&spin), Triple::moving(sun, [Vector3::ZERO; 3], moving).seen_in(&spin))))
+    }
+
+    /// Whether Orekit's derivatives with respect to these parameters, and to the mass if it has them, are known here.
+    fn differentiable(&self, parameters: &[Parameter], mass: bool) -> bool {
+        self.more.is_none_or(|more| more.differentiable(parameters, mass))
     }
 }
 
@@ -150,11 +270,20 @@ fn multiply<const W: usize>(factor: &[[f64; 6]; 3], x: &[f64], out: &mut [f64]) 
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
-    if forces.more.is_some() { return Err(Failure::NoDerivatives); }
+    propagate_watching_with_partials(forces, variables, start, state, first, parameters, end, steps, wanted, output, last, None)
+}
+
+/// The same while detectors look for events, as in [`super::propagate_watching`].
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &'a [Parameter],
+    end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
+    if !forces.differentiable(parameters, false) { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
-    let motion = Motion::new(forces, variables, start, forward, None)?;
-    let variation = Variation { motion, partials: Partials::new(parameters) };
+    if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
+    let mut motion = Motion::new(forces, variables, start, forward, watching)?;
+    motion.begin(state);
+    let variation = Variation::new(motion, parameters);
     let span = end.since(start);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
     match parameters.len() {
@@ -172,16 +301,17 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
 fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6, end: f64, steps: &Steps<7>, wanted: &[f64],
     mut output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     // Cartesian derivatives are integrated whatever the variables
-    let (variables, mu) = (variation.motion.variables, variation.motion.forces.mu);
+    let (variables, mu, epoch) = (variation.motion.variables, variation.motion.forces.mu, variation.epoch);
     let mut outside = false;
-    let outcome = integrate(&mut variation, &with_derivatives(state, first), end, &widened::<N>(steps), wanted, |i, y, _| match in_variables(variables, mu, y) {
+    let outcome = integrate(&mut variation, &with_derivatives(state, first), end, &widened::<N>(steps), wanted, |i, y, _| match in_variables(variables, mu, epoch, y) {
         Some(y) => output(i, orbit(&y), Tangent(&y[7..])),
         None => outside = true,
     });
     if outside { return Err(Failure::Singular); }
-    if variation.motion.left_range { return Err(Failure::Singular); }
+    if variation.motion.lost() { return Err(Failure::Singular); }
     let Outcome { t, y, slope, calls, events } = outcome?;
-    let y = in_variables(variables, mu, &y).ok_or(Failure::Singular)?;
+    if let Some(w) = &mut variation.motion.watching { w.end(t); }
+    let y = in_variables(variables, mu, epoch, &y).ok_or(Failure::Singular)?;
     last(orbit(&y), Tangent(&y[7..]));
     Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events })
 }
@@ -201,17 +331,18 @@ impl<'a, const N: usize> Course<'a, N> {
     fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
         let start = self.date;
         if start == end { return Ok(()); }
-        if self.forces.more.is_some() { return Err(Failure::NoDerivatives); }
+        if !self.forces.differentiable(self.parameters, true) { return Err(Failure::NoDerivatives); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
-        let motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
-        let mut variation = Variation { motion, partials: Partials::new(self.parameters) };
+        let mut motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
+        motion.begin(orbit(&self.y));
+        let mut variation = Variation::new(motion, self.parameters);
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
             let slope = slope();
             output(i, start.shifted(wanted[i]), Snapshot { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
         });
-        if variation.motion.left_range { return Err(Failure::Singular); }
+        if variation.motion.lost() { return Err(Failure::Singular); }
         let Outcome { t, y, slope, .. } = outcome?;
         self.date = if t == span { end } else { start.shifted(t) };
         (self.y, self.slope) = (y, slope);
@@ -225,17 +356,30 @@ impl<'a, const N: usize> Course<'a, N> {
     }
 }
 
+/// The parameters and the mass, if there are engines whose flow may change with a parameter or at the edge of a shadow.
+fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>> {
+    forces.more.is_some_and(|m| m.burns()).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
+}
+
 /// Follows an orbit from `start` over all dates `wanted`, for which it goes to `from` first and then to `to`. `output` gets the date by
-/// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most four parameters.
+/// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most eight parameters.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
+    if let Some(all) = with_mass(forces, parameters) {
+        return match parameters.len() {
+            0..=2 => follow_with::<{ full_size(2) }>(forces, &all, start, state, [from, to], steps, wanted, output),
+            3..=8 => follow_with::<{ full_size(8) }>(forces, &all, start, state, [from, to], steps, wanted, output),
+            _ => Err(Failure::TooManyParameters),
+        };
+    }
     match parameters.len() {
         0 => follow_with::<{ size(0) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         1 => follow_with::<{ size(1) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         2 => follow_with::<{ size(2) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         3 => follow_with::<{ size(3) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         4 => follow_with::<{ size(4) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
+        5..=8 => follow_with::<{ size(8) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         _ => Err(Failure::TooManyParameters),
     }
 }
@@ -248,15 +392,23 @@ fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start:
     course.follow(to, wanted, output)
 }
 
-/// Follows an orbit from `start` to `end` and gives `output` the same as [`follow`]. If they are equal, the rates are zero.
+/// Follows an orbit from `start` to `end` and gives `output` the same as [`follow`], for as many parameters. If the dates are equal, the rates are zero.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, output: impl FnOnce(Epoch, Snapshot)) -> Result<(), Failure> {
+    if let Some(all) = with_mass(forces, parameters) {
+        return match parameters.len() {
+            0..=2 => Course::<{ full_size(2) }>::new(forces, &all, start, state, steps).reach(end, output),
+            3..=8 => Course::<{ full_size(8) }>::new(forces, &all, start, state, steps).reach(end, output),
+            _ => Err(Failure::TooManyParameters),
+        };
+    }
     match parameters.len() {
         0 => Course::<{ size(0) }>::new(forces, parameters, start, state, steps).reach(end, output),
         1 => Course::<{ size(1) }>::new(forces, parameters, start, state, steps).reach(end, output),
         2 => Course::<{ size(2) }>::new(forces, parameters, start, state, steps).reach(end, output),
         3 => Course::<{ size(3) }>::new(forces, parameters, start, state, steps).reach(end, output),
         4 => Course::<{ size(4) }>::new(forces, parameters, start, state, steps).reach(end, output),
+        5..=8 => Course::<{ size(8) }>::new(forces, parameters, start, state, steps).reach(end, output),
         _ => Err(Failure::TooManyParameters),
     }
 }
@@ -277,12 +429,12 @@ fn widened<const N: usize>(steps: &Steps<7>) -> Steps<N> {
     limits
 }
 
-/// Turns derivatives of Cartesian coordinates into those of the variables.
-fn in_variables<const N: usize>(variables: Variables, mu: f64, y: &[f64; N]) -> Option<[f64; N]> {
-    if variables == Variables::Cartesian { return Some(*y); }
+/// Turns derivatives of Cartesian coordinates into those of the variables, unless they are wanted as they are.
+fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &[f64; N]) -> Option<[f64; N]> {
+    if epoch || variables == Variables::Cartesian { return Some(*y); }
     let jacobian = variables.jacobian(orbit(y), mu)?;
     let mut out = *y;
-    for (from, width) in columns::<N>() {
+    for (from, width) in columns(N) {
         for (i, row) in jacobian.iter().enumerate() {
             for j in 0..width { out[from + i * width + j] = (0..6).fold(0.0, |sum, k| sum + row[k] * y[from + k * width + j]); }
         }

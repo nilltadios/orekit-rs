@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F222
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F228
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -55,6 +55,9 @@ F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
 F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it estimates only the orbit.
+F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
+F226 and F227 are about matrices with forces that have parameters: the port refuses the matrices of F226 and copies F227.
+F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 
 ## Affects results
 
@@ -581,6 +584,27 @@ though all three are the same orbit.
 **F181. Smooth steps from order 3 on do not go from 0 to 1.** `SmoothStepFactory.getGeneralOrder` of Hipparchus computes binomial coefficients with integer
 divisions that round. At 1 the steps of orders 1 and 2 give 1, those of orders 3, 4 and 5 give -23, 42 and -12, and at 0.5 they give -0.56, -0.09 and -1.9
 instead of 0.5. `StateCovarianceBlender` with such a step throws where the weight is outside of 0 to 1, and is wrong elsewhere.
+**F223. An interval that is moved is missed by `ParameterDrivenDateIntervalDetector`.** The time between two checks is chosen from the distance to the dates given to the constructor, not to those of the drivers.
+For an interval from 600 to 700 s, whose middle is then moved by 1000 s, a Keplerian propagation over 5000 s meets neither the start nor the stop. Without the move both events are found. Manoeuvres whose dates are estimated use this detector.
+
+**F224. The duration of a `ParameterDrivenDateIntervalDetector` can end up wrong.** If the start is moved behind the stop, the driver of the duration stays at its lower limit of 0, and later changes are added to that.
+For an interval of 10 s whose start is set to 20 s and back to 0 s, the start and stop are the first ones again, but the driver says 20 s.
+
+**F225. `EpochDerivativesEquations.setInitialJacobians` puts the derivatives for parameters in the wrong places.** The equations have one column more than there are parameters, for the date, but the values are stored as if they had not.
+With one parameter and starting values from 1 to 6, the derivatives of the position after 1 s are 1.00, 3.00 and 5.00 instead of 5.00, 7.00 and 9.00, those of the velocity are about 0 instead of 4 to 6, and those for the date
+get 2, 4 and 6 instead of 0. Starting values of 0, as `setInitialJacobians(state)` gives, are not affected.
+
+**F226. Selecting one more parameter of a drag force changes all derivatives.** `AbstractDragForceModel.isGradientStateDerivative` tells by the number of derivatives, 6 to 8, whether the state is among the variables. With 6 columns for the state
+and three parameters of one force there are 9, with the mass as in orbit determination two parameters are enough. The derivatives of the density then come from differentiated numbers instead of finite differences, without a message.
+On a low orbit with `HarrisPriester`, the derivative of x after 6000 s by the first x is 14.14321999 with one or two drag coefficients of a `TimeSpanDragForce` selected and 14.14322668 with three; in a 7x7 matrix it changes from one to two.
+The port refuses matrices and orbit determination in these cases.
+
+**F227. Asking for matrices can change the orbit.** When matrices are computed, `NumericalPropagator` joins all parameters with the same name, also those that are not selected, and gives them one value. Two forces of the same kind, such as sunlight on a body
+with a reflection coefficient of 1.9 and on a sail with 1.1, then both get the first coefficient. With areas of 10 and 100 m2 the position after a day is 8.6 m from that of the same propagator without matrices, though no parameter is selected. The port copies this.
+
+**F228. `GeographicZoneDetector` cannot be made for some regions that reach over more than half of the Earth.** Its constructor asks Hipparchus for the smallest cap around the region
+(`SphericalPolygonsSet.getEnclosingCap`), which ends in a `NullPointerException` in `RegionFactory.recurseComplement`. The union of a pentagon of 40° around 10° N 0° E with one of 30° around 30° S
+works if the second is at 60°, 90° or 150° E, and fails at 120° and 180° E. Of 477 such pairs of regular polygons that reach over more than 180°, 146 fail; of 1,323 others none.
 
 **F196. `Unit.parse` misreads numbers without a message.** A point is a multiplication sign, so `2.5m` is 10 m, and `10.5 km` is 50 km. Whole numbers of more than 31 bits
 overflow: `4294967297 m` is 1 m.

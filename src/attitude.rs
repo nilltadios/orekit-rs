@@ -12,6 +12,7 @@ pub use table::Table;
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::lof::{from_axes, Lof};
+use crate::geodetic;
 use crate::math::gradient::{Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
 
@@ -46,6 +47,22 @@ impl Attitude {
             }
         }
     }
+
+    /// The same as Orekit computes it together with its rate, which can differ in the last bits. The first of the rotations to the Earth-fixed
+    /// frame is as it comes with derivatives.
+    pub(crate) fn rotation_with_rate(&self, p: Vector3, v: Vector3, [to_earth, to_centre]: [&dyn Fn() -> Rotation; 2]) -> Rotation {
+        match self {
+            Self::Nadir(earth) => {
+                let q = to_earth();
+                towards_moving(q.apply_inverse(geodetic::below(earth, q.apply(p))), p, v)
+            }
+            Self::Centre(earth) => {
+                let q = to_centre();
+                towards_moving(q.apply_inverse(central(earth, q.apply(p))), p, v)
+            }
+            law => law.rotation(p, v, || Rotation::IDENTITY),
+        }
+    }
 }
 
 /// Where the line from the centre to an Earth-fixed position crosses the ellipsoid.
@@ -54,21 +71,21 @@ pub(crate) fn central(earth: &Ellipsoid, f: Vector3) -> Vector3 {
     f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar).norm())
 }
 
-/// The same rotation as Orekit computes it together with its rate, which can differ in the last bits.
-pub(crate) fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
     let sight = target - p;
     Rotation::aligning([sight.normalize(), sight.cross(v).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J])
 }
 
 fn pointing(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
-    let [q0, q1, q2, q3] = towards::<f64>(target.into(), p.into(), v.into());
+    let [q0, q1, q2, q3] = towards::<f64>(target.into(), p.into(), v.into(), false);
     Rotation::new(q0, q1, q2, q3)
 }
 
-/// Quaternion to axes with Z towards the target and the velocity in the XZ plane.
-pub(crate) fn towards<T: Real>(target: Triple<T>, p: Triple<T>, v: Triple<T>) -> [T; 4] {
-    let sight = (target - p).normalize();
-    let normal = sight.cross(v).normalize();
+/// Quaternion to axes with Z towards the target and the velocity in the XZ plane; `moving` as Orekit computes it together with its rate.
+pub(crate) fn towards<T: Real>(target: Triple<T>, p: Triple<T>, v: Triple<T>, moving: bool) -> [T; 4] {
+    let line = target - p;
+    let sight = line.normalize();
+    let normal = if moving { line } else { sight }.cross(v).normalize();
     let c = sight.cross(normal).normalize();
     let b = c.cross(sight).normalize();
     from_axes([c.0.map(|c| -c), b.0, sight.normalize().0])

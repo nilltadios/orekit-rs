@@ -2,14 +2,14 @@
 use super::{rounded, Guess, Model, Observation, Unfit};
 use crate::math::levenberg_marquardt::{minimize, Rule, Sample};
 use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve};
-use crate::propagation::{follow, Parameter, State};
+use crate::propagation::{follow, State};
 use crate::time::Epoch;
 
 #[derive(Clone, Debug)]
 pub struct Fit {
     /// Position, velocity and mass at the date of the first guess.
     pub state: State,
-    /// Drag coefficient, reflection coefficient, thrusts and numbers of the observations, as far as they were looked for.
+    /// Parameters of the forces and numbers of the observations, as far as they were looked for.
     pub parameters: Vec<f64>,
     pub iterations: usize,
     /// What each observation should have been, and that less what was observed, over the standard deviation and times the weight.
@@ -43,8 +43,8 @@ pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observati
     let distance = |i: usize| start.since(observations[i].date).abs();
     let forward = distance(first) <= distance(last);
     let unknowns = model.unknowns(guess);
-    let mut point = vec![0.0; unknowns.len()];
-    let mut batch = Batch { model, start, mass: guess[6], observations, coefficients: model.coefficients(), unknowns, forward, order, light: vec![0.0; observations.len()] };
+    let mut point: Vec<f64> = unknowns.iter().map(|u| u.start).collect();
+    let mut batch = Batch { model, start, mass: guess[6], observations, unknowns, forward, order, light: vec![0.0; observations.len()] };
     let converged = |before: &[f64], now: &[f64]| now.iter().zip(before).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= limits.threshold;
     if method == Method::LevenbergMarquardt {
         let optimum = minimize(&point, Rule { iterations: limits.iterations, evaluations: limits.evaluations, one_matrix: true }, |iteration, point| batch.evaluate(iteration, point), |a, b| converged(&a.point, &b.point))?;
@@ -65,7 +65,7 @@ pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observati
 
 struct Batch<'a> {
     model: &'a Model<'a>, start: Epoch, mass: f64, observations: &'a [Observation<'a>],
-    coefficients: Vec<Parameter>, unknowns: Vec<Guess>,
+    unknowns: Vec<Guess>,
     forward: bool,
     /// The observations by their date.
     order: Vec<usize>,
@@ -92,15 +92,15 @@ impl Batch<'_> {
         let ends = [next[0].0.shifted(-1.0), next[next.len() - 1].0.shifted(1.0)];
         let ends = if self.forward { ends } else { next.reverse(); [ends[1], ends[0]] };
 
-        let (state, (coefficients, others)) = (self.state(&values), values[6..].split_at(self.coefficients.len()));
-        let burns = self.model.maneuvers(coefficients);
-        let forces = self.model.forces(coefficients, burns.as_ref());
+        let (state, (coefficients, others)) = (self.state(&values), values[6..].split_at(self.model.parameters.len()));
+        let changed = self.model.changed(coefficients);
+        let forces = self.model.forces(&changed);
         let count = self.observations.len();
         let seen = Seen { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
         let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: seen };
         let mut lost = None;
         let dates: Vec<Epoch> = next.iter().map(|n| n.0).collect();
-        follow(&forces, &self.coefficients, self.start, &state, ends, &self.model.steps(&state), &dates, |k, date, at| {
+        follow(&forces, self.model.parameters, self.start, &state, ends, &self.model.steps(&state), &dates, |k, date, at| {
             let i = next[k].1;
             let o = &self.observations[i];
             let Some(estimate) = self.model.estimate(o, date, at.state, at.slope, others) else { lost = lost.or(Some(i)); return };
@@ -182,7 +182,7 @@ mod tests {
             Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; 16], corrections: &[], outlier: None }
         }).collect();
         let guess = std::array::from_fn(|i| TRUE[i] + [900.0, -500.0, 700.0, 0.5, -0.8, 0.3, 0.0][i]);
-        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], others: &[] };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, parameters: &[], others: &[] };
         fit(&model, start, &guess, &observations, method, Limits { threshold: 1e-6, iterations: 9, evaluations: 30 })
     }
 

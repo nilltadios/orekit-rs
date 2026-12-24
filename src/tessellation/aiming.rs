@@ -67,7 +67,7 @@ impl HalfTrack {
         let (p, v) = orbit.position_velocity(mu);
         let period = 2.0 * PI * orbit.a * (orbit.a / mu).sqrt();
         let detector = Detector { interval: Interval::Constant(0.25 * period), threshold: 1.0e-3, ..Detector::new(Measure::LatitudeRate) };
-        let scene = Scene { earth, grids: None, ellipsoid: body, ephemeris: None, others: Fleet::NONE, attitude: Attitude::Fixed(Rotation::IDENTITY) };
+        let scene = Scene { earth, grids: None, ellipsoid: body, ephemeris: None, others: Fleet::NONE, magnetic: [None; 2], attitude: Attitude::Fixed(Rotation::IDENTITY) };
         let search = Search { fleet: Fleet::Kepler { orbits: &[(date, orbit)], mu }, detectors: &[detector], scene, from: date, to: date.shifted(3.0 * period), together: true };
         let (mut start, mut end) = (None, None);
         for event in search.run(1).ok()?.0 {

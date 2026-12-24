@@ -5,13 +5,16 @@ pub mod empirical;
 pub mod engine;
 pub mod gravity;
 pub mod light;
+mod partials;
 pub mod small;
 mod spans;
 
-pub use craft::{Craft, Facing, Hull, Panel, Panels};
+pub use craft::{Craft, Facing, Hull, Panel, Panels, Surface};
 pub use empirical::{Direction, Empirical, Size};
 pub use engine::{Engine, Segment, Thrust, Trigger};
 pub use light::{Hiding, Light, Place, Rediffused, Shadow, Solar};
+pub use partials::Adjustable;
+pub(crate) use partials::{Varied, COEFFICIENT};
 pub use small::{Changed, SmallImpulse};
 pub use spans::Spans;
 
@@ -22,13 +25,14 @@ use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
 use crate::frames::{Earth, Spin};
 use crate::math::{Rotation, Vector3};
-use crate::propagation::{Action, Event};
+use crate::propagation::{Action, Event, Parameter};
 use crate::time::Epoch;
 
 /// A satellite at one date, in GCRF. `attitude` leads from there to its own axes, if a force needs it.
 #[derive(Clone, Copy, Debug)]
 pub struct Satellite { pub date: Epoch, pub p: Vector3, pub v: Vector3, pub mass: f64, pub attitude: Rotation }
 
+#[derive(Clone)]
 pub enum Force<'a> {
     /// Dragging of space by the turning Earth, given the central attraction (`LenseThirringRelativity`).
     LenseThirring { gm: f64 },
@@ -53,16 +57,35 @@ pub enum Force<'a> {
 }
 
 /// The additional forces on one satellite, and what their detectors see, with the attitude of the satellite.
+#[derive(Clone)]
 pub struct More<'a> { pub forces: Vec<Force<'a>>, pub scene: Scene<'a> }
 
 /// Whether an attitude depends on the orientation of the Earth.
 fn looks_down(law: &Attitude) -> bool { matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
 
 impl<'a> More<'a> {
+    /// The parameter of the first force that has it.
+    pub(crate) fn adjustable(&self, parameter: Parameter) -> Option<Adjustable> {
+        self.forces.iter().enumerate().find_map(|(i, f)| f.adjustable(i).into_iter().find(|a| a.parameter == parameter))
+    }
+
+    /// Whether Orekit's derivatives with respect to these parameters, and to the mass if it has them, are known here.
+    pub(crate) fn differentiable(&self, parameters: &[Parameter], mass: bool) -> bool {
+        self.forces.iter().enumerate().all(|(i, f)| f.differentiable(i, parameters, mass))
+    }
+
+    /// Changes a parameter of all forces that have it.
+    pub(crate) fn adjust(&mut self, parameter: Parameter, value: f64) {
+        for (i, f) in self.forces.iter_mut().enumerate() { f.adjust(i, parameter, value); }
+    }
+
     /// Whether any force depends on the orientation of the Earth.
     pub(crate) fn turns(&self) -> bool {
-        self.forces.iter().any(Force::turns) || self.oriented() && looks_down(&self.scene.attitude)
+        self.forces.iter().any(|f| self.turns_with(f))
     }
+
+    /// The same for one of them, with the attitude of the satellite.
+    pub(crate) fn turns_with(&self, force: &Force) -> bool { force.turns() || force.oriented() && looks_down(&self.scene.attitude) }
 
     /// Whether any force depends on the attitude.
     pub(crate) fn oriented(&self) -> bool { self.forces.iter().any(Force::oriented) }
@@ -121,7 +144,7 @@ impl Force<'_> {
             Self::Rediffused(r) => r.acceleration(s),
             Self::Solar(e) => e.acceleration(s),
             Self::Empirical(e) => e.acceleration(s, earth),
-            Self::Engine(_) => Vector3::ZERO,
+            Self::Engine(e) => e.acceleration(s.date, s.mass, e.attitude.as_ref().map_or(s.attitude, |law| law.rotation(s.p, s.v, || earth))),
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let p = ground.spin.position(s.p);
                 hull.at(s.date).pushed(s, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))

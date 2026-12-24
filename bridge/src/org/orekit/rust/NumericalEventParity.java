@@ -46,7 +46,7 @@ public final class NumericalEventParity {
         PositionAngleType angle = PositionAngleType.values()[r.nextInt(3)];
         double length = to.durationFrom(from);
         var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o));
-        var others = Stream.generate(() -> EventParity.satellite(r, EventParity.Motion.values()[1], s)).limit(1 + r.nextInt(2)).toList();
+        var others = Stream.generate(() -> EventParity.satellite(r, EventParity.Motion.values()[1], s, EventParity.epoch)).limit(1 + r.nextInt(2)).toList();
         Rotation q = new Rotation(new Vector3D(6 * r.nextDouble(), 3 * r.nextDouble() - 1.5), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
         AttitudeProvider law = switch (r.nextInt(4)) {
             case 0 -> new FrameAlignedProvider(q, gcrf);
@@ -55,7 +55,7 @@ public final class NumericalEventParity {
             default -> new LofOffset(gcrf, LOFType.values()[r.nextInt(LOFType.values().length)]);
         };
         List<EventParity.Asked> asked = new ArrayList<>();
-        List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
+        List<String> kinds = EventParity.common().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
         do {
             if (!asked.isEmpty() && r.nextInt(4) == 0) { var a = asked.getFirst(); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), a.response())); }
             else asked.add(EventParity.asked(r, s, others, from, to, asked.isEmpty() ? kinds.get(i % kinds.size()) : kinds.get(r.nextInt(kinds.size()))));
@@ -127,7 +127,7 @@ public final class NumericalEventParity {
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, EventParity.epoch);
         try (RustContext ctx = new RustContext(data); RustGravity gravity = new RustGravity(field, EventParity.epoch); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
             Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
-            var t = new EventParity.Tools(ctx, planets);
+            var t = new EventParity.Tools(ctx, planets, List.of());
             IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
                 try { one(t, gravity, field, i, 7_000_003L * i + 1_000_000_007L * series, counts); }
                 catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }

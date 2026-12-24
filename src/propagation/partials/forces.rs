@@ -4,13 +4,15 @@ use super::super::gravity::{Gravity, GravityWork, HessianWork};
 use super::super::maneuvers::Burn;
 use super::super::sunlight::Sunlight;
 use super::super::C2;
-use super::{pointing, Parameter};
+use super::{air, pointing, Parameter};
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::attitude::Attitude;
+use crate::bodies::Body;
+use crate::forces::{Force, Ground, Satellite, Varied};
 use crate::frames::Spin;
 use crate::lof::Number;
-use crate::math::gradient::{Gradient, Real, Triple};
-use crate::math::{Convention, Rotation, Vector3};
+use crate::math::gradient::{Gradient, Triple};
+use crate::math::{vector::linear_combination, Rotation, Vector3};
 use crate::time::Epoch;
 use std::array::from_fn;
 
@@ -24,11 +26,14 @@ pub(crate) trait Along {
     fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
         drag.acceleration(date, p, v, mass, spin, seasons)
     }
-    fn third_body(&mut self, _p: Vector3, _body: Vector3, _gm: f64) {}
+    /// `moving` gives the velocity of the body.
+    fn third_body(&mut self, _p: Vector3, _body: Body, _at: Vector3, _gm: f64, _moving: impl FnOnce() -> Vector3) {}
     fn relativity(&mut self, _p: Vector3, _v: Vector3, _gm: f64) {}
     fn sunlight(&mut self, _light: &Sunlight, _p: Vector3, _sun: Vector3, _q: Rotation, _mass: f64) {}
     /// Thrust of burn number `i`; `to_earth` leads to the Earth-fixed frame, if its attitude depends on that.
     fn thrust(&mut self, _i: usize, _burn: &Burn, _state: [Vector3; 2], _mass: f64, _to_earth: Rotation) {}
+    /// Less common force number `i` on a satellite with this attitude. An engine burns.
+    fn more(&mut self, _i: usize, _force: &Force, _s: &Satellite, _attitude: &Attitude, _ground: &Ground, _seasons: &mut Seasons) {}
     /// Attraction of the central body.
     fn central(&mut self, _p: Vector3, _mu: f64) {}
 }
@@ -42,15 +47,18 @@ pub(super) struct Partials<'a> {
     pub factor: [[f64; 6]; 3],
     /// With respect to the parameters.
     pub columns: [[f64; 3]; 16],
+    /// How the rate of change of the mass changes with the parameters.
+    pub flow: [f64; 16],
     work: HessianWork,
 }
 
 impl<'a> Partials<'a> {
-    pub fn new(parameters: &'a [Parameter]) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], work: HessianWork::default() } }
+    pub fn new(parameters: &'a [Parameter]) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], work: HessianWork::default() } }
 
     pub fn reset(&mut self) {
         self.factor = [[0.0; 6]; 3];
         self.columns = [[0.0; 3]; 16];
+        self.flow = [0.0; 16];
     }
 
     /// Adds an acceleration whose first `S` variables are position (and velocity), and the last one `parameter`.
@@ -64,6 +72,26 @@ impl<'a> Partials<'a> {
             for (sum, d) in self.columns[k].iter_mut().zip(d()) { *sum += d; }
         }
     }
+
+    fn add_varied<const N: usize>(&mut self, force: usize, model: &Force, s: &Satellite, law: &Attitude, ground: &Ground, seasons: &mut Seasons) {
+        let whole = self.parameters.contains(&Parameter::Epoch);
+        let attitude = if model.oriented() { pointing::attitude(law, s.p, s.v, ground.spin.rotation, whole) } else { [Gradient::ZERO; 4] };
+        let x = Varied::<N> { at: s, p: Triple::variables(0, s.p), v: Triple::variables(3, s.v), attitude, parameters: self.parameters, force };
+        let Some(Triple(a)) = model.varied(&x, ground, seasons) else { return };
+        for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
+        for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }
+        if let Force::Engine(e) = model {
+            for (sum, d) in self.flow.iter_mut().zip(&e.flow_varied(&x).d[6..]) { *sum += d; }
+        }
+    }
+}
+
+/// Derivatives of the acceleration by one less common force with respect to position and velocity, a row for each component, and then with respect
+/// to each parameter.
+pub(crate) fn of_force(parameters: &[Parameter], number: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) -> ([[f64; 6]; 3], [[f64; 3]; 16]) {
+    let mut partials = Partials::new(parameters);
+    partials.more(number, force, s, attitude, ground, seasons);
+    (partials.factor, partials.columns)
 }
 
 impl Along for Partials<'_> {
@@ -79,34 +107,46 @@ impl Along for Partials<'_> {
         a
     }
 
-    /// The density changes with position only, by differences over 1 m as in Orekit.
     fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
         let fixed = spin.position(p);
-        let density = drag.density(date, fixed, spin, seasons);
-        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K];
-        let slopes = axes.map(|e| drag.density(date, fixed + e, spin, seasons) - density);
-        let fixed_axes = axes.map(|e| spin.position(e));
-        let mut rho = Gradient::<7>::constant(density);
-        for (d, e) in rho.d.iter_mut().zip(fixed_axes) { *d = slopes[0] * e.x + slopes[1] * e.y + slopes[2] * e.z; }
-        // the air turns with the Earth: its velocity is linear in the position
-        let back = spin.inverse();
-        let wind = back.position_velocity(fixed, Vector3::ZERO).1 - v;
-        let winds = fixed_axes.map(|e| back.position_velocity(e, Vector3::ZERO).1);
-        let part = |v: f64, of: fn(Vector3) -> f64| Gradient { v, d: from_fn(|i| if i < 3 { of(winds[i]) } else if i < 6 { -of(axes[i - 3]) } else { 0.0 }) };
-        let relative = Triple([part(wind.x, |v| v.x), part(wind.y, |v| v.y), part(wind.z, |v| v.z)]);
+        let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin);
+        let relative = air::wind(fixed, v, spin);
         let coefficient = Gradient::variable(6, drag.coefficient);
         let k = relative.norm() * (rho * coefficient * (drag.area / 2.0)) / Gradient::constant(mass);
         self.add::<6, 7>(relative.scale(k), Parameter::DragCoefficient);
-        drag.push(density, fixed, v, mass, spin)
+        self.add_column(Parameter::DragFactor, || {
+            let relative = Triple(relative.0.map(|c| Gradient::<1>::constant(c.v)));
+            let k = relative.norm() * (Gradient::constant(rho.v) * (Gradient::variable(0, 1.0) * drag.coefficient) * (drag.area / 2.0)) / Gradient::constant(mass);
+            relative.scale(k).0.map(|a| a.d[0])
+        });
+        self.add_column(Parameter::Mass, || {
+            let k = Gradient::constant((relative.norm() * (rho * coefficient * (drag.area / 2.0))).v) / Gradient::<1>::variable(0, mass);
+            relative.0.map(|c| (Gradient::constant(c.v) * k).d[0])
+        });
+        drag.push(rho.v, fixed, v, mass, spin)
     }
 
-    fn third_body(&mut self, p: Vector3, body: Vector3, gm: f64) {
+    fn third_body(&mut self, p: Vector3, which: Body, body: Vector3, gm: f64, moving: impl FnOnce() -> Vector3) {
         let to_body = Triple::from(body) - Triple::<Gradient<3>>::variables(0, p);
         let r2 = to_body.norm_sq();
         let r2_earth = body.norm_sq();
         let k = [(r2 * r2.sqrt()).inverse() * gm, Gradient::constant(-(1.0 / (r2_earth * r2_earth.sqrt()) * gm))];
         let a = Triple::combine(k, [to_body, body.into()]);
         for (row, a) in self.factor.iter_mut().zip(&a.0) { for i in 0..3 { row[i] += a.d[i]; } }
+        self.add_column(Parameter::Attraction(which), || {
+            let gm = Gradient::<1>::variable(0, gm);
+            let k = [gm * (1.0 / (r2.v * r2.v.sqrt())), -(gm * (1.0 / (r2_earth * r2_earth.sqrt())))];
+            Triple::combine(k, [Triple(to_body.0.map(|c| Gradient::constant(c.v))), body.into()]).0.map(|a| a.d[0])
+        });
+        self.add_column(Parameter::Epoch, || {
+            let (body, v) = (Triple::<Gradient<3>>::variables(0, body), moving());
+            let to_body = body - p.into();
+            let [sat, earth] = [to_body, body].map(|r| { let r2 = r.norm_sq(); r.scale((r2 * r2.sqrt()).inverse()) });
+            from_fn(|i| {
+                let d: [f64; 3] = from_fn(|k| linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]]));
+                d[0] * v.x + d[1] * v.y + d[2] * v.z
+            })
+        });
     }
 
     fn relativity(&mut self, p: Vector3, v: Vector3, gm: f64) {
@@ -126,29 +166,37 @@ impl Along for Partials<'_> {
         let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| q.apply(e));
         let part = |v: f64, of: fn(Vector3) -> f64| Gradient { v, d: from_fn(|i| if i < 3 { of(axes[i]) } else { 0.0 }) };
         let fixed = Triple([part(fixed.x, |v| v.x), part(fixed.y, |v| v.y), part(fixed.z, |v| v.z)]);
-        let a = Sunlight::flux(from_sun, &light.angles_of(fixed, q.apply(sun).into())).scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.area));
-        self.add::<3, 4>(a, Parameter::ReflectionCoefficient);
+        let flux = Sunlight::flux(from_sun, &light.angles_of(fixed, q.apply(sun).into()));
+        self.add::<3, 4>(flux.scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.area)), Parameter::ReflectionCoefficient);
+        self.add_column(Parameter::LightFactor, || {
+            let factor = Gradient::<1>::variable(0, 1.0) * (1.0 / mass) * light.area * light.reflection;
+            flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
+        });
+        self.add_column(Parameter::Mass, || {
+            let factor = Gradient::<1>::variable(0, mass).inverse() * light.area * light.reflection;
+            flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
+        });
     }
 
     fn thrust(&mut self, i: usize, burn: &Burn, [p, v]: [Vector3; 2], mass: f64, to_earth: Rotation) {
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
-        let rotation = match &burn.attitude {
-            Attitude::Local(axes, offset) => {
-                let local = axes.quaternion(Triple::variables(0, p).0, Triple::variables(3, v).0);
-                let at = |of: &dyn Fn(Gradient<7>) -> f64| { let [a, b, c, d] = local.map(of); offset.compose(Rotation::new(a, b, c, d), Convention::VectorOperator) };
-                let value = at(&|g| g.v);
-                let d: [Rotation; 7] = from_fn(|i| at(&|g| g.d[i]));
-                let part = |of: fn(&Rotation) -> f64| Gradient { v: of(&value), d: from_fn(|i| of(&d[i])) };
-                [part(|q| q.q0), part(|q| q.q1), part(|q| q.q2), part(|q| q.q3)]
-            }
-            Attitude::Fixed(q) => [q.q0, q.q1, q.q2, q.q3].map(Gradient::constant),
-            Attitude::Nadir(earth) => pointing::quaternion(earth, true, p, v, to_earth),
-            Attitude::Centre(earth) => pointing::quaternion(earth, false, p, v, to_earth),
-        };
-        let a = if norm.v == 0.0 { vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation) }
-            else { vector.normalize().rotate_back(rotation).scale(norm / Gradient::constant(mass)) };
-        self.add::<6, 7>(a, Parameter::Thrust(i));
+        let rotation = pointing::attitude(&burn.attitude, p, v, to_earth, false);
+        if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), Parameter::Thrust(i)); }
+        let direction = vector.normalize().rotate_back(rotation);
+        self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), Parameter::Thrust(i));
+        self.add_column(Parameter::Mass, || {
+            let k = Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass);
+            direction.0.map(|c| (Gradient::constant(c.v) * k).d[0])
+        });
+    }
+
+    fn more(&mut self, i: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) {
+        match self.parameters.len() {
+            0 | 1 => self.add_varied::<7>(i, force, s, attitude, ground, seasons),
+            2..=4 => self.add_varied::<10>(i, force, s, attitude, ground, seasons),
+            _ => self.add_varied::<22>(i, force, s, attitude, ground, seasons),
+        }
     }
 
     fn central(&mut self, p: Vector3, mu: f64) {

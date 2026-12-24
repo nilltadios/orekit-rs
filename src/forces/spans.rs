@@ -13,7 +13,10 @@ impl<T> Spans<T> {
     pub fn new(first: T, later: Vec<(Epoch, T)>) -> Option<Self> { later.is_sorted_by(|a, b| a.0 < b.0).then_some(Self { first, later }) }
 
     pub fn at(&self, date: Epoch) -> &T { self.later.iter().rev().find(|s| s.0 <= date).map_or(&self.first, |s| &s.1) }
+    /// The number of that value.
+    pub fn number(&self, date: Epoch) -> usize { self.later.iter().rposition(|s| s.0 <= date).map_or(0, |i| i + 1) }
     pub fn values(&self) -> impl Iterator<Item = &T> { std::iter::once(&self.first).chain(self.later.iter().map(|s| &s.1)) }
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> { std::iter::once(&mut self.first).chain(self.later.iter_mut().map(|s| &mut s.1)) }
 
     /// Finds the dates of the changes, as Orekit does to restart the integration there (`EventDetectorsProvider`).
     pub fn detector(&self) -> Option<Detector> {

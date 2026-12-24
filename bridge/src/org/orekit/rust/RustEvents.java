@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandle;
 import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.geometry.spherical.twod.SphericalPolygonsSet;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.*;
 import org.orekit.geometry.fov.PolygonalFieldOfView;
@@ -151,6 +152,21 @@ public final class RustEvents {
         public static Measure inView(Target target, double radius, boolean fully, Field field) { return new Measure(RustEvents.code(25, target, radius, fully, field)); }
         /** GroundFieldOfViewDetector in the topocentric frame of a station, or in ITRF if it is null. */
         public static Measure seen(GeodeticPoint station, Field field) { return new Measure(station == null ? RustEvents.code(26, 0, field) : RustEvents.code(26, 1, station, field)); }
+        /** MagneticFieldDetector with a model of the scene, by its number there. */
+        public static Measure magneticField(int model, double limit, boolean atSeaLevel) { return new Measure(RustEvents.code(36, model, atSeaLevel, limit)); }
+        /** GeographicZoneDetector. */
+        public static Measure zone(SphericalPolygonsSet zone, double margin) { return new Measure(RustEvents.code(37, margin, region(zone))); }
+        /**
+         * FootprintOverlapDetector, for a body in ITRF. Orekit's points can differ from one detector to the next (F176); these are always the same.
+         * @param step distance of the points in the region from each other (m)
+         */
+        public static Measure footprint(Field field, OneAxisEllipsoid body, SphericalPolygonsSet zone, double step) {
+            return new Measure(RustEvents.code(38, body.getEquatorialRadius(), body.getFlattening(), step, field, region(zone)));
+        }
+        private static long[] region(SphericalPolygonsSet zone) {
+            var cap = zone.getEnclosingCap();
+            return RustEvents.code(zone.getTolerance(), cap.getCenter().getTheta(), cap.getCenter().getPhi(), cap.getCenter().getVector(), cap.getRadius(), Arrays.stream(RustTessellation.numbers(zone)).boxed().toList());
+        }
         /** PositionAngleDetector; type is KEPLERIAN, CIRCULAR or EQUINOCTIAL, and the threshold and iterations are the detector's own. */
         public static Measure positionAngle(OrbitParamsType type, PositionAngleType kind, double angle, double threshold, int maxIter) {
             int a = List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL).indexOf(type);
@@ -208,16 +224,18 @@ public final class RustEvents {
      * Where satellites move: Earth orientation and shape, bodies (null if no detector needs them), the satellites that detectors compare with, and
      * the orientation of the watched ones for fields of view, seen from the frame in which they move.
      */
-    public record Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets, Fleet others, RustManeuvers.Law attitude) {
-        public Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets) { this(context, earth, planets, Fleet.NONE, new RustManeuvers.Law(0, Rotation.IDENTITY)); }
-        public Scene with(Fleet others) { return new Scene(context, earth, planets, others, attitude); }
-        public Scene with(RustManeuvers.Law attitude) { return new Scene(context, earth, planets, others, attitude); }
+    public record Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets, Fleet others, RustManeuvers.Law attitude, List<RustMagneticField.Models> magnetic) {
+        public Scene(RustContext context, OneAxisEllipsoid earth, RustEphemeris planets) { this(context, earth, planets, Fleet.NONE, new RustManeuvers.Law(0, Rotation.IDENTITY), List.of()); }
+        public Scene with(Fleet others) { return new Scene(context, earth, planets, others, attitude, magnetic); }
+        public Scene with(RustManeuvers.Law attitude) { return new Scene(context, earth, planets, others, attitude, magnetic); }
+        /** At most two models of the magnetic field, for detectors that look at it. */
+        public Scene with(List<RustMagneticField.Models> magnetic) { return new Scene(context, earth, planets, others, attitude, magnetic); }
     }
 
     private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS,
         JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_events", FunctionDescriptor.of(ADDRESS,
-        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_events_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
 
     private RustEvents() { }
@@ -239,8 +257,8 @@ public final class RustEvents {
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** Numerical propagations and the events met on the way, by satellite and in the order of the search. */
-    public record Watched(RustPropagation.Result result, List<Event> events) { }
+    /** Numerical propagations and the events met on the way, by satellite and in the order of the search; and derivatives, or null. */
+    public record Watched(RustPropagation.Result result, List<Event> events, RustPartials.Result derivatives) { }
 
     /**
      * Propagates satellites numerically while all detectors watch each of them; if one of them stops a satellite, the last state is the one there. Shifted
@@ -251,21 +269,32 @@ public final class RustEvents {
      */
     public static Watched propagate(Scene scene, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
         List<Detector> detectors, List<AbsoluteDate> dates) {
+        return propagate(scene, set, jobs, maneuvers, detectors, dates, null);
+    }
+
+    /** The same with the derivatives of {@link RustPartials#run} for these parameters; with none of them ({@code null}) there are no derivatives. */
+    public static Watched propagate(Scene scene, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
+        List<Detector> detectors, List<AbsoluteDate> dates, List<RustPartials.Parameter> parameters) {
         if (maneuvers != null && maneuvers.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres per job");
         List<Event> events = new ArrayList<>();
+        int[] ids = parameters == null ? new int[0] : parameters.stream().mapToInt(RustPartials.Parameter::id).toArray();
+        long each = parameters == null ? 0 : 8 * (dates.size() + 1L) * (36 + 6L * ids.length);
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment count = arena.allocate(JAVA_LONG), watcher = watcher(arena, scene, detectors), plan = RustManeuvers.write(arena, maneuvers == null ? List.of() : maneuvers);
+            MemorySegment count = arena.allocate(JAVA_LONG), watcher = watcher(arena, scene, detectors), plan = RustManeuvers.write(arena, maneuvers == null ? List.of() : maneuvers),
+                wanted = arena.allocateFrom(JAVA_INT, ids), tangents = parameters == null ? MemorySegment.NULL : arena.allocate(each * jobs.size(), 8);
             var result = RustPropagation.run(set, jobs, dates, (s, n, all, m, epochs, out, calls) -> {
-                events.addAll(take((MemorySegment) PROPAGATE.invokeExact(scene.context.handle, s, n, all, m, epochs, out, calls, plan.byteSize() / RustManeuvers.SIZE, plan, watcher, count), count));
+                events.addAll(take((MemorySegment) PROPAGATE.invokeExact(scene.context.handle, s, n, all, m, epochs, out, calls, plan.byteSize() / RustManeuvers.SIZE, plan, watcher, count,
+                    (long) ids.length, wanted, tangents), count));
                 return 0;
             });
-            return new Watched(result, events);
+            double[][] by = parameters == null ? null : IntStream.range(0, jobs.size()).mapToObj(i -> tangents.asSlice(each * i, each).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
+            return new Watched(result, events, by == null ? null : new RustPartials.Result(result, ids.length, by));
         }
     }
 
     /** The scene without the satellites that are watched, and the detectors. */
     static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) {
-        MemorySegment s = arena.allocate(88, 8);
+        MemorySegment s = arena.allocate(104, 8);
         long[] code = code(detectors);
         Rotation q = scene.attitude.rotation();
         s.set(JAVA_DOUBLE, 0, scene.earth.getEquatorialRadius());
@@ -274,14 +303,50 @@ public final class RustEvents {
         s.set(ADDRESS, 24, scene.others.write(arena));
         s.set(JAVA_LONG, 32, scene.attitude.id());
         MemorySegment.copy(new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()}, 0, s, JAVA_DOUBLE, 40, 4);
-        s.set(JAVA_LONG, 72, code.length);
-        s.set(ADDRESS, 80, arena.allocateFrom(JAVA_LONG, code));
+        for (int i = 0; i < scene.magnetic.size(); i++) s.set(ADDRESS, 72 + 8 * i, scene.magnetic.get(i).handle);
+        s.set(JAVA_LONG, 88, code.length);
+        s.set(ADDRESS, 96, arena.allocateFrom(JAVA_LONG, code));
         return s;
+    }
+
+    /** Which of the drivers of a ParameterDrivenDateIntervalDetector. */
+    public enum Limit { START, STOP, MEDIAN, DURATION }
+
+    /** An interval of dates with adjustable limits: ParameterDrivenDateIntervalDetector. */
+    public record Driven(long[] first, List<long[]> steps) {
+        private static final MethodHandle INTERVAL = Native.bind("orekit_rs_driven_interval", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+        public static Driven of(AbsoluteDate start, AbsoluteDate stop) { return new Driven(RustEvents.code(0, start, stop), List.of()); }
+        public static Driven around(AbsoluteDate median, double duration) { return new Driven(RustEvents.code(1, median, duration), List.of()); }
+        private Driven then(Object... step) { return new Driven(first, Stream.concat(steps.stream(), Stream.of(RustEvents.code(step))).toList()); }
+        /** Changes the value of a driver. */
+        public Driven set(Limit limit, double value) { return then(limit, 1, value); }
+        /** Selects a driver or not. */
+        public Driven select(Limit limit, boolean selected) { return then(limit, 0, selected); }
+
+        /** The dates of start and stop, the values of the four drivers, and the detector with its settings. */
+        public record Now(AbsoluteDate start, AbsoluteDate stop, double[] values, Detector detector) { }
+
+        /** Null if a date and the middle or the duration would be selected at once. */
+        public Now now() {
+            long[] code = RustEvents.code(first, steps.size(), steps.stream().flatMapToLong(LongStream::of).toArray());
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment dates = arena.allocate(32, 8), values = arena.allocate(32, 8), settings = arena.allocate(24, 8);
+                if ((int) INTERVAL.invokeExact((long) code.length, arena.allocateFrom(JAVA_LONG, code), dates, values, settings) != 0) return null;
+                AbsoluteDate[] d = new AbsoluteDate[2];
+                for (int i = 0; i < 2; i++) d[i] = new AbsoluteDate(new TimeOffset(dates.getAtIndex(JAVA_LONG, 2 * i), dates.getAtIndex(JAVA_LONG, 2 * i + 1)));
+                double[] s = settings.toArray(JAVA_DOUBLE);
+                // the checks stay those of the first dates
+                Driven before = new Driven(first, List.of());
+                List<AbsoluteDate> checks = steps.isEmpty() ? List.of(d) : Arrays.asList(before.now().start, before.now().stop);
+                return new Now(d[0], d[1], values.toArray(JAVA_DOUBLE), new Detector(Measure.between(d[0], d[1]), Interval.dates(s[2], checks), s[0], (int) s[1], Response.CONTINUE));
+            } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+        }
     }
 
     /** Copies events and frees them. */
     private static List<Event> take(MemorySegment found, MemorySegment count) throws Throwable {
-        if (found.address() == 0) throw new IllegalArgumentException("these detectors cannot be used here");
+        if (found.address() == 0) throw new IllegalArgumentException(count.get(JAVA_LONG, 0) == -5 ? RustPropagation.NO_DERIVATIVES : "these detectors cannot be used here");
         long size = count.get(JAVA_LONG, 0);
         MemorySegment e = found.reinterpret(40 * size);
         List<Event> out = new ArrayList<>(FastMath.toIntExact(size));

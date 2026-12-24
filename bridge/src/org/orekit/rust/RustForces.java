@@ -15,15 +15,15 @@ import org.orekit.utils.*;
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Less common forces for numerical propagation in GCRF, each named after the Orekit class that it stands for. They act after
+ * Less common forces for numerical propagation in GCRF, given to it by {@link RustPropagation.Settings#with}, each named after the Orekit class that it stands for. They act after
  * those of {@link RustPropagation} and before manoeuvres, in the order given. Those that need the Sun or the Moon take them from the
  * ephemeris of the settings, and those that need space weather that of the settings.
  */
 public final class RustForces {
-    private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_forces", FunctionDescriptor.of(JAVA_LONG,
-        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle ACCELERATIONS = Native.bind("orekit_rs_force_accelerations", FunctionDescriptor.of(JAVA_LONG,
-        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle DERIVATIVES = Native.bind("orekit_rs_force_derivatives", FunctionDescriptor.of(JAVA_LONG,
+        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle INERTIAL = Native.bind("orekit_rs_inertial_forces", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
 
     private static final MethodHandle SMALL = Native.bind("orekit_rs_small_impulse", FunctionDescriptor.of(JAVA_INT,
@@ -143,7 +143,7 @@ public final class RustForces {
         public static Force rediffused(Craft craft, double radius, double resolution, AbsoluteDate reference) {
             return new Force(RustEvents.code(5, radius, resolution, reference, craft));
         }
-        /** ECOM2, with its coefficients in the order of its parameters. */
+        /** ECOM2, with its coefficients in the order of its parameters. For orbit determination, their reference values are 0. */
         public static Force ecom2(int nD, int nB, double[] c, double radius) {
             return new Force(RustEvents.code(6, radius, waves(c, 2 * nB + 1, nD), c[2 * (nD + nB) + 2], waves(c, 0, nB)));
         }
@@ -235,31 +235,34 @@ public final class RustForces {
         public static final Search LIMBS = new Search(60, 1e-7), CONE = LIMBS, CYLINDER = new Search(100, 1e-7);
     }
 
-    /**
-     * Propagates satellites.
-     * @param maneuvers those of each job
-     * @param forces those of each job
-     */
-    public static RustPropagation.Result run(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
-        List<More> forces, List<AbsoluteDate> dates) {
-        if (maneuvers.size() != jobs.size() || forces.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres and one of forces per job");
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment engines = RustManeuvers.write(arena, maneuvers), code = arena.allocateFrom(JAVA_LONG, RustEvents.code(forces.toArray()));
-            return RustPropagation.run(set, jobs, dates, (s, n, all, m, epochs, out, calls) -> (long) PROPAGATE.invokeExact(c.handle, s, n, all, m, epochs, out, calls,
-                engines.byteSize() / RustManeuvers.SIZE, engines, code.byteSize() / 8, code));
-        }
-    }
-
     /** Acceleration by each force (second index) of each state (x, y, z, vx, vy, vz, mass) in GCRF. */
     public static Vector3D[][] accelerations(RustContext c, RustPropagation.Settings set, More forces, List<AbsoluteDate> dates, double[][] states) {
         int n = states.length, m = (int) forces.code[5];
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment code = arena.allocateFrom(JAVA_LONG, RustEvents.code(forces)), out = arena.allocate(24L * n * m, 8);
-            long status = (long) ACCELERATIONS.invokeExact(c.handle, RustPropagation.write(arena, set), code.byteSize() / 8, code, (long) n, RustTles.epochs(arena, dates), rows(arena, states, 7), out);
+            MemorySegment out = arena.allocate(24L * n * m, 8);
+            long status = (long) ACCELERATIONS.invokeExact(c.handle, RustPropagation.write(arena, set.with(List.of(forces))), (long) n, RustTles.epochs(arena, dates), rows(arena, states, 7), out);
             if (status != 0) throw new IllegalArgumentException("unknown force, or no ephemeris or space weather for it");
             Vector3D[][] a = new Vector3D[n][m];
             for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) a[i][j] = vector(out, i * m + j);
             return a;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * Derivatives of these accelerations by state (first index) and force (second): 18 with respect to position and velocity, by rows for the components of the
+     * acceleration, and then 3 for each parameter. NaN where they are not known.
+     */
+    public static double[][][] derivatives(RustContext c, RustPropagation.Settings set, More forces, List<AbsoluteDate> dates, double[][] states, List<RustPartials.Parameter> parameters) {
+        int n = states.length, m = (int) forces.code[5], size = 18 + 3 * parameters.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(8L * size * n * m, 8);
+            long status = (long) DERIVATIVES.invokeExact(c.handle, RustPropagation.write(arena, set.with(List.of(forces))), (long) n, RustTles.epochs(arena, dates), rows(arena, states, 7),
+                (long) parameters.size(), arena.allocateFrom(JAVA_INT, parameters.stream().mapToInt(RustPartials.Parameter::id).toArray()), out);
+            if (status == -5) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
+            if (status != 0) throw new IllegalArgumentException("unknown force or parameter, or no ephemeris or space weather for it");
+            double[][][] d = new double[n][m][];
+            for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) d[i][j] = out.asSlice(8L * size * (i * (long) m + j), 8L * size).toArray(JAVA_DOUBLE);
+            return d;
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

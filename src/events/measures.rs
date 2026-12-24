@@ -6,7 +6,7 @@ use super::Measure;
 use crate::ground::Station;
 use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, tan, to_degrees, to_radians, TWO_PI};
 use crate::math::Vector3;
-use crate::propagation::sunlight::Sunlight;
+use crate::propagation::sunlight::{Angles, Sunlight};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Bending of light by the air at sea level (`EarthStandardAtmosphereRefraction`).
@@ -67,7 +67,7 @@ pub enum Field {
 
 impl Field {
     /// Angle from the boundary, negative inside; `radius` widens the target if positive.
-    fn offset(&self, sight: Vector3, radius: f64) -> f64 {
+    pub(super) fn offset(&self, sight: Vector3, radius: f64) -> f64 {
         match self {
             Self::Circle { centre, half, margin } => centre.angle(sight) - half + radius - margin,
             Self::Polygon { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
@@ -103,7 +103,7 @@ impl Measure {
             Self::Altitude(_) if r > 1.0e6 => Self::DOUBT * r,
             Self::Latitude(_) if r > 1.0e6 => Self::DOUBT,
             Self::Longitude(_) | Self::Elevation { air: None, .. } | Self::Masked { air: None, .. } | Self::Night { air: None, .. } | Self::Eclipse { by: Frame::Itrf, .. }
-                | Self::Seen { .. } | Self::InView { object: Object::Station(_), .. } => Self::DOUBT,
+                | Self::Seen { .. } | Self::Zone(_) | Self::InView { object: Object::Station(_), .. } => Self::DOUBT,
             // refraction starts and ends with a jump
             Self::Elevation { station, .. } if [-2.0, 89.89].iter().all(|x| (s.station(station).elevation(s.at.p) - to_radians(*x)).abs() > Self::DOUBT) => Self::DOUBT,
             Self::Culmination(_) => Self::DOUBT * s.at.v.norm() / r,
@@ -149,7 +149,7 @@ impl Measure {
             }
             Self::Night { station, sun, dusk, air } => dusk - seen(s.station(station).elevation(s.object(sun, Frame::Own)), air),
             Self::Eclipse { light, radius, by, body, umbra, margin } => {
-                let a = Sunlight::hidden(body, *radius, s.position(*by), s.object(light, *by));
+                let a: Angles = Sunlight::hidden(body, *radius, s.position(*by).into(), s.object(light, *by).into());
                 // Orekit refuses points inside the body
                 let g = (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin;
                 if g.is_nan() { s.fail() } else { g }
@@ -195,6 +195,8 @@ impl Measure {
                 let sight = match from { Some(station) => s.station(station).local(s.at.p), None => s.position(Frame::Itrf) };
                 field.offset(sight, 0.0)
             }
+            Self::Zone(zone) => zone.offset(s),
+            Self::Footprint(footprint) => footprint.offset(s),
             _ => f64::NAN,
         }
     }

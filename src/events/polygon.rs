@@ -1,7 +1,7 @@
 //! Fields of view with straight edges. Hipparchus describes them by a tree of great circles, each cut where it meets the
 //! others; for a regular polygon that is a list, in which every edge comes out as an arc of its circle.
 use crate::math::fast::{atan, cos, normalize_angle, sin_cos, tan, TWO_PI};
-use crate::math::sphere::{Circle, SMALLEST_TOLERANCE};
+use crate::math::sphere::{closest_end, holds, Circle, SMALLEST_TOLERANCE};
 use crate::math::{Convention, Rotation, Vector3};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -13,25 +13,6 @@ struct Edge { circle: Circle, from: f64, to: f64 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Polygon { edges: Vec<Edge>, tolerance: f64, centre: Vector3, /// Of the cone through the vertices.
     radius: f64 }
-
-impl Edge {
-    /// Whether a phase is on the edge.
-    fn holds(&self, phase: f64, tolerance: f64) -> bool {
-        let near = |limit: f64| (phase - limit).abs() < tolerance;
-        if self.to <= TWO_PI { near(self.from) || phase >= self.from && (near(self.to) || phase <= self.to) } else {
-            let to = self.to - TWO_PI;
-            near(self.from) || phase >= self.from || near(to) || phase <= to
-        }
-    }
-
-    /// Phase of the end of the edge that is closest to a phase outside it (`ArcsSet.projectToBoundary`).
-    fn end(&self, phase: f64) -> f64 {
-        let (before, after) = if phase < self.from { (phase - (self.to - TWO_PI), self.from - phase) }
-            else if phase <= self.to { return if self.from - phase < phase - self.to { self.to } else { self.from } }
-            else { (phase - self.to, self.from + TWO_PI - phase) };
-        if before < after { self.to } else { self.from }
-    }
-}
 
 impl Polygon {
     /// With `n` sides around `centre` and a vertex in the direction of `meridian` from it, or the middle of a side if the cone of
@@ -77,8 +58,9 @@ impl Polygon {
         let mut closest = f64::INFINITY;
         let mut meet = |e: &Edge, offset: f64| if offset.abs() < closest {
             let phase = normalize_angle(e.circle.phase(sight), PI);
-            if e.holds(phase, self.tolerance) { closest = offset.abs(); return; }
-            let distance = sight.angle(e.circle.at(normalize_angle(e.end(phase), PI)).normalize());
+            if holds([e.from, e.to], phase, self.tolerance) { closest = offset.abs(); return; }
+            let end = closest_end(&[[e.from, e.to]], phase).unwrap_or(e.from);
+            let distance = sight.angle(e.circle.at(normalize_angle(end, PI)).normalize());
             if distance < closest { closest = distance; }
         };
         // Hipparchus meets the edges that see the direction outside first, then the others from the last one on

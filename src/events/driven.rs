@@ -1,0 +1,63 @@
+//! A time interval whose limits can be adjusted (`ParameterDrivenDateIntervalDetector`).
+use super::{Detector, Interval, Measure};
+use crate::math::fast;
+use crate::time::Epoch;
+
+/// What describes the interval: two dates as seconds from their first values, the date in the middle likewise, and the duration (s).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit { Start, Stop, Median, Duration }
+
+/// The interval from a start to a stop, or around the middle. A change of one of the four that is selected moves the others
+/// that depend on it, by the same rules as in Orekit; the others can be set, too, but then nothing else changes.
+#[derive(Clone, Copy, Debug)]
+pub struct Driven { start: Epoch, stop: Epoch, values: [f64; 4], selected: [bool; 4] }
+
+impl Driven {
+    pub fn new(start: Epoch, stop: Epoch) -> Self {
+        let duration = stop.since(start);
+        Self { start, stop, values: [0.0, 0.0, 0.0, duration], selected: [false; 4] }
+    }
+    pub fn around(median: Epoch, duration: f64) -> Self { Self::new(median.shifted(-0.5 * duration), median.shifted(0.5 * duration)) }
+
+    /// `false`, without effect, if a date at a limit and the middle or the duration would be selected at once, which Orekit refuses.
+    pub fn select(&mut self, limit: Limit, on: bool) -> bool {
+        let mut selected = self.selected;
+        selected[limit as usize] = on;
+        let fine = !((selected[0] || selected[1]) && (selected[2] || selected[3]));
+        if fine { self.selected = selected; }
+        fine
+    }
+
+    pub fn value(&self, limit: Limit) -> f64 { self.values[limit as usize] }
+    fn put(&mut self, limit: Limit, value: f64) -> f64 {
+        let old = std::mem::replace(&mut self.values[limit as usize], if limit == Limit::Duration { fast::max(value, 0.0) } else { value });
+        self.value(limit) - old
+    }
+
+    /// A duration is not less than 0.
+    pub fn set(&mut self, limit: Limit, value: f64) {
+        use Limit::*;
+        let delta = self.put(limit, value);
+        if !self.selected[limit as usize] { return; }
+        let shares = match limit {
+            Start => [(Median, 0.5 * delta), (Duration, -delta)],
+            Stop => [(Median, 0.5 * delta), (Duration, delta)],
+            Median => [(Start, delta), (Stop, delta)],
+            Duration => [(Start, -(0.5 * delta)), (Stop, 0.5 * delta)],
+        };
+        for (other, share) in shares { self.put(other, self.value(other) + share); }
+    }
+
+    pub fn dates(&self) -> [Epoch; 2] { [self.start.shifted(self.values[0]), self.stop.shifted(self.values[1])] }
+
+    /// Positive between the present dates. As in Orekit, the checks are chosen for the first dates, so an interval that has moved
+    /// away from them can be missed.
+    pub fn detector(&self) -> Detector {
+        let [from, to] = self.dates();
+        let mut dates = vec![self.start, self.stop];
+        dates.sort();
+        dates.dedup();
+        let gap = dates.windows(2).fold(1.0e10, |gap, d| fast::min(gap, d[1].since(d[0])));
+        Detector { interval: Interval::Dates { dates, gap }, threshold: 1.0e-10, ..Detector::new(Measure::Between(from, to)) }
+    }
+}

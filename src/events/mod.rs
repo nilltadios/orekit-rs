@@ -6,6 +6,7 @@
 //! with its function in `measures.rs`.
 //!
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
+mod driven;
 mod live;
 mod measures;
 pub(crate) mod moon;
@@ -15,11 +16,14 @@ mod search;
 #[cfg(test)]
 mod tests;
 mod watching;
+mod zone;
+pub use driven::{Driven, Limit};
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Scene};
 pub use search::{Failed, Found, Search};
 pub use watching::Watching;
+pub use zone::{Cap, Footprint, Zone};
 
 use crate::ellipsoid::Ellipsoid;
 use crate::ground::Station;
@@ -52,9 +56,9 @@ pub enum Interval {
     Shortest(Vec<Interval>),
 }
 
-/// Whether to go on after an event.
+/// Whether to go on after an event. A restart goes on from the orbit at the event, which changes only by rounding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing }
+pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing, Restart }
 
 /// What happened: the measure became positive or negative, or the propagation was stopped by the event before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +124,13 @@ pub enum Measure {
     /// Negative while the satellite is in the field of view of a station, or of the Earth's centre
     /// (`GroundFieldOfViewDetector`).
     Seen { from: Option<Station>, field: Field },
+    /// Strength of the Earth's magnetic field in the present year (T), by a model of [`Scene::magnetic`], at the satellite or `below` it at sea level,
+    /// less a limit (`MagneticFieldDetector`).
+    Magnetic { model: usize, below: bool, limit: f64 },
+    /// Angle from a region on the ground, less a margin (`GeographicZoneDetector`).
+    Zone(Box<Zone>),
+    /// Angle from a field of view to the closest point of a region on the ground, or pi if none sees the satellite (`FootprintOverlapDetector`).
+    Footprint(Box<Footprint>),
     /// Angle along the orbit, less a value (`PositionAngleDetector`).
     Angle(Turn),
     /// The opposite (`NegateDetector`).

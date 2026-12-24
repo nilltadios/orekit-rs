@@ -574,7 +574,7 @@ public final class ForceParity {
                 for (int k = 0; k < SAMPLES; k++) want[k] = ManeuverParity.result(ephemeris.propagate(dates.get(k)));
             } catch (RuntimeException e) { reason = " (" + e.getMessage() + ")"; for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(7); }
             var settings = settings(planets, usual ? gravity : null, field.getMu()).integrating(set, angle, false);
-            var got = RustForces.run(ctx, settings, List.of(job), List.of(List.of()), List.of(More.of(RustManeuvers.Law.of(law), forces.stream().map(Both::rust).toList())), dates);
+            var got = RustPropagation.run(ctx, settings.with(List.of(More.of(RustManeuvers.Law.of(law), forces.stream().map(Both::rust).toList()))), List.of(job), dates);
             synchronized (bad) {
                 long before = bad[0];
                 for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7; j++) if (!MathParity.same(want[k][j], k == SAMPLES ? got.last()[0][j] : got.sampled()[0][k][j])) bad[0]++;
@@ -591,8 +591,10 @@ public final class ForceParity {
         return new RustPropagation.Settings(gravity, planets, Set.of(), false, rustWeather, 4, mu, RADIUS, FLATTENING, 0.001, 1000, false, 1);
     }
 
-    public static void main(String[] args) throws Throwable {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
+    /** A comparison in the world above. */
+    interface Comparison { void run(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity) throws Exception; }
+
+    static void compare(Comparison comparison) throws Exception {
         Path data = Setup.orekitData();
         DATE = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         sun = CelestialBodyFactory.getSun();
@@ -612,6 +614,21 @@ public final class ForceParity {
             rustWeather = w;
             rustIndices = files;
             rustPredictions = predicted;
+            try { comparison.run(ctx, planets, field, gravity); } catch (Exception e) {
+                e.printStackTrace();
+                System.out.println("THE COMPARISON FAILED");
+                System.out.flush();
+                // other threads still use what would be closed now
+                Runtime.getRuntime().halt(1);
+            }
+        }
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
+        System.exit(failures == 0 ? 0 : 1);
+    }
+
+    public static void main(String[] args) throws Exception {
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
+        compare((ctx, planets, field, gravity) -> {
             var settings = settings(planets, null, field.getMu());
             if (ONE < 0) accelerations(ctx, settings, cases / 5, 400);
             overlaps(ctx, settings, 20 * cases);
@@ -621,8 +638,6 @@ public final class ForceParity {
             propagation(ctx, planets, field, gravity, OrbitParamsType.EQUINOCTIAL, PositionAngleType.ECCENTRIC, cases);
             propagation(ctx, planets, field, gravity, OrbitParamsType.CIRCULAR, PositionAngleType.MEAN, cases / 2);
             propagation(ctx, planets, field, gravity, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE, cases / 2);
-        }
-        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
-        System.exit(failures == 0 ? 0 : 1);
+        });
     }
 }
