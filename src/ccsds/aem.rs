@@ -35,8 +35,10 @@ static METADATA: Table = Table::new("metadata", &[
     Key::new("ANGVEL_FRAME", Type::Frame(&[Celestial, Orbit, Spacecraft])).open(), upper("INTERPOLATION_METHOD"), integer("INTERPOLATION_DEGREE"),
 ]);
 
-static FORMAT: Format = Format { root: "aem", version: "CCSDS_AEM_VERS", what: "an attitude ephemeris message", since: [2.0, 2.0], then: State::Structure };
+pub(super) static FORMAT: Format = Format { root: "aem", version: "CCSDS_AEM_VERS", what: "an attitude ephemeris message", since: [2.0, 2.0], then: State::Structure };
 
+/// Keys are padded to this width.
+pub(super) const WIDTH: usize = 20;
 const LINES: u8 = 0;
 /// Attitudes in XML, and what is in one.
 const PARTS: u8 = 1;
@@ -101,7 +103,7 @@ impl Message for Aem {
 
     fn put(&self, out: &mut Writer) -> Outcome {
         let attitudes: usize = self.segments.iter().map(|s| s.series.epochs.len()).sum();
-        out.start(&FORMAT, 20, 2000 * (1 + self.segments.len()) + 200 * attitudes, &self.header)?;
+        out.start(&FORMAT, WIDTH, 2000 * (1 + self.segments.len()) + 200 * attitudes, &self.header)?;
         self.segments.iter().try_for_each(|s| s.write(out, self.header.version))?;
         out.end();
         Ok(())
@@ -114,23 +116,41 @@ impl Message for Aem {
 
 impl Attitudes {
     fn write(&self, out: &mut Writer, version: f64) -> Outcome {
+        check_metadata(&self.metadata, version)?;
+        out.enter("segment", "");
         self.write_metadata(out, version)?;
         out.enter("data", "DATA");
         out.comments(&self.comments);
+        for (&epoch, row) in self.series.epochs.iter().zip(self.series.values.chunks_exact(self.series.width)) { self.write_line(out, version < 2.0, epoch, Motion::from_slice(row))?; }
+        out.exit();
+        out.exit();
+        Ok(())
+    }
+
+    /// The same metadata without data.
+    pub(super) fn emptied(&self) -> Self {
+        Self { metadata: self.metadata.clone(), comments: Vec::new(), layout: self.layout, series: Series::new(Vec::new(), Vec::new(), self.series.width) }
+    }
+
+    /// The frame that is not that of the satellite.
+    pub(super) fn outer(&self) -> Option<&FrameName> {
+        self.metadata.frame(if self.metadata.frame("REF_FRAME_A").is_some_and(|f| f.kind == Spacecraft) { "REF_FRAME_B" } else { "REF_FRAME_A" })
+    }
+
+    /// First and last date for which the attitudes are meant.
+    pub(super) fn span(&self) -> [Option<Epoch>; 2] { [self.start(), self.metadata.date("USEABLE_STOP_TIME").or(self.metadata.date("STOP_TIME"))] }
+
+    pub(super) fn write_line(&self, out: &mut Writer, old: bool, epoch: Epoch, motion: Motion) -> Outcome {
         let units = self.layout.kind.units();
-        for (&epoch, row) in self.series.epochs.iter().zip(self.series.values.chunks_exact(self.series.width)) {
-            let (mut values, _) = self.layout.values(Motion::from_slice(row))?;
-            for (v, unit) in values.iter_mut().zip(units) { *v /= unit; }
-            if out.xml() { self.write_entry(out, version < 2.0, epoch, &values[..units.len()])?; continue; }
-            out.push_date(epoch);
-            for v in &values[..units.len()] {
-                out.text.push(' ');
-                push_number(&mut out.text, *v);
-            }
-            out.text.push('\n');
+        let (mut values, _) = self.layout.values(motion)?;
+        for (v, unit) in values.iter_mut().zip(units) { *v /= unit; }
+        if out.xml() { return self.write_entry(out, old, epoch, &values[..units.len()]); }
+        out.push_date(epoch);
+        for v in &values[..units.len()] {
+            out.text.push(' ');
+            push_number(&mut out.text, *v);
         }
-        out.exit();
-        out.exit();
+        out.text.push('\n');
         Ok(())
     }
 
@@ -190,11 +210,10 @@ impl Attitudes {
         Ok(())
     }
 
-    fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
+    pub(super) fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
         let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
         check_metadata(m, version)?;
         out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
-        out.enter("segment", "");
         out.enter("metadata", "META");
         out.comments(m.comments());
         out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
@@ -227,7 +246,7 @@ impl Attitudes {
     /// First date for which the attitudes are meant.
     fn start(&self) -> Option<Epoch> { self.metadata.date("USEABLE_START_TIME").or(self.metadata.date("START_TIME")) }
 
-    fn samples(&self) -> i64 { self.metadata.integer("INTERPOLATION_DEGREE").unwrap_or(1) as i64 + 1 }
+    pub(super) fn samples(&self) -> i64 { self.metadata.integer("INTERPOLATION_DEGREE").unwrap_or(1) as i64 + 1 }
 
     /// The start, if the segment can be interpolated.
     fn check(&self) -> Outcome<Epoch> {

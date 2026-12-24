@@ -46,6 +46,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | SP3 precise orbits and clocks, read, joined and written | `src/sp3.rs` | `Sp3Parity` |
 | Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity` |
 | CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
+| OEM, OCM and AEM written piece by piece while orbits and attitudes are computed, or whole from the data of other files, with the same bytes | `src/ccsds/stream.rs` | `MessageStreamParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
 | RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases | `src/gnss` | `GnssFilesParity` |
@@ -133,6 +134,8 @@ data; TDM, AEM, OCM and ACM that end within a segment; blocks that would replace
 incomplete attitudes in an AEM; APM without `EPOCH`; CDM without `MISS_DISTANCE` or with user-defined parameters in several objects;
 keys after the first line of a table in an OCM or ACM; ACM with manoeuvres without `MAN_BEGIN_TIME`, incomplete moments of inertia or more columns than announced. A message without `CREATION_DATE` cannot be written, where
 Orekit puts in the present time, nor XML with `&` or `<` in a text, which Orekit does not escape. Writing does not keep all of a message, just as in Orekit (F85).
+Messages written piece by piece, or from other files, copy what Orekit does wrong there (NEW-20 to NEW-23): XML of a streamed OCM is not valid, and its dates are in UTC. Header and metadata come from a message with `CREATION_DATE`; an OCM has one kind
+of elements, not those that Orekit does not support either, and orbital elements only in the frames by name that do not turn.
 
 ## Running it
 

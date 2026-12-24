@@ -94,7 +94,7 @@ models/earth/displacement: OceanLoadingCoefficientsBlqParser OceanLoadingCoeffic
 models/earth/atmosphere: NRLMSISE00=.9 HarrisPriester AbstractSunInfluencedAtmosphere AbstractJacchiaBowmanModel DTM2000 JB2006 JB2008 SimpleExponentialAtmosphere
 models/earth/atmosphere/data: DtcDataLoader SOLFSMYDataLoader JB2008SpaceEnvironmentData=.8 CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5 MarshallSolarActivityFutureEstimation=.8 MarshallSolarActivityFutureEstimationLoader
 files/sp3: SP3Writer SP3=.4 SP3Parser=.8 SP3Header=.2 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
-files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.6 OemMetadataKey=.7 OemSegment=.6 OemSatelliteEphemeris=.5
+files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.6 OemMetadataKey=.7 OemSegment=.6 OemSatelliteEphemeris=.5 StreamingOemWriter EphemerisOemWriter
 files/ccsds/definitions: BodyFacade=.4 CelestialBodyFrame=.3 CenterName=.5 FrameFacade=.4 OrbitRelativeFrame=.5 SpacecraftBodyFrame=.6 TimeSystem=.6 Units=.8 YesNoUnknown=.7
   PocMethodFacade=.4 PocMethodType=.5 OnOff=.5
 files/ccsds/section: CommentsContainer=.7 Header=.6 HeaderKey=.7 HeaderProcessingState=.8 KvnStructureKey=.7 KvnStructureProcessingState=.8 Metadata=.5 MetadataKey=.7 Section=.5 Segment=.5
@@ -107,7 +107,7 @@ files/ccsds/utils/parsing: AbstractConstituentParser=.5 AbstractMessageParser=.7
 files/ccsds/ndm: CommonPhysicalProperties=.4 Ndm=.6 NdmParser=.7 NdmStructureKey=.7 NdmWriter=.7
 files/ccsds/ndm/adm: AdmCommonMetadataKey=.7 AdmCommonMetadataWriter=.7 AdmMetadata=.6 AdmMetadataKey=.7 AdmParser=.6 AttitudeEndpoints=.6 AttitudeType=.8 PrecessionFinder SpinFinder
   RotationXmlTokenBuilder=.8
-files/ccsds/ndm/adm/aem: AemData=.6 Aem=.4 AemMetadata=.6 AemMetadataKey=.7 AemParser=.8 AemSegment=.6 AemWriter=.6 AttitudeEntry=.7 AttitudeEntryKey=.7 AttitudeWriter=.6
+files/ccsds/ndm/adm/aem: AemData=.6 Aem=.4 AemMetadata=.6 AemMetadataKey=.7 AemParser=.8 AemSegment=.6 AemWriter=.6 AttitudeEntry=.7 AttitudeEntryKey=.7 AttitudeWriter StreamingAemWriter
   XmlSubStructureKey=.7
 files/ccsds/ndm/adm/acm: AcmData=.4 AcmDataSubStructureKey=.5 AcmElements Acm=.4 AcmMetadata=.5 AcmMetadataKey=.7 AcmParser=.6 AcmSatelliteEphemeris=.5 AttitudeCovarianceHistory=.5
   AttitudeCovarianceHistoryMetadata=.6 AttitudeCovarianceHistoryMetadataKey=.7 AttitudeCovariance=.6 AttitudeCovarianceType AttitudeDetermination=.6 AttitudeDeterminationKey=.7
@@ -127,7 +127,7 @@ files/ccsds/ndm/odm/omm: MeanKeplerianElementsWriter=.8 OmmData=.6 Omm=.5 OmmMet
   OmmWriter=.7 XmlSubStructureKey=.7
 files/ccsds/ndm/odm/ocm: ManeuverFieldType=.6 OcmData=.4 OcmDataSubStructureKey=.5 Ocm=.3 OcmMetadata=.5 OcmMetadataKey=.7 OcmParser=.6 OrbitCovariance=.6 OrbitCovarianceHistory=.5
   OrbitCovarianceHistoryMetadata=.6 OrbitCovarianceHistoryMetadataKey=.7 OrbitElementsType=.4 OrbitManeuver=.4 OrbitManeuverHistory=.5 OrbitManeuverHistoryMetadata=.6
-  OrbitManeuverHistoryMetadataKey=.7 OrbitDetermination=.6 OrbitDeterminationKey=.7 OrbitPhysicalProperties=.6 OrbitPhysicalPropertiesKey=.7 Perturbations=.6 PerturbationsKey=.7 Ordering=.5 TrajectoryState=.6 TrajectoryStateHistory=.5 TrajectoryStateHistoryMetadata=.6 TrajectoryStateHistoryMetadataKey=.7 OcmMetadataWriter=.8 OcmWriter=.8 OrbitCovarianceHistoryWriter=.8 OrbitDeterminationWriter=.8 OrbitManeuverHistoryWriter=.8 OrbitPhysicalPropertiesWriter=.8 PerturbationsWriter=.8 TrajectoryStateHistoryWriter=.8
+  OrbitManeuverHistoryMetadataKey=.7 OrbitDetermination=.6 OrbitDeterminationKey=.7 OrbitPhysicalProperties=.6 OrbitPhysicalPropertiesKey=.7 Perturbations=.6 PerturbationsKey=.7 Ordering=.5 TrajectoryState=.6 TrajectoryStateHistory=.5 TrajectoryStateHistoryMetadata=.6 TrajectoryStateHistoryMetadataKey=.7 OcmMetadataWriter=.8 OcmWriter=.8 OrbitCovarianceHistoryWriter=.8 OrbitDeterminationWriter=.8 OrbitManeuverHistoryWriter=.8 OrbitPhysicalPropertiesWriter=.8 PerturbationsWriter=.8 TrajectoryStateHistoryWriter=.8 StreamingOcmWriter EphemerisOcmWriter
 files/ccsds/ndm/tdm: IdentityConverter=.5 Observation=.6 ObservationsBlock=.6 ObservationsBlockWriter=.7 ObservationType=.6 TdmDataKey=.7 Tdm=.4 TdmMetadata=.5 TdmMetadataKey=.7
   TdmMetadataWriter=.8 TdmParser=.8 TdmWriter=.7
 files/ilrs: CPF=.4 CPFParser=.7 CPFHeader=.2 CRD=.9 CRDConfiguration=.7 CRDHeader=.8 CRDParser=.9 CPFWriter StreamingCpfWriter

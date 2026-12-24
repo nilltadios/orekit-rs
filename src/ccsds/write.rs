@@ -35,6 +35,8 @@ pub struct Writer<'u> {
     origin: Option<Epoch>,
     /// Names of the open sections, empty where the text format has no lines for them.
     sections: Vec<&'static str>,
+    /// Whether the root element names its schema.
+    pub schema: bool,
     /// Why the text would not be the message.
     problem: Option<String>,
 }
@@ -46,8 +48,11 @@ const BLANKS: &str = "                                        ";
 impl<'u> Writer<'u> {
     pub fn new(style: Style, utc: &'u Utc) -> Self {
         let text = if style.xml { "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" } else { "" };
-        Self { text: text.into(), style, width: 0, utc, scale: Scale::Utc(utc), origin: None, sections: Vec::new(), problem: None }
+        Self { text: text.into(), style, width: 0, utc, scale: Scale::Utc(utc), origin: None, sections: Vec::new(), schema: true, problem: None }
     }
+
+    /// The text so far, which is then empty.
+    pub fn take(&mut self) -> Result<String, String> { match &self.problem { None => Ok(std::mem::take(&mut self.text)), Some(e) => Err(e.clone()) } }
 
     pub fn finish(self) -> Result<String, String> { self.problem.map_or(Ok(self.text), Err) }
 
@@ -63,7 +68,7 @@ impl<'u> Writer<'u> {
         let version = (h.version * 10.0).round() / 10.0;
         if self.style.xml {
             self.indent();
-            let schema = if self.sections.is_empty() { SCHEMA } else { "" };
+            let schema = if self.sections.is_empty() && self.schema { SCHEMA } else { "" };
             let _ = writeln!(self.text, "<{}{schema} id=\"{}\" version=\"{version:.1}\">", format.root, format.version);
         } else {
             self.entry(format.version, &format!("{version:.1}"));
@@ -87,6 +92,14 @@ impl<'u> Writer<'u> {
     pub fn end(&mut self) {
         self.exit();
         self.exit();
+    }
+
+    /// Ends the innermost section, then the whole message and only after that the other sections, as Orekit does when it closes a stream of trajectories.
+    pub fn end_too_early(&mut self) {
+        self.exit();
+        let root = self.sections.remove(0);
+        self.sections.push(root);
+        while !self.sections.is_empty() { self.exit(); }
     }
 
     /// Starts a section with one name in XML and another in the text format, where many have none.

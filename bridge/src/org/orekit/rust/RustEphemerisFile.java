@@ -103,6 +103,8 @@ public final class RustEphemerisFile implements AutoCloseable {
         segments = List.copyOf(segs);
     }
 
+    MemorySegment handle() { return handle; }
+
     private String text(int what, long i) {
         try (Arena arena = Arena.ofConfined()) {
             for (long room = 200; ; ) {

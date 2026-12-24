@@ -2353,6 +2353,74 @@ public final class UpstreamFindings {
         System.out.println("NEW-19 G02 without any data in the second file: " + joined(orbits(0, 3, List.of("G01", "G02"), none), orbits(2, 5, List.of("G01", "G02"), (s, i) -> s.equals("G02"))));
     }
 
+    /** Reads a message made by hand. */
+    private static Object message(String text) {
+        var source = new org.orekit.data.DataSource("made", () -> new java.io.ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var parsers = new org.orekit.files.ccsds.ndm.ParserBuilder().withMu(Constants.EIGEN5C_EARTH_MU);
+        return text.contains("_OEM_") || text.contains("<oem") ? parsers.buildOemParser().parse(source) : text.contains("_OCM_") || text.contains("<ocm") ? parsers.buildOcmParser().parse(source) : parsers.buildAemParser().parse(source);
+    }
+
+    private static String outcome(java.util.concurrent.Callable<?> what) {
+        try { return String.valueOf(what.call()); } catch (Exception e) { return e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()).lines().findFirst().orElse(""); }
+    }
+
+    static void messageStreams() throws Exception {
+        String made = " = 1.0\nCREATION_DATE = 2024-01-01T00:00:00\nORIGINATOR = X\nMETA_START\n", span = "START_TIME = 2024-01-01T00:00:00\nSTOP_TIME = 2024-01-01T01:00:00\n";
+        String ocm = "CCSDS_OCM_VERS" + made.replace("1.0", "3.0") + "OBJECT_NAME = SAT\nINTERNATIONAL_DESIGNATOR = 2024-001A\nTIME_SYSTEM = TAI\nEPOCH_TZERO = 2024-01-01T00:00:00\nMETA_STOP\nTRAJ_START\nTRAJ_ID = t1\nCENTER_NAME = EARTH\n"
+            + "TRAJ_REF_FRAME = EME2000\nTRAJ_TYPE = CARTPV\n2024-01-01T00:00:00 7000 0 0 0 7.5 0\nTRAJ_STOP\n";
+        var oemTemplate = (org.orekit.files.ccsds.ndm.odm.oem.Oem) message("CCSDS_OEM_VERS" + made.replace("1.0", "2.0") + "OBJECT_NAME = SAT\nOBJECT_ID = 2024-001A\nCENTER_NAME = EARTH\nREF_FRAME = EME2000\nTIME_SYSTEM = UTC\n" + span + "META_STOP\n2024-01-01T00:00:00 7000 0 0 0 7.5 0\n");
+        var ocmTemplate = (org.orekit.files.ccsds.ndm.odm.ocm.Ocm) message(ocm);
+        var builder = new org.orekit.files.ccsds.ndm.WriterBuilder();
+        AbsoluteDate date = new AbsoluteDate(2024, 1, 1, TimeScalesFactory.getUTC());
+        var state = new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(date, new Vector3D(7e6, 0, 0), new Vector3D(0, 7500, 0)), FramesFactory.getEME2000(), Constants.EIGEN5C_EARTH_MU));
+
+        var text = new StringBuilder();
+        try (var generator = new org.orekit.files.ccsds.utils.generation.XmlGenerator(text, 2, "", 0, false, null);
+             var writer = new org.orekit.files.ccsds.ndm.odm.oem.StreamingOemWriter(generator, builder.buildOemWriter(), oemTemplate.getHeader(), oemTemplate.getSegments().getFirst().getMetadata())) {
+            var segment = writer.newSegment();
+            segment.init(state, date, 1);
+            segment.finish(state);
+        }
+        String oem = text.toString();
+        System.out.println("NEW-20 XML by StreamingOemWriter has <segment>: " + oem.contains("<segment>") + ", by OemWriter: "
+            + outcome(() -> { var s = new StringBuilder(); builder.buildOemWriter().writeMessage(new org.orekit.files.ccsds.utils.generation.XmlGenerator(s, 2, "", 0, false, null), oemTemplate); return s.toString().contains("<segment>"); }));
+
+        interface Ocm { String write(String template, boolean xml) throws Exception; }
+        Ocm streamed = (template, xml) -> {
+            var t = (org.orekit.files.ccsds.ndm.odm.ocm.Ocm) message(template);
+            var s = new StringBuilder();
+            try (org.orekit.files.ccsds.utils.generation.Generator generator = xml ? new org.orekit.files.ccsds.utils.generation.XmlGenerator(s, 2, "", 0, false, null) : new org.orekit.files.ccsds.utils.generation.KvnGenerator(s, 24, "", 0, 0);
+                 var writer = new org.orekit.files.ccsds.ndm.odm.ocm.StreamingOcmWriter(generator, builder.buildOcmWriter(), t.getHeader(), t.getMetadata(), t.getData().getTrajectoryBlocks().getFirst().getMetadata())) {
+                var block = writer.newBlock();
+                block.init(state, date, 1);
+                block.handleStep(state);
+                block.finish(state);
+            }
+            return s.toString();
+        };
+        String xml = streamed.write(ocm, true);
+        System.out.println("NEW-21 last lines of an OCM in XML by StreamingOcmWriter: " + xml.lines().skip(xml.lines().count() - 5).map(String::strip).toList() + "; read again: " + outcome(() -> message(xml)));
+        String kvn = streamed.write(ocm, false);
+        System.out.println("NEW-22 state for " + date.toString(TimeScalesFactory.getTAI()) + " TAI by StreamingOcmWriter: " + kvn.lines().filter(l -> l.startsWith("TIME_SYSTEM") || l.contains(" 7000")).map(l -> l.replaceAll(" +", " ")).toList()
+            + "; the same date read again is off by " + outcome(() -> ((org.orekit.files.ccsds.ndm.odm.ocm.Ocm) message(kvn)).getData().getTrajectoryBlocks().getFirst().getTrajectoryStates().getFirst().getDate().durationFrom(date) + " s"));
+
+        var file = new org.orekit.files.general.OrekitEphemerisFile();
+        Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        List<SpacecraftState> states = List.of(state, state.shiftedBy(60));
+        file.addSatellite("2024-001A").addNewSegment(states.stream().map(s -> new SpacecraftState(new AbsolutePVCoordinates(itrf, s.getPVCoordinates(itrf)))).toList(), CelestialBodyFactory.getEarth(), 2);
+        var whole = new StringBuilder();
+        String failed = outcome(() -> { new org.orekit.files.ccsds.ndm.odm.ocm.EphemerisOcmWriter(builder.buildOcmWriter(), ocmTemplate.getHeader(), ocmTemplate.getMetadata(), ocmTemplate.getData().getTrajectoryBlocks().getFirst().getMetadata(),
+            org.orekit.files.ccsds.utils.FileFormat.KVN, "", 0, 0).write(whole, file); return "written"; });
+        System.out.println("NEW-23 EphemerisOcmWriter, states in ITRF, template in EME2000 (" + failed + "): " + whole.toString().lines().filter(l -> l.startsWith("TRAJ_REF_FRAME") || l.startsWith("2024")).map(l -> l.replaceAll(" +", " ")).toList()
+            + "; first position " + states.getFirst().getPosition(itrf) + " in ITRF, " + state.getPosition() + " in EME2000; OBJECT_NAME written: " + whole.toString().contains("OBJECT_NAME"));
+
+        String aem = "CCSDS_AEM_VERS" + made.replace("1.0", "2.0") + "OBJECT_NAME = SAT\nOBJECT_ID = 2024-001A\nCENTER_NAME = EARTH\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nTIME_SYSTEM = UTC\n" + span + "ATTITUDE_TYPE = QUATERNION/ANGVEL\nANGVEL_FRAME = SC_BODY_1\nMETA_STOP\nDATA_START\n2024-01-01T00:00:00 0 0 0 1 0 0 0.1\nDATA_STOP\n";
+        var aemTemplate = (org.orekit.files.ccsds.ndm.adm.aem.Aem) message(aem);
+        System.out.println("NEW-24 AEM with angular velocities by AemWriter: " + outcome(() -> { var s = new StringBuilder(); builder.buildAemWriter().writeMessage(new org.orekit.files.ccsds.utils.generation.KvnGenerator(s, 24, "", 0, 0), aemTemplate); return "written"; })
+            + "; by AttitudeWriter: " + outcome(() -> { new org.orekit.files.ccsds.ndm.adm.aem.AttitudeWriter(builder.buildAemWriter(), aemTemplate.getHeader(), aemTemplate.getSegments().getFirst().getMetadata(), org.orekit.files.ccsds.utils.FileFormat.KVN, "", 0, 0).write(new StringBuilder(), aemTemplate); return "written"; }));
+        for (String id : List.of("t1", "orbit", "20240101001")) System.out.println("NEW-25 StreamingOcmWriter with TRAJ_ID = " + id + ": " + outcome(() -> { streamed.write(ocm.replace("= t1", "= " + id), false); return "written"; }));
+    }
+
     static void densityDerivatives() {
         var utc = TimeScalesFactory.getUTC();
         Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
@@ -2714,6 +2782,7 @@ public final class UpstreamFindings {
         densityDerivatives();
         clockWithoutTerms();
         splicedOrbits();
+        messageStreams();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

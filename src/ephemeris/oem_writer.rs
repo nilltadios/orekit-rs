@@ -1,8 +1,12 @@
 //! Writes orbit ephemeris messages as `KEY = value` text or XML, byte for byte like Orekit's `OemWriter`.
-use super::oem::{Covariance, Metadata, Oem, FORMAT};
-use super::Segment;
+use super::oem::{Covariance, Metadata, Oem};
+pub(crate) use super::oem::FORMAT;
+use super::Point;
 use crate::ccsds::write::{push_value, Style, Writer};
 use crate::time::Utc;
+
+/// Keys are padded to this width.
+pub(crate) const WIDTH: usize = 20;
 
 impl Oem {
     /// Fails if something mandatory is missing, or not allowed in the version of the message. Orekit writes the present
@@ -15,14 +19,14 @@ impl Oem {
 
     pub(crate) fn put(&self, out: &mut Writer) -> Result<(), String> {
         let points: usize = self.file.segments.iter().map(|s| s.points.len()).sum();
-        out.start(&FORMAT, 20, 1000 * (1 + self.metadata.len()) + 210 * points, &self.header)?;
+        out.start(&FORMAT, WIDTH, 1000 * (1 + self.metadata.len()) + 210 * points, &self.header)?;
         for (m, segment) in self.metadata.iter().zip(&self.file.segments) {
             out.time_system(m.time_system, None);
             out.enter("segment", "");
             write_metadata(out, m);
             out.enter("data", "");
             out.comments(&m.data_comments);
-            if out.xml() { write_states(out, segment); } else { write_points(out, segment); }
+            write_points(out, &segment.points, segment.derivatives);
             write_covariances(out, &m.covariances)?;
             out.exit();
             out.exit();
@@ -32,7 +36,7 @@ impl Oem {
     }
 }
 
-fn write_metadata(out: &mut Writer, m: &Metadata) {
+pub(crate) fn write_metadata(out: &mut Writer, m: &Metadata) {
     out.text.push('\n');
     out.enter("metadata", "META");
     out.comments(&m.comments);
@@ -52,10 +56,12 @@ fn write_metadata(out: &mut Writer, m: &Metadata) {
     out.text.push('\n');
 }
 
-fn write_points(out: &mut Writer, segment: &Segment) {
-    for p in &segment.points {
+/// States with their velocity, and with their acceleration if there are two derivatives.
+pub(crate) fn write_points(out: &mut Writer, points: &[Point], derivatives: usize) {
+    if out.xml() { return write_states(out, points, derivatives); }
+    for p in points {
         out.push_date(p.date);
-        for v in p.state[..=segment.derivatives].iter().flatten() {
+        for v in p.state[..=derivatives].iter().flatten() {
             out.text.push(' ');
             push_value(&mut out.text, v / 1.0e3);
         }
@@ -65,18 +71,18 @@ fn write_points(out: &mut Writer, segment: &Segment) {
 
 const STATE: [([&str; 3], &str); 3] = [(["X", "Y", "Z"], "km"), (["X_DOT", "Y_DOT", "Z_DOT"], "km/s"), (["X_DDOT", "Y_DDOT", "Z_DDOT"], "km/s**2")];
 
-fn write_states(out: &mut Writer, segment: &Segment) {
-    for p in &segment.points {
+fn write_states(out: &mut Writer, points: &[Point], derivatives: usize) {
+    for p in points {
         out.enter("stateVector", "");
         out.date("EPOCH", Some(p.date));
-        for ((names, unit), values) in STATE.iter().zip(&p.state[..=segment.derivatives]) { for (name, v) in names.iter().zip(values) { out.number(name, v / 1.0e3, unit); } }
+        for ((names, unit), values) in STATE.iter().zip(&p.state[..=derivatives]) { for (name, v) in names.iter().zip(values) { out.number(name, v / 1.0e3, unit); } }
         out.exit();
     }
 }
 
 const COORDINATES: [&str; 6] = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"];
 
-fn write_covariances(out: &mut Writer, covariances: &[Covariance]) -> Result<(), String> {
+pub(crate) fn write_covariances(out: &mut Writer, covariances: &[Covariance]) -> Result<(), String> {
     if covariances.is_empty() { return Ok(()); }
     if !out.xml() { out.enter("", "COVARIANCE"); }
     for c in covariances {

@@ -47,6 +47,7 @@ mod gnss_processing;
 mod partials;
 mod relative;
 mod shapes;
+mod streams;
 mod tessellation;
 mod three_body;
 mod tides;

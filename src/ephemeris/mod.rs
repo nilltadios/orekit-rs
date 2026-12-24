@@ -6,7 +6,7 @@ mod cpf;
 mod decimal;
 mod iirv;
 mod oem;
-mod oem_writer;
+pub(crate) mod oem_writer;
 mod stk;
 pub(crate) use decimal::{decimal, push_fixed, push_number};
 pub use cpf::{Cpf, CpfHeader, CpfWriter};

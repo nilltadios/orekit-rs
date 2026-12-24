@@ -8,7 +8,7 @@ use std::slice;
 pub enum Kind { Oem(Oem), Cpf(Cpf), Stk(Stk), Iirv(Iirv) }
 
 impl Kind {
-    fn file(&self) -> &EphemerisFile { match self { Self::Oem(f) => &f.file, Self::Cpf(f) => &f.file, Self::Stk(f) => &f.file, Self::Iirv(f) => &f.file } }
+    pub(super) fn file(&self) -> &EphemerisFile { match self { Self::Oem(f) => &f.file, Self::Cpf(f) => &f.file, Self::Stk(f) => &f.file, Self::Iirv(f) => &f.file } }
 }
 
 /// Numbers of one segment.

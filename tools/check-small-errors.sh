@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -338,6 +338,27 @@ try Sp3 $m "s.start..s.end - drop" "s.start..if s.end == from.samples.len() { s.
 try Sp3 $m "if *bases == self.header.bases { 0 }" "if true { 0 }"
 try Sp3 $m "all.header.epochs -= drop as usize;" ""
 try Sp3 $m "\"FIT\" | \"EST\" | \"BHN\" => \"FIT\"" "\"FIT\" | \"EST\" => \"FIT\", \"BHN\" => \"BHN\""
+m=src/ccsds/stream.rs
+try MessageStream $m "\"TDR\" => \"GTOD\"" "\"TDR\" => \"TDR\""
+try MessageStream $m "{:0width\$}" "{:width\$}"
+try MessageStream $m "metadata.useable = [None; 2];" ""
+try MessageStream $m "\"USEABLE_START_TIME\", \"USEABLE_STOP_TIME\"] { a." "\"USEABLE_STOP_TIME\"] { a."
+try MessageStream $m "stream.out.schema = false;" ""
+try MessageStream $m "\"NEXT_MESSAGE_EPOCH\", \"TIME_SPAN\"]" "\"NEXT_MESSAGE_EPOCH\"]"
+try MessageStream $m "Value::Choice(\"UTC\")" "Value::Choice(\"TAI\")"
+try MessageStream $m "n as i32 - 1" "n as i32"
+try MessageStream $m "self.out.end_too_early();" "self.out.exit(); self.out.exit(); self.out.end();"
+try MessageStream $m ".or(m.metadata.text(\"OBJECT_DESIGNATOR\"))" ""
+try MessageStream $m "stream.out.comments(&s.comments);" ""
+try MessageStream $m "if !orbits { None } else if" "if false { None } else if"
+try MessageStream $m "s.derivatives == 2)" "true)"
+try MessageStream $m "oem_writer::write_covariances(&mut stream.out, &m.covariances)?;" "let _ = m;"
+try MessageStream $m "(self.mu, self.crossings) = (span.mu, 0);" "self.mu = span.mu;"
+try MessageStream $m "self.z < 0.0 && z >= 0.0" "self.z < 0.0 && z > 0.0"
+try MessageStream $m "if kind == \"KEPLERIAN\" {" "if kind != \"KEPLERIAN\" {"
+try MessageStream $m "k.a * (1.0 - (k.ex * k.ex + k.ey * k.ey))" "k.a * (1.0 - k.ex * k.ex - k.ey * k.ey)"
+try MessageStream $m "k.hy, k.hx" "k.hx, k.hy"
+try MessageStream $m "FRAC_PI_2 - v.angle(g.zenith())" "(v.dot(g.zenith()) / v.norm()).asin()"
 m=src/ephemeris/cpf.rs
 try EphemerisFile $m ".rounded_up(60, 6)" ""
 try EphemerisFile $m "if h.version != 1" "if h.version == 1"
@@ -692,7 +713,7 @@ try DensityGradient $m "b1(km / 100.0 * b2())" "b1(km * b2() / 100.0)"
 m=src/atmosphere/gradient/dtm2000.rs
 try DensityGradient $m "(c * 5.5 * p50 - p40 * 2.5) / 3.0" "(c * 5.5 * p50 - p40 * 2.5) * (1.0 / 3.0)"
 try DensityGradient $m "even.rows[i] * COUPLED[i] + 1.0" "even.rows[i] + 1.0"
-try DensityGradient $m "sums.wave(39, p30, half_odd);" "sums.wave(39, p30, year_odd);"
+try DensityGradient $m "(19, p10, half_odd)" "(19, p10, year_odd)"
 try DensityGradient $m "((km + RADIUS).inverse() * (BASE + RADIUS))" "((BASE + RADIUS) * (km + RADIUS).inverse().v)"
 m=src/atmosphere/gradient/msis.rs
 try DensityGradient $m "if z[M - 1] == 0.0 { d2 * q * q } else { d2 * q.square() }" "d2 * q.square()"

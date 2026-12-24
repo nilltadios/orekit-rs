@@ -47,6 +47,7 @@ NEW-9 to NEW-11 are about geometry: the port copies NEW-9 and NEW-10, and gives 
 NEW-12 to NEW-14 are about air density with derivatives: the port copies all three.
 NEW-15 is about clock models: a polynomial without terms is zero at any date in the port, also with derivatives.
 NEW-16 to NEW-19 are about joining SP3 files: the port copies NEW-16 and NEW-17, and refuses files where NEW-18 gives a date twice or NEW-19 ends in an exception.
+NEW-20 to NEW-25 are about messages written while orbits are computed, or from whole ephemerides: the port copies NEW-20 to NEW-23 and writes what fails in NEW-24 and, unless the number is too large, in NEW-25.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -160,6 +161,24 @@ accuracy `NaN` and ends with the first file. Only satellites in all files are me
 If two dates are in both files, only one of them is left out, and the earlier one is there twice. Nothing reports this.
 
 **NEW-19. `SP3.splice` throws `NullPointerException` if a satellite has no data in one of the files,** though the satellite is in its header, as happens for one that is out of service.
+
+**NEW-20. OEM and AEM in XML from the streaming and ephemeris writers have no `<segment>`.** `StreamingOemWriter`, `EphemerisOemWriter`, `StreamingAemWriter` and `AttitudeWriter` put `<metadata>` and `<data>` directly
+into `<body>`, while `OemWriter` and `AemWriter` put them into a `<segment>` for each pair, as the schema of the CCSDS wants it.
+
+**NEW-21. XML by `StreamingOcmWriter` is not well-formed.** It ends with `</data></ocm></segment></body>`, and Orekit cannot read it again. Text and `EphemerisOcmWriter` are not affected.
+
+**NEW-22. `StreamingOcmWriter` writes all dates in UTC, whatever `TIME_SYSTEM` says.** With a metadata template in TAI the message says `TIME_SYSTEM = TAI`, but a state for 00:00:37 TAI is written with
+00:00:00, so that it is 37 s off when the message is read again. `StreamingOemWriter` converts the dates.
+
+**NEW-23. `EphemerisOcmWriter` gives states another frame without converting them.** `TRAJ_REF_FRAME` stays that of the template, and the coordinates are those of the ephemeris: with a template in EME2000 and
+an ephemeris in ITRF, coordinates in ITRF are labelled EME2000. `EphemerisOemWriter` writes the frame of the ephemeris. The message also loses `OBJECT_NAME`, `TIME_SYSTEM`, `TIME_SPAN` and the
+identifiers and dates of the messages before and after, which `OcmMetadata.copy` does not copy; the satellite is then looked up by `INTERNATIONAL_DESIGNATOR`, else by `OBJECT_DESIGNATOR`.
+
+**NEW-24. AEM with angular velocities cannot be written by `StreamingAemWriter` and `AttitudeWriter`.** For the types `QUATERNION/ANGVEL` and `EULER_ANGLE/ANGVEL` they throw an exception about a missing
+`ANGVEL_FRAME` although the template has one: `AemMetadata.copy` does not copy it. `AemWriter` writes the same message.
+
+**NEW-25. `StreamingOcmWriter` fails for a `TRAJ_ID` without a number at its end,** such as `orbit`, with `DuplicateFormatFlagsException`, and for a number that does not fit into 32 bits, such as
+`20240101001`, with `NumberFormatException`. Both are valid identifiers.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles
