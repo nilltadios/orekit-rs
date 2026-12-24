@@ -168,7 +168,9 @@ public final class ControlParity {
         SplittableRandom r = Seeds.random(kind.ordinal());
         long bad = 0, count = 0, thrusting = 0;
         for (int i = 0; i < 32; i++) {
-            Setting s = new Setting(w, FORCES.get(i % 4), settings(w, FORCES.get(i % 4), kind, r, i % 8 > 3));
+            Settings drawn = settings(w, FORCES.get(i % 4), kind, r, i % 8 > 3);
+            // a penalty without weight, with and without the mass: a barrier then gives 0 / 0 where the engine should be off
+            Setting s = new Setting(w, FORCES.get(i % 4), i == 27 || i == 31 ? drawn.with(new Cost(kind, drawn.cost().thrust(), 0)) : drawn);
             List<Problem> all = IntStream.range(0, n).mapToObj(k -> draw(w, s.rust, r, k, 1)).toList();
             List<Rates> got = RustControl.rates(w.ctx, s.rust, all.stream().map(p -> p.orbit.getDate()).toList(), all.stream().map(p -> p.state).toList());
             var provider = s.provider().buildAdditionalDerivativesProvider();

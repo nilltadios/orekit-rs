@@ -128,7 +128,8 @@ impl Dynamics<'_> {
             Push::Part(f) => (f / m, f),
         };
         let a = along.normalize().scale(a);
-        if !self.with_mass() { return (a, T::ZERO, T::ZERO); }
+        // a barrier without weight gives no thrust where the engine should be off, and so no rate of flow either
+        if !self.with_mass() { return (a, if a.0[0].value().is_nan() { a.0[0] } else { T::ZERO }, T::ZERO); }
         let size = a.norm();
         let lost = if size.value() == 0.0 { T::ZERO } else { size * m * -self.flow() };
         (a, lost, along.norm() * f / m.square())

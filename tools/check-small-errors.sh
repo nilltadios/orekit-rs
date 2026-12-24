@@ -858,6 +858,7 @@ try Control $m "if f.value() > most { T::constant(most) }" "if f.value() > most 
 try Control $m "/ (twice + gain + (gain.square() + twice.square()).sqrt())" "/ (twice + (gain + (gain.square() + twice.square()).sqrt()))"
 try Control $m "Push::Full => (m.under(most), T::constant(most))" "Push::Full => (T::constant(most) * m.inverse() * 1.0000000000000002, T::constant(most))"
 try Control $m "along.norm() * f / m.square()" "along.norm() * (f / m.square())"
+try Control $m "if a.0[0].value().is_nan() { a.0[0] } else { T::ZERO }" "T::ZERO"
 try Control $m "if self.with_mass() { gain - y[13]" "if self.with_mass() { gain + y[13]"
 try Control $m "let last = if T::PLAIN {" "let last = if false {"
 try Control $m "pull = pull + newtonian(p - body, along, gm);" "pull = pull + newtonian(p, along, gm);"
