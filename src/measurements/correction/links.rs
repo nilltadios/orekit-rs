@@ -20,9 +20,15 @@ pub fn measure_link_corrected(kind: Link, satellites: [&Satellite; 2], date: Epo
 
 /// The same with the derivatives of [`super::super::measure_link_with_parameters`], which these corrections do not change.
 pub fn measure_link_corrected_with_parameters(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], chosen: u32) -> Option<[f64; 20]> {
+    Some(estimate_link_corrected(kind, satellites, date, corrections, chosen)?.0.row())
+}
+
+/// The same, and when the other satellite sent or returned the signal.
+pub(crate) fn estimate_link_corrected(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], chosen: u32) -> Option<(Gradient<19>, Epoch)> {
     let (mut value, traced) = links::estimate::<19>(kind, satellites, date, chosen)?;
+    let turn = traced.turn;
     value.v = correct(kind, satellites, traced, corrections, value.v)?;
-    Some(value.row())
+    Some((value, turn))
 }
 
 /// The measurement of [`super::super::measure_from`], with corrections. The Earth matters for the ionosphere only.

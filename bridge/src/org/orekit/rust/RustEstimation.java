@@ -17,14 +17,15 @@ import static java.lang.foreign.ValueLayout.*;
 /**
  * Orbit determination with a numerical propagator in Cartesian coordinates: {@link #fit} is the counterpart of {@code BatchLSEstimator}
  * with a {@code GaussNewtonOptimizer} or a {@code LevenbergMarquardtOptimizer}, {@link #filter} that of {@code KalmanEstimator} and {@code UnscentedKalmanEstimator} with {@code ConstantProcessNoise}.
+ * The orbits of several satellites can be found together, also by what they measure of each other.
  */
 public final class RustEstimation {
-    private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Bytes of what Rust gets for each observation. */
-    private static final long SIZE = 248;
+    private static final long SIZE = 256;
     private static final GeodeticPoint NOWHERE = new GeodeticPoint(0, 0, 0);
 
     private RustEstimation() { }
@@ -32,12 +33,16 @@ public final class RustEstimation {
     /**
      * What was measured, as for Orekit's measurements. Of a measurement, the state of the satellite, {@code near} and which parameters are chosen are not used; its effects are added before the bias.
      * @param station what is measured with a station, or null
-     * @param link what the satellite measures of a signal from another one on a known orbit, which has the second of the states, or null. If both are null, this is a position in GCRF or, with six values, position and velocity
+     * @param link what the satellite measures of a signal from another one, or null. If its way is {@link Way#KNOWN}, the other one is on a known orbit and has the second of the states; otherwise its orbit is to be found too. If both are null, this is a position in GCRF or, with six values, position and velocity
      * @param bias which of {@link Model#others} is the bias in each value, as with the modifier {@code Bias}, or -1
      * @param found which of them is each of the 16 parameters of {@link Details}, or -1 if its value is known; null if all are
      * @param outlier when to leave the measurement out, or null for never
+     * @param of number of the satellite, and of the other one whose orbit is to be found if there is one
      */
-    public record Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier) {
+    public record Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier, int... of) {
+        /** Of the only satellite. */
+        public Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier) { this(date, station, link, value, sigma, weight, bias, found, outlier, 0, 0); }
+
         /** As a measurement with a station; a satellite on a known orbit has the state, and its clock is in the place of that of the station. */
         private Measurement measurement() {
             return station != null ? station : link != null ? received(link) : new Measurement(Kind.RANGE, false, date, date, PVCoordinates.ZERO, NOWHERE, 0, Rotation.IDENTITY);
@@ -65,7 +70,7 @@ public final class RustEstimation {
     public record Growing(LOFType frame, double[][] coefficients) {
         private MemorySegment write(Arena arena) {
             MemorySegment s = arena.allocate(32, 8);
-            byte[] name = frame.name().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            byte[] name = frame == null ? new byte[0] : frame.name().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             s.set(ADDRESS, 0, arena.allocateFrom(JAVA_BYTE, name));
             s.set(JAVA_LONG, 8, name.length);
             s.set(ADDRESS, 16, arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(coefficients).flatMapToDouble(Arrays::stream).toArray()));
@@ -73,6 +78,12 @@ public final class RustEstimation {
             return s;
         }
     }
+
+    /**
+     * The counterpart of {@code MultiplexedMeasurement}: some observations that follow one another in the list and count as one measurement, which is made at the date of the first one.
+     * @param outlier when to leave them all out, or null; in Orekit, their own {@link Observation#outlier} has no effect
+     */
+    public record Together(int first, int count, Outlier outlier) { }
 
     public enum Method { GAUSS_NEWTON, LEVENBERG_MARQUARDT }
 
@@ -96,6 +107,25 @@ public final class RustEstimation {
     }
 
     /**
+     * One of several satellites whose orbits are to be found together, like a propagator builder of Orekit.
+     * @param guess gives the first orbit and its mass, and the areas and coefficients for sunlight and drag
+     * @param model {@link Model#others} counts for the first satellite only
+     * @param names of the parameters of the forces in Orekit, for each of {@link Model#parameters}, which must be sorted by them. Those of the same name have the same value for all satellites, for which the first one gives the first guess
+     * @param fixed which of the six coordinates are known
+     */
+    public record Satellite(RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<String> names, int... fixed) {
+        int coordinates() { return 6 - fixed.length; }
+    }
+
+    private static final List<String> COORDINATES = List.of("Px", "Py", "Pz", "Vx", "Vy", "Vz");
+
+    /** What the numbers that are found stand for, except those of the observations: the coordinates and then the parameters of the forces, in the order in which they first appear. Covariances of filters have the latter in the order of their names. */
+    public static List<String> names(List<Satellite> all) {
+        var coordinates = IntStream.range(0, all.size()).boxed().flatMap(k -> IntStream.range(0, 6).filter(c -> Arrays.stream(all.get(k).fixed).noneMatch(f -> f == c)).mapToObj(c -> COORDINATES.get(c) + (all.size() > 1 ? "[" + k + "]" : "")));
+        return Stream.concat(coordinates, all.stream().flatMap(s -> s.names.stream()).distinct()).toList();
+    }
+
+    /**
      * @param iterations or why there is no result: -1 no propagation, -2 a signal cannot be followed, -3 the measurements do not
      * determine the orbit, -4 too many iterations, -5 no measurements, or unknown ones or effects, -6 the method is stuck
      * @param parameters those of the forces and numbers of the observations, as far as they were looked for
@@ -104,24 +134,38 @@ public final class RustEstimation {
      */
     public record Fit(int iterations, double[] state, double[] parameters, double[][] estimates, double rms, double[] covariance) { }
 
+    /** The same for several satellites, with the unknowns in the order of {@link #names}; {@code estimates} are for each observation. */
+    public record Fits(int iterations, double[][] states, double[] parameters, double[][] estimates, double rms, double[] covariance) { }
+
     /**
      * The best orbit for all measurements.
      * @param guess gives the first orbit and its mass, and the areas and coefficients for sunlight and drag
      * @param threshold of {@code setParametersConvergenceThreshold}
      */
     public static Fit fit(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Method method, double threshold, int maxIterations, int maxEvaluations) {
-        int n = all.size(), k = model.unknown();
-        int[] iterations = new int[1];
+        Fits f = fit(c, alone(set, guess, model), all, List.of(), method, threshold, maxIterations, maxEvaluations);
+        return new Fit(f.iterations, f.states[0], f.parameters, f.estimates, f.rms, f.covariance);
+    }
+
+    /** The best orbits of several satellites, some of whose measurements count as one. */
+    public static Fits fit(RustContext c, List<Satellite> satellites, List<Observation> all, List<Together> together, Method method, double threshold, int maxIterations, int maxEvaluations) {
+        int n = all.size(), others = others(satellites), p = names(satellites).size() + others - coordinates(satellites), k = p + coordinates(satellites);
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + k + (6 + k) * (6 + k)), 8);
-            var result = RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                iterations[0] = (int) FIT.invokeExact(c.handle, s, job, wanted, given, method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
-                if (iterations[0] == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
-                return 0;
-            });
+            MemorySegment out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + p + k * k), 8), jobs = arena.allocate((long) RustPropagation.JOB * satellites.size(), 8);
+            int iterations = (int) FIT.invokeExact(c.handle, (long) satellites.size(), write(arena, satellites, jobs), observations(arena, all, together), method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
+            if (iterations == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
             double[] numbers = summary.toArray(JAVA_DOUBLE);
-            return new Fit(iterations[0], result.last()[0], Arrays.copyOfRange(numbers, 1, 1 + k), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + k, numbers.length));
-        }
+            double[][] states = IntStream.range(0, satellites.size()).mapToObj(i -> jobs.asSlice((long) RustPropagation.JOB * i + 32, 56).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
+            return new Fits(iterations, states, Arrays.copyOfRange(numbers, 1, 1 + p), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + p, numbers.length));
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    private static int others(List<Satellite> all) { return all.getFirst().model.others.length; }
+    private static int coordinates(List<Satellite> all) { return all.stream().mapToInt(Satellite::coordinates).sum(); }
+
+    /** The names do not matter then, only their order. */
+    private static List<Satellite> alone(RustPropagation.Settings set, RustPropagation.Job guess, Model model) {
+        return List.of(new Satellite(set, guess, model, IntStream.range(0, model.parameters.size()).mapToObj("%02d"::formatted).toList()));
     }
 
     /**
@@ -133,12 +177,52 @@ public final class RustEstimation {
      * @param noise what each measurement adds to it
      */
     public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
-        return run(c, set, guess, model, all, spread, covariance, noise, null, false).after;
+        return run(c, set, guess, model, all, spread, new Errors(covariance, noise, null), false).after;
     }
 
     /** The same with noise that grows with time. */
     public static double[][] filter(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, Growing noise) {
-        return run(c, set, guess, model, all, spread, covariance, covariance, noise, false).after;
+        return run(c, set, guess, model, all, spread, new Errors(covariance, null, noise), false).after;
+    }
+
+    /**
+     * The counterpart of a {@code CovarianceMatrixProvider}, about the coordinates of a satellite that are looked for, its parameters by their names and the numbers of the observations.
+     * @param noise what each measurement adds, unless {@code growing} is not null, which needs all six coordinates or none; then its frame is null
+     */
+    public record Errors(double[][] covariance, double[][] noise, Growing growing) { }
+
+    /**
+     * What a filter for several satellites finds.
+     * @param code 0, or why it ended, as for {@link Fit}, or -7 if the covariance is negative; what was not reached is not a number
+     * @param after for each measurement position, velocity and mass of each satellite, the parameters of the forces and numbers of the observations in the order of {@link #names}, and the covariance by rows, where the parameters of the forces are
+     *     in the order of their names
+     * @param estimates for each observation, six values as predicted and as corrected
+     * @param smoothed by all measurements: the coordinates and numbers that are looked for, and their covariance by rows, at the start and at each measurement; zeros if the filter fails, and null if this is not wanted
+     */
+    public record Filtered(int code, double[][] after, double[][] estimates, double[][] smoothed) { }
+
+    /**
+     * A Kalman filter for several satellites, over the measurements in the given order.
+     * @param errors for each satellite
+     * @param others null, or those of the numbers of the observations on their own; {@code errors} are not about these then
+     */
+    public static Filtered filter(RustContext c, List<Satellite> satellites, List<Observation> all, List<Together> together, Spread spread, List<Errors> errors, Errors others, boolean smooth) {
+        int k = names(satellites).size() + others(satellites), each = 7 * satellites.size() + k - coordinates(satellites) + k * k, n = all.size() - together.stream().mapToInt(t -> t.count - 1).sum();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(8L * each * n, 8), estimates = arena.allocate(96L * all.size(), 8), better = smooth ? arena.allocate(8L * k * (k + 1) * (n + 1), 8) : MemorySegment.NULL;
+            List<Errors> about = others == null ? errors : Stream.concat(errors.stream(), Stream.of(others)).toList();
+            MemorySegment uncertain = arena.allocate(32, 8), growing = arena.allocate(32L * about.size(), 8);
+            for (int i = 0; i < about.size(); i++) if (about.get(i).growing != null) MemorySegment.copy(about.get(i).growing.write(arena), 0, growing, 32L * i, 32);
+            uncertain.set(ADDRESS, 0, arena.allocateFrom(JAVA_DOUBLE, about.stream().flatMap(e -> Stream.of(e.covariance, e.noise == null ? e.covariance : e.noise)).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray()));
+            uncertain.set(ADDRESS, 8, growing);
+            uncertain.set(JAVA_LONG, 16, others == null ? 0 : 1);
+            uncertain.set(ADDRESS, 24, spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa));
+            MemorySegment jobs = arena.allocate((long) RustPropagation.JOB * satellites.size(), 8);
+            int bad = (int) FILTER.invokeExact(c.handle, (long) satellites.size(), write(arena, satellites, jobs), observations(arena, all, together), uncertain, out, estimates, better);
+            if (bad == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
+            if (bad == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
+            return new Filtered(bad, rows(out, n, each), rows(estimates, all.size(), 12), smooth ? rows(better, n + 1, k * (k + 1)) : null);
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
     /**
@@ -162,7 +246,7 @@ public final class RustEstimation {
             MemorySegment last = arena.allocate(64, 8), out = arena.allocate(480L * all.size(), 8), numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, java.util.stream.Stream.of(covariance, noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
             MemorySegment grows = growing == null ? MemorySegment.NULL : growing.write(arena);
-            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, observations(arena, all), numbers, first,
+            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, observations(arena, all, List.of()), numbers, first,
                 grows, last, out);
             return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, last.asSlice(16, 48).toArray(JAVA_DOUBLE), rows(out, all.size(), 60));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
@@ -170,12 +254,12 @@ public final class RustEstimation {
 
     /** The same as {@link #filter}, and as after it by {@code RtsSmoother}. */
     public static Smoothed smooth(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise) {
-        return run(c, set, guess, model, all, spread, covariance, noise, null, true);
+        return run(c, set, guess, model, all, spread, new Errors(covariance, noise, null), true);
     }
 
     /** The same with noise that grows with time. */
     public static Smoothed smooth(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, Growing noise) {
-        return run(c, set, guess, model, all, spread, covariance, covariance, noise, true);
+        return run(c, set, guess, model, all, spread, new Errors(covariance, null, noise), true);
     }
 
     /**
@@ -184,20 +268,29 @@ public final class RustEstimation {
      */
     public record Smoothed(double[][] after, double[][] smoothed) { }
 
-    private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing, boolean smooth) {
-        int k = model.unknown(), each = 19 + k + (6 + k) * (6 + k), smoothed = (6 + k) * (7 + k);
-        try (Arena arena = Arena.ofConfined()) {
-            MemorySegment wanted = write(arena, model), given = observations(arena, all), out = arena.allocate(8L * each * all.size(), 8), better = smooth ? arena.allocate(8L * smoothed * (all.size() + 1), 8) : MemorySegment.NULL;
-            MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, IntStream.range(0, 2).mapToObj(i -> i == 0 ? covariance : noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
-            MemorySegment numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa), grows = growing == null ? MemorySegment.NULL : growing.write(arena);
-            RustPropagation.run(set, List.of(guess), List.of(), (s, one, job, m, epochs, none, calls) -> {
-                int bad = (int) FILTER.invokeExact(c.handle, s, job, wanted, given, numbers, first, grows, out, better);
-                if (bad == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
-                if (bad == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
-                return 0;
-            });
-            return new Smoothed(rows(out, all.size(), each), smooth ? rows(better, all.size() + 1, smoothed) : null);
+    private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, Errors errors, boolean smooth) {
+        Filtered f = filter(c, alone(set, guess, model), all, List.of(), spread, List.of(errors), null, smooth);
+        return new Smoothed(IntStream.range(0, all.size()).mapToObj(i -> Stream.of(f.after[i], f.estimates[i]).flatMapToDouble(Arrays::stream).toArray()).toArray(double[][]::new), f.smoothed);
+    }
+
+    /** @param jobs room for the job of each, where the results of a fit appear */
+    private static MemorySegment write(Arena arena, List<Satellite> all, MemorySegment jobs) {
+        MemorySegment out = arena.allocate(40L * all.size(), 8);
+        List<String> names = all.stream().flatMap(s -> s.names.stream()).distinct().sorted().toList();
+        Map<RustPropagation.Settings, MemorySegment> settings = new IdentityHashMap<>();
+        for (int i = 0; i < all.size(); i++) {
+            Satellite s = all.get(i);
+            if (!s.set.forces().isEmpty() && s.set.forces().size() != 1) throw new IllegalArgumentException("one list of forces per satellite");
+            if (!s.names.equals(s.names.stream().sorted().toList()) || s.names.size() != s.model.parameters.size()) throw new IllegalArgumentException("one name for each parameter, sorted");
+            MemorySegment job = jobs.asSlice((long) RustPropagation.JOB * i, RustPropagation.JOB), o = out.asSlice(40L * i, 40);
+            RustPropagation.write(arena, s.guess, job);
+            o.set(ADDRESS, 0, settings.computeIfAbsent(s.set, x -> RustPropagation.write(arena, x)));
+            o.set(ADDRESS, 8, job);
+            o.set(ADDRESS, 16, write(arena, s.model));
+            o.set(ADDRESS, 24, arena.allocateFrom(JAVA_INT, s.names.stream().mapToInt(names::indexOf).toArray()));
+            o.set(JAVA_LONG, 32, Arrays.stream(s.fixed).mapToLong(f -> 1L << f).sum());
         }
+        return out;
     }
 
     private static double[][] rows(MemorySegment out, int n, int width) {
@@ -221,10 +314,12 @@ public final class RustEstimation {
         return wanted;
     }
 
-    private static MemorySegment observations(Arena arena, List<Observation> all) {
+    private static int after(Outlier o) { return o == null ? 0 : o.dynamic ? -1 - o.warmup : o.warmup; }
+
+    private static MemorySegment observations(Arena arena, List<Observation> all, List<Together> together) {
         int n = all.size();
         List<Measurement> measurements = all.stream().map(Observation::measurement).toList();
-        MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(24 + RustMeasurements.EFFECTS_SIZE, 8);
+        MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(24 + RustMeasurements.EFFECTS_SIZE + 16, 8), groups = arena.allocate(32L * together.size() + 8, 8);
         for (int i = 0; i < n; i++) {
             Observation o = all.get(i);
             MemorySegment item = observed.asSlice(SIZE * i, SIZE);
@@ -235,11 +330,21 @@ public final class RustEstimation {
             System.arraycopy(o.bias, 0, numbers, 0, o.bias.length);
             if (o.found != null) System.arraycopy(o.found, 0, numbers, 10, 16);
             MemorySegment.copy(numbers, 0, item, JAVA_INT, 144, 26);
-            item.set(JAVA_INT, 168, o.station != null ? 0 : o.link != null ? 1 : o.value.length);
-            item.set(JAVA_INT, 172, o.outlier == null ? 0 : o.outlier.dynamic ? -1 - o.outlier.warmup : o.outlier.warmup);
+            item.set(JAVA_INT, 168, o.station != null ? 0 : o.link != null ? o.link.way() == Way.KNOWN ? 1 : 2 : o.value.length);
+            item.set(JAVA_INT, 172, after(o.outlier));
             item.set(JAVA_DOUBLE, 176, o.outlier == null ? 0 : o.outlier.maxSigma);
+            for (int j = 0; j < 2; j++) item.set(JAVA_INT, 248 + 4 * j, o.of[Math.min(j, o.of.length - 1)]);
+        }
+        for (int i = 0; i < together.size(); i++) {
+            Together t = together.get(i);
+            groups.set(JAVA_LONG, 32L * i, t.first);
+            groups.set(JAVA_LONG, 32L * i + 8, t.count);
+            groups.set(JAVA_DOUBLE, 32L * i + 16, t.outlier == null ? 0 : t.outlier.maxSigma);
+            groups.set(JAVA_LONG, 32L * i + 24, after(t.outlier));
         }
         given.set(JAVA_LONG, 0, n);
+        given.set(JAVA_LONG, 24 + RustMeasurements.EFFECTS_SIZE, together.size());
+        given.set(ADDRESS, 32 + RustMeasurements.EFFECTS_SIZE, groups);
         given.set(ADDRESS, 8, RustMeasurements.write(arena, measurements));
         given.set(ADDRESS, 16, observed);
         MemorySegment.copy(RustMeasurements.effects(arena, measurements.stream().map(Measurement::details).toList()), 0, given, 24, RustMeasurements.EFFECTS_SIZE);
