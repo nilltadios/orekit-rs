@@ -365,7 +365,7 @@ impl Orbit {
             if let (Variables::Cartesian, Some(a)) = (self.variables, self.acceleration) { return Self::from_motion(self.variables, self.position, self.velocity, a, mu); }
             return Some(Self::accept(self.variables, self.values, self.rates, mu));
         }
-        let ahead = self.kepler_shifted(dt)?;
+        let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?;
         if !self.forced { return Some(ahead); }
         if !ahead.has_place() { return None; }
         let extra = self.extra_acceleration()?;
@@ -382,23 +382,25 @@ impl Orbit {
         Some(if self.forced { self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead } else { ahead })
     }
 
+    /// The orbit `dt` seconds later under the central attraction alone, with the mean angle.
     fn kepler_shifted(&self, dt: f64) -> Option<Self> {
         if self.variables == Variables::Cartesian {
             let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
             return Self::from_motion(self.variables, p, v, Vector3::ZERO, self.mu);
         }
-        let n = mean_motion(self.values[0], self.mu);
         let mut values = self.values;
-        values[5] = self.angle(Anomaly::Mean)?.0 + n * dt;
-        let mut ahead = Self::new(self.variables.with_angle(Anomaly::Mean), values, self.mu)?;
-        if let Variables::Circular(kind) = self.variables {
-            // Orekit keeps the kind of angle of circular orbits only, and converts it with its rate
-            let constant = |i: usize| Dual::constant(values[i]);
-            let x = turn(ahead.variables, [1, 1, 2].map(constant), Dual { v: values[5], d: n }, kind)?;
-            values[5] = x.v;
-            ahead = Self::accept(self.variables, values, [0.0, 0.0, 0.0, 0.0, 0.0, x.d], self.mu);
-        }
-        Some(ahead)
+        values[5] = self.angle(Anomaly::Mean)?.0 + mean_motion(self.values[0], self.mu) * dt;
+        Self::new(self.variables.with_angle(Anomaly::Mean), values, self.mu)
+    }
+
+    /// An orbit with a mean angle, with the kind of angle of another one where `shiftedBy` keeps it: for circular orbits only. It is converted with its rate.
+    fn with_kind_of(self, other: &Self) -> Option<Self> {
+        let Variables::Circular(kind) = other.variables else { return Some(self) };
+        let mut values = self.values;
+        let constant = |i: usize| Dual::constant(values[i]);
+        let x = turn(self.variables, [1, 1, 2].map(constant), Dual { v: values[5], d: mean_motion(values[0], self.mu) }, kind)?;
+        values[5] = x.v;
+        Some(Self::accept(other.variables, values, [0.0, 0.0, 0.0, 0.0, 0.0, x.d], self.mu))
     }
 
     /// Derivatives of the orbit `dt` seconds later with respect to this one, both in its own variables, by automatic

@@ -272,6 +272,7 @@ public final class FrameTreeParity {
             List<Pair> stations = new ArrayList<>();
             remembers = broken = false;
             Pair teme = known.stream().filter(k -> k.orekit.getName().equals("TEME")).findFirst().orElseThrow().in(tree);
+            List<Known> mods = known.stream().filter(k -> k.orekit.getName().startsWith("MOD")).toList();
             for (int i = 0; i < 12; i++) {
                 Pair parent = r.nextInt(4) == 0 ? known.get(r.nextInt(known.size())).in(tree) : r.nextBoolean() ? frames.get(frames.size() - 1) : frames.get(r.nextInt(frames.size()));
                 Pair other = r.nextBoolean() ? known.get(r.nextInt(known.size())).in(tree) : frames.get(r.nextInt(frames.size()));
@@ -288,7 +289,7 @@ public final class FrameTreeParity {
                     case 2, 3 -> {
                         if (!other.orekit.isPseudoInertial()) other = frames.get(0);
                         Orbit orbit = orbit(r, other.orekit, dates.get(0));
-                        if (r.nextInt(4) == 0) frames.add(new Pair(new ExtendedPositionProviderAdapter(parent.orekit, extended(orbit), name), tree.atOrbit(parent.rust, null, other.rust, orbit, name)));
+                        if (r.nextInt(2) == 0) frames.add(new Pair(new ExtendedPositionProviderAdapter(parent.orekit, extended(orbit), name), tree.atOrbit(parent.rust, null, other.rust, orbit, name)));
                         else frames.add(new Pair(new LocalOrbitalFrame(parent.orekit, lof, orbit, name), tree.atOrbit(parent.rust, lof, other.rust, orbit, name)));
                     }
                     case 4 -> {
@@ -306,7 +307,12 @@ public final class FrameTreeParity {
                     case 7 -> {
                         if (other.orekit.getParent() == null) break;
                         TransformProvider raw = other.orekit.getTransformProvider();
-                        if (r.nextInt(3) == 0) { frames.add(new Pair(new Frame(parent.orekit, raw, name, inertial), tree.like(parent.rust, other.rust, name, inertial))); break; }
+                        if (r.nextInt(3) == 0) {
+                            // MOD is where the three kinds of changes differ, in the last bits
+                            Pair of = r.nextBoolean() ? other : mods.get(r.nextInt(mods.size())).in(tree);
+                            frames.add(new Pair(new Frame(parent.orekit, of.orekit.getTransformProvider(), name, inertial), tree.like(parent.rust, of.rust, name, inertial)));
+                            break;
+                        }
                         // transforms of these do not have the date that was asked for, so that Orekit cannot interpolate them, or only with rounded dates
                         if (raw instanceof FixedTransformProvider || raw instanceof ShiftingTransformProvider || other.orekit instanceof UpdatableFrame) { asides++; break; }
                         remembers = true;

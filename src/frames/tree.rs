@@ -21,7 +21,7 @@ mod moving;
 mod states;
 mod steps;
 pub use change::{Hanging, Orphan};
-pub use moving::{on_orbit, Mover};
+pub use moving::{on_orbit, Mover, OrbitPath, Path};
 pub use steps::{Level, Provider};
 use super::{between, Chain, Conventions, Earth, EarthFrame, Eop, FullTransform, StaticTransform, Transform};
 use crate::bodies::{BodyFrame, Ephemeris};

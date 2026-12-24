@@ -1353,7 +1353,7 @@ try Interpolation $m "if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] 
 try Interpolation $m "return Some(Self::accept(self.variables, self.values, self.rates, mu));" "return Some(*self);"
 try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
 try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
-try Interpolation $m "if let Variables::Circular(kind) = self.variables {" "if let (Variables::Circular(kind), true) = (self.variables, dt < 0.0) {"
+try Interpolation $m "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?;" "let mut ahead = self.kepler_shifted(dt)?; if dt < 0.0 { ahead = ahead.with_kind_of(self)?; }"
 try Interpolation $m "(size.inverse() * self.mu).sqrt() / size" "(size.inverse() * self.mu).sqrt() * size.inverse()"
 try Interpolation $m "-(r * square(v) * (1.0 / mu) - constant(2.0))" "(constant(2.0) - r * square(v) / constant(mu))"
 m=src/interpolation.rs
@@ -4174,8 +4174,9 @@ try FrameTree $m "let at = self.at::<FullTransform>(from, to, date);
 try FrameTree $m "T::latest(&mut kept()).put(date, change);" ""
 try FrameTree $m "filter(|p| p.to == to)" "filter(|_| from != to)"
 m=src/frames/tree/moving.rs
-try FrameTree $m "let dt = at.since(date);" "let dt = date.since(at);"
-try FrameTree $m "orbit.position_after(dt).unwrap_or(UNKNOWN)" "UNKNOWN"
+try FrameTree $m "self.orbit.shifted(date.since(self.date))" "self.orbit.shifted(self.date.since(date))"
+try FrameTree $m "fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }" ""
+try FrameTree $m "if v.x.is_nan()" "if false"
 try FrameTree $m "-> Transform { tree.step(*self, date) }" "-> Transform { self.full(tree, date).into() }"
 try FrameTree $m "-> StaticTransform { tree.step(*self, date) }" "-> StaticTransform { self.full(tree, date).into() }"
 try FrameTree $m "Provider for Between<P> {
@@ -4185,8 +4186,7 @@ try FrameTree $m "Provider for Continued<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {" "Provider for Continued<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { if true { return self.raw.full(tree, date); }"
 try FrameTree $m "translation: -p, velocity: -v, acceleration: -a, ..FullTransform" "translation: -p, velocity: -v, ..FullTransform"
-try FrameTree $m "tree.position(self.mover.frame, self.parent, date, (self.mover.motion)(date)[0])" "tree.state(self.mover.frame, self.parent, date, (self.mover.motion)(date))[0]"
-try FrameTree $m "let p = if v.x.is_nan() { UNKNOWN } else { p };" ""
+try FrameTree $m "tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date))" "self.mover.state(tree, self.parent, date)[0]"
 try FrameTree $m "if self.axes.inertial { still } else" ""
 try FrameTree $m "tree.transform::<Transform>(self.parent, self.axes, date).spin.into()" "Transform::from(tree.transform::<FullTransform>(self.parent, self.axes, date)).spin.into()"
 try FrameTree $m "tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation" "tree.transform::<FullTransform>(self.parent, self.axes, date).turn.rotation"
@@ -4210,4 +4210,5 @@ try FrameTree $m "Convention::VectorOperator)" "Convention::FrameTransform)"
 try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
 try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
 try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
+try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
 exit $missed

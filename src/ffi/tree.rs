@@ -6,7 +6,7 @@ use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{on_orbit, Conditions, Conventions, EarthFrame, Frame, FrameError, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Provider, Shifting, StaticTransform, Transform, Tree};
+use crate::frames::{on_orbit, Conditions, Conventions, EarthFrame, Frame, FrameError, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Path, Provider, Shifting, StaticTransform, Transform, Tree};
 use crate::ground::{Station, Tracking};
 use crate::lof::Lof;
 use crate::math::Vector3;
@@ -236,23 +236,24 @@ pub unsafe extern "C" fn orekit_rs_tree_mover(tree: &mut Growing, parent: i32, w
     let ([parent, source], name, inertial) = ([parent, source].map(|i| tree.frames[i as usize]), unsafe { text(name, len) }, inertial != 0);
     let Growing { tree: t, .. } = tree;
     let axes = Lof::from_name(unsafe { text(axes, axes_len) });
-    let mut hang = |mover: Mover<Box<dyn Fn(Epoch) -> [Vector3; 3] + Send + Sync>>| {
-        Some(if what == 0 { t.orbital(parent, axes?, mover, name) } else { t.centered(parent, mover, name, inertial) })
-    };
+    fn hang(tree: &mut Tree<'static>, parent: Frame, axes: Option<Lof>, inertial: Option<bool>, mover: Mover<impl Path + Send + Sync + 'static>, name: &str) -> Option<Frame> {
+        Some(match inertial { None => tree.orbital(parent, axes?, mover, name), Some(inertial) => tree.centered(parent, mover, name, inertial) })
+    }
+    let centered = (what != 0).then_some(inertial);
     let frame = match (unsafe { orbit.as_ref() }, unsafe { tle.as_ref() }) {
         _ if what == 2 => Some(t.turned(parent, source, name, inertial)),
-        (Some(row), _) => row.orbit().and_then(|orbit| { let Mover { frame, motion } = on_orbit(source, orbit, *date); hang(Mover { frame, motion: Box::new(motion) }) }),
+        (Some(row), _) => row.orbit().and_then(|orbit| hang(t, parent, axes, centered, on_orbit(source, orbit, *date), name)),
         (_, Some(tles)) => {
-            let motion = |date| {
+            let path = |date| {
                 let state = tles[0].at(date).ok().and_then(|(p, v)| {
                     let orbit = Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, crate::tle::MU)?;
                     Some([p, v, orbit.acceleration()?])
                 });
                 state.unwrap_or([super::interpolation::NOTHING; 3])
             };
-            hang(Mover { frame: source, motion: Box::new(motion) })
+            hang(t, parent, axes, centered, Mover { frame: source, path }, name)
         }
-        _ => { let Mover { frame, motion } = Mover::origin(source); hang(Mover { frame, motion: Box::new(motion) }) }
+        _ => hang(t, parent, axes, centered, Mover::origin(source), name),
     };
     frame.map_or(-1, |f| tree.give(f))
 }

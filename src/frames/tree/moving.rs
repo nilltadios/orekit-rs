@@ -1,7 +1,7 @@
 //! Frames at things that move, and changes of frame that are interpolated between exact ones.
 use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
 use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Ephemeris, LagrangeFrame, Moment};
-use crate::frames::{Interpolating, Shifting};
+use crate::frames::{Interpolating, Motion, Shifting};
 use crate::ground::{Station, Tracking};
 use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
@@ -11,24 +11,42 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const UNKNOWN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 
-/// Something that moves: `motion` gives its position, velocity and acceleration at a date in one frame of the tree, `NaN` where there are none. The position may be known alone. Any
-/// propagation can serve as one.
-pub struct Mover<F> { pub frame: Frame, pub motion: F }
+/// The way of something that moves, as seen from one frame. A function that gives the motion for a date is one, and so can be any propagation.
+pub trait Path {
+    /// Position, velocity and acceleration, all three `NaN` where there are none.
+    fn motion(&self, date: Epoch) -> [Vector3; 3];
+    /// The position alone, for changes of frame without rates. It may be rounded otherwise, or be known where the motion is not.
+    fn position(&self, date: Epoch) -> Vector3 { self.motion(date)[0] }
+}
+
+impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
+    fn motion(&self, date: Epoch) -> [Vector3; 3] { self(date) }
+}
+
+/// Something that moves along a path that is given in one frame of the tree.
+pub struct Mover<P> { pub frame: Frame, pub path: P }
 
 impl Mover<fn(Epoch) -> [Vector3; 3]> {
     /// The origin of a frame.
-    pub fn origin(frame: Frame) -> Self { Self { frame, motion: |_| [Vector3::ZERO; 3] } }
+    pub fn origin(frame: Frame) -> Self { Self { frame, path: |_| [Vector3::ZERO; 3] } }
+}
+
+impl<P: Path> Mover<P> {
+    fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] { tree.state(self.frame, to, date, self.path.motion(date)) }
+}
+
+/// The way along an orbit from a date on.
+pub struct OrbitPath { orbit: Orbit, date: Epoch }
+
+impl Path for OrbitPath {
+    fn motion(&self, date: Epoch) -> [Vector3; 3] {
+        self.orbit.shifted(date.since(self.date)).and_then(|o| Some([o.position, o.velocity, o.acceleration()?])).unwrap_or([UNKNOWN; 3])
+    }
+    fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }
 }
 
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.
-pub fn on_orbit(frame: Frame, orbit: Orbit, date: Epoch) -> Mover<impl Fn(Epoch) -> [Vector3; 3]> {
-    let motion = move |at: Epoch| {
-        let dt = at.since(date);
-        let there = orbit.shifted(dt).and_then(|o| Some([o.position, o.velocity, o.acceleration()?]));
-        there.unwrap_or_else(|| [orbit.position_after(dt).unwrap_or(UNKNOWN), UNKNOWN, UNKNOWN])
-    };
-    Mover { frame, motion }
-}
+pub fn on_orbit(frame: Frame, orbit: Orbit, date: Epoch) -> Mover<OrbitPath> { Mover { frame, path: OrbitPath { orbit, date } } }
 
 /// The change from the frame above the given one, so that another frame can hang in the same way elsewhere or be interpolated.
 impl Provider for Frame {
@@ -61,26 +79,26 @@ impl<'a> Hanging<'a> {
 }
 
 /// Moves the origin only.
-struct Centered<F> { parent: Frame, mover: Mover<F> }
+struct Centered<P> { parent: Frame, mover: Mover<P> }
 
-impl<F: Fn(Epoch) -> [Vector3; 3]> Provider for Centered<F> {
+impl<P: Path> Provider for Centered<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {
-        let [p, v, a] = tree.state(self.mover.frame, self.parent, date, (self.mover.motion)(date));
-        FullTransform { translation: -p, velocity: -v, acceleration: -a, ..FullTransform::IDENTITY }
+        let [p, v, a] = self.mover.state(tree, self.parent, date);
+        // Orekit stops where there is no motion, even if only the axes are wanted
+        let turn = if v.x.is_nan() { Motion::uniform(Rotation::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN), UNKNOWN) } else { FullTransform::IDENTITY.turn };
+        FullTransform { turn, translation: -p, velocity: -v, acceleration: -a, ..FullTransform::IDENTITY }
     }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
-        StaticTransform { translation: -tree.position(self.mover.frame, self.parent, date, (self.mover.motion)(date)[0]), rotation: Rotation::IDENTITY }
+        StaticTransform { translation: -tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date)), rotation: Rotation::IDENTITY }
     }
 }
 
 /// Moves and turns with a satellite.
-struct Local<F> { parent: Frame, axes: Lof, mover: Mover<F> }
+struct Local<P> { parent: Frame, axes: Lof, mover: Mover<P> }
 
-impl<F: Fn(Epoch) -> [Vector3; 3]> Provider for Local<F> {
+impl<P: Path> Provider for Local<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {
-        let [p, v, a] = tree.state(self.mover.frame, self.parent, date, (self.mover.motion)(date));
-        // some axes need the position alone, but Orekit asks for all
-        let p = if v.x.is_nan() { UNKNOWN } else { p };
+        let [p, v, a] = self.mover.state(tree, self.parent, date);
         let still = FullTransform { translation: -p, turn: self.axes.motion(p, v, a), ..FullTransform::IDENTITY };
         if self.axes.inertial { still } else { FullTransform { velocity: -v, acceleration: -a, ..still } }
     }
@@ -107,12 +125,12 @@ impl<'a> Tree<'a> {
 
     /// The local orbital frame of anything that moves, the counterpart of `LocalOrbitalFrame`. The axes are those that it has as seen from `parent`,
     /// which should be inertial.
-    pub fn orbital(&mut self, parent: Frame, axes: Lof, mover: Mover<impl Fn(Epoch) -> [Vector3; 3] + Send + Sync + 'a>, name: impl Into<String>) -> Frame {
+    pub fn orbital(&mut self, parent: Frame, axes: Lof, mover: Mover<impl Path + Send + Sync + 'a>, name: impl Into<String>) -> Frame {
         self.moving(parent, Local { parent, axes, mover }, name, false)
     }
 
     /// A frame with the axes of `parent` that goes with something: the counterpart of `ExtendedPositionProviderAdapter`.
-    pub fn centered(&mut self, parent: Frame, mover: Mover<impl Fn(Epoch) -> [Vector3; 3] + Send + Sync + 'a>, name: impl Into<String>, inertial: bool) -> Frame {
+    pub fn centered(&mut self, parent: Frame, mover: Mover<impl Path + Send + Sync + 'a>, name: impl Into<String>, inertial: bool) -> Frame {
         self.moving(parent, Centered { parent, mover }, name, inertial)
     }
 
