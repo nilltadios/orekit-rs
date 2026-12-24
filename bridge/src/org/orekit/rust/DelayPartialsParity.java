@@ -122,16 +122,20 @@ public final class DelayPartialsParity {
         }
         // outside of tables Orekit gives nothing
         for (int i = 0; i < n; i++) if (Double.isNaN(values.getAtIndex(JAVA_DOUBLE, 4L * i + 2) + values.getAtIndex(JAVA_DOUBLE, 4L * i + 3))) MemorySegment.copy(nothing(), 0, values, JAVA_DOUBLE, 32L * i, 4);
+        // a wet delay of zero has the sign of a factor that is negative below the horizon, unless zero is added to it for gradients that are not there
+        for (long i = 0; i < 4L * n; i++) values.setAtIndex(JAVA_DOUBLE, i, values.getAtIndex(JAVA_DOUBLE, i) + 0.0);
         c.compare("many models", n, values, i -> {
             double[] zeniths = i / m % 3 == 0 ? new double[] {zenith[i]} : new double[0];
             try {
                 double[] d = EarthModelsParity.delays(models[i / m].java().pathDelay(new TrackingCoordinates(sights[i][0], plain[i], 1e7), points[i], zeniths, dates.get(i)));
-                return Double.isNaN(d[2] + d[3]) ? Arrays.copyOf(nothing(), 4) : d;
+                return Double.isNaN(d[2] + d[3]) ? Arrays.copyOf(nothing(), 4) : Arrays.stream(d).map(x -> x + 0.0).toArray();
             } catch (MathRuntimeException | ArrayIndexOutOfBoundsException e) { return Arrays.copyOf(nothing(), 4); }
         });
         compare("many models, with derivatives", n, out, i -> {
-            Gradient[] zeniths = i / m % 3 == 0 ? new Gradient[] {Gradient.variable(7, 6, zenith[i])} : new Gradient[0];
-            try { return row(models[i / m].java().pathDelay(sight(sights[i], 7), new FieldGeodeticPoint<>(seven, points[i]), zeniths, new FieldAbsoluteDate<>(seven, dates.get(i))).getDelay()); }
+            boolean estimated = i / m % 3 == 0;
+            GradientField field = estimated ? seven : six;
+            Gradient[] zeniths = estimated ? new Gradient[] {Gradient.variable(7, 6, zenith[i])} : new Gradient[0];
+            try { return row(models[i / m].java().pathDelay(sight(sights[i], estimated ? 7 : 6), new FieldGeodeticPoint<>(field, points[i]), zeniths, new FieldAbsoluteDate<>(field, dates.get(i))).getDelay()); }
             catch (MathRuntimeException | ArrayIndexOutOfBoundsException e) { return nothing(); }
         });
     }

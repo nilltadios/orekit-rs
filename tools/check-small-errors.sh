@@ -96,9 +96,11 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Effects && $2 =~ "sin * cos" ]] && cases=1200
   [[ $test == FlightMatrices ]] && cases=150
   [[ $test == RelativeMotion ]] && cases=4000
-  [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
+  [[ $test == Utilities ]] && cases=2000
+  # NeQuick takes long, and the rest does not need it
+  [[ $test == DelayPartials ]] && cases="2000 47 $([[ $1 =~ ionosphere ]] && echo 450 || echo 9)"
   # an order of adding days that matters in few cases
-  [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases=12000
+  [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases="12000 47 9"
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
