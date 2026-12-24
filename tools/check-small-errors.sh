@@ -33,8 +33,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases=2000
   # these show only in one of some hundred filters
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
-  # a tiny step after the last measurement
-  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+ ]] && cases=1000
+  # a tiny step at the last measurement
+  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|if\ true|self\.motion\)\.1 ]] && cases=100
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
@@ -54,7 +54,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
-  [[ $test == Event && $2 =~ zone|boundary|outline ]] && cases="150 region,footprint"
+  [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == OtherTides ]] && cases=100
@@ -76,7 +76,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
+  elif compare "$test" "$cases"; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
@@ -376,6 +376,8 @@ try MeanEstimation $m "+ elements[2] * elements[2] >= 1.0" "+ elements[2] * elem
 try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satellite, 0).by_position()" "Orbit::of(&satellite, 0)"
 try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
 try MeanEstimation $m "/ scales[i] + self.point[i])" "* 0.0 + self.point[i])"
+try MeanEstimation $m "terms: if date < end" "terms: if true"
+try MeanEstimation src/dsst.rs "let (t, y) = self.step.at(date.since(start), self.motion);" "let (t, y) = (date.since(start), self.step.at(date.since(start), self.motion).1);"
 try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0))" "changing_terms(self.end, &first(&self.step.y1))"
 f=src/dsst.rs
 try MeanPartials $f "|| q2 + p2 + one)" "|| one + q2 + p2)"
