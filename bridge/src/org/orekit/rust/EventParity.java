@@ -795,6 +795,75 @@ public final class EventParity {
         moonFixed = moon.getBodyOrientedFrame();
     }
 
+    /** Send occurrences to the actual Orekit handlers and compare their effects with the list returned on the Rust side. */
+    static long handlers(int cases, long series) {
+        var initial = new SpacecraftState(new KeplerianOrbit(7e6, 0.01, 0.7, 0.1, 0.2, 0.3, PositionAngleType.MEAN, gcrf, epoch, MU));
+        long bad = 0;
+        for (int i = 0; i < cases; ++i) {
+            SplittableRandom r = new SplittableRandom(series + 71_051L * i);
+            int start = i % 10 == 0 ? Integer.MAX_VALUE : r.nextInt();
+            var count = new CountAndContinue(start);
+            var rising = new CountingHandler(start, Action.CONTINUE) {
+                @Override protected boolean doesCount(SpacecraftState s, EventDetector d, boolean up) { return up; }
+            };
+            var record = new RecordAndContinue();
+            var last = new RecallLastOccurrence(record);
+            var all = new EventMultipleHandler().addHandler(count).addHandler(rising).addHandler(last);
+            List<Response> handlers = new ArrayList<>();
+            for (int k = r.nextInt(6); k > 0; --k) {
+                Response response = Response.values()[r.nextInt(5)];
+                handlers.add(response);
+                all.addHandler(switch (response) {
+                    case STOP -> new StopOnEvent();
+                    case STOP_ON_INCREASING -> new StopOnIncreasing();
+                    case STOP_ON_DECREASING -> new StopOnDecreasing();
+                    case RESTART -> new ResetDerivativesOnEvent();
+                    default -> new ContinueOnEvent();
+                });
+            }
+            var logger = new EventsLogger();
+            EventDetector raw = new ApsideDetector(EventDetectionSettings.getDefaultEventDetectionSettings(), all);
+            EventDetector d = logger.monitorDetector(raw);
+            boolean forward = r.nextBoolean();
+            AbsoluteDate target = epoch.shiftedBy(forward ? 3600 : -3600);
+            d.init(initial, target);
+            var events = new ArrayList<Event>();
+            var actions = new ArrayList<Action>();
+            for (int k = 0, n = r.nextInt(9); k < n; ++k) {
+                boolean up = r.nextBoolean();
+                var state = initial.shiftedBy((forward ? 1 : -1) * (k + r.nextDouble()));
+                actions.add(d.getHandler().eventOccurred(state, d, up));
+                events.add(new Event(0, 0, state.getDate(), up ? Change.INCREASING : Change.DECREASING));
+                if (actions.getLast() == Action.STOP) { events.add(new Event(0, 0, state.getDate().shiftedBy(1e-9), Change.STOPPED)); break; }
+            }
+            var got = RustEvents.log(events, 0, 0, start, handlers);
+            var logged = logger.getLoggedEvents();
+            var recorded = record.getEvents();
+            AbsoluteDate recalled = got.last() != null ? got.last() : forward ? AbsoluteDate.PAST_INFINITY : AbsoluteDate.FUTURE_INFINITY;
+            boolean same = count.getCount() == got.count() && rising.getCount() == got.increasing() && last.getLastOccurrence().equals(recalled)
+                && recorded.size() == got.events().size() && logged.size() == recorded.size() && actions.size() == recorded.size();
+            for (int k = 0; same && k < recorded.size(); k++) {
+                var event = got.events().get(k);
+                boolean up = event.change() == Change.INCREASING;
+                Action action = switch (got.response()) {
+                    case STOP -> Action.STOP;
+                    case CONTINUE -> Action.CONTINUE;
+                    case STOP_ON_INCREASING -> up ? Action.STOP : Action.CONTINUE;
+                    case STOP_ON_DECREASING -> up ? Action.CONTINUE : Action.STOP;
+                    case STOP_INCREASING_ELSE_RESTART -> up ? Action.STOP : Action.RESET_DERIVATIVES;
+                    case STOP_DECREASING_ELSE_RESTART -> up ? Action.RESET_DERIVATIVES : Action.STOP;
+                    case RESTART -> Action.RESET_DERIVATIVES;
+                };
+                same = event.satellite() == 0 && event.detector() == 0 && recorded.get(k).getState().getDate().equals(event.date())
+                    && recorded.get(k).isIncreasing() == up && logged.get(k).getDate().equals(event.date()) && logged.get(k).isIncreasing() == up
+                    && logged.get(k).getEventDetector() == raw && logged.get(k).getAction() == action && actions.get(k) == action;
+            }
+            if (!same && bad++ == 0) System.out.println("first handler difference at " + i + " " + handlers + " " + got);
+        }
+        System.out.printf("%s handlers: %,d cases, %,d differ%n", bad == 0 ? "PASS" : "FAIL", cases, bad);
+        return bad;
+    }
+
     /** Compare switching functions and intervals directly, even when the function never changes sign. */
     static long samples(Tools t, String kind, int cases, long series) {
         long bad = IntStream.range(0, cases).parallel().filter(i -> {
@@ -835,9 +904,10 @@ public final class EventParity {
             EnumSet.allOf(RustEphemeris.Body.class), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
             Tools t = new Tools(ctx, planets, magnetic());
             if (Stream.of(only.split(",", -1)).anyMatch("drivers"::startsWith)) bad += drivers(ctx, 40 * cases);
+            if (Stream.of(only.split(",", -1)).anyMatch("handlers"::startsWith)) bad += handlers(cases, series);
             for (String kind : KINDS.keySet()) {
                 if (Stream.of(only.split(",", -1)).noneMatch(kind::startsWith)) continue;
-                if (Boolean.getBoolean("samples")) { bad += samples(t, kind, cases, series); continue; }
+                if (Boolean.getBoolean("samples") || args.length > 3 && args[3].equals("samples")) { bad += samples(t, kind, cases, series); continue; }
                 Count n = new Count();
                 long began = System.nanoTime();
                 IntStream.range(ONE < 0 ? 0 : ONE, ONE < 0 ? cases : ONE + 1).parallel().forEach(i -> {

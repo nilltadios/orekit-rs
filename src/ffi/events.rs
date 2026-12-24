@@ -184,10 +184,16 @@ impl<'a> Reader<'a> {
         Some((Region::from_numbers(&self.list(Self::double)?, tolerance)?, Cap { centre, radius }))
     }
 
+    fn response(&mut self) -> Option<Response> {
+        use Response::*;
+        [Continue, Stop, StopIncreasing, StopDecreasing, Restart, StopIncreasingElseRestart, StopDecreasingElseRestart]
+            .get(usize::try_from(self.int()?).ok()?).copied()
+    }
+
     pub fn detector(&mut self) -> Option<Detector> {
         const DEPTH: u32 = 50;
         Some(Detector { threshold: self.double()?, max_calls: u32::try_from(self.int()?).ok()?,
-            response: *[Response::Continue, Response::Stop, Response::StopIncreasing, Response::StopDecreasing].get(usize::try_from(self.int()?).ok()?)?,
+            response: self.response()?,
             interval: self.interval(DEPTH)?, measure: self.measure(DEPTH)? })
     }
 
@@ -301,6 +307,36 @@ pub struct EventRow { pub(super) satellite: i64, pub(super) detector: i64, pub(s
 pub(super) fn hand_over(rows: Vec<EventRow>, count: &mut i64) -> *mut EventRow {
     *count = rows.len() as i64;
     Box::into_raw(rows.into_boxed_slice()) as *mut EventRow
+}
+
+/// Record the occurrences and summarize those of one detector. The first word of the summary is the returned length.
+/// # Safety
+/// `code` must hold `length` words and `summary` must have room for seven.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_events_log(length: usize, code: *const i64, summary: &mut [i64; 7]) -> *mut EventRow {
+    use crate::events::{Change, EventsLogger, Found};
+    let mut r = Reader::new(unsafe { slice::from_raw_parts(code, length) }, Ellipsoid { radius: 0.0, flattening: 0.0 });
+    let mut read = || {
+        let responses = r.list(Reader::response)?;
+        let (satellite, detector, start) = (r.int()? as usize, r.int()? as usize, r.int()? as i32);
+        let found = r.list(|r| Some(Found { satellite: r.int()? as usize, detector: r.int()? as usize, date: r.date()?,
+            change: *[Change::Decreasing, Change::Increasing, Change::Stopped].get(r.int()? as usize)? }))?;
+        Some((responses, satellite, detector, start, found))
+    };
+    let Some((responses, satellite, detector, start, found)) = read() else { return std::ptr::null_mut() };
+    let mut log = EventsLogger::default();
+    log.record(&found);
+    let selected = |e: &Found| e.satellite == satellite && e.detector == detector;
+    summary[1] = Response::together(&responses) as i64;
+    summary[2] = log.count(start, selected) as i64;
+    summary[3] = log.count(start, |e| selected(e) && e.change == Change::Increasing) as i64;
+    if let Some(date) = log.last(satellite, detector) {
+        summary[4] = 1;
+        summary[5] = date.0.seconds;
+        summary[6] = date.0.attos;
+    } else { summary[4] = 0; }
+    hand_over(log.events().iter().map(|e| EventRow { satellite: e.satellite as i64, detector: e.detector as i64,
+        date: e.date, change: e.change as i64 }).collect(), &mut summary[0])
 }
 
 /// Finds events for many satellites that move by formula, from `span[0]` to `span[1]`. `together` watches everything

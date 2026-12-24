@@ -198,8 +198,13 @@ impl Track for Flight<'_, '_> {
 impl Response {
     /// What to do about an event of this direction.
     pub(super) fn to(self, increasing: bool) -> Action {
-        let stop = match self { Self::Restart => return Action::ResetDerivatives, Self::Continue => false, Self::Stop => true, Self::StopIncreasing => increasing, Self::StopDecreasing => !increasing };
-        if stop { Action::Stop } else { Action::Continue }
+        match self {
+            Self::Stop => Action::Stop,
+            Self::StopIncreasing | Self::StopIncreasingElseRestart if increasing => Action::Stop,
+            Self::StopDecreasing | Self::StopDecreasingElseRestart if !increasing => Action::Stop,
+            Self::Restart | Self::StopIncreasingElseRestart | Self::StopDecreasingElseRestart => Action::ResetDerivatives,
+            _ => Action::Continue,
+        }
     }
 }
 

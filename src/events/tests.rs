@@ -196,3 +196,28 @@ fn checks_from_perigee_depend_on_direction() {
     assert_eq!(backward[1][1], forward[1][1]);
     assert_eq!(backward[2][1], 0.0);
 }
+
+#[test]
+fn logging_keeps_occurrences_in_propagation_order() {
+    let detectors = [Detector::new(perigee()), Detector { response: Response::Stop, ..Detector::new(perigee()) }];
+    let (events, failures) = find(&detectors, 2, -2.0, 1);
+    assert!(failures.is_empty());
+    let mut log = EventsLogger::default();
+    log.record(&events);
+    let on_first = |e: &Found| e.satellite == 0 && e.detector == 0;
+    assert_eq!(log.count(0, on_first), 4);
+    assert_eq!(log.count(i32::MAX, |e| e.satellite == 1 && e.detector == 1), i32::MIN);
+    assert_eq!(log.last(0, 0), events.iter().filter(|e| on_first(e)).map(|e| e.date).min());
+    assert_eq!(log.events().len(), 10);
+    log.clear();
+    assert_eq!(log.last(0, 0), None);
+}
+
+#[test]
+fn stopping_takes_priority_only_in_the_requested_direction() {
+    let both = Response::together(&[Response::Restart, Response::StopIncreasing]);
+    assert_eq!(both.to(true), Action::Stop);
+    assert_eq!(both.to(false), Action::ResetDerivatives);
+    assert_eq!(Response::together(&[both, Response::StopDecreasing]), Response::Stop);
+    assert_eq!(Response::together(&[]), Response::Continue);
+}

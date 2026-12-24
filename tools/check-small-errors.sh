@@ -103,16 +103,6 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
-  [[ $test == Event && $2 == "dot.over(product)" ]] && cases="200 extreme"
-  [[ $test == Event && $2 == "if dot.v >= 0.0 { rate } else { -rate }" ]] && cases="200 extreme"
-  [[ $test == Event && $2 == "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" ]] && cases="200 extreme"
-  [[ $test == Event && $2 == "Some(Refraction::itu_p834(self.double()?))" ]] && cases="200 radio"
-  [[ $test == Event && $2 == "Self::Region(shape) => shape.offset(sight, radius)" ]] && cases="200 polygon"
-  [[ $test == Event && $2 == "with_cap(&region, cap, margin)" ]] && cases="200 polygon"
-  [[ $test == Event && $2 == "return e.position_in((*b).into(), frame, Moment::new(self.date));" ]] && cases="200 planet"
-  [[ $test == Event && $2 == "(TAU - m) / n" ]] && cases="200 adaptive"
-  [[ $test == Event && $2 == "(m - PI) / n" ]] && cases="200 adaptive"
-  [[ $test == Event && $2 == "delta / (spin + vp / rp)" ]] && cases="200 adaptive"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
@@ -830,17 +820,31 @@ m=src/propagation/partials/forces.rs
 try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
 try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
 try ForceEstimation $m "Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass)" "Gradient::constant(-norm.v) / Gradient::<1>::variable(0, mass)"
-m=src/events/driven.rs
+# Check switching functions even far from a crossing.
+CASES="1000 extreme 0 samples"
+try Event src/events/scene.rs "(1.0 / (1.0 - sp * sp * e2).sqrt()) * earth.radius" "earth.radius / (1.0 - sp * sp * e2).sqrt()"
 try Event src/events/measures.rs "dot.over(product)" "dot.over(Dual::constant(product.v))"
 try Event src/events/measures.rs "if dot.v >= 0.0 { rate } else { -rate }" "rate"
 try Event src/bodies.rs "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" "Dual { v: x / self.duration, d: 2.0 / self.duration }"
+CASES="500 radio 0 samples"
 try Event src/ffi/events.rs "Some(Refraction::itu_p834(self.double()?))" "Some(Refraction::itu_p834(self.double()? + 0.01))"
+CASES="500 polygon 0 samples"
 try Event src/events/measures.rs "Self::Region(shape) => shape.offset(sight, radius)" "Self::Region(shape) => shape.offset(sight, -radius)"
 try Event src/ffi/events.rs "with_cap(&region, cap, margin)" "with_cap(&region, cap, -margin)"
+CASES="500 planet 0 samples"
 try Event src/events/scene.rs "return e.position_in((*b).into(), frame, Moment::new(self.date));" "return e.position(*b, Moment::new(self.date));"
+CASES="500 adaptive 0 samples"
 try Event src/events/live.rs "(TAU - m) / n" "(TAU + m) / n"
 try Event src/events/live.rs "(m - PI) / n" "(m + PI) / n"
 try Event src/events/live.rs "delta / (spin + vp / rp)" "delta / (spin + vp / rp * 1.001)"
+CASES="500 handlers"
+try Event src/events/handlers.rs "e.change != Change::Stopped" "true"
+try Event src/events/handlers.rs "n.wrapping_add(1)" "n.wrapping_add(2)"
+try Event src/events/handlers.rs "self.events.iter().rev().find" "self.events.iter().find"
+try Event src/events/handlers.rs "(true, true) => Self::Stop" "(true, true) => Self::Continue"
+try Event src/events/handlers.rs "(true, false) if restart(false)" "(true, false) if false"
+unset CASES
+m=src/events/driven.rs
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"
 try Event $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, delta), (Duration, delta)]"

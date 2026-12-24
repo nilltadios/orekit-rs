@@ -216,7 +216,7 @@ public final class RustEvents {
     }
 
     /** What to do after an event. */
-    public enum Response { CONTINUE, STOP, STOP_ON_INCREASING, STOP_ON_DECREASING }
+    public enum Response { CONTINUE, STOP, STOP_ON_INCREASING, STOP_ON_DECREASING, RESTART, STOP_INCREASING_ELSE_RESTART, STOP_DECREASING_ELSE_RESTART }
 
     public record Detector(Measure measure, Interval interval, double threshold, int maxIter, Response response) implements Part {
         /** With the settings that most of Orekit's detectors use if none are given. */
@@ -229,6 +229,23 @@ public final class RustEvents {
     /** FAILED marks a propagation that broke down at that date, whose events are left out; STOPPED the end of one that the event before it stopped. */
     public enum Change { FAILED, DECREASING, INCREASING, STOPPED }
     public record Event(int satellite, int detector, AbsoluteDate date, Change change) { }
+
+    private static final MethodHandle LOG = Native.bind("orekit_rs_events_log", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+
+    /** All occurrences, the combined response and the counts and last date for the selected detector. */
+    public record Log(List<Event> events, Response response, int count, int increasing, AbsoluteDate last) { }
+
+    public static Log log(List<Event> events, int satellite, int detector, int start, List<Response> handlers) {
+        long[] data = code(handlers, satellite, detector, start, events.stream().filter(e -> e.change != Change.FAILED)
+            .map(e -> code(e.satellite, e.detector, e.date, e.change.ordinal() - 1)).toList());
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment s = arena.allocate(56, 8);
+            List<Event> recorded = take((MemorySegment) LOG.invokeExact((long) data.length, arena.allocateFrom(JAVA_LONG, data), s), s);
+            long[] summary = s.toArray(JAVA_LONG);
+            AbsoluteDate last = summary[4] == 0 ? null : new AbsoluteDate(new TimeOffset(summary[5], summary[6]));
+            return new Log(recorded, Response.values()[(int) summary[1]], (int) summary[2], (int) summary[3], last);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     /** Satellites that move by formula. What they are made from must stay open while they are used. */
     public record Fleet(int kind, MemorySegment models, double mu, long n, MemorySegment elements, MemorySegment starts) {

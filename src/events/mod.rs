@@ -10,6 +10,7 @@ mod driven;
 mod ellipse;
 mod field_of_view;
 mod flying;
+mod handlers;
 mod live;
 mod measures;
 pub(crate) mod moon;
@@ -24,6 +25,7 @@ pub use driven::{Driven, Limit};
 pub use ellipse::{Beyond, Ellipse};
 pub use field_of_view::FieldOfView;
 pub use flying::{fly, fly_all, Effect, Flown, Watch};
+pub use handlers::EventsLogger;
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Provider, Scene};
@@ -72,7 +74,7 @@ pub enum Apside { Either, Periapsis, Apoapsis }
 
 /// Whether to go on after an event. A restart goes on from the orbit at the event, which changes only by rounding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing, Restart }
+pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing, Restart, StopIncreasingElseRestart, StopDecreasingElseRestart }
 
 /// What happened: the measure became positive or negative, or the propagation was stopped by the event before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
