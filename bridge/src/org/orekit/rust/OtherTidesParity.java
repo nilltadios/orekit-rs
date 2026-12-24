@@ -118,7 +118,7 @@ public final class OtherTidesParity {
             var got = RustPropagation.run(ctx, TidesParity.settings(g, planets, false, mu, tides), jobs, List.of());
             var newer = RustPropagation.run(ctx, TidesParity.settings(g, planets, false, mu, null), jobs, List.of());
             for (int i = 0; i < n; i++) for (int j = 0; j < 6; j++) {
-                if (want[i][j] != got.last()[i][j]) bad++;
+                if (!MathParity.identical(want[i][j], got.last()[i][j])) bad++;
                 if (j < 3) effect = Math.max(effect, Math.abs(newer.last()[i][j] - got.last()[i][j]));
             }
         }

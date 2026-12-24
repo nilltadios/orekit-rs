@@ -56,8 +56,8 @@ public final class AtmosphereParity {
                 Vector3D b = earth.transform(q);
                 double[] want = {q.getLatitude(), q.getLongitude(), q.getAltitude()}, w = b.toArray();
                 for (int j = 0; j < 3; j++) {
-                    if (want[j] != g.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[0]++;
-                    if (w[j] != back.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[1]++;
+                    if (!MathParity.identical(want[j], g.getAtIndex(JAVA_DOUBLE, 3L * i + j))) bad[0]++;
+                    if (!MathParity.identical(w[j], back.getAtIndex(JAVA_DOUBLE, 3L * i + j))) bad[1]++;
                 }
             }
             report("position to latitude, longitude, altitude", bad[0], 3L * n);
@@ -78,7 +78,7 @@ public final class AtmosphereParity {
                 double[] want = IntStream.range(0, m).parallel().mapToDouble(i -> java.getDensity(dates.get(i), point(p, i), body)).toArray();
                 long wrong = 0;
                 double worst = 0;
-                for (int i = 0; i < m; i++) if (want[i] != out.getAtIndex(JAVA_DOUBLE, i)) { wrong++; worst = Math.max(worst, Math.abs(out.getAtIndex(JAVA_DOUBLE, i) / want[i] - 1)); }
+                for (int i = 0; i < m; i++) if (!MathParity.identical(want[i], out.getAtIndex(JAVA_DOUBLE, i))) { wrong++; worst = Math.max(worst, Math.abs(out.getAtIndex(JAVA_DOUBLE, i) / want[i] - 1)); }
                 report("density, " + model + (wrong == 0 ? "" : ", largest relative difference " + worst), wrong, m);
                 if (msis && args.length == 0) {
                     // consecutive dates, as along an orbit; Orekit's own frame, which is quicker than the exact one

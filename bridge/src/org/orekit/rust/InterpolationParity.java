@@ -156,7 +156,7 @@ public final class InterpolationParity {
             boolean shown = false;
             for (int j = 0; j < want.length; j++) {
                 values++;
-                if (want[j] == got[j] || Double.isNaN(want[j]) && Double.isNaN(got[j])) continue;
+                if (MathParity.same(want[j], got[j])) continue;
                 if (bad++ < 40 && !shown) System.out.printf("  %s, value %d: Orekit %s, Rust %s%n", what, j, want[j], got[j]);
                 shown = true;
             }

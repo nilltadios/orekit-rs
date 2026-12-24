@@ -11,6 +11,7 @@ import org.orekit.errors.OrekitException;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.analytical.KeplerianPropagator;
+import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.rust.RustAttitudes.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
@@ -263,13 +264,15 @@ public final class AttitudeParity {
     static final class ShownSwitcher extends AttitudesSwitcher { TimeSpanMap<AttitudeProvider> laws() { return getActivated(); } }
     static final class Shown extends AttitudesSequence { TimeSpanMap<AttitudeProvider> laws() { return getActivated(); } }
 
+    static final class Stuck extends RuntimeException { }
+
     /** With -Dcase=7 only that sequence. */
     static final int ONE = Integer.getInteger("case", -1);
 
     static void sequences(RustContext ctx, RustEphemeris planets, OneAxisEllipsoid earth, boolean atOnce, int cases, int n) throws Exception {
         Tally t = new Tally("laws that follow each other" + (atOnce ? " at once" : ""));
         List<String> kinds = EventParity.common();
-        int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0;
+        int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0, stuck = 0;
         for (int k = 0; k < cases; k++) {
             if (ONE >= 0 && k != ONE) continue;
             SplittableRandom r = Seeds.random((atOnce ? 100000 : 1000) + k);
@@ -308,7 +311,12 @@ public final class AttitudeParity {
             }
             if (atOnce) quick.resetActiveProvider(laws.get(first).java); else slow.resetActiveProvider(laws.get(first).java);
             String error = null;
-            try { new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU).propagate(from, to); }
+            var propagator = new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU);
+            int[] steps = {0};
+            propagator.setStepHandler((OrekitStepInterpolator step) -> { if (++steps[0] == 20000) throw new Stuck(); });
+            try { propagator.propagate(from, to); }
+            // two changes at the same time can go on for ever, on both sides (NEW-1)
+            catch (Stuck e) { stuck++; continue; }
             catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = EventParity.causes(e); }
             // as in EventParity: Orekit cannot compute the motion of the nadir for some orbits, which is needed in Orekit only
             if (error != null && error.contains("is larger than the maximum (0)")) { refused++; continue; }
@@ -339,7 +347,7 @@ public final class AttitudeParity {
             }
             for (int i = 0; i < dates.size(); i++) t.add("sequence " + k + (back ? " backward" : "") + ", date " + i, error != null ? null : java(sequence, satellite.orbit(), dates.get(i)), got == null ? NOTHING : values(got[i]));
         }
-        t.end(", " + cases + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + attitude + " refused by Rust for events of the attitude inside of a filter");
+        t.end(", " + cases + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + (stuck > 0 ? stuck + " that never end left out, " : "") + attitude + " refused by Rust for events of the attitude inside of a filter");
     }
 
     static LofOffset offset(LOFType type, SplittableRandom r) {

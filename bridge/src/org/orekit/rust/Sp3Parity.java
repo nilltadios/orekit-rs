@@ -261,7 +261,7 @@ public final class Sp3Parity {
                                     TimeStampedPVCoordinates pv = p.getPVCoordinates(dates.get(i), copy.getFrame());
                                     double[] a = pv.getPosition().toArray(), v = pv.getVelocity().toArray(), w = pv.getAcceleration().toArray();
                                     double[] want = {a[0], a[1], a[2], state.getAdditionalState("clock")[0], v[0], v[1], v[2], state.getAdditionalStateDerivative("clock")[0], w[0], w[1], w[2]};
-                                    for (int k = 0; k < 11; k++) { compared++; if (want[k] != out.getAtIndex(JAVA_DOUBLE, 11L * i + k) && !(Double.isNaN(want[k]) && Double.isNaN(out.getAtIndex(JAVA_DOUBLE, 11L * i + k)))) bad++; }
+                                    for (int k = 0; k < 11; k++) { compared++; if (!MathParity.same(want[k], out.getAtIndex(JAVA_DOUBLE, 11L * i + k))) bad++; }
                                 }
                             }
                         }

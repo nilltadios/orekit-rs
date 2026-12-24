@@ -109,7 +109,7 @@ public final class EarthFramesParity {
                     for (int j = 0; j < size + 6; j++) {
                         double w = j < size ? want[j] : j < size + 3 ? p[j - size] : v[j - size - 3];
                         double g = j < size ? got.getAtIndex(JAVA_DOUBLE, (long) size * i + j) : moved.getAtIndex(JAVA_DOUBLE, 6L * i + j - size);
-                        if (w == g) continue;
+                        if (MathParity.identical(w, g)) continue;
                         bad[j < 7 ? 0 : j < size ? 1 : 2]++;
                         if (first[0] == null) first[0] = "  first: " + name.apply(i) + " value " + j + " java=" + w + " rust=" + g;
                     }

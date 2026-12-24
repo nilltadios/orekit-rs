@@ -26,6 +26,9 @@ public final class MathParity {
         return Double.doubleToRawLongBits(a) == Double.doubleToRawLongBits(b) || Double.isNaN(a) && Double.isNaN(b);
     }
 
+    /** The same number, also in the sign of zero, and not NaN. */
+    static boolean identical(double a, double b) { return a == b && same(a, b); }
+
     static double draw(SplittableRandom r, int i, double scale) {
         return switch (i & 3) {
             case 0 -> (r.nextDouble() * 2 - 1) * scale;

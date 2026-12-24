@@ -86,7 +86,7 @@ public final class EphemerisFileParity {
     static void same(String what, double java, MemorySegment s, long i) {
         compared++;
         double rust = s.getAtIndex(JAVA_DOUBLE, i);
-        if (Double.doubleToLongBits(java) != Double.doubleToLongBits(rust) && java != rust && differ++ == 0) first = what + ": java=" + java + " rust=" + rust;
+        if (Double.doubleToLongBits(java) != Double.doubleToLongBits(rust) && differ++ == 0) first = what + ": java=" + java + " rust=" + rust;
     }
 
     static List<Long> pair(AbsoluteDate d) { return List.of(d.getSeconds(), d.getAttoSeconds()); }

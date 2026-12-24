@@ -3256,6 +3256,39 @@ public final class UpstreamFindings {
         System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
     }
 
+    /** Two detectors of the same event that both let the propagation start again. */
+    static void sameEventTwice() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new KeplerianOrbit(1.4e7, 0.1, 1, 2, 3, FastMath.toRadians(220), PositionAngleType.TRUE, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (int detectors = 1; detectors <= 2; detectors++) {
+            var p = new KeplerianPropagator(orbit);
+            int[] events = {0};
+            AbsoluteDate[] at = new AbsoluteDate[2];
+            for (int i = 0; i < detectors; i++) p.addEventDetector(new ApsideDetector(orbit).withMaxCheck(300).withThreshold(1e-6).withHandler((s, d, increasing) -> {
+                if (events[0]++ == 0) at[0] = s.getDate();
+                at[1] = s.getDate();
+                return events[0] == 100_000 ? Action.STOP : Action.RESET_DERIVATIVES;
+            }));
+            double end = p.propagate(start.shiftedBy(orbit.getKeplerianPeriod())).getDate().durationFrom(start);
+            System.out.println("NEW-1 one period of " + orbit.getKeplerianPeriod() + " s with " + detectors + " apside detector(s) that reset the derivatives: " + events[0] + " events within " + at[1].durationFrom(at[0]) + " s, "
+                + (events[0] == 100_000 ? "stopped then, " : "") + "ends after " + end + " s");
+        }
+    }
+
+    /** Tiles along the track of eccentric orbits. */
+    static void trackOfEccentricOrbit() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        for (double e : new double[] {0.3, 0.55}) {
+            int failed = 0;
+            String error = "";
+            for (int anomaly = 0; anomaly < 360; anomaly++) try {
+                new AlongTrackAiming(earth, new KeplerianOrbit(2e7, e, FastMath.toRadians(60), FastMath.toRadians(160), 0, FastMath.toRadians(anomaly), PositionAngleType.TRUE, FramesFactory.getGCRF(),
+                    AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU), true);
+            } catch (NullPointerException x) { failed++; error = ", " + x.getClass().getSimpleName() + " in " + x.getStackTrace()[0].getMethodName(); }
+            System.out.println("NEW-2 AlongTrackAiming for an eccentricity of " + e + ": fails for " + failed + " of 360 places of the satellite" + error);
+        }
+    }
+
     /** Regions that reach over more than half of the Earth. */
     static void wideRegions() {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
@@ -3540,6 +3573,8 @@ public final class UpstreamFindings {
         partials();
         sharedParameters();
         wideRegions();
+        sameEventTwice();
+        trackOfEccentricOrbit();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();

@@ -1,10 +1,11 @@
 //! Sets of arcs of one circle, each from a phase to a larger one, in order (`ArcsSet`).
 use super::Arcs;
-use crate::math::fast::TWO_PI;
+use std::f64::consts::PI;
+use crate::math::fast::{normalize_angle, TWO_PI};
 
 fn whole(arcs: &[[f64; 2]]) -> bool { matches!(arcs, [[from, to]] if to - from >= TWO_PI) }
-/// The phase of an end from 0 to 2 pi, which itself counts as 0.
-fn on_circle(phase: f64) -> f64 { if phase >= TWO_PI { phase - TWO_PI } else { phase } }
+/// The phase of an end from 0 to 2 pi, which itself counts as 0. The number before it gives one just below 0, as in Hipparchus.
+fn on_circle(phase: f64) -> f64 { normalize_angle(phase, PI) }
 
 /// What is in one of two sets. Ends of the second that are close to one of the first are taken for the same.
 pub(super) fn unite(a: &Arcs, b: &Arcs, tolerance: f64) -> Arcs {
@@ -64,5 +65,7 @@ mod tests {
         assert!(holds(&set(&[[5.0, 1.0 + TWO_PI]]), 0.5, 1e-12) && !holds(&set(&[[5.0, 6.0]]), 0.5, 1e-12));
         // for Hipparchus a phase just after 0 is on the boundary of a set that ends at 2 pi
         assert!(holds(&set(&[[5.0, TWO_PI]]), 1e-13, 1e-12) && !holds(&set(&[[5.0, TWO_PI]]), 1e-11, 1e-12));
+        // as is one that rounding brings below 0, also if the set ends there
+        assert!(holds(&set(&[[5.0, TWO_PI.next_down()]]), on_circle(TWO_PI.next_down()), 1e-12));
     }
 }

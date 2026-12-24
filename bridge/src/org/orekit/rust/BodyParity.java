@@ -40,7 +40,7 @@ public final class BodyParity {
                     double[] p = b.getPosition(dates.get(i), gcrf).toArray(), v = pv.getVelocity().toArray(), q = pv.getPosition().toArray();
                     for (int j = 0; j < 6; j++) {
                         double want = j < 3 ? p[j] : v[j - 3], got = out.getAtIndex(JAVA_DOUBLE, 6L * i + j);
-                        if ((want != got || j < 3 && q[j] != got) && bad++ == 0) first = " " + dates.get(i).toString(tdb) + " value " + j + " java=" + want + " rust=" + got;
+                        if ((!MathParity.identical(want, got) || j < 3 && !MathParity.identical(q[j], got)) && bad++ == 0) first = " " + dates.get(i).toString(tdb) + " value " + j + " java=" + want + " rust=" + got;
                     }
                 }
                 failures += bad;

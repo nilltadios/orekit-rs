@@ -115,7 +115,7 @@ public final class BodyFramesParity {
             String first = "";
             for (Center c : Center.values()) {
                 double want = body(c).getGM(), got = RustBodyFrames.gm(rust, c);
-                if (want != got && bad++ == 0) first = " " + c + " java=" + want + " rust=" + got;
+                if (!MathParity.identical(want, got) && bad++ == 0) first = " " + c + " java=" + want + " rust=" + got;
             }
             report("gravitational coefficients", 13, bad, first);
             List<BodyFrame> frames = new ArrayList<>();

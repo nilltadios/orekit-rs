@@ -26,7 +26,7 @@ public final class ElementsParity {
     static final OrbitParamsType[] SETS = {OrbitParamsType.EQUINOCTIAL, OrbitParamsType.CIRCULAR, OrbitParamsType.KEPLERIAN};
     static final double MU = Constants.EIGEN5C_EARTH_MU;
     static final AbsoluteDate DATE = AbsoluteDate.J2000_EPOCH;
-    static final int N = 30_000;
+    static int N = 30_000;
     static long failures = 0;
 
     static void report(String name, long bad, long n, String more) {
@@ -201,7 +201,9 @@ public final class ElementsParity {
     }
 
     public static void main(String[] args) throws Throwable {
+        // arguments: number of propagations of each kind, number of conversions
         int sats = args.length > 0 ? Integer.parseInt(args[0]) : 16;
+        if (args.length > 1) N = Integer.parseInt(args[1]);
         Path data = Setup.orekitData();
         conversions();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
