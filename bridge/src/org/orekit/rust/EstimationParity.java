@@ -382,6 +382,24 @@ public final class EstimationParity {
             r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()), planned, thrusts);
     }
 
+    /** Positions with narrow limits for outliers: in some of these fits, the orbit tried last is rejected and leaves out another number of them than the one that is found (F288 in docs/UPSTREAM-FINDINGS.md). */
+    static Case narrow(int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth) {
+        var r = new SplittableRandom(i);
+        CartesianOrbit truth = new CartesianOrbit(PropagationParity.orbit(r, start, mu));
+        List<Plan> plans = IntStream.range(0, 20).mapToObj(k -> new Plan(null, false, null, start.shiftedBy(300 * k), 0, 1, List.of(), 0,
+            truth.shiftedBy(300 * k).getPosition().add(new Vector3D(2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1)).toArray(), new double[] {1, 1, 1}, new double[] {1, 1, 1}, null, new Outlier(0, 0.9, false))).toList();
+        Supplier<List<ObservedMeasurement<?>>> java = () -> {
+            var w = new World(earth, List.of(), List.of());
+            return plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(w, earth, y -> new Given(0, 0, 0), start, false)).toList();
+        };
+        var w = new World(earth, List.of(), List.of());
+        List<ObservedMeasurement<?>> first = java.get();
+        List<Observation> seen = IntStream.range(0, 20).mapToObj(k -> plans.get(k).rust(first.get(k), w, earth, start, List.of())).toList();
+        double[][] covariance = new double[6][6];
+        for (int j = 0; j < 6; j++) covariance[j][j] = j < 3 ? 1 : 1e-6;
+        return new Case(truth, 1000, 1, 0.01, 1e-12, java, seen, new double[0][], false, 0, covariance, new double[6][6], null, Method.LEVENBERG_MARQUARDT, new Spread(0.5, 2, 0), List.of(), new int[0]);
+    }
+
     /** Polynomials of degree 2 that reach some thousandth of {@code sigma} after an hour. */
     static Growing growing(SplittableRandom r, double[] sigma) {
         var frames = Stream.of(LOFType.values()).filter(f -> !f.name().equals("EQW")).toList();
@@ -428,6 +446,9 @@ public final class EstimationParity {
         estimator.setMaxIterations(30);
         estimator.setMaxEvaluations(50);
         for (var m : all) estimator.addMeasurement(m);
+        // Orekit keeps the estimates of the last orbit it tried only, which a method may have rejected
+        List<Map.Entry<double[], Map<ObservedMeasurement<?>, EstimatedMeasurement<?>>>> tried = new ArrayList<>();
+        estimator.setObserver((iterations, evaluations, orbits, orbital, propagation, measurement, provider, evaluation) -> tried.add(Map.entry(evaluation.getPoint().toArray(), new IdentityHashMap<>(estimator.getLastEstimations()))));
         try {
             var out = new ArrayList<Double>();
             var state = estimator.estimate()[0].getInitialState();
@@ -443,18 +464,10 @@ public final class EstimationParity {
             double[][] covariance;
             try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
-            // Orekit keeps the estimates of the last orbit it tried, which a method may have rejected; only those of the result are compared
-            double[] residuals = estimator.getOptimum().getResiduals().toArray(), tried = new double[residuals.length];
-            var estimated = estimator.getLastEstimations();
-            int row = 0;
-            for (var m : estimated.keySet()) for (int j = 0; j < m.getDimension(); j++) tried[row++] = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED ? 0
-                : 0 - m.getBaseWeight()[j] * (estimated.get(m).getEstimatedValue()[j] - m.getObservedValue()[j]) / m.getTheoreticalStandardDeviation()[j];
-            Arrays.sort(residuals);
-            Arrays.sort(tried);
-            if (!Arrays.equals(residuals, tried)) return out.stream().mapToDouble(x -> x).toArray();
+            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), point)).findFirst().orElseThrow().getValue();
             for (var m : all) {
                 boolean outlier = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED;
-                double[] value = estimator.getLastEstimations().get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
+                double[] value = estimated.get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
                 for (int j = 0; j < 6; j++) out.add(j < value.length ? value[j] : Double.NaN);
                 for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
@@ -623,7 +636,9 @@ public final class EstimationParity {
                     // some orbits come too close to the Earth to be followed
                     try { cases.add(make(r, cases.size(), start, mu, earth, forces(name, earth, field, mu, area, coefficient), coefficient)); } catch (OrekitException e) { }
                 }
-                var results = IntStream.range(0, n).parallel().mapToObj(i -> {
+                // the first of these ends after a rejected orbit
+                if (degree == 0) for (int i = 67; i < 71; i++) cases.add(narrow(i, start, mu, earth));
+                var results = IntStream.range(0, cases.size()).parallel().mapToObj(i -> {
                     Case c = cases.get(i);
                     return compared(ctx, settings, c, name + ", ", i, area, () -> forces(name, earth, field, mu, area, c.first));
                 }).toList();
@@ -639,7 +654,7 @@ public final class EstimationParity {
                     for (int k = 0; k < 4; k++) for (int j = 0; j < 4; j++) sum[k][j] += x.counts[k][j];
                 }
                 long bad = Arrays.stream(sum).mapToLong(s -> s[1]).sum();
-                System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", sum[3][1] == 0 ? "PASS" : "FAIL", name, n, iterations, sum[3][0], sum[3][1], none, why, worst);
+                System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", sum[3][1] == 0 ? "PASS" : "FAIL", name, cases.size(), iterations, sum[3][0], sum[3][1], none, why, worst);
                 for (int k = 0; k < 3; k++) System.out.printf("%-4s %s, %s: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", sum[k][1] == 0 ? "PASS" : "FAIL", name, FILTERS[k], sum[k][0], sum[k][1], sum[k][3], sum[k][2]);
                 failures += bad;
                 // the others would tell nothing new

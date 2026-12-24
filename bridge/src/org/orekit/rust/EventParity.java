@@ -174,6 +174,8 @@ public final class EventParity {
 
     /** A place from which the satellite passes the zenith at most at a fifth of a degree. */
     static GeodeticPoint below(World w) {
+        // some comparisons say only how the satellite moves
+        if (w.satellite.tle == null && w.satellite.orbit == null) return w.station();
         try {
             AbsoluteDate d = w.from.shiftedBy(w.r.nextDouble() * w.to.durationFrom(w.from));
             GeodeticPoint g = earth.transform(w.satellite.java(new FrameAlignedProvider(w.satellite.frame())).propagate(d).getPosition(earth.getBodyFrame()), earth.getBodyFrame(), d);

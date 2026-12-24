@@ -40,14 +40,17 @@ public final class MatricesParity {
             double[][] matrices = new double[dates.size()][];
             for (int j = 0; j < matrices.length; j++) {
                 try {
-                    SpacecraftState s = whole ? p.propagate(dates.get(j))
-                        : new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(dates.get(j), start.getPVCoordinates()), start.getFrame(), start.getMu()));
+                    SpacecraftState s = null;
+                    // where the model for plain numbers fails, Orekit does not ask the harvester at all, so this does
+                    if (whole) try { s = p.propagate(dates.get(j)); } catch (OrekitException | OrekitIllegalArgumentException | MathIllegalArgumentException e) { }
+                    boolean known = s != null;
+                    if (!known) s = new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(dates.get(j), start.getPVCoordinates()), start.getFrame(), start.getMu()));
                     @SuppressWarnings("unchecked")
-                    double[] stm = whole ? null : ((AdditionalDataProvider<double[]>) harvester).getAdditionalData(s);
-                    RealMatrix a = whole ? harvester.getStateTransitionMatrix(s) : null, b = harvester.getParametersJacobian(s);
+                    double[] stm = known ? null : ((AdditionalDataProvider<double[]>) harvester).getAdditionalData(s);
+                    RealMatrix a = known ? harvester.getStateTransitionMatrix(s) : null, b = harvester.getParametersJacobian(s);
                     int width = 6 + (b == null ? 0 : b.getColumnDimension());
                     double[] m = new double[6 * width];
-                    for (int k = 0; k < 6; k++) for (int l = 0; l < width; l++) m[width * k + l] = l >= 6 ? b.getEntry(k, l - 6) : whole ? a.getEntry(k, l) : stm[6 * k + l];
+                    for (int k = 0; k < 6; k++) for (int l = 0; l < width; l++) m[width * k + l] = l >= 6 ? b.getEntry(k, l - 6) : known ? a.getEntry(k, l) : stm[6 * k + l];
                     matrices[j] = m;
                 } catch (OrekitException | OrekitIllegalArgumentException | MathIllegalArgumentException e) { }
                 // an open orbit whose anomaly is not found, though the matrix does not need it

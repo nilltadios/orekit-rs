@@ -6,22 +6,34 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
-trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 checked= only=${1:-} part=${2:-}
+trap 'rm -f "$output"; git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
+missed=0 checked= whole= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then; where Rust panics, it ends with 134, and
 # with something else after an exception
+output=$(mktemp)
 run() {
-  result=$(JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]})
-  case $? in 0) ;; 137) result="DOES NOT END, FAILED" ;; 134) result="CRASHES, FAILED" ;; *) [[ $result =~ (DIFFER|FAILED)$ ]] || result="STOPS WITH AN EXCEPTION, FAILED" ;; esac
+  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" >"$output" 2>&1 &
+  local java=$!
+  # the first part that differs is enough
+  while sleep 0.2 && kill -0 $java 2>/dev/null; do
+    if grep -q '^FAIL.' "$output"; then { kill -9 $java; wait $java; } 2>/dev/null; result="$(grep -m1 '^FAIL' "$output" | cut -c1-160), VALUES DIFFER"; return; fi
+  done
+  wait $java 2>/dev/null
+  local status=$?
+  result=$(tail -1 "$output")
+  case $status in 0) ;; 137) result="DOES NOT END, FAILED" ;; 134) result="CRASHES, FAILED" ;; *) [[ $result =~ (DIFFER|FAILED)$ ]] || result="STOPS WITH AN EXCEPTION, FAILED" ;; esac
 }
 compare() { # test, cases and perhaps the only one of them to run; true if something differs
   # orbit determination takes long: with all forces only if two-body motion shows nothing, and many cases only if few show nothing
   if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
   if [[ $1 == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
   local test=$1; shift
+  if few_first $test "$*"; then run ${test}Parity $sixth; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
   run ${test}Parity "$@"
   [[ $result =~ (DIFFER|FAILED)$ ]]
 }
+# a sixth of the cases shows most errors; not where it fails without an error too, or where one case is chosen
+few_first() { [[ $1 != Generation && $whole != *" $1:$2 "* && $2 =~ ^([0-9]+)(\ .*)?$ ]] && ((BASH_REMATCH[1] >= 30)) && sixth=$((BASH_REMATCH[1] / 6))${BASH_REMATCH[2]}; }
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
@@ -149,6 +161,7 @@ try() { # test, file, text to replace (must occur once), new text
     run ${test}Parity $cases
     [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
     if [[ $test == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }; fi
+    if few_first $test "$cases"; then run ${test}Parity $sixth; [[ $result == *IDENTICAL* ]] || whole+=" $test:$cases "; fi
   fi
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -437,7 +450,7 @@ m=src/dsst/hansen.rs
 try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs
 try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
-try MeanElements src/math/polynomial.rs "slope * x + value" "T::combine([slope, value], [x, T::constant(1.0)])"
+try MeanElements src/math/polynomial.rs "slope * x + value" "x * (slope + value / x)"
 try MeanElements src/dsst.rs "(x.q * x.q + x.p * x.p).sqrt().atan()" "((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON)).atan()"
 m=src/tle/generation.rs
 try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
@@ -540,6 +553,9 @@ try MeanEstimation src/dsst/surface.rs "(Parameter::CentralAttraction, _) => sel
 few="30 extended: all 4x4 of other attraction with parameters"
 try MeanEstimation src/dsst.rs "begin(Averaged::with(forces, Some(forces.mu), date, state), given" "begin(Averaged::with(forces, None, date, state), given"
 few="10 sunlight with parameters"
+few="30 extended: all 6x6"
+try MeanEstimation $m "if elements[0] < 0.0 { elements[0] = 0.0; }" ""
+few=
 try MeanEstimation $m "if self.point.len() > 6 => return Err(Unfit::Stuck)" "if self.point.len() > 7 => return Err(Unfit::Stuck)"
 few=
 m=src/measurements/forced.rs
@@ -547,7 +563,7 @@ few="40 zonal 6,Moon"
 try MeanBatch $m "if SECOND { self.d / (v * 2.0) } else { (v + v).inverse() * self.d }" "(v + v).inverse() * self.d"
 try MeanBatch $m "* (inverse * inverse) }" "* inverse * inverse }"
 try MeanBatch $m "h: [-d * w[1], d * w[0]], rates" "rates"
-try MeanBatch $m "if !has_other_forces(value(p), value(acceleration), mu) { return Some(orbit); }" ""
+try ForcedShift $m "if !has_other_forces(value(p), value(acceleration), mu) { return Some(orbit); }" ""
 try MeanBatch $m "Rates { of: Some(of), place }" "Rates { of: Some(of), place: None }"
 try MeanBatch $m "Rates { of: Some(of), place: None }" "Rates { of: Some(of), place: Some((p, v)) }"
 try MeanBatch $m "orbit.mean_motion() + x * ax + y * ay + z * az" "x * ax + y * ay + z * az + orbit.mean_motion()"
@@ -575,8 +591,7 @@ try MeanBatch src/measurements.rs "(extra.scale(dt * dt / 2.0) + p, extra.scale(
 m=src/estimation/mean_batch.rs
 try MeanBatch $m ".filter(|&&dt| dt != 0.0)" ""
 try MeanBatch src/estimation/batch.rs "{ 0.0 - r }" "{ -r }"
-few="62 sunlight with parameters"
-try MeanBatch src/estimation/batch.rs "(sum / self.used as f64)" "(sum / rows.iter().filter(|r| !left_out[r.0]).count() as f64)"
+try Estimation src/estimation/batch.rs "(sum / self.used as f64)" "(sum / rows.iter().filter(|r| !left_out[r.0]).count() as f64)"
 few="40 sunlight,all 6x6"
 try MeanBatch $m "self.averaged.take()" "None"
 try MeanBatch src/dsst/follow.rs "given = kind;" ""
@@ -616,13 +631,13 @@ try MeanPartials src/dsst/term.rs "Self { v, ..self }" "Self::constant(v)"
 try MeanPartials src/dsst/osculating.rs "angle.total([v[5], eccentric, true_]" "angle.total([v[5], eccentric, eccentric]"
 f=src/dsst.rs
 try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[i] = (0..6).fold(own[i], |s, k| s + partials.elements[i][k] * y[k]);"
-try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for _ in groups { all.parameters.extend(of(parameters).parameters); }"
+try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
 try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
 try MeanPartials $f "*gm, parameters), central(mu), e.position(*b, moment))); }" "*gm, parameters), T::constant(mu), e.position(*b, moment))); }"
 f=src/dsst/surface.rs
 try MeanPartials $f "|| one - (beta2 + m2 * (h2 + one)))" "|| one - beta2 - m2 * (h2 + one))"
 try MeanPartials $f "|| (x.a * x.b / light.radius).inverse())" "|| T::constant(light.radius) / (x.a * x.b))"
-try MeanPartials $f "|| (n * n * x.a / 2.0).inverse())" "|| T::constant(2.0) / (n * n * x.a))"
+try MeanPartials $f "|| (n * n * x.a / 2.0).inverse())" "|| (n * (n * x.a) / 2.0).inverse())"
 try MeanPartials $f "|| (size.inverse() * self.mu).sqrt() / size)" "|| self.n)"
 try MeanPartials $f "|| x.h * sin + x.k * cos + one)" "|| one + x.h * sin + x.k * cos)"
 try MeanPartials $f "- cc * dd * 2.0 + m4 * k2 * 4.0 - b2 * 4.0)" "+ m4 * k2 * 4.0 - cc * dd * 2.0 - b2 * 4.0)"
@@ -1701,7 +1716,7 @@ try Matrices $m "Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b
 try Matrices $m "d: self.d.over(s * 2.0)" "d: self.d.over(s)"
 m=src/tle/partials/mod.rs
 try TleMatrices $m "let ratio = (n * 60.0).inverse() * XKE;" "let ratio = number(XKE) / (n * 60.0);"
-try TleMatrices $m "Gradient::variable(6, bstar)" "number(tle.bstar)"
+try TleMatrices $m "Gradient::variable(6, bstar)" "number(bstar)"
 try TleMatrices $m "((a.inverse() * number(MU)).sqrt() / a" "((number(MU) / a).sqrt() / a"
 try TleMatrices $m "perigee.v <= 98.0 { number(20.0) }" "perigee.v <= 98.0 { perigee.plus(-78.0) }"
 try TleMatrices $m "perigee.v < 220.0" "perigee.v < 219.5"
@@ -3767,6 +3782,350 @@ try Ccsds $m "let (row, column) = (i.max(j), i.min(j));" "let (row, column) = (i
 try Ccsds $m "c.is_ascii_alphanumeric() || c == b'-' || c == b'_');" "c.is_ascii_alphanumeric() || c == b'-');"
 try Ccsds $m "\"yes\" | \"true\" => true, \"no\" | \"false\" => false" "\"yes\" => true, \"no\" => false"
 try Ccsds $m "if parts.len() > 1 { while parts.last() == Some(&\"\") { parts.pop(); } }" "if parts.len() > 1 && parts.last() == Some(&\"\") { parts.pop(); }"
+CASES=2000
+m=src/tessellation/mesh.rs
+try Tessellation $m "const TURNS: [[i32; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];" "const TURNS: [[i32; 2]; 4] = [[1, 0], [0, -1], [-1, 0], [0, 1]];"
+try Tessellation $m "i16::try_from(index[1]).is_err()" "i8::try_from(index[1]).is_err()"
+try Tessellation $m "let radius = position - center;
+        let angle = motion.norm() / radius.norm();" "let radius = position - center;
+        let angle = motion.norm() / position.norm();"
+try Tessellation $m "[center, radius, motion]" "[center, radius, motion.scale(1.0000000000000002)]"
+try Tessellation $m "if c != 0 { c -= c.signum(); } else { l -= l.signum(); }" "if l != 0 { l -= l.signum(); } else { c -= c.signum(); }"
+try Tessellation $m "let motion = if l != along {" "let motion = if c == across {"
+try Tessellation $m "if self.nodes.len() >= other.nodes.len()" "if self.nodes.len() > other.nodes.len()"
+try Tessellation $m "if (0..2).any(|k| a[k] == b[k] && b[k] == c[k])" "if (0..1).any(|k| a[k] == b[k] && b[k] == c[k])"
+CASES=
+m=src/propagation/dp853.rs
+try Propagation $m "127.0/195.0" "127.0/194.0"
+try Propagation $m "(5, -9.0 / 512.0)" "(5, 9.0 / 512.0)"
+try Propagation $m "(0, 116092271.0 / 8848465920.0)" "(0, 116092272.0 / 8848465920.0)"
+try Propagation $m "(0, -364463.0 / 1920240.0)" "(0, -364462.0 / 1920240.0)"
+m=src/propagation/maneuvers.rs
+try Maneuver $m "pub(crate) const G0: f64 = 9.80665;" "pub(crate) const G0: f64 = 9.8066500000000019;"
+try Maneuver $m "v.x.abs().max(v.y.abs().max(v.z.abs()))" "v.x.abs().max(v.y.abs())"
+try Maneuver $m ".abs() + self.gap / 2.0" ".abs() + self.gap"
+try Maneuver $m "if inside == 0.0 { inside" "if false { inside"
+try Maneuver $m "{ c.0 <= date } else { date < c.0 }" "{ c.0 < date } else { date < c.0 }"
+try Maneuver $m "{ c.0 <= date } else { date < c.0 }" "{ c.0 <= date } else { date <= c.0 }"
+try Maneuver $m "(-impulse.delta_v, -1.0)" "(-impulse.delta_v, 1.0)"
+try Maneuver $m "exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp))" "exp(-sign * impulse.cost.of(delta_v) / G0 / impulse.isp)"
+try Maneuver $m "(y, kind, Anomaly::Eccentric, &[3, 4]" "(y, kind, Anomaly::Eccentric, &[4]"
+try Maneuver $m "new[5] = normalize_angle(new[5], old.angle(compared));" ""
+try Maneuver $m ".scale(burn.thrust / y[6])" ".scale(burn.thrust).scale(1.0 / y[6])"
+try Maneuver $m "-cost.of(vector) / (G0 * isp)" "-cost.of(vector) / G0 / isp"
+m=src/propagation/sunlight.rs
+try Propagation $m "SUN_RADIUS: f64 = 6.957e8" "SUN_RADIUS: f64 = 6.95e8"
+try Propagation $m "const MARGIN: f64 = 1.0e-10;" "const MARGIN: f64 = 1.0e-9;"
+try Propagation $m "g - a.sun + T::constant(MARGIN)" "g - a.sun - T::constant(MARGIN)"
+CASES="200 eclipse"
+try Event $m "if d.value() >= 0.0 { d + root }" "if d.value() > 0.0 { d + root }"
+try Event $m "if gamma.value().abs() < f64::MIN_POSITIVE { T::ZERO }" "if gamma.value().abs() < 1.0e-20 { T::ZERO }"
+CASES=
+m=src/propagation/icgem.rs
+try GravityFile $m "[(&v.cos, 1), (&v.sin, 0)]" "[(&v.sin, 0), (&v.cos, 1)]"
+m=src/covariance.rs
+try Interpolation $m "if axes.axes == Axes::Eqw && momentum.x == 0.0 && momentum.y == 0.0 { return None; }" ""
+try Interpolation $m "if from == to { return Some(*covariance); }" ""
+m=src/attitude.rs
+try Maneuver $m "let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };" "let below = Geodetic { altitude: 1.0e-9, ..earth.geodetic(q.apply(p)) };"
+try Maneuver $m "f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar).norm())" "f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / earth.radius).norm())"
+try Maneuver $m "let b = c.cross(sight).normalize();" "let b = c.cross(sight);"
+CASES="200 elevation,highest,ground"
+m=src/events/measures.rs
+try Event $m "degrees > -2.0 && degrees < 89.89" "degrees > -2.1 && degrees < 89.89"
+try Event $m "10.3 / (degrees + 5.11)" "10.3 / (degrees + 5.12)"
+try Event $m "(pressure / 101000.0) * (283.0 / temperature)" "pressure * 283.0 / (101000.0 * temperature)"
+CASES="200 elevation"
+try Event $m "points.insert(0, [last[0] - TWO_PI, last[1]]);" "points.insert(0, [last[0] - TWO_PI, first[1]]);"
+try Event $m "el0 + (azimuth - az0) * (el1 - el0) / (az1 - az0)" "el0 + (azimuth - az0) / (az1 - az0) * (el1 - el0)"
+CASES="200 field"
+try Event $m "centre.angle(sight) - half + radius - margin" "centre.angle(sight) - (half + margin) + radius"
+CASES="200 longitude,raw,extreme"
+try Event $m "if longitude < 0.0 { longitude + 2.0 * PI }" "if longitude < -PI { longitude + 2.0 * PI }"
+CASES="200 latitude,longitude"
+try Event $m "sign(to - from) * (x - from) * (to - x)" "(x - from) * (to - x)"
+CASES="200 time"
+try Event $m "fast::min(s.date.since(*from), -s.date.since(*to))" "s.date.since(*from) * -s.date.since(*to)"
+CASES="200 longitude,raw"
+try Event $m "normalize_angle(atan2(p.y, p.x), *limit) - limit" "atan2(p.y, p.x) - limit"
+CASES="200 elevation"
+try Event $m "if azimuth < 0.0 { azimuth + TWO_PI }" "if azimuth < 0.0 { azimuth + TWO_PI + 1e-9 }"
+CASES="200 eclipse"
+try Event $m "a.separation - a.earth + a.sun" "a.separation - (a.earth - a.sun)"
+CASES="200 cylindrical"
+try Event $m "if along >= 0.0 { p.norm() / radius }" "if along >= 0.0 { p.norm() / radius - 1.0 }"
+try Event $m "(p - sun.scale(along)).norm() / radius - 1.0" "(p - sun.scale(along)).norm() - radius"
+CASES="200 alignment"
+try Event $m "[sin, -cos], [a, b]" "[-sin, cos], [a, b]"
+try Event $m "let (low, high) = (-PI - beta, PI - beta);" "let (low, high) = (-PI - beta, FRAC_PI_2 - beta);"
+CASES="200 separation,angular"
+try Event $m "(s.at.p - o).angle(b - o) - angle" "(s.at.p - o).angle(b) - angle"
+CASES="200 closest"
+try Event $m "(p - s.at.p).dot(v - s.at.v)" "(p - s.at.p).dot(v)"
+CASES="200 field"
+try Event $m "radius.copysign(if *wholly { 1.0 } else { -1.0 })" "radius"
+try Event $m "let radius = asin(radius / sight.norm());" "let radius = radius / sight.norm();"
+CASES="200 plane"
+try Event $m "s.position(*frame).dot(normal.normalize())" "s.position(*frame).dot(*normal)"
+CASES="200 highest,extreme"
+try Event $m "z.over((x.square() + y.square() + z.square()).sqrt()).asin().d" "z.over((x.square() + (y.square() + z.square())).sqrt()).asin().d"
+CASES="200 eclipse"
+m=src/events/moon.rs
+try Event $m "-0.0052, 0.0008, 0.0052" "-0.0052, 0.0008, 0.0053"
+try Event $m "0.0043, -0.0009, -0.0044" "0.0043, -0.0008, -0.0044"
+try Event $m "[239.961, 0.1643573, 0.0, 0.0, 0.0019]" "[239.961, 0.1643573, 0.0, 0.0, 0.0]"
+try Event $m "d * (d * -1.4e-12 + 13.17635815) + 38.3213" "d * 13.17635815 + 38.3213"
+try Event $m "t * 0.0130 + 66.5392" "t * 0.0131 + 66.5392"
+CASES="200 distance,closest,direct,separation"
+m=src/events/scene.rs
+try Event $m "date.since(model.tle().epoch) / 60.0" "date.since(model.tle().epoch) * (1.0 / 60.0)"
+CASES="200 node,plane,elevation"
+try Event $m "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
+                if (*a, *b) == (from, to) { *t } else { compute() }" "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
+                { let _ = (a, b); *t }"
+try Event $m "origin + t.translation" "t.translation"
+CASES="200 apside,node,altitude,extreme"
+try Event $m "if a > 0.0 { 2.0" "if a > 1.0e8 { 2.0"
+CASES="200 altitude,node,latitude"
+m=src/events/search.rs
+try Event $m "Self::StopIncreasing => increasing" "Self::StopIncreasing => !increasing"
+CASES=2000
+m=src/tessellation/java_map.rs
+try Tessellation $m "if x == inner { x = p; root = self.rotate(root, p, left); }" ""
+CASES=6000
+m=src/math/exact.rs
+try Geometry $m "if by > 0 { out[words + i + 1] = x >> (64 - by); }" ""
+try Geometry $m "for _ in 0..6 { inverse" "for _ in 0..4 { inverse"
+CASES=300000
+m=src/math/lanes.rs
+try Math $m "if !xa.gt(Self::splat(0.0)).all() { return self.sin_cos_scalar(); }" ""
+try Math $m "let b = b + sb + cb * sin_ea + sb * cos_eb + cb * sin_eb;" "let b = b + (sb + cb * sin_ea) + sb * cos_eb + cb * sin_eb;"
+try Math $m "(PIO2_LO - xb)" "PIO2_LO"
+try Math $m "ar.lt(Self::splat(1e16))" "ar.lt(Self::splat(1e280))"
+try Math $m "let yb = yb + eb / za;" "let yb = yb + eb;"
+try Math $m "let first = Mask::<W>::from_bool(|i| idx[i] == 0);" "let first = Mask::<W>::from_bool(|i| idx[i] <= 1);"
+try Math $m "let lb = -(l - pia + result) + (pib - rb);" "let lb = -(l - pia + result) + pib;"
+try Math $m "y.abs() < 10.0" "y.abs() < 1000.0"
+CASES=
+m=src/propagation/gravity/hessian.rs
+try Partials $m "e[k] * u * d1[k]; }" "e[k] * u * d1[k] * (1.0 + 2e-16); }"
+try Partials $m "n_r * (n + 1) as f64 / r" "n_r * ((n + 1) as f64 / r)"
+try Partials $m "h[3] = h[3] * u - m * m * (s * a[1] + o * a[0]);" "h[3] = h[3] * u - m * (m * (s * a[1] + o * a[0]));"
+try Partials $m "if row.m <= self.order {" "if row.m < self.order || self.order == 0 {"
+try Partials $m "g[2] * (2.0 * rho * zr3 / r)" "g[2] * (2.0 * rho * zr3) / r"
+try Partials $m "[x * z / (rho * r2), y * z / (rho * r2), -rho / r2]" "[x * z / rho / r2, y * z / (rho * r2), -rho / r2]"
+try Partials $m "let k = 3.0 * rho2 + z2;" "let k = 2.0 * rho2 + r2;"
+m=src/propagation/partials/air.rs
+try ForcePartials $m "at(fixed + e) - v" "v - at(fixed - e)"
+try ForcePartials $m "slopes[0] * e.x + slopes[1] * e.y + slopes[2] * e.z" "slopes[0] * e.x + (slopes[1] * e.y + slopes[2] * e.z)"
+try ForcePartials $m "-of(AXES[i - 3])" "of(AXES[i - 3])"
+m=src/propagation/variables.rs
+try Partials $m "*sum += d.x * a.x + d.y * a.y + d.z * a.z;" "*sum += a.x * d.x + (a.y * d.y + a.z * d.z);"
+m=src/propagation/mod.rs
+try Propagation $m "let k = -self.mu / (r2 * r2.sqrt());" "let k = -self.mu / r2 / r2.sqrt();"
+try Propagation $m "-gm / (r2_earth * r2_earth.sqrt())" "-(gm / r2_earth / r2_earth.sqrt())"
+try Maneuver $m "if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }" ""
+m=src/forces/mod.rs
+try Force $m "Self::OnlyJ2 { .. } | Self::Air { .. } => true" "Self::OnlyJ2 { .. } => false, Self::Air { .. } => true"
+try Force $m "Self::Rediffused(r) => r.craft.turns()," "Self::Rediffused(_) => false,"
+try Force $m "Self::Engine(e) => e.attitude.as_ref().is_some_and(looks_down)" "Self::Engine(_) => false"
+try Force $m "Attitude::Nadir(_) | Attitude::Centre(_)" "Attitude::Centre(_)"
+try Force $m "Self::Air { hull, .. } => hull.values().any(Hull::turns)" "Self::Air { hull, .. } => hull.values().all(Hull::turns)"
+CASES=12
+m=src/propagation/dp853.rs
+try Propagation $m "4.0/13.0," "4.0/13.1,"
+try Propagation $m "1.0/10.0, 1.0/5.0, 7.0/9.0" "1.0/10.0, 1.0/5.0, 7.0/10.0"
+try Propagation $m "-126493.0 / 1421424.0" "-126494.0 / 1421424.0"
+try Propagation $m "-1262172375.0 / 8429834.0" "-1262172374.0 / 8429834.0"
+try Propagation $m "98350000.0 / 5419179.0" "98350000.0 / 5419178.0"
+CASES="0 0"
+m=src/ccsds/ocm.rs
+try Ccsds $m "integer(\"ORB_REVNUM_BASIS\").open()" "integer(\"ORB_REVNUM_BASIS\")"
+try Ccsds $m "number(\"SEDR\", \"W/kg\")" "number(\"SEDR\", \"1\")"
+try Ccsds $m "d.require(&[\"OD_ID\", \"OD_METHOD\", \"OD_EPOCH\"])?" "d.require(&[\"OD_ID\", \"OD_EPOCH\"])?"
+m=src/ccsds/cdm.rs
+try Ccsds $m "number(\"AREA_PC_MAX\", \"m²\").open()" "number(\"AREA_PC_MAX\", \"m²\")"
+try Ccsds $m "number(\"CSCALE_FACTOR_MAX\", \"1\").open()" "number(\"CSCALE_FACTOR_MAX\", \"1\")"
+try Ccsds $m "if t.name == \"COV_CONFIDENCE_METHOD\" { block.present(&[\"COV_CONFIDENCE\"])?; }" ""
+CASES="60 0 OCM"
+m=src/ccsds/ocm.rs
+try Ccsds $m "&[\"°\", \"km/√s\", \"km/√s\", \"km²/s\", \"km/√s\", \"km/√s\"]" "&[\"°\", \"km/√s\", \"km/√s\", \"km²/s\", \"km/√s\", \"km/s\"]"
+try Ccsds $m ".abs_diff(b.scale.to_bits()) <= 1" ".abs_diff(b.scale.to_bits()) <= 0"
+m=src/units.rs
+try Ccsds $m "if terms.iter().any(|t| (t.scale - f64::from(t.scale.round_ties_even() as i32)).abs() > 1.0e-12) { return None; }" ""
+CASES="300 icgem"
+m=src/propagation/icgem.rs
+try GravityFile $m "s.replace(['D', 'd'], \"E\")" "s.replace(['D'], \"E\")"
+try GravityFile $m "} else { (12, 0) };" "} else { (0, 0) };"
+try GravityFile $m "a <= date && date < b" "a <= date && date <= b"
+try GravityFile $m "a <= date && date < b" "a < date && date < b"
+try GravityFile $m "if *version > 2.0 { return None; }" ""
+try GravityFile $m "\"calibrated_and_formal\" => 4" "\"calibrated_and_formal\" => 2"
+try GravityFile $m "&& self.constant[i] != [0.0; 2] { return None; }" "{ return None; }"
+try GravityFile $m "a.0 < b.1 && b.0 < a.1" "a.0 <= b.1 && b.0 <= a.1"
+try GravityFile $m "cs.map(|x| x / JULIAN_YEAR)" "cs.map(|x| x * (1.0 / JULIAN_YEAR))"
+try GravityFile $m ".abs_diff(rate.to_bits()) <= 1" ".abs_diff(rate.to_bits()) <= 2"
+try GravityFile $m ".abs_diff(rate.to_bits()) <= 1" ".abs_diff(rate.to_bits()) <= 0"
+try GravityFile $m "v.trend.iter().rev().find" "v.trend.iter().find"
+try GravityFile $m "if let Some((mut at, end)) = span { while at < end { at = v.base.iter().find(|t| t.holds(at))?.span?.1; } }" ""
+CASES="1000 sha-f"
+m=src/propagation/icgem/formats.rs
+try GravityFile $m "r.3 <= r.2 + 1)" "r.3 <= r.2 + 9)"
+CASES=
+m=src/propagation/maneuvers.rs
+try Maneuver $m "(y, kind, Anomaly::True, &[4]" "(y, kind, Anomaly::True, &[]"
+CASES=light
+m=src/propagation/sunlight.rs
+try Partials $m "lit_fraction(angles) * REFERENCE / r2 / r2.sqrt()" "lit_fraction(angles) * REFERENCE / (r2 * r2.sqrt())"
+CASES="0 0 OMM"
+m=src/ccsds/odm.rs
+try Ccsds $m "Some(0 | 3) =>" "Some(0) =>"
+try Ccsds $m "is_none_or(|v| v < 0)" "is_none_or(|v| v <= 0)"
+CASES="0 0 OPM"
+try Ccsds $m "number(\"Z_DDOT\", \"km/s²\")" "number(\"Z_DDOT\", \"m/s²\")"
+CASES="0 0 TDM"
+m=src/ccsds/tdm.rs
+try Ccsds $m "b' ' | b'_' | b'\\t'..=b'\\r'" "b' ' | b'\\t'..=b'\\r'"
+CASES="0 0"
+m=src/ccsds/odm.rs
+try Ccsds $m "Some(v) => v.1 = value, None" "Some(_) => {} None"
+CASES="60 0 OCM"
+m=src/ccsds/write.rs
+try Ccsds $m "if u.is_empty() || u == \"n/a\" { \"n/a\".into() }" "if u.is_empty() || u == \"n/a\" { \"1\".into() }"
+CASES=
+m=src/math/tables.rs
+try Math $m "[0x0017c8ab40000000, 0x800000001d773655]" "[0x0017c8ab40000001, 0x800000001d773655]"
+try Math $m "[0x003029ae00000000, 0x80000000772f6aa1]" "[0x003029ae00000001, 0x80000000772f6aa1]"
+try Math $m "[0x3fd78b5640000000, 0xbe43a6219072a291]" "[0x3fd78b5640000000, 0xbe43b6219072a291]"
+try Math $m "[0x401d8e64c0000000, 0xbe7cac8948cf3170]" "[0x401d8e64c0000001, 0xbe7cac8948cf3170]"
+try Math $m "[0x5ff1d613c0000000, 0xde2eaff94f91a430]" "[0x5ff1d613c0000000, 0xde2ebff94f91a430]"
+try Math $m "[0x7fc586f6c0000000, 0xfdfb3e61e9375ec0]" "[0x7fc586f6c0000000, 0xfdfb2e61e9375ec0]"
+try Math $m "[0x7fdd422d40000000, 0xfe541a2365322caa]" "[0x7fdd422d40000001, 0xfe541a2365322caa]"
+try Math $m "[0x3ff0040080000000, 0x3de556aabbbc71ce]" "[0x3ff0040080000001, 0x3de556aabbbc71ce]"
+try Math $m "[0x3ff0080200000000, 0x3e1558004449f507]" "[0x3ff0080200000000, 0x3e1548004449f507]"
+try Math $m "[0x3ffa67c2c0000000, 0xbe74638e3c7b845a]" "[0x3ffa67c2c0000000, 0xbe74738e3c7b845a]"
+try Math $m "[0x4005b99b80000000, 0xbe73492f90ae1a18]" "[0x4005b99b80000001, 0xbe73492f90ae1a18]"
+try Math $m "[0x4005bf0a80000000, 0x3e7628aed2a62c99]" "[0x4005bf0a80000000, 0x3e7638aed2a62c99]"
+try Math $m "[0x3f4ffc00c0000000, 0xbdc5754ef043fb30]" "[0x3f4ffc00c0000001, 0xbdc5754ef043fb30]"
+try Math $m "[0x3f5ff802c0000000, 0xbdd654ef19875872]" "[0x3f5ff802c0000000, 0xbdd644ef19875872]"
+try Math $m "[0x3f67f70480000000, 0xbdb433e12cbb14c0]" "[0x3f67f70480000000, 0xbdb423e12cbb14c0]"
+try Math $m "[0x3fd9f32400000000, 0xbe534067b40d4972]" "[0x3fd9f32400000001, 0xbe534067b40d4972]"
+try Math $m "[0x3fe6264200000000, 0xbe23078bd0f20710]" "[0x3fe6264200000000, 0xbe23178bd0f20710]"
+try Math $m "[0x3fe62a42c0000000, 0xbe20b1be62caa3b0]" "[0x3fe62a42c0000000, 0xbe20a1be62caa3b0]"
+m=src/covariance.rs
+try Partials $m "if from == to { return Some(*covariance); }" ""
+try Partials $m ".inverse().then(&at.transform(to)?).jacobian()" ".then(&at.transform(to)?).jacobian()"
+m=src/ccsds/ndm.rs
+try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "comment.is_empty()"
+try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "!ndm.messages.is_empty()"
+try Ccsds $m "ndm.comments.push(normalized(&comment));" "ndm.comments.push(comment);"
+try Ccsds $m "if !ROOTS.contains(&name)" "if !ROOTS[..9].contains(&name)"
+try Ccsds $m "\"ocm\" => Ocm::parse(bytes, utc, defaults.mu)" "\"ocm\" => Ocm::parse(bytes, utc, f64::NAN)"
+try Ccsds $m "        out.comments(&self.comments);
+        self.messages" "        self.messages"
+m=src/ccsds/dump.rs
+try Ccsds $m "if !value.is_nan() { self.line(key, 'n', &bits(value)); }" "self.line(key, 'n', &bits(value));"
+try Ccsds $m "(\"MESSAGE_ID\", &h.message_id)" "(\"MESSAGE_ID\", &h.message_for)"
+m=src/math/eigen.rs
+try ThreeBody $m "((a * q + b) / size, (b * q - a) / size)" "((a * q + b) / size, (b * q + a) / size)"
+try ThreeBody $m "((b * q + a) / size, (b - a * q) / size)" "((a + b * q) / size, (b - q * a) / size * (1.0 + f64::EPSILON))"
+try ThreeBody $m "let half = 0.5 * (t[i][i] - x);" "let half = 0.5 * (x - t[i][i]);"
+try ThreeBody $m "x + half, im: z }, Complex { re: x + half, im: -z }" "x + half, im: -z }, Complex { re: x + half, im: z }"
+try ThreeBody $m "let g = if u[m] > 0.0 { -square.sqrt() } else { square.sqrt() };" "let g = -square.sqrt();"
+try ThreeBody $m "(m..N).rev().fold(0.0, |f, i| f + u[i] * h[i][j]) / square" "(m..N).fold(0.0, |f, i| f + u[i] * h[i][j]) / square"
+try ThreeBody $m "(m..N).fold(0.0, |g, i| g + u[i] * p[i][j]) / u[m] / h[m][m - 1]" "(m..N).fold(0.0, |g, i| g + u[i] * p[i][j]) / (u[m] * h[m][m - 1])"
+try ThreeBody $m "for i in 2..N { h[i][..i - 1].fill(0.0); }" ""
+try ThreeBody $m "t[i][i.saturating_sub(1)..]" "t[i][i..]"
+try ThreeBody $m "if s == 0.0 { norm } else { s }" "s"
+try ThreeBody $m "let z = if half >= 0.0 { half + root } else { half - root };" "let z = half + root;"
+try ThreeBody $m "if iteration == 10 {" "if iteration == 11 {"
+try ThreeBody $m "-0.4375 * s * s" "-0.4375 * (s + s)"
+try ThreeBody $m "if a < epsilon * b { break start; }" ""
+CASES="150 region,footprint"
+m=src/math/third.rs
+try Event $m "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
+try Event $m "self.compose([c, -s, -c, s])" "self.compose([c, -s, -c, -s])"
+try Event $m "norms.0[0] * 0.9999" "norms.0[0] * 0.99995"
+CASES=
+m=src/propagation/normalization.rs
+try Utilities $m "((n - m + 1) * (n + m)) as f64" "((n + m) * (n - m)).max(1) as f64"
+CASES="300 closest"
+m=src/events/scene.rs
+try Event $m "(Frame::Gcrf, Frame::Teme) => (*self.teme_spin()).into()," ""
+CASES=covariances
+m=src/covariance.rs
+try Partials $m "if self.acceleration.norm_sq() == 0.0 { p.scale(-mu / (r2 * r2.sqrt())) }" "if false { p.scale(-mu / (r2 * r2.sqrt())) }"
+CASES=
+m=src/orbits/keplerian_partials.rs
+try Elements $m "let re2 = r2 * e * e;" "let re2 = r2 * (e * e);"
+m=src/math/roots.rs
+try Utilities $m "1i32.wrapping_shl(p).wrapping_sub(1) as f64" "2f64.powi(p as i32) - 1.0"
+m=src/refraction.rs
+try Magnetic $m "if !(e > -2.0 && e < 89.89)" "if !(e > -1.9 && e < 89.89)"
+try Magnetic $m "e < 89.89" "e < 89.8"
+try Magnetic $m "1.02 / tan(to_radians(e + 10.3 / (e + 5.11))) / 60.0" "1.02 / (tan(to_radians(e + 10.3 / (e + 5.11))) * 60.0)"
+try Magnetic $m "if elevation < lowest => at_lowest" "if elevation < lowest - 1e-3 => at_lowest"
+try Magnetic $m "D * 1.728 + (D * 0.5411 + D * 0.03723 * e) * e" "D * 1.728 + D * 0.5411 * e + D * 0.03723 * e * e"
+try Magnetic $m "D * 0.011380 / KM" "D * 0.011381 / KM"
+try Magnetic $m "0.5 * (3.0 - 5f64.sqrt())" "0.381966"
+try Magnetic $m "relative * x.abs() + absolute" "relative * x.abs()"
+try Magnetic $m "-PI / 30.0, PI / 4.0, 1e-5" "-PI / 30.0, PI / 2.0, 1e-5"
+CASES="60 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "(true, true) => start >= old" "(true, true) => start > old"
+CASES="60 0"
+m=src/ccsds/xml.rs
+try Ccsds $m "if self.typed || self.started" "if self.started"
+CASES=
+m=src/frames/dual.rs
+try MovingFrames $m "(Self { v: s, d: c * self.d }, Self { v: c, d: -s * self.d })" "(Self { v: s, d: c * self.d }, Self { v: c, d: s * self.d })"
+try EarthFrames $m "let (s, c) = (angle * 0.5).sin_cos();" "let (s, c) = (angle * 0.5000000000000001).sin_cos();"
+try EarthFrames $m "r1 * q0 + r0 * q1 + (r2 * q3 - r3 * q2)" "r0 * q1 + r1 * q0 + (r2 * q3 - r3 * q2) + r1 * 1e-17"
+try EarthFrames $m "2.0 * linear_combination([-q3, q2, -q1, q0], d)" "2.0 * linear_combination([-q3, q2, q1, q0], d)"
+m=src/frames/equinox.rs
+try EarthFrames $m "-0.041775 * ARCSEC" "-0.041774 * ARCSEC"
+try EarthFrames $m "-0.0068192 * ARCSEC" "0.0068192 * ARCSEC"
+try EarthFrames $m "-0.0146 * ARCSEC" "-0.01460 * ARCSEC * 1.0000001"
+try EarthFrames $m "sin(84381.448 * ARCSEC)" "sin(84381.406 * ARCSEC)"
+try EarthFrames $m "DualRotation::about(3, -psi).then(DualRotation::about(1, -omega)" "DualRotation::about(3, -psi).then(DualRotation::about(1, omega)"
+try EarthFrames $m "-(mean + epsilon)" "-mean - epsilon * 1.0000000001"
+try Ground $m "centuries(date, true)).after(gcrf_to_eme2000())" "centuries(date, false)).after(gcrf_to_eme2000())"
+m=src/lof.rs
+try Lof $m "Axes::LvlhCcsds, \"VVLH\" => Axes::Vvlh" "Axes::LvlhCcsds, \"VVLH\" => Axes::Lvlh"
+try Lof $m ".scale(1.0 / p.norm_sq()) }" ".scale(1.0 / (p.norm() * p.norm())) }"
+try Lof $m "Transform { translation: -p, velocity: -v, spin }" "Transform { translation: -p, velocity: v, spin }"
+try Lof $m "velocity: Vector3::ZERO, spin: Spin { rotation: self.rotation(p, v), rate: Vector3::ZERO }" "velocity: -v, spin: Spin { rotation: self.rotation(p, v), rate: Vector3::ZERO }"
+try Attitude $m "-3.0 * (p.dot(v) / r2)" "-3.0 * p.dot(v) / r2"
+try Attitude $m "-(a.norm() / r2.sqrt())" "-(a.norm() / p.norm()) * 1.0000000000000002"
+try Lof $m "Self { v, d: self.d / (2.0 * v) }" "Self { v, d: self.d * (0.5 / v) }"
+try Lof $m "Self { v, d: -self.d * (v * v) }" "Self { v, d: -self.d * v * v }"
+try Lof $m "Axes::LvlhCcsds | Axes::Vvlh => (unit(2, -1.0), unit(1, -1.0))" "Axes::LvlhCcsds | Axes::Vvlh => (unit(2, -1.0), unit(1, 1.0))"
+try Lof $m "Axes::Ntw => (unit(1, 1.0), unit(2, 1.0))" "Axes::Ntw => (unit(1, 1.0), unit(2, -1.0))"
+try Lof $m "Axes::Ned => (unit(2, -1.0), unit(1, 1.0))" "Axes::Ned => (unit(2, 1.0), unit(1, 1.0))"
+try Lof $m "Axes::Enu => (unit(2, 1.0), unit(0, 1.0))" "Axes::Enu => (unit(2, 1.0), unit(1, 1.0))"
+try Lof $m "let s = x[0] + y[1] + z[2];
+    if s.value() > -0.19 {" "let s = x[0] + y[1] + z[2];
+    if s.value() > -0.191 {"
+try Lof $m "let s = x[0] - y[1] - z[2];
+    if s.value() > -0.19 {" "let s = x[0] - y[1] - z[2];
+    if s.value() > -0.189 {"
+try Lof $m "let s = y[1] - x[0] - z[2];
+    if s.value() > -0.19 {" "let s = y[1] - x[0] - z[2];
+    if s.value() > -0.2 {"
+try Lof $m "k * (z[1] + y[2]), q]" "k * (z[1] - y[2]), q]"
+try Lof $m "large(z[2] - x[0] - y[1])" "large(z[2] - (x[0] + y[1]))"
+CASES="200 field"
+m=src/frames/dual.rs
+try Event $m "1.0 / (1.0 + self.v * self.v)" "1.0 / (1.0 - self.v * self.v)"
+try Event $m "half + half - a" "half + (half - a)"
+m=src/frames/varying.rs
+try Event $m "Dual::polynomial(C.arguments()[4], tc)" "Dual::polynomial(C.arguments()[3], tc)"
+try Event $m "n.psi * cos + resolution_c7(date, node)" "n.psi * cos - resolution_c7(date, node)"
+try Event $m "(xr * cos, xr * sin, y * cos, y * sin)" "(xr * cos, xr * sin, y * cos, -y * sin)"
+try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
+try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
+try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
+try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
 CASES=
 m=src/estimation/several.rs
 try SeveralEstimation $m "names.iter().filter(|n| *n < name)" "names.iter().take_while(|n| *n != name)"

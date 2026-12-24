@@ -101,6 +101,12 @@ pub(super) fn guess(forces: &Forces, parameter: Parameter) -> Option<Guess> {
 
 fn first_six<const N: usize>(y: &[f64; N]) -> Elements { std::array::from_fn(|i| y[i]) }
 
+/// Orekit keeps the semi-major axis from becoming negative (F289 in docs/UPSTREAM-FINDINGS.md). It also keeps the eccentricity's components within 1, but refuses such orbits.
+fn kept(mut elements: Elements) -> Elements {
+    if elements[0] < 0.0 { elements[0] = 0.0; }
+    elements
+}
+
 fn identity6() -> Matrix6 { std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 })) }
 
 fn scaled(m: &[Vec<f64>], scales: &[f64]) -> Matrix { m.iter().zip(scales).map(|(row, a)| row.iter().zip(scales).map(|(c, b)| c / (a * b)).collect()).collect() }
@@ -142,6 +148,7 @@ impl MeanFilter<'_> {
             for (i, x) in found.iter_mut().enumerate() {
                 *x = match self.way { Way::Unscented(_) => *x + self.point[i], Way::Extended(..) => nominal[i] + scales[i] * ((*x - nominal[i]) / scales[i] + self.point[i]) };
             }
+            found = kept(found);
             before.copy_from_slice(&values);
             for ((x, g), change) in values.iter_mut().zip(known).zip(&self.point[6..]) {
                 *x = g.at((*x - g.value) / g.scale + change);
@@ -151,7 +158,7 @@ impl MeanFilter<'_> {
         }).map_err(Unfit::Propagation)?;
         if let Some(e) = failed { return Err(e); }
         // Orekit scales the difference and back; parameters have scales that are powers of two and stay as they are
-        let found = std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i]));
+        let found = kept(std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])));
         self.ellipse(found).map(|_| (date, found, values))
     }
 

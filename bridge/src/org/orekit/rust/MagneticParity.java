@@ -162,7 +162,7 @@ public final class MagneticParity {
             RustTroposphere.refraction(pressure, temperature, n, e, out);
             c.compare("refraction of light", n, out, i -> new double[] {java.getRefraction(elevations[i])});
         }
-        // the lowest elevation of the radio formula is found by a search, which every altitude takes differently
+        // the lowest elevation of the radio formula is found by a search, which every altitude takes differently, at 5497 m with a step at the edge
         int altitudes = 400, each = 50;
         double[] h = new double[altitudes];
         MemorySegment radio = c.allocate((long) altitudes * each);
@@ -170,7 +170,7 @@ public final class MagneticParity {
         var lowest = ITURP834AtmosphericRefraction.class.getDeclaredField("elev_star");
         lowest.setAccessible(true);
         for (int k = 0; k < altitudes; k++) {
-            h[k] = k < 5 ? new double[] {0, 1e-3, 100, 3000, 9000}[k] : c.uniform(-400, 9000);
+            h[k] = k < 6 ? new double[] {0, 1e-3, 100, 3000, 9000, 5497}[k] : c.uniform(-400, 9000);
             models[k] = new ITURP834AtmosphericRefraction(h[k]);
             // at the lowest elevation and close to it
             for (int i = 0; i < 9; i++) e.setAtIndex(ValueLayout.JAVA_DOUBLE, k * each + i, elevations[k * each + i] = lowest.getDouble(models[k]) + new double[] {0, 1e-17, -1e-17, 1e-9, -1e-9, 1e-7, -1e-7, 1e-4, -1e-4}[i]);

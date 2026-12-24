@@ -403,6 +403,10 @@ public final class PartialsParity {
             CartesianOrbit o = PropagationParity.orbit(r, date, mu);
             if (i % 5 == 0) o = new CartesianOrbit(new KeplerianOrbit(-2e7 * (1 + r.nextDouble()), 1.3 + r.nextDouble(), 0.1 + 2.9 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), r.nextDouble() - 0.5,
                 PositionAngleType.TRUE, ManeuverParity.GCRF, date, mu));
+            // exactly on the x axis, or in the equator
+            Vector3D p = o.getPosition(), v = o.getVelocity();
+            if (i % 40 == 7 || i % 40 == 8) o = new CartesianOrbit(new PVCoordinates(new Vector3D(p.getNorm(), 0, 0), new Vector3D(0, v.getNorm() * 0.6, v.getNorm() * 0.8)), ManeuverParity.GCRF, date, mu);
+            if (i % 40 == 17 || i % 40 == 18) o = new CartesianOrbit(new PVCoordinates(new Vector3D(p.getX(), p.getY(), 0), new Vector3D(v.getX(), v.getY(), 0)), ManeuverParity.GCRF, date, mu);
             // a known acceleration turns the local orbital frames
             if (i % 2 == 0) o = new CartesianOrbit(new TimeStampedPVCoordinates(date, o.getPosition(), o.getVelocity(), o.getPVCoordinates().getAcceleration().add(ManeuverParity.vector(r).scalarMultiply(1e-3))), o.getFrame(), mu);
             orbits.add(o);

@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F288 and NEW-1 to NEW-10
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F289 and NEW-1 to NEW-10
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -75,7 +75,7 @@ matrices for the parameters of F268, takes only the first dates of the parts the
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
 F277 is about gravity files: the port gives the second value after the change and accepts the line.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
-F283 to F288 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F288, and refuses what F284 is about.
+F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
 
 ## Affects results
 
@@ -1042,6 +1042,9 @@ The estimates can still converge, and their covariance is off as much. The port 
 
 **F288. After a rejected step, `BatchLSEstimator` divides by the number of measurements of the orbit that was rejected.** `OrekitOptimum` gets the number of residuals that were not outliers from `getLastEstimations()`, which are those of the orbit tried last (F95),
 but the residuals are those of the optimum. In one fit of 20 positions with limits for outliers, the 45 residuals of the optimum have a root mean square of 0.4774, but `getRMS()` gives 0.4622, for 48. The port copies this.
+
+**F289. Filters over mean elements can return an orbit whose semi-major axis is nothing.** Where the corrections would make it negative, the driver keeps it at its lower limit of 0, and the filter builds its propagator from that without an exception.
+A satellite at 7000 km from the centre of the Earth, whose semi-major axis is known to 10,000 km, has a position on the other side of the Earth 60 s later: both filters return an orbit with a semi-major axis of 9.3e-10 m. The port copies this.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

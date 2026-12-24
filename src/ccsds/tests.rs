@@ -41,6 +41,10 @@ fn orbit_with_a_manoeuvre() -> Outcome {
     let (_, [p, v, a]) = m.segments[0].state().ok_or("no state")?;
     assert_eq!((p, v, a), ([7.0e6, 0.0, 0.0], [0.0, 7500.0, 0.0], [0.0; 3]));
     assert_eq!(m.segments[0].maneuvers[0].number("MAN_DV_2"), Some(1.0));
+    // an acceleration with some of its components only
+    let some = Opm::parse(opm().replace("Z_DOT = 0\n", "Z_DOT = 0\nX_DDOT = 0.001\n").as_bytes(), &utc(), Defaults { mu: 3.986e14, mass: 1000.0 })?;
+    let (_, [_, _, a]) = some.segments[0].state().ok_or("no state")?;
+    assert!(a[0] == 1.0 && a[1].is_nan() && a[2].is_nan());
     let text = m.write(&utc())?;
     assert!(text.contains("X                  = 7000.0\n") && text.contains("MAN_EPOCH_IGNITION = 2020-01-01T01:00:00.000\n"), "{text}");
     let unfinished = opm().replace("MAN_DV_3 = 0\n", "");

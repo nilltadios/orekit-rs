@@ -260,7 +260,7 @@ public final class ThreeBodyParity {
         compare("states in real frames", cases);
 
         cases.clear();
-        for (int i = 0; i < 4 * n; i++) {
+        for (int i = 0; i < 4 * n + 4000; i++) {
             // small whole numbers give repeated and vanishing eigenvalues
             boolean whole = i % 3 == 0;
             double[][] m = new double[6][6];
@@ -277,6 +277,8 @@ public final class ThreeBodyParity {
                 double x = r.nextDouble(), y = r.nextDouble();
                 for (int j = 0; j < 6; j++) for (int k = 0; k < 6; k++) m[j][k] = j / 2 == k / 2 ? (j == k ? x : j < k ? y : -y) : k < 4 && j < k ? m[j][k] : 0;
             }
+            // few entries of very different sizes, which can need more than thirty steps, or have no end
+            if (i >= 4 * n) for (double[] row : m) for (int k = 0; k < 6; k++) row[k] = r.nextInt(3) == 0 ? (r.nextBoolean() ? 1 : -1) * Math.pow(10, 8 * r.nextInt(-1, 2)) : 0;
             cases.add(new Case(Arrays.deepToString(m), orRefusal(() -> {
                 var e = new EigenDecompositionNonSymmetric(new Array2DRowRealMatrix(m));
                 return IntStream.range(0, 42).mapToObj(k -> k < 6 ? e.getEigenvalue(k) : e.getEigenvector(k / 6 - 1).getEntry(k % 6)).flatMapToDouble(c -> DoubleStream.of(c.getRealPart(), c.getImaginaryPart())).toArray();
