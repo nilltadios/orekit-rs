@@ -25,9 +25,9 @@ utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType Uni
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
 propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
-propagation/covariance: StateCovariance=.6 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6
-propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.6 J2DifferentialEffect=.9 KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
-propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
+propagation/covariance: StateCovariance=.6 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6 StateCovarianceMatrixProvider=.6
+propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.6 J2DifferentialEffect=.9 KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4 AbstractAnalyticalMatricesHarvester=.6 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
+propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
 attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6
   AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.6 AttitudesSwitcher=.8 AbstractSwitchingAttitudeProvider=.4 FixedFrameBuilder=.5
@@ -54,8 +54,8 @@ estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseR
   ShapiroInterSatelliteRangeModifier ShapiroModel=.7 ShapiroOneWayGNSSPhaseModifier ShapiroOneWayGNSSRangeModifier ShapiroPhaseModifier ShapiroRangeModifier TDOAIonosphericDelayModifier=.8
   TDOAModifierUtil=.8 TDOATroposphericDelayModifier=.8 TurnAroundRangeIonosphericDelayModifier=.8 TurnAroundRangeTroposphericDelayModifier=.8
 estimation/sequential: KalmanEstimator=.8 UnscentedKalmanEstimator=.8 UnscentedKalmanEstimatorBuilder=.6 UnscentedKalmanModel=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise UnivariateProcessNoise SemiAnalyticalKalmanEstimator SemiAnalyticalKalmanEstimatorBuilder=.6 SemiAnalyticalKalmanModel=.7 SemiAnalyticalUnscentedKalmanEstimator SemiAnalyticalUnscentedKalmanEstimatorBuilder=.6 SemiAnalyticalUnscentedKalmanModel=.7 SemiAnalyticalMeasurementHandler MeasurementDecorator RtsSmoother=.8 PhysicalEstimatedState
-ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.7 ShortTermEncounter2DPOCMethodType
-  AbstractShortTermEncounter2DPOCMethod=.2
+ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.9 ShortTermEncounter2DPOCMethodType
+  AbstractShortTermEncounter2DPOCMethod=.5 AbstractShortTermEncounter1DNumerical2DPOCMethod=.3
 frames/encounter: DefaultEncounterLOF=.5 ValsecchiEncounterFrame=.5 EncounterLOF=.3 EncounterLOFType=.6
 ssa/metrics: ProbabilityOfCollision
 estimation/iod: IodGibbs=.8 IodHerrickGibbs=.6 IodLaplace=.8 IodGauss=.8 IodGooding=.7 ConstantRangeGuess GaussRangeGuess GoodingDefaultRangeGuess ProjectionRangeGuess CommonPerpendicularRangeGuess SmallValueRangeGuess
@@ -65,7 +65,7 @@ propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTe
   DSSTJ2SquaredClosedForm=.5 DSSTJ2SquaredClosedFormContext=.6 ZeisModel=.4 DSSTNewtonianAttraction=.4 DSSTNewtonianAttractionContext=.6 ForceModelContext
 propagation/semianalytical/dsst/utilities: AuxiliaryElements=.6 CjSjCoefficient CoefficientsFactory=.6 GHmsjPolynomials GHIJjsPolynomials LnsCoefficients ShortPeriodicsInterpolatedCoefficient=.5 AbstractInterpolationGrid FixedNumberInterpolationGrid GammaMnsFunction JacobiPolynomials=.7 NewcombOperators UpperBounds=.6
 propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear=.8 HansenThirdBodyLinear=.8 HansenUtilities HansenZonalLinear=.8
-propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil=.5 TleGenerationAlgorithm=.2
+propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil TleGenerationAlgorithm=.4
 propagation/conversion/osc2mean: TLETheory=.4 DSSTTheory=.5 FixedPointConverter=.6 LeastSquaresConverter=.7 BrouwerLyddaneTheory=.8 EcksteinHechlerTheory=.8
 propagation/conversion: NumericalPropagatorBuilder=.5 AbstractPropagatorConverter=.9 FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.8 AbstractPropagatorBuilder=.4 AbstractAnalyticalPropagatorBuilder=.4
   KeplerianPropagatorBuilder=.6 BrouwerLyddanePropagatorBuilder=.6 EcksteinHechlerPropagatorBuilder=.6 TLEPropagatorBuilder=.6 DSSTPropagatorBuilder=.5 AbstractIntegratedPropagatorBuilder=.4
@@ -159,11 +159,11 @@ files/general: EphemerisSegmentPropagator=.5
 propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.7
 propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
 propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
-propagation/analytical/gnss: GLONASSAnalyticalPropagator=.8 GNSSPropagator=.6 ClockCorrectionsProvider SBASPropagator=.6
+propagation/analytical/gnss: GLONASSAnalyticalPropagator=.8 GNSSPropagator=.6 ClockCorrectionsProvider SBASPropagator=.6 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
   BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.4 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
-  GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.4 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
-  NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6
+  GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.5 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
+  NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6 NonKeplerianDriversFactory=.5 FieldGnssOrbitalElements=.3
 propagation/numerical: GLONASSNumericalPropagator=.7
 files/rinex/navigation: RinexNavigationParser=.9 RinexNavigation=.6 RinexNavigationHeader=.7 SbasId RinexNavigationWriter EarthOrientationParameterMessage=.7 IonosphereAij=.8 IonosphereBDGIMMessage=.7
   IonosphereBaseMessage=.7 IonosphereGlonassCdmsMessage=.7 IonosphereKlobucharMessage=.7 IonosphereNavICKlobucharMessage=.7 IonosphereNavICNeQuickNMessage=.7 IonosphereNequickGMessage=.7 IonosphericCorrection=.7

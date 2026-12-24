@@ -1,5 +1,6 @@
 //! Covariance matrices of the state of a satellite: propagation with a state transition matrix, and changes of variables
 //! and local orbital frames.
+pub mod along;
 mod interpolation;
 mod mapper;
 pub use interpolation::{Interpolator, Method, SmoothStep};

@@ -45,6 +45,7 @@ mod free;
 mod generation;
 mod gnss;
 mod maneuvers;
+mod matrices;
 mod measurements;
 mod gnss_attitudes;
 mod gnss_files;

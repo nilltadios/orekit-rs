@@ -8,6 +8,7 @@ mod eckstein_hechler;
 pub mod averaged;
 pub mod glonass;
 pub mod intelsat;
+pub mod partials;
 pub use brouwer_lyddane::BrouwerLyddane;
 pub use eckstein_hechler::{Circular, EcksteinHechler};
 
@@ -44,6 +45,8 @@ pub enum Rejected {
     AnomalyOutOfRange,
     /// Kepler's equation was not solved.
     EccentricLatitude,
+    /// A matrix that has to be inverted is singular.
+    Singular,
 }
 
 /// States (x, y, z, vx, vy, vz) by formula.

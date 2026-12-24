@@ -7,13 +7,13 @@ use crate::math::lanes::Lanes;
 use crate::time::{Date, DateTime, TimeOffset};
 use std::f64::consts::PI;
 
-const ZNS: f64 = 1.19459E-5;
-const ZES: f64 = 0.01675;
-const ZNL: f64 = 1.5835218E-4;
-const ZEL: f64 = 0.05490;
-const THDT: f64 = 4.37526908801129966E-3;
+pub(super) const ZNS: f64 = 1.19459E-5;
+pub(super) const ZES: f64 = 0.01675;
+pub(super) const ZNL: f64 = 1.5835218E-4;
+pub(super) const ZEL: f64 = 0.05490;
+pub(super) const THDT: f64 = 4.37526908801129966E-3;
 /// Integration step for the resonance terms, minutes.
-const STEP: f64 = 720.0;
+pub(super) const STEP: f64 = 720.0;
 
 /// Direction of the perturbing body's orbit, relative to the satellite's node.
 struct Body { cc: f64, ze: f64, zn: f64, sing: f64, cosg: f64, sini: f64, cosi: f64, sinh: f64, cosh: f64 }
@@ -67,6 +67,28 @@ fn theta_g(jd: f64) -> f64 {
     let mut gmst = (gmst + 86400.0 * 1.00273790934 * ut) % 86400.0;
     if gmst < 0.0 { gmst += 86400.0; }
     TWO_PI * gmst / 86400.0
+}
+
+/// Sidereal angle, mean anomalies of moon and sun, and orientation of the lunar orbit.
+pub(super) struct Sky { pub thgr: f64, pub zmol: f64, pub zmos: f64, pub sing: f64, pub cosg: f64, pub sini: f64, pub cosi: f64, pub sinh: f64, pub cosh: f64 }
+
+impl Sky {
+    pub fn at(utc: &DateTime) -> Self {
+        let jd = seconds_since_julian_epoch(utc) / 86400.0;
+        let days = jd - 2415020.0;
+        let xnodce = 4.5236020 - 9.2422029e-4 * days;
+        let (stem, ctem) = sin_cos(xnodce);
+        let c_minus_gam = 0.228027132 * days - 1.1151842;
+        let gam = 5.8351514 + 0.0019443680 * days;
+        let cosi = 0.91375164 - 0.03568096 * ctem;
+        let sini = (1.0 - cosi * cosi).sqrt();
+        let sinh = 0.089683511 * stem / sini;
+        let cosh = (1.0 - sinh * sinh).sqrt();
+        let zx = 0.39785416 * stem / sini;
+        let zy = cosh * ctem + 0.91744867 * sinh * stem;
+        let (sing, cosg) = sin_cos(atan2(zx, zy) + gam - xnodce);
+        Self { thgr: theta_g(jd), zmol: normalize_angle(c_minus_gam, PI), zmos: normalize_angle(6.2565837 + 0.017201977 * days, PI), sing, cosg, sini, cosi, sinh, cosh }
+    }
 }
 
 fn pull(b: &Body, tle: &Tle, c: &Common, sing: f64, cosg: f64) -> Pull {
@@ -127,22 +149,7 @@ impl Deep {
         let (cosi0, sini0) = (c.cosi0, c.sini0);
         let (sing, cosg) = sin_cos(tle.pa);
         let (sinq, cosq) = sin_cos(tle.raan);
-        let jd = seconds_since_julian_epoch(&tle.epoch_utc) / 86400.0;
-        let days = jd - 2415020.0;
-        let thgr = theta_g(jd);
-
-        // lunar orbit orientation
-        let xnodce = 4.5236020 - 9.2422029e-4 * days;
-        let (stem, ctem) = sin_cos(xnodce);
-        let c_minus_gam = 0.228027132 * days - 1.1151842;
-        let gam = 5.8351514 + 0.0019443680 * days;
-        let zcosil = 0.91375164 - 0.03568096 * ctem;
-        let zsinil = (1.0 - zcosil * zcosil).sqrt();
-        let zsinhl = 0.089683511 * stem / zsinil;
-        let zcoshl = (1.0 - zsinhl * zsinhl).sqrt();
-        let zx = 0.39785416 * stem / zsinil;
-        let zy = zcoshl * ctem + 0.91744867 * zsinhl * stem;
-        let (zsingl, zcosgl) = sin_cos(atan2(zx, zy) + gam - xnodce);
+        let Sky { thgr, zmol, zmos, sing: zsingl, cosg: zcosgl, sini: zsinil, cosi: zcosil, sinh: zsinhl, cosh: zcoshl } = Sky::at(&tle.epoch_utc);
 
         let sun = pull(&Body { cc: 2.9864797E-6, ze: ZES, zn: ZNS, sing: -0.98088458, cosg: 0.1945905,
             sini: 0.39785416, cosi: 0.91744867, sinh: sinq, cosh: cosq }, tle, c, sing, cosg);
@@ -166,7 +173,7 @@ impl Deep {
         } else {
             (Resonance::None, 0.0, 0.0)
         };
-        Self { zmos: normalize_angle(6.2565837 + 0.017201977 * days, PI), zmol: normalize_angle(c_minus_gam, PI),
+        Self { zmos, zmol,
             sse: sun.se + moon.se, ssi: sun.si + moon.si, ssl, ssg, ssh,
             sun, moon, resonance, thgr, xlamo, xfact: bfact - xnq, xnq }
     }
@@ -326,23 +333,7 @@ fn half_day(tle: &Tle, c: &Common) -> Resonance {
     let f523 = si * (4.92187512 * s2 * (-2.0 - 4.0 * ci + 10.0 * theta2) + 6.56250012 * (1.0 + 2.0 * ci - 3.0 * theta2));
     let f542 = 29.53125 * si * (2.0 - 8.0 * ci + theta2 * (-12.0 + 8.0 * ci + 10.0 * theta2));
     let f543 = 29.53125 * si * (-2.0 - 8.0 * ci + theta2 * (12.0 + 8.0 * ci - 10.0 * theta2));
-    let [g211, g310, g322, g410, g422, g520] = if e <= 0.65 {
-        [3.616 + -13.247 * e + 16.290 * e2,
-         cubic([-19.302, 117.390, -228.419, 156.591]), cubic([-18.9068, 109.7927, -214.6334, 146.5816]),
-         cubic([-41.122, 242.694, -471.094, 313.953]), cubic([-146.407, 841.880, -1629.014, 1083.435]),
-         cubic([-532.114, 3017.977, -5740.032, 3708.276])]
-    } else {
-        [cubic([-72.099, 331.819, -508.738, 266.724]), cubic([-346.844, 1582.851, -2415.925, 1246.113]),
-         cubic([-342.585, 1554.908, -2366.899, 1215.972]), cubic([-1052.797, 4758.686, -7193.992, 3651.957]),
-         cubic([-3581.69, 16178.11, -24462.77, 12422.52]),
-         if e <= 0.715 { 1464.74 + -4664.75 * e + 3763.64 * e2 } else { cubic([-5149.66, 29936.92, -54087.36, 31324.56]) }]
-    };
-    let [g533, g521, g532] = if e < 0.7 {
-        [[-919.2277, 4988.61, -9064.77, 5542.21], [-822.71072, 4568.6173, -8491.4146, 5337.524], [-853.666, 4690.25, -8624.77, 5341.4]]
-    } else {
-        [[-37995.78, 161616.52, -229838.2, 109377.94], [-51752.104, 218913.95, -309468.16, 146349.42],
-         [-40023.88, 170470.89, -242699.48, 115605.82]]
-    }.map(cubic);
+    let [g211, g310, g322, g410, g422, g520, g533, g521, g532] = cubics(e).map(cubic);
     let aqnv = 1.0 / c.a0dp;
     let t2 = 3.0 * c.xn0dp * c.xn0dp * aqnv * aqnv;
     let t3 = t2 * aqnv;
@@ -351,4 +342,23 @@ fn half_day(tle: &Tle, c: &Common) -> Resonance {
     let (k22, k32, k44, k52, k54) = (t2 * 1.7891679E-6, t3 * 3.7393792E-7, 2.0 * t4 * 7.3636953E-9, t5 * 1.1428639E-7, 2.0 * t5 * 2.1765803E-9);
     Resonance::HalfDay { omegaq: tle.pa, omgdot: c.omgdot, d: [k22 * f220 * g201, k22 * f221 * g211, k32 * f321 * g310, k32 * f322 * g322,
         k44 * f441 * g410, k44 * f442 * g422, k52 * f522 * g520, k52 * f523 * g532, k54 * f542 * g521, k54 * f543 * g533] }
+}
+
+/// Coefficients of the polynomials in the eccentricity `e` for 12-hour orbits, from the constant term up: g211, g310, g322, g410, g422, g520,
+/// g533, g521 and g532.
+pub(super) fn cubics(e: f64) -> [[f64; 4]; 9] {
+    let [g211, g310, g322, g410, g422, g520] = if e <= 0.65 {
+        [[3.616, -13.247, 16.290, 0.0], [-19.302, 117.390, -228.419, 156.591], [-18.9068, 109.7927, -214.6334, 146.5816],
+         [-41.122, 242.694, -471.094, 313.953], [-146.407, 841.880, -1629.014, 1083.435], [-532.114, 3017.977, -5740.032, 3708.276]]
+    } else {
+        [[-72.099, 331.819, -508.738, 266.724], [-346.844, 1582.851, -2415.925, 1246.113], [-342.585, 1554.908, -2366.899, 1215.972],
+         [-1052.797, 4758.686, -7193.992, 3651.957], [-3581.69, 16178.11, -24462.77, 12422.52],
+         if e <= 0.715 { [1464.74, -4664.75, 3763.64, 0.0] } else { [-5149.66, 29936.92, -54087.36, 31324.56] }]
+    };
+    let [g533, g521, g532] = if e < 0.7 {
+        [[-919.2277, 4988.61, -9064.77, 5542.21], [-822.71072, 4568.6173, -8491.4146, 5337.524], [-853.666, 4690.25, -8624.77, 5341.4]]
+    } else {
+        [[-37995.78, 161616.52, -229838.2, 109377.94], [-51752.104, 218913.95, -309468.16, 146349.42], [-40023.88, 170470.89, -242699.48, 115605.82]]
+    };
+    [g211, g310, g322, g410, g422, g520, g533, g521, g532]
 }

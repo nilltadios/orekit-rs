@@ -3391,6 +3391,123 @@ public final class UpstreamFindings {
         System.out.println("F187  AmbiguityCache gives the same ambiguity for wavelengths one ulp apart in " + same + " of 1000 cases, though its keys are equal within one ulp");
     }
 
+    static void tleMatrices() {
+        TimeScale utc = TimeScalesFactory.getUTC();
+        List<TLE> tles;
+        try { tles = Satellites.bundled(utc); } catch (IOException e) { throw new IllegalStateException(e); }
+        for (TLE tle : tles) {
+            TLEPropagator p = TLEPropagator.selectExtrapolator(tle);
+            AbsoluteDate later = tle.getDate().shiftedBy(6000);
+            double height;
+            try { height = p.propagate(later).getPosition().getNorm() / 1000 - 6378; } catch (OrekitException e) { continue; }
+            p.setupMatricesComputation("stm", null, null);
+            try { p.propagate(later); }
+            catch (OrekitException e) { System.out.printf("F260 satellite %d, %.1f revolutions per day, e = %.4f: %.0f km high after 6,000 s, with matrices: %s%n",
+                tle.getSatelliteNumber(), tle.getMeanMotion() * 43200 / Math.PI, tle.getE(), height, e.getMessage()); }
+        }
+        for (double i : new double[] {1e-4, 0}) {
+            TLE tle = new TLE(1, 'U', 2000, 1, "A", 0, 1, AbsoluteDate.J2000_EPOCH, 14.5 * Math.PI / 43200, 0, 0, 2e-3, i, 1, 1, 1, 1, 0, utc);
+            TLEPropagator p = TLEPropagator.selectExtrapolator(tle);
+            MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+            SpacecraftState s = p.propagate(tle.getDate().shiftedBy(6000));
+            System.out.printf("F261 element set with an inclination of %.4f rad: x after 6,000 s %.0f m, dx/dx0 = %f%n", i, s.getPosition().getX(), h.getStateTransitionMatrix(s).getEntry(0, 0));
+        }
+    }
+
+    static void gnssMatrices() {
+        TimeScales scales = DataContext.getDefault().getTimeScales();
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        GNSSDate toe = new GNSSDate(2200, 302400.0, SatelliteSystem.GPS, scales);
+        java.util.function.DoubleFunction<GNSSPropagator<GPSLegacyNavigationMessage>> gps = crs -> {
+            KeplerianOrbit o = new KeplerianOrbit(2.656e7, 0.01, 0.96, 1, 2, 3, PositionAngleType.MEAN, gcrf, toe.getDate(), 3.986005e14);
+            return new GNSSPropagator<>(new GPSLegacyNavigationMessage(scales, "LNAV", 1, toe, o, 0, 0, 0, 0, -8e-9, 0, 0, 200, crs, 0, 0, 0, 0, 0, 0, toe, toe, 1, 1, 2, 0, 4, 0, 0),
+                gcrf, itrf, FrameAlignedProvider.of(gcrf), 1000);
+        };
+        GNSSPropagator<GPSLegacyNavigationMessage> p = gps.apply(50);
+        p.getParametersDrivers().stream().filter(d -> d.getName().equals(NonKeplerianDriversFactory.RADIUS_SINE)).forEach(d -> d.setSelected(true));
+        MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+        for (double dt : new double[] {0, 1e-3, 3600}) {
+            AbsoluteDate date = toe.getDate().shiftedBy(dt);
+            RealMatrix byCrs = h.getParametersJacobian(p.propagate(date));
+            double sameElements = (gps.apply(51).propagate(date).getPosition().getX() - gps.apply(49).propagate(date).getPosition().getX()) / 2;
+            double[] sameStart = {0, 0};
+            for (int k = 0; k < 2; k++) sameStart[k] = new GNSSPropagator<>(p.getInitialState(), gps.apply(k == 0 ? 49 : 51).getOrbitalElements(), itrf, FrameAlignedProvider.of(gcrf), 1000).propagate(date).getPosition().getX();
+            System.out.printf("F262 after %.3f s, dx/dCrs: harvester %.6f; from two orbits with the same elements %.6f, with the same start %.6f%n", dt, byCrs.getEntry(0, 0), sameElements, (sameStart[1] - sameStart[0]) / 2);
+        }
+    }
+
+    static void encounterFrames() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        Frame gcrf = FramesFactory.getGCRF();
+        Vector3D p = new Vector3D(7e6, 1e5, 2e5), v = new Vector3D(100, 5000, 5600);
+        CartesianOrbit first = new CartesianOrbit(new PVCoordinates(p, v), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        CartesianOrbit second = new CartesianOrbit(new PVCoordinates(p.add(new Vector3D(20, 10, 5)), new Vector3D(-300, 5200, -5300)), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        var covariance = new org.orekit.propagation.covariance.StateCovariance(MatrixUtils.createRealDiagonalMatrix(new double[] {100, 10000, 400, 1e-4, 1e-4, 1e-4}), date, LOFType.QSW_INERTIAL);
+        for (Frame frame : List.of(gcrf, FramesFactory.getEME2000(), FramesFactory.getTOD(IERSConventions.IERS_2010, true), FramesFactory.getEcliptic(IERSConventions.IERS_2010))) {
+            CartesianOrbit same = new CartesianOrbit(second.getPVCoordinates(frame), frame, date, second.getMu());
+            var encounter = new org.orekit.ssa.collision.shorttermencounter.probability.twod.ShortTermEncounter2DDefinition(first, covariance, same, covariance, 5);
+            System.out.printf("F263 second orbit in %s: distance %.6f m, in the plane %.6f m; duration %.9f s; probability %.9e%n", frame, encounter.computeMissDistance(),
+                encounter.computeOtherPositionInCollisionPlane().getNorm(), encounter.computeCoppolaEncounterDuration(),
+                new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005().compute(encounter).getValue());
+        }
+    }
+
+    static void modelMatrices() {
+        KeplerianOrbit k = orbit(0.02, 1.1, 1, 0.7);
+        CartesianOrbit o = new CartesianOrbit(k);
+        AbsoluteDate end = o.getDate().shiftedBy(6000);
+        RealMatrix twice = MatrixUtils.createRealIdentityMatrix(6).scalarMultiply(2);
+        for (RealMatrix first : new RealMatrix[] {null, twice}) {
+            NumericalPropagator num = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 100, 1e-6, 1e-9));
+            num.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            num.setInitialState(new SpacecraftState(o));
+            for (AbstractPropagator p : new AbstractPropagator[] {num, new KeplerianPropagator(o)}) {
+                MatricesHarvester h = p.setupMatricesComputation("stm", first, null);
+                System.out.printf("F257 matrix at the start %s, %s: dx/dx0 after 6,000 s is %.6f%n", first == null ? "not given" : "given as twice the identity", p.getClass().getSimpleName(),
+                    h.getStateTransitionMatrix(p.propagate(end)).getEntry(0, 0));
+            }
+        }
+        for (PropagationType type : PropagationType.values()) for (boolean circular : new boolean[] {false, true}) {
+            java.util.function.Function<Orbit, AbstractPropagator> model = x -> circular ? eckstein(x, type, 1) : brouwer(x, type, 1, 1e-13);
+            AbstractPropagator p = model.apply(o);
+            RealMatrix m = p.setupMatricesComputation("stm", null, null).getStateTransitionMatrix(p.propagate(end));
+            double worst = 0;
+            for (int j = 0; j < 6; j++) {
+                double h = j < 3 ? 10 : 0.01;
+                double[][] y = new double[2][];
+                for (int side = 0; side < 2; side++) {
+                    double[] x = KeplerParity.state(o.getPVCoordinates());
+                    x[j] += side == 0 ? h : -h;
+                    y[side] = KeplerParity.state(model.apply(new CartesianOrbit(new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])),
+                        o.getFrame(), o.getDate(), o.getMu())).propagate(end).getPVCoordinates());
+                }
+                double size = 0, off = 0;
+                for (int i = 0; i < 3; i++) {
+                    size = Math.max(size, Math.abs(m.getEntry(i, j)));
+                    off = Math.max(off, Math.abs(m.getEntry(i, j) - (y[0][i] - y[1][i]) / (2 * h)));
+                }
+                worst = Math.max(worst, off / size);
+            }
+            System.out.printf("F258 %s from %s elements: derivatives of the position after 6,000 s differ from differences by up to %.1g of the largest%n",
+                p.getClass().getSimpleName(), type.toString().toLowerCase(), worst);
+        }
+        SplittableRandom r = new SplittableRandom(1);
+        int plain = 0, failed = 0;
+        for (int i = 0; i < 200; i++) {
+            BrouwerLyddanePropagator p = brouwer(orbit(0.8 * r.nextDouble(), Math.toRadians(0.5 * r.nextDouble()), 6 * r.nextDouble(), 6 * r.nextDouble()), PropagationType.MEAN, 1, 1e-13);
+            p.propagateOrbit(end).getPosition();
+            plain++;
+            MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+            AbsoluteDate start = p.getInitialState().getDate();
+            double before = h.getStateTransitionMatrix(p.propagate(start)).getEntry(0, 0);
+            try { p.propagate(end); }
+            catch (OrekitException e) {
+                if (failed++ == 0) System.out.println("F259 dx/dx0 at the start " + before + "; 6,000 s later: " + e.getMessage() + "; at the start again " + h.getStateTransitionMatrix(p.propagate(start)).getEntry(0, 0));
+            }
+        }
+        System.out.printf("F258 Brouwer-Lyddane from mean elements, inclination below 0.5 degrees: %d orbits propagated without matrices, %d of them fail with matrices%n", plain, failed);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -3471,6 +3588,10 @@ public final class UpstreamFindings {
         splicedOrbits();
         messageStreams();
         polygonalFootprints();
+        modelMatrices();
+        tleMatrices();
+        gnssMatrices();
+        encounterFrames();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

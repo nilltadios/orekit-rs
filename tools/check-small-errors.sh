@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -47,6 +47,10 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Units ]] && cases=50000
   [[ $test == TimeFiles ]] && cases=40000
   [[ $test == FieldOfView ]] && cases=2000
+  [[ $test == Matrices ]] && cases=400
+  [[ $test == TleMatrices ]] && cases=100
+  [[ $test == GnssMatrices ]] && cases=6
+  [[ $test == Covariance ]] && cases=60
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
   # an order of adding days that matters in few cases
@@ -281,6 +285,17 @@ try Collision $m "(b * b).sqrt() }, d);" "(b * b).sqrt() }, d * (1.0 + f64::EPSI
 try Collision $m "atan(r - sign * (1.0 + pow(r, 2.0)).sqrt())" "atan(r - sign * (1.0 + r * r).sqrt() * (1.0 + f64::EPSILON))"
 try Collision $m "Representation::Inertial(_) => *second.covariance," "Representation::Inertial(Variables::Cartesian) => *second.covariance,"
 try Collision $m "mean + ((upper - mean)" "mean - ((upper - mean)"
+try Collision $m "REACH: f64 = 5.864" "REACH: f64 = 5.865"
+try Collision $m "c[2][2] - dot(slope, cross)" "c[2][2] + dot(slope, cross)"
+try Collision $m "(1.0 + steep).sqrt() + steep.sqrt()" "(1.0 + steep).sqrt() - steep.sqrt()"
+try Collision $m "let slope = [dot(cross, first?), dot(cross, second?)];" "let slope = [dot(cross, second?), dot(cross, first?)];"
+try Collision $m "plane[0][0].abs() >= SINGULAR && plane[1][1].abs() >= SINGULAR" "true"
+try Collision $m "cross.abs() > zero" "cross.abs() > ZERO"
+try Collision $m "2 * points + 1 > u64::from(evaluations)" "2 * points > u64::from(evaluations)"
+try Collision $m "xx.abs() < SINGULAR ||" "xx < SINGULAR ||"
+try Collision $m "[0.0 + c * x + s * y," "[c * x + s * y,"
+try Collision $m "Some(EarthFrame::ItrfEquinox)" "Some(EarthFrame::Itrf)"
+try Collision $m "&& !center.known" "&& center.known"
 m=src/math/special.rs
 try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
 try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
@@ -1314,4 +1329,82 @@ try Clocks $m "[s.bias, s.rate, s.acceleration * half]" "[s.bias, s.rate, s.acce
 try Clocks $m "if x.same_time(*x0) { return None; }" ""
 try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(x - *x0).inverse() * top - (x - *x0).inverse() * *y0"
 try Clocks $m "T::constant(j as f64) * powers[j - 1]" "powers[j - 1]"
+m=src/analytical/partials/mod.rs
+try Matrices $m "tolerance: 1.0e-13, .." "tolerance: 1.0e-11, .."
+try Matrices $m "if date != last {" "if date != last || date == start.date {"
+try Matrices $m "let Some([p, v]) = state(dt) else { (*out, rows) = ([[f64::NAN; N]; 6], [[0.0; N]; 6]); continue };" "let Some([p, v]) = state(dt) else { *out = [[f64::NAN; N]; 6]; continue };"
+try Matrices $m "fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }" "fn over_plain(self, b: f64) -> Self { Self(self.0 / b) }"
+try Matrices $m "Self(self.0 * b.0.inverse())" "Self(self.0 / b.0)"
+try Matrices $m "if N == 7 { Gradient::variable(6, m2) } else { number(m2) }" "number(m2)"
+try Matrices $m "let (s, c) = if h.v == 0.0 { node.sin_cos() } else { (hy / h, hx / h) };" "let (s, c) = node.sin_cos();"
+try Matrices $m "let sigma = p.dot(v) / mu.sqrt();" "let sigma = p.dot(v) * mu.sqrt().inverse();"
+try Matrices src/orbits/smooth.rs "const LARGEST: f64 = 1.0e3;" "const LARGEST: f64 = 1.0e2;"
+m=src/analytical/partials/brouwer_lyddane.rs
+try Matrices $m "let w22 = over(open * ecf.plus(2.0), n2);" "let w22 = open * ecf.plus(2.0) / n2;"
+try Matrices $m "if self.i_long[0].v.is_finite() { i1 = i1 + c2g * self.i_long[0]; }" "i1 = i1 + c2g * self.i_long[0];"
+try Matrices $m ".at_most(MAX_ECCENTRICITY)" ""
+try Matrices $m ".at_least(0.0)" ""
+try Matrices $m "(self.rates[0] + one) * turn" "(self.rates[0] * turn + turn)"
+m=src/analytical/partials/eckstein_hechler.rs
+try Matrices $m "shift.v.v.abs() > 1.0e-12" "shift.v.v.abs() > 1.0e-9"
+m=src/analytical/partials/moving.rs
+try Matrices $m "Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b.d]) }" "Self { v: self.v * b.v, d: self.d * b.v + self.v * b.d }"
+try Matrices $m "d: self.d.over(s * 2.0)" "d: self.d.over(s)"
+m=src/tle/partials/mod.rs
+try TleMatrices $m "let ratio = (n * 60.0).inverse() * XKE;" "let ratio = number(XKE) / (n * 60.0);"
+try TleMatrices $m "Gradient::variable(6, tle.bstar)" "number(tle.bstar)"
+try TleMatrices $m "((a.inverse() * number(MU)).sqrt() / a" "((number(MU) / a).sqrt() / a"
+try TleMatrices $m "perigee.v <= 98.0 { number(20.0) }" "perigee.v <= 98.0 { perigee.plus(-78.0) }"
+try TleMatrices $m "perigee.v < 220.0" "perigee.v < 219.5"
+try TleMatrices $m "slope * psisq.v, 3.5 * slope" "slope * psisq.v, 3.5 * psisq.v * psisq.v * psisq.v.sqrt()"
+try TleMatrices $m "e.v < 1e-6 { number(1e-6) }" "e.v < 1e-6 { e }"
+try TleMatrices $m "tempa - h.d2 * t2 - h.d3 * t3" "tempa - (h.d2 * t2 + h.d3 * t3)"
+try TleMatrices $m "c1 * 12.0 * d3" "c1 * 12.001 * d3"
+try TleMatrices $m "root * (esin / r) * XKE" "root * esin / r * XKE"
+try TleMatrices $m "f.v.abs() < 1e-12" "f.v.abs() < 1e-13"
+m=src/tle/partials/deep.rs
+try TleMatrices $m "beta0.inverse() * (s3 * -0.5)" "s3 * -0.5 / beta0"
+try TleMatrices $m "c.1 * 3.0" "c.1 * 3.0000000001"
+try TleMatrices $m "(2.0 * 1.7891679E-6), base" "1.7891679E-6, base"
+try TleMatrices $m "let g201 = (-e.plus(-0.64)" "let g201 = (-(e.plus(-0.64) * 1.0000001)"
+try TleMatrices $m "d1 * xldot * half_sq" "d1 * half_sq"
+try TleMatrices $m "s.xinc.v.abs() >= 0.2" "s.xinc.v.abs() >= 0.1"
+try TleMatrices $m "-s.xnode * sinis * pinc" "s.xnode * sinis * pinc"
+try TleMatrices $m "t > cur.time || cur.time < 0.0" "t > 0.0 || cur.time < 0.0"
+try TleMatrices $m "omgdot: c.omgdot, d:" "omgdot: number(c.omgdot.v), d:"
+m=src/analytical/partials/moving.rs
+try GnssMatrices $m "* (inverse * inverse) }" "* inverse * inverse }"
+m=src/gnss/partials.rs
+try GnssMatrices $m "if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
+    rows(" "number(v));
+    rows("
+try GnssMatrices $m "let there = down.map_or(to_earth, |down| down.inverse().then(&to_earth));" "let there = to_earth;"
+try GnssMatrices $m "shift(node - time * earth_rate)" "shift(node - T::constant(time.value()) * earth_rate)"
+try GnssMatrices $m "(size.inverse() * mu).sqrt().over(size)" "(T::constant(mu).over(size)).sqrt().over(size)"
+try GnssMatrices $m "T::combine([wy, -wz], [z, y])" "wy * z - wz * y"
+try GnssMatrices $m "factor *= 0.5;" "factor *= 0.25;"
+try GnssMatrices $m "length(&rest[..3]) < 1.0e-6" "length(&rest[..3]) < 1.0e-3"
+try GnssMatrices $m "(latitude.v - last.v).abs() <= 1.0e-12" "(latitude.v - last.v).abs() <= 1.0e-6"
+try GnssMatrices $m "if ex > ey + 27 { return size(x); }" ""
+try GnssMatrices $m "a.v.abs() <= 1.0e-12 { return None; }" "a.v.abs() <= 1.0e-18 { return None; }"
+try GnssMatrices $m "(c2 * ic + s2 * is)" "(c2 * ic + s2 * is) * 1.001"
+try GnssMatrices $m "(self.d[i] * b.v - self.v * b.d[i]) * square" "self.d[i] * inverse - self.v * b.d[i] * square"
+try GnssMatrices $m "[x.d[i], x.v, y.d[i], y.v]" "[x.d[i], x.v, y.d[i], x.v]"
+try GnssMatrices $m "self.chain(s, (s + s).inverse())" "self.chain(s, s.inverse())"
+m=src/analytical/partials/mod.rs
+try GnssMatrices $m "if date != last {" "if date != last || date == start.date {"
+m=src/covariance/along.rs
+try Covariance $m "(Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind)," "(Own::Cartesian(Some(_)), Variables::Equinoctial(_)) => variables.jacobian_from_cartesian(p, v, mu)?,"
+try Covariance $m "Vector3::PLUS_K.angle(self.position.cross(self.velocity))" "2.0 * q.hx.hypot(q.hy).atan()"
+try Covariance $m "check(&k).ok()?;" ""
+try Covariance $m "orbit.convert(&orbit.convert(&propagate(&first?, transition), CARTESIAN, r.about)?, r.about, r.to)" "orbit.convert(&propagate(&first?, transition), CARTESIAN, r.to)"
+try Covariance $m "Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric)?)" "Own::Cartesian(None)"
+try Covariance $m "converted(Equinoctial::from_keplerian(&k, Anomaly::True), mu, kind)" "variables.jacobian_from_cartesian(p, v, mu)?"
+try Covariance $m "Orbit::of(k, Own::Keplerian(k), field.mu)" "Orbit::of(k, Own::Keplerian(k), start.mu)"
+try Covariance $m "let c = c.shifted(mu, dt);" "let c = c.shifted(mu, dt * (1.0 + f64::EPSILON));"
+try Covariance $m "Orbit::cartesian(p, v, tle::MU)" "Orbit::cartesian(p, v, 3.986004418e14)"
+try Covariance $m "(Own::Circular(c), Variables::Circular(kind)) => c.jacobian(kind, mu, p, v).matrix()," ""
+m=src/orbits/circular.rs
+try Covariance $m "let i = 2.0 * atan((q.hx * q.hx + q.hy * q.hy).sqrt());" "let i = 2.0 * atan(q.hx.hypot(q.hy)) * (1.0 + f64::EPSILON);"
+try Covariance $m "Self { longitude: c.angle(Anomaly::True) + c.node, kind: Anomaly::True," "Self { longitude: c.angle(Anomaly::Mean) + c.node, kind: Anomaly::Mean,"
 exit $missed

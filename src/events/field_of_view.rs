@@ -71,7 +71,7 @@ impl FieldOfView {
 
     /// Points on a body around what is seen of it from the origin of the field of view, one closed line for each part of the boundary, also those around holes: clockwise in the directions
     /// of the outside, at most `step` (rad) from each other. Lines of which no point meets the body are left out with [`Beyond::Limb`]; if none does and the center of the body is in the field
-    /// of view, there is one line on the limb. As in Orekit (NEW-26 in docs/UPSTREAM-FINDINGS.md), its points are spread evenly only if the axes are those of the body, and it is empty for
+    /// of view, there is one line on the limb. As in Orekit (F254 in docs/UPSTREAM-FINDINGS.md), its points are spread evenly only if the axes are those of the body, and it is empty for
     /// steps larger than the body. The margin does not count. `None` from inside the body.
     pub fn footprint(&self, to_body: &StaticTransform, body: &Ellipsoid, step: f64, kind: Beyond) -> Result<Option<Vec<Vec<Geodetic>>>, Unresolved> {
         let Some(view) = BodyView::new(to_body, body, kind) else { return Ok(None) };

@@ -19,7 +19,7 @@ public final class RustTles implements AutoCloseable {
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle FROM_STATES = Native.bind("orekit_rs_tles_from_states", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     final MemorySegment handle;
-    private final int size;
+    final int size;
 
     public RustTles(RustContext context, List<TLE> tles) {
         size = tles.size();

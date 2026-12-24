@@ -78,7 +78,7 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle EPHEMERIS = Native.bind("orekit_rs_ccsds_ephemeris", FunctionDescriptor.of(ADDRESS, ADDRESS));
 
     private final RustContext context;
-    private final MemorySegment handle;
+    final MemorySegment handle;
     /** Whether this is a message within another one, which holds it. */
     private final boolean part;
 

@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F256
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F263
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -67,8 +67,40 @@ F213 to F219 are about Kalman filters over mean elements: the port copies them e
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
 F226 and F227 are about matrices with forces that have parameters: the port refuses the matrices of F226 and copies F227.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
+F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
+F263 is about collisions: the port needs both orbits in one inertial frame.
 
 ## Affects results
+
+**F257. State transition matrices of the analytical models ignore the matrix they should start from.** `setupMatricesComputation` takes
+an initial matrix. With twice the identity, the derivative of x by x at the start is -2.698688 after 6,000 s from `NumericalPropagator` and
+-1.349344 from `KeplerianPropagator`, the same as with the identity. `AbstractAnalyticalMatricesHarvester.setReferenceState` sets the matrix
+to zero before it adds the derivatives. The same class serves the other analytical propagators.
+
+**F258. State transition matrices of Brouwer-Lyddane and Eckstein-Hechler are wrong if the propagator was made from mean elements.** For
+an orbit at 830 km with an eccentricity of 0.02, the derivatives of the position after 6,000 s differ from differences by up to 2 % (Brouwer-Lyddane)
+and 4 % (Eckstein-Hechler) of the largest one; for a propagator made from osculating elements it is 1e-9. The gradient converters
+take the initial orbit for an osculating one in both cases. They then look for mean elements that nobody needs, which can fail: of 200 mean orbits with
+an inclination below 0.5 degrees, all can be propagated, and 7 of them no longer when matrices are asked for.
+
+**F260. Some two-line elements can be propagated, but not with a state transition matrix.** Of the 29 satellites in Orekit's own test resources
+(`SatCode-entry`) this happens for three far from the ground: 23333 with "too large eccentricity for propagation model", 25954 and 28626 (geostationary)
+with "unable to compute TLE mean parameters after 101 iterations". `TLEGradientConverter` does not use the elements that the propagator has. It looks for
+elements that give the state at the epoch.
+
+**F261. The state transition matrix of two-line elements with an inclination of 0 is not a number.** With 14.5 revolutions per day the position after 6,000 s is
+the same to a metre for inclinations of 0.0001 rad and 0, but the derivative of x by x at the start is -0.652540 for the first and NaN for the second, without an error.
+
+**F262. Derivatives by the corrections of a navigation message are 0 at the start and jump right after it.** For a GPS orbit whose sine term of the
+radius Crs is 50 m, `GnssHarvester.getParametersJacobian` gives 0 for the derivative of x by Crs at the reference date and -0.516280 a millisecond later. The
+later values are those of orbits with the same Keplerian elements (-0.222364 after an hour, also from differences), whose states at the start differ. The state
+transition matrix is for a given state at the start; with the same state there and new elements, x changes by 0.497615 per metre of Crs after an hour.
+The derivatives by the other corrections of the orbit are formed in the same way.
+
+**F263. The probability of collision depends on the inertial frame of the second orbit.** `ShortTermEncounter2DDefinition` takes orbits in different frames, but
+makes the axes of the encounter from the coordinates of the second orbit in its own frame and uses them with those of the first. For one encounter, with the first orbit and
+all covariances the same, Patera's method gives 3.593369e-3 with the second orbit in GCRF, 3.593249e-3 in TOD at J2000.0 and 3.602485e-3 in the ecliptic frame; the
+distance in the plane is 22.2316, 22.2317 and 21.6943 m, and the encounter lasts 0.146710, 0.146716 and 0.147484 s.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
@@ -1003,6 +1035,10 @@ y = 343.8 mas in 2024. The IERS web
 pages say that updated chapters 6 and 7 replace the mean pole by a secular pole, and also that these updates are working
 versions, not an approved edition. The new formula was not checked here, so the size of the difference is not known.
 Sources: https://iers-conventions.obspm.fr/chapter7.php and https://iers-conventions.obspm.fr/conventions_versions.php
+
+**F259. After a failure, state transition matrices of the analytical models are zero.** For one of the orbits of F258 without mean elements the
+derivative of x by x is 1 at the start; the propagation over 6,000 s ends in an exception, as it should; after that, the derivative at the
+start is 0, without a warning. `setReferenceState` clears the matrix first and remembers the new date last.
 
 **F17. `FixedPointConverter` reports one iteration too many when it fails:** "after 201 iterations" with a limit of 200.
 

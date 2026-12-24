@@ -24,6 +24,7 @@ mod navigation_writer;
 pub mod observation;
 mod observation_writer;
 mod orbit;
+pub mod partials;
 mod rinex;
 pub mod rtcm;
 pub mod sinex;

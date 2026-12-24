@@ -24,7 +24,7 @@ impl Circular {
     }
 
     /// The same orbit from equinoctial elements with the true longitude argument, given its inclination.
-    pub(super) fn from_equinoctial(q: &Equinoctial, i: f64, kind: Anomaly) -> Self {
+    pub(crate) fn from_equinoctial(q: &Equinoctial, i: f64, kind: Anomaly) -> Self {
         let h = (q.hx * q.hx + q.hy * q.hy).sqrt();
         let node = atan2(q.hy, q.hx);
         let (s, c) = if h == 0.0 { sin_cos(node) } else { (q.hy / h, q.hx / h) };
@@ -122,6 +122,17 @@ impl Circular {
         }
         f64::NAN
     }
+}
+
+impl From<&Equinoctial> for Circular {
+    fn from(q: &Equinoctial) -> Self {
+        let i = 2.0 * atan((q.hx * q.hx + q.hy * q.hy).sqrt());
+        Self::from_equinoctial(&Equinoctial { longitude: q.angle(Anomaly::True), ..*q }, i, Anomaly::True)
+    }
+}
+
+impl From<&Circular> for Equinoctial {
+    fn from(c: &Circular) -> Self { Self { longitude: c.angle(Anomaly::True) + c.node, kind: Anomaly::True, ..c.equinoctial(sin_cos(c.node)) } }
 }
 
 impl Elements for Circular {

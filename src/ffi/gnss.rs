@@ -54,7 +54,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_messages(file: &Messages, kind: i32, out
 }
 
 /// Messages given by the caller, unless one has an unknown system or type.
-unsafe fn broadcasts<'a>(messages: *const Broadcast, n: usize) -> Option<&'a [Broadcast]> {
+pub(super) unsafe fn broadcasts<'a>(messages: *const Broadcast, n: usize) -> Option<&'a [Broadcast]> {
     let known = (0..n).all(|i| {
         let [system, message] = unsafe { messages.add(i).cast::<[i32; 2]>().read() };
         System::from_id(system).is_some() && (0..=LAST_MESSAGE).contains(&message)
