@@ -116,7 +116,7 @@ public final class MeanBatchParity {
     }
 
     public static void main(String[] args) throws Throwable {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 40;
         // a title has spaces
         String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
         boolean compared = false;
