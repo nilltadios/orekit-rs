@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, and of orbit models with changed states and their matrices notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of orbit models with changed states and their matrices, and of those with impulses and other changes at events notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -22,6 +22,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == GnssMatrices ]] && cases=6
   [[ $test == Covariance ]] && cases=60
   [[ $test == StateChange ]] && cases=1000
+  [[ $test == Impulse ]] && cases=300
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -657,7 +658,7 @@ try Covariance $m "let i = 2.0 * atan((q.hx * q.hx + q.hy * q.hy).sqrt());" "let
 try Covariance $m "Self { longitude: c.angle(Anomaly::True) + c.node, kind: Anomaly::True," "Self { longitude: c.angle(Anomaly::Mean) + c.node, kind: Anomaly::Mean,"
 m=src/analytical/flight.rs
 try StateChange $m "partition_point(|l| l.0 <= date)" "partition_point(|l| l.0 < date)"
-try StateChange $m "is_none_or(|l| l.0 != date)" "is_some_and(|l| l.0 != date)"
+try StateChange $m "if self.later.get(k).is_none_or(|l| l.0 != date)" "if true"
 try StateChange $m "else if k == 0 { self.first = value; } else { self.later[k - 1].1 = value; }" "else { self.first = value; }"
 try StateChange $m "if forward { self.later[k].1 = value; }" "if forward { self.later[k].1 = value; self.later.truncate(k + 1); }"
 try StateChange $m "values[5] = orbit.angle(Anomaly::Mean)?.0; }" "values[5] = orbit.angle(Anomaly::Eccentric)?.0; }"
@@ -674,9 +675,48 @@ try StateChange $m "Self { message, mu: orbit.mu };" "Self { message, mu: self.m
 try StateChange $m "earth.gcrf_to_itrf(self.message.toe.date, None)" "earth.gcrf_to_itrf(date, None)"
 try StateChange $m "length(&rest[..3]) < 1.0e-6 && length(&rest[3..]) < 1.0e-9" "length(&rest[..3]) < 1.0e-6"
 try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Rejected::Singular); }" "return Err(Rejected::Singular);"
-try StateChange $m "|| next[1] >= 1.0" ""
+try StateChange $m "|| next[1] >= 1.0" "|| next[1] >= 0.999"
 try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
 try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
 try StateChange $m "if refused(&message.elements) { return Err(Rejected::NotElliptic); }" ""
 try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
+m=src/events/flying.rs
+try Impulse $m "Self::Restart => Some(*old)," "Self::Restart => return None,"
+try Impulse $m "(-delta_v, -1.0)" "(delta_v, 1.0)"
+try Impulse $m "exp(-sign * cost.of(delta_v) / (G0 * isp))" "exp(-cost.of(delta_v) / (G0 * isp))"
+try Impulse $m "mass: old.mass + mass, " ""
+try Impulse $m "rotation.apply_inverse(delta_v)" "rotation.apply(delta_v)"
+try Impulse $m "frozen: true, " ""
+try Impulse $m "at: Place::from(&orbit.shifted(0.0)?), " ""
+try Impulse $m "        self.recent = [const { None }; 4];
+" ""
+try Impulse $m "for l in &mut self.live { l.restart(); }" ""
+try Impulse $m "self.flight.reset_from(&new, self.forward," "self.flight.reset_from(&new, true,"
+try Impulse $m "Self { p: from_elements, " "Self { p, "
+try Impulse $m "(from_elements != p).then_some(p)" "None"
+try Impulse $m "flight.start = end.date;" ""
+try Impulse $m "action == Action::Stop && self.watches[event].effect.is_some()" "self.watches[event].effect.is_some()"
+try Impulse $m "            from = date;
+" ""
+m=src/analytical/flight.rs
+try Impulse $m "values[i] = normalize_angle(values[i], self.values[i]);" ""
+try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" ""
+try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" "if values[1] < 1.0 { values[5] = normalize_angle(values[5], self.angle(kind)?.0); }"
+m=src/events/scene.rs
+try Impulse $m "        let (p, v) = self.at.motion();
+        if to ==" "        let (p, v) = (self.at.p, self.at.v);
+        if to =="
+try Impulse $m "        let (p, v) = self.at.motion();
+        if self.frozen" "        let (p, v) = (self.at.p, self.at.v);
+        if self.frozen"
+try Impulse $m "        let (p, v) = self.at.motion();
+        self.itrf()" "        let (p, v) = (self.at.p, self.at.v);
+        self.itrf()"
+m=src/events/measures.rs
+try Impulse $m "let (p, v) = s.at.motion();
+                let (p, v) = s.station_motion" "let (p, v) = (s.at.p, s.at.v);
+                let (p, v) = s.station_motion"
+try Impulse $m "let (p, v) = s.at.motion();
+                let a" "let (p, v) = (s.at.p, s.at.v);
+                let a"
 exit $missed

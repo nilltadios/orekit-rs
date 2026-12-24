@@ -1,0 +1,284 @@
+package org.orekit.rust;
+
+import java.lang.foreign.*;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.stream.*;
+import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.ode.events.Action;
+import org.orekit.attitudes.*;
+import org.orekit.errors.*;
+import org.orekit.forces.maneuvers.*;
+import org.orekit.frames.*;
+import org.orekit.orbits.*;
+import org.orekit.propagation.*;
+import org.orekit.propagation.analytical.AbstractAnalyticalPropagator;
+import org.orekit.propagation.events.*;
+import org.orekit.propagation.events.handlers.EventHandler;
+import org.orekit.propagation.events.intervals.AdaptableInterval;
+import org.orekit.rust.EventParity.*;
+import org.orekit.rust.RustEvents.*;
+import org.orekit.rust.RustFlights.*;
+import org.orekit.rust.RustManeuvers.Law;
+import org.orekit.rust.StateChangeParity.*;
+import org.orekit.time.*;
+import org.orekit.utils.*;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/**
+ * Compares analytical propagations whose state changes at events with Orekit, bit for bit: impulses (ImpulseManeuver), states that a handler makes, and restarts, at the
+ * events of all detectors, together with others that go on or stop. Each satellite is propagated several times, forwards and backwards, from where it is or from other
+ * dates, also exactly from or to an event, and its events, its states and masses at the end and at dates before, between and after the changes are compared.
+ * Arguments: cases for each model, the start of the names of the models, and a number for other random cases; -Dcase=7 runs only that case.
+ */
+public final class ImpulseParity {
+    /** No propagation may change the state or meet events more often: Orekit goes on for ever if an event comes back at once each time. */
+    static final int MOST = 60, EVENTS = 1000;
+    static final int DATES = 8;
+    static final String ATTITUDE = "no attitude";
+
+    static final class Endless extends RuntimeException { }
+
+    /** The same law, which stops Orekit after many states: where a function is almost zero for long, it goes from one chance crossing to the next, for minutes. */
+    record Patient(AttitudeProvider law, int[] states) implements AttitudeProvider {
+        static final int LIMIT = 15_000;
+        @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate date, org.orekit.frames.Frame frame) {
+            if (++states[0] > LIMIT) throw new Endless();
+            return law.getAttitude(p, date, frame);
+        }
+        @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> date, org.orekit.frames.Frame frame) {
+            return law.getAttitude(p, date, frame);
+        }
+    }
+
+    record Laws(AttitudeProvider java, Law rust) { }
+
+    static Laws law(SplittableRandom r, org.orekit.frames.Frame f) {
+        LOFType lof = LOFType.values()[r.nextInt(LOFType.values().length)];
+        Rotation q = new Rotation(StateChangeParity.kick(r, 1), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
+        return switch (r.nextInt(6)) {
+            case 0 -> new Laws(new FrameAlignedProvider(q, f), new Law(0, q));
+            case 1 -> new Laws(new NadirPointing(f, EventParity.earth), new Law(1, Rotation.IDENTITY));
+            case 2 -> new Laws(new BodyCenterPointing(f, EventParity.earth), new Law(2, Rotation.IDENTITY));
+            default -> new Laws(new LofOffset(f, lof), Law.of(new LofOffset(EventParity.gcrf, lof)));
+        };
+    }
+
+    /** A detector on both sides with what it does to the state. */
+    record Tied(String kind, Asked asked, Effect effect, int how, Vector3D[] add, double mass, double isp, Control3DVectorCostType cost, Laws law) {
+        Watch rust() { return new Watch(asked.rust(), effect); }
+
+        EventDetector java(int index, List<Event> log, boolean[] stopped, int[] changes) {
+            Response response = asked.response();
+            EventHandler told = new EventHandler() {
+                @Override public Action eventOccurred(SpacecraftState s, EventDetector d, boolean increasing) {
+                    log.add(new Event(0, index, s.getDate(), increasing ? Change.INCREASING : Change.DECREASING));
+                    if (log.size() > EVENTS) throw new Endless();
+                    boolean stop = response == Response.STOP || response == (increasing ? Response.STOP_ON_INCREASING : Response.STOP_ON_DECREASING);
+                    if (!stop) return Action.CONTINUE;
+                    if (how > 0 && ++changes[0] > MOST) throw new Endless();
+                    stopped[0] |= how == 0;
+                    return switch (how) { case 1 -> Action.RESET_DERIVATIVES; case 2 -> Action.RESET_STATE; default -> Action.STOP; };
+                }
+                @Override public SpacecraftState resetState(EventDetector d, SpacecraftState old) {
+                    if (how != 2) return old;
+                    PVCoordinates pv = old.getPVCoordinates();
+                    Orbit o = new CartesianOrbit(new PVCoordinates(pv.getPosition().add(add[0]), pv.getVelocity().add(add[1])), old.getFrame(), old.getDate(), old.getOrbit().getMu());
+                    return new SpacecraftState(o, old.getAttitude()).withMass(old.getMass() + mass);
+                }
+            };
+            EventDetector d = asked.both().java().apply(told);
+            return how == 3 ? new ImpulseManeuver(d, law == null ? null : law.java, ImpulseProvider.of(add[1]), isp, cost) : d;
+        }
+    }
+
+    static Tied tied(SplittableRandom r, Pair s, Satellite seen, List<Satellite> others, AbsoluteDate from, AbsoluteDate to, String kind, boolean calm) {
+        Asked a = EventParity.asked(r, seen, others, from, to, kind);
+        int how = switch (r.nextInt(10)) { case 0, 1, 2 -> 0; case 3 -> 1; case 4 -> 2; default -> 3; };
+        if (how > 0 && r.nextBoolean()) a = new Asked(a.kind(), a.world(), a.both(), Response.STOP);
+        // changes that leave most orbits where the models work
+        double size = Math.pow(10, -3 + (calm ? 4.5 : 6) * r.nextDouble()), isp = 50 + 400 * r.nextDouble(), mass = r.nextInt(3) == 0 ? 0 : -10 * r.nextDouble();
+        Vector3D[] add = {r.nextBoolean() ? Vector3D.ZERO : StateChangeParity.kick(r, 100 * size), StateChangeParity.kick(r, size)};
+        Laws law = r.nextInt(3) == 0 ? null : law(r, s.java().getFrame());
+        var cost = Control3DVectorCostType.values()[r.nextInt(3)];
+        Effect effect = switch (how) {
+            case 0 -> Effect.NONE;
+            case 1 -> Effect.RESTART;
+            case 2 -> Effect.add(add[0], add[1], mass);
+            default -> Effect.impulse(add[1], isp, cost, law == null ? null : law.rust);
+        };
+        return new Tied(kind, a, effect, how, add, mass, isp, cost, law);
+    }
+
+    static final class Count { final LongAdder cases = new LongAdder(), propagations = new LongAdder(), events = new LongAdder(), changes = new LongAdder(), impulses = new LongAdder(), stops = new LongAdder(),
+        failed = new LongAdder(), refused = new LongAdder(), endless = new LongAdder(), states = new LongAdder(), bad = new LongAdder(); String first; }
+
+    static synchronized void bad(Count n, String text) { n.bad.increment(); if (n.first == null) n.first = text; if (EventParity.VERBOSE) System.out.println("  " + text); }
+
+    /** A propagation in Orekit. */
+    record Way(List<Event> events, SpacecraftState end, String error, boolean endless) { }
+
+    static Way java(AbstractAnalyticalPropagator p, List<Tied> ties, AbsoluteDate from, AbsoluteDate to, Count n) {
+        List<Event> log = new ArrayList<>();
+        boolean[] stopped = {false};
+        int[] changes = {0};
+        try {
+            p.clearEventsDetectors();
+            ((Patient) p.getAttitudeProvider()).states[0] = 0;
+            for (int i = 0; i < ties.size(); i++) p.addEventDetector(ties.get(i).java(i, log, stopped, changes));
+            SpacecraftState end = from == null ? p.propagate(to) : p.propagate(from, to);
+            if (stopped[0]) log.add(new Event(0, log.getLast().detector(), end.getDate(), Change.STOPPED));
+            n.changes.add(changes[0]);
+            return new Way(log, end, null, false);
+        } catch (Endless e) { return new Way(log, null, null, true); }
+        catch (RuntimeException e) {
+            // inside the Earth the limb that Orekit looks for is missing
+            if (!StateChangeParity.known(e) && !(e instanceof OrekitInternalError) && !(e instanceof NullPointerException)) throw e;
+            if (EventParity.ONE >= 0) { e.printStackTrace(); }
+            // the search for a root hides what happened
+            Throwable cause = e;
+            while (cause.getCause() != null) cause = cause.getCause();
+            // for its attitude Orekit computes how the elements change, which some orbits do not allow, and to give a navigation satellite
+            // another state it needs an attitude with derivatives, also from laws that cannot give one for that orbit
+            List<StackTraceElement> where = List.of(cause.getStackTrace());
+            boolean attitude = where.stream().anyMatch(s -> s.getMethodName().equals("nonKeplerianAcceleration"))
+                || where.stream().anyMatch(s -> s.getClassName().contains("FieldGnssPropagator")) && where.stream().anyMatch(s -> s.getClassName().startsWith("org.orekit.attitudes."));
+            return new Way(log, null, attitude ? ATTITUDE : String.valueOf(cause.getMessage()), cause instanceof Endless);
+        }
+    }
+
+    /** The satellite as the detectors of EventParity know it, which use states moved on in two-body motion only where Rust can do that. */
+    static Satellite seen(Pair s) {
+        boolean moves = s.model() == Model.TLE;
+        if (s.model() == Model.KEPLER) { Orbit o = s.java().propagateOrbit(s.start()); moves = (o.getType() == OrbitParamsType.CARTESIAN || o.getType() == OrbitParamsType.KEPLERIAN) && !o.hasNonKeplerianAcceleration(); }
+        return new Satellite(s.model() == Model.TLE ? Motion.TLE : moves ? Motion.KEPLER : Motion.BROUWER_LYDDANE, null, null);
+    }
+
+    static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name) throws Exception {
+        AbsoluteDate wanted = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3));
+        Pair s = StateChangeParity.pair(t.ctx(), model, r, message, utc, wanted, true);
+        Satellite seen = seen(s);
+        Laws law = law(r, s.java().getFrame());
+        try { s.java().setAttitudeProvider(new Patient(law.java, new int[1])); s.java().basicPropagate(s.start()); }
+        catch (OrekitException | org.hipparchus.exception.MathRuntimeException e) { n.refused.increment(); s.rust().close(); return; }
+        Motion other = Motion.values()[r.nextInt(2)];
+        List<Satellite> others = Stream.generate(() -> EventParity.satellite(r, other, null)).limit(2).toList();
+        StringBuilder story = new StringBuilder(name + ", " + law.rust);
+        List<AbsoluteDate> met = new ArrayList<>(List.of(s.start()));
+        n.cases.increment();
+        try (RustFlights rust = s.rust(); Arena arena = Arena.ofConfined(); Models o = Models.of(t.ctx(), arena, others)) {
+            Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(o.fleet()).with(law.rust);
+            AbsoluteDate last = s.start();
+            for (int k = 1 + r.nextInt(3); k > 0; k--) {
+                // from where it is, from an event or a change, or from elsewhere
+                AbsoluteDate from = switch (r.nextInt(4)) { case 0 -> met.get(r.nextInt(met.size())); case 1 -> s.start().shiftedBy(30000 * (r.nextDouble() - 0.5)); default -> null; };
+                AbsoluteDate begin = from == null ? last : from;
+                AbsoluteDate to = r.nextInt(4) == 0 ? met.get(r.nextInt(met.size())) : begin.shiftedBy((r.nextInt(3) == 0 ? -1 : 1) * new double[] {12345.678, 30000, 86400}[r.nextInt(8) == 0 ? 2 : r.nextInt(2)]);
+                List<Tied> ties = new ArrayList<>();
+                List<String> usual = List.of("node", "apside", "altitude", "date", "dates", "latitude"), all = List.copyOf(EventParity.KINDS.keySet());
+                boolean calm = r.nextInt(4) > 0;
+                for (int i = 1 + r.nextInt(4); i > 0; i--) {
+                    String kind = r.nextBoolean() ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new World(r, seen, others, null, null, null, null, null), all);
+                    if (kind.equals("later or earlier") && !EventParity.shifts(seen.motion())) continue;
+                    ties.add(tied(r, s, seen, others, begin, to, kind, calm));
+                    // two at one date: the same detector with another effect
+                    if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = tied(r, s, seen, others, begin, to, kind, calm); ties.add(new Tied(a.kind, a.asked, b.effect, b.how, b.add, b.mass, b.isp, b.cost, b.law)); }
+                    // an impulse exactly at the start
+                    if (r.nextInt(12) == 0) { Tied a = tied(r, s, seen, others, begin, to, "date", calm); World w = a.asked.world();
+                        Both b = new Both(h -> new org.orekit.propagation.events.SingleDateDetector(new org.orekit.propagation.events.functions.SingleDateEventFunction(begin), w.s(), h), Measure.date(begin));
+                        ties.add(new Tied("start", new Asked("start", w, b, Response.STOP), a.effect, a.how, a.add, a.mass, a.isp, a.cost, a.law)); }
+                }
+                story.append("\n  from ").append(from == null ? "there, " : "").append(begin.durationFrom(s.start())).append(" to ").append(to.durationFrom(s.start())).append(" s: ");
+                for (Tied x : ties) story.append(x.kind).append(' ').append(x.asked.response()).append(" -> ").append(List.of("nothing", "restart", "new state", "impulse").get(x.how)).append("; ");
+                Way want = java(s.java(), ties, from, to, n);
+                // Orekit cannot give a navigation satellite that points to the ground another state (finding F75)
+                boolean ground = model == Model.NAVIGATION && law.java instanceof GroundPointing && want.error != null && want.error.contains("larger than the maximum");
+                if (ground || ATTITUDE.equals(want.error) || EventParity.refused(law.java, want.error)) { n.refused.increment(); return; }
+                if (want.endless) { n.endless.increment(); return; }
+                n.propagations.increment();
+                Flown got;
+                try { got = rust.run(scene, List.of(ties.stream().map(Tied::rust).toList()), from == null ? null : List.of(from), List.of(to), false, 1); }
+                catch (IllegalArgumentException e) { bad(n, story + "refused by Rust"); return; }
+                boolean failed = !got.events().isEmpty() && got.events().getLast().change() == Change.FAILED;
+                if (want.end == null || failed) {
+                    n.failed.increment();
+                    if ((want.end == null) != failed) bad(n, story + "\n  java: " + (want.end == null ? want.error : "fine") + ", rust: " + (failed ? "failed at " + got.events().getLast().date().durationFrom(s.start()) : "fine"));
+                    return;
+                }
+                n.events.add(want.events.size());
+                for (Event e : want.events) { met.add(e.date()); if (e.change() == Change.STOPPED) n.stops.increment(); }
+                for (Event e : want.events) if (ties.get(e.detector()).how == 3) n.impulses.increment();
+                if (!want.events.equals(got.events())) { bad(n, story + EventParity.describe(want.events, got.events())); return; }
+                End end = got.ends().getFirst();
+                double[] a = Arrays.copyOf(KeplerParity.state(want.end.getPVCoordinates()), 7), b = Arrays.copyOf(KeplerParity.state(end.state()), 7);
+                a[6] = want.end.getMass(); b[6] = end.mass();
+                boolean same = end.date().equals(want.end.getDate());
+                for (int i = 0; i < 7; i++) same &= MathParity.same(a[i], b[i]);
+                n.states.increment();
+                if (!same) { bad(n, story + "\n  at the end\n  java=" + want.end.getDate().durationFrom(s.start()) + " " + Arrays.toString(a) + "\n  rust=" + end.date().durationFrom(s.start()) + " " + Arrays.toString(b)); return; }
+                last = want.end.getDate();
+                List<AbsoluteDate> dates = new ArrayList<>();
+                for (int j = 0; j < DATES; j++) dates.add(j % 2 == 0 ? met.get(r.nextInt(met.size())) : s.start().shiftedBy(80000 * (r.nextDouble() - 0.5)));
+                MemorySegment out = arena.allocate(56L * DATES, 8);
+                rust.states(t.ctx(), RustTles.epochs(arena, dates), DATES, out, 1);
+                for (int j = 0; j < DATES; j++) {
+                    double[] x = StateChangeParity.seen(s.java(), dates.get(j)), y = out.asSlice(56L * j, 56).toArray(JAVA_DOUBLE);
+                    n.states.increment();
+                    for (int i = 0; i < 7; i++) if (!MathParity.same(x[i], y[i]) && !(Double.isNaN(x[0]) && Double.isNaN(y[0]))) {
+                        bad(n, story + "\n  after that at " + dates.get(j).durationFrom(s.start()) + "\n  java=" + Arrays.toString(x) + "\n  rust=" + Arrays.toString(y));
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path data = Setup.orekitData();
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
+        String only = args.length > 1 ? args[1] : "";
+        long series = args.length > 2 ? Long.parseLong(args[2]) : 0, bad = 0;
+        EventParity.frames();
+        StateChangeParity.strict = true;
+        StateChangeParity.gcrf = EventParity.gcrf; StateChangeParity.teme = EventParity.teme; StateChangeParity.itrf = GnssParity.itrf = EventParity.itrf;
+        TimeScale utc = TimeScalesFactory.getUTC();
+        EventParity.epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, utc);
+        try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
+            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
+            EventParity.Tools t = new EventParity.Tools(ctx, planets);
+            for (Model model : Model.values()) {
+                if (model == Model.NAVIGATION_EME2000 || !model.name().startsWith(only)) continue;
+                Count n = new Count();
+                long began = System.nanoTime();
+                int own = model == Model.NAVIGATION ? Math.max(1, cases / 4) : cases;
+                var messages = IntStream.range(0, own).mapToObj(i -> model == Model.NAVIGATION ? near(i, series) : null).toList();
+                IntStream.range(EventParity.ONE < 0 ? 0 : EventParity.ONE, EventParity.ONE < 0 ? own : EventParity.ONE + 1).parallel().forEach(i -> {
+                    long since = System.nanoTime();
+                    try { one(t, model, new SplittableRandom(1_000_003L * (model.ordinal() + 10) + i + 1_000_000_007L * series), messages.get(i), utc, n, "case " + i); }
+                    catch (Exception | Error e) { synchronized (n) { if (n.first == null) e.printStackTrace(); } bad(n, "case " + i + ": " + e); }
+                    if (System.nanoTime() - since > 2e10) System.out.printf("INFO case %d of %s took %.1f s%n", i, model, (System.nanoTime() - since) / 1e9);
+                });
+                bad += n.bad.sum();
+                System.out.printf("%-4s %s: %,d satellites, %,d propagations (%,d failed, %,d stopped), %,d events, %,d changes of the state (%,d events with impulses), %,d states; left out %,d for their attitude and %,d without end; %,d differ, %.1f s%n%s",
+                    n.bad.sum() == 0 ? "PASS" : "FAIL", model, n.cases.sum(), n.propagations.sum(), n.failed.sum(), n.stops.sum(), n.events.sum(), n.changes.sum(), n.impulses.sum(), n.states.sum(), n.refused.sum(), n.endless.sum(), n.bad.sum(),
+                    (System.nanoTime() - began) / 1e9, n.bad.sum() == 0 ? "" : "  first: " + n.first + "\n");
+            }
+        }
+        System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
+        System.exit(bad == 0 ? 0 : 1);
+    }
+
+    /** A message with the reference date where the planets are known. */
+    static org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> near(int i, long series) {
+        SplittableRandom r = new SplittableRandom(i + 7919 * series);
+        GNSSDate toe = new GNSSDate(2253, 432000 + 14400 * r.nextInt(12), org.orekit.gnss.SatelliteSystem.GPS);
+        double e = r.nextInt(3) == 0 ? 0.6 * r.nextDouble() : 0.02 * r.nextDouble();
+        KeplerianOrbit o = new KeplerianOrbit(2.6e7 + 2e6 * r.nextDouble(), e, r.nextDouble() * 3, 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN, FramesFactory.getGCRF(), toe.getDate(), 3.986005e14);
+        double[] v = {0.1, 1e-9, 1e-14, 1e-10, 1e-8, 1e-5, 1e-5, 300, 300, 1e-7, 1e-7};
+        for (int k = 0; k < v.length; k++) v[k] *= r.nextBoolean() ? 0 : 2 * r.nextDouble() - 1;
+        return new org.orekit.propagation.analytical.gnss.data.GPSLegacyNavigationMessage(org.orekit.data.DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, o, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10],
+            0, 0, 0, 0, toe, toe, 1, 1, 2, 0, 4, 0, 0);
+    }
+}

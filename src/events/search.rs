@@ -103,7 +103,7 @@ impl<'a> Satellite<'a> {
         self.search.fleet.at(self.index, date, &mut self.cursor).unwrap_or_else(|| {
             if self.broken.get().is_none() { self.broken.set(Some(date)); }
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-            Place { p: nan, v: nan, a: None, orbit: None }
+            Place { p: nan, v: nan, a: None, orbit: None, paired: None }
         })
     }
 

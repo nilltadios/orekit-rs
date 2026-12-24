@@ -212,6 +212,8 @@ impl<T: Clock> EventState<T> {
             at = after;
         }
         if after.1 == 0.0 || (after.1 > 0.0) == self.positive { return Ok(false); }
+        // here too the reference gives up
+        if before.1.is_nan() { return Err(Lost(before.0)); }
         self.pending = Some(Pending { t: before.0, stop: if before.1 == 0.0 { before.0 } else { after.0 }, after, increasing: !self.positive });
         Ok(true)
     }

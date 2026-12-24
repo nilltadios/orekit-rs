@@ -30,6 +30,8 @@ public final class StateChangeParity {
     static final double[] C = AnalyticalParity.C;
     static final int DATES = 12;
     static Frame gcrf, teme, itrf;
+    /** Orekit goes on with states that are not numbers where its search for the elements of a navigation satellite fails, and then looks for events for ever: stops that. */
+    static boolean strict = false;
 
     enum Model { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, NAVIGATION_EME2000 }
 
@@ -74,7 +76,11 @@ public final class StateChangeParity {
     static SpacecraftState state(Orbit o, double mass) { return new SpacecraftState(o, law(o.getFrame()).getAttitude(o, o.getDate(), o.getFrame())).withMass(mass); }
 
     static Pair pair(RustContext ctx, Model model, SplittableRandom r, GNSSOrbitalElements<?> message, TimeScale utc) {
-        AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(86400 * 300 * r.nextDouble());
+        return pair(ctx, model, r, message, utc, AbsoluteDate.J2000_EPOCH.shiftedBy(86400 * 300 * r.nextDouble()), false);
+    }
+
+    /** From a date, which two-line elements only have if they are {@code near} it. */
+    static Pair pair(RustContext ctx, Model model, SplittableRandom r, GNSSOrbitalElements<?> message, TimeScale utc, AbsoluteDate date, boolean near) {
         double mass = r.nextInt(4) == 0 ? 1000 : 1 + 5000 * r.nextDouble(), m2 = r.nextBoolean() ? 0 : Math.pow(10, -15 + 3 * r.nextDouble());
         while (true) {
             Orbit o = orbit(r, model, date);
@@ -86,7 +92,7 @@ public final class StateChangeParity {
                     case ECKSTEIN_HECHLER -> new Pair(model, new EcksteinHechlerPropagator(o, law(gcrf), mass, RADIUS, MU, C[0], C[1], C[2], C[3], C[4]),
                         RustFlights.ecksteinHechler(List.of(state(o, mass)), RADIUS, MU, C[0], C[1], C[2], C[3], C[4]), date);
                     case TLE -> {
-                        TLE t = Satellites.random(1 + r.nextInt(7), r, utc);
+                        TLE t = near ? Satellites.random(1 + r.nextInt(7), r, utc, date) : Satellites.random(1 + r.nextInt(7), r, utc);
                         try (RustTles tles = new RustTles(ctx, List.of(t))) { yield new Pair(model, TLEPropagator.selectExtrapolator(t, law(teme), mass, teme), RustFlights.of(tles, new double[] {mass}), t.getDate()); }
                     }
                     default -> {
@@ -100,7 +106,13 @@ public final class StateChangeParity {
 
     @SuppressWarnings("unchecked")
     static <O extends GNSSOrbitalElements<O>> AbstractAnalyticalPropagator navigation(GNSSOrbitalElements<?> m, Frame inertial, double mass) {
-        return new org.orekit.propagation.analytical.gnss.GNSSPropagator<>((O) m, inertial, itrf, law(inertial), mass);
+        return new org.orekit.propagation.analytical.gnss.GNSSPropagator<>((O) m, inertial, itrf, law(inertial), mass) {
+            @Override public Orbit propagateOrbit(AbsoluteDate date) {
+                Orbit o = super.propagateOrbit(date);
+                if (strict && Double.isNaN(o.getPVCoordinates().getPosition().getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "no elements for the new state");
+                return o;
+            }
+        };
     }
 
     /** Position, velocity and mass; NaN where Orekit throws. */
@@ -178,6 +190,8 @@ public final class StateChangeParity {
         double size = Math.pow(10, -6 + 8.5 * r.nextDouble());
         double mu = s.model != Model.TLE && r.nextInt(4) == 0 ? Constants.WGS84_EARTH_MU : now.getOrbit().getMu();
         Vector3D v = pv.getVelocity().add(kick(r, size)), p = r.nextInt(3) == 0 ? pv.getPosition().add(kick(r, size)) : pv.getPosition();
+        // almost straight up or down, where rounding decides whether the orbit is closed
+        if (s.model.ordinal() > 3 && r.nextInt(8) == 0) return state(new CartesianOrbit(new TimeStampedPVCoordinates(d, p, p.scalarMultiply((r.nextDouble() - 0.5) * 3000 / p.getNorm()).add(kick(r, Math.pow(10, -9 + 9 * r.nextDouble())))), frame, mu), mass);
         // sometimes with the acceleration that other forces give
         Vector3D a = r.nextInt(3) > 0 ? Vector3D.ZERO : p.scalarMultiply(-mu / Math.pow(p.getNorm(), 3)).add(kick(r, Math.pow(10, -8 + 6 * r.nextDouble())));
         Orbit o = new CartesianOrbit(new TimeStampedPVCoordinates(d, p, v, a), frame, mu);

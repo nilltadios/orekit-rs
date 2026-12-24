@@ -157,7 +157,8 @@ impl Measure {
                 seen(p.delta(), air) - mask.elevation(if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth })
             }
             Self::Culmination(station) => {
-                let (p, v) = s.station_motion(station).position_velocity(s.at.p, s.at.v);
+                let (p, v) = s.at.motion();
+                let (p, v) = s.station_motion(station).position_velocity(p, v);
                 elevation_rate(p, v)
             }
             Self::Night { station, sun, dusk, air } => dusk - seen(s.station(station).elevation(s.object(sun, Frame::Own)), air),
@@ -177,8 +178,9 @@ impl Measure {
                 limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v)))
             }
             Self::Alignment { with, angle } => {
-                let a = s.at.p.normalize();
-                let b = s.at.p.cross(s.at.v).cross(a).normalize();
+                let (p, v) = s.at.motion();
+                let a = p.normalize();
+                let b = p.cross(v).cross(a).normalize();
                 let (sin, cos) = sin_cos(*angle);
                 let (x, y) = (Vector3::combine([cos, sin], [a, b]), Vector3::combine([sin, -cos], [a, b]));
                 let q = s.object(with, Frame::Own);

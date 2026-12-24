@@ -1,13 +1,17 @@
 //! Satellites on analytical models whose states change on the way.
+use super::events::{grids, hand_over, EventRow, Reader, Watcher};
 use super::gnss::broadcasts;
+use super::maneuvers::attitude;
 use super::Context;
 use crate::analytical::flight::{Flight, State, Theory};
 use crate::analytical::{spread, Rejected, Zonal};
+use crate::ellipsoid::Ellipsoid;
+use crate::events::{fly_all, Effect, Scene, Search, Watch};
 use crate::gnss::partials::Inertial;
 use crate::gnss::Broadcast;
 use crate::math::Vector3;
 use crate::orbits::Orbit;
-use crate::propagation::Variables;
+use crate::propagation::{Cost, Variables};
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
@@ -98,4 +102,71 @@ pub unsafe extern "C" fn orekit_rs_flights_states(ctx: &Context, flights: &Vec<F
     spread(flights, out, m, threads.max(1) as usize, |flight, out| {
         flight.states(dates, &ctx.earth, out);
     });
+}
+
+impl Reader<'_> {
+    fn effect(&mut self, ellipsoid: Ellipsoid) -> Option<Option<Effect>> {
+        Some(match self.int()? {
+            0 => None,
+            1 => Some(Effect::Restart),
+            2 => Some(Effect::Add { position: self.vector()?, velocity: self.vector()?, mass: self.double()? }),
+            3 => {
+                let (delta_v, isp, cost) = (self.vector()?, self.double()?, *Cost::ALL.get(usize::try_from(self.int()?).ok()?)?);
+                let own = if self.flag()? {
+                    let id = i32::try_from(self.int()?).ok()?;
+                    Some(attitude(id, &[self.double()?, self.double()?, self.double()?, self.double()?], ellipsoid)?)
+                } else { None };
+                Some(Effect::Impulse { delta_v, isp, cost, attitude: own })
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// Where a propagation ended: its date, state and mass, NaN after a failure.
+#[repr(C)]
+pub struct End { date: Epoch, state: [f64; 7] }
+
+/// Propagates every satellite to its date in `to`, from its date in `from` or, if that is null, from where it is. The list in `watcher` holds for each
+/// satellite the number of its detectors and these, each followed by what it does to the state: see `Reader::effect`. `fast` interpolates the slow motions of the
+/// frames. The rest is as for `orekit_rs_events_find`.
+/// # Safety
+/// The pointers in `watcher` must point to what the numbers next to them say; `from`, `to` and `ends` to an item for each satellite.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<Flight>, watcher: &Watcher, from: *const Epoch, to: *const Epoch, fast: i32,
+    ends: *mut End, threads: i32, count: &mut i64) -> *mut EventRow {
+    let n = flights.len();
+    let (to, ends) = unsafe { (slice::from_raw_parts(to, n), slice::from_raw_parts_mut(ends, n)) };
+    let from = (!from.is_null()).then(|| unsafe { slice::from_raw_parts(from, n) });
+    let starts = || flights.iter().enumerate().map(|(i, f)| from.map_or(f.start, |d| d[i])).chain(to.iter().copied());
+    let (Some(first), Some(last)) = (starts().min(), starts().max()) else { return hand_over(Vec::new(), count) };
+    let (orbits, tables) = (unsafe { watcher.others.orbits() }, grids(fast != 0, first, last));
+    let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &tables, &orbits) }) else { return std::ptr::null_mut() };
+    let mut reader = Reader::new(code, scene.ellipsoid);
+    let (mut watches, mut owned) = (Vec::new(), Vec::with_capacity(n));
+    for _ in 0..n {
+        let Some(own) = reader.list(|r| Some(Watch { detector: r.detector()?, effect: r.effect(scene.ellipsoid)? })) else { return std::ptr::null_mut() };
+        owned.push(watches.len()..watches.len() + own.len());
+        watches.extend(own);
+    }
+    if !reader.at_end() { return std::ptr::null_mut(); }
+    // usually hundreds of dates are checked for each satellite and day
+    let quick = scene.grids.is_none() && Search::quick(&ctx.earth, 30 * watches.len(), last.since(first));
+    let rough_tables = grids(quick, first, last);
+    let rough = rough_tables.as_ref().map(|g| Scene { grids: Some(g), ..scene });
+    let mut rows = Vec::new();
+    for (i, (flown, end)) in fly_all(flights, &scene, rough.as_ref(), &watches, &owned, from, to, threads.max(1) as usize).into_iter().zip(ends).enumerate() {
+        match flown {
+            Ok(f) => {
+                rows.extend(f.found.iter().map(|f| EventRow { satellite: i as i64, detector: f.detector as i64, date: f.date, change: f.change as i64 }));
+                *end = End { date: f.end.date, state: f.end.row() };
+            }
+            Err(date) => {
+                rows.push(EventRow { satellite: i as i64, detector: 0, date, change: -1 });
+                *end = End { date, state: [f64::NAN; 7] };
+            }
+        }
+    }
+    hand_over(rows, count)
 }

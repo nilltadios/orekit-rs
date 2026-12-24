@@ -58,13 +58,26 @@ impl Shape {
 }
 
 /// Which shape was used from which date on. Like Orekit, it forgets all but the latest hundred.
-struct History { forward: bool, latest: Option<Epoch>, changes: std::collections::VecDeque<(Option<Epoch>, Shape)> }
+struct History {
+    forward: bool,
+    latest: Option<Epoch>,
+    changes: std::collections::VecDeque<(Option<Epoch>, Shape)>,
+    /// The shape used last, if that was for a rough value. When the true value at the same date follows, it must have the same shape: Orekit
+    /// asks only once, and after a restart it may answer differently the second time.
+    guessed: Option<(Epoch, Shape)>,
+}
 
 impl History {
-    fn new(forward: bool) -> Self { Self { forward, latest: None, changes: [(None, Shape::Unset)].into() } }
+    fn new(forward: bool) -> Self { Self { forward, latest: None, changes: [(None, Shape::Unset)].into(), guessed: None } }
     fn current(&self) -> Shape { self.changes.back().map_or(Shape::Unset, |c| c.1) }
 
-    fn apply(&mut self, date: Epoch, g: f64, next: impl FnOnce(Shape) -> Shape) -> f64 {
+    fn apply(&mut self, date: Epoch, g: f64, rough: bool, next: impl FnOnce(Shape) -> Shape) -> f64 {
+        let shape = self.guessed.take().filter(|&(t, _)| t == date && !rough).map_or_else(|| self.shape(date, next), |(_, shape)| shape);
+        if rough { self.guessed = Some((date, shape)); }
+        shape.of(g)
+    }
+
+    fn shape(&mut self, date: Epoch, next: impl FnOnce(Shape) -> Shape) -> Shape {
         let before = |a: Epoch, b: Epoch| if self.forward { a < b } else { b < a };
         if self.latest.is_none_or(|t| before(t, date)) {
             let shape = next(self.current());
@@ -73,11 +86,11 @@ impl History {
                 if self.changes.len() > 100 { self.changes.pop_front(); }
             }
             self.latest = Some(date);
-            return shape.of(g);
+            return shape;
         }
         // before the oldest change that is remembered its shape still holds
         let known = self.changes.iter().rev().find(|c| c.0.is_none_or(|t| !before(date, t))).or(self.changes.front());
-        known.map_or(0.0, |c| c.1.of(g))
+        known.map_or(Shape::Unset, |c| c.1)
     }
 }
 
@@ -133,18 +146,18 @@ impl<'a> Live<'a> {
             (Measure::Slope { increasing, .. }, Memory::Slope(history)) => {
                 let g = part(0, s);
                 if unsure(g) { return g; }
-                history.apply(s.date, g, |shape| shape.for_slope(g, *increasing, self.forward))
+                history.apply(s.date, g, s.rough, |shape| shape.for_slope(g, *increasing, self.forward))
             }
             (Measure::Enabled { .. }, Memory::Enabled(history, before)) => {
                 let g = part(0, s);
                 let when = part(1, s);
                 if unsure(g) || unsure(when) { return f64::NAN; }
-                filtered(history, before, s.date, g, when > 0.0)
+                filtered(history, before, s.date, g, s.rough, when > 0.0)
             }
             (Measure::LongitudeCrossing(longitude), Memory::Enabled(history, before)) => {
                 let g = Measure::Longitude(*longitude).at(s);
                 if unsure(g) || s.rough && (g.abs() - 0.5 * PI).abs() < Measure::DOUBT { return f64::NAN; }
-                filtered(history, before, s.date, g, g.abs() < 0.5 * PI)
+                filtered(history, before, s.date, g, s.rough, g.abs() < 0.5 * PI)
             }
             (Measure::Dates(dates), Memory::Dates(k)) => dates.value(s.date, k),
             (Measure::Angle(_), _) if s.rough => f64::NAN,
@@ -185,12 +198,12 @@ impl<'a> Live<'a> {
     }
 }
 
-fn filtered(history: &mut History, before: &mut f64, date: Epoch, g: f64, enabled: bool) -> f64 {
+fn filtered(history: &mut History, before: &mut f64, date: Epoch, g: f64, rough: bool, enabled: bool) -> f64 {
     if before.is_nan() { *before = g; }
     let new = history.latest.is_none_or(|t| if history.forward { t < date } else { date < t });
     let last = *before;
     if new { *before = g; }
-    history.apply(date, g, |shape| shape.for_state(last, enabled))
+    history.apply(date, g, rough, |shape| shape.for_state(last, enabled))
 }
 
 impl Unrolled {
@@ -222,7 +235,7 @@ impl View<'_> {
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
         let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
         let (p, v) = moved.unwrap_or_else(|| { let nan = self.fail(); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
-        look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit }, ..*self })
+        look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit, paired: None }, ..*self })
     }
 }
 

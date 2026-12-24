@@ -4,16 +4,20 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
 import java.util.stream.*;
+import org.hipparchus.geometry.euclidean.threed.*;
+import org.orekit.forces.maneuvers.Control3DVectorCostType;
 import org.orekit.orbits.*;
 import org.orekit.propagation.SpacecraftState;
 import org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements;
+import org.orekit.rust.RustEvents.*;
 import org.orekit.time.*;
+import org.orekit.utils.PVCoordinates;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Satellites on analytical models whose states change on the way: KeplerianPropagator, BrouwerLyddanePropagator, EcksteinHechlerPropagator, TLEPropagator and
- * GNSSPropagator with resetInitialState and resetIntermediateState. Two-line elements move in TEME, navigation
+ * GNSSPropagator with resetInitialState, resetIntermediateState, ImpulseManeuver and event handlers that change the state. Two-line elements move in TEME, navigation
  * satellites in GCRF or EME2000, the others in the inertial frame of their states.
  */
 public final class RustFlights implements AutoCloseable {
@@ -23,6 +27,8 @@ public final class RustFlights implements AutoCloseable {
     private static final MethodHandle FREE = Native.bind("orekit_rs_flights_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle RESET = Native.bind("orekit_rs_flights_reset", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_flights_states", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle RUN = Native.bind("orekit_rs_flights_run",
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
     private static final long ROW = 184;
 
     /** What a new state replaces: everything, or what comes after or before its date up to the next change. */
@@ -127,6 +133,54 @@ public final class RustFlights implements AutoCloseable {
     public void states(RustContext context, MemorySegment dates, long m, MemorySegment out, int threads) {
         if (dates.byteSize() < 16 * m || out.byteSize() < 56 * m * size) throw new IllegalArgumentException("buffer too small");
         try { STATES.invokeExact(context.handle, handle, m, dates, out, threads); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** What an event does to the state, where its detector would otherwise stop the propagation. */
+    public record Effect(long[] code) implements Part {
+        /** The propagation stops. */
+        public static final Effect NONE = new Effect(RustEvents.code(0));
+        /** The satellite goes on from the state it has, which the model takes as a new one: Action.RESET_DERIVATIVES. */
+        public static final Effect RESTART = new Effect(RustEvents.code(1));
+        /** Adds to position, velocity and mass in the frame of the satellite: a handler that returns such a state on a CartesianOrbit. */
+        public static Effect add(Vector3D position, Vector3D velocity, double mass) { return new Effect(RustEvents.code(2, position, velocity, mass)); }
+        /** ImpulseManeuver; attitude overrides the one of the scene unless it is null. */
+        public static Effect impulse(Vector3D deltaV, double isp, Control3DVectorCostType cost, RustManeuvers.Law attitude) {
+            if (attitude == null) return new Effect(RustEvents.code(3, deltaV, isp, cost, false));
+            Rotation q = attitude.rotation();
+            return new Effect(RustEvents.code(3, deltaV, isp, cost, true, attitude.id(), q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()));
+        }
+    }
+
+    public record Watch(Detector detector, Effect effect) implements Part {
+        @Override public long[] code() { return RustEvents.code(detector, effect); }
+    }
+
+    /** Where a satellite is at the end; NaN if the propagation broke down at that date. */
+    public record End(AbsoluteDate date, PVCoordinates state, double mass) { }
+    /** The events of each satellite in the order they were met, and where they are at the end. */
+    public record Flown(List<Event> events, List<End> ends) { }
+
+    /**
+     * Propagates every satellite, forwards or backwards, and changes its state at the events: propagate(start, target) or propagate(target) of Orekit's analytical
+     * propagators. The changes stay, and the next propagation starts where this one ended.
+     * @param watches the detectors of each satellite, in the order in which they are added to Orekit's propagator
+     * @param from null to go on from where the satellites are
+     * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
+     */
+    public Flown run(Scene scene, List<List<Watch>> watches, List<AbsoluteDate> from, List<AbsoluteDate> to, boolean fast, int threads) {
+        if (watches.size() != size || to.size() != size || from != null && from.size() != size) throw new IllegalArgumentException("lists of different length");
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment count = arena.allocate(JAVA_LONG), ends = arena.allocate(72L * size, 8);
+            long[] code = watches.stream().flatMapToLong(w -> LongStream.of(RustEvents.code(w))).toArray();
+            MemorySegment starts = from == null ? MemorySegment.NULL : RustTles.epochs(arena, from);
+            var found = (MemorySegment) RUN.invokeExact(scene.context().handle, handle, RustEvents.watcher(arena, scene, code), starts,
+                RustTles.epochs(arena, to), fast ? 1 : 0, ends, threads, count);
+            return new Flown(RustEvents.take(found, count), IntStream.range(0, size).mapToObj(i -> {
+                MemorySegment e = ends.asSlice(72L * i, 72);
+                double[] s = e.asSlice(16).toArray(JAVA_DOUBLE);
+                return new End(new AbsoluteDate(new TimeOffset(e.get(JAVA_LONG, 0), e.get(JAVA_LONG, 8))), new PVCoordinates(new Vector3D(s[0], s[1], s[2]), new Vector3D(s[3], s[4], s[5])), s[6]);
+            }).toList());
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     @Override public void close() {

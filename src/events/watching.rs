@@ -60,7 +60,7 @@ impl<'a> Watching<'a> {
             self.oldest = (k + 1) % self.skies.len();
             k
         });
-        let at = Place { p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), a, orbit: None };
+        let at = Place { p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), a, orbit: None, paired: None };
         let (scene, broken) = rough.map_or((self.scene, &self.broken), |scene| (scene, &self.ignored));
         (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: Frame::Gcrf, mu: self.mu, at, frozen: false, rough: rough.is_some(), broken }, &mut self.live)
     }

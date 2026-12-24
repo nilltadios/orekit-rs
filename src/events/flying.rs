@@ -1,0 +1,237 @@
+//! Propagation of satellites on analytical models whose state changes at events, such as by impulses: Orekit's
+//! `AbstractAnalyticalPropagator.propagate` with handlers that ask for `RESET_STATE`.
+use super::live::Live;
+use super::scene::{Frame, Place, Scene, Sky, View};
+use super::{Change, Detector, Found};
+use crate::analytical::flight::{Flight, State, Theory};
+use crate::attitude::Attitude;
+use crate::gnss::partials::Inertial;
+use crate::math::fast::exp;
+use crate::math::Vector3;
+use crate::orbits::{Keplerian, Orbit};
+use crate::propagation::events::{walk, At, EventState, Lost, Track};
+use crate::propagation::{Action, Cost, Event, Variables, G0};
+use crate::time::Epoch;
+use crate::tle::ResonanceCursor;
+use std::cell::Cell;
+use std::ops::Range;
+
+/// What an event does to the state.
+#[derive(Clone, Copy, Debug)]
+pub enum Effect {
+    /// The satellite goes on from the state it has, which the models still take as a new one (`RESET_DERIVATIVES`).
+    Restart,
+    /// Adds to the position (m), velocity (m/s) and mass (kg), in the inertial frame.
+    Add { position: Vector3, velocity: Vector3, mass: f64 },
+    /// Changes the velocity by `delta_v` (m/s) in the satellite frame (`ImpulseManeuver`), which a propagation backwards undoes. The
+    /// satellite is turned as [`Scene::attitude`] says, unless the impulse has its own `attitude`.
+    Impulse { delta_v: Vector3, isp: f64, cost: Cost, attitude: Option<Attitude> },
+}
+
+/// A detector and what happens where it would stop the propagation, which goes on then; `None` lets it stop.
+#[derive(Clone, Debug)]
+pub struct Watch { pub detector: Detector, pub effect: Option<Effect> }
+
+/// The events in the order they were met, and the state at the end.
+#[derive(Clone, Debug)]
+pub struct Flown { pub found: Vec<Found>, pub end: State }
+
+/// A date with what was computed for it.
+struct Instant { date: Epoch, state: Option<State>, sky: Sky }
+
+struct Course<'a> {
+    flight: &'a mut Flight,
+    scene: &'a Scene<'a>,
+    /// With interpolated frames, for finding signs quickly; the results are the same without it.
+    rough: Option<&'a Scene<'a>>,
+    watches: &'a [Watch],
+    live: Vec<Live<'a>>,
+    forward: bool,
+    cursor: ResonanceCursor,
+    recent: [Option<Instant>; 4],
+    rough_skies: [Option<Sky>; 4],
+    oldest: usize,
+    /// Where the motion model or a detector stopped working, and the same while looking for signs, which is of no consequence.
+    broken: Cell<Option<Epoch>>, ignored: Cell<Option<Epoch>>,
+    found: Vec<Found>,
+    number: usize,
+}
+
+impl<'a> Course<'a> {
+    /// The place of a date among the latest ones, with the state there.
+    fn instant(&mut self, date: Epoch) -> usize {
+        if let Some(k) = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date)) { return k; }
+        let (sky, scene) = (Sky::new(date), self.scene);
+        let state = self.flight.at(date, &mut self.cursor, |frame| if frame == Inertial::Gcrf { sky.itrf(scene).inverse() } else { frame.from_earth(scene.earth, date) });
+        if state.is_none() && self.broken.get().is_none() { self.broken.set(Some(date)); }
+        let k = self.oldest;
+        (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, sky }), self.rough.map(|_| Sky::new(date)));
+        self.oldest = (k + 1) % self.recent.len();
+        k
+    }
+
+    fn look(&self, k: usize, rough: bool) -> View<'_> {
+        let Some(Instant { date, state, sky }) = &self.recent[k] else { unreachable!() };
+        let own = if matches!(self.flight.theory(), Theory::Tle(_)) { Frame::Teme } else { Frame::Gcrf };
+        let (at, mu) = state.map_or((Place::NOWHERE, f64::NAN), |s| (Place::from(&s.orbit), s.orbit.mu));
+        let plain = View { scene: self.scene, sky, date: *date, own, mu, at, frozen: false, rough: false, broken: &self.broken };
+        match (self.rough, &self.rough_skies[k]) {
+            (Some(scene), Some(sky)) if rough => View { scene, sky, rough, broken: &self.ignored, ..plain },
+            _ => plain,
+        }
+    }
+
+    /// Changes the state at an event that has just occurred.
+    fn change(&mut self, date: Epoch, effect: &Effect) -> Option<()> {
+        let k = self.instant(date);
+        let old = self.recent[k].as_ref()?.state?;
+        let new = effect.applied(&old, &self.look(k, false), self.forward)?;
+        self.flight.reset_from(&new, self.forward, Some(self.scene.earth)).ok()?;
+        self.recent = [const { None }; 4];
+        for l in &mut self.live { l.restart(); }
+        Some(())
+    }
+}
+
+impl Place {
+    const NOWHERE: Self = { let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN); Self { p: nan, v: nan, a: None, orbit: None, paired: None } };
+}
+
+impl From<&Orbit> for Place {
+    fn from(orbit: &Orbit) -> Self {
+        let (p, v) = (orbit.position, orbit.velocity);
+        let plain = Self { p, v, a: None, orbit: None, paired: None };
+        if orbit.variables == Variables::Cartesian { return plain; }
+        // the same orbit made from its elements, which can fail for orbits that are nearly straight lines
+        let from_elements = orbit.shifted(0.0).map_or(Self::NOWHERE.p, |o| o.position);
+        let [a, e, i, perigee, node, anomaly] = orbit.values;
+        let elements = if let Variables::Keplerian(kind) = orbit.variables { Some(Keplerian { a, e, i, perigee, node, anomaly, kind }) } else { None };
+        Self { p: from_elements, a: Some(a), orbit: elements, paired: (from_elements != p).then_some(p), ..plain }
+    }
+}
+
+impl Effect {
+    /// The state after it; `None` if the variables of the orbit cannot describe that.
+    fn applied(&self, old: &State, view: &View, forward: bool) -> Option<State> {
+        let orbit = &old.orbit;
+        match *self {
+            Self::Restart => Some(*old),
+            Self::Add { position, velocity, mass } => {
+                let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu)?;
+                Some(State { orbit, mass: old.mass + mass, ..*old })
+            }
+            Self::Impulse { delta_v, isp, cost, attitude } => {
+                let rotation = match attitude {
+                    // Orekit shifts the orbit to its own date
+                    Some(attitude) => View { scene: &Scene { attitude, ..*view.scene }, frozen: true, at: Place::from(&orbit.shifted(0.0)?), ..*view }.attitude(),
+                    None => view.attitude(),
+                };
+                let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
+                let mass = old.mass * exp(-sign * cost.of(delta_v) / (G0 * isp));
+                Some(State { orbit: orbit.after_impulse(rotation.apply_inverse(delta_v))?, mass, ..*old })
+            }
+        }
+    }
+}
+
+impl Track for Course<'_> {
+    type Time = Epoch;
+    /// States are found when a function asks for them.
+    type State = ();
+    fn at(&mut self, t: Epoch) -> At<Epoch, ()> { (t, ()) }
+    fn switch(&mut self, event: usize, at: &At<Epoch, ()>) -> f64 {
+        let k = self.instant(at.0);
+        let mut live = std::mem::take(&mut self.live);
+        let g = live[event].value(&self.look(k, false));
+        self.live = live;
+        g
+    }
+    fn sign(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+        self.rough?;
+        let k = self.instant(at.0);
+        self.ignored.set(None);
+        let mut live = std::mem::take(&mut self.live);
+        let g = live[event].value(&self.look(k, true));
+        self.live = live;
+        (g.abs() > 0.0 && self.ignored.get().is_none()).then_some(g)
+    }
+    fn max_check(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+        let interval = &self.watches[event].detector.interval;
+        Some(interval.constant().unwrap_or_else(|| { let k = self.instant(at.0); interval.at(&self.look(k, false), self.forward) }))
+    }
+    fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
+        let (date, increasing) = self.live[event].told(at.0, increasing);
+        self.found.push(Found { satellite: self.number, detector: event, date, change: if increasing { Change::Increasing } else { Change::Decreasing } });
+        let action = self.watches[event].detector.response.to(increasing);
+        if action == Action::Stop && self.watches[event].effect.is_some() { Action::ResetDerivatives } else { action }
+    }
+}
+
+/// How often the state may change in one propagation. Orekit has no limit and never ends if an event comes back at once each time.
+const MOST_CHANGES: usize = 100_000;
+
+/// Whether these detectors can be used for a flight as it is now; the reason otherwise.
+fn check(flight: &Flight, watches: &[Watch]) -> Result<(), &'static str> {
+    if matches!(flight.theory(), Theory::Navigation(_, Inertial::Eme2000)) && !watches.is_empty() { return Err("events of navigation satellites need states in GCRF"); }
+    watches.iter().try_for_each(|w| w.detector.measure.check(flight.shifts()))
+}
+
+/// Propagates satellite `number` to a date, which may be earlier, and changes its state at events. After a failure, whose date is
+/// returned, the changes up to there remain, and the next propagation starts where this one did.
+pub fn fly(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, watches: &[Watch], from: Option<Epoch>, to: Epoch, number: usize) -> Result<Flown, Epoch> {
+    let from = from.unwrap_or(flight.start);
+    check(flight, watches).map_err(|_| from)?;
+    let forward = to >= from;
+    let mut course = Course { flight, scene, rough, watches, live: Vec::new(), forward, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
+        rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), number };
+    let k = course.instant(from);
+    course.live = watches.iter().map(|w| Live::new(&w.detector.measure, forward, Some(&course.look(k, false)))).collect();
+    let end = course.run(from, to).map_err(|Lost(date)| course.broken.get().unwrap_or(date))?;
+    let k = course.instant(end);
+    let state = course.recent[k].as_ref().and_then(|r| r.state);
+    let (Some(end), None) = (state, course.broken.get()) else { return Err(course.broken.get().unwrap_or(end)) };
+    let found = course.found;
+    flight.start = end.date;
+    Ok(Flown { found, end })
+}
+
+impl Course<'_> {
+    /// Returns where the propagation ends.
+    fn run(&mut self, mut from: Epoch, to: Epoch) -> Result<Epoch, Lost<Epoch>> {
+        let watches = self.watches;
+        let mut states: Vec<_> = watches.iter().map(|Watch { detector: d, .. }| EventState::new(
+            Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue }, self.forward, from)).collect();
+        for (i, s) in states.iter_mut().enumerate() { s.begin(i, &(from, ()), self)?; }
+        for _ in 0..MOST_CHANGES {
+            let mut occurred = Vec::new();
+            let Some((action, (date, ()))) = walk(&mut states, (from, ()), (to, ()), self, &mut occurred)? else { return Ok(to) };
+            let Some(last) = occurred.last() else { return Err(Lost(date)) };
+            if action == Action::Stop {
+                self.found.push(Found { satellite: self.number, detector: last.event, date, change: Change::Stopped });
+                return Ok(date);
+            }
+            // after a failure to get here the state is not the one of Orekit
+            if let (None, Some(effect)) = (self.broken.get(), &watches[last.event].effect) { self.change(date, effect).ok_or(Lost(date))?; } else { return Err(Lost(date)); }
+            from = date;
+        }
+        Err(Lost(from))
+    }
+}
+
+/// The same for many satellites, each with its own watches (`owned` gives their places) and its own date to go to.
+pub fn fly_all(flights: &mut [Flight], scene: &Scene, rough: Option<&Scene>, watches: &[Watch], owned: &[Range<usize>], from: Option<&[Epoch]>, to: &[Epoch], threads: usize)
+    -> Vec<Result<Flown, Epoch>> {
+    let mut out: Vec<Option<Result<Flown, Epoch>>> = vec![None; flights.len()];
+    let share = flights.len().div_ceil(threads.max(1)).max(1);
+    let work = |first: usize, flights: &mut [Flight], out: &mut [Option<Result<Flown, Epoch>>]| for (k, (flight, out)) in flights.iter_mut().zip(out).enumerate() {
+        let i = first + k;
+        *out = Some(fly(flight, scene, rough, &watches[owned[i].clone()], from.map(|f| f[i]), to[i], i));
+    };
+    std::thread::scope(|s| {
+        let mut parts = flights.chunks_mut(share).zip(out.chunks_mut(share)).enumerate();
+        let mine = parts.next();
+        for (n, (flights, out)) in parts { let work = &work; s.spawn(move || work(n * share, flights, out)); }
+        if let Some((_, (flights, out))) = mine { work(0, flights, out); }
+    });
+    out.into_iter().flatten().collect()
+}
