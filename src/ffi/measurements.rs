@@ -6,7 +6,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::ionosphere::Klobuchar;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
-use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
+use crate::measurements::{after_steps, is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, Clock, Correction, Kind, Link, Observer, OneWay, Satellite};
 use crate::time::Epoch;
 use crate::troposphere::Weather;
@@ -220,4 +220,18 @@ pub unsafe extern "C" fn orekit_rs_wind_up(ctx: &Context, radius: f64, flattenin
         angle = wind_up(t.ends.map(vector), dipoles, angle);
         unsafe { *out.add(i) = angle };
     }
+}
+
+/// Moves `n` satellites on elements that other forces change twice, see `after_steps`. Each has position, velocity, acceleration and two times with their derivatives. Not numbers where Orekit throws.
+/// # Safety
+/// `input` must point to `23n` doubles and `out` to `42n`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_after_steps(mu: f64, n: usize, input: *const [f64; 23], out: *mut [[f64; 7]; 6]) -> i32 {
+    let (input, out) = unsafe { (slice::from_raw_parts(input, n), slice::from_raw_parts_mut(out, n)) };
+    for (x, o) in input.iter().zip(out) {
+        let at = |i: usize| Vector3::new(x[i], x[i + 1], x[i + 2]);
+        let step = |i: usize| std::array::from_fn(|j| x[i + j]);
+        *o = after_steps(at(0), at(3), at(6), mu, &[step(9), step(16)]).unwrap_or([[f64::NAN; 7]; 6]);
+    }
+    0
 }

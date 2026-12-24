@@ -45,12 +45,13 @@ impl<const N: usize, const S: bool> Rated<N, S> {
         let inverse = b.v.inverse();
         Self { v: self.v * inverse, d: Gradient::combine([self.d, -self.v], [b.v, b.d]) * (inverse * inverse) }
     }
+    fn plus(self, b: f64) -> Self { Self { v: self.v.plus(b), ..self } }
 }
 
 impl<const N: usize> Timed for First<N> {
     fn constant(v: f64) -> Self { Self { v: number(v), d: Gradient::ZERO } }
     fn over(self, b: Self) -> Self { self.by(b) }
-    fn atan(self) -> Self { Self { v: Timed::atan(self.v), d: (self.v.square() + Gradient::ONE).inverse() * self.d } }
+    fn atan(self) -> Self { Self { v: Timed::atan(self.v), d: self.v.square().plus(1.0).inverse() * self.d } }
     fn atan2(self, x: Self) -> Self {
         Self { v: self.v.atan2(x.v), d: Gradient::combine([x.v, -x.d], [self.d, self.v]) * (self.v.square() + x.v.square()).inverse() }
     }
@@ -65,6 +66,7 @@ impl<const N: usize> Timed for First<N> {
 impl<const N: usize> Settling for First<N> {
     fn size(self) -> f64 { self.v.size() + self.d.size() }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.v.is_small(base.v, threshold) && self.d.is_small(base.d, threshold) }
+    fn plus(self, b: f64) -> Self { Rated::plus(self, b) }
 }
 
 /// a[0] * b[0] + a[1] * b[1] + ..., compensated.
@@ -81,7 +83,7 @@ impl<const N: usize> Ellipse<N> {
     /// The orbit through a position and velocity with an acceleration by other forces too.
     fn through((p, v): (V<N>, V<N>), acceleration: V<N>, mu: f64) -> Option<Self> {
         let (orbit, w) = (Self::new(p, v, mu), p.cross(v).normalize().0);
-        let d = (Gradient::ONE + w[2]).inverse();
+        let d = Gradient::ONE / (Gradient::ONE + w[2]);
         let place = Some((p, v));
         let orbit = Self { h: [-d * w[1], d * w[0]], rates: Some(Rates { of: None, place }), ..orbit };
         if !has_other_forces(value(p), value(acceleration), mu) { return Some(orbit); }
@@ -103,11 +105,11 @@ impl<const N: usize> Ellipse<N> {
         let [_, ex, ey, _, _, longitude] = whole.rates?.of?;
         let rated = |v: V<N>, d: V<N>| Axis::<Rated<N, true>>(from_fn(|i| Rated { v: v.0[i], d: d.0[i] }));
         let (q, w) = (rated(p, v), rated(v, a));
-        let (square, plus) = (|u: Axis<Rated<N, true>>| { let [x, y, z] = u.0; x.square() + y.square() + z.square() }, |x: f64| Rated { v: number(x), d: Gradient::ZERO });
+        let square = |u: Axis<Rated<N, true>>| { let [x, y, z] = u.0; x.square() + y.square() + z.square() };
         let r = square(q).sqrt();
-        let axis = r.by(-(r * square(w) * (1.0 / mu) + plus(-2.0)));
+        let axis = r.by(-(r * square(w) * (1.0 / mu)).plus(-2.0));
         let [wx, wy, wz] = q.cross(w).normalize().0;
-        let above = wz + plus(1.0);
+        let above = wz.plus(1.0);
         let of = [axis.d, ex, ey, (-wy).by(above).d, wx.by(above).d, longitude];
         Some(Self { rates: Some(Rates { of: Some(of), place: None }), ..Self::new(p, v, mu) })
     }
@@ -145,11 +147,11 @@ impl<const N: usize> Ellipse<N> {
         let sqrt_mu_a = (a * self.mu).sqrt();
         let twice_a2 = a.square() * 2.0;
         let epsilon = (one - (ex.square() + ey.square())).sqrt();
-        let beta = (epsilon + one).inverse();
+        let beta = one / epsilon.plus(1.0);
         let ratio = epsilon * beta;
         let (hx2, hy2, hxhy) = (hx.square(), hy.square(), hx * hy);
-        let f = Triple([hx2 - hy2 + one, hxhy * 2.0, hy * -2.0]).normalize();
-        let g = Triple([hxhy * 2.0, hy2 + one - hx2, hx * 2.0]).normalize();
+        let f = Triple([(hx2 - hy2).plus(1.0), hxhy * 2.0, hy * -2.0]).normalize();
+        let g = Triple([hxhy * 2.0, hy2.plus(1.0) - hx2, hx * 2.0]).normalize();
         let w = p.cross(v).normalize();
         let (x, y, dx, dy) = (p.dot(f), p.dot(g), v.dot(f), v.dot(g));
         let c1 = a / (sqrt_mu_a * epsilon);
@@ -162,7 +164,7 @@ impl<const N: usize> Ellipse<N> {
         let d3 = (hx * y - hy * x) / sqrt_mu_a;
         let ex_v = Triple::combine3([(x * 2.0 * dy - dx * y) / mu, -y * dy / mu, -ey * d3 / epsilon], [g, f, w]);
         let ey_v = Triple::combine3([(dx * 2.0 * y - x * dy) / mu, -x * dx / mu, ex * d3 / epsilon], [f, g, w]);
-        let h = (hx2 + one + hy2) / (sqrt_mu_a * 2.0 * epsilon);
+        let h = (hx2.plus(1.0) + hy2) / (sqrt_mu_a * 2.0 * epsilon);
         let l = -ratio / sqrt_mu_a;
         let four = |a: [Gradient<N>; 4], [s, t, u, w]: [V<N>; 4]| Triple(from_fn(|i| combine4(a, [s.0[i], t.0[i], u.0[i], w.0[i]])));
         [

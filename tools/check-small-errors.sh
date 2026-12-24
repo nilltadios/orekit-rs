@@ -43,6 +43,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
+  [[ $test == ForcedShift ]] && cases=20000
   [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
   [[ $test == LeastSquaresMean && $2 =~ MU,$ ]] && cases="300 SGP4"
   [[ $test == LeastSquaresMean && $2 =~ node\ \*\ si ]] && cases="3000 SGP4"
@@ -425,11 +426,16 @@ try MeanBatch $m "Rates { of: Some(of), place: None }" "Rates { of: Some(of), pl
 try MeanBatch $m "orbit.mean_motion() + x * ax + y * ay + z * az" "x * ax + y * ay + z * az + orbit.mean_motion()"
 try MeanBatch $m "let of = [axis.d, ex, ey, " "let of = [whole.rates?.of?[0], ex, ey, "
 try MeanBatch $m "(-wy).by(above).d, wx.by(above).d" "whole.rates?.of?[3], whole.rates?.of?[4]"
-try MeanBatch $m "p.scale(number(-self.mu) / (r2.sqrt() * r2))" "p.scale((r2.sqrt() * r2).inverse() * -self.mu)"
-try MeanBatch $m "/ rows[col][col]; }" "* rows[col][col].inverse(); }"
-try MeanBatch $m "let l = -ratio / sqrt_mu_a;" "let l = -(ratio * sqrt_mu_a.inverse());"
+try ForcedShift $m "p.scale(number(-self.mu) / (r2.sqrt() * r2))" "p.scale((r2.sqrt() * r2).inverse() * -self.mu)"
+try ForcedShift $m "/ rows[col][col]; }" "* rows[col][col].inverse(); }"
+try ForcedShift $m "let l = -ratio / sqrt_mu_a;" "let l = -(ratio * sqrt_mu_a.inverse());"
 try MeanBatch $m "longitude - self.mean_motion()" "longitude"
-try MeanBatch src/measurements/partials.rs "{ e.anew() }" "{ e }"
+try ForcedShift $m "wz.plus(1.0)" "wz + number(1.0)"
+try ForcedShift $m "x[col] = x[col] / rows[col][col];" "x[col] = x[col] * rows[col][col].inverse();"
+try ForcedShift src/measurements/partials.rs "{ e.anew() }" "{ e }"
+try ForcedShift src/measurements/ellipse.rs "one / (hx2.plus(1.0) + hy2)" "(hx2.plus(1.0) + hy2).inverse()"
+try ForcedShift src/measurements/ellipse.rs "(-e2).plus(1.0)" "(-e2 + number(1.0))"
+try ForcedShift src/orbits/smooth.rs "Self { v: self.v + b, ..self }" "self + Self { v: b, d: [0.0; N] }"
 try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { self.extra } else { e.extra()? }" "self.extra"
 try MeanBatch src/measurements/passage.rs "if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }" "there.after(self.steps[1])"
 try MeanBatch src/measurements/correction/atmosphere.rs "if dt == 0.0 { *satellite } else { satellite.after(dt)? }" "satellite.after(dt)?"

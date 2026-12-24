@@ -126,6 +126,15 @@ impl<const N: usize> Orbit<N> {
     }
 }
 
+/// Position and velocity of a satellite on elements that other forces change, moved by some `steps` (s) one after the other, with derivatives for the position and velocity at first. Each number has its value and then its derivatives.
+pub(crate) fn after_steps(p: Vector3, v: Vector3, a: Vector3, mu: f64, steps: &[[f64; 7]]) -> Option<[[f64; 7]; 6]> {
+    let around = Satellite::on(<crate::orbits::Equinoctial as crate::orbits::Elements>::from_cartesian_orbit(p, v, mu, crate::orbits::Anomaly::True)?, Epoch::J2000, mu, super::Clock::PERFECT);
+    let start = Orbit::<6>::of(&Satellite { position: p, velocity: v, acceleration: a, ..around }, 0);
+    let there = steps.iter().try_fold(start, |o, &[v, ref d @ ..]| o.shifted(Gradient { v, d: *d }))?;
+    let ([x, y, z], [vx, vy, vz]) = (there.p.0, there.v.0);
+    Some([x, y, z, vx, vy, vz].map(|g| from_fn(|i| if i == 0 { g.v } else { g.d[i - 1] })))
+}
+
 /// See [`crate::orbits::cartesian::shifted`].
 fn two_body<const N: usize>(p: V<N>, v: V<N>, mu: Gradient<N>, dt: Gradient<N>) -> Option<(V<N>, V<N>)> {
     let one = Gradient::ONE;

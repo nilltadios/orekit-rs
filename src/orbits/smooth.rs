@@ -51,6 +51,8 @@ impl<const N: usize> Smooth for Gradient<N> {
 impl<const N: usize> Settling for Gradient<N> {
     fn size(self) -> f64 { self.size() }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.is_small(base, threshold) }
+    // leaves derivatives of -0.0
+    fn plus(self, b: f64) -> Self { Self { v: self.v + b, ..self } }
 }
 
 /// The two sets of elements whose angle starts from a fixed direction; they add terms in a different order.
