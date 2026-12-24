@@ -97,8 +97,8 @@ public final class ImpulseParity {
         Asked a = EventParity.asked(r, seen, others, from, to, kind);
         int how = switch (r.nextInt(10)) { case 0, 1, 2 -> 0; case 3 -> 1; case 4 -> 2; default -> 3; };
         if (how > 0 && r.nextBoolean()) a = new Asked(a.kind(), a.world(), a.both(), Response.STOP);
-        // changes that leave most orbits where the models work
-        double size = Math.pow(10, -3 + (calm ? 4.5 : 6) * r.nextDouble()), isp = 50 + 400 * r.nextDouble(), mass = r.nextInt(3) == 0 ? 0 : -10 * r.nextDouble();
+        // changes that leave most orbits where the models work; the strongest ones turn even hyperbolas around, whose anomaly then changes by more than half a turn
+        double size = Math.pow(10, -3 + (calm ? 4.5 : s.model() == Model.KEPLER ? 7 : 6) * r.nextDouble()), isp = 50 + 400 * r.nextDouble(), mass = r.nextInt(3) == 0 ? 0 : -10 * r.nextDouble();
         Vector3D[] add = {r.nextBoolean() ? Vector3D.ZERO : StateChangeParity.kick(r, 100 * size), StateChangeParity.kick(r, size)};
         Laws law = r.nextInt(3) == 0 ? null : law(r, s.java().getFrame());
         var cost = Control3DVectorCostType.values()[r.nextInt(3)];
@@ -109,6 +109,18 @@ public final class ImpulseParity {
             default -> Effect.impulse(add[1], isp, cost, law == null ? null : law.rust);
         };
         return new Tied(kind, a, effect, how, add, mass, isp, cost, law);
+    }
+
+    /** The same for the angle between the orbital plane and the Sun that the satellite has at a date: others are hardly ever met within a day. */
+    static void beta(SplittableRandom r, Pair s, Tied like, AbsoluteDate date, List<Tied> ties) {
+        World w = like.asked.world();
+        EventParity.Looked f = r.nextBoolean() ? new EventParity.Looked(s.java().getFrame(), RustEvents.Frame.OWN) : EventParity.frame(w, true);
+        double x;
+        try { x = BetaAngleDetector.calculateBetaAngle(s.java().basicPropagate(date), EventParity.sun, f.java()); }
+        catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; return; }
+        if (Double.isNaN(x)) return;
+        Both b = new Both(h -> new BetaAngleDetector(x, EventParity.sun, f.java()).withDetectionSettings(w.s()).withHandler(h), Measure.beta(Target.SUN, f.rust(), x));
+        ties.add(new Tied("beta on the way", new Asked("beta angle", w, b, like.asked.response()), like.effect, like.how, like.add, like.mass, like.isp, like.cost, like.law));
     }
 
     static final class Count { final LongAdder cases = new LongAdder(), propagations = new LongAdder(), events = new LongAdder(), changes = new LongAdder(), impulses = new LongAdder(), stops = new LongAdder(),
@@ -208,6 +220,7 @@ public final class ImpulseParity {
                     if (r.nextInt(12) == 0) { Tied a = tied(r, s, seen, others, begin, to, "date", calm); World w = a.asked.world();
                         Both b = new Both(h -> new org.orekit.propagation.events.SingleDateDetector(new org.orekit.propagation.events.functions.SingleDateEventFunction(begin), w.s(), h), Measure.date(begin));
                         ties.add(new Tied("start", new Asked("start", w, b, Response.STOP), a.effect, a.how, a.add, a.mass, a.isp, a.cost, a.law)); }
+                    if (r.nextInt(8) == 0) beta(r, s, tied(r, s, seen, others, begin, to, "beta angle", calm), begin.shiftedBy(r.nextDouble() * to.durationFrom(begin)), ties);
                 }
                 story.append("\n  from ").append(from == null ? "there, " : "").append(begin.durationFrom(s.start())).append(" to ").append(to.durationFrom(s.start())).append(" s: ");
                 for (Tied x : ties) story.append(x.kind).append(' ').append(x.asked.response()).append(" -> ").append(List.of("nothing", "restart", "new state", "impulse").get(x.how)).append("; ");
@@ -290,6 +303,16 @@ public final class ImpulseParity {
         System.exit(bad == 0 ? 0 : 1);
     }
 
+    /** A satellite that crosses the equator several times a day; on an equatorial orbit Orekit's search for nodes does not end (F77). */
+    static Pair crossing(RustContext ctx, Model model, int i, TimeScale utc) {
+        for (long seed = i; ; seed += 10) {
+            Pair s = StateChangeParity.pair(ctx, model, new SplittableRandom(seed), model == Model.NAVIGATION ? near((int) seed, 0) : null, utc, EventParity.epoch, true);
+            Orbit o = s.java().propagateOrbit(s.start());
+            if (o.getE() < 0.9 && o.getKeplerianPeriod() < 50000 && Math.sin(o.getI()) > 0.1) return s;
+            s.rust().close();
+        }
+    }
+
     /** A day of ten satellites with an impulse at each ascending node, while apsides are watched, on one thread. */
     static void timing(EventParity.Tools t, Model model, TimeScale utc) {
         double[] best = {1e9, 1e9};
@@ -301,7 +324,7 @@ public final class ImpulseParity {
             double[] now = {0, 0};
             events = new long[2];
             for (int i = 0; i < 10; i++) {
-                Pair s = StateChangeParity.pair(t.ctx(), model, new SplittableRandom(i), model == Model.NAVIGATION ? near(i, 0) : null, utc, EventParity.epoch, true);
+                Pair s = crossing(t.ctx(), model, i, utc);
                 org.orekit.frames.Frame f = s.java().getFrame();
                 AbsoluteDate end = s.start().shiftedBy(86400);
                 s.java().setAttitudeProvider(new LofOffset(f, LOFType.TNW));
@@ -312,13 +335,13 @@ public final class ImpulseParity {
                 List<Watch> watches = List.of(new Watch(new Detector(Measure.node(RustEvents.Frame.OWN)).with(Response.STOP_ON_INCREASING), Effect.impulse(kick, 300, Control3DVectorCostType.TWO_NORM, null)), new Watch(new Detector(Measure.apside()), Effect.NONE));
                 try (RustFlights rust = s.rust()) {
                     long t0 = System.nanoTime();
-                    events[0] += rust.run(scene, List.of(watches), null, List.of(end), false, 1).events().size();
+                    int seen = rust.run(scene, List.of(watches), null, List.of(end), false, 1).events().size();
                     long t1 = System.nanoTime();
                     s.java().propagate(end);
                     long t2 = System.nanoTime();
                     now[0] += (t1 - t0) / 1e6; now[1] += (t2 - t1) / 1e6;
-                    events[1] += log.size();
-                } catch (OrekitException e) { }
+                    events[0] += seen; events[1] += log.size();
+                } catch (OrekitException e) { } // elements that are not numbers after an impulse (NEW-9): not timed
             }
             if (turn > 1) for (int k = 0; k < 2; k++) best[k] = Math.min(best[k], now[k]);
         }
