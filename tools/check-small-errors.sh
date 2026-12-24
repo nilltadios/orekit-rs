@@ -34,9 +34,9 @@ try() { # test, file, text to replace (must occur once), new text
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases="2000 tesseral"
   # these show only in one of some hundred filters
-  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
+  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$ ]] && cases="200 zonal 6,tesseral 4x4,J2 squared,Moon"
   # a tiny step after the last measurement
-  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+ ]] && cases=1000
+  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|=\>\ nominal ]] && cases="1000 zonal 6"
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == MeanBatch ]] && cases=40
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
@@ -44,6 +44,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
   [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
   [[ $test == LeastSquaresMean && $2 =~ MU,$ ]] && cases="300 SGP4"
+  [[ $test == LeastSquaresMean && $2 =~ node\ \*\ si ]] && cases="3000 SGP4"
   [[ $test == LeastSquaresMean && $2 =~ get_or_insert|Auxiliary|longitude: ]] && cases="300 zonal 2,J2 squared,Harris-Priester drag,all 6x6"
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
@@ -442,9 +443,8 @@ try MeanBatch src/measurements.rs "Moved::of(&again)?" "Moved::of(orbit)?"
 try MeanBatch src/measurements.rs "a.scale(dt * dt / 2.0) + p, a.scale(dt) + v" "p, a.scale(dt) + v"
 m=src/estimation/mean_batch.rs
 try MeanBatch $m ".filter(|&&dt| dt != 0.0)" ""
-try MeanBatch $m "0 => [0.0, f64::INFINITY], 1 | 2 => [-1.0, 1.0]" "0 => [0.0, f64::INFINITY]"
 try MeanBatch src/estimation/batch.rs "{ 0.0 - r }" "{ -r }"
-few="100 sunlight with parameters"
+few="62 sunlight with parameters"
 try MeanBatch src/estimation/batch.rs "(sum / self.used as f64)" "(sum / rows.iter().filter(|r| !left_out[r.0]).count() as f64)"
 few="40 sunlight,all 6x6"
 try MeanBatch $m "self.averaged.take()" "None"

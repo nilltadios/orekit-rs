@@ -40,7 +40,8 @@ struct Seen<'s> { earth: &'s Earth, mu: f64, at: Passing<'s> }
 impl Way for Course<'_> {
     fn unknowns(&self, state: &State) -> Vec<Guess> {
         let MeanOrbits { forces, scale, parameters, others, .. } = self.orbits;
-        let limits = |i: usize| match i { 0 => [0.0, f64::INFINITY], 1 | 2 => [-1.0, 1.0], _ => [f64::NEG_INFINITY, f64::INFINITY] };
+        // Orekit also keeps the eccentricity's components within 1, but refuses such orbits
+        let limits = |i: usize| if i == 0 { [0.0, f64::INFINITY] } else { [f64::NEG_INFINITY, f64::INFINITY] };
         let elements = state.iter().zip(scales(state, forces.mu, *scale)).enumerate().map(|(i, (&value, scale))| Guess { limits: limits(i), ..Guess::new(value, scale) });
         elements.chain(parameters.iter().filter_map(|&p| guess(forces, p))).chain(others.iter().copied()).collect()
     }
