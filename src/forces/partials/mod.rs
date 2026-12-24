@@ -212,7 +212,7 @@ impl Empirical {
         let direction = match &self.direction {
             Direction::Inertial(u) => Triple::from(*u),
             Direction::Satellite(u) => Triple::from(*u).rotate_back(x.attitude),
-            Direction::Following(u, law) => Triple::from(*u).rotate_back(pointing::attitude(law, x.at.p, x.at.v, earth, false)),
+            Direction::Following(u, law) => Triple::from(*u).rotate_back(pointing::turning(law, x.at, earth, false)),
         };
         let k = self.sizes.number(x.at.date);
         let first = self.sizes.values().take(k).map(Size::count).sum();
@@ -243,7 +243,7 @@ impl Engine {
     }
 
     fn varied<const N: usize>(&self, x: &Varied<N>, earth: Rotation) -> Triple<Gradient<N>> {
-        let q = self.attitude.as_ref().map_or(x.attitude, |law| pointing::attitude(law, x.at.p, x.at.v, earth, false));
+        let q = self.attitude.as_ref().map_or(x.attitude, |law| pointing::turning(law, x.at, earth, false));
         let vector = self.vector(x);
         let norm = vector.norm();
         if norm.v == 0.0 { return vector.scale(x.mass().inverse()).rotate_back(q); }

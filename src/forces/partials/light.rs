@@ -1,8 +1,8 @@
 //! Derivatives of the pressure of light, and of the distances from the edges of shadows.
-use super::super::light::{cone, in_cylinder, Light, Place, Rediffused, Shadow, Solar, LIGHT_SPEED, TWO_PI};
+use super::super::light::{around_sun, cone, in_cylinder, Light, Place, Rediffused, Shadow, Solar, LIGHT_SPEED, TWO_PI};
 use super::super::Satellite;
 use super::{plus, Varied};
-use crate::bodies::{Body, Moment};
+use crate::bodies::{Body, BodyAxes, BodyFrame, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::Timed;
 use crate::frames::Spin;
@@ -18,11 +18,16 @@ const AXES: [Vector3; 3] = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K];
 
 impl Light<'_> {
     pub(super) fn varied<const N: usize>(&self, x: &Varied<N>, earth: Rotation) -> Triple<Gradient<N>> {
-        let sun = self.ephemeris.position(Body::Sun, Moment::new(x.at.date));
+        let sun = x.at.body(self.ephemeris, Body::Sun);
         let from_sun = x.p - sun.into();
         let r2 = from_sun.norm_sq();
         let flux = match &self.shadow {
-            Shadow::Limbs(all) => from_sun.scale(self.unhidden(all, x.at, x.p, earth) * self.reference / r2 / r2.sqrt()),
+            Shadow::Limbs(all) => {
+                let lit = if around_sun(x.at, sun) { Gradient::ONE } else { self.unhidden(all, x.at, x.p, earth) };
+                // inside a body, which panels in the dark would not show
+                if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }
+                from_sun.scale(lit * self.reference / r2 / r2.sqrt())
+            }
             Shadow::Cone { radius, sun: size } => self.dimmed(from_sun, r2, cone(x.p, sun, *radius, *size)),
             Shadow::Cylinder { radius } => self.dimmed(from_sun, r2, if in_cylinder(x.at.p, sun, *radius) { Gradient::ZERO } else { Gradient::ONE }),
         };
@@ -119,6 +124,13 @@ impl Light<'_> {
         let moment = Moment::new(s.date);
         if let Shadow::Limbs(all) = &self.shadow {
             let hiding = &all[k / 2];
+            if let Some(seen) = s.seen {
+                // elsewhere Orekit takes the position in the wrong frame, finds another value and leaves the derivatives as they are (F233)
+                let Place::At(body) = hiding.place else { return None };
+                if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }
+                let (sun, moving) = seen.body_varied(Body::Sun, moment);
+                return Some(Sunlight::switch(k % 2, &Sunlight::hidden(&hiding.shape, SUN_RADIUS, Triple::moving(s.p, AXES, s.v), Triple::moving(sun, [Vector3::ZERO; 3], moving))));
+            }
             let [[origin, turning], [sun, moving]] = self.ephemeris.about_origin_varied(Body::Sun, moment);
             let (satellite, sun) = match hiding.place {
                 Place::Moon => return None,
@@ -132,7 +144,7 @@ impl Light<'_> {
             };
             return Some(Sunlight::switch(k % 2, &Sunlight::hidden(&hiding.shape, SUN_RADIUS, satellite, sun)));
         }
-        let (sun, moving) = self.ephemeris.varied(Body::Sun, moment);
+        let (sun, moving) = s.body_varied(self.ephemeris, Body::Sun);
         let (p, sun) = (Triple::moving(s.p, AXES, s.v), Triple::moving(sun, [Vector3::ZERO; 3], moving));
         let towards = sun.normalize();
         let along = p.dot(towards);

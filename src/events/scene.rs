@@ -212,7 +212,7 @@ impl Sky {
         if from == to { return Transform::IDENTITY; }
         if let (Frame::Of(_), _) | (_, Frame::Of(_)) = (from, to) {
             return match (from.of_bodies(), to.of_bodies()) {
-                (Some(a), Some(b)) => scene.ephemeris.map_or(NOWHERE, |e| e.full_transform(a, b, Moment::new(self.date)).into()),
+                (Some(a), Some(b)) => scene.ephemeris.map_or(NOWHERE, |e| e.transform(a, b, Moment::new(self.date))),
                 _ => self.motion(scene, from, Frame::Gcrf).then(&self.motion(scene, Frame::Gcrf, to)),
             };
         }
@@ -290,7 +290,6 @@ impl<'a> View<'a> {
         let s = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(s));
         match (self.own, self.scene.ephemeris) {
             (Frame::Teme, _) => Transform::from(self.sky.teme_spin().inverse()).then(&s),
-            // without the acceleration, which would round the velocity in another way
             (Frame::Of(frame), Some(e)) => e.transform(frame, BodyFrame::GCRF, Moment::new(self.date)).then(&s),
             _ => s,
         }

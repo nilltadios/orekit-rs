@@ -53,6 +53,8 @@ public final class FreeManeuverParity {
         final AtomicInteger straight = new AtomicInteger();
         /** How often Orekit ends because it cannot find the rate of that attitude. */
         final AtomicInteger unturned = new AtomicInteger();
+        /** How many propagations take Orekit too many steps. */
+        final AtomicInteger slow = new AtomicInteger();
 
         World() throws Exception { }
 
@@ -181,8 +183,9 @@ public final class FreeManeuverParity {
     }
 
     static Both engine(AbsoluteDate from, double duration, double thrust, double isp, Vector3D direction, AttitudeProvider override, AttitudeProvider common, Pair laws, Control3DVectorCostType cost) {
-        return new Both(Maneuver.burn(from, duration, thrust, isp, direction, Law.of(override == null ? common : override, laws.orekit()), cost),
-            new ConstantThrustManeuver(from, duration, override, new BasicConstantThrustPropulsionModel(thrust, isp, direction, cost, "engine")), null);
+        Maneuver burn = Maneuver.burn(from, duration, thrust, isp, direction, Law.of(override == null ? common : override, laws.orekit()), cost);
+        return new Both(override == null ? burn.inOwnAttitude() : burn,
+            new ConstantThrustManeuver(from, duration, override, new BasicConstantThrustPropulsionModel(thrust, isp, direction, cost, "engine " + from + " " + thrust)), null);
     }
 
     /** An impulse in the attitude of the satellite itself. */

@@ -46,6 +46,14 @@ pub struct Light<'a> {
 /// Restarts the integration when the satellite enters or leaves a shadow.
 fn border(max_check: f64, threshold: f64) -> Event { Event { max_check, threshold, max_calls: 100, action: Action::ResetDerivatives } }
 
+/// Orekit has no shadows in a frame around the Sun or the centre of the solar system.
+pub(super) fn around_sun(s: &Satellite, sun: Vector3) -> bool { s.seen.is_some() && sun.norm() < 2.0 * SUN_RADIUS }
+
+impl Shadow {
+    /// Whether it is that of a sphere around the origin of the motion's frame.
+    pub(crate) fn is_round(&self) -> bool { !matches!(self, Self::Limbs(_)) }
+}
+
 impl Light<'_> {
     pub(super) fn turns(&self) -> bool { matches!(self.shadow, Shadow::Limbs(_)) }
 
@@ -57,8 +65,7 @@ impl Light<'_> {
             // the Sun is the origin, and Orekit fails to find the direction to it
             Shadow::Cone { .. } | Shadow::Cylinder { .. } if s.seen.is_some() && sun == Vector3::ZERO => return Vector3::new(f64::NAN, f64::NAN, f64::NAN),
             Shadow::Limbs(all) => {
-                // Orekit has no shadows in a frame around the Sun or the centre of the solar system
-                let lit: f64 = if s.seen.is_some() && sun.norm() < 2.0 * SUN_RADIUS { 1.0 } else { self.unhidden(all, s, s.p.into(), earth) };
+                let lit: f64 = if around_sun(s, sun) { 1.0 } else { self.unhidden(all, s, s.p.into(), earth) };
                 // panels would make nothing of it
                 if lit.is_nan() { return Vector3::new(lit, lit, lit); }
                 from_sun.scale(lit * self.reference / r2 / r2.sqrt())
@@ -83,11 +90,14 @@ impl Light<'_> {
     }
 
     /// The same from the frame of the satellite.
-    fn frame_from(&self, place: Place, s: &Satellite, earth: Rotation) -> Transform {
+    /// Orekit takes the position in the frame of the satellite for one there if it has derivatives (F233).
+    fn frame_from<T: Real>(&self, place: Place, s: &Satellite, earth: Rotation) -> Transform {
         let Some(seen) = s.seen else { return self.frame(place, s.date, earth) };
+        if T::VARIES { return Transform::IDENTITY; }
         let StaticTransform { translation, rotation } = match place {
             Place::Earth => seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: Vector3::ZERO, rotation: earth }),
-            Place::At(body) => seen.to(BodyFrame::new(body.into(), BodyAxes::Icrf), s.date),
+            // Orekit gives a sphere a frame of its own below GCRF
+            Place::At(body) => seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: -self.ephemeris.position(body, Moment::new(s.date)), rotation: Rotation::IDENTITY }),
             Place::Moon => seen.to(BodyFrame::new(Center::Moon, BodyAxes::Fixed), s.date),
         };
         Transform { translation, ..Spin { rotation, rate: Vector3::ZERO }.into() }
@@ -100,7 +110,7 @@ impl Light<'_> {
         // Orekit adds up the origins first
         let [origin, sun] = self.ephemeris.about_origin(Body::Sun, Moment::new(date));
         let sun = Transform { translation: origin + frame.translation, ..frame }.position(sun);
-        Sunlight::hidden(&hiding.shape, SUN_RADIUS, seen_from(&self.frame_from(hiding.place, s, earth), p), sun.into())
+        Sunlight::hidden(&hiding.shape, SUN_RADIUS, seen_from(&self.frame_from::<T>(hiding.place, s, earth), p), sun.into())
     }
 
     /// Fraction of the Sun's disk that is visible.
@@ -121,7 +131,7 @@ impl Light<'_> {
                 // what the second body hides of the first one is not lost twice
                 let (from, to) = (self.frame(all[i].place, s.date, earth), self.frame(all[j].place, s.date, earth));
                 let first = from.inverse().then(&to).position(Vector3::ZERO);
-                let both = Sunlight::hidden(&all[j].shape, all[i].shape.radius, seen_from(&self.frame_from(all[j].place, s, earth), p), first.into());
+                let both = Sunlight::hidden(&all[j].shape, all[i].shape.radius, seen_from(&self.frame_from::<T>(all[j].place, s, earth), p), first.into());
                 sum = sum - (T::ONE - lit_fraction(&both)) * (both.sun * both.sun) / sun;
             }
         }

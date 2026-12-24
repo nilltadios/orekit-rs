@@ -22,6 +22,14 @@ impl Seen<'_> {
     /// Position of a body in the frame of the motion.
     pub(crate) fn body(&self, body: Body, date: Epoch) -> Vector3 { self.ephemeris.position_in(body.into(), self.frame, Moment::new(date)) }
 
+    /// The same with its rate, for frames along the axes of ICRF.
+    pub(crate) fn body_varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
+        self.ephemeris.varied_in(body.into(), self.frame, at)
+    }
+
+    /// Whether the motion is in this frame.
+    pub(crate) fn within(&self, frame: BodyFrame) -> bool { self.frame == frame }
+
     /// From the frame of the motion to another one.
     pub(crate) fn to(&self, frame: BodyFrame, date: Epoch) -> StaticTransform { self.ephemeris.static_transform(self.frame, frame, Moment::new(date)) }
 
@@ -35,10 +43,16 @@ impl Seen<'_> {
     }
 
     /// Whether the laws need no other frames, so that they can be used as if the motion was in GCRF.
-    fn same(&self) -> bool { self.frame == self.laws }
+    pub(super) fn same(&self) -> bool { self.frame == self.laws }
 
     /// To the frame of the laws. Orekit composes accelerations too, and rounds velocities in another way without them.
     fn whole(&self, at: Moment) -> Transform { self.ephemeris.full_transform(self.frame, self.laws, at).into() }
+
+    /// To the frame of the laws, and the rotation there as it comes with its rate or alone.
+    pub(super) fn to_laws(&self, date: Epoch, with_rate: bool) -> (Transform, Rotation) {
+        let whole = self.whole(Moment::new(date));
+        (whole, if with_rate { whole.spin.rotation } else { self.ephemeris.static_transform(self.frame, self.laws, Moment::new(date)).rotation })
+    }
 
     /// To constant axes. Orekit puts the changes of frame together in the order of the tree.
     fn constant<T: Detail>(&self, q: Rotation, at: Moment) -> T {

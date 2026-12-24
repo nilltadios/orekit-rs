@@ -54,8 +54,11 @@ public final class FreeMotionParity {
         return frames;
     }
 
+    /** Orekit takes very many steps, since an engine is switched on and off again and again. */
+    static final class Slow extends RuntimeException { }
+
     static double[] orRefusal(Callable<double[]> call) {
-        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost e) { return new double[] {1}; } });
+        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException e) { return new double[] {1}; } });
     }
 
     static ForceModel model(Trip t, Pull p) {
@@ -98,11 +101,11 @@ public final class FreeMotionParity {
     static Case follow(RustContext ctx, Trip t, List<AbsoluteDate> dates, Partials mode, int... parameters) { return follow(ctx, t, p -> { }, dates, mode, parameters); }
 
     static Case follow(RustContext ctx, Trip t, Consumer<NumericalPropagator> prepare, List<AbsoluteDate> dates, Partials mode, int... parameters) {
-        return follow(t, prepare, () -> RustFreeMotion.propagate(ctx, t.set, t.motion, t.job, dates, mode, parameters), () -> new double[0], r -> new double[0], dates, mode, parameters);
+        return follow(t, prepare, () -> RustFreeMotion.propagate(ctx, t.set, t.motion, t.job, dates, mode, parameters), () -> new double[0], r -> new double[0], dates, mode, Arrays.stream(parameters).mapToObj(k -> name(t, k)).toList());
     }
 
     /** @param more what Orekit has found besides after the propagation, as {@code same} reads it from the result of the port */
-    static Case follow(Trip t, Consumer<NumericalPropagator> prepare, Callable<Result> port, Supplier<double[]> more, Function<Result, double[]> same, List<AbsoluteDate> dates, Partials mode, int... parameters) {
+    static Case follow(Trip t, Consumer<NumericalPropagator> prepare, Callable<Result> port, Supplier<double[]> more, Function<Result, double[]> same, List<AbsoluteDate> dates, Partials mode, List<String> parameters) {
         var job = t.job;
         Callable<double[]> orekit = () -> {
             var p = propagator(t, prepare);
@@ -114,18 +117,17 @@ public final class FreeMotionParity {
                 derivatives = s -> s.getAdditionalState("derivatives");
             }
             // Orekit asks for an orbit to set up the columns itself
-            if (mode == Partials.PARAMETERS) for (int k : parameters) start = start.addAdditionalData(name(t, k), new double[6]);
+            if (mode == Partials.PARAMETERS) for (String name : parameters) start = start.addAdditionalData(name, new double[6]);
             p.setInitialState(start);
             if (mode == Partials.PARAMETERS) {
-                Set<String> names = Arrays.stream(parameters).mapToObj(k -> name(t, k)).collect(Collectors.toSet());
-                for (ForceModel f : p.getAllForceModels()) for (ParameterDriver d : f.getParametersDrivers()) d.setSelected(names.contains(d.getName()));
+                for (ForceModel f : p.getAllForceModels()) for (ParameterDriver d : f.getParametersDrivers()) d.setSelected(parameters.contains(d.getName()));
                 MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
                 derivatives = s -> {
                     RealMatrix m = h.getStateTransitionMatrix(s), columns = h.getParametersJacobian(s);
-                    double[] v = new double[36 + 6 * parameters.length];
+                    double[] v = new double[36 + 6 * parameters.size()];
                     for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) v[6 * i + j] = m.getEntry(i, j);
-                    for (int k = 0; k < parameters.length; k++) {
-                        int column = h.getJacobiansColumnsNames().indexOf(name(t, parameters[k]));
+                    for (int k = 0; k < parameters.size(); k++) {
+                        int column = h.getJacobiansColumnsNames().indexOf(parameters.get(k));
                         for (int i = 0; i < 6; i++) v[36 + 6 * k + i] = columns.getEntry(i, column);
                     }
                     return v;
@@ -135,9 +137,10 @@ public final class FreeMotionParity {
             List<double[]> sampled = new ArrayList<>();
             boolean forward = job.end().isAfterOrEqualTo(job.start());
             p.getMultiplexer().add(new OrekitStepHandler() {
-                int next;
+                int next, steps;
                 @Override public void handleStep(OrekitStepInterpolator i) {
                     AbsoluteDate until = i.getCurrentState().getDate();
+                    if (++steps > (mode == Partials.NONE ? 20000 : 3000)) throw new Slow();
                     while (next < dates.size() && (forward ? !dates.get(next).isAfter(until) : !dates.get(next).isBefore(until))) sampled.add(all.read(i.getInterpolatedState(dates.get(next++))));
                 }
             });

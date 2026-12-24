@@ -1,11 +1,13 @@
 //! Motion without a central body, or in the frame of any body: what Orekit does with `AbsolutePVCoordinates` and no orbit type.
 mod seen;
 mod shooting;
+mod varied;
 pub use seen::Seen;
 pub use shooting::{Arc, Patch, Shooting};
 
 use super::partials::{Along, EpochVariation};
 use super::{integrate, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
+use crate::attitude::Attitude;
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
 use crate::events::Watching;
@@ -77,8 +79,23 @@ impl<'a> Free<'a> {
         Ok(())
     }
 
-    /// Whether its derivatives are those of Orekit.
-    fn differentiable(&self) -> bool { self.others.maneuvers.is_none() && self.others.more.is_none() }
+    /// Whether Orekit's derivatives with respect to these parameters are known here; `whole` if it finds attitudes with their rates.
+    fn differentiable(&self, parameters: &[Parameter], whole: bool) -> bool {
+        let forces = || self.others.more.iter().flat_map(|m| &m.forces);
+        let known = |law: &Attitude| self.others.seen.is_none_or(|seen| seen.differentiable(law));
+        // at the edge of a shadow too it takes the rates of the satellite's own attitude, and those of the point below from five positions, since the state has no acceleration
+        let rates = whole || forces().any(|f| f.has_edge(self.frame));
+        let own = |law: &Attitude| known(law) && !(rates && matches!(law, Attitude::Nadir(_)));
+        self.others.maneuvers.is_none_or(|m| m.burns.iter().all(|b| if b.own { own(&b.attitude) } else { known(&b.attitude) }))
+            && self.others.more.is_none_or(|m| m.differentiable(parameters, false) && (!m.oriented() || own(&m.scene.attitude)))
+            && forces().all(|f| match f {
+                // Orekit asks for an orbit
+                Force::Empirical(_) => f.law().is_none(),
+                // the edge of the shadow needs the motion of the Sun, which is not known here along axes that turn
+                Force::Light(l) if l.shadow.is_round() => self.frame.is_still(),
+                _ => f.law().is_none_or(known),
+            })
+    }
 
     /// Whether detectors can watch this motion.
     pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen)) }
@@ -202,7 +219,7 @@ pub fn propagate_free_with_partials(free: &Free, start: Epoch, state: &State, pa
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_watching_with_partials<'a>(free: &'a Free<'a>, start: Epoch, state: &State, parameters: &'a [Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), watching: Watched<'_, 'a>) -> Result<Outcome<7>, Failure> {
-    if !free.differentiable() { return Err(Failure::NoDerivatives); }
+    if !free.differentiable(parameters, false) { return Err(Failure::NoDerivatives); }
     super::partials::run_free(Motion::free(free, start, end >= start, state, watching)?, state, parameters, end.since(start), steps, wanted, output, last)
 }
 
@@ -217,7 +234,7 @@ pub fn propagate_free_with_epoch(free: &Free, start: Epoch, state: &State, end: 
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &[f64; 49]),
     watching: Watched<'_, 'a>) -> Result<Outcome<49>, Failure> {
-    if !free.differentiable() { return Err(Failure::NoDerivatives); }
+    if !free.differentiable(&[], true) { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     // Orekit solves equations for this matrix, and they give zeros with a minus sign
     let y: [f64; 49] = from_fn(|i| if i < 7 { state[i] } else if i >= 43 { 0.0 } else if (i - 7).is_multiple_of(7) { 1.0 } else { -0.0 });

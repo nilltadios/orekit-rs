@@ -67,6 +67,9 @@ impl BodyFrame {
         Self { center, axes: if same { BodyAxes::Icrf } else { axes } }
     }
 
+    /// Whether its axes are those of ICRF.
+    pub(crate) fn is_still(self) -> bool { self.axes == BodyAxes::Icrf }
+
     /// Whether Orekit takes the frame for an inertial one. It does so for all but those that turn with a body.
     pub fn is_inertial(self) -> bool { !matches!(self.axes, BodyAxes::Fixed | BodyAxes::Local(_)) }
 
@@ -186,6 +189,14 @@ impl Ephemeris {
         let parent = BodyFrame { center: center.parent(), axes: BodyAxes::Icrf };
         let [p, v, _] = self.leg(center, at);
         self.transform(parent, frame, at).position_velocity(p, v).1
+    }
+
+    /// Position and velocity of a center in a frame along the axes of ICRF, the latter as the derivative that Orekit gets from a date with derivatives.
+    pub(crate) fn varied_in(&self, center: Center, frame: BodyFrame, at: Moment) -> (Vector3, Vector3) {
+        let leg = |center: Center| center.track().map_or([Vector3::ZERO; 2], |body| self.raw_varied(body, at).map(|u| u.scale(self.sign_and_scale(center))));
+        let [p, v] = leg(center);
+        let step = |f: BodyFrame| { let [p, v] = leg(f.center); Transform { translation: -p, velocity: -v, ..Transform::IDENTITY } };
+        between(BodyFrame { center: center.parent(), axes: BodyAxes::Icrf }, frame, BodyFrame::parent, step).position_velocity(p, v)
     }
 
     /// Position of a center in a frame, as Orekit gives it alone.

@@ -4,6 +4,7 @@ import java.lang.foreign.Arena;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.*;
+import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
@@ -31,9 +32,13 @@ import org.orekit.utils.*;
 /**
  * Compares event detectors during a motion without a central body with Orekit, bit for bit: the detectors of {@link EventParity} at the places of {@link FreeManeuverParity}, with answers that go on, stop or
  * change the velocity, with their final states.
- * Arguments: number of propagations, and a number for other random cases. With -Dcase=7 only that one.
+ * Arguments: number of propagations, and a number for other random cases, and only these kinds of detectors, separated by commas
+ * and with hyphens for spaces. With -Dcase=7 only that one.
  */
 public final class FreeEventParity {
+    /** The kinds of detectors to look at, or none for all. */
+    static List<String> only = List.of();
+
     /** A detector, and the impulse that its event gives rise to instead of a stop, or null. */
     record Watch(Asked asked, ImpulseProvider change, AttitudeProvider override, double isp, Maneuver rust) {
         EventDetector java(int k, List<Event> log, boolean[] stopped) {
@@ -103,9 +108,15 @@ public final class FreeEventParity {
     }
 
     /** One spacecraft; two of three have no other forces and manoeuvres. */
-    static Case one(World w, SplittableRandom r, int i, AtomicInteger endless, long[] count) throws Exception {
+    static Case one(World w, SplittableRandom r, int i, AtomicInteger endless, long[] count) throws Exception { return one(w, r, i, endless, count, null); }
+
+    /** @param partials which derivatives to ask for, or null */
+    static Case one(World w, SplittableRandom r, int i, AtomicInteger endless, long[] count, Function<FreeForceParity.Craft, FreePartialsParity.Wanted> partials) throws Exception {
         boolean quiet = r.nextInt(3) > 0;
-        FreeForceParity.Craft c = quiet ? plain(w, r, i) : FreeForceParity.craft(w, r, i, false);
+        FreeForceParity.Craft drawn;
+        do drawn = quiet ? plain(w, r, i) : FreeForceParity.craft(w, r, i, false); while (partials != null && !FreePartialsParity.fits(drawn));
+        FreeForceParity.Craft c = drawn;
+        FreePartialsParity.Wanted wanted = partials == null ? FreePartialsParity.Wanted.NOTHING : partials.apply(c);
         Trip t = c.trip();
         var job = t.job();
         double length = job.end().durationFrom(job.start());
@@ -114,7 +125,7 @@ public final class FreeEventParity {
         List<String> kinds = EventParity.common().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier") && EventParity.allowed(s, k)).toList();
         List<Watch> watches = new ArrayList<>();
         do {
-            Asked a = EventParity.asked(r, s, others, job.start(), job.end(), watches.isEmpty() ? kinds.get(i / 4 % kinds.size()) : kinds.get(r.nextInt(kinds.size())));
+            Asked a = EventParity.asked(r, s, others, job.start(), job.end(), !only.isEmpty() ? only.get(r.nextInt(only.size())) : watches.isEmpty() ? kinds.get(i / 4 % kinds.size()) : kinds.get(r.nextInt(kinds.size())));
             // far away the Earth is seen at much longer intervals
             if (Math.abs(length) > 2e5) {
                 double check = Math.abs(length) / (20 + r.nextInt(200));
@@ -147,10 +158,10 @@ public final class FreeEventParity {
                     c.prepare(p);
                     for (int k = 0; k < watches.size(); k++) p.addEventDetector(watches.get(k).java(k, log, stopped));
                     p.getMultiplexer().add(x -> last[0] = x.getCurrentState());
-                }, () -> RustFreeMotion.propagate(w.ctx, t.set(), motion, job, dates, scene, watches.stream().map(x -> x.asked.rust()).toList(), Partials.NONE), () -> {
+                }, () -> wanted.known(() -> RustFreeMotion.propagate(w.ctx, t.set(), motion, job, dates, scene, watches.stream().map(x -> x.asked.rust()).toList(), wanted.mode(), wanted.codes())), () -> {
                     if (stopped[0]) log.add(new Event(0, log.getLast().detector(), last[0].getDate(), Change.STOPPED));
                     return flat(log, job.start());
-                }, x -> flat(x.events(), job.start()), dates, Partials.NONE);
+                }, x -> flat(x.events(), job.start()), dates, wanted.mode(), wanted.names());
                 synchronized (count) { count[0]++; count[1] += log.size(); if (stopped[0]) count[2]++; if (done.orekit().length == 1) count[3]++; }
                 return done;
             }
@@ -168,6 +179,7 @@ public final class FreeEventParity {
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 1600;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        if (args.length > 2) only = FreeForceParity.kinds(args[2], EventParity.common());
         ForceParity.compare((ctx, planets, field, gravity) -> {
             try (World w = new World()) {
                 AtomicInteger endless = new AtomicInteger();
@@ -181,7 +193,7 @@ public final class FreeEventParity {
                 }
                 System.out.println(waiting + " searches that Orekit never ends, which the port refuses");
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
-                    + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75)");
+                    + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often");
             }
             ForceParity.failures += BodyFramesParity.failures;
         });

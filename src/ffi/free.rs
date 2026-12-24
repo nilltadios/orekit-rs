@@ -84,7 +84,8 @@ fn follow<'a>(free: &'a Free<'a>, job: &Job, [min, max]: [f64; 2], mode: i32, pa
 }
 
 /// Follows one spacecraft in a frame. The bodies of the settings attract as they do in propagations with an orbit, and `mu` is for relativity only. With `mode` 1, derivatives with
-/// respect to the start and to `count` parameters (0 central attraction, 1 drag coefficient, 2 reflection coefficient, 3 and up the pulls) follow each state, by rows and then as columns; with
+/// respect to the start and to `count` parameters (0 central attraction, 1 drag coefficient, 2 reflection coefficient, 3 and up the pulls, -1000 and down the thrust of the burns, and between them those
+/// of the less common forces, as for `orekit_rs_propagate_partials`) follow each state, by rows and then as columns; with
 /// `mode` 2 those with respect to the start and its date. `out` gets that for each date
 /// that is reached, and then the time and the slope at the end before the state and derivatives there. Returns 0, 1 if the motion could not be followed, -1 for settings that do not fit, -4 for
 /// less common forces that are not understood, -5 if Orekit's derivatives are not known here or -6 for detectors that cannot be used. Detectors in `watcher`, unless it is null, look for events as
@@ -100,7 +101,10 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
         0 => Parameter::CentralAttraction,
         1 => Parameter::DragCoefficient,
         2 => Parameter::ReflectionCoefficient,
-        _ => Parameter::Pull(usize::try_from(p).ok()?.checked_sub(3)?),
+        3..0x4000_0000 => Parameter::Pull(p as usize - 3),
+        -1 => return None,
+        ..=-1000 => Parameter::Thrust((-1000 - p) as usize),
+        _ => super::partials::parameter(p)?,
     })).collect();
     let Some(parameters) = parameters else { return -1 };
     let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };

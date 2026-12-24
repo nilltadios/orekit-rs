@@ -23,11 +23,15 @@ import org.orekit.utils.*;
 /**
  * Compares the less common forces, among them engines with any trigger and varying thrust, in a motion without a central body with Orekit, bit for bit: the forces of {@link ForceParity}
  * at the places of {@link FreeManeuverParity}. Those that act near the Earth only are compared in GCRF.
- * Arguments: number of propagations, and a number for other random cases. With -Dcase=7 only that one.
+ * Arguments: number of propagations, and a number for other random cases, and only these kinds of forces, separated by commas
+ * and with hyphens for spaces. With -Dcase=7 only that one.
  */
 public final class FreeForceParity {
     /** Those that Orekit computes in any frame. */
     static final List<String> ANYWHERE = ForceParity.KINDS.stream().filter(k -> k.startsWith("sunlight") || k.startsWith("empirical") || k.startsWith("engine")).toList();
+
+    /** The kinds of forces to look at, or none for all. */
+    static List<String> only = List.of();
 
     /** A spacecraft with its attitude, forces and manoeuvres. */
     record Craft(Trip trip, Pair laws, AttitudeProvider attitude, List<String> kinds, List<FreeManeuverParity.Both> maneuvers, AtomicBoolean unturned) {
@@ -64,7 +68,7 @@ public final class FreeForceParity {
 
         boolean earth = t.frame().rust().equals(FreeMotionParity.GCRF) && i % 4 == 0;
         var place = new ForceParity.Around(around(r, t), j.start(), length, t.frame(), laws.orekit(), q -> FreeManeuverParity.law(w, q, laws));
-        List<String> possible = earth ? ForceParity.KINDS : ANYWHERE, kinds = new ArrayList<>(List.of(possible.get(i / 4 % possible.size())));
+        List<String> possible = !only.isEmpty() ? only : earth ? ForceParity.KINDS : ANYWHERE, kinds = new ArrayList<>(List.of(possible.get(i / 4 % possible.size())));
         if (!alone) for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), possible.get(r.nextInt(possible.size())));
         List<ForceParity.Both> forces = kinds.stream().map(k -> ForceParity.draw(k, r, place)).toList();
         for (var f : forces) others.add(f.java());
@@ -84,15 +88,23 @@ public final class FreeForceParity {
             return new Case("case " + i + ": " + done.about() + ", " + c.attitude.getClass().getSimpleName() + " in " + c.laws.rust() + ", " + c.kinds + ", " + c.maneuvers.stream().map(FreeManeuverParity.Both::rust).toList(),
                 done.orekit(), done.rust());
         } catch (IllegalStateException e) {
+            if (e.getCause() instanceof FreeMotionParity.Slow) { w.slow.incrementAndGet(); return new Case("slow", new double[1], new double[1]); }
             if (!(e.getCause() instanceof ManeuverParity.Endless)) throw new IllegalStateException("case " + i + " " + c.kinds, e);
             endless.incrementAndGet();
             return new Case("endless", new double[1], new double[1]);
         }
     }
 
+    static List<String> kinds(String asked, Collection<String> all) {
+        List<String> kinds = List.of(asked.replace('-', ' ').split(","));
+        if (!all.containsAll(kinds)) throw new IllegalArgumentException(asked);
+        return kinds;
+    }
+
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 1000;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        if (args.length > 2) only = kinds(args[2], ANYWHERE);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             try (World w = new World()) {
                 Map<String, List<Callable<Case>>> cases = new LinkedHashMap<>();
@@ -111,7 +123,7 @@ public final class FreeForceParity {
                 }
                 for (var e : cases.entrySet()) ThreeBodyParity.compare(e.getKey(), FreeMotionParity.run(e.getValue()));
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
-                    + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75)");
+                    + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often");
             }
             ForceParity.failures += BodyFramesParity.failures;
         });

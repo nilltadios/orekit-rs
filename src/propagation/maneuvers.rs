@@ -2,7 +2,7 @@
 use super::partials::Along;
 use super::{Action, Event, Forces, State, Variables, Work};
 use crate::attitude::Attitude;
-use crate::forces::Force;
+use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
 use crate::math::fast::{exp, normalize_angle};
 use crate::math::{Rotation, Vector3};
@@ -43,9 +43,14 @@ pub struct Burn {
     /// Rate of change of the mass (kg/s), not positive.
     flow: f64,
     pub(super) attitude: Attitude,
+    /// See [`Self::in_own_attitude`].
+    pub(super) own: bool,
 }
 
 impl Burn {
+    /// Whether the attitude is that of the satellite itself, which has to be the same law, and not one that replaces it: Orekit rounds the two in different ways in some derivatives.
+    pub fn in_own_attitude(self, own: bool) -> Self { Self { own, ..self } }
+
     /// Burns for `duration` seconds from `date`, or up to `date` if `duration` is negative. `thrust` is in N, the
     /// specific impulse `isp` in s and `direction` in the satellite frame.
     pub fn new(date: Epoch, duration: f64, thrust: f64, isp: f64, direction: Vector3, cost: Cost, attitude: Attitude) -> Self {
@@ -55,7 +60,7 @@ impl Burn {
         let unit = direction.normalize();
         let vector = unit.scale(thrust);
         let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
-        Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude }
+        Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude, own: false }
     }
 
     /// Thrust (N).
@@ -199,11 +204,15 @@ impl Forces<'_> {
         for (i, burn) in m.burns.iter().enumerate() {
             if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
             let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-            let mut to_earth = Rotation::IDENTITY;
+            let (mut to_earth, whole) = (Rotation::IDENTITY, burn.own && work.with_rate);
             let turn = || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth };
-            let q = match &self.seen { None => burn.attitude.rotation(p, v, turn), Some(seen) => seen.rotation(&burn.attitude, date, p, v, turn) };
+            let q = match &self.seen {
+                _ if whole => self.attitude(&burn.attitude, true, date, [p, v], m.earth, work),
+                None => burn.attitude.rotation(p, v, turn),
+                Some(seen) => seen.rotation(&burn.attitude, date, p, v, turn),
+            };
             a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
-            along.thrust(i, burn, [p, v], y[6], to_earth);
+            along.thrust(i, burn, &Satellite { date, p, v, mass: y[6], attitude: q, seen: self.seen.as_ref() }, to_earth);
         }
         a
     }

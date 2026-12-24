@@ -112,6 +112,8 @@ impl<const N: usize> Gradient<N> {
 
 /// Numbers with the functions that forces need.
 pub(crate) trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
+    /// Whether it has derivatives.
+    const VARIES: bool;
     fn constant(v: f64) -> Self;
     /// a[0] * b[0] + a[1] * b[1] + a[2] * b[2], compensated.
     fn combine3(a: [Self; 3], b: [Self; 3]) -> Self;
@@ -131,6 +133,7 @@ pub(crate) trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
 }
 
 impl Real for f64 {
+    const VARIES: bool = false;
     #[inline(always)] fn constant(v: f64) -> Self { v }
     #[inline(always)] fn combine3(a: [Self; 3], b: [Self; 3]) -> Self { linear_combination(a, b) }
     #[inline(always)] fn under(self, c: f64) -> Self { c / self }
@@ -141,6 +144,7 @@ impl Real for f64 {
 }
 
 impl<const N: usize> Real for Gradient<N> {
+    const VARIES: bool = true;
     #[inline(always)] fn constant(v: f64) -> Self { Self { v, d: [0.0; N] } }
     #[inline(always)]
     fn combine3([a, b, c]: [Self; 3], [x, y, z]: [Self; 3]) -> Self {

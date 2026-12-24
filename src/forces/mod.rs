@@ -20,7 +20,7 @@ pub use spans::Spans;
 
 use crate::atmosphere::{msis::Seasons, wind, Atmosphere};
 use crate::attitude::Attitude;
-use crate::bodies::{Body, Ephemeris, Moment};
+use crate::bodies::{Body, BodyAxes, BodyFrame, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
 use crate::frames::{Earth, Spin};
@@ -36,6 +36,12 @@ impl Satellite<'_> {
     /// Position of a body in the frame of the satellite.
     fn body(&self, ephemeris: &Ephemeris, body: Body) -> Vector3 {
         match self.seen { None => ephemeris.position(body, Moment::new(self.date)), Some(seen) => seen.body(body, self.date) }
+    }
+
+    /// The same with its rate, as Orekit gets it from a date with derivatives. Without a central body only for axes along those of ICRF.
+    fn body_varied(&self, ephemeris: &Ephemeris, body: Body) -> (Vector3, Vector3) {
+        let moment = Moment::new(self.date);
+        match self.seen { None => ephemeris.varied(body, moment), Some(seen) => seen.body_varied(body, moment) }
     }
 
     /// The rotation by another law than its own, given the one from GCRF to Earth-fixed.
@@ -135,6 +141,18 @@ impl Force<'_> {
 
     /// Whether it works in any frame, and not only around the Earth.
     pub(crate) fn anywhere(&self) -> bool { matches!(self, Self::Light(_) | Self::Empirical(_) | Self::Engine(_)) }
+
+    /// Whether Orekit corrects derivatives in this frame where a shadow of this force ends: only where it finds the edge again, which needs positions in the right frame (F233).
+    pub(crate) fn has_edge(&self, frame: BodyFrame) -> bool {
+        match self {
+            Self::Light(Light { shadow: Shadow::Limbs(all), .. }) => all.iter().any(|h| matches!(h.place, Place::At(body) if frame == BodyFrame::new(body.into(), BodyAxes::Icrf))),
+            Self::Light(_) | Self::Solar(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether Orekit refuses positions inside the bodies whose shadows it has.
+    pub(crate) fn ends_inside(&self) -> bool { matches!(self, Self::Light(light) if !light.shadow.is_round()) }
 
     /// The attitude laws that it has besides that of the satellite.
     pub(crate) fn law(&self) -> Option<&Attitude> {

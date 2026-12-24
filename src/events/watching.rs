@@ -52,7 +52,8 @@ impl<'a> Watching<'a> {
     }
 
     pub(crate) fn begin(&mut self, mu: f64, start: Epoch, forward: bool) {
-        (self.mu, self.start, self.forward, self.stopping) = (mu, start, forward, false);
+        // without an orbit no interval depends on its period
+        (self.mu, self.start, self.forward, self.stopping) = (if self.seen.is_some() { f64::NAN } else { mu }, start, forward, false);
         self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
         self.found.clear();
         self.broken.set(None);

@@ -69,7 +69,9 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, 
     /// The same for those among the less common forces, by the number of the force.
     engines: Vec<Option<maneuvers::Firing>>,
     /// Whether attitudes are taken as they come with their rates.
-    with_rate: bool }
+    with_rate: bool,
+    /// Whether a satellite was found inside a body that hides the Sun, where Orekit ends a propagation.
+    inside: bool }
 
 /// Position (m), velocity (m/s) and mass (kg). Mass takes part in the step size control, as in Orekit.
 pub type State = [f64; 7];
@@ -108,7 +110,9 @@ impl Forces<'_> {
         if let Some((light, ephemeris, earth)) = &self.sunlight {
             let sun = ephemeris.position(Body::Sun, Moment::new(date));
             let q = self.to_earth_fixed(earth, date, work).rotation;
-            a = a + light.acceleration(p, sun, &light.angles(q.apply(p), q.apply(sun)), y[6]);
+            let angles = light.angles(q.apply(p), q.apply(sun));
+            work.inside |= angles.earth.is_nan();
+            a = a + light.acceleration(p, sun, &angles, y[6]);
             along.sunlight(light, p, sun, q, y[6]);
         }
         if let Some(drag) = &self.drag {
@@ -130,7 +134,9 @@ impl Forces<'_> {
             for (i, force) in more.forces.iter().enumerate() {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
                 let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };
-                a = a + force.acceleration(&s, &ground, &mut work.seasons);
+                let pushed = force.acceleration(&s, &ground, &mut work.seasons);
+                work.inside |= pushed.x.is_nan() && force.ends_inside();
+                a = a + pushed;
                 along.more(i, force, &s, &more.scene.attitude, &ground, &mut work.seasons);
             }
         }
@@ -209,8 +215,7 @@ impl<'a, 'w> Motion<'a, 'w> {
     /// Gets the less common forces ready to start from a state.
     fn begin(&mut self, state: &State) {
         let Some(more) = self.forces.more else { return };
-        // without an orbit no interval depends on its period
-        let (mu, start, forward) = (if self.free.is_some() { f64::NAN } else { self.forces.mu }, self.start, self.forward);
+        let (mu, start, forward) = (self.forces.mu, self.start, self.forward);
         let restart = |all: &mut Vec<Option<Watching>>| for w in all.iter_mut().flatten() { w.begin(mu, start, forward); };
         restart(&mut self.watchers);
         if !more.burns() { return; }
@@ -237,7 +242,12 @@ impl<'a, 'w> Motion<'a, 'w> {
 
 impl Motion<'_, '_> {
     fn cartesian_slope(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
-        match self.free { None => self.forces.derivative_along(date, y, &mut self.work, along), Some(free) => free.derivative_along(date, y, &mut self.work, along) }
+        match self.free { None => self.forces.derivative_along(date, y, &mut self.work, along), Some(free) => {
+            let slope = free.derivative_along(date, y, &mut self.work, along);
+            // also in the trial of the first step
+            self.left_range |= self.work.inside;
+            slope
+        } }
     }
 
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {

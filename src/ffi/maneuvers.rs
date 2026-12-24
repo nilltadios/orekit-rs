@@ -46,7 +46,7 @@ pub struct Maneuver {
     attitude: i32,
     /// See `Cost::ALL`.
     cost: i32,
-    /// Not 0 if an impulse takes the attitude of the satellite itself, which has to be the same law.
+    /// Not 0 if a burn or an impulse takes the attitude of the satellite itself, which has to be the same law.
     own: i32,
 }
 
@@ -85,7 +85,7 @@ fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> 
         increasing: match m.crossing { 0 => None, 1 => Some(true), 2 => Some(false), _ => return None } };
     let trigger = match m.kind {
         0 => {
-            satellite.burns.push(Burn::new(m.date, m.duration, m.thrust, m.isp, m.vector, cost, attitude));
+            satellite.burns.push(Burn::new(m.date, m.duration, m.thrust, m.isp, m.vector, cost, attitude).in_own_attitude(m.own != 0));
             return Some(());
         }
         1 => Trigger::Date(m.date),
