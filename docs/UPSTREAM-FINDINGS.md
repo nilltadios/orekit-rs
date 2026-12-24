@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F228
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F239
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -40,7 +40,11 @@ F150 to F152 are about models of the Earth's environment: the port copies F150, 
 F153 and F154 are about ways of a chaser around its target: the port gives only the position and velocity of F153, and copies F154.
 F155 to F162 are about optimal control: the port copies them except F155.
 F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: the port copies all four.
-F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
+F229 to F231 are about interpolated frames and the one along the magnetic field: the port refuses the spans of F229 and copies the others.
+F232 to F236 are about motion without a central body: the port copies F232, F233 and F236, gives the derivatives of F234 as Orekit does if their first
+values are already in the state, and has no parameters where F235 needs them.
+F237 to F239 are about geometry: the port copies F237 and F238, and gives the area and the cap where F239 ends in an exception.
+F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
 F179 to F182 are about covariances between dates: the port copies F180 to F182 and gives no covariance for F179. F183 to F186 are about stored orbits
@@ -79,6 +83,14 @@ a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `Absolu
 89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
 `GeoMagneticField.calculateField` are used as if they were along x, y and z of the Earth-fixed frame.
 
+**F229. An interpolated frame whose points may span too short a time never ends.** `InterpolatingTransformProvider` with 6 points an hour apart and a `maxSpan` of 4.5 hours
+does not return from its first `getTransform`; with 6 hours it does. `GenericTimeStampedCache` makes one point more than it needs at one end, drops points at the other end until
+the span fits, and then lacks some there. No argument is refused.
+
+**F230. `LocalMagneticFieldFrame` does not turn if the acceleration of the satellite is known.** On a circular orbit at 700 km altitude `transformFromInertial` gives a rotation rate of 0 for
+the state of the orbit, and of 1.06e-3 rad/s for the same state without its acceleration, which is the rate of the orbit. Between rotations 2 s apart it is 3.35e-3 rad/s. The version of
+`rotationFromInertial` for differentiated numbers makes a constant of the rotation, and the other rate is that of frames tied to the direction to the center.
+
 **F168. The correction of a Lyapunov orbit can fail, and says nothing.** For the orbit of 20000 km around L1 of the Earth and the Moon,
 `applyDifferentialCorrection` returns normally, but after one period the motion is 129935 km away from its start.
 `CR3BPDifferentialCorrection.computeLyapunov` takes the acceleration along y where the slope of the velocity along x needs the one along x, which
@@ -109,6 +121,33 @@ eigenvalue is 0.999999 + 0.001368 i; the stable one, 0.0396, is the fourth.
 **F175. State transition matrices in the rotating frame of two bodies are wrong.** After one unit of time on a halo orbit the derivative of x by the velocity along
 y at the start is 0.83205 from `NumericalPropagator.setupMatricesComputation`, 1.73173 from `STMEquations` and from differences.
 `CR3BPForceModel.dependsOnPositionOnly()` returns true, but the acceleration depends on the velocity.
+
+**F232. `MultipleShooter` forgets the mass of the spacecraft.** Two patch points of 500 kg come back from `compute()` with 1000 kg: from the first correction on
+the states are made anew without it, so forces that depend on the mass change between iterations.
+
+**F233. `FieldAbsolutePVCoordinates.getPosition(date, frame)` ignores the frame.** For a satellite at 7000 km it gives the coordinates in GCRF when asked for those in ITRF, thousands of km from what
+`AbsolutePVCoordinates` gives. It takes the change of frame from its own frame to itself. The shadow of the Earth is therefore in the wrong place in the derivatives of
+`SolarRadiationPressure` without an orbit, and those derivatives are not corrected at its edge.
+
+**F234. Derivatives by parameters need an orbit.** With `AbsolutePVCoordinates` and a selected parameter of a force, a propagation after `setupMatricesComputation` ends with "orbit not defined, state
+rather contains an absolute position-velocity-acceleration". It works if the state at the start already has additional data with the name of the parameter.
+
+**F235. `MultipleShooter` reads wrong derivatives by the epoch if a parameter is selected.** `EpochDerivativesEquations` puts the columns of the parameters and of the epoch side by side, by rows, but the last six
+numbers are taken for the column of the epoch. After a day near the Earth and the Moon these start with -0.1334 m/s without a parameter, and with -3.6e-12 with one.
+
+**F236. Derivatives by the epoch count one kind of force only.** After a day at 150000 km from the Earth, the position changes with the epoch by (-0.133; 0.089; 0.054) m/s because the Moon
+moves. `EpochDerivativesEquations` gives that with `ThirdBodyAttractionEpoch`, but zero with `ThirdBodyAttraction`, `SingleBodyAbsoluteAttraction` and all other forces, without a warning.
+
+**F237. Elliptical fields of view measure from the wrong end of the ellipse for directions on its major axis.** With half apertures of 0.4 rad along x and 0.2 rad along y the center
+is 0.2000 rad from the boundary, but `EllipticalFieldOfView.offsetFromBoundary` gives -0.4000 rad. For 0.2 and 0.4 rad and the direction (0; 0.35; 1) it gives -0.3896 instead of -0.0633 rad; a direction
+1e-9 beside it gets the right value, so the offset jumps. `projectToBoundary` takes an end of the x axis for the closest point of the boundary whenever the direction is on the major axis, also if that axis is y or the direction
+is close to the center. If both half apertures are equal this holds for every direction: for 0.3 rad and (0; 0.1; 1) the offset is -0.3156 instead of -0.2003 rad.
+
+**F238. Normal gravity of the reference ellipsoid is off by up to 1.1 mm/s².** `ReferenceEllipsoid.getNormalGravity` gives 9.779778 m/s² on the equator of WGS84 and 9.833277 at the poles; the closed formulas
+of the ellipsoid (Heiskanen and Moritz) give 9.780325 and 9.832185. The series for both values take the second eccentricity where they need its square. The geoid uses these values, too.
+
+**F239. The complement of a region fails once its boundary was needed.** For two squares on the sphere that overlap, `RegionFactory.getComplement` works, but after a call of `getSize()` it ends in a
+`NullPointerException`. The nodes whose cut is not on the boundary then have attributes without a list of splitters. `SphericalPolygonsSet.getEnclosingCap` runs into this itself for such regions if no hemisphere holds them.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles
@@ -640,6 +679,9 @@ the last day in a line of `UTC-TAI.history` may be missing or be several numbers
 
 **F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
 is the same inside and outside: 1.00e-7 m/s2 in the middle of the shadow with D0 = -1e-7 m/s2. The port copies this.
+
+**F231. `GenericTimeStampedCache` drops the slot that was made first, not the one unused for longest.** With two slots, asked for days 1, 2, 1, 1 and 3, it drops day 1 and computes it again
+when it is asked for next. `lastAccess` is set when a slot is made and never again. The port copies this for interpolated frames.
 
 **F122. `PolynomialAccelerationModel` gives its polynomial one second late.** The loop over the parameters adds `amplitude * dt + parameters[i]` to the amplitude instead of
 replacing it, which is the same as a time that is 1 s longer. With the parameters 0, 0 and 1e-12 it gives 1.000e-12 m/s2 at the reference date and 1.210e-10 after 10 s, where

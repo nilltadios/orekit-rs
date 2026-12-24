@@ -1,9 +1,12 @@
 //! Regions on the sphere, tiles that cover them, and Walker constellations. Regions are passed as the numbers of [`Region::numbers`];
 //! results of unknown length are kept here until they are taken.
 use super::Context;
+use super::events::Reader;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::events::Beyond;
+use crate::frames::StaticTransform;
 use crate::math::sphere::{Place, Point, Region};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::orbits::walker::{Pattern, Slot, State, Walker};
 use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian};
 use crate::tessellation::{Aiming, Error, Size, Tessellator, Tile};
@@ -63,6 +66,49 @@ pub unsafe extern "C" fn orekit_rs_sphere_look(tolerance: f64, n: usize, region:
     if found.is_ok() { 0 } else { 2 }
 }
 
+/// The smallest cap around a region: azimuth, angle from the z axis and vector of its center, its radius, how many points are given that touch its edge,
+/// and each of them like the center. Returns 1 if there is none.
+/// # Safety
+/// `region` must point to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sphere_cap(tolerance: f64, n: usize, region: *const f64, out: &mut [f64; 27]) -> i32 {
+    let Some(cap) = Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).and_then(|r| r.cap().ok()) else { return 1 };
+    let point = |p: &Point| [p.theta, p.phi, p.vector.x, p.vector.y, p.vector.z];
+    let numbers = point(&cap.center).into_iter().chain([cap.radius, cap.support.len() as f64]).chain(cap.support.iter().flat_map(point));
+    for (out, x) in out.iter_mut().zip(numbers) { *out = x; }
+    0
+}
+
+/// For `m` directions and the angular radii of what is there, positive if all of it has to be in the field of view in `code` and negative if a part is enough:
+/// the angle from the boundary, and the closest point of the boundary, not numbers for polygons. Returns 1 if there is no such field of view.
+/// # Safety
+/// `code` must point to `n` integers, `sights` and `closest` to `3m` doubles, `radii` and `offsets` to `m`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_field_look(n: usize, code: *const i64, m: usize, sights: *const Vector3, radii: *const f64, offsets: *mut f64, closest: *mut Vector3) -> i32 {
+    let Some(field) = Reader::new(unsafe { slice::from_raw_parts(code, n) }, Ellipsoid::WGS84).field() else { return 1 };
+    let (sights, radii) = unsafe { (slice::from_raw_parts(sights, m), slice::from_raw_parts(radii, m)) };
+    let (offsets, closest) = unsafe { (slice::from_raw_parts_mut(offsets, m), slice::from_raw_parts_mut(closest, m)) };
+    for (i, sight) in sights.iter().enumerate() {
+        offsets[i] = field.offset(*sight, radii[i]);
+        closest[i] = field.project(*sight).unwrap_or(Vector3::new(f64::NAN, f64::NAN, f64::NAN));
+    }
+    0
+}
+
+/// Latitudes and longitudes around what a field of view shows of a body, given the change from its axes to those of the body as a translation and then a rotation.
+/// `distance` is that of points in directions that miss the body, or not a number for points on its limb. Null from inside the body and for polygons.
+/// # Safety
+/// `code` must point to `n` integers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_footprint(n: usize, code: *const i64, translation: &Vector3, rotation: &[f64; 4], body: &Ellipsoid, step: f64, distance: f64, length: &mut i64) -> *mut Numbers {
+    let [q0, q1, q2, q3] = *rotation;
+    let to_body = StaticTransform { translation: *translation, rotation: Rotation { q0, q1, q2, q3 } };
+    let kind = if distance.is_nan() { Beyond::Limb } else { Beyond::Space(distance) };
+    let field = Reader::new(unsafe { slice::from_raw_parts(code, n) }, *body).field();
+    let points = field.and_then(|f| f.footprint(&to_body, body, step, kind));
+    keep(points.map(|p| p.iter().flat_map(|g| [g.latitude, g.longitude, g.altitude]).collect()), length)
+}
+
 /// Tiles in the same direction everywhere, clockwise from north.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_aiming_azimuth(azimuth: f64) -> *mut Aiming { Box::into_raw(Box::new(Aiming::azimuth(azimuth))) }
@@ -70,6 +116,28 @@ pub extern "C" fn orekit_rs_aiming_azimuth(azimuth: f64) -> *mut Aiming { Box::i
 /// Tiles along the field of a dipole.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_aiming_diverted(dipole: &Point) -> *mut Aiming { Box::into_raw(Box::new(Aiming::diverted(*dipole))) }
+
+/// Tiles along the field of a dipole opposite to the smallest cap around a zone. Null if there is no such cap.
+/// # Safety
+/// `zone` must point to `n` doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_aiming_around(tolerance: f64, n: usize, zone: *const f64) -> *mut Aiming {
+    let aiming = Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).and_then(|zone| Aiming::around(&zone).ok());
+    aiming.map_or(std::ptr::null_mut(), |a| Box::into_raw(Box::new(a)))
+}
+
+/// Tiles in directions of the caller: `direction` gets the position on the ground, latitude, longitude and altitude, writes a unit vector along the tile and returns 0,
+/// or something else to give up. There are no directions at the `singular` points.
+/// # Safety
+/// `singular` must point to `3n` doubles, and `direction` must be callable as long as the result is used.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_aiming_own(n: usize, singular: *const Geodetic, direction: extern "C" fn(&[f64; 6], &mut Vector3) -> i32) -> *mut Aiming {
+    let singular = unsafe { slice::from_raw_parts(singular, n) }.to_vec();
+    Box::into_raw(Box::new(Aiming::own(singular, move |position, ground| {
+        let mut along = Vector3::ZERO;
+        (direction(&[position.x, position.y, position.z, ground.latitude, ground.longitude, ground.altitude], &mut along) == 0).then_some(along)
+    })))
+}
 
 /// Tiles along the track of a satellite with Keplerian elements in GCRF. Null if there is none.
 #[unsafe(no_mangle)]

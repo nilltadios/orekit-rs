@@ -3,14 +3,14 @@
 //! As in Orekit, GCRF is the root. The solar system barycenter hangs below the Earth-Moon barycenter, and the Sun and the planets
 //! below that. Each body carries a frame aligned with ICRF, then one along its equator, then one that turns with it. Frames shared with
 //! a second body hang below the one along the equator, and those of stations below the one that turns.
-use super::poles::{equator, prime_meridian, turning_meridian};
 use super::{Body, Ephemeris, Moment};
 use crate::ccsds::Motion;
-use crate::frames::{between, FullTransform, Spin, StaticTransform, Transform};
+use crate::frames::{between, Chain, Conditions, FullTransform, Grid, Interpolating, Shifting, StaticTransform, Transform};
 use crate::frames::dual::{Dual, DualRotation};
 use crate::ground::Station;
 use crate::math::second::Second;
 use crate::math::{Convention, Rotation, Vector3};
+use crate::time::{JULIAN_DAY, JULIAN_YEAR};
 
 /// What a frame is centered on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,8 @@ pub enum BodyAxes {
     /// Turning with the body, x through its prime meridian.
     Fixed,
     /// Origin at the Lagrange point between the center and another body, x towards that body, y in the plane of its orbit. As in Orekit's
-    /// `L1TransformProvider` its motion is left out: velocities in it are those in the equator frame, only turned.
+    /// `L1TransformProvider` its motion is left out: velocities in it are those in the equator frame, only turned. For the motion
+    /// see [`LagrangeFrame`].
     L1(Center),
     /// The same for the Lagrange point beyond the other body.
     L2(Center),
@@ -65,6 +66,9 @@ impl BodyFrame {
         let same = matches!(center, Center::EarthMoon | Center::SolarSystem) && matches!(axes, BodyAxes::Equator | BodyAxes::Fixed);
         Self { center, axes: if same { BodyAxes::Icrf } else { axes } }
     }
+
+    /// Whether Orekit takes the frame for an inertial one. It does so for all but those that turn with a body.
+    pub fn is_inertial(self) -> bool { !matches!(self.axes, BodyAxes::Fixed | BodyAxes::Local(_)) }
 
     fn parent(self) -> Option<Self> {
         let Self { center, axes } = self;
@@ -118,9 +122,9 @@ impl Ephemeris {
                 let [p, v, a] = self.leg(center, at);
                 FullTransform { translation: -p, velocity: -v, acceleration: -a, ..still }
             }
-            BodyAxes::Equator => FullTransform { translation: STAY, velocity: STAY, acceleration: STAY, turn: Motion::of(equator::<Second>(center, at)) },
+            BodyAxes::Equator => FullTransform { translation: STAY, velocity: STAY, acceleration: STAY, turn: Motion::of(self.equator::<Second>(center, at)) },
             BodyAxes::Fixed => {
-                let (angle, rate) = turning_meridian(center, at);
+                let (angle, rate) = self.turning_meridian(center, at);
                 FullTransform { turn: Motion::uniform(meridian(angle), Vector3::PLUS_K.scale(rate)), ..still }
             }
             BodyAxes::Rotating { other, ratio } => self.rotating_full_step(center, other, ratio, at),
@@ -136,10 +140,9 @@ impl Ephemeris {
     fn step(&self, frame: BodyFrame, at: Moment) -> Transform {
         let BodyFrame { center, axes } = frame;
         if axes == BodyAxes::Equator {
-            return Transform { translation: STAY, velocity: STAY, spin: DualRotation(equator::<Dual>(center, at)).spin() };
+            return Transform { translation: STAY, velocity: STAY, spin: DualRotation(self.equator::<Dual>(center, at)).spin() };
         }
-        let FullTransform { translation, velocity, turn, .. } = self.full_step(frame, at);
-        Transform { translation, velocity, spin: Spin { rotation: turn.rotation, rate: turn.rate } }
+        self.full_step(frame, at).into()
     }
 
     /// Change between frames for positions only. Its last digits can differ from those of the others, as in Orekit.
@@ -150,13 +153,20 @@ impl Ephemeris {
     fn static_step(&self, BodyFrame { center, axes }: BodyFrame, at: Moment) -> StaticTransform {
         match axes {
             BodyAxes::Icrf => StaticTransform { translation: -self.leg(center, at)[0], rotation: Rotation::IDENTITY },
-            BodyAxes::Equator => StaticTransform { translation: STAY, rotation: quaternion(equator::<f64>(center, at)) },
-            BodyAxes::Fixed => StaticTransform { translation: Vector3::ZERO, rotation: meridian(prime_meridian(center, at)) },
+            BodyAxes::Equator => StaticTransform { translation: STAY, rotation: quaternion(self.equator::<f64>(center, at)) },
+            BodyAxes::Fixed => StaticTransform { translation: Vector3::ZERO, rotation: meridian(self.prime_meridian(center, at)) },
             BodyAxes::L1(other) => self.libration_step(center, other, false, at),
             BodyAxes::L2(other) => self.libration_step(center, other, true, at),
             BodyAxes::Rotating { other, ratio } => self.rotating_step(center, other, ratio, at),
             BodyAxes::Local(station) => station.frame(),
         }
+    }
+
+    /// Change between frames of any detail, those at Lagrange points with their motion. The results depend on the dates that were asked
+    /// for before, as in Orekit; all frames at L1 or L2 that are not in `moving` stand still.
+    pub fn moving_transform<T: Detail>(&self, from: BodyFrame, to: BodyFrame, at: Moment, moving: &mut [LagrangeFrame]) -> T {
+        let steps: Vec<_> = moving.iter_mut().map(|m| (m.frame, T::from(m.step(self, at)))).collect();
+        between(from, to, BodyFrame::parent, |frame| steps.iter().find(|s| s.0 == frame).map_or_else(|| T::step(self, frame, at), |s| s.1))
     }
 
     /// Position, velocity and acceleration of the origin of one frame in another.
@@ -185,10 +195,38 @@ impl Ephemeris {
     }
 }
 
+/// A change of frame with as much detail as is wanted: [`StaticTransform`], [`Transform`] or [`FullTransform`].
+pub trait Detail: Chain + From<FullTransform> {
+    /// The change from the frame above.
+    fn step(ephemeris: &Ephemeris, frame: BodyFrame, at: Moment) -> Self;
+}
+
+impl Detail for StaticTransform { fn step(e: &Ephemeris, frame: BodyFrame, at: Moment) -> Self { e.static_step(frame, at) } }
+impl Detail for Transform { fn step(e: &Ephemeris, frame: BodyFrame, at: Moment) -> Self { e.step(frame, at) } }
+impl Detail for FullTransform { fn step(e: &Ephemeris, frame: BodyFrame, at: Moment) -> Self { e.full_step(frame, at) } }
+
+/// A frame at a Lagrange point with its motion, which as in Orekit's `L1Frame` and `L2Frame` comes from interpolation between hourly
+/// positions. The hours start at the first date that is asked for.
+pub struct LagrangeFrame { frame: BodyFrame, shifting: Shifting }
+
+impl LagrangeFrame {
+    /// `None` for a frame that is not at a Lagrange point.
+    pub fn new(frame: BodyFrame) -> Option<Self> {
+        let grid = Grid { step: JULIAN_DAY / 24.0, series: 100, span: JULIAN_YEAR, gap: 30.0 * JULIAN_DAY };
+        let interpolating = Interpolating::new(5, Conditions::VALUES, grid)?;
+        matches!(frame.axes, BodyAxes::L1(_) | BodyAxes::L2(_)).then(|| Self { frame, shifting: Shifting::new(interpolating) })
+    }
+
+    /// The change from the frame along the equator of the center.
+    pub fn step(&mut self, ephemeris: &Ephemeris, at: Moment) -> FullTransform {
+        self.shifting.at(at.date, &mut |t| ephemeris.static_step(self.frame, Moment::new(t)).into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bodies::poles::pole;
+    use crate::bodies::poles::{self, pole};
     use crate::time::Epoch;
 
     #[test]
@@ -197,7 +235,7 @@ mod tests {
         for center in Center::ALL {
             let frame = BodyFrame::new(center, BodyAxes::Equator);
             if frame.axes == BodyAxes::Icrf { continue; }
-            let q = quaternion(equator::<f64>(center, at));
+            let q = quaternion(poles::equator::<f64>(center, None, at));
             let [z, x] = pole(center, at);
             assert!((q.apply(z) - Vector3::PLUS_K).norm() < 1e-15);
             // the node of the Earth is given separately and the pole is exactly north at J2000

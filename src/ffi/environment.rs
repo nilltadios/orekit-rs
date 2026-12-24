@@ -357,6 +357,25 @@ pub unsafe extern "C" fn orekit_rs_magnetic(field: &Field, n: usize, points: *co
     fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, FieldWork::default, |work, i| field.at(&p[i], work));
 }
 
+/// Gravity (m/s2) on a reference ellipsoid, given as for `orekit_rs_geoid_new`, at `n` latitudes; and its normalized zonal coefficients of degree 2, 4, ... 2m.
+/// # Safety
+/// `latitudes` and `gravity` must point to `n` doubles, `zonals` to `m`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_reference_ellipsoid(reference: &Reference, n: usize, latitudes: *const f64, gravity: *mut f64, m: usize, zonals: *mut f64) {
+    let (latitudes, gravity) = unsafe { (slice::from_raw_parts(latitudes, n), slice::from_raw_parts_mut(gravity, n)) };
+    for (g, latitude) in gravity.iter_mut().zip(latitudes) { *g = reference.gravity(*latitude); }
+    for (i, c) in unsafe { slice::from_raw_parts_mut(zonals, m) }.iter_mut().enumerate() { *c = reference.zonal(i + 1); }
+}
+
+/// Radius, flattening, central attraction and angular velocity of the ellipsoid of WGS84, GRS80, IERS96, IERS2003 or IERS2010 (0 to 4).
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_reference(which: i32, out: &mut Reference) -> i32 {
+    let all = [Reference::WGS84, Reference::GRS80, Reference::IERS96, Reference::IERS2003, Reference::IERS2010];
+    let Some(reference) = usize::try_from(which).ok().and_then(|i| all.get(i)) else { return 1 };
+    *out = *reference;
+    0
+}
+
 /// The geoid of a gravity field, whose normalized coefficients are given as for `orekit_rs_gravity_new`. `reference` holds
 /// radius, flattening, central attraction and angular velocity of the reference ellipsoid.
 /// # Safety

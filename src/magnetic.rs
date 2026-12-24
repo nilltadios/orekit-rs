@@ -1,7 +1,9 @@
 //! The Earth's magnetic field: models from WMM and IGRF files, and the field at a point.
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::{Chain, StaticTransform};
+use crate::ccsds::Motion;
+use crate::frames::{Chain, FullTransform, StaticTransform};
 use crate::math::fast::{asin, atan2, cos, hypot, sin, sin_cos};
+use crate::math::second::Second;
 use crate::math::{Rotation, Vector3};
 
 /// Spherical harmonics in Schmidt's normalization (nT), for one year.
@@ -175,6 +177,17 @@ impl Field {
         let place = Geodetic::normalized(p.delta(), p.alpha(), p.norm() - Ellipsoid::WGS84.radius);
         let field = to_ground.inverse().rotation.apply(self.at(&place, work).field);
         Rotation::aligning([field, field.cross(reference)], [Vector3::PLUS_I, Vector3::PLUS_K])
+    }
+
+    /// The change from an inertial frame to one that moves along with a satellite, whose axes are those of [`Self::axes`]. As in
+    /// Orekit its rate is that of the direction to the center, by the momentum, but only if the acceleration of the satellite is exactly
+    /// zero; otherwise the axes stand still.
+    pub fn frame(&self, [p, v, a]: [Vector3; 3], reference: Vector3, to_ground: &StaticTransform, work: &mut FieldWork) -> FullTransform {
+        let rotation = self.axes(p, reference, to_ground, work);
+        let turn = if a == Vector3::ZERO { Motion::uniform(rotation, rotation.apply(p.cross(v)).scale(1.0 / p.norm_sq())) } else {
+            Motion::of([rotation.q0, rotation.q1, rotation.q2, rotation.q3].map(|q| Second { v: q, d: 0.0, dd: 0.0 }))
+        };
+        FullTransform { translation: -p, velocity: -v, acceleration: -a, turn }
     }
 
     fn east_at_pole(&self, sine: f64, ratio: f64, (s, c): (f64, f64)) -> f64 {

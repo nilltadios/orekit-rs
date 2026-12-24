@@ -29,7 +29,7 @@ pub use ocm::{History, Ocm};
 pub use odm::{Defaults, Omm, Opm, Segment, User};
 pub use tdm::{Tdm, Track, KINDS};
 pub use turn::{Motion, Series};
-pub(crate) use turn::{Sample, MOST_CONDITIONS};
+pub(crate) use turn::{angles_of, Order, Sample, MOST_CONDITIONS};
 pub use write::Style;
 
 use crate::time::Epoch;

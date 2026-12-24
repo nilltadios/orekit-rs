@@ -1,4 +1,5 @@
 //! Motion under two bodies: `CR3BPForceModel`, `STMEquations` and their numerical propagation.
+use crate::math::gradient::{Real, Triple};
 use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
 use crate::propagation::{integrate, Action, Event, Failure, Outcome, Problem, Steps};
@@ -49,6 +50,18 @@ fn total(mu: f64, [x, y, z]: [f64; 3], curved: bool) -> Potential {
 
 /// The potential of the attraction of both bodies and of the turning frame.
 pub fn potential(mu: f64, position: Vector3) -> Potential { total(mu, [position.x, position.y, position.z], true) }
+
+/// Acceleration of a state with or without derivatives, as `CR3BPForceModel` has it: with them, divisions round differently.
+pub(crate) fn restricted<T: Real>(mu: f64, Triple([x, y, z]): Triple<T>, Triple([vx, vy, _]): Triple<T>) -> Triple<T> {
+    let other = -mu + 1.0;
+    let slope = |mass: f64, d: [T; 3]| {
+        let r = (d[0].square() + d[1].square() + d[2].square()).sqrt();
+        let value = T::constant(mass) / r;
+        d.map(|d| (T::ZERO - value * (d * 2.0 / (r * 2.0))) / r)
+    };
+    let (a, b) = (slope(other, [x + T::constant(mu), y, z]), slope(mu, [x - T::constant(other), y, z]));
+    Triple([a[0] + b[0] + x + vy * 2.0, a[1] + b[1] + y - vx * 2.0, a[2] + b[2]])
+}
 
 /// `N` is 7 for a [`State`] and 43 with derivatives.
 struct Flow { mu: f64, stop: bool }

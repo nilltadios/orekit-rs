@@ -1,0 +1,113 @@
+//! Motion without a central body for the C interface.
+use super::bodies::{center, frame, FrameOf};
+use super::three_body::{status, Constraint};
+use super::tides::TideModels;
+use super::{Context, Job, Settings, Shared};
+use crate::propagation::{propagate_free, propagate_free_with_epoch, propagate_free_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
+use crate::time::Epoch;
+use std::slice;
+
+/// An acceleration: 0 the restricted three-body problem, with the mass ratio as `value`; 1 attraction of a body, 2 with its acceleration, 3 less that on the
+/// origin of the frame, with its gravitational coefficient; 4 inertial forces, with the frame they refer to.
+#[repr(C)]
+pub struct PullOf { kind: i32, body: i32, value: f64, from: FrameOf }
+
+/// How to move. `central` is the gravitational coefficient of the origin, or not a number for none. `tides` are those of the body to which the frame `tides_on` is fixed, or null.
+#[repr(C)]
+pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, count: usize, pulls: *const PullOf, tides: Option<&'a TideModels>, tides_on: FrameOf }
+
+/// `None` if the settings have no ephemeris, or for anything unknown or that does not fit together.
+unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, others: Forces<'a>) -> Option<Free<'a>> {
+    let ephemeris = set.ephemeris?;
+    let pulls = unsafe { slice::from_raw_parts(free.pulls, free.count) }.iter().map(|p| {
+        let body = || center(p.body);
+        Some(match p.kind {
+            0 => Pull::Restricted { mu: p.value },
+            1 => Pull::Absolute { body: body()?, gm: p.value },
+            2 => Pull::Relative { body: body()?, gm: p.value },
+            3 => Pull::Third { body: body()?, gm: p.value },
+            4 => Pull::Inertial(frame(ephemeris, p.from)?),
+            _ => return None,
+        })
+    }).collect::<Option<Vec<_>>>()?;
+    let mut read = Free::new(ephemeris, frame(ephemeris, free.frame)?, pulls, others, Some(free.central).filter(|mu| !mu.is_nan())).ok()?;
+    read.stop = free.stop.copied();
+    if let Some(tides) = free.tides { read.tides = Some((tides.with(&ctx.earth, Some(ephemeris)), frame(ephemeris, free.tides_on)?)); }
+    Some(read)
+}
+
+/// Follows one spacecraft in a frame. The bodies of the settings attract as they do in propagations with an orbit, and `mu` is for relativity only. With `mode` 1, derivatives with
+/// respect to the start and to `count` parameters (0 central attraction, 1 drag coefficient, 2 reflection coefficient, 3 and up the pulls) follow each state, by rows and then as columns; with
+/// `mode` 2 those with respect to the start and its date. `out` gets that for each date
+/// that is reached, and then the time and the slope at the end before the state and derivatives there. Returns 0, 1 if the motion could not be followed, or -1 for settings that do not fit.
+/// # Safety
+/// The pointers must point to as many items as the number before them says, `out` to `dates` times 7 numbers and the derivatives, and one more row that is 8 longer.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings, free: &FreeOf, job: &Job, mode: i32, count: usize, parameters: *const i32, dates: usize,
+        epochs: *const Epoch, out: *mut f64) -> i32 {
+    let codes = unsafe { slice::from_raw_parts(parameters, count) };
+    let parameters: Option<Vec<Parameter>> = codes.iter().map(|&p| Some(match p {
+        0 => Parameter::CentralAttraction,
+        1 => Parameter::DragCoefficient,
+        2 => Parameter::ReflectionCoefficient,
+        _ => Parameter::Pull(usize::try_from(p).ok()?.checked_sub(3)?),
+    })).collect();
+    let Some(parameters) = parameters else { return -1 };
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, shared.forces(job, None)) }) else { return -1 };
+    let wanted = unsafe { slice::from_raw_parts(epochs, dates) };
+    let width = 7 + match mode { 0 => 0, 1 => 36 + 6 * count, _ => 42 };
+    let (sampled, last) = unsafe { slice::from_raw_parts_mut(out, width * dates + width + 8) }.split_at_mut(width * dates);
+    let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
+    let put = |out: &mut [f64], y: &State, t: Tangent| {
+        out[..7].copy_from_slice(y);
+        out[7..43].copy_from_slice(t.matrix().as_flattened());
+        for (k, out) in out[43..].chunks_exact_mut(6).enumerate() { out.copy_from_slice(&t.column(k)); }
+    };
+    let mut run = || -> Result<(), Failure> {
+        let (end, slope) = match mode {
+            0 => {
+                let end = propagate_free(&free, job.start, &job.state, job.end, &steps, wanted, |i, y| sampled[width * i..][..7].copy_from_slice(y))?;
+                last[8..15].copy_from_slice(&end.y);
+                (end.t, end.slope)
+            }
+            1 => {
+                let (tail, rest) = (&mut last[8..], &mut *sampled);
+                let end = propagate_free_with_partials(&free, job.start, &job.state, &parameters, job.end, &steps, wanted, |i, y, t| put(&mut rest[width * i..][..width], y, t), |y, t| put(tail, y, t))?;
+                (end.t, end.slope)
+            }
+            _ => {
+                let end = propagate_free_with_epoch(&free, job.start, &job.state, job.end, &steps, wanted, |i, y| sampled[width * i..][..width].copy_from_slice(y))?;
+                last[8..].copy_from_slice(&end.y);
+                (end.t, std::array::from_fn(|i| end.slope[i]))
+            }
+        };
+        last[0] = end;
+        last[1..8].copy_from_slice(&slope);
+        Ok(())
+    };
+    run().map_or(1, |()| 0)
+}
+
+/// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, of which only the ephemeris and the steps count, motion and tolerances. `fixed` constraints keep a component as it
+/// is, or the date if the component is -1; the others ask for a value. Returns 0, 1 if the motion could not be followed, 3 if the equations are singular, 4 if there are not enough variables, or -1
+/// for settings that do not fit.
+/// # Safety
+/// The pointers must point to as many items as the number before them says, `patches` to one more than `n`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings: *const Settings, motions: *const FreeOf, tolerances: *const [[f64; 7]; 2], patches: *mut Patch, fixed_count: usize,
+        fixed: *const Constraint, wanted_count: usize, wanted: *const Constraint, units: &[f64; 2], tolerance: f64, iterations: i32) -> i32 {
+    if n == 0 { return -1; }
+    let (settings, motions, tolerances) = unsafe { (slice::from_raw_parts(settings, n), slice::from_raw_parts(motions, n), slice::from_raw_parts(tolerances, n)) };
+    let (fixed, wanted) = unsafe { (slice::from_raw_parts(fixed, fixed_count), slice::from_raw_parts(wanted, wanted_count)) };
+    if fixed.iter().any(|c| !c.fits(n, -1)) || wanted.iter().any(|c| !c.fits(n, 0)) { return -1; }
+    let Some(motions) = settings.iter().zip(motions).map(|(set, free)| unsafe { read(ctx, set, free, Forces::default()) }).collect::<Option<Vec<_>>>() else { return -1 };
+    let arcs: Vec<Arc> = motions.iter().zip(settings).zip(tolerances).map(|((motion, set), t)| Arc { motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: t[0], relative: t[1] } }).collect();
+    let dates: Vec<usize> = fixed.iter().filter(|c| c.component < 0).map(|c| c.patch as usize).collect();
+    let fixed: Vec<_> = fixed.iter().filter(|c| c.component >= 0).map(|c| (c.patch as usize, c.component as usize)).collect();
+    let wanted: Vec<_> = wanted.iter().map(|c| (c.patch as usize, c.component as usize, c.value)).collect();
+    let shooting = Shooting { arcs: &arcs, fixed: &fixed, fixed_dates: &dates, wanted: &wanted, length: units[0], time: units[1], tolerance, iterations: iterations.max(0) as u32 };
+    status(shooting.correct(unsafe { slice::from_raw_parts_mut(patches, n + 1) }))
+}

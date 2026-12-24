@@ -165,9 +165,15 @@ public final class EventParity {
     /** A field of view on both sides. */
     record Seeing(FieldOfView java, Field rust) { }
 
-    /** A circle or a polygon. */
+    /** A circle, an ellipse or a polygon. */
     static Seeing seeing(World w, Vector3D center, double half, double margin) {
         if (w.r.nextBoolean()) { var fov = new CircularFieldOfView(center, half, margin); return new Seeing(fov, Field.circle(fov.getCenter(), half, margin)); }
+        if (w.r.nextInt(3) == 0) {
+            Vector3D meridian = direction(w);
+            double other = w.r.nextInt(5) == 0 ? half : half * w.between(0.2, 1);
+            double x = w.r.nextBoolean() ? half : other, y = x == half ? other : half;
+            return new Seeing(new EllipticalFieldOfView(center, meridian, x, y, margin), Field.ellipse(center, meridian, x, y, margin));
+        }
         var cone = PolygonalFieldOfView.DefiningConeType.values()[w.r.nextInt(2)];
         int n = w.r.nextInt(3) == 0 ? 3 + w.r.nextInt(40) : 3 + w.r.nextInt(4);
         Vector3D meridian = direction(w);

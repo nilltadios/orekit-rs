@@ -107,6 +107,7 @@ pub struct Order([usize; 3]);
 
 impl Order {
     const ZXZ: Self = Self([2, 0, 2]);
+    pub(crate) const XYZ: Self = Self([0, 1, 2]);
 
     /// From a name such as "ZYX".
     pub fn new(name: &str) -> Option<Self> {
@@ -199,6 +200,11 @@ fn jets(v: Vector3) -> [f64; 3] { [v.x, v.y, v.z] }
 pub(super) fn from_angles(order: Order, angles: [f64; 3]) -> Rotation {
     let [q0, q1, q2, q3] = Turn::<0>::from_angles(order, angles.map(Jet::constant)).0.map(Jet::value);
     Rotation::new(q0, q1, q2, q3)
+}
+
+/// The angles of a rotation with their derivatives.
+pub(crate) fn angles_of(q: [Second; 4], order: Order) -> [Second; 3] {
+    Turn::<2>(q.map(|q| Jet([q.v, q.d, q.dd]))).angles(order).map(|Jet([v, d, dd])| Second { v, d, dd })
 }
 
 fn angles(q: Rotation, order: Order) -> [f64; 3] { Turn::<0>([q.q0, q.q1, q.q2, q.q3].map(Jet::constant)).angles(order).map(Jet::value) }

@@ -1,7 +1,7 @@
 //! Satellites seen from stations on the ground: azimuth, elevation, range and range rate, as computed by Orekit's
 //! `TopocentricFrame` below the exact Earth-fixed frame.
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, Spin, StaticTransform, Transform};
+use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, FullTransform, Spin, StaticTransform, Transform};
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::roots::{solve_to, Accuracy};
 use crate::math::{Convention, Rotation, Vector3};
@@ -60,8 +60,7 @@ impl Station {
 
     /// The point that is seen from the station in some direction and distance.
     pub fn point(&self, earth: &Ellipsoid, sight: Tracking) -> Geodetic {
-        let g = earth.geodetic(self.frame().inverse().position(sight.position()));
-        Geodetic::normalized(g.latitude, g.longitude, g.altitude)
+        earth.geodetic(self.frame().inverse().position(sight.position()))
     }
 
     /// The point in some direction where a satellite at `radius` from the center of the Earth is seen. `None` if there is none.
@@ -79,6 +78,9 @@ impl Station {
 
     /// The change of frame back.
     pub fn inverse(&self) -> Self { Self { offset: -self.rotation.apply(self.offset), rotation: self.rotation.revert() } }
+
+    /// The same with the acceleration.
+    pub fn full_state(&self, to_ground: &FullTransform) -> [Vector3; 3] { to_ground.then(&self.frame().into()).inverse().apply([Vector3::ZERO; 3]) }
 
     /// East, north and zenith coordinates of a position.
     pub fn local(&self, p: Vector3) -> Vector3 { self.rotation.apply(self.offset + p) }

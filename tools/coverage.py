@@ -9,17 +9,17 @@ PORTED = """
 time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel UTCTAIHistoryFilesLoader UTCTAIBulletinAFilesLoader AGILeapSecondFilesLoader UtcTaiOffsetLoader LazyLoadedTimeScales=.2 CcsdsSegmentedTimeCode CcsdsUnsegmentedTimeCode AbstractCcsdsTimeCode
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
-  RapidDataAndPredictionColumnsLoader=.7 LazyLoadedEop=.5 StaticTransform=.5 KinematicTransform=.5 Transform=.5 OriginTransformProvider=.5 LOFType=.8 LOF=.5 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.6 TopocentricTransformProvider=.5
-  L1TransformProvider=.5 L2TransformProvider=.5 CR3BPRotatingTransformProvider=.5 CR3BPRotatingFrame LocalMagneticFieldFrame=.5
-utils: AbstractMultipleShooting=.7 LagrangianPoints FrameAdapter=.5 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator TimeStampedAngularCoordinatesHermiteInterpolator AbsolutePVCoordinatesHermiteInterpolator=.8 SortedListTrimmer OccultationEngine TrackingCoordinates AngularCoordinates=.6 WaypointPVBuilder=.9 AggregatedPVCoordinatesProvider=.4 SecularAndHarmonic
+  RapidDataAndPredictionColumnsLoader=.7 LazyLoadedEop=.5 StaticTransform=.5 KinematicTransform=.5 Transform=.7 OriginTransformProvider=.5 LOFType=.8 LOF=.6 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.6 TopocentricTransformProvider=.5
+  L1TransformProvider=.5 L2TransformProvider=.5 CR3BPRotatingTransformProvider=.5 CR3BPRotatingFrame LocalMagneticFieldFrame=.8 InterpolatingTransformProvider=.6 ShiftingTransformProvider=.6 TransformGenerator L1Frame L2Frame
+utils: AbstractMultipleShooting=.8 LagrangianPoints FrameAdapter=.5 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator TimeStampedAngularCoordinatesHermiteInterpolator AbsolutePVCoordinatesHermiteInterpolator=.8 SortedListTrimmer OccultationEngine TrackingCoordinates AngularCoordinates=.6 WaypointPVBuilder=.9 AggregatedPVCoordinatesProvider=.4 SecularAndHarmonic GenericTimeStampedCache=.5 MultipleShooter AbsolutePVCoordinates=.4
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments UnixCompressFilter GzipFilter FiltersManager=.6 DirectoryCrawler ZipJarCrawler=.7 AbstractListCrawler=.5 FilesListCrawler DataProvidersManager=.5
-bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.6 GeodeticPoint=.7 PredefinedIAUPoles=.5 IAUPole=.5 JPLCelestialBody=.6 JPLInertialTransformProvider=.5 JPLRotatingTransformProvider=.6
-  CR3BPSystem CR3BPFactory Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5
+bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.6 GeodeticPoint=.7 PredefinedIAUPoles=.5 IAUPole=.7 JPLCelestialBody=.6 JPLInertialTransformProvider=.5 JPLRotatingTransformProvider=.6
+  CR3BPSystem CR3BPFactory Ellipsoid=.5 Ellipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5 AnalyticalSolarPositionProvider=.5 JPLLibration
 orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 EquinoctialOrbit=.8 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility WalkerConstellation WalkerConstellationSlot
 models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction DivertedSingularityAiming EllipsoidTessellator HalfTrackSampler HalfTrackSpanHandler InsidePointFinder Mesh Tile TileAiming
 orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
-propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.6 CR3BPMultipleShooter STMEquations
+propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.7 CR3BPMultipleShooter STMEquations
 propagation/integration: AbstractIntegratedPropagator=.3 IntegratedEphemeris=.6
 utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
@@ -87,17 +87,17 @@ propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeode
   PenumbraEventFunction=.5 PlaneCrossingFunction=.5 ShiftedEventFunction=.5 SingleDateEventFunction=.5 TimeIntervalEventFunction=.5 UmbraEventFunction=.5
 propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdaptableIntervalFactory=.3
 propagation/events/handlers: ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
-geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.5 PolygonalFieldOfView=.4 SmoothFieldOfView=.2
+geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 PolygonalFieldOfView=.4 SmoothFieldOfView=.9 EllipticalFieldOfView=.9
 forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
-forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 ThirdBodyAttractionEpoch=.8 AbstractBodyAttraction=.5 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
-  OceanTides OceanTidesField
+forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 ThirdBodyAttractionEpoch=.8 AbstractBodyAttraction=.6 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
+  OceanTides OceanTidesField SingleBodyAbsoluteAttraction=.7 SingleBodyRelativeAttraction=.7
 forces/gravity/potential: ICGEMFormatReader SHMFormatReader Normalizer Unnormalizer GRGSFormatReader EGMFormatReader SHAFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
 forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3 TimeSpanDragForce=.4
 forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.5 ConicallyShadowedLightFluxModel=.5 CylindricallyShadowedLightFluxModel=.5 AbstractSolarLightFluxModel=.5
   AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.5 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
-forces/inertia: InertialForces=.4
-models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction
+forces/inertia: InertialForces=.7
+models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction ReferenceEllipsoid=.6
 models/earth/troposphere/iturp834: AbstractGrid ConstantGrid GridCell Gravity=.5 ITURP834MappingFunction=.5 ITURP834PathDelay=.5 ITURP834WeatherParametersProvider=.5 SeasonalGrid=.6
 models/earth/troposphere: AskneNordiusModel=.5 FixedTroposphericDelay=.5 AbstractChaoMappingFunction AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel ChaoMappingFunction GlobalMappingFunctionModel
   MariniMurray MendesPavlisModel ModifiedHopfieldModel ModifiedSaastamoinenModel NiellMappingFunctionModel RevisedChaoMappingFunction TroposphericDelay=.7

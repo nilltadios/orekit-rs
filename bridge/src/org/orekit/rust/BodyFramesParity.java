@@ -97,10 +97,19 @@ public final class BodyFramesParity {
         try (RustContext context = new RustContext(data)) {
             var moon = new AnalyticalLunarPositionProvider();
             compare("analytical Moon", far, i -> join(moon.getPosition(far.get(i), FramesFactory.getEME2000()), moon.getPosition(far.get(i), FramesFactory.getGCRF())),
-                RustBodyFrames.analyticalMoon(context, far));
+                RustBodyFrames.analytical(context, false, far));
+            var sun = new AnalyticalSolarPositionProvider();
+            compare("analytical Sun", far, i -> join(sun.getPosition(far.get(i), FramesFactory.getEME2000()), sun.getPosition(far.get(i), FramesFactory.getGCRF())),
+                RustBodyFrames.analytical(context, true, far));
         }
 
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb), to = new AbsoluteDate(2030, 1, 1, tdb);
+        List<AbsoluteDate> days = new ArrayList<>();
+        for (int i = 0; i < n; i++) days.add(from.shiftedBy((i % 4 + 1) * 6 * 365.25 * 86400 + (i % 10 < 4 ? 86400.0 * r.nextInt(40) : r.nextDouble() * 40 * 86400)));
+        JPLLibration libration = new JPLEphemeridesLoader("lnxp.*\\.440", EphemerisType.LIBRATION).loadLibration();
+        days.sort(null);
+        compare("libration of the Moon", days, i -> join(libration.getLibration(days.get(i))), RustBodyFrames.libration(Setup.ephemeris(data), days));
+
         try (RustEphemeris rust = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), from, to)) {
             long bad = 0;
             String first = "";

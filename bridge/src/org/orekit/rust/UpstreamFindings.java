@@ -88,6 +88,7 @@ import org.orekit.propagation.covariance.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.PlaneCrossingFunction;
 import org.orekit.propagation.events.handlers.ContinueOnEvent;
+import org.orekit.propagation.numerical.EpochDerivativesEquations;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.propagation.numerical.cr3bp.*;
 import org.orekit.time.*;
@@ -2723,6 +2724,157 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Interpolated frames and the rate of the frame along the magnetic field. */
+    static void movingFrames() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2012, 7, 1, TimeScalesFactory.getUTC());
+        TransformProvider still = new TransformProvider() {
+            public Transform getTransform(AbsoluteDate d) { return new Transform(d, Vector3D.PLUS_I); }
+            public <T extends org.hipparchus.CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) { throw new UnsupportedOperationException(); }
+        };
+        for (double span : new double[] {4.5 * 3600, 6 * 3600}) {
+            var provider = new InterpolatingTransformProvider(still, CartesianDerivativesFilter.USE_P, AngularDerivativesFilter.USE_R, 6, 3600, 10, span, 30 * 86400);
+            Thread t = new Thread(() -> provider.getTransform(date));
+            t.setDaemon(true);
+            t.start();
+            t.join(3000);
+            System.out.println("F229 6 points an hour apart that may span " + span / 3600 + " hours: the first transform is " + (t.isAlive() ? "not done after 3 s" : "done"));
+        }
+
+        var cache = new GenericTimeStampedCache<Transform>(2, 2, 7200, 7200, new TransformGenerator(2, still, 3600));
+        AbsoluteDate[] days = {date, date.shiftedBy(86400), date.shiftedBy(2 * 86400)};
+        for (int i : new int[] {0, 1, 0, 0, 2}) { cache.getNeighbors(days[i]); Thread.sleep(3); }
+        int before = cache.getGenerateCalls();
+        cache.getNeighbors(days[0]);
+        System.out.println("F231 a cache with two slots, asked for days 1, 2, 1, 1, 3 and then 1 again: " + (cache.getGenerateCalls() - before) + " new computation(s) for day 1, "
+            + "though day 2 was not used for longer");
+
+        Frame body = FramesFactory.getITRF(IERSConventions.IERS_2010, true), inertial = FramesFactory.getGCRF();
+        DataProvidersManager files = new DataProvidersManager();
+        files.addProvider(new DirectoryCrawler(java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth").toFile()));
+        var frame = new LocalMagneticFieldFrame(inertial, new LazyLoadedGeoMagneticFields(files).getIGRF(2012.5), body);
+        var orbit = new CircularOrbit(7078137, 0, 0, 1, 0.5, 0.3, PositionAngleType.TRUE, inertial, date, Constants.WGS84_EARTH_MU);
+        PVCoordinates pv = orbit.getPVCoordinates();
+        double dt = 1;
+        Rotation a = frame.rotationFromInertial(date.shiftedBy(-dt), orbit.shiftedBy(-dt).getPVCoordinates()), b = frame.rotationFromInertial(date.shiftedBy(dt), orbit.shiftedBy(dt).getPVCoordinates());
+        System.out.printf("F230 rate of LocalMagneticFieldFrame on a circular orbit: %.3e rad/s, without the acceleration of the satellite %.3e rad/s, from rotations 2 s apart %.3e rad/s%n",
+            frame.transformFromInertial(date, pv).getRotationRate().getNorm(), frame.transformFromInertial(date, new PVCoordinates(pv.getPosition(), pv.getVelocity())).getRotationRate().getNorm(),
+            Rotation.distance(a, b) / (2 * dt));
+    }
+
+    /** Motion around the Earth-Moon system without a central body, with the Sun as given. */
+    private static NumericalPropagator withoutCenter(Frame frame, org.orekit.forces.ForceModel... forces) {
+        double[] absolute = {1e-3, 1e-3, 1e-3, 1e-9, 1e-9, 1e-9, 1e-3};
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1e5, absolute, new double[7]), new FrameAlignedProvider(frame));
+        p.setOrbitParamsType(null);
+        p.setIgnoreCentralAttraction(true);
+        for (var f : forces) p.addForceModel(f);
+        return p;
+    }
+
+    static void geometry() {
+        Vector3D x = Vector3D.PLUS_I, y = Vector3D.PLUS_J, z = Vector3D.PLUS_K;
+        var trigger = org.orekit.propagation.events.VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV;
+        double[][] looks = {{0.4, 0.2, 0, 0}, {0.4, 0.2, 0.1, 0}, {0.4, 0.2, 0.1, 1e-9}, {0.2, 0.4, 0, 0.35}, {0.2, 0.4, 1e-9, 0.35}, {0.3, 0.3, 0, 0.1}, {0.3, 0.3, 0.1, 0.1}};
+        for (double[] l : looks) {
+            Vector3D sight = new Vector3D(l[2], x, l[3], y, 1, z);
+            var fov = new org.orekit.geometry.fov.EllipticalFieldOfView(z, x, l[0], l[1], 0);
+            // the boundary is searched in steps of its angle
+            double nearest = IntStream.range(0, 100000).mapToDouble(i -> { double a = i * 2e-5 * Math.PI; Vector3D b = edge(l[0], l[1], a); return Vector3D.angle(b, sight); }).min().getAsDouble();
+            System.out.printf("F237 half apertures %.1f and %.1f, direction (%s, %s, 1): offset %.4f rad, distance from the nearest point of the boundary %.4f rad%n", l[0], l[1], l[2], l[3],
+                fov.offsetFromBoundary(sight, 0, trigger), nearest);
+        }
+        var wgs84 = org.orekit.models.earth.ReferenceEllipsoid.getWgs84(FramesFactory.getGCRF());
+        double a = wgs84.getEquatorialRadius(), b = wgs84.getPolarRadius(), gm = wgs84.getGM(), w = wgs84.getSpin(), e = FastMath.sqrt(a * a - b * b), u = e / b, m = w * w * a * a * b / gm;
+        // closed formulas of Heiskanen and Moritz, Physical Geodesy, 2-73 and 2-74
+        double q0 = 0.5 * ((1 + 3 / (u * u)) * FastMath.atan(u) - 3 / u), q1 = 3 * (1 + 1 / (u * u)) * (1 - FastMath.atan(u) / u) - 1;
+        double equator = gm / (a * b) * (1 - m - m * u * q1 / (6 * q0)), pole = gm / (a * a) * (1 + m * u * q1 / (3 * q0));
+        System.out.printf("F238 normal gravity of WGS84 on the equator %.6f m/s^2, at a pole %.6f; from the closed formulas %.6f and %.6f%n", wgs84.getNormalGravity(0), wgs84.getNormalGravity(FastMath.PI / 2), equator, pole);
+        var factory = new RegionFactory<Sphere2D, S2Point, Circle, SubCircle>();
+        for (boolean first : new boolean[] {false, true}) {
+            var two = factory.union(square(z, 0.3), square(new Vector3D(1, z, 0.2, x), 0.3));
+            if (first) two.getSize();
+            String said;
+            try { said = String.format("%.4f", factory.getComplement(two).getSize()); } catch (NullPointerException n) { said = "NullPointerException"; }
+            System.out.println("F239 area outside two squares that overlap, " + (first ? "after" : "without") + " a call of getSize(): " + said);
+        }
+        for (double size : new double[] {0.3, 1.5}) {
+            String cap;
+            try { cap = String.format("radius %.4f rad", ((SphericalPolygonsSet) factory.union(square(z, size), square(new Vector3D(1, z, 0.7 * size, x), size))).getEnclosingCap().getRadius()); }
+            catch (NullPointerException n) { cap = "NullPointerException"; }
+            System.out.println("F239 smallest cap around two such squares with corners " + size + " rad from their centers: " + cap);
+        }
+    }
+    /** A direction whose angles from the foci (or, for circles, from the center) add up to the larger aperture, for half apertures along x and y. */
+    static Vector3D edge(double alongX, double alongY, double angle) {
+        double large = Math.max(alongX, alongY), small = Math.min(alongX, alongY), focus = FastMath.acos(FastMath.cos(large) / FastMath.cos(small));
+        Vector3D axis = alongX >= alongY ? Vector3D.PLUS_I : Vector3D.PLUS_J, to = new Vector3D(Math.cos(angle), Vector3D.PLUS_I, Math.sin(angle), Vector3D.PLUS_J);
+        Vector3D f1 = new Vector3D(Math.cos(focus), Vector3D.PLUS_K, Math.sin(focus), axis), f2 = new Vector3D(Math.cos(focus), Vector3D.PLUS_K, -Math.sin(focus), axis);
+        double low = 0, high = 1.5;
+        for (int i = 0; i < 50; i++) {
+            double r = 0.5 * (low + high);
+            Vector3D p = new Vector3D(Math.cos(r), Vector3D.PLUS_K, Math.sin(r), to);
+            if (Vector3D.angle(p, f1) + Vector3D.angle(p, f2) < 2 * large) low = r; else high = r;
+        }
+        return new Vector3D(Math.cos(low), Vector3D.PLUS_K, Math.sin(low), to);
+    }
+    static SphericalPolygonsSet square(Vector3D center, double size) { return new SphericalPolygonsSet(center, center.orthogonal(), size, 4, 1e-10); }
+
+    static void freeMotion() throws Exception {
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        CelestialBody earth = CelestialBodyFactory.getEarth(), moon = CelestialBodyFactory.getMoon(), sun = CelestialBodyFactory.getSun();
+
+        var far = new AbsolutePVCoordinates(gcrf, date, new PVCoordinates(new Vector3D(1.5e8, 2e7, 1e7), new Vector3D(-200, 1500, 300)));
+        List<SpacecraftState> patches = new ArrayList<>(List.of(new SpacecraftState(far).withMass(500)));
+        var first = withoutCenter(gcrf, new SingleBodyAbsoluteAttraction(earth), new ThirdBodyAttractionEpoch(moon));
+        first.setInitialState(patches.getFirst());
+        SpacecraftState end = first.propagate(date.shiftedBy(86400));
+        patches.add(new SpacecraftState(new AbsolutePVCoordinates(gcrf, end.getDate(), new PVCoordinates(end.getPosition().add(new Vector3D(1000, 0, 0)), end.getVelocity()))).withMass(500));
+        var arc = withoutCenter(gcrf, new SingleBodyAbsoluteAttraction(earth), new ThirdBodyAttractionEpoch(moon));
+        var shooter = new MultipleShooter(patches, List.of(arc), List.of(new EpochDerivativesEquations("derivatives", arc)), 1e-9, 5);
+        System.out.println("F232 masses of the patch points before MultipleShooter.compute(): 500 kg, after it: " + shooter.compute().stream().map(x -> x.getMass() + " kg").toList());
+
+        var low = new AbsolutePVCoordinates(gcrf, date, new PVCoordinates(new Vector3D(7e6, 1e5, 2e5), new Vector3D(100, 5000, 5500)));
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        var lowField = new FieldAbsolutePVCoordinates<>(field, low);
+        System.out.printf("F233 Earth-fixed position: %s from AbsolutePVCoordinates, %s from FieldAbsolutePVCoordinates%n", low.getPosition(date, itrf), lowField.getPosition(lowField.getDate(), itrf).toVector3D());
+
+        var one = new SingleBodyAbsoluteAttraction(earth);
+        var withParameter = withoutCenter(gcrf, one);
+        one.getParametersDrivers().getFirst().setSelected(true);
+        withParameter.setInitialState(new SpacecraftState(far));
+        withParameter.setupMatricesComputation("stm", null, null);
+        try { withParameter.propagate(date.shiftedBy(3600)); System.out.println("F234 derivatives by a parameter without an orbit work"); }
+        catch (org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalStateException e) { System.out.println("F234 derivatives by a parameter without an orbit: " + e.getMessage()); }
+
+        for (boolean selected : new boolean[] {false, true}) {
+            var attraction = new SingleBodyAbsoluteAttraction(earth);
+            var p = withoutCenter(gcrf, attraction, new ThirdBodyAttractionEpoch(moon));
+            attraction.getParametersDrivers().getFirst().setSelected(selected);
+            var equations = new EpochDerivativesEquations("derivatives", p);
+            p.setInitialState(equations.setInitialJacobians(new SpacecraftState(far)));
+            double[] d = p.propagate(date.shiftedBy(86400)).getAdditionalState("derivatives");
+            System.out.printf("F235 %s parameter selected: the last six numbers, which MultipleShooter takes for the derivatives by the epoch: %s%n", selected ? "one" : "no",
+                java.util.Arrays.toString(java.util.Arrays.copyOfRange(d, d.length - 6, d.length)));
+        }
+
+        for (var force : List.of(new ThirdBodyAttractionEpoch(moon), new ThirdBodyAttraction(moon), new SingleBodyAbsoluteAttraction(moon))) {
+            Vector3D[] ends = new Vector3D[3];
+            double[] derivatives = null;
+            for (int i = 0; i < 3; i++) {
+                AbsoluteDate start = date.shiftedBy(600 * (i - 1));
+                var p = withoutCenter(gcrf, new SingleBodyAbsoluteAttraction(earth), force);
+                var equations = new EpochDerivativesEquations("derivatives", p);
+                p.setInitialState(equations.setInitialJacobians(new SpacecraftState(new AbsolutePVCoordinates(gcrf, start, far.getPVCoordinates()))));
+                SpacecraftState last = p.propagate(start.shiftedBy(86400));
+                ends[i] = last.getPosition();
+                if (i == 1) derivatives = last.getAdditionalState("derivatives");
+            }
+            System.out.printf("F236 change of the position after a day by the epoch with %s: %s m/s from the equations, %s m/s from differences%n", force.getClass().getSimpleName(),
+                new Vector3D(derivatives[36], derivatives[37], derivatives[38]), ends[2].subtract(ends[0]).scalarMultiply(1.0 / 1200));
+        }
+    }
+
     private static NumericalPropagator inRotatingFrame(CR3BPSystem system, double tolerance) {
         var p = new NumericalPropagator(new DormandPrince853Integrator(1e-14, 0.1, tolerance, tolerance), new FrameAlignedProvider(system.getRotatingFrame()));
         p.setOrbitParamsType(null);
@@ -3155,6 +3307,9 @@ public final class UpstreamFindings {
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         // last, because they can leave threads running
+        movingFrames();
+        freeMotion();
+        geometry();
         attitudes();
         gnssFiles();
         detectors();

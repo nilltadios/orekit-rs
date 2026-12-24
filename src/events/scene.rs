@@ -63,7 +63,8 @@ impl<'a> Fleet<'a> {
             }
             Self::Kepler { orbits, mu } => {
                 let (start, orbit) = &orbits[satellite];
-                let orbit = orbit.shifted(*mu, date.since(*start));
+                // Orekit's propagator keeps the mean anomaly, also for the date of the orbit itself
+                let orbit = orbit.with_mean().shifted(*mu, date.since(*start));
                 let (p, v) = orbit.position_velocity(*mu);
                 Some(Place { p, v, a: Some(orbit.a), orbit: Some(orbit) })
             }

@@ -32,6 +32,8 @@ pub enum Parameter {
     Absorption,
     /// Gravitational coefficient of another body.
     Attraction(Body),
+    /// Gravitational coefficient of the pull with this number, for [`super::Pull::Absolute`] and [`super::Pull::Relative`].
+    Pull(usize),
     /// Thrust (N) of the burn with this number, for a constant rate of change of the mass.
     Thrust(usize),
     /// Parameter `k`, in Orekit's order, of the less common force with this number alone.
@@ -63,7 +65,7 @@ struct Variation<'a, 'w> { motion: Motion<'a, 'w>, partials: Partials<'a>, epoch
 
 impl<'a, 'w> Variation<'a, 'w> {
     fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
-        Self { motion, partials: Partials::new(parameters), epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass) }
+        Self { partials: Partials::new(parameters, motion.free.is_some()), motion, epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass) }
     }
 }
 
@@ -155,6 +157,8 @@ impl Motion<'_, '_> {
         let watching = self.watching.as_ref().map_or(0, |w| w.len());
         let first = self.forces.maneuvers.map_or(0, |m| m.impulses.len()) + watching;
         let events = Problem::events(self);
+        // see `jump`; the plane where such a motion ends is no shadow
+        if self.free.is_some() { return self.plane(event).is_none().then(|| (events[event].threshold, Gradient::ZERO)); }
         let all: Vec<usize> = (first..events.len()).filter(|&i| match self.source(i - watching) {
             Source::Sunlight(_) => true,
             Source::More(more, i, _) => matches!(more.forces[i], Force::Light(_) | Force::Solar(_)),
@@ -185,6 +189,8 @@ impl Motion<'_, '_> {
     /// Orekit takes the first over twice the accuracy of the date on both sides, so it is not zero though the force has no
     /// jump there.
     fn jump(&mut self, threshold: f64, edge: Gradient<4>, date: Epoch, y: &State) -> Option<([f64; 4], [f64; 6])> {
+        // Orekit looks for the edge with derivatives by its value, which is another one here (F233), and leaves the derivatives as they are if there is none
+        if self.free.is_some() { return None; }
         let forces = self.forces;
         let y = self.variables.to_cartesian(y, forces.mu)?;
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
@@ -193,7 +199,7 @@ impl Motion<'_, '_> {
         self.work.with_rate = true;
         let [before, after] = [dt, -dt].map(|dt| {
             let p = p + v.scale(dt);
-            forces.derivative(date.shifted(dt), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work)
+            forces.derivative_along(date.shifted(dt), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, &mut ())
         });
         self.work.with_rate = false;
         let [x, y, z, t] = edge.d;
@@ -251,6 +257,29 @@ impl Forces<'_> {
     }
 }
 
+/// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.
+pub(super) struct EpochVariation<'a> { motion: Motion<'a, 'a>, partials: Partials<'a> }
+
+impl<'a> EpochVariation<'a> { pub fn new(motion: Motion<'a, 'a>) -> Self { Self { motion, partials: Partials::new(&[], true) } } }
+
+impl Problem<49> for EpochVariation<'_> {
+    const CONTROLLED: usize = 7;
+    fn slope(&mut self, t: f64, y: &[f64; 49]) -> [f64; 49] {
+        self.partials.reset();
+        let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
+        let mut slope = [0.0; 49];
+        slope[..7].copy_from_slice(&motion);
+        multiply::<6>(&self.partials.factor, &y[7..], &mut slope[7..]);
+        let c = &y[43..];
+        slope[43..46].copy_from_slice(&c[3..]);
+        for i in 0..3 { slope[46 + i] = (0..6).fold(self.partials.epoch[i], |sum, k| sum + self.partials.factor[i][k] * c[k]); }
+        slope
+    }
+    fn events(&self) -> Vec<Event> { self.motion.events() }
+    fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }
+    fn max_check(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
+}
+
 /// Rate of change of `W` columns of derivatives, given those of the acceleration.
 #[inline(always)]
 fn multiply<const W: usize>(factor: &[[f64; 6]; 3], x: &[f64], out: &mut [f64]) {
@@ -283,16 +312,29 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
     let mut motion = Motion::new(forces, variables, start, forward, watching)?;
     motion.begin(state);
+    run_sized(motion, state, first, parameters, end.since(start), steps, &wanted, output, last)
+}
+
+/// The same for a motion without a central body.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_free<'a>(motion: Motion<'a, 'a>, state: &State, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
+    let wanted: Vec<f64> = wanted.iter().map(|d| d.since(motion.start)).collect();
+    run_sized(motion, state, &IDENTITY, parameters, span, steps, &wanted, output, last)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_sized<'a>(motion: Motion<'a, '_>, state: &State, first: &Matrix6, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[f64],
+    output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     let variation = Variation::new(motion, parameters);
-    let span = end.since(start);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
     match parameters.len() {
-        0 => run::<{ size(0) }>(variation, state, first, span, steps, &wanted, output, last),
-        1 => run::<{ size(1) }>(variation, state, first, span, steps, &wanted, output, last),
-        2 => run::<{ size(2) }>(variation, state, first, span, steps, &wanted, output, last),
-        3 | 4 => run::<{ size(4) }>(variation, state, first, span, steps, &wanted, output, last),
-        5..=8 => run::<{ size(8) }>(variation, state, first, span, steps, &wanted, output, last),
-        9..=16 => run::<{ size(16) }>(variation, state, first, span, steps, &wanted, output, last),
+        0 => run::<{ size(0) }>(variation, state, first, span, steps, wanted, output, last),
+        1 => run::<{ size(1) }>(variation, state, first, span, steps, wanted, output, last),
+        2 => run::<{ size(2) }>(variation, state, first, span, steps, wanted, output, last),
+        3 | 4 => run::<{ size(4) }>(variation, state, first, span, steps, wanted, output, last),
+        5..=8 => run::<{ size(8) }>(variation, state, first, span, steps, wanted, output, last),
+        9..=16 => run::<{ size(16) }>(variation, state, first, span, steps, wanted, output, last),
         _ => Err(Failure::TooManyParameters),
     }
 }

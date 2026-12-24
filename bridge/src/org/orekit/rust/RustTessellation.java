@@ -1,7 +1,7 @@
 package org.orekit.rust;
 
 import java.lang.foreign.*;
-import java.lang.invoke.MethodHandle;
+import java.lang.invoke.*;
 import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
@@ -9,7 +9,7 @@ import org.hipparchus.geometry.partitioning.*;
 import org.hipparchus.geometry.spherical.oned.ArcsSet;
 import org.hipparchus.geometry.spherical.twod.*;
 import org.orekit.bodies.*;
-import org.orekit.models.earth.tessellation.Tile;
+import org.orekit.models.earth.tessellation.*;
 import org.orekit.orbits.KeplerianOrbit;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -29,6 +29,8 @@ public final class RustTessellation {
     private static final MethodHandle LOOK = Native.bind("orekit_rs_sphere_look", FunctionDescriptor.of(JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle AZIMUTH = Native.bind("orekit_rs_aiming_azimuth", FunctionDescriptor.of(ADDRESS, JAVA_DOUBLE));
     private static final MethodHandle DIVERTED = Native.bind("orekit_rs_aiming_diverted", FunctionDescriptor.of(ADDRESS, ADDRESS));
+    private static final MethodHandle AROUND = Native.bind("orekit_rs_aiming_around", FunctionDescriptor.of(ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS));
+    private static final MethodHandle OWN = Native.bind("orekit_rs_aiming_own", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle TRACK = Native.bind("orekit_rs_aiming_track", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT));
     private static final MethodHandle DIRECTIONS = Native.bind("orekit_rs_aiming_directions", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_aiming_free", FunctionDescriptor.ofVoid(ADDRESS));
@@ -50,10 +52,52 @@ public final class RustTessellation {
 
     private static MemorySegment shape(OneAxisEllipsoid e) { return MemorySegment.ofArray(new double[] {e.getEquatorialRadius(), e.getFlattening()}); }
 
+    /** Directions from Java and what went wrong with them. */
+    private static final class Asked {
+        final TileAiming aiming;
+        final Arena arena = Arena.ofShared();
+        /** By thread, as several can ask at the same time. */
+        final ThreadLocal<RuntimeException> failure = new ThreadLocal<>();
+        Asked(TileAiming aiming) { this.aiming = aiming; }
+        int direction(MemorySegment in, MemorySegment out) {
+            try {
+                double[] p = in.toArray(JAVA_DOUBLE);
+                Vector3D v = aiming.alongTileDirection(new Vector3D(p[0], p[1], p[2]), ground(p[3], p[4], p[5]));
+                MemorySegment.copy(new double[] {v.getX(), v.getY(), v.getZ()}, 0, out, JAVA_DOUBLE, 0, 3);
+                return 0;
+            } catch (RuntimeException e) { failure.set(e); return 1; }
+            catch (Throwable t) { failure.set(new IllegalStateException(t)); return 1; }
+        }
+        void check() { RuntimeException e = failure.get(); failure.remove(); if (e != null) throw e; }
+    }
+
     /** Where tiles point: the counterpart of {@code TileAiming}. */
     public static final class Aiming implements AutoCloseable {
         private final MemorySegment handle;
-        private Aiming(MemorySegment handle) { this.handle = handle; }
+        private final Asked asked;
+        private Aiming(MemorySegment handle) { this(handle, null); }
+        private Aiming(MemorySegment handle, Asked asked) { this.handle = handle; this.asked = asked; }
+
+        /** Any directions, asked from Java for every node of a mesh. An exception that they throw ends the tessellation. */
+        public static Aiming of(TileAiming aiming) {
+            Asked asked = new Asked(aiming);
+            try (Arena arena = Arena.ofConfined()) {
+                MethodHandle target = MethodHandles.lookup().findVirtual(Asked.class, "direction", MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class)).bindTo(asked);
+                var layout = ADDRESS.withTargetLayout(MemoryLayout.sequenceLayout(6, JAVA_DOUBLE));
+                MemorySegment stub = Linker.nativeLinker().upcallStub(target, FunctionDescriptor.of(JAVA_INT, layout, layout), asked.arena);
+                double[] singular = aiming.getSingularPoints().stream().flatMapToDouble(g -> DoubleStream.of(g.getLatitude(), g.getLongitude(), g.getAltitude())).toArray();
+                return new Aiming((MemorySegment) OWN.invokeExact(singular.length / 3L, arena.allocateFrom(JAVA_DOUBLE, singular), stub), asked);
+            } catch (Throwable t) { throw new IllegalStateException(t); }
+        }
+        /** The counterpart of {@code DivertedSingularityAiming}. */
+        public static Aiming diverted(SphericalPolygonsSet zone) {
+            double[] tree = numbers(zone);
+            MemorySegment handle;
+            try (Arena arena = Arena.ofConfined()) { handle = (MemorySegment) AROUND.invokeExact(zone.getTolerance(), (long) tree.length, arena.allocateFrom(JAVA_DOUBLE, tree)); }
+            catch (Throwable t) { throw new IllegalStateException(t); }
+            if (handle.address() == 0) throw new Refused(3);
+            return new Aiming(handle);
+        }
 
         /** The counterpart of {@code ConstantAzimuthAiming}. */
         public static Aiming azimuth(double azimuth) {
@@ -88,11 +132,12 @@ public final class RustTessellation {
                     MemorySegment.copy(new double[] {g.getLatitude(), g.getLongitude(), g.getAltitude()}, 0, in, JAVA_DOUBLE, 24L * i, 3);
                 }
                 DIRECTIONS.invokeExact(handle, shape, (long) points.size(), in, out);
+                if (asked != null) asked.check();
                 double[] v = out.toArray(JAVA_DOUBLE);
                 return IntStream.range(0, points.size()).mapToObj(i -> new Vector3D(v[3 * i], v[3 * i + 1], v[3 * i + 2])).toList();
-            } catch (Throwable t) { throw new IllegalStateException(t); }
+            } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
         }
-        @Override public void close() { try { FREE.invokeExact(handle); } catch (Throwable t) { throw new IllegalStateException(t); } }
+        @Override public void close() { try { FREE.invokeExact(handle); } catch (Throwable t) { throw new IllegalStateException(t); } if (asked != null) asked.arena.close(); }
     }
 
     /** One list of tiles for each separate part of the zone, in the order in which they are found. */
@@ -111,6 +156,7 @@ public final class RustTessellation {
             MemorySegment counts = arena.allocate(16, 8);
             var out = (MemorySegment) TESSELLATE.invokeExact(aiming.handle, body, quantization, zone.getTolerance(), (long) tree.length, arena.allocateFrom(JAVA_DOUBLE, tree),
                 arena.allocateFrom(JAVA_DOUBLE, width, length), arena.allocateFrom(JAVA_DOUBLE, widthOverlap, lengthOverlap), truncate, sampled ? 1 : 0, counts, counts.asSlice(8));
+            if (aiming.asked != null) aiming.asked.check();
             long n = counts.get(JAVA_LONG, 8);
             if (n < 0) throw new Refused((int) -n);
             lists = (int) counts.get(JAVA_LONG, 0);
@@ -119,7 +165,7 @@ public final class RustTessellation {
         List<List<GeodeticPoint>> all = new ArrayList<>();
         for (int i = 0, k = lists; i < lists; i++) {
             List<GeodeticPoint> points = new ArrayList<>();
-            for (int j = 0; j < found[i]; j++, k += 3) points.add(new GeodeticPoint(found[k], found[k + 1], found[k + 2]));
+            for (int j = 0; j < found[i]; j++, k += 3) points.add(ground(found[k], found[k + 1], found[k + 2]));
             all.add(points);
         }
         return all;
@@ -132,11 +178,17 @@ public final class RustTessellation {
             MemorySegment out = arena.allocate(24L * shares.length, 8);
             POINTS.invokeExact(arena.allocateFrom(JAVA_DOUBLE, corners), (long) shares.length, arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(shares).flatMapToDouble(Arrays::stream).toArray()), out);
             double[] p = out.toArray(JAVA_DOUBLE);
-            return IntStream.range(0, shares.length).mapToObj(i -> new GeodeticPoint(p[3 * i], p[3 * i + 1], p[3 * i + 2])).toList();
+            return IntStream.range(0, shares.length).mapToObj(i -> ground(p[3 * i], p[3 * i + 1], p[3 * i + 2])).toList();
         } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    private static double[] take(MemorySegment numbers, long n) throws Throwable {
+    /** A point with exactly these coordinates, whose longitude has been normalized: next to the antimeridian GeodeticPoint can change its last digit and sign, and changes it back the next time. */
+    static GeodeticPoint ground(double latitude, double longitude, double altitude) {
+        GeodeticPoint p = new GeodeticPoint(latitude, longitude, altitude);
+        return p.getLongitude() == longitude ? p : new GeodeticPoint(latitude, p.getLongitude(), altitude);
+    }
+
+    static double[] take(MemorySegment numbers, long n) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(8 * n, 8);
             TAKE.invokeExact(numbers, out);

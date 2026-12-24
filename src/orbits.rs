@@ -224,6 +224,9 @@ pub(crate) fn mean_motion(a: f64, mu: f64) -> f64 { let a = a.abs(); (mu / a).sq
 pub struct Keplerian { pub a: f64, pub e: f64, pub i: f64, pub perigee: f64, pub node: f64, pub anomaly: f64, pub kind: Anomaly }
 
 impl Keplerian {
+    /// The same with the mean anomaly.
+    pub(crate) fn with_mean(self) -> Self { Self { anomaly: self.angle(Anomaly::Mean), kind: Anomaly::Mean, ..self } }
+
     /// Position and velocity where the sines and cosines of the node, perigee and inclination are given, and of the
     /// eccentric anomaly for an ellipse or the true anomaly for a hyperbola.
     fn place(&self, mu: f64, directions: [(f64, f64); 3], (s, c): (f64, f64)) -> (Vector3, Vector3) {

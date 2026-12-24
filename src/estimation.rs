@@ -213,7 +213,7 @@ impl Model<'_> {
             Parameter::DragCoefficient => self.forces.drag.map(|d| Guess::new(d.coefficient, COEFFICIENT)),
             Parameter::ReflectionCoefficient => self.forces.sunlight.map(|s| Guess::new(s.0.reflection, COEFFICIENT)),
             Parameter::Thrust(i) => return Some(Guess { limits: [0.0, f64::INFINITY], ..Guess::new(self.forces.maneuvers?.burns.get(i)?.thrust(), THRUST) }),
-            Parameter::CentralAttraction | Parameter::Attraction(_) | Parameter::Epoch | Parameter::Mass => return None,
+            Parameter::CentralAttraction | Parameter::Attraction(_) | Parameter::Pull(_) | Parameter::Epoch | Parameter::Mass => return None,
             // the usual forces have no factors, and all factors have one value
             Parameter::DragFactor if self.forces.drag.is_some() => return None,
             Parameter::LightFactor if self.forces.sunlight.is_some() => return None,

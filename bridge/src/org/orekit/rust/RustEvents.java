@@ -75,6 +75,10 @@ public final class RustEvents {
         public static Field polygon(Vector3D center, PolygonalFieldOfView.DefiningConeType cone, Vector3D meridian, double radius, int n, double margin) {
             return new Field(RustEvents.code(1, center, meridian, radius, n, cone == PolygonalFieldOfView.DefiningConeType.INSIDE_CONE_TOUCHING_POLYGON_AT_EDGES_MIDDLE, margin));
         }
+        /** As EllipticalFieldOfView. */
+        public static Field ellipse(Vector3D center, Vector3D primaryMeridian, double halfApertureAlongX, double halfApertureAlongY, double margin) {
+            return new Field(RustEvents.code(2, center, primaryMeridian, halfApertureAlongX, halfApertureAlongY, margin));
+        }
     }
 
     /** Longest time between checks. */

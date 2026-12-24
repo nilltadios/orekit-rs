@@ -5,9 +5,11 @@ mod motion;
 mod orbits;
 mod richardson;
 mod shooting;
+pub(crate) use motion::restricted;
 pub use motion::{potential, propagate, transition, with_transition, Potential, State, WithTransition};
 pub use orbits::{Error, Kind, Orbit};
 pub use richardson::{Near, Richardson};
+pub(crate) use shooting::{in_order, least_change};
 pub use shooting::{Patch, Shooting};
 
 use crate::bodies::{BodyAxes, BodyFrame, Center, Ephemeris, Moment};

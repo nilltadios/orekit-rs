@@ -16,7 +16,7 @@ pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
 pub(crate) use correction::estimate_corrected;
 pub use partials::{measure_with_derivatives, measure_with_parameters, PARAMETERS};
 
-use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::ellipsoid::Ellipsoid;
 use crate::frames::{Earth, Transform};
 use crate::ground::Station;
 use crate::math::fast::{asin, atan2, normalize_angle, sin_cos};
@@ -292,7 +292,6 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let emission = date.shifted(-signal.first()?);
             let itrf = earth.gcrf_to_itrf(date, None).rotation;
             let point = observer.ellipsoid.geodetic(itrf.apply(receiver));
-            let point = Geodetic::normalized(point.latitude, point.longitude, point.altitude);
             let sight = Signal { receiver: itrf.apply_inverse(observer.ellipsoid.position(&point)), ..signal }.sight(emission)?.normalize();
             let ((sp, cp), (sl, cl)) = (sin_cos(point.latitude), sin_cos(point.longitude));
             let along = |x: Vector3| sight.dot(itrf.apply_inverse(x));

@@ -1,10 +1,15 @@
 //! Regions on the unit sphere bounded by arcs of great circles, as Hipparchus describes them: a tree of circles that cut the
 //! sphere into convex cells, each inside or outside.
+mod arcs;
 mod boundary;
+mod cap;
 mod cells;
+mod corners;
+mod outline;
 mod polygon;
 mod tree;
 pub use boundary::{Boundary, Edge};
+pub use cap::Cap;
 pub use tree::Region;
 
 use crate::math::fast::{atan2, normalize_angle, sin_cos, TWO_PI};

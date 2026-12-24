@@ -1,4 +1,4 @@
-//! Attraction of the tides, as changes of the gravity field (IERS 2010 conventions, chapter 6).
+//! Attraction of the tides, as changes of the gravity field (chapter 6 of the IERS conventions).
 //!
 //! Orekit's `SolidTides` and `OceanTides` interpolate these changes between cached dates, with a memory of earlier
 //! calls. Here they are always computed for the exact date, as Orekit does when asked for fewer than two points.
@@ -7,14 +7,14 @@ mod solid;
 mod tables;
 mod waves;
 pub use ocean::OceanTides;
-pub use solid::SolidTides;
+pub use solid::{Love, SolidTides};
 pub use waves::{read_amplitudes, Load, Waves};
 
-use crate::bodies::{Body, Ephemeris, Moment};
+use crate::bodies::{Body, BodyFrame, Center, Ephemeris, Moment};
 use crate::frames::poisson::{polynomial, Arguments};
-use crate::frames::{Earth, EopValues};
+use crate::frames::{Conventions, Earth, EopValues};
 use crate::math::fast::TWO_PI;
-use crate::math::Rotation;
+use crate::math::{Rotation, Vector3};
 use crate::propagation::Gravity;
 use crate::time::{Epoch, TimeOffset, JULIAN_YEAR};
 
@@ -22,7 +22,7 @@ use crate::time::{Epoch, TimeOffset, JULIAN_YEAR};
 #[derive(Clone, Copy)]
 pub struct Tides<'a> {
     pub earth: &'a Earth,
-    /// The ephemeris must have the Sun and the Moon.
+    /// The ephemeris must have the bodies that raise them.
     pub solid: Option<(&'a SolidTides, &'a Ephemeris)>,
     pub ocean: Option<&'a OceanTides>,
 }
@@ -36,15 +36,36 @@ impl Tides<'_> {
     /// `work` must not be shared between different tides.
     pub fn update(&self, date: Epoch, e: &EopValues, to_earth_fixed: Rotation, work: &mut TideWork) {
         if work.date == Some(date) { return; }
+        self.bring(date, e, work, |ephemeris, center, moment| to_earth_fixed.apply(match Body::ALL.get(center as usize) {
+            Some(&body) => ephemeris.position(body, moment),
+            None => ephemeris.position_in(center, BodyFrame::GCRF, moment),
+        }));
+    }
+
+    /// The same for a frame that is fixed to any body, on which the tides are to act.
+    pub fn update_in(&self, frame: BodyFrame, date: Epoch, work: &mut TideWork) {
+        if work.date == Some(date) { return; }
+        self.bring(date, &self.earth.eop.at(date), work, |ephemeris, center, moment| ephemeris.position_in(center, frame, moment));
+    }
+
+    fn bring(&self, date: Epoch, e: &EopValues, work: &mut TideWork, position: impl Fn(&Ephemeris, Center, Moment) -> Vector3) {
         work.date = Some(date);
-        let arguments = Arguments::new(date).with_sidereal_time(date, self.earth.ut1_tai(date, e));
-        let wobble = pole_wobble(date, e);
+        let arguments = |conventions| match conventions {
+            Conventions::Iers2010 => Arguments::new(date).with_sidereal_time(date, self.earth.ut1_tai(date, e)),
+            other => Arguments::sidereal(other, date, self.earth.ut1_tai(date, e)),
+        };
+        let solid = self.solid.and_then(|(solid, _)| solid.conventions());
+        // both kinds of tides mostly use the same conventions
+        let first = arguments(solid.or(self.ocean.map(|o| o.conventions)).unwrap_or(Conventions::Iers2010));
         if let Some((solid, ephemeris)) = self.solid {
             let moment = Moment::new(date);
-            let bodies = [Body::Sun, Body::Moon].map(|b| (to_earth_fixed.apply(ephemeris.position(b, moment)), ephemeris.gm(b)));
-            work.solid = solid.coefficients(&bodies, &arguments, wobble);
+            let bodies = solid.raised_by.iter().map(|&b| (position(ephemeris, b, moment), ephemeris.gm_of(b)));
+            work.solid = solid.coefficients(bodies, &first, date, e);
         }
-        if let Some(ocean) = self.ocean { ocean.coefficients(&arguments, wobble, &mut work.ocean); }
+        if let Some(ocean) = self.ocean {
+            let other = solid.filter(|c| *c != ocean.conventions).map(|_| arguments(ocean.conventions));
+            ocean.coefficients(other.as_ref().unwrap_or(&first), date, e, &mut work.ocean);
+        }
     }
 
     /// The gravity fields of the solid and ocean tides, with their coefficients at the date of `work`.

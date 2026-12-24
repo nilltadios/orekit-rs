@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -52,6 +52,10 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $2 =~ zone|boundary ]] && cases="150 region,footprint"
+  [[ $test == MovingFrames ]] && cases=1000
+  [[ $test == FreeMotion ]] && cases=400
+  [[ $test == OtherTides ]] && cases=100
+  [[ $test == Geometry ]] && cases=6000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   # without an error the comparison must pass, or it would seem to catch all of them
   if [[ $checked != *" $test:$cases "* ]]; then
@@ -752,11 +756,30 @@ try BodyFrames $m "(E[12], -0.0044)" "(E[12], -0.0043)"
 try BodyFrames $m "(d * -1.4e-12 + 13.17635815)" "13.17635815"
 try BodyFrames $m "(later - now) / 10.0" "(later - now) * 0.1"
 m=src/bodies/frames.rs
-try BodyFrames $m "STAY, rotation: quaternion(equator::<f64>(center, at))" "STAY, rotation: DualRotation(equator::<Dual>(center, at)).now()"
+try BodyFrames $m "STAY, rotation: quaternion(self.equator::<f64>(center, at))" "STAY, rotation: DualRotation(self.equator::<Dual>(center, at)).now()"
 try BodyFrames $m "self.earth_moon_ratio * self.gm(Body::Moon)" "self.gm(Body::EarthMoon) - self.gm(Body::Moon)"
 try BodyFrames src/bodies.rs "unit *= scale; v" "unit *= scale * (1.0 + f64::EPSILON); v"
 try BodyFrames src/bodies/moon.rs "481267.88088 * tt - 1.3972 * tt" "(481267.88088 - 1.3972) * tt"
 try BodyFrames src/frames/transform.rs "[1.0, 2.0, 1.0, 1.0]" "[1.0, 1.0, 1.0, 1.0]"
+try BodyFrames src/bodies/sun.rs "r * s * ce" "r * (s * ce)"
+try BodyFrames src/bodies/sun.rs "72.0 * s2" "72.1 * s2"
+try BodyFrames src/bodies.rs '"the libration", 1.0,' '"the libration", 1.0 + f64::EPSILON,'
+m=src/frames/interpolated.rs
+try MovingFrames $m "date.shifted(k as f64 * self.grid.step)" "date.shifted((k as f64 - 1.0) * self.grid.step)"
+try MovingFrames $m "if t > goal { break; }" "break;"
+try MovingFrames $m "min_by_key(|&k| self.series[k].born)" "max_by_key(|&k| self.series[k].born)"
+try MovingFrames $m "low.max(guess.min(high))" "low"
+try MovingFrames $m "f.acceleration.scale(0.5)" "f.acceleration"
+try MovingFrames $m "f.shifted(date.since(t))" "f.shifted(0.0)"
+try MovingFrames src/frames/transform.rs "0.5 * dt * dt]" "0.5 * dt.abs() * dt]"
+m=src/bodies/frames.rs
+try MovingFrames $m "step: JULIAN_DAY / 24.0" "step: 3601.0"
+try MovingFrames $m "Interpolating::new(5," "Interpolating::new(6,"
+m=src/bodies/poles.rs
+try MovingFrames $m "(t * (t * c).plus(b)).plus(a)" "(t * t * c + t * b).plus(a)"
+try MovingFrames $m "sum + s * w.sine + c * w.cosine" "sum + (s * w.sine + c * w.cosine)"
+try MovingFrames src/ccsds/turn.rs "const SAFE: f64 = 0.999;" "const SAFE: f64 = 0.9999999;"
+try MovingFrames src/ccsds/turn.rs "> 1.0e-30" "> 1.0e-32"
 m=src/ellipsoid/ellipse.rs
 try Shapes $m "(root - beta) / alpha" "(root - beta) * (1.0 / alpha)"
 try Shapes $m "+ ratio_rate * along" ""
@@ -779,14 +802,17 @@ try LocalFrames $m "ratio / (d * d) + square - (1.0 + ratio)" "square + ratio / 
 try LocalFrames $m "0.01 * distance, STEPS" "0.02 * distance, STEPS"
 try LocalFrames $m "absolute: 1e-3, relative: 1e-14" "absolute: 1e-2, relative: 1e-14"
 try LocalFrames $m "Rotation::aligning([p, v]" "Rotation::aligning([p, v.normalize()]"
-try LocalFrames $m "[(-s).atan2(c), middle" "[(-s).atan2(c * 1.000000000000001), middle"
+try LocalFrames src/ccsds/turn.rs "return [s.atan2(c), angle * sign" "return [s.atan2(c * 1.000000000000001), angle * sign"
+try LocalFrames src/magnetic.rs "scale(1.0 / p.norm_sq())" "scale(1.0 / p.norm() / p.norm())"
+try LocalFrames src/magnetic.rs "if a == Vector3::ZERO" "if a != Vector3::ZERO"
+try LocalFrames src/frames/mod.rs "still(self.gcrf_to_cirf(date, &e, None))" "uniform(self.gcrf_to_cirf(date, &e, None), Vector3::new(1e-12, 0.0, 0.0))"
 try LocalFrames $m "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try LocalFrames $m "p.cross(v)], [Vector3::PLUS_I" "p.cross(v).normalize()], [Vector3::PLUS_I"
 try LocalFrames src/bodies/frames.rs "BodyAxes::L2(other) => self.libration_step(center, other, true, at)" "BodyAxes::L2(other) => self.libration_step(center, other, false, at)"
 try LocalFrames src/magnetic.rs "p.norm() - Ellipsoid::WGS84.radius" "p.norm() - 6378136.6"
 try LocalFrames src/ground.rs "velocity: Vector3::ZERO, spin: self.at_rest().spin })" "velocity: Vector3::PLUS_I, spin: self.at_rest().spin })"
 m=src/ground.rs
-try Shapes $m "Geodetic::normalized(g.latitude, g.longitude, g.altitude)" "g"
+try Shapes src/ellipsoid.rs "l => normalize_angle(l, 0.0)" "l => l"
 try Shapes $m "const CLOSE: f64 = 0.001;" "const CLOSE: f64 = 0.0001;"
 try Shapes $m "self.range * ce * sa" "self.range * (ce * sa)"
 m=src/three_body.rs
@@ -815,6 +841,77 @@ try ThreeBody $m "-0.4375 * s * s)" "-0.4375 * (s * s))"
 try ThreeBody $m "if t[idx][l].abs() > t[l][idx].abs()" "if t[idx][l].abs() >= t[l][idx].abs()"
 try ThreeBody $m "HALF_ULP * norm * (w.abs()" "f64::EPSILON * norm * (w.abs()"
 try ThreeBody src/propagation/ode.rs "if stop { slope = track.step.rates(te); }" ""
+m=src/propagation/free.rs
+try FreeMotion $m "to_body.scale(gm / (r2 * r2.sqrt()))" "to_body.scale(gm / r2 / r2.sqrt())"
+try FreeMotion $m "to_body.scale(Gradient::variable(6, gm) / (r2 * r2.sqrt()))" "to_body.normalize().scale(Gradient::variable(6, gm) / r2)"
+try FreeMotion $m "to_body.normalize().scale(gm / to_body.norm_sq()) + acceleration" "to_body.normalize().scale(gm / to_body.norm_sq())"
+try FreeMotion $m "Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)])" "Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), Vector3::ZERO])"
+try FreeMotion $m "let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));" "let (p, v) = (Triple::variables(0, p), v.into());"
+try FreeMotion $m "along.central(p, mu);" ""
+try FreeMotion $m "if mu > 0.0 {" "if mu >= 0.0 && p.x > 0.0 {"
+try FreeMotion $m "a.d[0] * velocity.x + a.d[1] * velocity.y + a.d[2] * velocity.z" "a.d[0] * velocity.x + (a.d[1] * velocity.y + a.d[2] * velocity.z)"
+try FreeMotion $m "{ 1.0 } else { -0.0 });" "{ 1.0 } else { 0.0 });"
+try FreeMotion src/propagation/mod.rs "dot(plane.normal.normalize())" "dot(plane.normal)"
+try FreeMotion src/propagation/partials/mod.rs "if self.free.is_some() { return None; }" ""
+try FreeMotion src/propagation/partials/forces.rs "if self.unturned { Rotation::IDENTITY } else { q }" "q"
+m=src/propagation/free/shooting.rs
+try FreeMotion $m "const MASS: f64 = 1000.0;" "const MASS: f64 = 1000.1;"
+try FreeMotion $m "(true, false) => slope / self.time" "(true, false) => slope * (1.0 / self.time)"
+try FreeMotion $m "if dated[i + 1] { out[row][date] = 1.0; }" ""
+try FreeMotion $m "if key >= count" "if key > count"
+try FreeMotion $m "end.y[43 + k] / units[k / 3]" "end.y[43 + k] / units[0]"
+try FreeMotion $m "let units = [speed, speed / self.time];" "let units = [speed, self.length / (self.time * self.time)];"
+m=src/tides/solid.rs
+try OtherTides $m "if self.conventions == Conventions::Iers1996 { &SOLID_1996 } else { &SOLID }" "&SOLID"
+try OtherTides $m "const FACTOR: f64 = -1.348e-9 / ARC_SECOND;" ""
+try OtherTides $m "FACTOR * (0.0112 * e.x - e.y)]" "0.0112 * FACTOR * e.x - FACTOR * e.y]"
+try OtherTides $m "[FACTOR * (m1 - 0.0115 * m2), FACTOR * (m2 + 0.0115 * m1)]" "[FACTOR * (m1 + 0.0115 * m2), FACTOR * (m2 - 0.0115 * m1)]"
+try OtherTides $m "if date <= of(&ANNUAL_POLE[0])" "if date < of(&ANNUAL_POLE[0])"
+try OtherTides $m "if date > of(&ANNUAL_POLE[ANNUAL_POLE.len() - 1])" "if date >= of(&ANNUAL_POLE[ANNUAL_POLE.len() - 1])"
+try OtherTides $m "partition_point(|p| of(p) <= date) - 1).min" "partition_point(|p| of(p) <= date) - 1).max(1).min"
+try OtherTides $m "t * (0.00083 * ARC_SECOND / JULIAN_YEAR)" "t / JULIAN_YEAR * (0.00083 * ARC_SECOND)"
+try OtherTides $m "for m in 2..self.love.size {" "for m in 2..4 {"
+try OtherTides $m "let ratio = self.field.ae / r;" "let ratio = 1.0 / (r / self.field.ae);"
+m=src/tides/mod.rs
+try OtherTides $m "None => ephemeris.position_in(center, BodyFrame::GCRF, moment)," "None => Vector3::PLUS_I,"
+try OtherTides $m "solid.filter(|c| *c != ocean.conventions).map(|_| arguments(ocean.conventions))" "None"
+try OtherTides $m "other => Arguments::sidereal(other, date" "_ => Arguments::sidereal(Conventions::Iers2003, date"
+try OtherTides src/tides/ocean.rs "pole && conventions == Conventions::Iers2010" "pole"
+m=src/propagation/free.rs
+try OtherTides $m "tides.update_in(*frame, date, &mut work.tides_there);" "tides.update_in(self.frame, date, &mut work.tides_there);"
+try OtherTides $m "there.rotation, there.translation + p, &mut work.gravity" "there.rotation, p, &mut work.gravity"
+m=src/events/ellipse.rs
+try Geometry $m "(1.0 - c * c).sqrt()" "sin_cos(acos(c)).0"
+try Geometry $m "if along_x >= along_y" "if along_x > along_y"
+try Geometry $m "if crude > far { return crude; }" ""
+try Geometry $m "if side.abs() < 1.0e-12 {" "if side.abs() < 1.0e-14 {"
+try Geometry $m "self.at(if sight.dot(self.major) > 0.0 { 0.0 } else { PI })" "self.at(if sight.dot(self.axes[0]) > 0.0 { 0.0 } else { PI })"
+try Geometry $m "-2.0 * f0 * f1 / (2.0 * f1 * f1 - f0 * f2)" "-f0 / f1"
+try Geometry $m "if dx * f0 > 0.0 { dx = -1.5 * f2 / f1; }" ""
+try Geometry $m "if dx.abs() < 1.0e-12 { break; }" "if dx.abs() < 1.0e-6 { break; }"
+try Geometry $m "body.crossing(line.origin, line.direction, from)" "body.crossing(from, towards - from, from)"
+try Geometry $m "met || matches!" "matches!"
+try Geometry $m "f64::from(-i) * step" "f64::from(n - i) * step"
+try Geometry $m "if limb.is_inside(from) { return None; }" ""
+try Geometry src/math/third.rs "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
+m=src/math/sphere/cap.rs
+try Geometry $m "p.distance(self.center) <= self.radius + tolerance" "p.distance(self.center) <= self.radius"
+try Geometry $m "extreme.truncate(ball.support.len());" ""
+try Geometry $m "if d > best.1 { (*p, d) }" "if d >= best.1 { (*p, d) }"
+try Geometry $m "points[0] = p;" "points[0] = points[i];"
+try Geometry $m "if h < self.tolerance() {" "if false {"
+try Geometry $m "(1.0 + h * h - r * r) / (2.0 * h)" "0.5 * (h + (1.0 - r * r) / h)"
+try Geometry src/math/exact.rs "let shift = (bits(d) - 64).max(0);" "let shift = (bits(d) - 53).max(0);"
+m=src/math/sphere/corners.rs
+try Geometry $m "self.walk(&|_| true" "self.walk(&|_| false"
+try Geometry $m "if !(offset < closest.offset) { return; }" ""
+try Geometry src/math/sphere/arcs.rs "(x - y).abs() <= tolerance" "x == *y"
+m=src/geoid.rs
+try Geometry $m "let b = a * (1.0 - self.shape.flattening);" "let b = self.polar_radius();"
+m=src/tessellation/aiming.rs
+try Tessellation $m "Self::Own(own) => own.singular.iter()" "Self::Own(_) => POLES.iter()"
+try Tessellation $m "zone.cap()?.center.opposite()" "zone.cap()?.center"
+try Tessellation src/events/scene.rs "orbit.with_mean().shifted" "orbit.shifted"
 m=src/math/sphere.rs
 try Tessellation $m "(normalize_angle(limits[j], a) - a).abs() > tolerance" "(normalize_angle(limits[j], a) - a).abs() > 0.0"
 try Tessellation $m "[low, (low + width) - low]" "[low, PI]"
@@ -1093,7 +1190,7 @@ try DelayPartials src/ionosphere/mod.rs "elevation.abs() < 1.0e-5 &&" "false &&"
 try DelayPartials src/ionosphere/vtec.rs "r < 0.0 && -across > tan(FRAC_PI_2 + r)" "false"
 try DelayPartials src/ionosphere/vtec.rs "if content <= 0.0 { 0.0 }" "if !(content > 0.0) { 0.0 }"
 try DelayPartials src/ellipsoid/lines.rs "if climb(&last) <= 0.0 { return Some(last); }" ""
-try DelayPartials src/ellipsoid/lines.rs "Geodetic::normalized(g.latitude, g.longitude, g.altitude)" "g"
+try DelayPartials src/ellipsoid.rs "l => normalize_angle(l, 0.0) }" "l => l }"
 m=src/displacement/mod.rs
 try Displacement $m "velocity.scale(date.since(since))" "velocity.scale(date.since(since) / 86400.0 * 86400.0)"
 try Displacement $m "m.date <= date" "m.date < date"

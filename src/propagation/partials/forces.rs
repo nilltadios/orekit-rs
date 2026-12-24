@@ -27,7 +27,7 @@ pub(crate) trait Along {
         drag.acceleration(date, p, v, mass, spin, seasons)
     }
     /// `moving` gives the velocity of the body.
-    fn third_body(&mut self, _p: Vector3, _body: Body, _at: Vector3, _gm: f64, _moving: impl FnOnce() -> Vector3) {}
+    fn third_body(&mut self, _p: Vector3, _body: Option<Body>, _at: Vector3, _gm: f64, _moving: impl FnOnce() -> Vector3) {}
     fn relativity(&mut self, _p: Vector3, _v: Vector3, _gm: f64) {}
     fn sunlight(&mut self, _light: &Sunlight, _p: Vector3, _sun: Vector3, _q: Rotation, _mass: f64) {}
     /// Thrust of burn number `i`; `to_earth` leads to the Earth-fixed frame, if its attitude depends on that.
@@ -36,6 +36,10 @@ pub(crate) trait Along {
     fn more(&mut self, _i: usize, _force: &Force, _s: &Satellite, _attitude: &Attitude, _ground: &Ground, _seasons: &mut Seasons) {}
     /// Attraction of the central body.
     fn central(&mut self, _p: Vector3, _mu: f64) {}
+    /// Another acceleration, given with its derivatives with respect to position, velocity and a parameter.
+    fn add_partials(&mut self, _parameter: Parameter, _a: impl FnOnce() -> Triple<Gradient<7>>) {}
+    /// Change of an acceleration with time.
+    fn add_epoch(&mut self, _d: impl FnOnce() -> [f64; 3]) {}
 }
 
 impl Along for () {}
@@ -49,16 +53,22 @@ pub(super) struct Partials<'a> {
     pub columns: [[f64; 3]; 16],
     /// How the rate of change of the mass changes with the parameters.
     pub flow: [f64; 16],
+    /// With respect to time.
+    pub epoch: [f64; 3],
+    /// Whether the shadow of the Earth is taken as if the inertial position of the satellite were Earth-fixed, which Orekit does for derivatives
+    /// of an `AbsolutePVCoordinates` (F233).
+    pub unturned: bool,
     work: HessianWork,
 }
 
 impl<'a> Partials<'a> {
-    pub fn new(parameters: &'a [Parameter]) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], work: HessianWork::default() } }
+    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], epoch: [0.0; 3], unturned, work: HessianWork::default() } }
 
     pub fn reset(&mut self) {
         self.factor = [[0.0; 6]; 3];
         self.columns = [[0.0; 3]; 16];
         self.flow = [0.0; 16];
+        self.epoch = [0.0; 3];
     }
 
     /// Adds an acceleration whose first `S` variables are position (and velocity), and the last one `parameter`.
@@ -89,12 +99,15 @@ impl<'a> Partials<'a> {
 /// Derivatives of the acceleration by one less common force with respect to position and velocity, a row for each component, and then with respect
 /// to each parameter.
 pub(crate) fn of_force(parameters: &[Parameter], number: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) -> ([[f64; 6]; 3], [[f64; 3]; 16]) {
-    let mut partials = Partials::new(parameters);
+    let mut partials = Partials::new(parameters, false);
     partials.more(number, force, s, attitude, ground, seasons);
     (partials.factor, partials.columns)
 }
 
 impl Along for Partials<'_> {
+    fn add_partials(&mut self, parameter: Parameter, a: impl FnOnce() -> Triple<Gradient<7>>) { self.add::<6, 7>(a(), parameter); }
+    fn add_epoch(&mut self, d: impl FnOnce() -> [f64; 3]) { for (sum, d) in self.epoch.iter_mut().zip(d()) { *sum += d; } }
+
     fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
         let (a, jacobian) = field.acceleration_and_jacobian(cs, q.apply(p), work, &mut self.work);
         let a = q.apply_inverse(a);
@@ -126,18 +139,18 @@ impl Along for Partials<'_> {
         drag.push(rho.v, fixed, v, mass, spin)
     }
 
-    fn third_body(&mut self, p: Vector3, which: Body, body: Vector3, gm: f64, moving: impl FnOnce() -> Vector3) {
+    fn third_body(&mut self, p: Vector3, which: Option<Body>, body: Vector3, gm: f64, moving: impl FnOnce() -> Vector3) {
         let to_body = Triple::from(body) - Triple::<Gradient<3>>::variables(0, p);
         let r2 = to_body.norm_sq();
         let r2_earth = body.norm_sq();
         let k = [(r2 * r2.sqrt()).inverse() * gm, Gradient::constant(-(1.0 / (r2_earth * r2_earth.sqrt()) * gm))];
         let a = Triple::combine(k, [to_body, body.into()]);
         for (row, a) in self.factor.iter_mut().zip(&a.0) { for i in 0..3 { row[i] += a.d[i]; } }
-        self.add_column(Parameter::Attraction(which), || {
+        if let Some(which) = which { self.add_column(Parameter::Attraction(which), || {
             let gm = Gradient::<1>::variable(0, gm);
             let k = [gm * (1.0 / (r2.v * r2.v.sqrt())), -(gm * (1.0 / (r2_earth * r2_earth.sqrt())))];
             Triple::combine(k, [Triple(to_body.0.map(|c| Gradient::constant(c.v))), body.into()]).0.map(|a| a.d[0])
-        });
+        }); }
         self.add_column(Parameter::Epoch, || {
             let (body, v) = (Triple::<Gradient<3>>::variables(0, body), moving());
             let to_body = body - p.into();
@@ -162,8 +175,9 @@ impl Along for Partials<'_> {
     fn sunlight(&mut self, light: &Sunlight, p: Vector3, sun: Vector3, q: Rotation, mass: f64) {
         let from_sun = Triple::<Gradient<4>>::variables(0, p) - sun.into();
         // the Earth-fixed position is linear in the inertial one
-        let fixed = q.apply(p);
-        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| q.apply(e));
+        let turn = if self.unturned { Rotation::IDENTITY } else { q };
+        let fixed = turn.apply(p);
+        let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| turn.apply(e));
         let part = |v: f64, of: fn(Vector3) -> f64| Gradient { v, d: from_fn(|i| if i < 3 { of(axes[i]) } else { 0.0 }) };
         let fixed = Triple([part(fixed.x, |v| v.x), part(fixed.y, |v| v.y), part(fixed.z, |v| v.z)]);
         let flux = Sunlight::flux(from_sun, &light.angles_of(fixed, q.apply(sun).into()));

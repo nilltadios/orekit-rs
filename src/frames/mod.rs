@@ -12,6 +12,7 @@ mod eop_c04;
 mod eop_files;
 mod equinox;
 mod grid;
+mod interpolated;
 pub(crate) mod poisson;
 mod realizations;
 mod series;
@@ -25,10 +26,12 @@ pub use eop_files::EopFormat;
 pub(crate) use eop_files::{row as bulletin_row, Row};
 pub use equinox::{gcrf_to_eme2000, gcrf_to_teme, teme_to_gcrf, teme_to_gcrf_static};
 pub use grid::{NutationGrid, TemeGrid};
+pub use interpolated::{Conditions, Grid, Interpolating, Shifting};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
 pub(crate) use transform::between;
 
+use crate::ccsds::Motion;
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::{Epoch, Utc, JULIAN_CENTURY, JULIAN_DAY};
@@ -118,6 +121,15 @@ impl Earth {
     /// GCRF to ITRF; exact without a grid.
     pub fn gcrf_to_itrf(&self, date: Epoch, grid: Option<&NutationGrid>) -> Spin {
         self.gcrf_to_itrf_with(date, &self.eop.at(date), grid)
+    }
+
+    /// GCRF to ITRF with accelerations, which only come from putting the rotations together.
+    pub fn gcrf_to_itrf_full(&self, date: Epoch) -> FullTransform {
+        let e = self.eop.at(date);
+        let step = |turn| FullTransform { turn, ..FullTransform::IDENTITY };
+        let spin = self.cirf_to_tirf(date, &e);
+        let below = step(Motion::uniform(spin.rotation, spin.rate)).then(&step(Motion::still(self.tirf_to_itrf(date, &e))));
+        step(Motion::still(self.gcrf_to_cirf(date, &e, None))).then(&below)
     }
 
     /// The same for Earth orientation parameters already looked up.
