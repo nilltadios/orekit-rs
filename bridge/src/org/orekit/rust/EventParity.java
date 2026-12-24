@@ -376,6 +376,24 @@ public final class EventParity {
                 return umbra ? d.withUmbra() : d.withPenumbra();
             }, Measure.eclipse(Target.SUN, Constants.SUN_RADIUS, RustEvents.Frame.MOON, r, f, umbra, x)));
         });
+        KINDS.put("planet eclipse", w -> {
+            RustBodyFrames.Center by = switch (w.r.nextInt(4)) {
+                case 0 -> RustBodyFrames.Center.VENUS;
+                case 1 -> RustBodyFrames.Center.MARS;
+                case 2 -> RustBodyFrames.Center.JUPITER;
+                default -> RustBodyFrames.Center.MERCURY;
+            };
+            double radius = switch (by) { case VENUS -> 6.052e6; case MARS -> 3.396e6; case JUPITER -> 7.1492e7; default -> 2.44e6; };
+            double f = w.r.nextBoolean() ? 0 : w.between(0, 0.1);
+            OneAxisEllipsoid body = new OneAxisEllipsoid(radius, f, BodyFramesParity.body(by).getBodyOrientedFrame());
+            boolean umbra = w.r.nextBoolean(), solar = w.r.nextBoolean();
+            double size = solar ? Constants.SUN_RADIUS : Constants.MOON_EQUATORIAL_RADIUS;
+            // Large margins also give crossings for the distant planets.
+            return Both.of(w.r.nextBoolean() ? 0 : -w.between(0, Math.PI), -1, x -> new Both(h -> {
+                EclipseDetector d = new EclipseDetector(solar ? sun : moon, size, body).withMargin(x).withDetectionSettings(w.s).withHandler(h);
+                return umbra ? d.withUmbra() : d.withPenumbra();
+            }, Measure.eclipse(solar ? Target.SUN : Target.MOON, size, by, radius, f, umbra, x)));
+        });
         KINDS.put("cylindrical shadow", w -> { double r = w.between(6.3e6, 6.5e6); return new Both(h -> new CylindricalShadowEclipseDetector(sun, r, w.s, h), Measure.cylindricalShadow(Target.SUN, r)); });
         KINDS.put("beta angle", w -> { Looked f = frame(w, true); return Both.of(w.angle(1.2), 1, x -> new Both(h -> new BetaAngleDetector(x, sun, f.java).withDetectionSettings(w.s).withHandler(h), Measure.beta(Target.SUN, f.rust, x))); });
         KINDS.put("alignment", w -> { Aim a = aim(w); double x = w.angle(3.1); return new Both(h -> new AlignmentDetector(w.s, a.java, x).withHandler(h), Measure.alignment(a.rust, x)); });
@@ -785,7 +803,7 @@ public final class EventParity {
         frames();
         epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, TimeScalesFactory.getUTC());
         try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
+            EnumSet.allOf(RustEphemeris.Body.class), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
             Tools t = new Tools(ctx, planets, magnetic());
             if (Stream.of(only.split(",", -1)).anyMatch("drivers"::startsWith)) bad += drivers(ctx, 40 * cases);
             for (String kind : KINDS.keySet()) {

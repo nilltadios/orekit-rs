@@ -128,7 +128,7 @@ public final class NumericalEventParity {
         Count[] counts = Stream.generate(Count::new).limit(VARIABLES.length).toArray(Count[]::new);
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, EventParity.epoch);
         try (RustContext ctx = new RustContext(data); RustGravity gravity = new RustGravity(field, EventParity.epoch); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
+            EnumSet.allOf(RustEphemeris.Body.class), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
             var t = new EventParity.Tools(ctx, planets, List.of());
             IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
                 try { one(t, gravity, field, i, 7_000_003L * i + 1_000_000_007L * series, counts); }

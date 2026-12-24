@@ -140,9 +140,14 @@ public final class RustEvents {
         public static Measure elevationExtremum(GeodeticPoint station) { return new Measure(RustEvents.code(14, station)); }
         /** GroundAtNightDetector. */
         public static Measure night(GeodeticPoint station, Target sun, double dawnDuskElevation, Air air) { return new Measure(RustEvents.code(15, station, sun, dawnDuskElevation, air)); }
-        /** EclipseDetector for any body behind the Earth or, in the frame MOON, the Moon; umbra or penumbra. */
+        /** EclipseDetector for an ellipsoid in the given frame, including the fixed frame of another planet. */
         public static Measure eclipse(Target occulted, double radius, Frame frame, double equatorialRadius, double flattening, boolean umbra, double margin) {
             return new Measure(RustEvents.code(16, occulted, radius, frame, equatorialRadius, flattening, umbra, margin));
+        }
+        /** Eclipse by a body turning about its pole. The ephemeris must include it and the source of light. */
+        public static Measure eclipse(Target light, double radius, RustBodyFrames.Center by, double equatorialRadius, double flattening, boolean umbra, double margin) {
+            Frame frame = Frame.of(new RustBodyFrames.BodyFrame(by, RustBodyFrames.Axes.FIXED));
+            return eclipse(light, radius, frame, equatorialRadius, flattening, umbra, margin);
         }
         /** CylindricalShadowEclipseDetector. */
         public static Measure cylindricalShadow(Target sun, double radius) { return new Measure(RustEvents.code(17, sun, FastMath.abs(radius))); }
