@@ -35,6 +35,8 @@ import static org.orekit.rust.ForceParity.uniform;
 public final class GuidanceParity {
     private static final Frame GCRF = FramesFactory.getGCRF();
     private static final int SAMPLES = 6;
+    /** Steps after which a propagation is left out: a few are at the smallest step all the time. */
+    private static final int MOST = Integer.getInteger("most", 20_000);
     static final String[] MODES = {"laws after transitions", "laws at once", "laws after transitions of one's own", "a table or a free body"};
 
     /** A law for both sides. */
@@ -45,7 +47,7 @@ public final class GuidanceParity {
 
     record Outcome(double[][] states, double[][] attitudes, List<Event> events, String error) { }
 
-    static final class Count { long cases, backward, failed, refused, changes, events, maneuvers, bad; String first; }
+    static final class Count { long cases, backward, failed, refused, long_, changes, events, maneuvers, bad; String first; }
 
     private static Both of(String name, Law rust, AttitudeProvider java) { return new Both(name, Provider.of(rust), java); }
 
@@ -267,8 +269,9 @@ public final class GuidanceParity {
             for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
             for (int k = 0; k < asked.size(); k++) p.addEventDetector(EventParity.recording(asked.get(k), k, log, ended));
             p.setAttitudeProvider(java);
-            int[] next = {0};
+            int[] next = {0}, steps = {0};
             p.getMultiplexer().add(interpolator -> {
+                if (++steps[0] > MOST) throw new ManeuverParity.Endless();
                 for (; next[0] < SAMPLES && (back ? !dates.get(next[0]).isBefore(interpolator.getCurrentState().getDate()) : !dates.get(next[0]).isAfter(interpolator.getCurrentState().getDate())); next[0]++) {
                     SpacecraftState s = interpolator.getInterpolatedState(dates.get(next[0]));
                     states[next[0]] = ManeuverParity.result(s);
@@ -279,7 +282,10 @@ public final class GuidanceParity {
             if (ended[0]) log.add(new Event(0, log.getLast().detector(), last.getDate(), RustEvents.Change.STOPPED));
             states[SAMPLES] = ManeuverParity.result(last);
             attitudes[SAMPLES] = AttitudeParity.values(last.getAttitude().getOrientation());
-        } catch (ManeuverParity.Endless e) { return;
+        } catch (ManeuverParity.Endless e) {
+            synchronized (counts[mode]) { counts[mode].long_++; }
+            if (EventParity.VERBOSE) System.out.println("case " + i + " is long");
+            return;
         } catch (RuntimeException e) {
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             error = String.valueOf(e.getMessage());
@@ -344,8 +350,8 @@ public final class GuidanceParity {
             for (int m = 0; m < MODES.length; m++) {
                 Count n = counts[m];
                 ForceParity.failures += n.bad;
-                System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", MODES[m],
-                    n.cases, n.backward, n.failed, n.refused, n.changes, n.maneuvers, n.events, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
+                System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d without motion of the nadir and %,d with too many steps left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", MODES[m],
+                    n.cases, n.backward, n.failed, n.refused, n.long_, n.changes, n.maneuvers, n.events, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
         });
     }
