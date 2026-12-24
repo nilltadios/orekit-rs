@@ -195,7 +195,7 @@ try Correction src/measurements/correction/links.rs "chosen >> 3 & 1" "chosen >>
 try Correction $m ".or(spans.first())" ""
 try Correction src/measurements/passage.rs "given.after(self.steps[0])?.after(self.steps[1])" "given.after(self.steps[0] + self.steps[1])"
 try Correction src/ellipsoid/lines.rs "solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at)" "Some(at(0.5))"
-try DelayPartials src/ionosphere/mod.rs "let axes = ToEarth::new(earth, &base).0.inverse();" "let axes = Station::new(earth, base.latitude, base.longitude, base.altitude);"
+try Correction src/ionosphere/partials.rs "let back = to_earth.0.inverse();" "let back = crate::ground::Station::at(earth, &base);"
 m=src/ionosphere/klobuchar.rs
 try Correction $m "((turns + number(0.11)) / 0.0137).inverse()" "number(0.0137) / (turns + number(0.11))"
 try Correction $m "number(50400.0)" "number(50400.1)"

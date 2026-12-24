@@ -53,6 +53,7 @@ impl Source<'_> {
     pub fn delay(&self, earth: &Ellipsoid, date: Epoch, ends: [Vector3; 2], frequency: f64) -> Option<f64> {
         let base = earth.lowest_between(ends[0], ends[1])?;
         let to_earth = ToEarth::new(earth, &base);
+        // there and back, as Orekit has it
         let back = to_earth.0.inverse();
         let path = Path { base, ends: ends.map(|p| back.local(p)) };
         Some(match self {
