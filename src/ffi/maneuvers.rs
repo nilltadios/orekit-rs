@@ -1,12 +1,14 @@
 //! Manoeuvres and attitudes. An attitude is given by a number: 0 constant, 1 towards the point of the ellipsoid right
 //! below, 2 towards the Earth's centre, 3 and up for the local axes of `AXES`. A rotation is the constant
-//! attitude, or what follows the local axes.
+//! attitude, or what follows the local axes. Axes that do not turn have 64 more.
 use super::events::Watched;
 use super::partials::Derivatives;
 use super::{propagate_batch, Context, Job, Settings};
 use crate::attitude::Attitude;
 use crate::lof::{Axes, Lof};
 
+/// Added to the numbers of axes that do not turn.
+const INERTIAL: i32 = 64;
 const AXES: [Axes; 8] = [Axes::Tnw, Axes::Qsw, Axes::LvlhCcsds, Axes::Vnc, Axes::Eqw, Axes::Ntw, Axes::Enu, Axes::Ned];
 use crate::ellipsoid::Ellipsoid;
 use crate::math::{Rotation, Vector3};
@@ -20,7 +22,7 @@ pub(super) fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<At
         0 => Attitude::Fixed(q),
         1 => Attitude::Nadir(ellipsoid),
         2 => Attitude::Centre(ellipsoid),
-        _ => Attitude::Local(Lof { axes: *AXES.get(usize::try_from(id).ok()?.checked_sub(3)?)?, inertial: false }, q),
+        _ => Attitude::Local(Lof { axes: *AXES.get(usize::try_from(id % INERTIAL).ok()?.checked_sub(3)?)?, inertial: id >= INERTIAL }, q),
     })
 }
 

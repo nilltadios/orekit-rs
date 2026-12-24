@@ -17,6 +17,9 @@ public final class RustPartials {
     static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_partials", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
+    private static final MethodHandle PROPAGATE_FROM = Native.bind("orekit_rs_propagate_from_partials", FunctionDescriptor.of(JAVA_LONG,
+        ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+
     private RustPartials() { }
 
     /** A parameter, by its number in src/ffi/partials.rs. */
@@ -39,6 +42,10 @@ public final class RustPartials {
         /** Parameter {@code k} that only the less common force {@code i} of each satellite has: in the order of its parameters in Orekit, without the shared ones above.
          * For hulls that follow each other in time, 2j is the drag factor of hull j and 2j + 1 its drag coefficient, but the first hull has the shared ones. */
         public static Parameter of(int i, int k) { return new Parameter(1 << 30 | i << 16 | k); }
+        /** The start, stop, middle or duration of burn number {@code i} of each satellite: the drivers of its {@code DateBasedManeuverTriggers}. Only for {@link #runFrom}. */
+        public static Parameter timing(int i, RustEvents.Limit limit) { return new Parameter((-1 << 30) + 4 * i + limit.ordinal()); }
+        /** The same for the less common force {@code i} of each satellite, an engine that burns while a date is between two others. */
+        public static Parameter timingOf(int i, RustEvents.Limit limit) { return new Parameter((-1 << 29) + 4 * i + limit.ordinal()); }
     }
 
     /**
@@ -69,6 +76,58 @@ public final class RustPartials {
         double[][] tangents = new double[jobs.size()][];
         var states = RustManeuvers.run(c, set, jobs, maneuvers, dates, parameters.stream().mapToInt(Parameter::id).toArray(), tangents);
         return new Result(states, parameters.size(), tangents);
+    }
+
+    /**
+     * Derivatives at the start: for each satellite a matrix by rows and one column for each parameter, all with a row for the mass if that is wanted. Without matrices they are the
+     * identity, and without columns zeros, as in {@code setupMatricesComputation}.
+     */
+    public record Start(boolean mass, double[][] matrices, double[][] columns) {
+        public int dimension() { return mass ? 7 : 6; }
+    }
+
+    /**
+     * The same from any derivatives at the start, with those by the mass if wanted, and by the dates of burns.
+     * @param parameters at most 64, not the date of the start
+     * @return with derivatives in the order of the matrices and columns at the start, for each satellite at its end and then at each date
+     */
+    public static Later runFrom(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
+        List<AbsoluteDate> dates, List<Parameter> parameters, Start start) {
+        if (maneuvers.size() != jobs.size()) throw new IllegalArgumentException("one list of manoeuvres per job");
+        int d = start.dimension(), size = d * (d + parameters.size());
+        long each = 8L * (dates.size() + 1) * size;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment burns = RustManeuvers.write(arena, maneuvers), wanted = write(arena, parameters), tangent = arena.allocate(each * jobs.size(), 8);
+            MemorySegment matrices = write(arena, start.matrices, jobs.size(), d * d), columns = write(arena, start.columns, jobs.size(), d * parameters.size());
+            var states = RustPropagation.run(set, jobs, dates, (s, n, all, m, epochs, out, calls) -> (long) PROPAGATE_FROM.invokeExact(c.handle, s, n, all, m, epochs, out, calls,
+                burns.byteSize() / RustManeuvers.SIZE, burns, (long) parameters.size(), wanted, start.mass ? 1 : 0, matrices, columns, tangent));
+            double[][][] tangents = new double[jobs.size()][dates.size() + 1][];
+            for (int i = 0; i < tangents.length; i++) for (int k = 0; k <= dates.size(); k++) tangents[i][k] = tangent.asSlice(each * i + 8L * size * k, 8L * size).toArray(JAVA_DOUBLE);
+            return new Later(states, d, tangents);
+        }
+    }
+
+    /** @param tangents for each satellite and date, the first of which is its end, a matrix of {@code dimension} rows and then a column for each parameter */
+    public record Later(RustPropagation.Result states, int dimension, double[][][] tangents) {
+        /** State transition matrix as in {@link Result}. */
+        public RealMatrix transition(int i, int k) {
+            double[][] m = new double[dimension][];
+            for (int j = 0; j < dimension; j++) m[j] = Arrays.copyOfRange(tangents[i][k], dimension * j, dimension * (j + 1));
+            return new Array2DRowRealMatrix(m, false);
+        }
+        /** Derivatives by parameter number {@code p}. */
+        public double[] column(int i, int k, int p) { return Arrays.copyOfRange(tangents[i][k], dimension * (dimension + p), dimension * (dimension + p + 1)); }
+    }
+
+    private static MemorySegment write(Arena arena, double[][] all, int n, int size) {
+        if (all == null) return MemorySegment.NULL;
+        if (all.length != n) throw new IllegalArgumentException("one matrix and as many columns as parameters per job");
+        MemorySegment s = arena.allocate(8L * n * size + 8, 8);
+        for (int i = 0; i < n; i++) {
+            if (all[i].length != size) throw new IllegalArgumentException("wrong size of derivatives at the start");
+            MemorySegment.copy(all[i], 0, s, JAVA_DOUBLE, 8L * i * size, size);
+        }
+        return s;
     }
 
     static MemorySegment write(Arena arena, List<Parameter> parameters) {

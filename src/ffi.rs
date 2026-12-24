@@ -67,7 +67,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 52;
+pub const ABI_VERSION: i32 = 53;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -434,6 +434,8 @@ fn span(jobs: &[Job]) -> Option<(Epoch, Epoch)> {
     jobs.iter().flat_map(|j| [j.start, j.end]).fold(None, |s, d| Some(s.map_or((d, d), |(a, b): (Epoch, Epoch)| (a.min(d), b.max(d)))))
 }
 
+fn part(y: &[f64; 7], from: usize) -> Vector3 { Vector3::new(y[from], y[from + 1], y[from + 2]) }
+
 /// What the forces on all satellites of a batch have in common.
 struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, grid: Option<NutationGrid>, bodies: Vec<(Body, f64)>, light: Option<&'a Ephemeris>, atmosphere: Option<Atmosphere<'a>> }
 
@@ -480,6 +482,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
         return n as i64;
     };
     let rows: Vec<&mut [[f64; 7]]> = if dates == 0 { jobs.iter().map(|_| &mut [][..]).collect() } else { out.chunks_mut(dates).collect() };
+    let given = derivatives.as_ref().and_then(|d| d.given);
     let (parameters, tangents) = partials::Derivatives::split(derivatives, n);
     let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows).zip(tangents).enumerate());
     let work = || {
@@ -495,6 +498,11 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             let result = first.ok_or(Failure::Singular)
                 .and_then(|y| {
                     let output = |i: usize, y: &[f64; 7]| row[i] = back(y);
+                    if let (Some(p), Some(given)) = (parameters, given) {
+                        let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) } else { variables.jacobian_from_cartesian(part(&job.state, 0), part(&job.state, 3), set.mu) };
+                        let first = jacobian.and_then(|j| given.of(i, &j, p.len())).ok_or(Failure::Singular)?;
+                        return partials::propagate_from(&forces, variables, job.start, &y, &first, p, job.end, &steps, wanted, tangents, output);
+                    }
                     if let Some(p) = parameters {
                         let first = if p.contains(&Parameter::Epoch) { IDENTITY } else {
                             let [x, y0, z, vx, vy, vz, _] = job.state;

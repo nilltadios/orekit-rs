@@ -72,6 +72,12 @@ impl Burn {
         Self { thrust: vector.norm(), direction: if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() }, nominal: thrust, ..self }
     }
 
+    /// Rate of change of the mass (kg/s).
+    pub(super) fn flow(&self) -> f64 { self.flow }
+
+    /// Acceleration for a mass, given its attitude.
+    pub(super) fn push(&self, q: Rotation, mass: f64) -> Vector3 { q.apply_inverse(self.direction).scale(self.thrust / mass) }
+
     /// Positive while the engine is on.
     fn inside(&self, date: Epoch) -> f64 { date.since(self.start).min(-date.since(self.stop)) }
 
@@ -109,7 +115,7 @@ impl Firing {
 }
 
 /// Accuracy of dates (s).
-const THRESHOLD: f64 = 1.0e-10;
+pub(super) const THRESHOLD: f64 = 1.0e-10;
 
 /// What sets off an impulse.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -211,7 +217,7 @@ impl Forces<'_> {
                 None => burn.attitude.rotation(p, v, turn),
                 Some(seen) => seen.rotation(&burn.attitude, date, p, v, turn),
             };
-            a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
+            a = a + burn.push(q, y[6]);
             along.thrust(i, burn, &Satellite { date, p, v, mass: y[6], attitude: q, seen: self.seen.as_ref() }, to_earth);
         }
         a

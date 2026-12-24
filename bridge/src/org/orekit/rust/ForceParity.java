@@ -48,6 +48,8 @@ public final class ForceParity {
 
     static CelestialBody sun, moon;
     static OneAxisEllipsoid earth;
+    /** The same for attitudes. */
+    static OneAxisEllipsoid ground;
     static CssiSpaceWeatherData weather;
     /** One for each thread, because it remembers the entries around the latest date. */
     static ThreadLocal<JB2008SpaceEnvironmentData> indices;
@@ -169,8 +171,8 @@ public final class ForceParity {
     static AttitudeProvider law(SplittableRandom r) {
         return switch (r.nextInt(5)) {
             case 0 -> new FrameAlignedProvider(new Rotation(direction(r), uniform(r, -3, 3), RotationConvention.FRAME_TRANSFORM), GCRF);
-            case 1 -> new NadirPointing(GCRF, earth);
-            case 2 -> new BodyCenterPointing(GCRF, earth);
+            case 1 -> new NadirPointing(GCRF, ground);
+            case 2 -> new BodyCenterPointing(GCRF, ground);
             default -> ManeuverParity.local(LOFType.values()[r.nextInt(LOFType.values().length)], r);
         };
     }
@@ -605,7 +607,7 @@ public final class ForceParity {
         DATE = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         sun = CelestialBodyFactory.getSun();
         moon = CelestialBodyFactory.getMoon();
-        earth = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
+        earth = ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
         EventParity.frames();
         EventParity.epoch = DATE;
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, DATE);

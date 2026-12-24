@@ -16,10 +16,12 @@ pub enum Failure {
     NotANumber(f64),
     /// An event before this time could not be located.
     Event(f64),
-    /// More parameters to differentiate for than `propagate_with_partials` can take.
+    /// More parameters to differentiate for than can be taken.
     TooManyParameters,
     /// A force whose derivatives are not ported.
     NoDerivatives,
+    /// Derivatives by the start or the stop of an engine together with those by the middle or the duration, which Orekit refuses.
+    Inconsistent,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }
@@ -38,6 +40,8 @@ pub trait Problem<const N: usize> {
     fn max_check(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: &Occurrence, _y: &[f64; N], action: Action) -> Action { action }
+    /// Called with the slope that is interpolated at an event before [`Self::restart`].
+    fn meets(&mut self, _slope: impl FnOnce() -> [f64; N]) where Self: Sized {}
     /// Time and state to go on from after an event that asks for a restart.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { (event.t, *y) }
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
@@ -290,6 +294,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 restarted = !stop;
                 if stop { slope = track.step.rates(te); }
                 if let Some(event) = occurred.last().filter(|_| restarted) {
+                    problem.meets(|| step.rates(te));
                     (t, y) = problem.restart(event, &ye);
                     slope = problem.slope(t, &y);
                 }
@@ -322,6 +327,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.sign(event, t, y) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.max_check(event, t, y) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
+    fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.meets(slope) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }

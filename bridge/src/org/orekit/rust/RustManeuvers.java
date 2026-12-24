@@ -23,6 +23,9 @@ public final class RustManeuvers {
 
     /** An attitude law; its number is explained in src/ffi/maneuvers.rs. */
     public record Law(int id, Rotation rotation) {
+        /** Added to the numbers of axes that do not turn. */
+        private static final int INERTIAL = 64;
+
         /**
          * The counterpart of an Orekit law: FrameAlignedProvider with a frame that does not turn, LofOffset with a LOFType,
          * NadirPointing or BodyCenterPointing. The last two take the size of the Earth from the settings of the propagation.
@@ -43,7 +46,7 @@ public final class RustManeuvers {
                         case VVLH, VVLH_INERTIAL -> LOFType.LVLH_CCSDS;
                         default -> LOFType.valueOf(type.name().replace("_INERTIAL", ""));
                     };
-                    return new Law(3 + AXES.indexOf(same), l.getOffset());
+                    return new Law(3 + AXES.indexOf(same) + (type.isQuasiInertial() ? INERTIAL : 0), l.getOffset());
                 }
                 case NadirPointing n -> { return new Law(1, Rotation.IDENTITY); }
                 case BodyCenterPointing b -> { return new Law(2, Rotation.IDENTITY); }

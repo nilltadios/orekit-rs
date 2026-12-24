@@ -1,7 +1,7 @@
 //! Engines that start and stop when something happens, with a thrust that may change (`Maneuver`).
 use super::Spans;
 use crate::attitude::Attitude;
-use crate::events::Detector;
+use crate::events::{Detector, Measure};
 use crate::math::{Rotation, Vector3};
 use crate::propagation::{Action, Cost, Event, G0};
 use crate::time::Epoch;
@@ -94,6 +94,14 @@ impl Engine {
         if let Thrust::Profile { segments, .. } = &thrust { detectors.push(segments.detector()?); }
         Some(Self { thrust, attitude, detectors, between })
     }
+
+    /// The dates between which it burns, if a detector for two dates says so.
+    pub(crate) fn dates(&self) -> Option<[Epoch; 2]> {
+        match self.detectors[0].measure { Measure::Between(from, to) if !self.between => Some([from, to]), _ => None }
+    }
+
+    /// Accuracy of these dates (s).
+    pub(crate) fn accuracy(&self) -> f64 { self.detectors[0].threshold }
 
     pub(super) fn events(&self) -> Vec<Event> {
         self.detectors.iter().enumerate().map(|(k, d)| Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls,
