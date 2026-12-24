@@ -307,7 +307,7 @@ public final class EventParity {
     }
     static boolean attitude(EventDetector d) {
         return d instanceof FieldOfViewDetector || d instanceof BooleanDetector b && b.getDetectors().stream().anyMatch(EventParity::attitude)
-            || d instanceof DetectorModifier m && attitude(m.getDetector());
+            || d instanceof DetectorModifier m && attitude(m.getDetector()) || d instanceof EventSlopeFilter<?> f && attitude(f.getDetector());
     }
 
     /** A detector with its answer to events. */

@@ -250,6 +250,11 @@ impl View<'_> {
     fn shifted<T>(&self, dt: f64, look: impl FnOnce(&View) -> T) -> T {
         let date = self.date.shifted(dt);
         let sky = Sky::new(date);
+        if let Some(orbit) = self.forced {
+            let moved = orbit.shifted(dt);
+            let at = moved.as_ref().map_or_else(|| { self.fail(); Place::NOWHERE }, Place::from);
+            return look(&View { sky: &sky, date, at, forced: moved.as_ref().filter(|o| o.forced), ..*self });
+        }
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
         let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
         let (p, v) = moved.unwrap_or_else(|| { let nan = self.fail(); let nan = Vector3::new(nan, nan, nan); (nan, nan) });

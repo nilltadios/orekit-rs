@@ -274,7 +274,12 @@ public final class EffectsParity {
                         if (with != null && r.nextInt(3) == 0) {
                             SpacecraftState state = StateChangeParity.state(r, with, with.start().shiftedBy(10000 * (r.nextDouble() - 0.5)), with.java().getFrame());
                             boolean accepted = true;
-                            try { with.java().resetInitialState(state); } catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; accepted = false; }
+                            try { with.java().resetInitialState(state); } catch (RuntimeException e) {
+                                if (!StateChangeParity.known(e)) throw e;
+                                accepted = false;
+                                // without an attitude, or without elements for the new state, which only StateChangeParity.strict refuses
+                                if (ImpulseParity.attitude(ImpulseParity.cause(e)) || e.getMessage().contains("no elements")) { n.refused.increment(); with.rust().close(); return null; }
+                            }
                             var status = with.rust().reset(ctx, new int[] {0}, new How[] {How.INITIAL}, List.of(state))[0];
                             story.append("\n  INITIAL ").append(accepted ? "" : "refused ").append(state.getDate().durationFrom(with.start())).append(" s ").append(StateChangeParity.told(state));
                             if (accepted != (status == RustAnalytical.Status.OK)) bad(made, story + "\n  rust: " + status);

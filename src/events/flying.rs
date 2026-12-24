@@ -77,11 +77,17 @@ impl<'a> Course<'a> {
         let Some(Instant { date, state, facing, sky }) = &self.recent[k] else { unreachable!() };
         let own = if self.flight.in_teme() { Frame::Teme } else { Frame::Gcrf };
         let (at, mu) = state.map_or((Place::NOWHERE, f64::NAN), |s| (Place::from(&s.orbit), s.orbit.mu));
-        let plain = View { scene: self.scene, sky, date: *date, own, mu, at, facing: *facing, frozen: false, rough: false, broken: &self.broken };
+        let plain = View { scene: self.scene, sky, date: *date, own, mu, at, facing: *facing, forced: state.as_ref().map(|s| &s.orbit).filter(|o| o.forced), frozen: false, rough: false, broken: &self.broken };
         match (self.rough, &self.rough_skies[k]) {
             (Some(scene), Some(sky)) if rough => View { scene, sky, rough, broken: &self.ignored, ..plain },
             _ => plain,
         }
+    }
+
+    /// Whether Kepler's equation in circular or equinoctial elements has no solution, so that Orekit gives no position.
+    fn lacks_place(&self, k: usize) -> bool {
+        let state = self.recent[k].as_ref().and_then(|r| r.state.as_ref());
+        state.is_some_and(|s| matches!(s.orbit.variables, Variables::Circular(_) | Variables::Equinoctial(_)) && s.orbit.position.x.is_nan())
     }
 
     /// Changes the state at an event that has just occurred, and returns the date from which it holds.
@@ -98,7 +104,7 @@ impl<'a> Course<'a> {
 }
 
 impl Place {
-    const NOWHERE: Self = { let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN); Self { p: nan, v: nan, a: None, orbit: None, paired: None } };
+    pub(super) const NOWHERE: Self = { let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN); Self { p: nan, v: nan, a: None, orbit: None, paired: None } };
 }
 
 impl From<&Orbit> for Place {
@@ -126,7 +132,8 @@ impl Effect {
             }
             Self::Impulse { delta_v, isp, cost, attitude } => {
                 let rotation = match attitude {
-                    // Orekit shifts the orbit to its own date
+                    Some(Attitude::Fixed(rotation)) => rotation,
+                    // Orekit shifts the orbit to its own date, which can fail for a hyperbola
                     Some(attitude) => View { scene: &Scene { attitude, ..*view.scene }, frozen: true, facing: None, at: Place::from(&orbit.shifted(0.0)?), ..*view }.attitude(),
                     None => view.attitude(),
                 };
@@ -148,6 +155,7 @@ impl Track for Course<'_> {
         let mut live = std::mem::take(&mut self.live);
         let g = live[event].value(&self.look(k, false));
         self.live = live;
+        if g.is_nan() && self.lacks_place(k) && self.broken.get().is_none() { self.broken.set(Some(at.0)); }
         g
     }
     fn sign(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {

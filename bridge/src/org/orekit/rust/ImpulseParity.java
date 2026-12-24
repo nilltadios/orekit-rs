@@ -161,7 +161,7 @@ public final class ImpulseParity {
     /** The satellite as the detectors of EventParity know it, which use states moved on in two-body motion only where Rust can do that. */
     static Satellite seen(Pair s) {
         boolean moves = s.model() == Model.TLE;
-        if (s.model() == Model.KEPLER) { Orbit o = s.java().propagateOrbit(s.start()); moves = (o.getType() == OrbitParamsType.CARTESIAN || o.getType() == OrbitParamsType.KEPLERIAN) && !o.hasNonKeplerianAcceleration(); }
+        if (s.model() == Model.KEPLER) { Orbit o = s.java().propagateOrbit(s.start()); moves = (o.getType() == OrbitParamsType.CARTESIAN || o.getType() == OrbitParamsType.KEPLERIAN); }
         return new Satellite(s.model() == Model.TLE ? Motion.TLE : moves ? Motion.KEPLER : Motion.BROUWER_LYDDANE, null, null);
     }
 

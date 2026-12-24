@@ -152,7 +152,7 @@ impl Flight {
     pub(crate) fn shifts(&self) -> bool {
         if let Theory::Joined(parts) = &self.theory { return parts.all().all(Flight::shifts); }
         matches!(self.theory, Theory::Kepler(_) | Theory::Tle(_)) && self.legs.all().all(|l| match &l.path {
-            Path::Kepler(_, orbit) => !orbit.forced && matches!(orbit.variables, Variables::Cartesian | Variables::Keplerian(_)),
+            Path::Kepler(_, orbit) => matches!(orbit.variables, Variables::Cartesian | Variables::Keplerian(_)),
             _ => true,
         })
     }
