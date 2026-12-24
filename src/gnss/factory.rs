@@ -116,7 +116,7 @@ impl Factory {
     }
 
     /// Takes the elements of an orbit in the inertial frame at a date. As in Orekit, they are those of two-body motion in the Earth-fixed frame that is stopped at the reference date that was set
-    /// before, so the satellite is not on this orbit: [`Orbiting::through`] finds elements that take it there. `None` without that date, or for an orbit without elements; then nothing changes.
+    /// before, so the satellite is not on this orbit (finding NEW-2): [`Orbiting::through`] finds elements that take it there. `None` without that date, or for an orbit without elements; then nothing changes.
     pub fn reset(&mut self, date: Epoch, orbit: &Orbit, earth: &Earth) -> Option<()> {
         let elements = elements_in(&self.stopped(earth)?.from_inertial, orbit)?;
         for (k, x) in elements.into_iter().enumerate() { self.start(k, x); }
