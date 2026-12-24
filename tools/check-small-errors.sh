@@ -47,7 +47,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
   # a tiny step at the last measurement
   [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|if\ true|self\.motion\)\.1 ]] && cases=100
-  [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
+  [[ $test == MeanEstimation && $2 =~ by_position ]] && cases=100
   [[ $test == Correction ]] && cases=100
   # each of the many models is drawn rarely
   [[ $test == Correction && $2 =~ spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||0\.11 ]] && cases=1000
