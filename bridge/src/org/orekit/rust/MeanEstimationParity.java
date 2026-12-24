@@ -77,7 +77,7 @@ public final class MeanEstimationParity {
         return null;
     }
 
-    static Case make(SplittableRandom r, int i, String name, boolean extended, boolean named, boolean twice, boolean lost, MeanElementsParity.World world, Settings set) {
+    static Case make(SplittableRandom r, int i, String name, boolean extended, boolean named, boolean twice, boolean lost, boolean moving, MeanElementsParity.World world, Settings set) {
         Mean truth = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
         double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(truth), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         // from hours, all within one step, to days
@@ -108,9 +108,8 @@ public final class MeanEstimationParity {
         Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> { double truly = y.startsWith("bias") ? 0 : EstimationParity.given(r, EstimationParity.ofEarth(y) ? i : 0, y).truth(); return new Given(truly, truly, 0); });
         List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, start, set.mu()))).limit(3).toList();
-        // in half of the cases some stations move, on an Earth that is turned
-        var moving = new SplittableRandom(i);
-        List<List<Moving>> moves = points.stream().map(x -> i % 4 < 2 ? null : Moving.some(moving, x, start)).toList();
+        // some stations move, on an Earth that is turned
+        List<List<Moving>> moves = points.stream().map(x -> moving ? Moving.some(r, x, start) : null).toList();
         List<Plan> plans = new ArrayList<>();
         var w = new EstimationParity.World(world.earth(), points, moves, others);
         for (int k = 0; k < n; k++) {
@@ -277,15 +276,15 @@ public final class MeanEstimationParity {
                 boolean extended = title.startsWith("extended: "), named = title.endsWith(" with parameters");
                 String name = title.replace("extended: ", "").replace(" with parameters", "");
                 Settings set = world.settings(name);
-                // one more for every 20 has a tiny step at the last measurement, and one loses the satellite there
-                int more = (n + 19) / 20, total = n + 2 * more;
+                // one more for every 20 has a tiny step at the last measurement, one loses the satellite there, and two have stations that move
+                int more = (n + 19) / 20, total = n + 4 * more;
                 var results = IntStream.range(0, total).parallel().mapToObj(i -> {
                     var r = new SplittableRandom(title.hashCode() + 1_000_003L * i);
                     boolean twice = i >= n && i < n + more;
                     Settings mine = twice ? set.from(1e-3) : set;
                     Case c = null;
                     // some measurements cannot be made
-                    while (c == null) try { c = make(r, i, name, extended, named, twice, i >= n + more, world, mine); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
+                    while (c == null) try { c = make(r, i, name, extended, named, twice, i >= n + more && i < n + 2 * more, i >= n + 2 * more, world, mine); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
                     return compared(ctx, mine, c, title, i, world.models(name, c.guess));
                 }).toList();
                 results.forEach(x -> System.out.print(x.text));

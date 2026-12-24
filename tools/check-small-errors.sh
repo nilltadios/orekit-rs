@@ -546,6 +546,9 @@ try MeanEstimation src/dsst/surface.rs "(Parameter::CentralAttraction, _) => sel
 few="30 extended: all 4x4 of other attraction with parameters"
 try MeanEstimation src/dsst.rs "begin(Averaged::with(forces, Some(forces.mu), date, state), given" "begin(Averaged::with(forces, None, date, state), given"
 few="10 sunlight with parameters"
+few="30 extended: all 6x6"
+try MeanEstimation $m "if elements[0] < 0.0 { elements[0] = 0.0; }" ""
+few=
 try MeanEstimation $m "if self.point.len() > 6 => return Err(Unfit::Stuck)" "if self.point.len() > 7 => return Err(Unfit::Stuck)"
 few=
 m=src/measurements/forced.rs

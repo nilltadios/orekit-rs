@@ -8,6 +8,7 @@ import org.hipparchus.exception.MathRuntimeException;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
+import org.orekit.errors.OrekitIllegalArgumentException;
 import org.orekit.estimation.measurements.ObservedMeasurement;
 import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.HarrisPriester;
@@ -43,7 +44,7 @@ public final class MeanBatchParity {
         return later.apply(high);
     }
 
-    static Case make(SplittableRandom r, int i, String name, boolean named, MeanElementsParity.World world, Settings set) {
+    static Case make(SplittableRandom r, int i, String name, boolean named, boolean moving, MeanElementsParity.World world, Settings set) {
         Mean truth = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
         PropagationType given = i % 2 == 0 ? PropagationType.MEAN : PropagationType.OSCULATING, kind = i % 4 < 2 ? PropagationType.OSCULATING : PropagationType.MEAN;
         double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(truth), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
@@ -68,9 +69,8 @@ public final class MeanBatchParity {
         var ephemeris = generator.getGeneratedEphemeris();
 
         List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
-        // in half of the cases some stations move, on an Earth that is turned
-        var moving = new SplittableRandom(i);
-        List<List<Moving>> moves = points.stream().map(x -> i % 4 < 2 ? null : Moving.some(moving, x, truth.date())).toList();
+        // some stations move, on an Earth that is turned
+        List<List<Moving>> moves = points.stream().map(x -> moving ? Moving.some(r, x, truth.date()) : null).toList();
         AbsoluteDate reference = truth.date().shiftedBy(1000 * r.nextDouble());
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, reference, set.mu()))).limit(3).toList();
         double[] when = r.doubles(n).toArray();
@@ -85,7 +85,7 @@ public final class MeanBatchParity {
         EstimationParity.World truly = new EstimationParity.World(world.earth(), points, moves, others), guessed = new EstimationParity.World(world.earth(), points, moves, others);
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = truly.satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
-        boolean seeksEarth = EstimationParity.seeksEarth(number);
+        boolean seeksEarth = moving && EstimationParity.seeksEarth(number);
         List<Plan> plans = new ArrayList<>();
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
@@ -170,16 +170,18 @@ public final class MeanBatchParity {
                 boolean named = title.endsWith(" with parameters");
                 String name = title.replace(" with parameters", "").replace(" in equal steps", "");
                 Settings given = world.settings(name), set = title.endsWith("equal steps") ? given.equalSteps(Math.nextDown(4096.0)) : given;
-                var results = IntStream.range(0, n).parallel().mapToObj(i -> {
+                // one more for every four has stations that move
+                int total = n + (n + 3) / 4;
+                var results = IntStream.range(0, total).parallel().mapToObj(i -> {
                     var r = new SplittableRandom(title.hashCode() + 1_000_003L * i);
                     Case c = null;
                     // some measurements cannot be made
-                    while (c == null) try { c = make(r, i, name, named, world, set); } catch (OrekitException | MathRuntimeException e) { }
+                    while (c == null) try { c = make(r, i, name, named, i >= n, world, set); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
                     return compared(ctx, set, c, title, i, world.models(name, c.guess));
                 }).toList();
                 results.forEach(x -> System.out.print(x.text));
                 long bad = results.stream().mapToLong(Result::bad).sum();
-                System.out.printf("%-4s orbits by mean elements, %s: %d fits, %,d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; middle rms %.2f)%n", bad == 0 ? "PASS" : "FAIL", title, n, results.stream().filter(x -> !Double.isNaN(x.java[0])).mapToLong(x -> (long) x.java[0]).sum(),
+                System.out.printf("%-4s orbits by mean elements, %s: %d fits, %,d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; middle rms %.2f)%n", bad == 0 ? "PASS" : "FAIL", title, total, results.stream().filter(x -> !Double.isNaN(x.java[0])).mapToLong(x -> (long) x.java[0]).sum(),
                     results.stream().mapToLong(Result::values).sum(), bad, results.stream().filter(x -> Double.isNaN(x.java[0])).count(), results.stream().filter(x -> Double.isNaN(x.rust[0])).collect(Collectors.groupingBy(x -> (int) x.rust[1], TreeMap::new, Collectors.counting())),
                     results.stream().filter(x -> x.java.length > 8).mapToDouble(x -> x.java[8]).sorted().skip(results.stream().filter(x -> x.java.length > 8).count() / 2).findFirst().orElse(Double.NaN));
                 failures += bad;

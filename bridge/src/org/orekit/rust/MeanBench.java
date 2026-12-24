@@ -40,7 +40,7 @@ public final class MeanBench {
         for (boolean extended : new boolean[] {true, false}) {
             if (named && !extended) continue;
             var r = new SplittableRandom(1);
-            List<MeanEstimationParity.Case> cases = IntStream.range(0, 12).mapToObj(i -> MeanEstimationParity.make(r, i, name, extended, named, false, false, world, set)).filter(c -> MeanEstimationParity.orekit(c, set, world.models(name, c.guess())).code() == 0).toList();
+            List<MeanEstimationParity.Case> cases = IntStream.range(0, 12).mapToObj(i -> MeanEstimationParity.make(r, i, name, extended, named, false, false, false, world, set)).filter(c -> MeanEstimationParity.orekit(c, set, world.models(name, c.guess())).code() == 0).toList();
             print((extended ? "extended" : "unscented") + " filter, " + what, time(cases.size(), i -> MeanEstimationParity.orekit(cases.get(i), set, world.models(name, cases.get(i).guess()))), time(cases.size(), i -> {
                 var c = cases.get(i);
                 RustEstimation.filterMean(ctx, set.elements(c.kind(), PropagationType.MEAN), c.guess(), c.scale(), c.parameters(), c.rust(), c.spread(), c.covariance(), c.noise(), c.growing());
@@ -48,7 +48,7 @@ public final class MeanBench {
         }
         var r = new SplittableRandom(2);
         ToDoubleFunction<MeanBatchParity.Case> orekit = c -> EstimationParity.orekit(MeanBatchParity.builder(c, set, world.models(name, c.guess())), c.java().get(), c.method(), c.threshold(), s -> MeanElementsParity.elements(s.getOrbit()))[0];
-        List<MeanBatchParity.Case> cases = IntStream.range(0, 10).mapToObj(i -> MeanBatchParity.make(r, i, name, named, world, set)).filter(c -> !Double.isNaN(orekit.applyAsDouble(c))).toList();
+        List<MeanBatchParity.Case> cases = IntStream.range(0, 10).mapToObj(i -> MeanBatchParity.make(r, i, name, named, false, world, set)).filter(c -> !Double.isNaN(orekit.applyAsDouble(c))).toList();
         print("least squares, " + what, time(cases.size(), i -> orekit.applyAsDouble(cases.get(i))), time(cases.size(), i -> {
             var c = cases.get(i);
             RustEstimation.fitMean(ctx, set.elements(c.given(), c.kind()), c.guess(), c.scale(), c.parameters(), c.others(), c.rust(), c.method(), c.threshold(), 30, 50);
