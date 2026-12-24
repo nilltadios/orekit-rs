@@ -91,7 +91,7 @@ public final class FrameParity {
                 }
                 {
                     double worst = 0;
-                    for (int i = 0; i < 400; i++) worst = Math.max(worst, Rotation.distance(
+                    for (int i = 0; i < Math.min(400, n); i++) worst = Math.max(worst, Rotation.distance(
                         FramesFactory.getNonInterpolatingTransform(gcrf, itrf, dates.get(i)).getRotation(), new Rotation(want[i][0], want[i][1], want[i][2], want[i][3], false)));
                     System.out.printf("INFO FramesFactory.getNonInterpolatingTransform differs by up to %.1e rad on 400 dates%n", worst);
                 }

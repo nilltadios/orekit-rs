@@ -50,7 +50,8 @@ impl Shooting {
         let mut next = state;
         for iteration in 1..self.max_iterations {
             if shot.converged { break; }
-            let current = next;
+            // Orekit adds each number to zero, which leaves no negative zeros
+            let current = next.map(|x| 0.0 + x);
             // Orekit differentiates along the steps of the path before, and then follows the path that it started from
             let varied: State<Gradient<N>> = from_fn(|i| {
                 let v = Gradient::constant(current[i]);
@@ -61,7 +62,7 @@ impl Shooting {
             for (l, c) in next[7..].iter_mut().zip(correction) { *l += c; }
             if next[7].is_nan() { break; }
             // the first one was followed already
-            if iteration == 1 { shot.iterations = 1; } else { (shot, path) = fly(current, iteration)?; }
+            if iteration == 1 { (shot.start, shot.iterations) = (current, 1); } else { (shot, path) = fly(current, iteration)?; }
         }
         Ok(shot)
     }
@@ -103,7 +104,8 @@ impl<const N: usize> Course<'_, N> {
             }
             from = to;
         }
-        if y.iter().any(|y| y.v.is_nan()) { Err(Failure::NotANumber(from)) } else { Ok(y) }
+        // numbers that grew beyond all bounds end the search, which gives its last path then
+        Ok(y)
     }
 
     /// One step by the same method as that of the path, whose weights Hipparchus rounds differently with derivatives.

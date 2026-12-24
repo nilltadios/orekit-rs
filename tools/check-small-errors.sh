@@ -873,6 +873,8 @@ try Control src/control/jet.rs "self.compose(v, -v.square()) * c" "self.compose(
 try Control src/control/jet.rs "- self.v * b.d[i]) * square" "- self.v * b.d[i]) * inverse * inverse"
 m=src/control/shooting.rs
 try Control $m "for iteration in 1..self.max_iterations" "for iteration in 1..=self.max_iterations"
+try Control $m "next.map(|x| 0.0 + x)" "next"
+try Control $m "        Ok(y)" "        if y.iter().any(|y| y.v.is_nan()) { Err(Failure::NotANumber(from)) } else { Ok(y) }"
 try Control $m "fly(current, iteration)?" "fly(next, iteration)?"
 try Control $m "-self.start.since(self.start.shifted(t))" "t"
 try Control $m "* self.scales[i] * self.factor.abs()" "* (self.scales[i] * self.factor.abs())"
@@ -982,6 +984,7 @@ try ThreeBody $m "if t[idx][l].abs() > t[l][idx].abs()" "if t[idx][l].abs() >= t
 try ThreeBody $m "HALF_ULP * norm * (w.abs()" "f64::EPSILON * norm * (w.abs()"
 try ThreeBody src/propagation/ode.rs "if stop { slope = track.step.rates(te); }" ""
 m=src/propagation/free.rs
+try FreeMotion src/propagation/ode.rs "if since == 0.0 || left == 0.0" "if false"
 try FreeMotion $m "to_body.scale(gm / (r2 * r2.sqrt()))" "to_body.scale(gm / r2 / r2.sqrt())"
 try FreeMotion $m "to_body.scale(Gradient::variable(6, gm) / (r2 * r2.sqrt()))" "to_body.normalize().scale(Gradient::variable(6, gm) / r2)"
 try FreeMotion $m "to_body.normalize().scale(gm / to_body.norm_sq()) + acceleration" "to_body.normalize().scale(gm / to_body.norm_sq())"
