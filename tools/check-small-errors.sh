@@ -31,7 +31,9 @@ try() { # test, file, text to replace (must occur once), new text
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases=2000
   # these show only in one of some hundred filters
-  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal|\*\ 0\.0\ \+ ]] && cases=200
+  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
+  # a tiny step after the last measurement
+  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+ ]] && cases=1000
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
