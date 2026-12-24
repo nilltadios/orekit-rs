@@ -1,9 +1,10 @@
 //! Derivatives of the states of navigation satellites by position and velocity at the reference date, by the corrections that
 //! are broadcast, and by the Keplerian elements.
+use super::refit::Orbiting;
 use super::{wrapped, Broadcast};
 use crate::analytical::partials::moving::{self, Moving};
 use crate::analytical::partials::{number, rows, Rows, Start, State};
-use crate::analytical::{Model, Rejected};
+use crate::analytical::Rejected;
 use crate::frames::dual::{exponent, Timed};
 use crate::frames::{gcrf_to_eme2000, Earth, Spin};
 use crate::lof::Number;
@@ -30,16 +31,21 @@ type Corrections<T> = [T; 12];
 /// The matrices by position and velocity at the reference date, `N` = 6, or also by all parameters, `N` = 21. The columns of the latter
 /// hold the Keplerian elements, not the start, as Orekit does (finding NEW-6).
 pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+    matrices_of(&(*message).into(), frame, earth, dates, out)
+}
+
+/// The same for a satellite that may have got another state on the way.
+pub fn matrices_of<const N: usize>(&Orbiting { ref message, mu }: &Orbiting, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
     const { assert!(N == 6 || N == 6 + PARAMETERS) };
     let (date, down) = (message.toe.date, frame.below_gcrf());
     let back = frame.from_earth(earth, date);
-    let [x, y, z, vx, vy, vz] = message.states(Lanes([0.0]))[0];
+    let [x, y, z, vx, vy, vz] = message.states_with(mu, Lanes([0.0]))[0];
     let (position, velocity) = back.position_velocity(Vector3::new(x, y, z), Vector3::new(vx, vy, vz));
-    let start = Start { date, position, velocity, mu: message.system.mu() };
-    let elements = elements(message, start.state::<N>(), Frozen::new(earth.gcrf_to_itrf(date, None), down))?;
+    let start = Start { date, position, velocity, mu };
+    let elements = elements(message, mu, start.state::<N>(), Frozen::new(earth.gcrf_to_itrf(date, None), down))?;
     let corrections = message.corrections(|i, v| if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
     rows(&start, dates, out, |dt| {
-        let state = turn(&frame.from_earth(earth, date.shifted(dt)), fixed(message, elements, &corrections, dt));
+        let state = turn(&frame.from_earth(earth, date.shifted(dt)), fixed_by(mu, message, elements, &corrections, dt));
         Some(state.map(Triple))
     });
     Ok(())
@@ -48,7 +54,7 @@ pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Ea
 /// The derivatives of position and velocity at the reference date by the six elements of the message.
 pub fn by_elements(message: &Broadcast, frame: Inertial, earth: &Earth) -> Rows<6> {
     let elements = from_fn(|i| Gradient::variable(i, message.elements[i]));
-    let [p, v] = turn(&frame.from_earth(earth, message.toe.date), fixed(message, elements, &message.corrections(|_, v| number(v)), 0.0));
+    let [p, v] = turn(&frame.from_earth(earth, message.toe.date), fixed_by(message.system.mu(), message, elements, &message.corrections(|_, v| number(v)), 0.0));
     from_fn(|i| if i < 3 { p[i] } else { v[i - 3] }.d)
 }
 
@@ -88,12 +94,7 @@ impl Broadcast {
     }
 }
 
-/// Earth-fixed position and velocity, as in [`super::orbit`], from the elements in the order of the message.
-fn fixed<T: moving::Base>(message: &Broadcast, elements: [T; 6], parameters: &Corrections<T>, dt: f64) -> [[T; 3]; 2] {
-    fixed_by(message.system.mu(), message, elements, parameters, dt)
-}
-
-/// The same with another central attraction.
+/// Earth-fixed position and velocity, as in [`super::orbit`], from the elements in the order of the message, with this central attraction.
 pub(super) fn fixed_by<T: moving::Base>(mu: f64, message: &Broadcast, [a, e, i, perigee, node, mean]: [T; 6], parameters: &Corrections<T>, dt: f64) -> [[T; 3]; 2] {
     let [time, a_rate, dn, dn_rate, i_rate, node_rate, uc, us, rc, rs, ic, is] = *parameters;
     let earth_rate = message.system.earth_rate();
@@ -129,14 +130,14 @@ pub(super) fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]
 }
 
 /// The Keplerian elements that give an inertial state at the reference date with the corrections of the message, with their derivatives.
-fn elements<const N: usize>(message: &Broadcast, state: State<N>, frozen: Frozen) -> Result<[Gradient<N>; 6], Rejected> {
+fn elements<const N: usize>(message: &Broadcast, mu: f64, state: State<N>, frozen: Frozen) -> Result<[Gradient<N>; 6], Rejected> {
     let target = turn(&frozen.from_inertial, state.map(|t| t.0));
-    let mut elements = first_guess(message, target);
+    let mut elements = first_guess(message, mu, target);
     // the derivatives by the corrections are left out here
     let corrections = message.corrections(|_, v| <Nested<N> as moving::Base>::constant(v));
     for _ in 0..100 {
         let variables = from_fn(|i| Nested { v: elements[i], d: from_fn(|k| if k == i { Gradient::ONE } else { Gradient::ZERO }) });
-        let now = turn(&frozen.from_earth, fixed(message, variables, &corrections, 0.0));
+        let now = turn(&frozen.from_earth, fixed_by(mu, message, variables, &corrections, 0.0));
         let rest: [Gradient<N>; 6] = from_fn(|i| target[i / 3][i % 3] - now[i / 3][i % 3].v);
         let step = solve(from_fn(|j| from_fn(|i| now[i / 3][i % 3].d[j])), rest).ok_or(Rejected::Singular)?;
         let mut factor = 1.0;
@@ -152,7 +153,7 @@ fn elements<const N: usize>(message: &Broadcast, state: State<N>, frozen: Frozen
 }
 
 /// Elements that take the position and velocity in the stopped frame for an orbit without corrections of its rates.
-fn first_guess<const N: usize>(message: &Broadcast, [p, v]: [[Gradient<N>; 3]; 2]) -> [Gradient<N>; 6] {
+fn first_guess<const N: usize>(message: &Broadcast, mu: f64, [p, v]: [[Gradient<N>; 3]; 2]) -> [Gradient<N>; 6] {
     let [_, _, _, _, _, _, uc, us, _, _, ic, is] = message.corrections(|i, v| if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
     let (p, v) = (Triple(p), Triple(v));
     let r = p.norm();
@@ -173,7 +174,7 @@ fn first_guess<const N: usize>(message: &Broadcast, [p, v]: [[Gradient<N>; 3]; 2
     let (s2, c2) = (latitude * 2.0).sin_cos();
     let i = i - (c2 * ic + s2 * is);
     let node = s.atan2(c).plus(message.system.earth_rate() * message.toe.seconds);
-    let mu = number(message.system.mu());
+    let mu = number(mu);
     let ratio = r * v.norm_sq() / mu;
     let a = r / (-ratio).plus(2.0);
     let (ec, es) = (ratio.plus(-1.0), p.dot(v) / (mu * a).sqrt());

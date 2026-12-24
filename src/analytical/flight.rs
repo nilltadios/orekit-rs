@@ -1,5 +1,8 @@
 //! Satellites on analytical models whose state can be changed on the way, as Orekit's propagators with `resetInitialState` and
 //! `resetIntermediateState`: a change holds from its date up to the next one, forwards or backwards.
+mod matrices;
+
+use super::partials::Start;
 use super::{BrouwerLyddane, Circular, EcksteinHechler, Model, Rejected, Zonal};
 use crate::frames::{Earth, Spin};
 use crate::gnss::partials::Inertial;
@@ -65,6 +68,8 @@ struct Leg { path: Path, mass: f64 }
 pub struct Flight {
     theory: Theory,
     legs: Spans<Leg>,
+    /// The initial state; `None` if it is the one of two-line elements or of a message.
+    given: Option<Start>,
     /// Where the next propagation starts.
     pub start: Epoch,
 }
@@ -72,7 +77,7 @@ pub struct Flight {
 impl Flight {
     /// From an osculating orbit; not for two-line elements and navigation satellites.
     pub fn new(theory: Theory, state: &State) -> Result<Self, Rejected> {
-        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), start: state.date };
+        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, start: state.date };
         flight.reset_initial(state, None)?;
         Ok(flight)
     }
@@ -80,12 +85,12 @@ impl Flight {
     /// With a mass, from its own date.
     pub fn of_tle(model: Sgp4, mass: f64) -> Self {
         let start = model.tle().epoch;
-        Self { theory: Theory::Tle(Box::new(model)), legs: Spans::new(Leg { path: Path::Whole, mass }), start }
+        Self { theory: Theory::Tle(Box::new(model)), legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, start }
     }
 
     pub fn navigation(satellite: Orbiting, frame: Inertial, mass: f64) -> Self {
         let start = satellite.message.toe.date;
-        Self { theory: Theory::Navigation(Box::new(satellite), frame), legs: Spans::new(Leg { path: Path::Whole, mass }), start }
+        Self { theory: Theory::Navigation(Box::new(satellite), frame), legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, start }
     }
 
     pub fn theory(&self) -> &Theory { &self.theory }
@@ -101,16 +106,21 @@ impl Flight {
     /// Starts anew from an osculating state and forgets all changes, unless the orbit is refused. `earth` is needed by navigation satellites only.
     pub fn reset_initial(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Rejected> {
         let State { date, ref orbit, mass } = *state;
+        let given = |orbit: &Orbit| Some(Start { date, position: orbit.position, velocity: orbit.velocity, mu: orbit.mu });
         // Orekit moves the start of the next propagation even if these theories then refuse the orbit
-        if let Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) = self.theory { self.start = date; }
+        if let Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) = self.theory { (self.start, self.given) = (date, given(orbit)); }
         let path = match &mut self.theory {
-            Theory::Kepler(mu) => Path::Kepler(date, mean_angle(orbit, *mu).ok_or(Rejected::NotElliptic)?),
+            Theory::Kepler(mu) => {
+                let orbit = mean_angle(orbit, *mu).ok_or(Rejected::NotElliptic)?;
+                self.given = given(&orbit);
+                Path::Kepler(date, orbit)
+            }
             Theory::BrouwerLyddane(field, m2) => {
                 let k = keplerian(orbit)?;
                 Path::BrouwerLyddane(Box::new(BrouwerLyddane::from_osculating(date, k, orbit.mu, field, *m2, BrouwerLyddane::SEARCH)?))
             }
             Theory::EcksteinHechler(field) => Path::EcksteinHechler(Box::new(EcksteinHechler::from_osculating(date, circular(orbit)?, field, EcksteinHechler::SEARCH)?)),
-            Theory::Tle(_) => Path::Whole,
+            Theory::Tle(_) => { self.given = given(orbit); Path::Whole }
             Theory::Navigation(satellite, frame) => { satellite.refit(date, orbit, *frame, earth.ok_or(Rejected::Singular)?)?; Path::Whole }
         };
         self.legs = Spans::new(Leg { path, mass });

@@ -2,12 +2,14 @@
 use super::events::{grids, hand_over, EventRow, Reader, Watcher};
 use super::gnss::broadcasts;
 use super::maneuvers::attitude;
+use super::matrices::all;
 use super::Context;
 use crate::analytical::flight::{Flight, State, Theory};
+use crate::analytical::partials::Rows;
 use crate::analytical::{spread, Rejected, Zonal};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{fly_all, Effect, Scene, Search, Watch};
-use crate::gnss::partials::Inertial;
+use crate::gnss::partials::{matrices_of, Inertial};
 use crate::gnss::Broadcast;
 use crate::math::Vector3;
 use crate::orbits::Orbit;
@@ -102,6 +104,34 @@ pub unsafe extern "C" fn orekit_rs_flights_states(ctx: &Context, flights: &Vec<F
     spread(flights, out, m, threads.max(1) as usize, |flight, out| {
         flight.states(dates, &ctx.earth, out);
     });
+}
+
+/// Derivatives of position and velocity by those of the initial state, for every satellite at its own `m` dates: with `columns` = 7 also by the drag
+/// coefficient M2 or the drag term of two-line elements, with 21 by the 15 parameters of navigation satellites. `out` and `status` are as for
+/// `orekit_rs_analytical_matrices`. Returns 0, or -1 if a satellite has no such parameters.
+/// # Safety
+/// `dates` must point to `m` dates for every satellite, `status` to an integer for each, and `out` to 6 times `columns` doubles for every date.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_flights_matrices(ctx: &Context, flights: &Vec<Flight>, columns: i32, m: usize, dates: *const Epoch, out: *mut f64,
+    status: *mut i32, threads: i32) -> i32 {
+    let (n, earth, threads) = (flights.len(), &ctx.earth, threads.max(1) as usize);
+    let (dates, status) = unsafe { (slice::from_raw_parts(dates, n * m), slice::from_raw_parts_mut(status, n)) };
+    let fits = |f: &Flight| match (columns, f.theory()) {
+        (6, _) | (7, Theory::BrouwerLyddane(..) | Theory::Tle(_)) | (21, Theory::Navigation(..)) => true,
+        _ => false,
+    };
+    if !flights.iter().all(fits) { return -1; }
+    match columns {
+        6 => all(flights, dates, m, unsafe { slice::from_raw_parts_mut(out.cast(), n * m) }, status, threads, |f, dates, out| f.matrices(earth, dates, out)),
+        7 => all(flights, dates, m, unsafe { slice::from_raw_parts_mut(out.cast(), n * m) }, status, threads,
+            |f, dates, out| f.matrices_with_drag(earth, dates, out).unwrap_or(Err(Rejected::Singular))),
+        _ => all(flights, dates, m, unsafe { slice::from_raw_parts_mut(out.cast::<Rows<21>>(), n * m) }, status, threads, |f, dates, out| match f.theory() {
+            Theory::Navigation(satellite, frame) => matrices_of(satellite, *frame, earth, dates, out),
+            _ => Err(Rejected::Singular),
+        }),
+    }
+    0
 }
 
 impl Reader<'_> {

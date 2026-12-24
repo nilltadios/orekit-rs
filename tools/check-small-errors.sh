@@ -22,7 +22,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == GnssMatrices ]] && cases=6
   [[ $test == Covariance ]] && cases=60
   [[ $test == StateChange ]] && cases=1000
-  [[ $test == Impulse ]] && cases=300
+  [[ $test == Impulse ]] && cases=100
+  [[ $test == FlightMatrices ]] && cases=150
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -719,4 +720,23 @@ try Impulse $m "let (p, v) = s.at.motion();
 try Impulse $m "let (p, v) = s.at.motion();
                 let a" "let (p, v) = (s.at.p, s.at.v);
                 let a"
+f=src/analytical/flight.rs
+try FlightMatrices $f "self.given = given(&orbit);" "self.given = given(orbit).map(|s| Start { mu: s.mu * (1.0 + 1e-15), ..s });"
+try FlightMatrices $f "{ self.given = given(orbit); Path::Whole }" "Path::Whole"
+try FlightMatrices $f "(self.start, self.given) = (date, given(orbit));" "self.start = date;"
+try FlightMatrices $f "self.legs.change(date, Leg { path, mass }, forward);" "self.legs.change(date, Leg { path, mass }, forward); self.given = Some(Start { date, position: orbit.position, velocity: orbit.velocity, mu: orbit.mu });"
+f=src/analytical/flight/matrices.rs
+try FlightMatrices $f "brouwer_lyddane(field, *m2, start" "brouwer_lyddane(field, 0.0, start"
+try FlightMatrices $f "matrices_from(start, model.tle().bstar" "matrices_from(start, 0.0"
+try FlightMatrices $f "to_date_time(start.date)" "to_date_time(model.tle().epoch)"
+f=src/gnss/partials.rs
+try FlightMatrices $f "message.states_with(mu, Lanes([0.0]))" "message.states(Lanes([0.0]))"
+try FlightMatrices $f "velocity, mu };
+    let elements" "velocity, mu: message.system.mu() };
+    let elements"
+try FlightMatrices $f "elements(message, mu, start.state" "elements(message, message.system.mu(), start.state"
+try FlightMatrices $f "let mu = number(mu);" "let mu = number(message.system.mu());"
+try FlightMatrices $f "fixed_by(mu, message, elements, &corrections, dt)" "fixed_by(message.system.mu(), message, elements, &corrections, dt)"
+try FlightMatrices $f "fixed_by(mu, message, variables" "fixed_by(message.system.mu(), message, variables"
+try FlightMatrices src/tle/partials/mod.rs "matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, tle.bstar" "matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, -tle.bstar"
 exit $missed

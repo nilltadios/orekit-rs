@@ -137,16 +137,20 @@ public final class ImpulseParity {
             // inside the Earth the limb that Orekit looks for is missing
             if (!StateChangeParity.known(e) && !(e instanceof OrekitInternalError) && !(e instanceof NullPointerException)) throw e;
             if (EventParity.ONE >= 0) { e.printStackTrace(); }
-            // the search for a root hides what happened
-            Throwable cause = e;
-            while (cause.getCause() != null) cause = cause.getCause();
-            // for its attitude Orekit computes how the elements change, which some orbits do not allow, and to give a navigation satellite
-            // another state it needs an attitude with derivatives, also from laws that cannot give one for that orbit
-            List<StackTraceElement> where = List.of(cause.getStackTrace());
-            boolean attitude = where.stream().anyMatch(s -> s.getMethodName().equals("nonKeplerianAcceleration"))
-                || where.stream().anyMatch(s -> s.getClassName().contains("FieldGnssPropagator")) && where.stream().anyMatch(s -> s.getClassName().startsWith("org.orekit.attitudes."));
-            return new Way(log, null, attitude ? ATTITUDE : String.valueOf(cause.getMessage()), cause instanceof Endless);
+            Throwable cause = cause(e);
+            return new Way(log, null, attitude(cause) ? ATTITUDE : String.valueOf(cause.getMessage()), cause instanceof Endless);
         }
+    }
+
+    /** What happened first, which the search for a root hides. */
+    static Throwable cause(Throwable e) { while (e.getCause() != null) e = e.getCause(); return e; }
+
+    /** Whether Orekit had no attitude: for it, it computes how the elements change, which some orbits do not allow, and to give a navigation satellite another state it
+     * needs an attitude with derivatives, also from laws that cannot give one for that orbit. */
+    static boolean attitude(Throwable cause) {
+        List<StackTraceElement> where = List.of(cause.getStackTrace());
+        return where.stream().anyMatch(s -> s.getMethodName().equals("nonKeplerianAcceleration"))
+            || where.stream().anyMatch(s -> s.getClassName().contains("FieldGnssPropagator")) && where.stream().anyMatch(s -> s.getClassName().startsWith("org.orekit.attitudes."));
     }
 
     /** The satellite as the detectors of EventParity know it, which use states moved on in two-body motion only where Rust can do that. */

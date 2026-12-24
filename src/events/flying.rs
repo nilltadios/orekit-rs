@@ -203,6 +203,9 @@ impl Course<'_> {
             Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue }, self.forward, from)).collect();
         for (i, s) in states.iter_mut().enumerate() { s.begin(i, &(from, ()), self)?; }
         for _ in 0..MOST_CHANGES {
+            // Orekit computes the states at both ends first and gives up without them, even if an event would come before
+            for date in [from, to] { self.instant(date); }
+            if let Some(date) = self.broken.get() { return Err(Lost(date)); }
             let mut occurred = Vec::new();
             let Some((action, (date, ()))) = walk(&mut states, (from, ()), (to, ()), self, &mut occurred)? else { return Ok(to) };
             let Some(last) = occurred.last() else { return Err(Lost(date)) };

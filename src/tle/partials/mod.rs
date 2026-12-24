@@ -24,12 +24,16 @@ pub fn matrices<const N: usize>(model: &Sgp4, dates: &[Epoch], out: &mut [Rows<N
     const { assert!(N == 6 || N == 7) };
     let tle = model.tle();
     let (position, velocity) = model.at(tle.epoch).map_err(|_| Rejected::TooEccentric)?;
-    let start = Start { date: tle.epoch, position, velocity, mu: MU };
-    let drag = if N == 7 { Gradient::variable(6, tle.bstar) } else { number(tle.bstar) };
-    let model = Model::new(Elements::from_state(start.state(), drag, &tle.epoch_utc)?, &tle.epoch_utc);
+    matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, tle.bstar, &tle.epoch_utc, dates, out)
+}
+
+/// The same for the elements that give any state, whose date in UTC is `epoch`, with this drag term.
+pub(crate) fn matrices_from<const N: usize>(start: &Start, bstar: f64, epoch: &DateTime, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+    let drag = if N == 7 { Gradient::variable(6, bstar) } else { number(bstar) };
+    let model = Model::new(Elements::from_state(start.state(), drag, epoch)?, epoch);
     model.state(0.0, &mut Cursor::default())?;
     let mut cursor = Cursor::default();
-    rows(&start, dates, out, |dt| model.state(dt / 60.0, &mut cursor).ok());
+    rows(start, dates, out, |dt| model.state(dt / 60.0, &mut cursor).ok());
     Ok(())
 }
 

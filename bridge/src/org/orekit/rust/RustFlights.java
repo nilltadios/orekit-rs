@@ -29,6 +29,8 @@ public final class RustFlights implements AutoCloseable {
     private static final MethodHandle STATES = Native.bind("orekit_rs_flights_states", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle RUN = Native.bind("orekit_rs_flights_run",
         FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+    private static final MethodHandle MATRICES = Native.bind("orekit_rs_flights_matrices",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final long ROW = 184;
 
     /** What a new state replaces: everything, or what comes after or before its date up to the next change. */
@@ -133,6 +135,21 @@ public final class RustFlights implements AutoCloseable {
     public void states(RustContext context, MemorySegment dates, long m, MemorySegment out, int threads) {
         if (dates.byteSize() < 16 * m || out.byteSize() < 56 * m * size) throw new IllegalArgumentException("buffer too small");
         try { STATES.invokeExact(context.handle, handle, m, dates, out, threads); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * Fills out with the derivatives of position and velocity by those of the initial state, as a new harvester of Orekit gives them, for each satellite at its own m
+     * dates; resetIntermediateState and impulses do not change them, except for navigation satellites.
+     * @param columns 6; 7 with the derivatives by M2 (Brouwer-Lyddane) or B* last; 21 with those by the parameters of navigation satellites
+     * @return for each satellite, whether it has a model, or why not
+     */
+    public RustAnalytical.Status[] matrices(RustContext context, int columns, MemorySegment dates, long m, MemorySegment out, int threads) {
+        if (dates.byteSize() < 16 * size * m || out.byteSize() < 48L * columns * size * m) throw new IllegalArgumentException("buffer too small");
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment status = arena.allocate(JAVA_INT, size);
+            if ((int) MATRICES.invokeExact(context.handle, handle, columns, m, dates, out, status, threads) != 0) throw new IllegalArgumentException("a satellite without these parameters");
+            return RustMatrices.status(status);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /** What an event does to the state, where its detector would otherwise stop the propagation. */
