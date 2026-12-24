@@ -68,6 +68,9 @@ public final class MeanBatchParity {
         var ephemeris = generator.getGeneratedEphemeris();
 
         List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
+        // in half of the cases some stations move, on an Earth that is turned
+        var moving = new SplittableRandom(i);
+        List<List<Moving>> moves = points.stream().map(x -> i % 4 < 2 ? null : Moving.some(moving, x, truth.date())).toList();
         AbsoluteDate reference = truth.date().shiftedBy(1000 * r.nextDouble());
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, reference, set.mu()))).limit(3).toList();
         double[] when = r.doubles(n).toArray();
@@ -79,16 +82,19 @@ public final class MeanBatchParity {
             double far = i % 9 == 4 && own.contains(y) && y.endsWith("bias") ? 2e5 : 1;
             return new Given(far * g.truth(), far * g.truth() + (g.guess() - g.truth()), g.scale());
         });
-        EstimationParity.World truly = new EstimationParity.World(world.earth(), points, others), guessed = new EstimationParity.World(world.earth(), points, others);
+        EstimationParity.World truly = new EstimationParity.World(world.earth(), points, moves, others), guessed = new EstimationParity.World(world.earth(), points, moves, others);
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = truly.satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
+        boolean seeksEarth = EstimationParity.seeksEarth(number);
         List<Plan> plans = new ArrayList<>();
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
             // and in some cases the first one second after the date of the orbit, where Orekit then begins, or an attosecond later, which leaves a step whose points have the same dates
             AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date() : truth.date().shiftedBy(equal ? (2 * side + 1) * (four * (k == 0 ? 1 : 1 + when[k]) + 1) : k == 0 && i % 9 == 3 ? 1 : span * (side + when[k]));
             if (k == 0 && i % 18 == 12 && !equal) date = date.shiftedBy(TimeOffset.ATTOSECOND);
-            Plan any = EstimationParity.plan(r, i, k, date, positions);
+            // Orekit fails if both stations look for the shift of the Earth (F278 in docs/UPSTREAM-FINDINGS.md)
+            Plan any;
+            do any = EstimationParity.plan(r, i, k, date, positions); while (seeksEarth && any.kind() != RustMeasurements.Kind.TURN_AROUND_RANGE && any.turned(moves));
             // where a satellite is closest its range hardly changes, and the last digits of the correction for its clock show
             Plan plan = i % 9 == 7 && any.kind() == RustMeasurements.Kind.RANGE_RATE ? closest(any, last.shiftedBy(-10), x -> x.whole(truly, world.earth(), number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(x.date())}).getEstimatedValue()[0]) : any;
             double[] value = plan.whole(truly, world.earth(), number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(plan.date())}).getEstimatedValue();
@@ -96,12 +102,12 @@ public final class MeanBatchParity {
             plans.add(plan);
         }
         Supplier<List<ObservedMeasurement<?>>> java = () -> {
-            var w = new EstimationParity.World(world.earth(), points, others);
+            var w = new EstimationParity.World(world.earth(), points, moves, others);
             return plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(w, world.earth(), numbers::get, reference, false)).toList();
         };
         List<ObservedMeasurement<?>> all = plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(guessed, world.earth(), numbers::get, reference, false)).toList();
         List<String> names = all.stream().flatMap(m -> m.getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
-        double[][] shown = names.stream().map(numbers::get).map(x -> new double[] {x.guess(), x.scale()}).toArray(double[][]::new);
+        double[][] shown = names.stream().map(x -> EstimationParity.shown(x, numbers.get(x))).toArray(double[][]::new);
         List<Observation> seen = IntStream.range(0, n).mapToObj(k -> plans.get(k).rust(all.get(k), guessed, world.earth(), reference, names)).toList();
 
         double error = Math.pow(10, -7 + 4 * r.nextDouble()), area = real.reflection(), drag = real.dragCoefficient();
@@ -155,6 +161,7 @@ public final class MeanBatchParity {
         try (RustContext ctx = new RustContext(data);
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), date.shiftedBy(-120 * 86400), date.shiftedBy(120 * 86400))) {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
+            Moving.open(data, earth, date.shiftedBy(-60 * 86400), date.shiftedBy(60 * 86400));
             var world = new MeanElementsParity.World(date, earth.getBodyFrame(), earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
             for (String title : List.of("zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "all 6x6", "zonal 6 with parameters", "tesseral 4x4 with parameters", "Moon with parameters",
                 "sunlight with parameters", "Harris-Priester drag with parameters", "all 6x6 with parameters", "zonal 6 in equal steps", "zonal 6 of other attraction", "zonal 6 of other attraction with parameters", "all 4x4 of other attraction with parameters")) {

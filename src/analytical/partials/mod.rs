@@ -3,8 +3,8 @@
 //!
 //! They come from models written again for numbers that carry derivatives, because Orekit rounds those differently from its
 //! models for plain numbers. As there, the state at the start is always taken for an osculating one.
-mod brouwer_lyddane;
-mod eckstein_hechler;
+pub(crate) mod brouwer_lyddane;
+pub(crate) mod eckstein_hechler;
 pub(crate) mod moving;
 
 use super::{BrouwerLyddane, EcksteinHechler, Rejected, Search, Zonal};
@@ -144,7 +144,7 @@ pub(crate) fn mean_elements<const N: usize, E>(osculating: E, target: Equinoctia
 }
 
 /// The components of the inclination vector.
-fn inclination_vector<const N: usize>(i: Gradient<N>, node: Gradient<N>) -> [Gradient<N>; 2] {
+pub(crate) fn inclination_vector<const N: usize>(i: Gradient<N>, node: Gradient<N>) -> [Gradient<N>; 2] {
     if (i.v - PI).abs() < 1.0e-10 { return [number(f64::NAN); 2]; }
     let (s, c) = node.sin_cos();
     let t = (i / 2.0).tan();
@@ -153,7 +153,7 @@ fn inclination_vector<const N: usize>(i: Gradient<N>, node: Gradient<N>) -> [Gra
 
 /// Elements of an ellipse with an anomaly of this kind.
 #[derive(Clone, Copy)]
-pub(crate) struct Keplerian<const N: usize> { pub a: Gradient<N>, pub e: Gradient<N>, pub i: Gradient<N>, pub perigee: Gradient<N>, pub node: Gradient<N>, anomaly: Gradient<N>, kind: Anomaly }
+pub(crate) struct Keplerian<const N: usize> { pub a: Gradient<N>, pub e: Gradient<N>, pub i: Gradient<N>, pub perigee: Gradient<N>, pub node: Gradient<N>, pub anomaly: Gradient<N>, pub kind: Anomaly }
 
 impl<const N: usize> Keplerian<N> {
     /// The elements of an open orbit, which has no model, are of no use.
@@ -193,7 +193,7 @@ impl<const N: usize> Keplerian<N> {
         [self.a, self.e * c, self.e * s, hx, hy, perigee + self.angle(Anomaly::True)]
     }
 
-    fn state(&self, mu: f64) -> Result<State<N>, Rejected> {
+    pub fn state(&self, mu: f64) -> Result<State<N>, Rejected> {
         self.check()?;
         let Self { a, e, i, perigee, node, .. } = *self;
         if a.v <= 0.0 { return Err(Rejected::NotElliptic); }
@@ -248,7 +248,7 @@ pub(crate) fn state<const N: usize>(&[a, ex, ey, hx, hy, l]: &Equinoctial<N>, mu
 
 /// Circular elements with a latitude argument of this kind.
 #[derive(Clone, Copy)]
-struct Circular<const N: usize> { a: Gradient<N>, ex: Gradient<N>, ey: Gradient<N>, i: Gradient<N>, node: Gradient<N>, latitude: Gradient<N>, kind: Anomaly }
+pub(crate) struct Circular<const N: usize> { pub a: Gradient<N>, pub ex: Gradient<N>, pub ey: Gradient<N>, pub i: Gradient<N>, pub node: Gradient<N>, pub latitude: Gradient<N>, pub kind: Anomaly }
 
 impl<const N: usize> Circular<N> {
     fn from_state(state: State<N>, mu: f64) -> Result<Self, Rejected> {
@@ -266,7 +266,7 @@ impl<const N: usize> Circular<N> {
         Self { a, ex: ex * c + ey * s, ey: ey * c - ex * s, i: i(h), node, latitude: l - node, kind: Anomaly::True }
     }
 
-    fn angle(&self, kind: Anomaly) -> Result<Gradient<N>, Rejected> {
+    pub fn angle(&self, kind: Anomaly) -> Result<Gradient<N>, Rejected> {
         argument(Origin::Latitude, self.kind, self.latitude, self.ex, self.ey, kind).ok_or(Rejected::EccentricLatitude)
     }
 

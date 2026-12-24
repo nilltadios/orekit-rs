@@ -99,6 +99,16 @@ public final class EstimationParity {
     /** Whether this is one of the six drivers for the frame of the Earth, which are the same ones for all stations. */
     static boolean ofEarth(String name) { return name.startsWith("prime") || name.startsWith("polar"); }
 
+    static boolean seeksEarth(Function<String, Given> number) {
+        return Stream.of("prime-meridian-offset", "prime-meridian-drift", "polar-offset-X", "polar-drift-X", "polar-offset-Y", "polar-drift-Y").anyMatch(name -> number.apply(name).scale > 0);
+    }
+
+    /** A number to be found, as in {@link Model#others}: first guess, scale, and the limits of Orekit's driver. */
+    static double[] shown(String name, Given x) {
+        boolean angle = ofEarth(name) && name.contains("offset"), delay = name.startsWith("zenith") || name.startsWith("content");
+        return new double[] {x.guess, x.scale, angle ? -Math.PI : delay ? 0 : Double.NEGATIVE_INFINITY, angle ? Math.PI : name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY};
+    }
+
     /** How the Earth is turned: in every third case, and half of these look for some of it. Now and then the meridian is at one of its limits. */
     static Given shifted(SplittableRandom r, int i, String name) {
         if (i % 3 != 1) return new Given(0, 0, 0);
@@ -143,6 +153,9 @@ public final class EstimationParity {
         }
 
         boolean paired() { return kind != null && kind.compareTo(Kind.TURN_AROUND_RANGE) >= 0 && kind.compareTo(Kind.PHASE) < 0; }
+
+        /** Whether the shift of the Earth moves both of two stations. */
+        boolean turned(List<List<Moving>> moves) { return paired() && moves.get(from) != null && moves.get(second) != null; }
 
         ObservedMeasurement<?> made(World w) {
             if (link != null) return MeasurementParity.received(link, w.others.get(from), w.satellite, date, value[0], sigma[0], weight[0], WAVELENGTH, w.ambiguities);
@@ -320,7 +333,7 @@ public final class EstimationParity {
         World real = new World(earth, points, moves, others), guessed = new World(earth, points, moves, others);
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = real.satellite.getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale > 0);
-        boolean seeksEarth = Stream.of("prime-meridian-offset", "prime-meridian-drift", "polar-offset-X", "polar-drift-X", "polar-offset-Y", "polar-drift-Y").anyMatch(name -> number.apply(name).scale > 0);
+        boolean seeksEarth = seeksEarth(number);
         // two stations that share the Earth only show which of them counts if a delay changes what they say about it
         boolean both = seeksEarth && i % 4 != 3 && moves.stream().filter(Objects::nonNull).count() > 1;
         for (int k = 0; k < n; k++) {
@@ -329,9 +342,9 @@ public final class EstimationParity {
             Plan plan;
             // Orekit fails if two stations of a measurement look for the same one, except for this kind (F278 in docs/UPSTREAM-FINDINGS.md)
             do plan = plan(r, i, k, date, positions);
-            while (both && k % 5 == 0 ? plan.kind != Kind.TURN_AROUND_RANGE || moves.get(plan.from) == null || moves.get(plan.second) == null
+            while (both && k % 5 == 0 ? plan.kind != Kind.TURN_AROUND_RANGE || !plan.turned(moves)
                     || !(plan.sorts.contains(CorrectionParity.Sort.TROPOSPHERE) || plan.sorts.contains(CorrectionParity.Sort.IONOSPHERE))
-                : seeksEarth && plan.paired() && plan.kind != Kind.TURN_AROUND_RANGE && moves.get(plan.from) != null && moves.get(plan.second) != null);
+                : seeksEarth && plan.kind != Kind.TURN_AROUND_RANGE && plan.turned(moves));
             double[] sigma = plan.sigma;
             double[] value = plan.whole(real, earth, number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
@@ -347,10 +360,7 @@ public final class EstimationParity {
         };
         List<ObservedMeasurement<?>> first = plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(guessed, earth, numbers::get, reference, false)).toList();
         List<String> names = first.stream().flatMap(m -> m.getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
-        double[][] shown = names.stream().map(name -> {
-            boolean angle = ofEarth(name) && name.contains("offset"), delay = name.startsWith("zenith") || name.startsWith("content");
-            return new double[] {numbers.get(name).guess, numbers.get(name).scale, angle ? -Math.PI : delay ? 0 : Double.NEGATIVE_INFINITY, angle ? Math.PI : name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY};
-        }).toArray(double[][]::new);
+        double[][] shown = names.stream().map(name -> shown(name, numbers.get(name))).toArray(double[][]::new);
         List<Observation> seen = IntStream.range(0, n).mapToObj(k -> plans.get(k).rust(first.get(k), guessed, earth, reference, names)).toList();
         double error = Math.pow(10, 4 * r.nextDouble());
         Vector3D dp = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5), dv = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);

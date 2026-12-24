@@ -56,15 +56,16 @@ impl<const N: usize> Model<N> {
     pub fn from_osculating(start: State<N>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
         let orbit = Circular::from_state(start, mu)?;
         let theory = |mean: &Circular<N>| {
-            let [a, ex, ey, i, node, latitude] = Self::from_mean(*mean, field)?.elements::<Timely<N>>(0.0).map(Flow::now);
-            if ex.v * ex.v + ey.v * ey.v >= 1.0 { return Err(Rejected::NotElliptic); }
-            Circular { a, ex, ey, i, node, latitude, kind: Anomaly::Mean }.equinoctial()
+            let found = Self::from_mean(*mean, field, false)?.at_start();
+            if found.ex.v * found.ex.v + found.ey.v * found.ey.v >= 1.0 { return Err(Rejected::NotElliptic); }
+            found.equinoctial()
         };
         let mean = mean_elements(orbit, orbit.equinoctial()?, field.radius, search, theory, Circular::from_equinoctial)?;
-        Self::from_mean(mean, field)
+        Self::from_mean(mean, field, true)
     }
 
-    fn from_mean(mean: Circular<N>, field: &Zonal) -> Result<Self, Rejected> {
+    /// Without what `moves` the orbit, it holds at the start only.
+    pub fn from_mean(mean: Circular<N>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
         let one = Gradient::ONE;
         let Circular { a, ex, ey, i, .. } = mean;
         let q = number(field.radius) / a;
@@ -79,20 +80,23 @@ impl<const N: usize> Model<N> {
         if (ex.square() + ey.square()).sqrt().v > 0.1 { return Err(Rejected::TooEccentric); }
         let poly = |x: Gradient<N>, f: f64, c: f64| (x * f).plus(c);
 
-        // secular terms
         let rdpom = g2 * -0.75 * poly(s2, -5.0, 4.0);
-        let rdpomp = g4 * 7.5 * (poly(s2, -31.0 / 8.0, 1.0) + s4 * (49.0 / 16.0))
-            - g6 * 13.125 * (one - s2 * 8.0 + s4 * (129.0 / 8.0) - s6 * (297.0 / 32.0));
-        let q = number(3.0) / (rdpom * 32.0);
-        let eps1 = q * g4 * s2 * poly(s2, -35.0, 30.0) - q * 175.0 * g6 * s2 * (s2 * -3.0 + s4 * 2.0625).plus(1.0);
         let q = s1 * 3.0 / (rdpom * 8.0);
         let eps2 = q * g3 * poly(s2, -5.0, 4.0) - q * g5 * (s2 * -35.0 + s4 * 26.25).plus(10.0);
-        let node_rate = c1 * (g2 * 1.50 - g2 * 2.25 * g2 * poly(s2, -19.0 / 6.0, 2.5) + g4 * 0.9375 * poly(s2, 7.0, -4.0)
-            + g6 * 3.28125 * (poly(s2, -9.0, 2.0) + s4 * 8.25));
         let rdl = (g2 * -1.50 * poly(s2, -4.0, 3.0)).plus(1.0);
-        let latitude_rate = rdl + g2 * 2.25 * (g2 * (poly(s2, -263.0 / 12.0, 9.0) + s4 * (341.0 / 24.0)))
-            + g4 * (15.0 / 16.0) * (poly(s2, -31.0, 8.0) + s4 * 24.5)
-            + g6 * (105.0 / 32.0) * (poly(s2, 25.0, -10.0 / 3.0) - s4 * 48.75 + s6 * 27.5);
+        let secular = || {
+            let rdpomp = g4 * 7.5 * (poly(s2, -31.0 / 8.0, 1.0) + s4 * (49.0 / 16.0))
+                - g6 * 13.125 * (one - s2 * 8.0 + s4 * (129.0 / 8.0) - s6 * (297.0 / 32.0));
+            let q = number(3.0) / (rdpom * 32.0);
+            let eps1 = q * g4 * s2 * poly(s2, -35.0, 30.0) - q * 175.0 * g6 * s2 * (s2 * -3.0 + s4 * 2.0625).plus(1.0);
+            let node_rate = c1 * (g2 * 1.50 - g2 * 2.25 * g2 * poly(s2, -19.0 / 6.0, 2.5) + g4 * 0.9375 * poly(s2, 7.0, -4.0)
+                + g6 * 3.28125 * (poly(s2, -9.0, 2.0) + s4 * 8.25));
+            let latitude_rate = rdl + g2 * 2.25 * (g2 * (poly(s2, -263.0 / 12.0, 9.0) + s4 * (341.0 / 24.0)))
+                + g4 * (15.0 / 16.0) * (poly(s2, -31.0, 8.0) + s4 * 24.5)
+                + g6 * (105.0 / 32.0) * (poly(s2, 25.0, -10.0 / 3.0) - s4 * 48.75 + s6 * 27.5);
+            ((number(field.mu) / a).sqrt() / a, eps1, [rdpom + rdpomp, node_rate, latitude_rate])
+        };
+        let (n, eps1, [perigee_rate, node_rate, latitude_rate]) = if moves { secular() } else { (Gradient::ZERO, Gradient::ZERO, [Gradient::ZERO; 3]) };
 
         // periodic terms
         let qq = g2 / rdl * -1.5;
@@ -107,9 +111,7 @@ impl<const N: usize> Model<N> {
         let p = qq * 0.5 * s1 * c1;
         Ok(Self {
             mean, mean_latitude: mean.angle(Anomaly::Mean)?,
-            n: (number(field.mu) / a).sqrt() / a,
-            perigee_rate: rdpom + rdpomp,
-            node_rate, latitude_rate, eps1, eps2, kh, kl: kh / s1,
+            n, perigee_rate, node_rate, latitude_rate, eps1, eps2, kh, kl: kh / s1,
             a: [
                 qq * poly(s2, -3.5, 2.0),
                 qq * poly(s2, -2.5, 2.0),
@@ -129,6 +131,12 @@ impl<const N: usize> Model<N> {
             latitude: [qq * poly(s2, -77.0 / 8.0, 7.0), qq * poly(s2, 55.0 / 8.0, -7.50), qq * poly(s2, 1.25, -0.5), qq * poly(s2, 77.0 / 24.0, -7.0 / 6.0),
                 g3 * (poly(s2, 53.0, -4.0) + s4 * -57.5) + g5 * 2.5 * (poly(s2, -96.0, 4.0) + (s4 * 269.5 - s6 * 183.75))],
         })
+    }
+
+    /// Osculating elements at the start.
+    pub fn at_start(&self) -> Circular<N> {
+        let [a, ex, ey, i, node, latitude] = self.elements::<Timely<N>>(0.0).map(Flow::now);
+        Circular { a, ex, ey, i, node, latitude, kind: Anomaly::Mean }
     }
 
     /// Osculating a, ex, ey, i, node and mean latitude argument `dt` seconds after the start.

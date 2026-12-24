@@ -235,6 +235,7 @@ impl Course<'_> {
 }
 
 /// The same for many satellites, each with its own watches (`owned` gives their places) and its own date to go to.
+#[allow(clippy::too_many_arguments)]
 pub fn fly_all(flights: &mut [Flight], scene: &Scene, rough: Option<&Scene>, watches: &[Watch], owned: &[Range<usize>], from: Option<&[Epoch]>, to: &[Epoch], threads: usize)
     -> Vec<Result<Flown, Epoch>> {
     let mut out: Vec<Option<Result<Flown, Epoch>>> = vec![None; flights.len()];

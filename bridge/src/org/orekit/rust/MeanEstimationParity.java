@@ -105,11 +105,14 @@ public final class MeanEstimationParity {
         }
         Map<String, Given> numbers = new HashMap<>();
         // what the measurements depend on is known here
-        Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> { double truly = y.startsWith("bias") ? 0 : EstimationParity.given(r, 0, y).truth(); return new Given(truly, truly, 0); });
+        Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> { double truly = y.startsWith("bias") ? 0 : EstimationParity.given(r, EstimationParity.ofEarth(y) ? i : 0, y).truth(); return new Given(truly, truly, 0); });
         List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, start, set.mu()))).limit(3).toList();
+        // in half of the cases some stations move, on an Earth that is turned
+        var moving = new SplittableRandom(i);
+        List<List<Moving>> moves = points.stream().map(x -> i % 4 < 2 ? null : Moving.some(moving, x, start)).toList();
         List<Plan> plans = new ArrayList<>();
-        var w = new EstimationParity.World(world.earth(), points, others);
+        var w = new EstimationParity.World(world.earth(), points, moves, others);
         for (int k = 0; k < n; k++) {
             AbsoluteDate date = twice && k == n - 1 ? end : k % 7 == 6 ? plans.get(k - 1).date() : start.shiftedBy(span * when[k]);
             Plan plan = EstimationParity.plan(r, i, k, date, true);
@@ -263,6 +266,7 @@ public final class MeanEstimationParity {
         try (RustContext ctx = new RustContext(data);
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400))) {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
+            Moving.open(data, earth, date.shiftedBy(-60 * 86400), date.shiftedBy(60 * 86400));
             var world = new MeanElementsParity.World(date, earth.getBodyFrame(), earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
             for (String title : List.of("zonal 6", "tesseral 4x4", "sunlight", "all 6x6", "extended: zonal 6", "extended: J2 squared", "extended: tesseral 4x4", "extended: Moon", "extended: all 6x6",
                 "extended: sunlight", "extended: Harris-Priester drag", "sunlight with parameters", "extended: zonal 6 with parameters", "extended: sunlight with parameters",

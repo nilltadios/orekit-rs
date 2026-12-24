@@ -26,7 +26,6 @@ F91, F94, F96 to F100, and of F95 the covariance only (and the root mean square,
 table that threads share (F93).
 F101 to F109 are about integer ambiguities and GNSS observations: the port copies F101 to F103 and F106 to F109, refuses covariances as in F104, and fixes
 all ambiguities of a covariance or none (F105).
-F283 to F288 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F288, and refuses what F284 is about.
 F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
 F115 to F118 are about subframes of GPS: the port copies them.
@@ -73,7 +72,10 @@ F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it.
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
-F274 and F275 are about models of the Earth's environment: the port gives NaN there.
+F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
+F277 is about gravity files: the port gives the second value after the change and accepts the line.
+F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
+F283 to F288 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F288, and refuses what F284 is about.
 
 ## Affects results
 

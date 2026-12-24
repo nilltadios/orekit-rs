@@ -161,7 +161,7 @@ mod tests {
             for _ in 0..1500 {
                 x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 let i = (x >> 33) as i64 % along;
-                let key = i << 32 | (i ^ (x >> 45) as i64 % across * unit) & 0xffff;
+                let key = i << 32 | (i ^ ((x >> 45) as i64 % across * unit)) & 0xffff;
                 if !keys.contains(&key) { keys.push(key); }
             }
             assert_eq!(keys.len(), count);
