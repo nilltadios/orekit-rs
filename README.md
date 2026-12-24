@@ -142,7 +142,7 @@ below the lowest altitude of a model are NaN, where Orekit throws an exception. 
 
 Clock models are not used by measurements or orbit determination yet: their terms are numbers, not parameters with names, limits, or values that change over time.
 
-Observation types, satellite systems and time scales of a program have names of at most three characters, and scales with a constant offset from TAI, UTC or that of GLONASS. The scales
+Observation types, satellite systems and time scales of a program have names of at most three characters, different types have different names, and scales with a constant offset from TAI, UTC or that of GLONASS. The scales
 for writing navigation files, which Orekit can take from a function too, are those of the format. Event records in observation files are listed, but changes of the header in them have no
 effect, neither in Orekit nor here, and they are not written. Orekit gives nothing of the navigation messages L1OC and L3OC of GLONASS, so there is nothing of them here.
 A navigation file that ends within a message gives that message with values that Orekit makes up (F32); `Messages::unfinished` tells.

@@ -337,12 +337,27 @@ public final class GnssFilesParity {
             return s.append('\n').toString();
         }
 
+        static int twice;
+
+        /** Whether two different types of a file have the same name, which only a program can cause. */
+        static boolean twins(RinexObservation java) {
+            Map<String, ObservationType> types = new HashMap<>();
+            return own != null && java.getHeader().getTypeObs().values().stream().flatMap(List::stream).map(own.types()::get)
+                .anyMatch(t -> !t.equals(types.computeIfAbsent(t.getName(), k -> t)));
+        }
+
         static void combinations(String name, String text) throws IOException {
             RinexObservation java;
             try { java = java(text); } catch (RuntimeException e) { return; }
             context = name;
             List<ObservationDataSet> sets = java.getObservationDataSets();
             if (sets.isEmpty()) return;
+            if (twins(java)) {
+                // the port finds a type by its name
+                try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8), own.rust())) { fail("two types with the same name are read"); }
+                catch (IOException e) { if (!e.getMessage().contains("two types with the same name")) throw e; twice++; }
+                return;
+            }
             try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8), own == null ? null : own.rust()); Arena arena = Arena.ofConfined()) {
                 for (RustGnssFiles.Combination kind : RustGnssFiles.Combination.values()) {
                     MemorySegment all = rust.combine(kind, 0, sets.size(), arena);
@@ -1283,7 +1298,7 @@ public final class GnssFilesParity {
                 for (char letter : List.of('K', 'B', 'G')) Observations.combinations("own types " + i + " " + letter, Observations.oneRow(letter, own.names(R.nextBoolean())));
             }
             own = null;
-            report("combinations of types of a program, " + (Observations.unknown - before) + " that Orekit cannot combine");
+            report("combinations of types of a program, " + (Observations.unknown - before) + " that Orekit cannot combine, " + Observations.twice + " files that the port refuses for two types with the same name");
         }
         if (wanted.test("antennas")) {
             Kind<AntexLoader> antennas = new Kind<>(RustGnssFiles.Kind.ANTENNAS, Antennas::java, Antennas::compare);

@@ -67,8 +67,9 @@ record Own(Map<String, ObservationType> types, Map<SatelliteSystem, TimeScale> s
             String file = old ? "" + "CLXY".charAt(r.nextInt(4)) + r.nextInt(10) : "" + "CLXDS1".charAt(r.nextInt(6)) + r.nextInt(10) + "CXQ".charAt(r.nextInt(3));
             if (types.containsKey(file)) continue;
             if (r.nextInt(6) == 0) { types.put(file, PredefinedObservationType.valueOf(old ? "L1" : pick(r, List.of("C1C", "L1C", "L2C", "C2X", "S1C")))); continue; }
-            // now and then another name than in the file
-            String name = r.nextInt(4) == 0 ? "" + (char) ('T' + (old ? 1 : 0)) + (char) ('A' + i) : file;
+            // now and then another name than in the file, or that of another type, which the port refuses if a file has both
+            List<String> before = types.values().stream().filter(t -> t instanceof Type).map(ObservationType::getName).toList();
+            String name = r.nextInt(25) == 0 && !before.isEmpty() ? pick(r, before) : r.nextInt(4) == 0 ? "" + (char) ('T' + (old ? 1 : 0)) + (char) ('A' + i) : file;
             Map<SatelliteSystem, GnssSignal> all = new EnumMap<>(SatelliteSystem.class);
             of.forEach((system, list) -> { if (r.nextInt(60) > 0) all.put(system, pick(r, list)); });
             if (Arrays.stream(PredefinedObservationType.values()).anyMatch(t -> t.getName().equals(name))) types.put(file, PredefinedObservationType.valueOf(name));
@@ -76,6 +77,8 @@ record Own(Map<String, ObservationType> types, Map<SatelliteSystem, TimeScale> s
         }
         Map<SatelliteSystem, TimeScale> scales = new EnumMap<>(SatelliteSystem.class);
         for (char letter : LETTERS) if (r.nextInt(5) > 0) scales.put(SatelliteSystem.parseSatelliteSystem("" + letter), scale(r));
+        // it is asked for when writing a file of several systems, but not when reading one
+        if (r.nextInt(5) > 0) scales.put(SatelliteSystem.MIXED, scale(r));
         Map<String, TimeSystem> systems = new LinkedHashMap<>();
         for (String name : List.of("GPS", "PYR", "X", "")) if (r.nextInt(5) > 0) systems.put(name, new Time(pick(r, List.of("GPS", name, "OWN", "LONGER")), scale(r)));
         return new Own(types, scales, systems);
