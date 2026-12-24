@@ -29,7 +29,7 @@ import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
-import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
+import org.hipparchus.ode.nonstiff.*;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
 import org.hipparchus.util.*;
 import org.orekit.attitudes.*;
@@ -81,9 +81,13 @@ import org.orekit.propagation.analytical.*;
 import org.orekit.propagation.analytical.gnss.*;
 import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
+import org.orekit.propagation.conversion.ClassicalRungeKuttaIntegratorBuilder;
 import org.orekit.propagation.conversion.DSSTPropagatorBuilder;
 import org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
+import org.orekit.propagation.semianalytical.dsst.DSSTPropagator;
+import org.orekit.propagation.semianalytical.dsst.forces.DSSTSolarRadiationPressure;
+import org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal;
 import org.orekit.propagation.covariance.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.PlaneCrossingFunction;
@@ -1926,6 +1930,57 @@ public final class UpstreamFindings {
         return new double[] {orbit.getA() - guess.getA(), orbit.getEquinoctialEx() - guess.getEquinoctialEx()};
     }
 
+    /** Kalman filters over mean elements that look for a parameter of the forces too, with a perfect first orbit and 50 perfect positions in 12 hours. */
+    static void meanParameters() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
+        var truth = new EquinoctialOrbit(4.2e7, 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, mu);
+        var satellite = new ObservableSatellite(0);
+        for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+        for (double step : new double[] {86400, 10800, 3600}) {
+            var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(truth, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(step), PropagationType.MEAN, PropagationType.MEAN);
+            var driver = builder.getPropagationParametersDrivers().findByName("central attraction coefficient");
+            driver.setValue(mu * (1 + 1e-6));
+            System.out.printf("NEW-1 the attraction of the Earth is 1e-6 too large, extended filter over mean elements with steps of %.0f s: it is %.3g too large after that%n", step,
+                found(builder, driver, t -> truth.shiftedBy(t).getPosition(), satellite, start, 1e9, false) / mu - 1);
+        }
+        java.util.function.DoubleFunction<DSSTSolarRadiationPressure> light = c -> new DSSTSolarRadiationPressure(c, 20, CelestialBodyFactory.getSun(), earth, mu);
+        for (boolean unscented : new boolean[] {false, true}) for (double guess : unscented ? new double[] {1.5} : new double[] {1.5, 1.2}) {
+            var real = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(86400), PropagationType.OSCULATING);
+            real.addForceModel(light.apply(1.5));
+            real.setInitialState(new SpacecraftState(truth), PropagationType.MEAN);
+            var generator = real.getEphemerisGenerator();
+            real.propagate(start.shiftedBy(43201));
+            var way = generator.getGeneratedEphemeris();
+            var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(truth, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(86400), PropagationType.MEAN, PropagationType.MEAN);
+            builder.addForceModel(light.apply(guess));
+            var driver = builder.getPropagationParametersDrivers().findByName("reflection coefficient");
+            try {
+                double value = found(builder, driver, t -> way.getPosition(start.shiftedBy(t), gcrf), satellite, start, 0.1, unscented);
+                System.out.printf("NEW-3 the reflection coefficient is 1.5 and guessed as %.1f, extended filter over mean elements with one step: finds %.3f%n", guess, value);
+            } catch (OrekitException e) { System.out.println("NEW-2 a reflection coefficient, unscented filter over mean elements: " + e.getMessage()); }
+        }
+        var other = new EquinoctialOrbit(truth.getA(), 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, Constants.EGM96_EARTH_MU);
+        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(other, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(86400), PropagationType.MEAN, PropagationType.MEAN);
+        double before = builder.buildPropagator().getInitialState().getOrbit().getMu();
+        builder.addForceModel(new DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(6378137, 3.986e14, TideSystem.UNKNOWN, new double[][] {{1}, {0}, {-1.0826e-3}}, new double[][] {{0}, {0}, {0}})));
+        System.out.printf("NEW-4 an orbit about an attraction of %.10g, from DSSTPropagatorBuilder: %.10g, and after a force with a field of 3.986e14 was added: %.10g%n",
+            other.getMu(), before, builder.buildPropagator().getInitialState().getOrbit().getMu());
+    }
+
+    /** What a filter over mean elements finds for a parameter with a standard deviation of {@code sigma} from 50 positions in 12 hours, given with 1 m. */
+    static double found(DSSTPropagatorBuilder builder, ParameterDriver driver, java.util.function.DoubleFunction<Vector3D> position, ObservableSatellite satellite, AbsoluteDate start, double sigma, boolean unscented) {
+        driver.setSelected(true);
+        List<ObservedMeasurement<?>> seen = new ArrayList<>();
+        for (int i = 0; i < 50; i++) seen.add(new PositionMeasurement(start.shiftedBy(43200 / 49. * i), position.apply(43200 / 49. * i), 1, 1, satellite));
+        var noise = new ConstantProcessNoise(MatrixUtils.createRealDiagonalMatrix(new double[] {100, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, sigma * sigma}), MatrixUtils.createRealMatrix(7, 7));
+        if (unscented) new SemiAnalyticalUnscentedKalmanEstimatorBuilder().addPropagationConfiguration(builder, noise).unscentedTransformProvider(new JulierUnscentedTransform(7)).build().processMeasurements(seen);
+            else new SemiAnalyticalKalmanEstimatorBuilder().addPropagationConfiguration(builder, noise).build().processMeasurements(seen);
+        return driver.getValue();
+    }
+
     /** Kalman filters over mean elements, about an orbit that they know from the start or that is a little off. */
     static void meanFilters() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -3259,6 +3314,7 @@ public final class UpstreamFindings {
         estimation();
         filterWithFixedCoordinates();
         meanFilters();
+        meanParameters();
         gooding();
         collision();
         resonance();

@@ -58,7 +58,7 @@ F220 to F222 are about files that are read together: the port refuses those of F
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
-F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it estimates only the orbit.
+F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it does not estimate parameters of measurements there.
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
 F226 and F227 are about matrices with forces that have parameters: the port refuses the matrices of F226 and copies F227.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
@@ -883,6 +883,21 @@ is -42,169,259 m in the filter, and -42,169,313 m by finite differences. The por
 **F219. Short-period terms with derivatives come from the beginning of a step, those without from its end.** If the coefficients are made for a single state, as `SemiAnalyticalMeasurementHandler` does after each step, `createSlot` uses them for all dates,
 but `createSlot` for fields only from the date of the state on. So within a step, `DSSTZonal` still uses those of the step before (`DSSTTesseral` and `DSSTThirdBody` have the same code). In the middle of a step of a day, the term of hx by J2 is 1.04e-5 for plain numbers,
 -7.58e-6 for those of a field, and 1.40e-6 with coefficients made for that date. The extended filter over mean elements thus takes derivatives of other terms than it uses. The port copies this.
+
+**NEW-1. The extended filter over mean elements adds corrections of force parameters again after each step.** `SemiAnalyticalKalmanModel.updateParameters` adds the whole correction to the parameters after each step of the propagator.
+The orbit is set back by the next measurement, the parameters are not, though their correction counts from the first guess. If the attraction of the Earth is 1e-6 too large, 50 perfect positions in 12 hours leave an error of 4.29e-11 with one step,
+of -7.87e-7 with steps of three hours, and of 1.13e-6 with steps of one hour. The port copies this.
+
+**NEW-2. The unscented filter over mean elements cannot find parameters of forces.** `SemiAnalyticalUnscentedKalmanModel.computeOsculatingElements` adds six elements and a correction that also has the parameters, and ends with
+"inconsistent dimensions: 6 != 7" at the first measurement. The port stops there too.
+
+**NEW-3. The extended filter over mean elements goes astray if a parameter changes the short-period terms.** Its measurement matrix has the derivatives of these terms with respect to the parameters (B4), but `computeOsculatingElements` leaves out what
+the correction of the parameters does to them. So the filter corrects the same difference again and again. With a perfect orbit, a perfect reflection coefficient of 1.5 and 50 perfect positions with a standard deviation of 1 m, all within one step, it finds a
+coefficient of 394.292, and of 9947.356 if the first guess is 1.2. The same filter without these derivatives in the matrix finds 1.519 and 1.366. The port copies this.
+
+**NEW-4. `DSSTPropagatorBuilder.addForceModel` changes the attraction of the orbit without saying so.** All drivers named "central attraction coefficient" are bound together and take the value of the last one, also that of the orbit in the builder,
+which keeps its elements. An orbit about 3.986004415e14 m^3/s^2 becomes one about 3.986e14 m^3/s^2 once a `DSSTZonal` with a field of that attraction is added, and so has another period. `DSSTPropagator` itself leaves each force its own.
+The port copies this in orbit determination.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

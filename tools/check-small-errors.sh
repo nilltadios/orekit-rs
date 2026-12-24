@@ -38,6 +38,7 @@ try() { # test, file, text to replace (must occur once), new text
   # a tiny step after the last measurement
   [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+ ]] && cases=1000
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
+  [[ $test == MeanEstimation && -n ${few:-} ]] && cases=$few
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
@@ -361,10 +362,10 @@ try MeanEstimation src/measurements.rs "elements: Some([orbit, again])" "element
 try MeanEstimation src/measurements/correction/ends.rs "s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |[orbit, _]| orbit.a)" "r / (2.0 - r * s.velocity.norm_sq() / s.mu)"
 try MeanEstimation src/orbits/equinoctial.rs "other[5] -= mean_motion(self.a, mu);" "other[5] -= mean_motion(self.a, mu) * 1.000001;"
 m=src/estimation/mean.rs
-try MeanEstimation $m "multiply(&change.transition, back)" "multiply(back, &change.transition)"
-try MeanEstimation $m "zip(scales).map(|(x, b)| x * b / a)" "zip(scales).map(|(x, b)| x * (b / a))"
-try MeanEstimation $m "+ correction[i] + nominal.terms[i] + dot(&change.terms[i], &correction)" "+ correction[i] + (nominal.terms[i] + dot(&change.terms[i], &correction))"
-try MeanEstimation $m "+ change.terms[i][j]" "+ change.terms[j][i]"
+try MeanEstimation $m "multiply(&change.transition.elements, back)" "multiply(back, &change.transition.elements)"
+try MeanEstimation $m "*x = *x * b / a;" "*x = *x * (b / a);"
+try MeanEstimation $m "+ correction[i] + nominal.terms[i] + dot(&change.terms.elements[i], &correction)" "+ correction[i] + (nominal.terms[i] + dot(&change.terms.elements[i], &correction))"
+try MeanEstimation $m "+ change.terms.elements[i][j]" "+ change.terms.elements[j][i]"
 try MeanEstimation $m "fold(orbit, |o, &dt| o.shifted(mu, dt))" "fold(orbit, |o, _| o)"
 e=src/measurements/ellipse.rs
 try MeanEstimation $e "let a = r / (-energy + number(2.0));" "let a = (-energy + number(2.0)).inverse() * r;"
@@ -379,6 +380,29 @@ try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satelli
 try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
 try MeanEstimation $m "/ scales[i] + self.point[i])" "* 0.0 + self.point[i])"
 try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0), " "changing_terms(self.end, &first(&self.step.y1), "
+few="40 parameters"
+try MeanEstimation $m "before.copy_from_slice(&values);" ""
+try MeanEstimation $m "*x = g.at((*x - g.value) / g.scale + change);" "*x = g.at(g.start + change);"
+try MeanEstimation $m "for (x, g) in values.iter_mut().zip(known) { *x = g.at((*x - g.value) / g.scale); }" ""
+try MeanEstimation $m "*x = now[i] - dot(&by_elements, before);" "*x = now[i];"
+try MeanEstimation $m "change.terms.parameters.iter().map(|p| p[i])" "change.terms.parameters.iter().map(|_| 0.0)"
+try MeanEstimation $m "std::mem::replace(columns, change.transition.parameters.clone())" "change.transition.parameters.clone()"
+try MeanEstimation $m "attraction.map_or(model.forces.mu, |k| values[k])" "model.forces.mu"
+try MeanEstimation $m "Anomaly::Mean), nominal.mu);" "Anomaly::Mean), self.model.forces.mu);"
+try MeanEstimation $m "Parameter::Attraction(_) => (4294967296.0, 0.0)" "Parameter::Attraction(_) => (4294967296.0, f64::NEG_INFINITY)"
+try MeanEstimation $m "Parameter::LightFactor => (COEFFICIENT, 0.0)" "Parameter::LightFactor => (COEFFICIENT, f64::NEG_INFINITY)"
+try MeanEstimation $m "_ => (COEFFICIENT, f64::NEG_INFINITY)" "_ => (COEFFICIENT, 0.0)"
+try MeanEstimation $m "if self.point.len() > 6 => return Err(Unfit::Stuck)" "if self.point.len() > 7 => return Err(Unfit::Stuck)"
+try MeanEstimation $m "(attraction(forces) - value) / scale" "0.0 * scale"
+try MeanEstimation $m "Forces { mu: attraction(&self.forces), ..self.forces }" "self.forces"
+try MeanEstimation src/dsst.rs "self.set(then);" ""
+try MeanEstimation src/dsst.rs "(self.forces.mu, self.central) = (value, Some(value));" "self.central = Some(value);"
+try MeanEstimation src/dsst.rs "if parameter == Parameter::Attraction(*body) { *gm = value; }" "let _ = (&body, &gm);"
+try MeanEstimation src/dsst.rs "begin(forces, Some(forces.mu), given" "begin(forces, None, given"
+try MeanEstimation src/dsst/surface.rs "(Parameter::CentralAttraction, _) => self.force.mu = value," "(Parameter::CentralAttraction, _) => (),"
+try MeanEstimation src/dsst/surface.rs "drag.coefficient = factor * coefficient;" "drag.coefficient = coefficient;"
+try MeanEstimation src/dsst/surface.rs "(factor * area, coefficient)" "(area, factor * coefficient)"
+few=
 f=src/dsst.rs
 try MeanPartials $f "|| q2 + p2 + one)" "|| one + q2 + p2)"
 try MeanPartials $f "|| (x.a / radius).inverse())" "|| T::constant(radius) / x.a)"
@@ -418,8 +442,8 @@ try MeanPartials $f "first * first + second * second - p)" "first * first - p + 
 try MeanPartials $f "(z * 0.5 * (z * 0.5) - e).at_least(0.0)" "(z * 0.5 * (z * 0.5) - e)"
 try MeanPartials $f "(-(b / (a * 3.0))," "(-(b / a / 3.0),"
 f=src/dsst/push.rs
-try MeanPartials $f "(density * coefficient * (drag.area / 2.0))" "(density * (coefficient * (drag.area / 2.0)))"
-try MeanPartials $f "* (1.0 / push.mass) * light.area" "* (light.area / push.mass)"
+try MeanPartials $f "(density * coefficient * (area / 2.0))" "(density * (coefficient * (area / 2.0)))"
+try MeanPartials $f "* (1.0 / push.mass) * area" "* (area / push.mass)"
 try MeanPartials $f "one / (hx2 + one + hy2)" "one / (one + hx2 + hy2)"
 try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"

@@ -69,7 +69,18 @@ public final class MeanElementsParity {
 
         static UnnormalizedSphericalHarmonicsProvider field(String name, AbsoluteDate date) {
             int degree = name.matches("(zonal|tesseral|all) .*") ? Integer.parseInt(name.replaceAll("\\D*(\\d+).*", "$1")) : 2;
-            return GravityFieldFactory.getConstantUnnormalizedProvider(degree, has(name, "tesseral") ? degree : 0, date);
+            var field = GravityFieldFactory.getConstantUnnormalizedProvider(degree, has(name, "tesseral") ? degree : 0, date);
+            if (!name.contains("other attraction")) return field;
+            // the orbit is about a slightly heavier or lighter Earth
+            var harmonics = field.onDate(date);
+            double[][] c = new double[degree + 1][], s = new double[degree + 1][];
+            for (int n = 0; n <= degree; n++) {
+                int orders = Math.min(n, field.getMaxOrder()) + 1;
+                c[n] = new double[orders];
+                s[n] = new double[orders];
+                for (int m = 0; m < orders; m++) { c[n][m] = harmonics.getUnnormalizedCnm(n, m); s[n][m] = harmonics.getUnnormalizedSnm(n, m); }
+            }
+            return GravityFieldFactory.getUnnormalizedProvider(field.getAe(), field.getMu() * (1 - 3e-7), field.getTideSystem(), c, s);
         }
 
         static Set<RustEphemeris.Body> bodies(String name) {

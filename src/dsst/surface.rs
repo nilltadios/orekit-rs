@@ -1,6 +1,6 @@
 //! Drag and sunlight, averaged over an orbit by Gauss quadrature, as `AbstractGaussianContribution`, `DSSTAtmosphericDrag` and
 //! `DSSTSolarRadiationPressure`. The short-period terms have the errors of Orekit's, see F94 in docs/UPSTREAM-FINDINGS.md.
-use super::push::{parameter, Push, Pushed};
+use super::push::{parameter, Push, Pushed, Strength};
 use super::quadrature::RULES;
 use super::roots;
 use super::zonal::rho_sigma;
@@ -20,7 +20,7 @@ const TOP: f64 = 1000000.0 + 6378137.0;
 const LAST: usize = 12;
 
 /// One of the two forces, by itself.
-pub struct Surface<'a> { force: Forces<'a>, work: Work,
+pub struct Surface<'a> { force: Forces<'a>, work: Work, strength: Strength,
     /// The quadrature, chosen when there is an effect for the first time.
     pub rule: Option<&'static [(f64, f64)]> }
 
@@ -34,7 +34,24 @@ pub(crate) struct Place<'a, T> { pub x: &'a Auxiliary<T>, pub longitude: T, pub 
 struct Orbit<'a, T> { at: &'a Place<'a, T>, mu: T, n: T, oo_a: T, oo_ab: T, co2ab: T, oo_bpo: T, ton2a: T, oo_mu: T }
 
 impl<'a> Surface<'a> {
-    pub fn new(force: Forces<'a>) -> Self { Self { force, work: Work::default(), rule: None } }
+    pub fn new(force: Forces<'a>) -> Self {
+        let (coefficient, area) = force.sunlight.map(|s| (s.0.reflection, s.0.area)).or(force.drag.map(|d| (d.coefficient, d.area))).unwrap_or_default();
+        Self { force, work: Work::default(), strength: Strength { factor: 1.0, coefficient, area }, rule: None }
+    }
+
+    /// Changes the value of a parameter, if the force has it.
+    pub fn set(&mut self, parameter: Parameter, value: f64) {
+        match (parameter, &self.force) {
+            (Parameter::CentralAttraction, _) => self.force.mu = value,
+            (Parameter::DragCoefficient, Forces { drag: Some(_), .. }) | (Parameter::ReflectionCoefficient, Forces { sunlight: Some(_), .. }) => self.strength.coefficient = value,
+            (Parameter::DragFactor, Forces { drag: Some(_), .. }) | (Parameter::LightFactor, Forces { sunlight: Some(_), .. }) => self.strength.factor = value,
+            _ => return,
+        }
+        // in Orekit's order of operations
+        let Strength { factor, coefficient, area } = self.strength;
+        if let Some(drag) = &mut self.force.drag { drag.coefficient = factor * coefficient; }
+        if let Some((light, ..)) = &mut self.force.sunlight { (light.area, light.reflection) = (factor * area, coefficient); }
+    }
 
     pub fn undecided(&self) -> bool { self.rule.is_none() }
 
@@ -44,7 +61,7 @@ impl<'a> Surface<'a> {
         if low.value().partial_cmp(&high.value()) != Some(Ordering::Less) { return [T::ZERO; 6]; }
         let orbit = Orbit::new(at, self.force.mu);
         let finest = RULES[RULES.len() - 1];
-        let mut push = Push::new(&self.force, &mut self.work, at.date, at.mass, at.parameters);
+        let mut push = Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, at.parameters);
         let mut mean = |rule| {
             let sum = integrate(rule, low, high, |l| orbit.effect(l, true, &mut push));
             let share = (x.b * (2.0 * PI)).inverse();
@@ -71,7 +88,7 @@ impl<'a> Surface<'a> {
         let [low, high] = self.limits(at, longitude);
         if low.value() < high.value() {
             let rule = self.rule.unwrap_or(RULES[RULES.len() - 1]);
-            let mut push = Push::new(&self.force, &mut self.work, at.date, at.mass, at.parameters);
+            let mut push = Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, at.parameters);
             let sum: [T; 12 * (LAST + 1)] = integrate(rule, low, high, |l| {
                 let effect = orbit.effect(l, false, &mut push);
                 let mut all = [T::ZERO; 12 * (LAST + 1)];

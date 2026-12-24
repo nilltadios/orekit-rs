@@ -164,29 +164,34 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, set: &Settings, job: &J
 }
 
 /// A Kalman filter over mean elements, by the measurements in the order of time; see `orekit_rs_filter` for `spread`, `first`, which is about the mean elements, and `growing`.
-/// `out` gets for each measurement the osculating elements, the correction of the mean ones, its covariance by rows, and six values as predicted and as corrected; `last` the date of the last one and the mean elements then.
+/// Finds `count` parameters of the forces too, which are given as in `partials.rs`; with them there are n unknowns. `out` gets for each measurement the osculating elements, the correction of the n unknowns, its covariance by rows, and six values as predicted and as corrected;
+/// `last` the date of the last one and the mean elements then, and `values` the parameters.
 /// Returns 0, or an error, see `code`; then what was not reached is not a number.
 /// # Safety
-/// The settings must be valid, `first` must point to 72 numbers, and `out` to 60 for each measurement.
+/// The settings must be valid, `parameters` and `values` must point to `count` numbers, `first` to 2 n^2, and `out` to 18 + n + n^2 for each measurement.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, scale: f64, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, growing: Option<&Growing>, last: &mut (Epoch, [f64; 6]), out: *mut [f64; 60]) -> i32 {
-    let (matrices, out) = unsafe { (slice::from_raw_parts(first, 72), slice::from_raw_parts_mut(out, given.count)) };
-    let matrices: Vec<Vec<f64>> = matrices.chunks(6).map(<[f64]>::to_vec).collect();
-    for o in &mut *out { o.fill(f64::NAN); }
+pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, scale: f64, count: usize, parameters: *const i32,
+    given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, growing: Option<&Growing>, last: &mut (Epoch, [f64; 6]), values: *mut f64, out: *mut f64) -> i32 {
+    let (n, Some(parameters)) = (6 + count, unsafe { partials::read(count, parameters) }) else { return -5 };
+    let each = 18 + n + n * n;
+    let (matrices, out, values) = unsafe { (slice::from_raw_parts(first, 2 * n * n), slice::from_raw_parts_mut(out, each * given.count), slice::from_raw_parts_mut(values, count)) };
+    let matrices: Vec<Vec<f64>> = matrices.chunks(n).map(<[f64]>::to_vec).collect();
+    out.fill(f64::NAN);
     let Some(corrections) = (unsafe { given.effects.all() }) else { return -5 };
     let Some(observations) = (unsafe { given.read(&corrections, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
-    let growing = match growing.map(|g| unsafe { g.read(6) }) { None => None, Some(None) => return -5, Some(g) => g };
+    let growing = match growing.map(|g| unsafe { g.read(n) }) { None => None, Some(None) => return -5, Some(g) => g };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let model = MeanModel {
         earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
-        kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..6], scale,
-        noise: growing.as_ref().map_or(Noise::Constant(&matrices[6..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
+        kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..n], scale, parameters: &parameters,
+        noise: growing.as_ref().map_or(Noise::Constant(&matrices[n..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
     };
-    let result = model.filter(&observations, spread.map(|s| self::spread(s, 6)).as_ref(), |i, f| {
-        write(&mut out[i], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
+    if parameters.iter().any(|&p| model.forces.value(p).is_none()) { return -5; }
+    let result = model.filter(&observations, spread.map(|s| self::spread(s, n)).as_ref(), |i, f| {
+        write(&mut out[i * each..][..each], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
     });
-    match result { Ok(l) => { *last = l; 0 } Err(e) => code(e) }
+    match result { Ok((date, elements, found)) => { *last = (date, elements); values.copy_from_slice(&found); 0 } Err(e) => code(e) }
 }
 
 /// Three observations: positions of the satellite for the methods 0 (Gibbs) and 1 (Herrick-Gibbs), otherwise the directions to it. `observers`

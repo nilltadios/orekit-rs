@@ -11,15 +11,19 @@ use crate::orbits::{Anomaly, Equinoctial};
 use crate::propagation::{Forces, Parameter, Sunlight, Variables, Work};
 use crate::time::Epoch;
 
+/// What the force is multiplied by: all of these.
+#[derive(Clone, Copy)]
+pub(super) struct Strength { pub factor: f64, pub coefficient: f64, pub area: f64 }
+
 /// One of the two forces at some date.
-pub(super) struct Push<'a, 'w> { pub force: &'a Forces<'a>, pub work: &'w mut Work, pub date: Epoch, pub mass: f64,
+pub(super) struct Push<'a, 'w> { pub force: &'a Forces<'a>, pub strength: Strength, pub work: &'w mut Work, pub date: Epoch, pub mass: f64,
     /// Those with respect to which derivatives are wanted.
     pub parameters: &'a [Parameter],
     /// Orientation of the Earth and place of the Sun in GCRF, kept between calls with derivatives.
     around: Option<(Spin, Vector3)> }
 
 impl<'a, 'w> Push<'a, 'w> {
-    pub fn new(force: &'a Forces<'a>, work: &'w mut Work, date: Epoch, mass: f64, parameters: &'a [Parameter]) -> Self { Self { force, work, date, mass, parameters, around: None } }
+    pub fn new(force: &'a Forces<'a>, strength: Strength, work: &'w mut Work, date: Epoch, mass: f64, parameters: &'a [Parameter]) -> Self { Self { force, strength, work, date, mass, parameters, around: None } }
 
     fn around(&mut self) -> (Spin, Vector3) {
         *self.around.get_or_insert_with(|| {
@@ -54,19 +58,19 @@ impl<const N: usize> Pushed for Gradient<N> {
     fn acceleration(push: &mut Push, elements: [Self; 6], mu: Self) -> Triple<Self> {
         let (p, v) = position_velocity(elements, mu);
         let (spin, sun) = push.around();
-        let known = |p, v| -> Self { parameter(p, v, push.parameters) };
+        let (known, Strength { factor, coefficient, area }) = (|p, v| -> Self { parameter(p, v, push.parameters) }, push.strength);
         if let Some((light, ..)) = &push.force.sunlight {
             let fixed = |p| Triple::moved(p, |p| spin.rotation.apply(p));
             let flux = Sunlight::flux(p - sun.into(), &light.angles_of(fixed(p), spin.rotation.apply(sun).into()));
-            return flux.scale(known(Parameter::LightFactor, 1.0) * (1.0 / push.mass) * light.area * known(Parameter::ReflectionCoefficient, light.reflection));
+            return flux.scale(known(Parameter::LightFactor, factor) * (1.0 / push.mass) * area * known(Parameter::ReflectionCoefficient, coefficient));
         }
         let Some(drag) = &push.force.drag else { return Triple([Self::ZERO; 3]) };
         let fixed = Triple::moved(p, |p| spin.position(p));
         let back = spin.inverse();
         let relative = Triple::moved(fixed, |p| back.position_velocity(p, Vector3::ZERO).1) - v;
-        let coefficient = known(Parameter::DragFactor, 1.0) * known(Parameter::DragCoefficient, drag.coefficient);
+        let coefficient = known(Parameter::DragFactor, factor) * known(Parameter::DragCoefficient, coefficient);
         let density = air::density(drag, push.date, fixed, &spin);
-        relative.scale(relative.norm() * (density * coefficient * (drag.area / 2.0)) / Self::constant(push.mass))
+        relative.scale(relative.norm() * (density * coefficient * (area / 2.0)) / Self::constant(push.mass))
     }
 }
 
