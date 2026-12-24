@@ -14,18 +14,18 @@ use std::f64::consts::FRAC_PI_2;
 pub(super) fn ionosphere(case: &Case, source: Source, frequency: f64, values: &mut [f64; 2]) -> Option<()> {
     let Kind::AzimuthElevation { near } = *case.kind else { return Some(()) };
     let (state, ellipsoid) = (case.passage.satellite(case.satellite)?, &case.observer.ellipsoid);
-    let station = |s: &Satellite| case.observer.at_date(case.earth, s.date).station;
+    let station = |s: &Satellite| Some(case.observer.known_at(case.earth, s.date)?.station);
     // how the Earth is turned at the date by the clock of the station, as in Orekit
     let turned = case.earth.gcrf_to_itrf(case.date, None).rotation;
     let angles = |s: &Satellite| {
-        let p = station(s).after(turned).local(s.position);
+        let p = station(s)?.after(turned).local(s.position);
         let azimuth = atan2(p.x, p.y);
         let azimuth = if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth };
-        [wrap(azimuth, near), p.delta()]
+        Some([wrap(azimuth, near), p.delta()])
     };
     let itrf = case.earth.gcrf_to_itrf(state.date, None).rotation;
-    let delay = atmosphere::ionosphere(&source, frequency, ellipsoid, itrf, &state, station(&state).inverse().local(Vector3::ZERO))?;
-    let (now, before) = (angles(&state), angles(&state.after(-(delay / C))?));
+    let delay = atmosphere::ionosphere(&source, frequency, ellipsoid, itrf, &state, station(&state)?.inverse().local(Vector3::ZERO))?;
+    let (now, before) = (angles(&state)?, angles(&state.after(-(delay / C))?)?);
     for i in 0..2 { values[i] += before[i] - now[i]; }
     Some(())
 }

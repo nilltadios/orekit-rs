@@ -111,7 +111,7 @@ impl Path<'_> {
     /// Delay (m) `dt` seconds after the date of the satellite, or none if it is below the horizon at first.
     fn delay(&self, satellite: &Satellite, dt: f64) -> Option<Option<f64>> {
         let there = satellite.after(dt)?;
-        let (observer, itrf) = (self.observer.at_date(self.earth, there.date), self.earth.gcrf_to_itrf(there.date, None).rotation);
+        let (observer, itrf) = (self.observer.known_at(self.earth, there.date)?, self.earth.gcrf_to_itrf(there.date, None).rotation);
         let Observer { station, ellipsoid, origin, .. } = observer;
         if let Medium::Ionosphere(source, frequency, _) = self.medium {
             return ionosphere(&source, frequency, &ellipsoid, itrf, &there, on_ground(&observer)).map(Some);
@@ -131,7 +131,7 @@ impl Path<'_> {
     fn delay_with_derivatives(&self, orbit: Orbit<6>, dt: f64) -> Option<Option<(G, (Option<usize>, f64))>> {
         let there = orbit.shifted(number(dt))?;
         let date = there.date.date;
-        let observer = &self.observer.at_date(self.earth, date);
+        let observer = &self.observer.known_at(self.earth, date)?;
         let Observer { station, ellipsoid, origin, .. } = observer;
         let itrf = self.earth.gcrf_to_itrf(date, None).rotation;
         if let Medium::Ionosphere(source, frequency, found) = self.medium {

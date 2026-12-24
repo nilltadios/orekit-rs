@@ -8,8 +8,11 @@ export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
 missed=0 checked= only=${1:-} part=${2:-}
-# an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then
-run() { result=$(JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
+# an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then; where Rust panics, it ends with 134
+run() {
+  result=$(JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]})
+  case $? in 137) result="DOES NOT END, FAILED";; 134) result="CRASHES, FAILED";; esac
+}
 compare() { # test, cases and perhaps the only one of them to run; true if something differs
   # orbit determination takes long: with all forces only if two-body motion shows nothing, and many cases only if few show nothing
   if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
@@ -35,7 +38,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push|increased ]] && cases=400
-  [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
+  [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases=100
   # a resonance that becomes another one is rare
@@ -405,6 +408,7 @@ try Generation src/ffi/generation.rs "p.item.observer(earth, moves)" "p.item.obs
 try Estimation src/ffi/estimation.rs "m.observer(ellipsoid, &all.moves)" "m.observer(ellipsoid, &[])"
 try Generation $m "satellite(wanted[i].since(*start), y, &slope())" "Satellite { date: wanted[i], ..satellite(wanted[i].since(*start), y, &slope()) }"
 try Generation $m "*near = first[0]" "*near = 0.0"
+try Generation src/measurements.rs "!(tides && there.origin.x.is_nan())" "true"
 try Generation $m "position(|i| i == all).unwrap_or(0)" "position(|i| i == all)?"
 try Generation $m "clock: at(i).clock, .." ".."
 try Generation $m "vec![a.after(turn.since(a.date))?, b.after(turn.since(b.date))?]" "vec![a, b]"

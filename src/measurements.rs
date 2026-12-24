@@ -137,6 +137,12 @@ impl<'a> Observer<'a> {
         self.standing_at(self.origin + self.moved(earth, date, self.origin))
     }
 
+    /// The same, or none where the ephemeris for its tides has no Sun and no Moon. A satellite is taken back by the delay of its signal, which can be years for one near the horizon.
+    fn known_at(&self, earth: &Earth, date: Epoch) -> Option<Self> {
+        let tides = self.moves.is_some_and(|m| m.iter().any(|d| matches!(d, Displacement::Tide(..))));
+        Some(self.at_date(earth, date)).filter(|there| !(tides && there.origin.x.is_nan()))
+    }
+
     /// How far it is moved from its `origin` at a date.
     fn moved(&self, earth: &Earth, date: Epoch, origin: Vector3) -> Vector3 { self.moves.map_or(Vector3::ZERO, |m| displacement(m, earth, &self.ellipsoid, origin, date)) }
 

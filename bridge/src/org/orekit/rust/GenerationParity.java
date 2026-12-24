@@ -209,6 +209,9 @@ public final class GenerationParity {
 
     record NumericalPropagatorAndDetector(Propagator p, org.orekit.propagation.events.EventDetector detector, boolean positive) { }
 
+    /** Cases for what is too rare for others: an azimuth just beyond half a turn from that before, and a satellite taken back by years to a date without tides. */
+    static final List<Integer> RARE = List.of(4249, 4979);
+
     static Result one(Tools t, int i, long seed, AbsoluteDate epoch) throws Exception {
         var r = new SplittableRandom(seed);
         double mu = EventParity.MU;
@@ -320,7 +323,7 @@ public final class GenerationParity {
                 Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
                 Moving.open(data, EventParity.earth, epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400));
                 var t = new Tools(ctx, planets, gravity, field, scales);
-                List<Result> all = IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().mapToObj(i -> {
+                List<Result> all = (only < 0 ? IntStream.concat(IntStream.range(0, cases), RARE.stream().mapToInt(i -> i).filter(i -> i >= cases)) : IntStream.of(only)).parallel().mapToObj(i -> {
                     try {
                         try { return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
                         catch (Unexpected e) { e.getCause().printStackTrace(); return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
