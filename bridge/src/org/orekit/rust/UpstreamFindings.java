@@ -3303,6 +3303,16 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Sunlight on a satellite that is nowhere. */
+    static void sunlightNowhere() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var light = new SolarRadiationPressure(CelestialBodyFactory.getSun(), earth, new IsotropicRadiationSingleCoefficient(1, 1));
+        for (double x : new double[] {7e6, 1e100, Double.NaN}) {
+            var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(x, 1000, 1000), new Vector3D(0, 7000, 100)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU));
+            System.out.println("NEW-4 sunlight at x = " + x + ": " + outcome(() -> light.acceleration(state, light.getParameters())));
+        }
+    }
+
     /** Regions that reach over more than half of the Earth. */
     static void wideRegions() {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
@@ -3590,6 +3600,7 @@ public final class UpstreamFindings {
         sameEventTwice();
         trackOfEccentricOrbit();
         ephemerisWithoutLength();
+        sunlightNowhere();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();

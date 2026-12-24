@@ -26,6 +26,7 @@ import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
+import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.propagation.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.StopOnEvent;
@@ -540,7 +541,7 @@ public final class ForceParity {
 
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
         long[] seeds = Seeds.random(10 + set.ordinal()).longs(cases).toArray();
-        long[] bad = new long[3];
+        long[] bad = new long[4];
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
@@ -568,10 +569,14 @@ public final class ForceParity {
             double[][] want = new double[SAMPLES + 1][];
             EphemerisGenerator generator = p.getEphemerisGenerator();
             String reason = "";
+            // an engine that a detector switches can hold the satellite where it switches, so that it goes on and off every microsecond, on both sides
+            int[] steps = {0};
+            p.getMultiplexer().add((OrekitStepInterpolator step) -> { if (++steps[0] > 100_000) throw new ManeuverParity.Endless(); });
             try {
                 want[SAMPLES] = ManeuverParity.result(p.propagate(end));
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < SAMPLES; k++) want[k] = ManeuverParity.result(ephemeris.propagate(dates.get(k)));
+            } catch (ManeuverParity.Endless e) { synchronized (bad) { bad[3]++; } return;
             } catch (RuntimeException e) { reason = " (" + e.getMessage() + ")"; for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(7); }
             var settings = settings(planets, usual ? gravity : null, field.getMu()).integrating(set, angle, false);
             var got = RustPropagation.run(ctx, settings.with(List.of(More.of(RustManeuvers.Law.of(law), forces.stream().map(Both::rust).toList()))), List.of(job), dates);
@@ -582,7 +587,7 @@ public final class ForceParity {
                 if (Double.isNaN(want[SAMPLES][0])) bad[2]++;
             }
         });
-        report(String.format("%s with %s angle, %d satellites", set, angle, cases), bad[0], 7L * (SAMPLES + 1) * cases, String.format(" (%d fail in Orekit)", bad[2]));
+        report(String.format("%s with %s angle, %d satellites", set, angle, cases), bad[0], 7L * (SAMPLES + 1) * (cases - bad[3]), String.format(" (%d fail in Orekit, %d with over 100,000 steps left out)", bad[2], bad[3]));
     }
 
     static RustWeather rustWeather;

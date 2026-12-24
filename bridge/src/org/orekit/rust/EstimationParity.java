@@ -456,7 +456,9 @@ public final class EstimationParity {
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
-        } catch (OrekitException | MathRuntimeException e) {
+        } catch (OrekitException | MathRuntimeException | NullPointerException e) {
+            // with sunlight Orekit fails like that once the state is not a number (NEW-4)
+            if (e instanceof NullPointerException && !e.getStackTrace()[0].getMethodName().equals("pointOnLimb")) throw e;
             if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
             return new Smoothed(out, null);
         }
