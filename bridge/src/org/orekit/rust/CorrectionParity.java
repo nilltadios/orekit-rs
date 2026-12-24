@@ -299,7 +299,7 @@ public final class CorrectionParity {
         });
     }
 
-    static Details with(Details d, List<Effect> effects) { return new Details(d.clocks(), d.offsets(), effects, d.moves(), d.chosen()); }
+    static Details with(Details d, List<Effect> effects) { return new Details(d.clocks(), d.offsets(), effects, d.moves(), d.shifts(), d.chosen()); }
 
     static Case corrected(SplittableRandom r, int i, Case c, List<Sort> sorts, OneAxisEllipsoid earth) {
         Antenna own = antenna(r, i), other = antenna(r, i / 3);
@@ -342,13 +342,13 @@ public final class CorrectionParity {
             List<ToLongFunction<PrintStream>> jobs = new ArrayList<>();
             for (Sort sort : sorts) {
                 String effect = sort == null ? "several" : sort.name();
-                for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
+                for (boolean turned : new boolean[] {false, true}) for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
                     boolean twoWay = way == 1;
-                    SplittableRandom r = new SplittableRandom(100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
+                    SplittableRandom r = new SplittableRandom((turned ? 20_000 : 0) + 100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
                     jobs.add(out -> {
-                        List<Case> all = cases(n, r, sort, (i, some) -> corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true), some, earth));
+                        List<Case> all = cases(turned ? n / 4 : n, r, sort, (i, some) -> corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true, turned, false), some, earth));
                         if (all.isEmpty()) return 0;
-                        String name = effect + ", " + name(kind, twoWay);
+                        String name = effect + ", " + name(kind, twoWay) + (turned ? ", turned Earth" : "");
                         return compareGround(out, name, ctx, earth, all) + compareNumbers(out, name, all.size(), RustMeasurements.derivativesByNumber(ctx, earth, MU, all.stream().map(Case::rust).toList(), NUMBERS),
                             i -> all.get(i).java(), i -> new SpacecraftState[] {all.get(i).state()});
                     });

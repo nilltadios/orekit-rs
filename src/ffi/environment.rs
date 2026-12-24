@@ -471,7 +471,7 @@ pub unsafe extern "C" fn orekit_rs_solid_displacement(ctx: &Context, ephemeris: 
     let model = SolidTide::new(constants[0], constants[1], constants[2], remove_permanent != 0);
     let (d, p) = unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts(points, n)) };
     fill_with(unsafe { slice::from_raw_parts_mut(out, dates * n) }, threads, || None::<(usize, SolidMoment)>, |last, i| {
-        at_date(last, i / n, |k| model.at(&ctx.earth, ephemeris, d[k])).displacement(p[i % n])
+        at_date(last, i / n, |k| model.at(&ctx.earth, None, ephemeris, d[k])).displacement(p[i % n])
     });
 }
 
@@ -553,7 +553,7 @@ pub unsafe extern "C" fn orekit_rs_ocean_displacement(ctx: &Context, sites: &Vec
     let earth = Ellipsoid { radius, flattening };
     let places: Vec<Geodetic> = p.iter().map(|&p| earth.geodetic(p)).collect();
     fill_with(unsafe { slice::from_raw_parts_mut(out, dates * n) }, threads, || None::<(usize, OceanMoment)>, |last, i| {
-        sites[which[i % n] as usize].displacement(at_date(last, i / n, |k| OceanMoment::at(&ctx.earth, d[k])), &places[i % n])
+        sites[which[i % n] as usize].displacement(at_date(last, i / n, |k| OceanMoment::at(&ctx.earth, None, d[k])), &places[i % n])
     });
     0
 }

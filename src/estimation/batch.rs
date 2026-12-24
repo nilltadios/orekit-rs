@@ -179,7 +179,7 @@ mod tests {
             let satellite = Satellite { date, position: Vector3::new(state[0], state[1], state[2]), velocity: Vector3::new(state[3], state[4], state[5]), acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT, elements: None };
             let observer = Observer::new(wgs84, 0.5, i as f64, 100.0);
             let [a, b] = measure(kind, &earth, &observer, &satellite, date).unwrap();
-            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; 16], corrections: Default::default(), outlier: None }
+            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
         }).collect();
         let guess = std::array::from_fn(|i| TRUE[i] + [900.0, -500.0, 700.0, 0.5, -0.8, 0.3, 0.0][i]);
         let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, drag_coefficient: false, reflection_coefficient: false, thrusts: &[], others: &[] };

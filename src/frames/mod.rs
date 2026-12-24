@@ -15,6 +15,7 @@ mod grid;
 pub(crate) mod poisson;
 mod realizations;
 mod series;
+mod shift;
 mod tables;
 mod transform;
 mod varying;
@@ -26,6 +27,7 @@ pub(crate) use eop_files::{row as bulletin_row, Row};
 pub use equinox::{gcrf_to_eme2000, gcrf_to_teme, teme_to_gcrf, teme_to_gcrf_static};
 pub use grid::{NutationGrid, TemeGrid};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
+pub use shift::{Drift, EarthShift};
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
 pub(crate) use transform::between;
 
@@ -126,6 +128,13 @@ impl Earth {
         let polar = self.tirf_to_itrf(date, e);
         let spin = self.cirf_to_tirf(date, e);
         Spin { rotation: self.gcrf_to_cirf(date, e, grid).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
+    }
+
+    /// Rotation from GCRF to a frame that `last` leads to from ITRF. Orekit starts with the last one, which decides about the rounding.
+    pub(crate) fn gcrf_to_shifted(&self, date: Epoch, last: Rotation) -> Rotation {
+        let (c, e) = (Convention::FrameTransform, self.eop.at(date));
+        let polar = self.tirf_to_itrf(date, &e).compose(last, c);
+        self.gcrf_to_cirf(date, &e, None).compose(self.cirf_to_tirf(date, &e).rotation.compose(polar, c), c)
     }
 }
 

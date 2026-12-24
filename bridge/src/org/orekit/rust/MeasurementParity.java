@@ -6,6 +6,7 @@ import java.util.*;
 import java.util.function.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
+import org.orekit.errors.OrekitException;
 import org.orekit.attitudes.*;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.*;
@@ -150,15 +151,21 @@ public final class MeasurementParity {
 
     static Vector3D offset(GroundStation s) { return new Vector3D(s.getEastOffsetDriver().getValue(), s.getNorthOffsetDriver().getValue(), s.getZenithOffsetDriver().getValue()); }
 
-    static Details details(List<Clock> clocks, List<Vector3D> offsets, List<List<Moving>> moves, List<Integer> chosen) { return new Details(clocks, offsets, List.of(), moves.stream().map(Moving::rust).toList(), chosen.stream().mapToInt(i -> i).toArray()); }
+    static Details details(List<Clock> clocks, List<Vector3D> offsets, List<List<Moving>> moves, List<EarthShift> shifts, List<Integer> chosen) {
+        return new Details(clocks, offsets, List.of(), moves.stream().map(Moving::rust).toList(), shifts, chosen.stream().mapToInt(i -> i).toArray());
+    }
 
     /** Derivatives of value {@code j} with respect to parameters, of which some may be chosen; those of each participant have consecutive numbers from the given ones on. */
     static void parameters(EstimatedMeasurement<?> e, int j, Map<MeasurementParticipant, Integer> first, int ambiguity, double[] row, int at) {
         first.forEach((x, k) -> {
-            for (ParameterDriver d : x.getParametersDrivers()) { if (d.isSelected()) row[at + k] = e.getParameterDerivatives(d)[j]; k++; }
+            var all = x.getParametersDrivers();
+            for (int i = 0; i < all.size(); i++) if (all.get(i).isSelected()) row[at + number(k, i)] = e.getParameterDerivatives(all.get(i))[j];
         });
         for (ParameterDriver d : e.getObservedMeasurement().getParametersDrivers()) if (d instanceof AmbiguityDriver && d.isSelected()) row[at + ambiguity] = e.getParameterDerivatives(d)[j];
     }
+
+    /** Of driver {@code i} of a participant whose first one has number {@code first}: those of the shift of the Earth come after all others. */
+    static int number(int first, int i) { return i < 6 ? first + i : (first == 3 ? 16 : 22) + i - 6; }
 
     static boolean choose(ObservedMeasurement<?> m) {
         for (ParameterDriver d : m.getParametersDrivers()) if (d instanceof AmbiguityDriver) d.setSelected(true);
@@ -172,15 +179,17 @@ public final class MeasurementParity {
     static Dipole dipole(SplittableRandom r) { return new Dipole(rotation(r).applyTo(Vector3D.PLUS_I), rotation(r).applyTo(Vector3D.PLUS_J)); }
 
     /** The antennas of the receiver and the emitter turn at random, or (from type 3 on) a little each time and then many times around. */
-    static long windUp(PrintStream out, RustContext ctx, OneAxisEllipsoid earth, int n, AbsoluteDate start, int type) {
+    static long windUp(PrintStream out, RustContext ctx, OneAxisEllipsoid earth, int n, AbsoluteDate start, int type, boolean turned) {
         boolean steady = type > 2;
-        SplittableRandom r = new SplittableRandom(type);
+        SplittableRandom r = new SplittableRandom(turned ? 100 + type : type);
         ObservableSatellite local = new ObservableSatellite(0), remote = new ObservableSatellite(1);
         var known = new ObserverSatellite("known", orbit(r, 1, start));
         var point = new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble());
-        var moves = Moving.some(r, point, start);
+        var moves = turned ? List.<Moving>of() : Moving.some(r, point, start);
         var station = Moving.station(earth, point, "station", moves);
         for (MeasurementParticipant x : List.of(local, remote, known, station)) for (ParameterDriver d : x.getParametersDrivers()) d.setReferenceDate(start);
+        var shift = turned ? Moving.shift(r, station, start, 16, new ArrayList<>(), new HashSet<>()) : null;
+        for (ParameterDriver d : station.getParametersDrivers()) d.setSelected(false);
         Dipole emitter = dipole(r), receiver = dipole(r);
         Rotation sent = rotation(r);
         CartesianOrbit first = orbit(r, 1, start), second = orbit(r, 0, start);
@@ -222,11 +231,11 @@ public final class MeasurementParity {
                 }
             }
             turns.add(new Turn(new Vector3D[] {ends[0].getPosition(), ends[1].getPosition()}, turned(emitter, type % 3 == 0 ? q[0] : type % 3 == 1 ? sent : q[1]), turned(receiver, q[0]),
-                type % 3 == 0 ? point : null, ends[1].getDate(), Moving.rust(moves)));
+                type % 3 == 0 ? point : null, ends[1].getDate(), Moving.rust(moves), shift));
         }
         double[] got = RustMeasurements.windUp(ctx, earth, turns);
         double most = Arrays.stream(got).map(Math::abs).max().orElse(0) / (2 * Math.PI);
-        return compare(out, "WIND-UP " + List.of("at a station", "from a satellite on a known orbit", "between satellites").get(type % 3) + ", up to %.1f turns".formatted(most), 1, 1,
+        return compare(out, "WIND-UP " + List.of("at a station", "from a satellite on a known orbit", "between satellites").get(type % 3) + (turned ? ", turned Earth" : "") + ", up to %.1f turns".formatted(most), 1, 1,
             Arrays.stream(got).mapToObj(x -> new double[] {x}).toArray(double[][]::new), i -> expected[i]);
     }
 
@@ -262,7 +271,7 @@ public final class MeasurementParity {
         };
         setAmbiguity(m, ambiguity);
         if (real && r.nextBoolean() && choose(m)) chosen.add(6);
-        var rust = new Between(kind, way, date, List.of(given(i, two.get(0)), given(i / 2, two.get(1))), wavelength, ambiguity, real ? details(clocks, null, List.of(), chosen) : null);
+        var rust = new Between(kind, way, date, List.of(given(i, two.get(0)), given(i / 2, two.get(1))), wavelength, ambiguity, real ? details(clocks, null, List.of(), List.of(), chosen) : null);
         return new Pair(m, rust, both(way == Way.KNOWN ? two.subList(0, 1) : two), real ? Map.of(local, 0, other, 3) : Map.of());
     }
 
@@ -304,8 +313,17 @@ public final class MeasurementParity {
         };
     }
 
-    /** Number {@code i} from the ground, with real clocks and stations away from their places or without. The satellite is mostly {@code above} the station, or anywhere. */
-    static Case ground(SplittableRandom r, int i, AbsoluteDate start, OneAxisEllipsoid earth, Kind kind, boolean twoWay, boolean real, boolean above) {
+    /** The same on an Earth whose orientation is known. */
+    static Case ground(SplittableRandom r, int i, AbsoluteDate start, OneAxisEllipsoid earth, Kind kind, boolean twoWay, boolean real, boolean above) { return ground(r, i, start, earth, kind, twoWay, real, above, false, false); }
+
+    /**
+     * Number {@code i} from the ground, with real clocks and stations away from their places or without. The satellite is mostly {@code above} the station, or anywhere.
+     * @param turned with the Earth turned besides its known orientation, for each station in its own way
+     * @param edges now and then at the ends of what is known of it
+     */
+    static Case ground(SplittableRandom r, int i, AbsoluteDate start, OneAxisEllipsoid earth, Kind kind, boolean twoWay, boolean real, boolean above, boolean turned, boolean edges) {
+        boolean edge = edges && i % 8 == 1;
+        if (edge) start = Moving.edge(r).shiftedBy(-1e7 * r.split().nextDouble());
         CartesianOrbit orbit = orbit(r, i, start.shiftedBy(1e7 * r.nextDouble()));
         PVCoordinates state = given(i, orbit);
         AbsoluteDate date = i % 10 == 7 ? orbit.getDate() : orbit.getDate().shiftedBy((r.nextDouble() - 0.5) * Math.pow(10, 1 + 4 * r.nextDouble()));
@@ -314,23 +332,32 @@ public final class MeasurementParity {
             var below = earth.transform(orbit.shiftedBy(date.durationFrom(orbit.getDate())).getPosition(), GCRF, date);
             point = new GeodeticPoint(Math.clamp(below.getLatitude() + 0.6 * (r.nextDouble() - 0.5), -1.5, 1.5), below.getLongitude() + 0.6 * (r.nextDouble() - 0.5), point.getAltitude());
         }
+        boolean pair = kind.ordinal() > 3 && kind.ordinal() < 9;
         var moved = Moving.some(r, point, date);
+        if (turned && moved == null && (!pair || i % 4 != 0)) moved = List.of();
+        if (edge) moved = Moving.withoutTides(moved);
         var station = Moving.station(earth, point, "station", moved);
         var satellite = new ObservableSatellite(0);
-        boolean pair = kind.ordinal() > 3 && kind.ordinal() < 9;
         // the second station is up to some 100 km away or anywhere
         double far = i % 3 == 0 ? 3 : 0.05;
         var other = pair ? new GeodeticPoint(Math.clamp(point.getLatitude() + far * (r.nextDouble() - 0.5), -1.5, 1.5), point.getLongitude() + far * (r.nextDouble() - 0.5), 4000 * r.nextDouble()) : null;
-        List<List<Moving>> moves = pair ? Arrays.asList(moved, Moving.some(r, other, date)) : Collections.singletonList(moved);
+        List<List<Moving>> moves = pair ? Arrays.asList(moved, edge ? Moving.withoutTides(Moving.some(r, other, date)) : Moving.some(r, other, date)) : Collections.singletonList(moved);
         var second = pair ? Moving.station(earth, other, "second", moves.getLast()) : null;
         Map<MeasurementParticipant, Integer> parts = new LinkedHashMap<>(Map.of(satellite, 0, station, 3));
         if (pair) parts.put(second, 9);
         List<Integer> chosen = new ArrayList<>();
         List<Clock> clocks = new ArrayList<>();
         List<Vector3D> offsets = new ArrayList<>();
+        List<EarthShift> shifts = new ArrayList<>();
+        Set<String> taken = new HashSet<>();
         for (var x : pair ? List.of(satellite, station, second) : List.of(satellite, station)) {
             if (real) clocks.add(clock(r, x, date, parts.get(x), chosen)); else for (ParameterDriver d : x.getParametersDrivers()) d.setReferenceDate(orbit.getDate());
-            if (x instanceof GroundStation s) offsets.add(offset(s));
+            if (x instanceof GroundStation s) {
+                offsets.add(offset(s));
+                // Orekit fails if both stations look for the same one, except for this kind (NEW-2 in docs/UPSTREAM-FINDINGS.md)
+                if (kind == Kind.TURN_AROUND_RANGE) taken.clear();
+                if (turned) shifts.add(Moving.shift(r, s, date, s == station ? 16 : 22, chosen, taken));
+            }
         }
         double near = 20 * r.nextDouble() - 10, frequency = pair ? 1e9 * r.nextDouble() : 0, wavelength = 0.1 + 0.2 * r.nextDouble(), ambiguity = Math.rint(1e6 * (r.nextDouble() - 0.5));
         double[] observed = {near, 0}, one = {1, 1};
@@ -339,7 +366,7 @@ public final class MeasurementParity {
         setAmbiguity(m, ambiguity);
         if (real && r.nextBoolean() && choose(m)) chosen.add(15);
         var rust = new Measurement(kind, twoWay, date, orbit.getDate(), state, point, near, GCRF.getStaticTransformTo(reference, date).getRotation(), other,
-            pair ? new double[] {frequency} : new double[] {wavelength, ambiguity}, real || moves.stream().anyMatch(Objects::nonNull) ? details(clocks, real ? offsets : List.of(), moves, chosen) : null);
+            pair ? new double[] {frequency} : new double[] {wavelength, ambiguity}, real || moves.stream().anyMatch(Objects::nonNull) ? details(clocks, real ? offsets : List.of(), moves, shifts, chosen) : null);
         return new Case(m, rust, new SpacecraftState(orbit), real ? parts : Map.of(), moves);
     }
 
@@ -348,17 +375,60 @@ public final class MeasurementParity {
         Kind kind = rust.get(0).kind();
         int width = kind == Kind.AZIMUTH_ELEVATION || kind == Kind.RA_DEC ? 2 : 1;
         long failures = compare(out, name, width, 1, RustMeasurements.values(ctx, earth, MU, rust), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {all.get(i).state}).getEstimatedValue());
-        return failures + compare(out, name + ", with derivatives", width, 23, RustMeasurements.valuesWithDerivatives(ctx, earth, MU, rust), i -> {
+        return failures + compare(out, name + ", with derivatives", width, EACH, RustMeasurements.valuesWithDerivatives(ctx, earth, MU, rust), i -> {
             Case m = all.get(i);
             EstimatedMeasurement<?> e = m.java.estimate(0, 0, new SpacecraftState[] {m.state});
-            double[] row = new double[23 * width];
+            double[] row = new double[EACH * width];
             for (int j = 0; j < width; j++) {
-                row[23 * j] = e.getEstimatedValue()[j];
-                System.arraycopy(e.getStateDerivatives(0)[j], 0, row, 23 * j + 1, 6);
-                parameters(e, j, m.numbers, 15, row, 23 * j + 7);
+                row[EACH * j] = e.getEstimatedValue()[j];
+                System.arraycopy(e.getStateDerivatives(0)[j], 0, row, EACH * j + 1, 6);
+                parameters(e, j, m.numbers, 15, row, EACH * j + 7);
             }
             return row;
         });
+    }
+
+    /** The value and its derivatives with respect to the state and the parameters. */
+    private static final int EACH = 7 + RustMeasurements.PARAMETERS;
+
+    /** The turned Earth itself, with rates and without them, UT1 there, and what is thrown without a date. */
+    static long shiftedEarth(PrintStream out, RustContext ctx, OneAxisEllipsoid earth, int n, AbsoluteDate start) {
+        SplittableRandom r = new SplittableRandom(3000);
+        List<AbsoluteDate> dates = new ArrayList<>();
+        List<EarthBasedStation> stations = new ArrayList<>();
+        List<EarthShift> shifts = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            AbsoluteDate date = i % 4 == 0 ? Moving.edge(r) : start.shiftedBy(1e9 * (r.nextDouble() - 0.8));
+            var station = (EarthBasedStation) Moving.station(earth, new GeodeticPoint(0, 0, 0), "station", List.of());
+            shifts.add(Moving.shift(r, station, i % 5 == 0 ? date : date.shiftedBy(1e5 * (r.nextDouble() - 0.5)), 16, new ArrayList<>(), new HashSet<>()));
+            dates.add(date);
+            stations.add(station);
+        }
+        var got = RustMeasurements.shifted(ctx, dates, shifts);
+        long bad = compare(out, "TURNED EARTH", 13, 1, got.stream().map(s -> {
+            Rotation q = s.turn().getRotation();
+            return numbers(q, s.turn().getRotationRate(), q, s.ut1());
+        }).toArray(double[][]::new), i -> {
+            EarthBasedStation s = stations.get(i);
+            // a new frame for each case, so nothing is kept from others
+            var t = earth.getBodyFrame().getTransformTo(s.getEstimatedEarthFrame(), dates.get(i));
+            return numbers(t.getRotation(), t.getRotationRate(), earth.getBodyFrame().getStaticTransformTo(s.getEstimatedEarthFrame(), dates.get(i)).getRotation(), s.getEstimatedUT1().offsetFromTAI(dates.get(i)));
+        });
+        int same = 0;
+        for (int k = 0; k < 3; k++) {
+            var station = (EarthBasedStation) Moving.station(earth, new GeodeticPoint(0, 0, 0), "station", List.of());
+            for (int j = 0; j < 12; j++) if (j != 6 + 2 * k) station.getParametersDrivers().get(j).setReferenceDate(start);
+            String java = null, rust = null;
+            try { station.getPVCoordinatesProvider().getPosition(start, GCRF); } catch (OrekitException e) { java = e.getMessage(); }
+            try { Moving.rust(station); } catch (OrekitException e) { rust = e.getMessage(); }
+            if (java != null && java.equals(rust)) same++; else out.printf("  without date %d: Orekit %s, Rust %s%n", k, java, rust);
+        }
+        out.printf("%-4s TURNED EARTH without a date: %d of 3 messages are the same%n", same == 3 ? "PASS" : "FAIL", same);
+        return bad + 3 - same;
+    }
+
+    private static double[] numbers(Rotation q, Vector3D rate, Rotation still, org.orekit.time.TimeOffset ut1) {
+        return new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), rate.getX(), rate.getY(), rate.getZ(), still.getQ0(), still.getQ1(), still.getQ2(), still.getQ3(), ut1.getSeconds(), ut1.toDouble()};
     }
 
     static String name(Kind kind, boolean twoWay) { return kind + (twoWay ? ", two-way" : ""); }
@@ -391,7 +461,18 @@ public final class MeasurementParity {
             }
             for (int k = 0; k < 6; k++) {
                 int type = k;
-                jobs.add(out -> windUp(out, ctx, earth, n / 4, start, type));
+                jobs.add(out -> windUp(out, ctx, earth, n / 4, start, type, false));
+            }
+            jobs.add(out -> windUp(out, ctx, earth, n / 4, start, 0, true));
+            jobs.add(out -> shiftedEarth(out, ctx, earth, n, start));
+            for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
+                boolean twoWay = way == 1;
+                SplittableRandom r = new SplittableRandom(4000 + 10 * kind.ordinal() + way);
+                jobs.add(out -> {
+                    List<Case> all = new ArrayList<>();
+                    for (int i = 0; i < n; i++) all.add(ground(r, i, start, earth, kind, twoWay, true, false, true, true));
+                    return compareGround(out, name(kind, twoWay) + ", turned Earth", ctx, earth, all);
+                });
             }
             for (boolean real : new boolean[] {false, true}) for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                 SplittableRandom r = new SplittableRandom(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));

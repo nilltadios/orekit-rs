@@ -5,14 +5,15 @@ use super::environment::{mapping, motions, refraction, troposphere, Motion};
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::displacement::{Displacement, Loading, SolidTide};
+use crate::frames::EarthShift;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::gnss::rtcm::Ionosphere;
 use crate::gnss::sinex::PostSeismic;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
 use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
-use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan};
-use crate::time::Epoch;
+use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan, PARAMETERS};
+use crate::time::{Epoch, TimeOffset};
 use crate::troposphere::{Weather, ZenithDelay};
 use std::slice;
 
@@ -135,10 +136,11 @@ pub(super) fn some<T>(all: &[T], [first, count]: [u32; 2]) -> &[T] { all.get(fir
 /// [`one_way`] has as 0 to 2, measured by the satellite. Kinds 4 to 8 have a `second` station; `signal` is the frequency for 8, else wavelength and ambiguity.
 /// `clocks` are those of the satellite and both stations, `offsets` how far the stations are from their places to the east, to the north and up (m). Derivatives are wanted for
 /// those of the parameters whose bits are set in `chosen`. `moves` has for each station the number of the first [`Move`] and how many there are, or -1 for one that is rounded as Orekit's `GroundStation`.
+/// `shifts` are how the Earth is turned for each of them, which does not matter for those.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], signal: [f64; 2],
-    pub(super) clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2], moves: [[i32; 2]; 2] }
+    pub(super) clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2], moves: [[i32; 2]; 2], shifts: [EarthShift; 2] }
 
 /// 0 range, 1 range rate, 2 phase.
 fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
@@ -148,9 +150,9 @@ fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
 fn vector([x, y, z]: [f64; 3]) -> Vector3 { Vector3::new(x, y, z) }
 
 /// `moves` are the number of the first one of `all` and how many, see [`Measurement`].
-fn observer<'a>(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3], all: &'a [Displacement<'a>], moves: [i32; 2]) -> Observer<'a> {
+fn observer<'a>(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3], all: &'a [Displacement<'a>], moves: [i32; 2], shift: EarthShift) -> Observer<'a> {
     let station = Observer::new(earth, latitude, longitude, altitude);
-    if moves[1] < 0 { station } else { station.moved_by(some(all, moves.map(|m| m as u32))) }
+    if moves[1] < 0 { station } else { station.moved_by(some(all, moves.map(|m| m as u32))).on_shifted_earth(shift) }
 }
 
 fn satellite(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock) -> Satellite {
@@ -164,7 +166,7 @@ impl Measurement {
     pub(super) fn two_way(&self) -> bool { self.two_way != 0 }
     pub(super) fn kind<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Option<Kind<'a>> {
         let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
-        let second = || observer(earth, self.second, all, self.moves[1]).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);
+        let second = || observer(earth, self.second, all, self.moves[1], self.shifts[1]).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);
         Some(match self.kind {
             0 => Kind::Range { two_way }, 1 => Kind::RangeRate { two_way }, 2 => Kind::AzimuthElevation { near },
             3 => Kind::RaDec { near, axes: Rotation::new(q[0], q[1], q[2], q[3]) },
@@ -179,7 +181,7 @@ impl Measurement {
     }
     /// The satellite with its state, but with the clock of the station.
     pub(super) fn sender(&self, mu: f64) -> Satellite { satellite(self.state_date, &self.state, mu, self.clocks[1]) }
-    pub(super) fn observer<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Observer<'a> { observer(earth, self.station, all, self.moves[0]).with_offset(vector(self.offsets[0])).with_clock(self.clocks[1]) }
+    pub(super) fn observer<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Observer<'a> { observer(earth, self.station, all, self.moves[0], self.shifts[0]).with_offset(vector(self.offsets[0])).with_clock(self.clocks[1]) }
 }
 
 /// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
@@ -190,7 +192,7 @@ impl Measurement {
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, effects: &Effects,
-    out: *mut [f64; 2], partials: *mut [[f64; 23]; 2], count: usize, numbers: *mut f64) -> i32 {
+    out: *mut [f64; 2], partials: *mut [[f64; 7 + PARAMETERS]; 2], count: usize, numbers: *mut f64) -> i32 {
     let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
     let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
     for i in 0..n {
@@ -204,7 +206,7 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
             let rows = if m.chosen == 0 && corrections.all.is_empty() { measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).map(|rows| (rows.map(extended), ByNumber::new())) }
                 else { measure_corrected_with_parameters(kind, &ctx.earth, &observer, &satellite, m.date, corrections, m.chosen as u32) };
             unsafe { by_number(rows.as_ref().map(|r| &r.1), numbers.add(i * count), count) };
-            unsafe { *partials.add(i) = rows.map_or([[f64::NAN; 23]; 2], |r| r.0) };
+            unsafe { *partials.add(i) = rows.map_or([[f64::NAN; 7 + PARAMETERS]; 2], |r| r.0) };
         }
     }
     0
@@ -293,9 +295,9 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
     0
 }
 
-/// Two ends of a signal and the dipoles of the antennas there, all in GCRF. With `on_ground`, those of the receiver are east and north of the `station` at `date`, which `moves` as in [`Measurement`].
+/// Two ends of a signal and the dipoles of the antennas there, all in GCRF. With `on_ground`, those of the receiver are east and north of the `station` at `date`, which `moves` and has a `shift` as in [`Measurement`].
 #[repr(C)]
-pub struct Turn { ends: [[f64; 3]; 2], dipoles: [[[f64; 3]; 2]; 2], on_ground: i64, date: Epoch, station: [f64; 3], moves: [i32; 2] }
+pub struct Turn { ends: [[f64; 3]; 2], dipoles: [[[f64; 3]; 2]; 2], on_ground: i64, date: Epoch, station: [f64; 3], moves: [i32; 2], shift: EarthShift }
 
 /// The wind-up (rad) for each of `n` signals between the same antennas, one after the other. Returns 1 for an unknown move of a station.
 /// # Safety
@@ -308,9 +310,21 @@ pub unsafe extern "C" fn orekit_rs_wind_up(ctx: &Context, radius: f64, flattenin
     for i in 0..n {
         let t = unsafe { &*items.add(i) };
         let mut dipoles = t.dipoles.map(|d| d.map(vector));
-        if t.on_ground != 0 { dipoles[1] = observer(Ellipsoid { radius, flattening }, t.station, &all.moves, t.moves).dipoles(&ctx.earth, t.date); }
+        if t.on_ground != 0 { dipoles[1] = observer(Ellipsoid { radius, flattening }, t.station, &all.moves, t.moves, t.shift).dipoles(&ctx.earth, t.date); }
         angle = wind_up(t.ends.map(vector), dipoles, angle);
         unsafe { *out.add(i) = angle };
     }
     0
+}
+
+/// How the Earth is turned by each of `n` shifts at a date of its own: the quaternion from the known frame of the Earth to the real one and its rate (rad/s) in `turns`, and UT1-TAI with it.
+/// # Safety
+/// All pointers must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_shift_earth(ctx: &Context, n: usize, dates: *const Epoch, shifts: *const EarthShift, turns: *mut [f64; 7], ut1: *mut TimeOffset) {
+    for i in 0..n {
+        let (date, shift) = unsafe { (*dates.add(i), &*shifts.add(i)) };
+        let (q, w) = { let s = shift.spin(date); (s.rotation, s.rate) };
+        unsafe { (*turns.add(i), *ut1.add(i)) = ([q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z], shift.ut1_tai(&ctx.earth, date)) };
+    }
 }

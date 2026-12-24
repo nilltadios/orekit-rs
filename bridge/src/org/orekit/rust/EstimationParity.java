@@ -68,8 +68,8 @@ public final class EstimationParity {
 
     /** Random numbers for the driver of this name: terms of clocks, offsets of stations (m), ambiguities or biases. Half of the cases and those with the most measurements know them, and all biases except in every other case. */
     static Given given(SplittableRandom r, int i, String name) {
-        // the frame of the Earth is known
-        if (name.equals("none") || name.startsWith("prime") || name.startsWith("polar")) return new Given(0, 0, 0);
+        if (name.equals("none")) return new Given(0, 0, 0);
+        if (ofEarth(name)) return shifted(new SplittableRandom(100L * i + name.hashCode()), i, name);
         double x = r.nextDouble() - 0.5, scale, truth, often = i % 4 < 2 || i % 8 == 6 ? 0 : 0.3;
         if (name.startsWith("bias")) {
             int k = Integer.parseInt(name.substring(5));
@@ -94,6 +94,22 @@ public final class EstimationParity {
         if (name.startsWith("zenith") || name.startsWith("content")) guess = Math.clamp(guess, 0, 1000);
         return new Given(truth, guess, wanted ? scale : 0);
     }
+
+    /** Whether this is one of the six drivers for the frame of the Earth, which are the same ones for all stations. */
+    static boolean ofEarth(String name) { return name.startsWith("prime") || name.startsWith("polar"); }
+
+    /** How the Earth is turned: in every third case, and half of these look for some of it. Now and then the meridian is at one of its limits. */
+    static Given shifted(SplittableRandom r, int i, String name) {
+        if (i % 3 != 1) return new Given(0, 0, 0);
+        boolean offset = name.contains("offset"), wanted = i % 2 == 0 && r.nextInt(offset ? 2 : 4) == 0;
+        double scale = 1.0 / (1 << 22), x = 2 * r.nextDouble() - 1, size = offset ? 1e-5 : 1e-10;
+        double truth = i % 11 == 0 && name.startsWith("prime") && offset ? Math.copySign(Math.PI - 1e-8 * r.nextDouble(), x) : r.nextInt(4) == 0 ? 0 : size * x;
+        double guess = wanted ? truth + (offset ? 3 * scale : 1e-10) * (r.nextDouble() - 0.5) : truth;
+        return new Given(truth, offset ? Math.clamp(guess, -Math.PI, Math.PI) : guess, wanted ? scale : 0);
+    }
+
+    /** Each of them with a date of its own. */
+    static AbsoluteDate since(String name, AbsoluteDate reference) { return name.startsWith("polar") ? reference.shiftedBy(name.endsWith("X") ? -700 : 1300) : reference; }
 
     /** All that take part in measurements, with drivers of their own. */
     record World(ObservableSatellite satellite, List<GroundStation> stations, List<List<Moving>> moves, List<ObserverSatellite> others, AmbiguityCache ambiguities) {
@@ -163,7 +179,7 @@ public final class EstimationParity {
             for (ParameterDriver d : m.getParametersDrivers()) {
                 if (d.getName().startsWith(CorrectionParity.KNOWN)) continue;
                 Given x = numbers.apply(d.getName());
-                d.setReferenceDate(reference);
+                d.setReferenceDate(since(d.getName(), reference));
                 d.setReferenceValue(x.guess);
                 d.setValue(truth ? x.truth : x.guess);
                 if (x.scale > 0) d.setScale(x.scale);
@@ -191,17 +207,21 @@ public final class EstimationParity {
 
         /** The same for Rust, given one that {@link #whole} made of the first guesses, and the names of all numbers to be found. */
         Observation rust(ObservedMeasurement<?> m, World w, OneAxisEllipsoid earth, AbsoluteDate reference, List<String> names) {
-            int[] found = new int[16], bias = new int[value.length];
+            int[] found = new int[RustMeasurements.PARAMETERS], bias = new int[value.length];
             Arrays.fill(found, -1);
             Arrays.fill(bias, -1);
             if (biases != null) for (int j = 0; j < bias.length; j++) bias[j] = names.indexOf(biases[j]);
             List<RustMeasurements.Clock> clocks = new ArrayList<>();
             List<Vector3D> offsets = new ArrayList<>();
+            List<EarthShift> shifts = new ArrayList<>();
             parts(w).forEach((x, first) -> {
                 List<ParameterDriver> d = x.getParametersDrivers();
-                for (int k = 0; k < d.size(); k++) if (d.get(k).isSelected()) found[first + k] = names.indexOf(d.get(k).getName());
+                for (int k = 0; k < d.size(); k++) if (d.get(k).isSelected()) found[MeasurementParity.number(first, k)] = names.indexOf(d.get(k).getName());
                 clocks.add(new RustMeasurements.Clock(reference, d.get(0).getValue(), d.get(1).getValue(), d.get(2).getValue()));
-                if (x instanceof GroundStation s) offsets.add(MeasurementParity.offset(s));
+                if (x instanceof GroundStation s) {
+                    offsets.add(MeasurementParity.offset(s));
+                    shifts.add(Moving.rust(s));
+                }
             });
             double ambiguity = 0;
             for (ParameterDriver d : m.getParametersDrivers()) if (d instanceof AmbiguityDriver) {
@@ -209,7 +229,7 @@ public final class EstimationParity {
                 if (d.isSelected()) found[15] = names.indexOf(d.getName());
             }
             var details = new Details(clocks, offsets, correct(made(w), earth).stream().map(e -> now(e, m, names)).toList(),
-                kind == null ? List.of() : paired() ? Arrays.asList(Moving.rust(w.moves.get(from)), Moving.rust(w.moves.get(second))) : Collections.singletonList(Moving.rust(w.moves.get(from))));
+                kind == null ? List.of() : paired() ? Arrays.asList(Moving.rust(w.moves.get(from)), Moving.rust(w.moves.get(second))) : Collections.singletonList(Moving.rust(w.moves.get(from))), shifts);
             Measurement station = null;
             Between other = null;
             if (kind != null) station = new Measurement(kind, twoWay, date, date, PVCoordinates.ZERO, w.stations.get(from).getBaseFrame().getPoint(), 0, GCRF.getStaticTransformTo(reference(), date).getRotation(),
@@ -292,10 +312,14 @@ public final class EstimationParity {
         World real = new World(earth, points, moves, others), guessed = new World(earth, points, moves, others);
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = real.satellite.getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale > 0);
+        boolean seeksEarth = Stream.of("prime-meridian-offset", "prime-meridian-drift", "polar-offset-X", "polar-drift-X", "polar-offset-Y", "polar-drift-Y").anyMatch(name -> number.apply(name).scale > 0);
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
             AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date : truth.getDate().shiftedBy(span * (side + when[k]));
-            Plan plan = plan(r, i, k, date, positions);
+            Plan plan;
+            // Orekit fails if two stations of a measurement look for the same one, except for this kind (NEW-2 in docs/UPSTREAM-FINDINGS.md)
+            do plan = plan(r, i, k, date, positions);
+            while (seeksEarth && plan.paired() && plan.kind != Kind.TURN_AROUND_RANGE && moves.get(plan.from) != null && moves.get(plan.second) != null);
             double[] sigma = plan.sigma;
             double[] value = plan.whole(real, earth, number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
@@ -311,8 +335,10 @@ public final class EstimationParity {
         };
         List<ObservedMeasurement<?>> first = plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(guessed, earth, numbers::get, reference, false)).toList();
         List<String> names = first.stream().flatMap(m -> m.getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
-        double[][] shown = names.stream().map(name -> new double[] {numbers.get(name).guess, numbers.get(name).scale, name.startsWith("zenith") || name.startsWith("content") ? 0 : Double.NEGATIVE_INFINITY,
-            name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY}).toArray(double[][]::new);
+        double[][] shown = names.stream().map(name -> {
+            boolean angle = ofEarth(name) && name.contains("offset"), delay = name.startsWith("zenith") || name.startsWith("content");
+            return new double[] {numbers.get(name).guess, numbers.get(name).scale, angle ? -Math.PI : delay ? 0 : Double.NEGATIVE_INFINITY, angle ? Math.PI : name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY};
+        }).toArray(double[][]::new);
         List<Observation> seen = IntStream.range(0, n).mapToObj(k -> plans.get(k).rust(first.get(k), guessed, earth, reference, names)).toList();
         double error = Math.pow(10, 4 * r.nextDouble());
         Vector3D dp = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5), dv = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);
@@ -406,7 +432,10 @@ public final class EstimationParity {
                 for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
             return out.stream().mapToDouble(x -> x).toArray();
-        } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
+        } catch (OrekitException | MathRuntimeException | NullPointerException e) {
+            // the last one is from the shadow of the Earth for an orbit that is no longer a number
+            return new double[] {Double.NaN};
+        }
     }
 
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
