@@ -77,7 +77,7 @@ public final class MeanEstimationParity {
         return null;
     }
 
-    static Case make(SplittableRandom r, int i, String name, boolean extended, boolean twice, MeanElementsParity.World world, Settings set) {
+    static Case make(SplittableRandom r, int i, String name, boolean extended, boolean twice, boolean lost, MeanElementsParity.World world, Settings set) {
         Mean truth = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
         double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(truth), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         // from hours, all within one step, to days
@@ -116,6 +116,13 @@ public final class MeanEstimationParity {
             double[] value = plan.whole(w, world.earth(), number, start, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) plan.value()[j] = value[j] + plan.sigma()[j] * (r.nextDouble() + r.nextDouble() - 1);
             plans.add(plan);
+        }
+        if (lost) {
+            // the last position is so far away that the corrected orbit is no ellipse
+            int k = IntStream.range(0, n).boxed().max(Comparator.comparing(j -> plans.get(j).date())).orElseThrow();
+            AbsoluteDate date = plans.get(k).date();
+            var there = ephemeris.propagate(date).getPosition().add(ManeuverParity.vector(r).normalize().scalarMultiply(Math.pow(10, 7 + 2 * r.nextDouble())));
+            plans.set(k, new Plan(null, false, null, date, 0, 1, List.of(), 0, there.toArray(), new double[] {20, 20, 20}, new double[] {1, 1, 1}, null, null));
         }
         List<Observation> seen = plans.stream().map(x -> x.rust(x.whole(w, world.earth(), number, start, false), w, world.earth(), start, List.of())).toList();
 
@@ -218,14 +225,15 @@ public final class MeanEstimationParity {
                 boolean extended = title.startsWith("extended: ");
                 String name = title.replace("extended: ", "");
                 Settings set = world.settings(name);
-                // one more for every 20 has a tiny step at the last measurement
-                int total = n + (n + 19) / 20;
+                // one more for every 20 has a tiny step at the last measurement, and one loses the satellite there
+                int more = (n + 19) / 20, total = n + 2 * more;
                 var results = IntStream.range(0, total).parallel().mapToObj(i -> {
                     var r = Seeds.random(title.hashCode() + 1_000_003L * i);
-                    Settings mine = i < n ? set : set.from(1e-3);
+                    boolean twice = i >= n && i < n + more;
+                    Settings mine = twice ? set.from(1e-3) : set;
                     Case c = null;
                     // some measurements cannot be made
-                    while (c == null) try { c = make(r, i, name, extended, i >= n, world, mine); } catch (OrekitException | MathRuntimeException e) { }
+                    while (c == null) try { c = make(r, i, name, extended, twice, i >= n + more, world, mine); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
                     return compared(ctx, mine, c, title, i, world.models(name, c.guess));
                 }).toList();
                 results.forEach(x -> System.out.print(x.text));

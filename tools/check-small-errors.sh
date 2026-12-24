@@ -47,7 +47,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
   # a tiny step at the last measurement
   [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|if\ true|self\.motion\)\.1 ]] && cases=100
-  [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
+  [[ $test == MeanEstimation && $2 =~ by_position ]] && cases=100
   [[ $test == Correction ]] && cases=100
   # each of the many models is drawn rarely
   [[ $test == Correction && $2 =~ spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||0\.11 ]] && cases=1000
@@ -205,7 +205,7 @@ try Correction $m "if let Kind::OneWay(_) = kind { continue; }" ""
 try Correction $m "const STEP: f64 = 10.0;" "const STEP: f64 = 1.0;"
 try Correction $m "((x - (start + STEP)) + (x - start)) *" "((x - start) + (x - start)) *"
 try Correction $m "ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) })" "ellipsoid.geodetic(origin)"
-try Correction $m "let observer = &self.observer.at_date(self.earth, date);" "let observer = self.observer;"
+try Correction $m "let observer = &self.observer.known_at(self.earth, date)?;" "let observer = self.observer;"
 try Correction $m "if there.moves.is_none() { back }" "if true { back }"
 try Correction src/measurements/correction.rs "rows[0].v = value; return Some(());" ""
 try Correction src/measurements/correction.rs "Kind::ArrivalTime { .. } | Kind::TurnAroundRange { .. }" "Kind::ArrivalTime { .. }"
@@ -239,7 +239,7 @@ try Correction $m "(satellite.after(dt)?, motion.shifted(dt))" "(satellite.after
 try Correction $m "if case.passage.with_derivatives && i != 0" "if case.passage.with_derivatives"
 m=src/measurements/correction/angles.rs
 try Correction $m "let turned = case.earth.gcrf_to_itrf(case.date, None).rotation;" "let turned = case.earth.gcrf_to_itrf(state.date, None).rotation;"
-try Correction $m "case.observer.at_date(case.earth, s.date).station" "case.observer.at_date(case.earth, case.date).station"
+try Correction $m "case.observer.known_at(case.earth, s.date)?.station" "case.observer.at_date(case.earth, case.date).station"
 try Correction $m "observer.at_date(case.earth, case.date).station.after" "observer.station.after"
 try Correction $m "itrf(observer.clock.correct(case.date))" "itrf(case.date)"
 try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotient(direction.dot(v), slower + slower) + T::ONE"
