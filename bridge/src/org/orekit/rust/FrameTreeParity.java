@@ -133,14 +133,78 @@ public final class FrameTreeParity {
         };
     }
 
+    /** How a frame is to hang: fixed if there is no date. */
+    record Way(AbsoluteDate from, Transform... changes) {
+        static Way random(SplittableRandom r, AbsoluteDate near) {
+            Transform change = change(r);
+            if (r.nextInt(2) == 0) return new Way(null, change);
+            AbsoluteDate from = near.shiftedBy(1e5 * (r.nextDouble() - 0.5));
+            return r.nextInt(3) == 0 ? new Way(from, change, change(r), change(r)) : new Way(from, change);
+        }
+        TransformProvider provider() { return from == null ? new FixedTransformProvider(changes[0]) : coasting(from, changes); }
+    }
+
     /** Hangs a random frame below another one on both sides. */
     static Pair hang(SplittableRandom r, RustFrameTree tree, Pair parent, AbsoluteDate near, String name) {
         boolean inertial = r.nextBoolean();
-        Transform change = change(r);
-        if (r.nextInt(2) == 0) return new Pair(new Frame(parent.orekit, change, name, inertial), tree.fixed(parent.rust, change, name, inertial));
-        AbsoluteDate from = near.shiftedBy(1e5 * (r.nextDouble() - 0.5));
-        Transform[] changes = r.nextInt(3) == 0 ? new Transform[] {change, change(r), change(r)} : new Transform[] {change};
-        return new Pair(new Frame(parent.orekit, coasting(from, changes), name, inertial), tree.moving(parent.rust, from, name, inertial, changes));
+        Way way = Way.random(r, near);
+        if (way.from == null) return new Pair(new UpdatableFrame(parent.orekit, way.changes[0], name, inertial), tree.fixed(parent.rust, way.changes[0], name, inertial));
+        return new Pair(new Frame(parent.orekit, way.provider(), name, inertial), tree.moving(parent.rust, way.from, name, inertial, way.changes));
+    }
+
+    /** Frames that hang nowhere yet, on both sides. */
+    record Waiting(OrphanFrame orekit, int rust) { }
+
+    /** Trees that change between the questions: other transforms, frozen frames, orphans, and frames with a memory of the changes to their peer. */
+    static void changing(SplittableRandom r, World world, List<Known> known, List<AbsoluteDate> dates, Table[] tables, Answers answers) {
+        List<Frame> peers = new ArrayList<>();
+        try (RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
+            List<Pair> frames = new ArrayList<>(List.of(known.get(0).in(tree)));
+            List<Waiting> orphans = new ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                Pair a = frames.get(r.nextInt(frames.size())), b = frames.get(r.nextInt(frames.size())), c = frames.get(r.nextInt(frames.size()));
+                AbsoluteDate date = dates.get(r.nextInt(dates.size()));
+                String name = "frame " + i;
+                switch (r.nextInt(10)) {
+                    case 0, 1, 2 -> frames.add(r.nextInt(4) == 0 ? known.get(r.nextInt(known.size())).in(tree) : hang(r, tree, r.nextBoolean() ? frames.get(frames.size() - 1) : a, date, name));
+                    case 3 -> frames.add(new Pair(a.orekit.getFrozenFrame(b.orekit, date, name), tree.frozen(a.rust, b.rust, date, name)));
+                    case 4, 5 -> {
+                        for (Pair p : frames) if (p.orekit instanceof UpdatableFrame u && r.nextInt(3) == 0) {
+                            Transform change = change(r);
+                            answers.add(error(() -> u.updateTransform(b.orekit, c.orekit, change, date)), error(() -> tree.update(p.rust, b.rust, c.rust, change, date)), "update of " + u);
+                        }
+                    }
+                    case 6 -> {
+                        int size = r.nextInt(4);
+                        boolean none = r.nextInt(5) == 0;
+                        a.orekit.setPeerCaching(none ? null : b.orekit, size);
+                        peers.add(a.orekit);
+                        int peer = tree.peer(a.rust, none ? -1 : b.rust, size);
+                        answers.add(a.orekit.getPeer() == null ? "none" : a.orekit.getPeer().getName(), peer < 0 ? "none" : tree.about(peer).name(), "peer");
+                        for (int k = 0; k < 6; k++) compare(tables, tree, a, r.nextInt(4) == 0 ? c : b, some(r, dates, 1));
+                    }
+                    default -> {
+                        if (orphans.size() < 2 || r.nextInt(3) == 0) orphans.add(new Waiting(new OrphanFrame(name), tree.orphan(name)));
+                        Waiting child = orphans.get(r.nextInt(orphans.size())), parent = orphans.get(r.nextInt(orphans.size()));
+                        Way way = Way.random(r, date);
+                        boolean inertial = r.nextBoolean();
+                        if (r.nextInt(3) == 0) answers.add(error(() -> child.orekit.attachTo(a.orekit, way.provider(), inertial)), error(() -> tree.adopt(a.rust, true, child.rust, way.from, inertial, way.changes)), "attach");
+                        else answers.add(error(() -> parent.orekit.addChild(child.orekit, way.provider(), inertial)), error(() -> tree.adopt(parent.rust, false, child.rust, way.from, inertial, way.changes)), "add a child");
+                        for (Waiting w : orphans) {
+                            String error = error(w.orekit::getFrame);
+                            answers.add(error, error(() -> tree.frameOf(w.rust)), "frame of an orphan");
+                            if (!error.equals("none") || frames.stream().anyMatch(p -> p.orekit == w.orekit.getFrame())) continue;
+                            frames.add(new Pair(w.orekit.getFrame(), tree.frameOf(w.rust)));
+                        }
+                    }
+                }
+                // often the same change again, because some are kept
+                Pair from = frames.get(r.nextInt(frames.size())), to = frames.get(r.nextInt(frames.size()));
+                compare(tables, tree, from, to, some(r, dates, 2));
+                if (a.orekit.getPeer() == b.orekit) compare(tables, tree, a, b, some(r, dates, 3));
+            }
+            places(answers, r, tree, frames);
+        } finally { for (Frame f : peers) f.setPeerCaching(null, 0); }
     }
 
     static void compare(Table[] tables, RustFrameTree tree, Pair from, Pair to, List<AbsoluteDate> dates) {
@@ -230,6 +294,15 @@ public final class FrameTreeParity {
                 places(answers, r, tree, frames);
             }
             MovingFramesParity.compare(random, "random trees");
+            answers.report();
+            answers = new Answers("names, places and errors in trees that change");
+            var changing = MovingFramesParity.tables();
+            for (int k = 0; k < n / 2; k++) {
+                AbsoluteDate center = centers.get((int) ((long) k * 2 * centers.size() / n) % centers.size());
+                List<AbsoluteDate> dates = k % 4 != 0 ? some(r, special, 5) : some(r, List.of(center, center.shiftedBy(3e5), center.shiftedBy(-7e5), center.shiftedBy(0.1)), 5);
+                changing(r, world, k % 4 != 0 ? earthOnly : everything, dates, changing, answers);
+            }
+            MovingFramesParity.compare(changing, "trees that change");
             answers.report();
         }
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");

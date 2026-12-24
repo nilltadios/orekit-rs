@@ -33,7 +33,7 @@ pub use interpolated::{Conditions, Grid, Interpolating, Shifting};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
 pub use shift::{Drift, EarthShift};
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
-pub use tree::{Frame, FrameError, Level, Provider, Tree};
+pub use tree::{Frame, FrameError, Hanging, Level, Orphan, Provider, Tree};
 pub(crate) use transform::between;
 
 use crate::ccsds::Motion;

@@ -15,12 +15,15 @@
 //! A change of frame is put together step by step along the way over the nearest common frame, in the order of Orekit, because
 //! another order rounds differently. For the same reason the three kinds of changes, [`StaticTransform`], [`Transform`] and
 //! [`FullTransform`], can differ in the last bits of what they share.
+mod change;
 mod known;
 mod steps;
+pub use change::{Hanging, Orphan};
 pub use steps::{Level, Provider};
 use super::{between, Chain, Conventions, Earth, EarthFrame, Eop, FullTransform, StaticTransform, Transform};
 use crate::bodies::{BodyFrame, Ephemeris};
 use crate::time::{Epoch, Utc};
+use change::{Peer, Waiting};
 use std::fmt;
 use steps::At;
 
@@ -34,6 +37,7 @@ pub struct Tree<'a> {
     nodes: Vec<Node<'a>>,
     /// The Earth without corrections, for each edition of the conventions.
     bare: [Earth; 3],
+    orphans: Vec<Waiting<'a>>,
 }
 
 struct Node<'a> {
@@ -44,6 +48,7 @@ struct Node<'a> {
     /// Whether the way down to it needs sidereal time.
     sidereal: bool,
     way: Way<'a>,
+    peer: Option<Box<Peer>>,
 }
 
 /// How a frame hangs below its parent.
@@ -64,12 +69,26 @@ enum Data<'a> { Bare(Conventions), Given(&'a Earth) }
 pub enum FrameError {
     /// Name and depth of a frame, and how far up its ancestor was looked for.
     NoAncestor { frame: String, depth: usize, levels: usize },
+    /// Names of an orphan and of what it was attached to before.
+    AlreadyAttached(String, String),
+    /// Name of an orphan without a way to GCRF.
+    NotAttached(String),
+    /// Names of the frame to update, and of the two others.
+    AncestorOfBoth(String, [String; 2]),
+    AncestorOfNeither(String, [String; 2]),
+    /// Name of a frame that cannot be updated; Orekit has another class for those that can.
+    NotFixed(String),
 }
 
 impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoAncestor { frame, depth, levels } => write!(f, "frame {frame} has depth {depth}, it cannot have an ancestor {levels} levels above"),
+            Self::AlreadyAttached(frame, parent) => write!(f, "frame {frame} is already attached to frame {parent}"),
+            Self::NotAttached(frame) => write!(f, "frame {frame} is not attached to the main frames tree"),
+            Self::AncestorOfBoth(frame, [a, b]) => write!(f, "frame {frame} is an ancestor of both frames {a} and {b}"),
+            Self::AncestorOfNeither(frame, [a, b]) => write!(f, "frame {frame} is an ancestor of neither frame {a} nor {b}"),
+            Self::NotFixed(frame) => write!(f, "frame {frame} does not hang by a fixed transform"),
         }
     }
 }
@@ -82,25 +101,30 @@ impl<'a> Tree<'a> {
 
     /// A tree with nothing but GCRF. The leap seconds serve the frames without Earth orientation data.
     pub fn new(utc: &Utc) -> Self {
-        let root = Node { name: "GCRF".into(), inertial: true, parent: None, depth: 0, sidereal: false, way: Way::Fixed(FullTransform::IDENTITY) };
-        Self { nodes: vec![root], bare: Conventions::ALL.map(|c| Earth { utc: utc.clone(), eop: Eop::uncorrected(c) }) }
+        let root = Node { name: "GCRF".into(), inertial: true, parent: None, depth: 0, sidereal: false, way: Way::Fixed(FullTransform::IDENTITY), peer: None };
+        Self { nodes: vec![root], bare: Conventions::ALL.map(|c| Earth { utc: utc.clone(), eop: Eop::uncorrected(c) }), orphans: Vec::new() }
+    }
+
+    /// Hangs a frame below another one.
+    pub fn hang(&mut self, parent: Frame, by: impl Into<Hanging<'a>>, name: impl Into<String>, inertial: bool) -> Frame {
+        self.add(parent, by.into().0, name.into(), inertial)
     }
 
     /// Hangs a frame below another one by a change of frame that stays the same.
     pub fn fixed(&mut self, parent: Frame, change: FullTransform, name: impl Into<String>, inertial: bool) -> Frame {
-        self.add(parent, Way::Fixed(change), name.into(), inertial)
+        self.hang(parent, change, name, inertial)
     }
 
     /// Hangs a frame below another one by a change of frame that depends on the date: a closure from [`Epoch`] to [`FullTransform`], or
     /// something else that is a [`Provider`].
     pub fn moving(&mut self, parent: Frame, provider: impl Provider + Send + Sync + 'a, name: impl Into<String>, inertial: bool) -> Frame {
-        self.add(parent, Way::Given(Box::new(provider)), name.into(), inertial)
+        self.hang(parent, Hanging::by(provider), name, inertial)
     }
 
     fn add(&mut self, parent: Frame, way: Way<'a>, name: String, inertial: bool) -> Frame {
         let above = self.node(parent);
         let sidereal = above.sidereal || matches!(way, Way::Earth(_, EarthFrame::Gtod) | Way::Teme);
-        let node = Node { name, inertial, parent: Some(parent), depth: above.depth + 1, sidereal, way };
+        let node = Node { name, inertial, parent: Some(parent), depth: above.depth + 1, sidereal, way, peer: None };
         self.nodes.push(node);
         Frame(self.nodes.len() as u32 - 1)
     }
@@ -138,9 +162,12 @@ impl<'a> Tree<'a> {
 
     /// The change from one frame to another, with as much detail as the wanted type has.
     pub fn transform<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> T {
-        let at = At::new::<T>(date, self.node(from).sidereal || self.node(to).sidereal);
+        if let Some(change) = self.to_peer(from, to, date) { return change; }
+        let at = self.at::<T>(from, to, date);
         self.compose(from, to, |frame| self.step_at(frame, &at))
     }
+
+    fn at<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> At<'_> { At::new::<T>(date, self.node(from).sidereal || self.node(to).sidereal) }
 
     /// The change from the frame above to this one; none for GCRF.
     pub fn step<T: Level>(&self, frame: Frame, date: Epoch) -> T { self.step_at(frame, &At::new::<T>(date, self.node(frame).sidereal)) }

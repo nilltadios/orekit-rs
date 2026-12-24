@@ -2,6 +2,7 @@
 use super::super::accelerated;
 use super::super::earth::Instant;
 use super::super::tables::PZ90_11;
+use super::change::{Kept, Latest};
 use super::{Data, Earth, EarthFrame, Frame, FullTransform, StaticTransform, Transform, Tree, Way};
 use crate::bodies::{Detail, Moment};
 use crate::ccsds::Motion;
@@ -57,6 +58,8 @@ pub trait Level: Detail + sealed::Sealed {
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self;
     #[doc(hidden)]
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self;
+    #[doc(hidden)]
+    fn latest(kept: &mut Kept) -> &mut Latest<Self>;
 }
 
 mod sealed {
@@ -68,6 +71,7 @@ mod sealed {
 
 impl Level for StaticTransform {
     const MOVING: bool = false;
+    fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.fixed }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.fixed(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
         let step = |f| { let Transform { translation, spin, .. } = at.step(f); Self { translation, rotation: spin.rotation } };
@@ -81,12 +85,14 @@ impl Level for StaticTransform {
 
 impl Level for Transform {
     const MOVING: bool = true;
+    fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.kinematic }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.kinematic(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self { at.step(frame) }
 }
 
 impl Level for FullTransform {
     const MOVING: bool = true;
+    fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.full }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.full(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
         let turn = |turn| Self { turn, ..Self::IDENTITY };

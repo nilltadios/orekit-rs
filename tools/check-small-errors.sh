@@ -4155,4 +4155,22 @@ m=src/frames/tree.rs
 try FrameTree $m "| Way::Teme)" ")"
 try FrameTree $m "self.node(from).sidereal || self.node(to).sidereal" "self.node(to).sidereal"
 try FrameTree $m "depth > above &&" ""
+m=src/frames/tree/change.rs
+try FrameTree $m "let within = |f| f == frame || self.is_below(f, frame);" "let within = |f| self.is_below(f, frame);"
+try FrameTree $m "if change == FullTransform::IDENTITY { change } else { change.inverse() }" "change"
+try FrameTree $m "if change == FullTransform::IDENTITY { change } else" ""
+try FrameTree $m "parent_to_a.then(&a_to_b.then(&self.transform(b, frame, date)))" "parent_to_a.then(&a_to_b).then(&self.transform(b, frame, date))"
+try FrameTree $m "turn: Motion::still(turn.rotation), ..FullTransform::IDENTITY" "turn, ..FullTransform::IDENTITY"
+try FrameTree $m "name, self.is_inertial(reference))" "name, self.is_inertial(frame))"
+try FrameTree $m "if let Some(frame) = self.waiting(parent).frame { self.settle(child, frame); }" ""
+try FrameTree $m "for child in children { self.settle(child, frame); }" ""
+try FrameTree $m "let name = self.waiting(parent).name.clone();" "let name = self.waiting(child).name.clone();"
+try FrameTree $m "self.changes.len() > self.most" "self.changes.len() > self.most + 1"
+try FrameTree $m "*asked = self.asked;
+        self.order.insert(self.asked, date);" "*asked = self.asked; self.order.insert(self.asked, self.order.first_key_value().map_or(date, |o| *o.1));"
+try FrameTree $m "let at = self.at::<FullTransform>(from, to, date);
+            let change = self.compose(from, to, |frame| T::from(self.step_at(frame, &at)));" "let at = self.at::<T>(from, to, date);
+            let change = self.compose(from, to, |frame| self.step_at(frame, &at));"
+try FrameTree $m "T::latest(&mut kept()).put(date, change);" ""
+try FrameTree $m "filter(|p| p.to == to)" "filter(|_| from != to)"
 exit $missed

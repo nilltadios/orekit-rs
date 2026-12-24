@@ -36,6 +36,13 @@ public final class RustFrameTree implements AutoCloseable {
     private static final MethodHandle ERROR = Native.bind("orekit_rs_tree_error", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle TRANSFORMS = Native.bind("orekit_rs_tree_transforms", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
 
+    private static final MethodHandle UPDATE = Native.bind("orekit_rs_tree_update", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
+    private static final MethodHandle FROZEN = Native.bind("orekit_rs_tree_frozen", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle PEER = Native.bind("orekit_rs_tree_peer", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG));
+    private static final MethodHandle ORPHAN = Native.bind("orekit_rs_tree_orphan", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle ADOPT = Native.bind("orekit_rs_tree_adopt", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+    private static final MethodHandle FRAME_OF = Native.bind("orekit_rs_tree_frame_of", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+
     final MemorySegment handle;
 
     /** A tree with the root only; the leap seconds of the context serve the frames without Earth orientation data. */
@@ -88,6 +95,33 @@ public final class RustFrameTree implements AutoCloseable {
             return (int) HANG.invokeExact(handle, parent, text, text.byteSize() - 1, inertial ? 1 : 0, date, changes.length, flat(arena, changes));
         });
     }
+
+    /** As {@code UpdatableFrame.updateTransform}, for any frame that hangs by a fixed transform. */
+    public void update(int frame, int from, int to, Transform change, AbsoluteDate date) {
+        checked(call(arena -> (int) UPDATE.invokeExact(handle, frame, from, to, flat(arena, change), RustTles.epochs(arena, List.of(date)))));
+    }
+
+    /** As {@code getFrozenFrame}. */
+    public int frozen(int frame, int reference, AbsoluteDate date, String name) {
+        return call(arena -> { MemorySegment text = arena.allocateFrom(name); return (int) FROZEN.invokeExact(handle, frame, reference, RustTles.epochs(arena, List.of(date)), text, text.byteSize() - 1); });
+    }
+
+    /** As {@code setPeerCaching}, with -1 for none; returns the peer after that. */
+    public int peer(int frame, int peer, int size) { return call(arena -> (int) PEER.invokeExact(handle, frame, peer, (long) size)); }
+
+    /** The counterpart of {@code OrphanFrame}; these have numbers of their own. */
+    public int orphan(String name) { return call(arena -> { MemorySegment text = arena.allocateFrom(name); return (int) ORPHAN.invokeExact(handle, text, text.byteSize() - 1); }); }
+
+    /** As {@code addChild} of an orphan, or with {@code attach} {@code attachTo} a frame; {@code from} is null for a fixed transform. */
+    public void adopt(int parent, boolean attach, int child, AbsoluteDate from, boolean inertial, Transform... changes) {
+        checked(call(arena -> {
+            MemorySegment date = from == null ? MemorySegment.NULL : RustTles.epochs(arena, List.of(from));
+            return (int) ADOPT.invokeExact(handle, parent, attach ? 1 : 0, child, inertial ? 1 : 0, date, changes.length, flat(arena, changes));
+        }));
+    }
+
+    /** As {@code OrphanFrame.getFrame}. */
+    public int frameOf(int orphan) { return checked(call(arena -> (int) FRAME_OF.invokeExact(handle, orphan))); }
 
     static MemorySegment flat(Arena arena, Transform... changes) {
         MemorySegment out = arena.allocate(JAVA_DOUBLE, (long) SIZE * changes.length);
