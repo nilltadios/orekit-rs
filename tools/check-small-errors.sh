@@ -73,7 +73,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreeEvent && $2 =~ frozen ]] && cases="1600 0 field-of-view,footprint"
   [[ $test == FreePartials ]] && cases=480
   # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
-  [[ $test == FreePartials && ($2 =~ burn\.own\ \&\& || $2 =~ p\.y\ == || $2 =~ \+\ plane) ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && ($2 =~ burn\.own\ \&\& || $2 =~ p\.y\ ==) ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  # a plane to stop at beside the edge of a shadow
+  [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
   # attitudes along the equator of a body
   [[ $test == FreePartials && $2 =~ if\ moving ]] && cases="480 1"
   [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
