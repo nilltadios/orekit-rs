@@ -3904,6 +3904,37 @@ public final class UpstreamFindings {
         System.out.printf("F258 Brouwer-Lyddane from mean elements, inclination below 0.5 degrees: %d orbits propagated without matrices, %d of them fail with matrices%n", plain, failed);
     }
 
+    /** Dates with derivatives. */
+    static void fieldDates() {
+        TimeScales ts = DataContext.getDefault().getTimeScales();
+        UTCScale utc = ts.getUTC();
+        // a date that depends on a parameter
+        AbsoluteDate start = new AbsoluteDate(2020, 1, 1, 0, 0, 0.0, utc);
+        FieldAbsoluteDate<Gradient> date = new FieldAbsoluteDate<>(GradientField.getField(1), start).shiftedBy(Gradient.variable(1, 0, 0.0));
+        System.out.println("NEW-1 a date later by a parameter: derivative of durationFrom " + date.durationFrom(start).getPartialDerivative(0) + "; after toFUD1Field "
+            + date.toFUD1Field().durationFrom(start).getValue().getPartialDerivative(0) + ", after toFUD2Field " + date.toFUD2Field().durationFrom(start).getValue().getPartialDerivative(0));
+        System.out.println("NEW-2 the same date 10 s later: with shiftedBy(10) " + date.shiftedBy(10.0).durationFrom(start).getPartialDerivative(0)
+            + ", with new FieldAbsoluteDate<>(date, 10, utc) " + new FieldAbsoluteDate<>(date, 10.0, utc).durationFrom(start).getPartialDerivative(0));
+        DateTimeComponents evening = new DateTimeComponents(new DateComponents(2020, 1, 1), new TimeComponents(23, 59, new TimeOffset(59L, 999_999_999_999_999_999L)));
+        for (double offset : new double[] {-1e-9, 0, 1}) {
+            try { System.out.println("NEW-3 " + evening + " and " + offset + " s: " + new DateTimeComponents(evening, offset)); }
+            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("NEW-3 one attosecond before midnight and " + offset + " s: " + e.getMessage()); }
+        }
+        // UTC ran slower than TAI until 1972
+        for (int year : new int[] {1967, 1980}) {
+            AbsoluteDate d = new AbsoluteDate(year, 7, 1, 0, 0, 0.0, utc);
+            FieldAbsoluteDate<UnivariateDerivative1> moving = new FieldAbsoluteDate<>(UnivariateDerivative1Field.getInstance(), d).shiftedBy(new UnivariateDerivative1(0, 1));
+            for (TimeScale scale : new TimeScale[] {utc, ts.getUT1(IERSConventions.IERS_2010, true)}) {
+                double h = 43200, change = scale.offsetFromTAI(d.shiftedBy(h)).subtract(scale.offsetFromTAI(d.shiftedBy(-h))).toDouble() / (2 * h);
+                System.out.printf("NEW-4 %d-07-01, %s: derivative of the offset from TAI %.4g, by differences over a day %.4g%n", year, scale.getName(), scale.offsetFromTAI(moving).getFirstDerivative(), change);
+            }
+        }
+        for (FieldAbsoluteDate<Binary64> end : List.of(FieldAbsoluteDate.getFutureInfinity(Binary64Field.getInstance()), FieldAbsoluteDate.getPastInfinity(Binary64Field.getInstance()))) {
+            try { System.out.println("NEW-5 day of the year of " + end + ": " + end.getDayOfYear(utc)); }
+            catch (org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("NEW-5 day of the year of " + end + ": " + e.getMessage()); }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -3996,6 +4027,7 @@ public final class UpstreamFindings {
         changedStates();
         matricesOfChangedStates();
         effectsAndParts();
+        fieldDates();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

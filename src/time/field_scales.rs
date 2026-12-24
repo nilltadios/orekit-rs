@@ -79,3 +79,21 @@ fn tdb<T: Scalar>(date: &FieldEpoch<T>) -> T {
     let (s, c) = (days * fast::to_radians(0.9856003) + fast::to_radians(357.53)).sin_cos();
     T::from(32.184) + s * (c * (2.0 * 0.000014) + 0.001658)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::scalar::Derivative1;
+
+    #[test]
+    fn derivatives_are_those_of_the_plain_offsets() {
+        let date = Epoch::J2000.shifted(5e8);
+        let moving = FieldEpoch::<f64>::from(date).moving();
+        for (i, scale) in [Scale::Tai, Scale::Tt, Scale::Tdb, Scale::Tcg, Scale::Tcb, Scale::Gps].into_iter().enumerate() {
+            let offset: Derivative1 = FieldScale::from(scale).offset_from_tai(&moving);
+            let plain = |h: f64| scale.offset_from_tai(date.shifted(h)).to_f64();
+            assert!((offset.v - plain(0.0)).abs() < 1e-14, "scale {i}");
+            assert!((offset.d - (plain(1e4) - plain(-1e4)) / 2e4).abs() <= 1e-5 * offset.d.abs(), "scale {i}");
+        }
+    }
+}

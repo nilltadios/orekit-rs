@@ -189,3 +189,30 @@ impl DateTime {
         TimeOffset { seconds: 60 * (i64::from(self.minute) - i64::from(from_utc)) + 3600 * i64::from(self.hour), attos: 0 } + self.second
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::gradient::Gradient;
+
+    #[test]
+    fn derivatives_follow_the_date() {
+        let start = FieldEpoch::after(Epoch::J2000, Gradient::<2>::variable(0, 10.0));
+        let end = start.shifted_by(Gradient::variable(1, 5.0) * 2.0).shifted(1.0);
+        let elapsed = end.since_epoch(Epoch::J2000);
+        assert_eq!((elapsed.v, elapsed.d), (21.0, [1.0, 2.0]));
+        assert_eq!(end.since(&start).d, [0.0, 2.0]);
+        assert_eq!(FieldEpoch::median(&start, &end).since(&start).d, [0.0, 1.0]);
+        assert!(!end.has_zero_field() && FieldEpoch::<Gradient<2>>::from(end.date).has_zero_field());
+        // the same date with other derivatives
+        assert!(end != FieldEpoch::from(end.date) && end.compare(&end.date.into()).is_eq());
+        assert_eq!(start.moving().accelerating().since_epoch(Epoch::J2000).d.v, 1.0);
+    }
+
+    #[test]
+    fn dates_that_are_none_come_last() {
+        let not_a_date = FieldEpoch::<f64>::from(Epoch(TimeOffset::NAN));
+        assert!(not_a_date.is_after(&FieldEpoch::FUTURE_INFINITY) && FieldEpoch::PAST_INFINITY.is_before(&FieldEpoch::from(Epoch::J2000)));
+        assert!(FieldEpoch::from(Epoch::J2000).is_between(&not_a_date, &FieldEpoch::PAST_INFINITY));
+    }
+}

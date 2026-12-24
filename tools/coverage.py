@@ -209,7 +209,7 @@ gnss/metric/messages/ssr: SsrHeader SsrData
 gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Data SsrIgm05Data SsrIgm06Data SsrIgm07Data SsrIgm01Header SsrIgm03Header SsrIgm06Header SsrIgmData SsrIgmHeader SsrIgmMessage=.5
 gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
 gnss/rflink/gps: SubFrame SubFrame1 SubFrame2 SubFrame3 SubFrame45 SubFrame4A SubFrame4A0 SubFrame4A1 SubFrame4B SubFrame4C SubFrame4D SubFrame4E SubFrame5B SubFrameAlmanac SubFrameDummyAlmanac
-time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale
+time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale SatelliteClockScale=.9 ClockTimeScale FieldAbsoluteDate=.8 FieldGNSSDate FieldTimeStamped FieldTimeShiftable FieldTimeInterpolator AbstractFieldTimeInterpolator FieldTimeStampedPair TimeStampedField TimeStampedFieldHermiteInterpolator FieldChronologicalComparator
 propagation/relative: AbstractRelativeProvider RelativeProvider=.7
 propagation/relative/clohessywiltshire: ClohessyWiltshireEquations ClohessyWiltshireMatrices ClohessyWiltshireProvider ClohessyWiltshireRendezVous
 propagation/relative/yamanakaankersen: YamanakaAnkersenEquations YamanakaAnkersenMatrices YamanakaAnkersenProvider YamanakaAnkersenRendezVous
@@ -224,7 +224,7 @@ control/indirect/adjoint/cost: AbstractCartesianCost CartesianCost CartesianFlig
 control/indirect/shooting: AbstractIndirectShooting AbstractFixedInitialCartesianSingleShooting=.9 AbstractFixedBoundaryCartesianSingleShooting=.9 NewtonFixedBoundaryCartesianSingleShooting ShootingBoundaryOutput
 control/indirect/shooting/boundary: CartesianBoundaryConditionChecker NormBasedCartesianConditionChecker FixedTimeBoundaryOrbits FixedTimeCartesianBoundaryStates=.5
 control/indirect/shooting/propagation: ShootingPropagationSettings=.8 ShootingIntegrationSettings=.5 ShootingIntegrationSettingsFactory=.3 AdjointDynamicsProvider CartesianAdjointDynamicsProvider CartesianAdjointDynamicsProviderFactory
-time/clocks: ClockModel=.4 ClockOffset ConstantClockModel=.5 PerfectClockModel PolynomialClockModel=.4 SampledClockModel=.8 AggregatedClockModel=.6 AbstractCombinedClocksPair=.8 ClocksSum ClocksDifference ClockOffsetHermiteInterpolator FieldClockModel FieldClockOffset ConstantFieldClockModel PerfectFieldClockModel PolynomialFieldClockModel SampledFieldClockModel AggregatedFieldClockModel AbstractCombinedFieldClocksPair FieldClocksSum FieldClocksDifference FieldClockOffsetHermiteInterpolator
+time/clocks: ClockModel=.4 ClockOffset ConstantClockModel=.5 PerfectClockModel PolynomialClockModel=.8 SampledClockModel=.9 AggregatedClockModel=.8 AbstractCombinedClocksPair=.9 ClocksSum ClocksDifference ClockOffsetHermiteInterpolator FieldClockModel FieldClockOffset ConstantFieldClockModel PerfectFieldClockModel PolynomialFieldClockModel SampledFieldClockModel AggregatedFieldClockModel AbstractCombinedFieldClocksPair FieldClocksSum FieldClocksDifference FieldClockOffsetHermiteInterpolator
 """
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path.home() / "Documents/orekit") / "src/main/java/org/orekit"

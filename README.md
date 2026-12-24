@@ -44,7 +44,10 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
 | Delays in the troposphere and ionosphere with derivatives, as the modifiers of measurements need them: all models of the whole delay, a delay at zenith with any of the mapping functions, Klobuchar, a thin layer, IONEX maps and SSR messages, between any two points; also with respect to the delay at zenith and the content of the layer | `src/troposphere/delays.rs`, `src/ionosphere/partials.rs` | `DelayPartialsParity` |
 | Density by all these models with its derivatives by position and date | `src/atmosphere/gradient` | `DensityGradientParity` |
-| Clock models: constant, polynomial, sampled, one after the other, sums and differences, all of them also with derivatives | `src/clocks.rs` | `ClocksParity` |
+| Clock models: constant, polynomial, sampled, one after the other, sums and differences, all of them also with derivatives, also by their own terms | `src/clocks.rs` | `ClocksParity`, `FieldTimeParity` |
+| Numbers with derivatives by any number of parameters (`Gradient`), by one variable (`UnivariateDerivative1` and `2`), or by both (`FieldUnivariateDerivative1` and `2`), all their functions with the bits of Hipparchus | `src/math/scalar.rs`, `src/math/gradient.rs` | `FieldTimeParity` |
+| Dates with such derivatives (`FieldAbsoluteDate`), all time scales at them, also GLONASS and those that a clock keeps, calendars, Julian dates, sidereal time, the arguments of nutation, UT1, the pole and the length of the day | `src/time/field.rs`, `src/time/field_scales.rs`, `src/frames/sidereal.rs`, `src/frames/eop/field.rs` | `FieldTimeParity` |
+| Interpolation in time with such derivatives: the choice of samples, polynomials through values and their rates, pairs of things at the same date | `src/time/interpolation.rs`, `src/math/hermite.rs` | `FieldTimeParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010), with their plate and after earthquakes; BLQ files | `src/displacement` | `DisplacementParity` |
 | Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
@@ -133,6 +136,7 @@ Kept orbits have no attitude of their own but in tables, no matrices or addition
 two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.
 
+Dates and time scales have derivatives (`FieldAbsoluteDate`), but orbits, coordinates, frames and propagators that take such dates are missing. Offsets of UTC before 1972 have no derivatives, as in Orekit (NEW-4 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
 Relative motion has no versions with derivatives. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
 
 Not ported from the models of the Earth's environment: versions with derivatives, except for the density (which drag uses where Orekit does, see F226) and for the delays below.
