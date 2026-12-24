@@ -3740,8 +3740,8 @@ m=src/math/scalar.rs
 try Utilities $m "if x.v.is_zero() { (-(x / self)).atan() } else { (self / x).atan() }" "(self / x).atan()"
 try Utilities $m "self.compose([self.v.atan(), k, self.v * -2.0 * k * k])" "self.compose([self.v.atan(), k, self.v * -2.0 * (k * k)])"
 try Utilities $m "        let slope = inverse.sqrt();
-        self.compose([self.v.asin" "        let slope = (-self.v.square() + 1.0).sqrt().inverse();
-        self.compose([self.v.asin"
+        self.compose([self.v.asin()" "        let slope = (-self.v.square() + 1.0).sqrt().inverse();
+        self.compose([self.v.asin()"
 m=src/math/quaternion.rs
 try Utilities $m "let (s, c) = (size * dt * 0.5).sin_cos();" "let (s, c) = (size * (dt * 0.4999999999999999)).sin_cos();"
 try Utilities $m "if size.value() == 0.0 { return compose([T::ONE, T::ZERO, T::ZERO, T::ZERO], now); }" "if size.value() == 0.0 { return now; }"

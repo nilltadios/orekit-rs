@@ -108,18 +108,19 @@ pub unsafe extern "C" fn orekit_rs_field_dates(ctx: &Context, clocks: &Clocks, k
 /// # Safety
 /// The arrays must have as many items as said.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_field_offsets(ctx: &Context, clocks: &Clocks, kind: i32, id: i32, n: usize, epochs: *const [i64; 2], shifts: *const f64, out: *mut f64, threads: i32) {
-    unsafe fn run<T: Row>(ctx: &Context, clocks: &Clocks, id: i32, n: usize, epochs: *const [i64; 2], shifts: *const f64, out: *mut f64, threads: i32) {
+pub unsafe extern "C" fn orekit_rs_field_offsets(ctx: &Context, clocks: &Clocks, kind: i32, id: i32, n: usize, epochs: *const [i64; 2], shifts: *const f64, out: *mut f64) {
+    unsafe fn run<T: Row>(ctx: &Context, clocks: &Clocks, id: i32, n: usize, epochs: *const [i64; 2], shifts: *const f64, out: *mut f64) {
         let (epochs, shifts) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(shifts, n * T::SIZE)) };
         let out = unsafe { slice::from_raw_parts_mut(out, n * T::SIZE) };
-        write_rows::<T, 1, _>(out, threads, || (), |(), k| {
-            with_scales(ctx, clocks, [id.into(); 2], |[scale, _], _| {
-                let ut1 = |d: &FieldEpoch<T>| ctx.earth.eop.ut1_utc(d);
-                [FieldScale::with_ut1(scale, &ut1).offset_from_tai(&FieldEpoch { date: date(epochs[k]), shift: T::read(&shifts[k * T::SIZE..]) })]
-            })
+        with_scales(ctx, clocks, [id.into(); 2], |[scale, _], _| {
+            let ut1 = |d: &FieldEpoch<T>| ctx.earth.eop.ut1_utc(d);
+            let scale = FieldScale::with_ut1(scale, &ut1);
+            for ((&epoch, shift), out) in epochs.iter().zip(shifts.chunks_exact(T::SIZE)).zip(out.chunks_exact_mut(T::SIZE)) {
+                scale.offset_from_tai(&FieldEpoch { date: date(epoch), shift: T::read(shift) }).write(out);
+            }
         });
     }
-    unsafe { for_kind!(kind, run(ctx, clocks, id, n, epochs, shifts, out, threads)) }
+    unsafe { for_kind!(kind, run(ctx, clocks, id, n, epochs, shifts, out)) }
 }
 
 /// Earth orientation at `n` dates: UT1-UTC, length of the day, pole, corrections of the nutation, pole offsets, then sidereal time, its rate and the rotation angle

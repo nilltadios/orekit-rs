@@ -66,7 +66,7 @@ pub(crate) fn sum_of_products<const ARRAYS: bool>(n: usize, pair: impl Fn(usize)
     }
     if ARRAYS || n > 4 { low += sum; } else { for e in &errs[1..n] { low += e; } }
     let r = hi + low;
-    if r.is_nan() || r == 0.0 {
+    if r == 0.0 || r.is_nan() {
         let mut s = a * b;
         for i in 1..n { let (a, b) = pair(i); s += a * b; }
         return s;

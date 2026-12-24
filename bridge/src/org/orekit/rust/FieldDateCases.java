@@ -294,7 +294,7 @@ final class FieldDateCases {
                 double sum = 0;
                 for (FieldAbsoluteDate<T> d : dates) sum += scale.offsetFromTAI(d).getReal();
                 if (sum == 1) throw new IllegalStateException();
-            }, () -> RustFieldDates.offsets(rust, clocks, kind, k, n, epochs, s, out, 1));
+            }, () -> RustFieldDates.offsets(rust, clocks, kind, k, n, epochs, s, out));
         }
     }
 }

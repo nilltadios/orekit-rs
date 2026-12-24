@@ -9,7 +9,7 @@ import static java.lang.foreign.ValueLayout.*;
 final class RustFieldDates {
     private static final MethodHandle RESULTS = Native.bind("orekit_rs_field_date_results", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
     private static final MethodHandle DATES = Native.bind("orekit_rs_field_dates", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-    private static final MethodHandle OFFSETS = Native.bind("orekit_rs_field_offsets", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle OFFSETS = Native.bind("orekit_rs_field_offsets", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle ORIENTATION = Native.bind("orekit_rs_field_orientation", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Numbers and integers for each item of {@link #dates}. */
@@ -30,9 +30,9 @@ final class RustFieldDates {
         try { DATES.invokeExact(c.handle, clocks, kind.code, n, x, integers, p, out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
     }
 
-    static void offsets(RustContext c, MemorySegment clocks, FieldKind<?> kind, int scale, long n, MemorySegment epochs, MemorySegment shifts, MemorySegment out, int threads) {
+    static void offsets(RustContext c, MemorySegment clocks, FieldKind<?> kind, int scale, long n, MemorySegment epochs, MemorySegment shifts, MemorySegment out) {
         RustTroposphere.check(n, epochs, 2); RustTroposphere.check(n, shifts, kind.size); RustTroposphere.check(n, out, kind.size); RustTroposphere.check(1, clocks, 11);
-        try { OFFSETS.invokeExact(c.handle, clocks, kind.code, scale, n, epochs, shifts, out, threads); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        try { OFFSETS.invokeExact(c.handle, clocks, kind.code, scale, n, epochs, shifts, out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
     }
 
     static void orientation(RustContext c, FieldKind<?> kind, long n, MemorySegment epochs, MemorySegment shifts, MemorySegment ut1MinusTai, MemorySegment out) {
