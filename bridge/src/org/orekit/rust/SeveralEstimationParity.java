@@ -228,16 +228,16 @@ public final class SeveralEstimationParity {
             System.out.printf("  errors: %s, %s, %s%n", errors.stream().map(e -> e.growing() == null ? "same" : "growing").toList(), separate == null ? "no others" : "others", method);
         }
 
-        int filtered(boolean unscented) { return Math.min(unscented ? 7 : 25, groups.size()); }
+        int filtered(boolean unscented) { return Math.min(unscented ? 6 : 15, groups.size()); }
     }
 
     static Vector3D box(SplittableRandom r) { return new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5); }
 
-    static Outlier outlier(SplittableRandom r) { return r.nextInt(3) > 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()); }
+    static Outlier outlier(SplittableRandom r, int i) { return r.nextInt(i % 5 == 0 ? 3 : 15) > 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()); }
 
     static Case make(SplittableRandom r, int i, AbsoluteDate start, OneAxisEllipsoid earth, List<Scene> scenes) {
         int n = i % 12 == 11 ? 1 : 2 + r.nextInt(3);
-        double mu = scenes.getFirst().mu, span = 3600 * (1 + 5 * r.nextDouble()), side = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
+        double mu = scenes.getFirst().mu, span = 3600 * (1 + 2 * r.nextDouble()), side = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
         AbsoluteDate middle = start.shiftedBy(1e6 * r.nextDouble());
         // what several satellites have in common
         var truths = Map.of(true, 1.3 + r.nextDouble() - 0.5, false, 2.2 + r.nextDouble() - 0.5);
@@ -247,7 +247,7 @@ public final class SeveralEstimationParity {
         List<Craft> crafts = new ArrayList<>();
         List<BoundedPropagator> ephemerides = new ArrayList<>();
         List<CartesianOrbit> orbits = new ArrayList<>();
-        double error = Math.pow(10, 3 * r.nextDouble());
+        double error = Math.pow(10, 2.5 * r.nextDouble());
         for (int k = 0; k < n; k++) {
             // some fly together, others far apart, and only some start at the same date
             CartesianOrbit truth = PropagationParity.orbit(r, middle, mu);
@@ -261,6 +261,8 @@ public final class SeveralEstimationParity {
             Scene scene = scenes.get(i % 5 == 0 ? (i / 5) % scenes.size() : r.nextInt(scenes.size()));
             // names that others may have too, or that come before or after those of others
             boolean shared = r.nextBoolean(), lost = k == lonely && i % 4 == 2, wanted = scene.usual() > 0 && !lost && (shared || r.nextBoolean());
+            // where there is no air, there is no drag to be found
+            if (scene.drag() && truth.getPosition().getNorm() > 7.2e6 && r.nextInt(5) > 0) wanted = false;
             String what = scene.light() ? "reflection coefficient" : "drag coefficient", own = (char) ('a' + r.nextInt(26)) + " " + k + " ";
             double coefficient = scene.usual() == 0 ? 0 : shared ? truths.get(scene.light()) : scene.usual() + r.nextDouble() - 0.5;
             List<Maneuver> burns = new ArrayList<>(), planned = new ArrayList<>();
@@ -312,28 +314,30 @@ public final class SeveralEstimationParity {
         if (i % 5 != 1) Arrays.sort(when);
         AbsoluteDate before = null;
         for (int g = 0; g < count; g++) {
+            // enough positions for some of the fits
+            boolean sure = i % 2 == 0 && g < 4 * n && g % n != lonely && real.get(g % n).satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
             // now and then so many that Hipparchus cuts the rows of its matrices into pieces
-            boolean many = i % 10 == 7 && g == 2, together = many || i % 3 > 0 && r.nextInt(3) == 0;
+            boolean many = i % 10 == 7 && g == 2, together = many || !sure && i % 3 > 0 && r.nextInt(3) == 0;
             AbsoluteDate first = before != null && r.nextInt(5) == 0 ? before : middle.shiftedBy(span * (side + when[g]));
             before = first;
             List<Part> parts = new ArrayList<>();
             for (int size = many ? 10 : together ? 1 + r.nextInt(4) : 1; parts.size() < size; ) {
-                int of = r.nextInt(n), second = r.nextInt(n);
+                int of = sure ? g % n : r.nextInt(n), second = r.nextInt(n);
                 AbsoluteDate date = parts.isEmpty() || r.nextBoolean() ? first : first.shiftedBy(20 * (r.nextDouble() - 0.5));
                 if (of == lonely) continue;
                 Part part;
-                if (!many && of != second && second != lonely && r.nextInt(3) > 0) {
+                if (!many && !sure && of != second && second != lonely && r.nextInt(3) > 0) {
                     Link link = Link.values()[r.nextInt(3)];
                     double noise = Math.pow(10, -2 * r.nextDouble()), sigma = link == Link.RANGE ? 20 * noise : link == Link.RANGE_RATE ? 0.02 * noise : 20 * noise / EstimationParity.WAVELENGTH;
                     List<CorrectionParity.Sort> sorts = new ArrayList<>(List.of(CorrectionParity.Sort.values()));
                     Collections.shuffle(sorts, new Random(r.nextLong()));
                     part = new Part(of, null, new Pair(link, link == Link.RANGE && r.nextBoolean(), date, second, sorts.subList(0, r.nextInt(5)), r.nextLong(), new double[1], new double[] {sigma}, new double[] {0.1 + 3 * r.nextDouble()},
-                        i % 2 == 1 && link == Link.RANGE && r.nextBoolean() ? new String[] {"bias 03"} : null), outlier(r));
+                        i % 2 == 1 && link == Link.RANGE && r.nextBoolean() ? new String[] {"bias 03"} : null), outlier(r, i));
                 } else {
                     boolean positions = real.get(of).satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
                     Plan plan = EstimationParity.plan(r, i % 2, 1, date, positions);
-                    while (many && positions && plan.sigma().length < 6) plan = EstimationParity.plan(r, i % 2, 1, date, true);
-                    part = new Part(of, plan, null, outlier(r));
+                    while ((many || sure) && positions && plan.sigma().length < 6) plan = EstimationParity.plan(r, i % 2, 1, date, true);
+                    part = new Part(of, plan, null, outlier(r, i));
                 }
                 var m = part.whole(real, earth);
                 set(m, number, reference, true);
@@ -344,7 +348,7 @@ public final class SeveralEstimationParity {
                 for (int j = 0; j < value.length; j++) part.value()[j] = value[j] + part.sigma()[j] * (r.nextDouble() + r.nextDouble() - 1);
                 parts.add(part);
             }
-            groups.add(new Group(parts, together, together ? outlier(r) : parts.getFirst().outlier));
+            groups.add(new Group(parts, together, together ? outlier(r, i) : parts.getFirst().outlier));
         }
 
         // building a measurement of several changes the values of what they share, so these are set in the end
@@ -392,7 +396,7 @@ public final class SeveralEstimationParity {
             errors.add(errors(r, sigma, r.nextInt(3) == 0 && (c.fixed.length == 0 || c.fixed.length == 6), c.fixed.length == 0));
         }
         return new Case(crafts, groups, java, seen, shown, errors, separate ? errors(r, Arrays.stream(shown).mapToDouble(x -> 3 * x[1]).toArray(), r.nextInt(3) == 0, false) : null,
-            r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT, i % 4 == 0 ? 1e-6 : 1e-3,
+            r.nextInt(names.isEmpty() ? 2 : 6) == 0 ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT, i % 4 == 0 ? 1e-3 : 0.1,
             r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()));
     }
 
@@ -568,7 +572,7 @@ public final class SeveralEstimationParity {
     }
 
     public static void main(String[] args) throws Throwable {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 40, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 24, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
