@@ -119,7 +119,7 @@ public final class GuidanceParity {
                     boolean narrow = i < n - 1 && (gaps || r.nextInt(8) == 0);
                     AbsoluteDate b = narrow ? starts.get(i + 1).shiftedBy(-uniform(r, 0.1, 20)) : a.shiftedBy(span * (r.nextInt(12) == 0 ? 0.95 / n : 1.4 / n + (i == n - 1 ? 0.1 : 0)));
                     boolean table = gaps || r.nextBoolean();
-                    Both one = table ? table(r, a, b) : law(r, start, length);
+                    Both one = table ? table(r, a, b, gaps) : law(r, start, length);
                     name.append(" ").append(one.name);
                     rust.put(a, one.rust);
                     java.add(table ? (BoundedAttitudeProvider) one.java : BoundedAttitudeProvider.of(one.java, TimeInterval.of(a, b)));
@@ -130,12 +130,13 @@ public final class GuidanceParity {
             default: {
                 boolean exact = r.nextInt(6) == 0, short_ = r.nextInt(5) == 0;
                 AbsoluteDate a = exact ? low : low.shiftedBy(short_ && r.nextBoolean() ? 0.1 * span : -uniform(r, 0, 500)), b = exact ? low.shiftedBy(span) : low.shiftedBy(short_ ? 0.8 * span : span + uniform(r, 0, 500));
-                return table(r, a, b);
+                return table(r, a, b, false);
             }
         }
     }
 
-    private static Both table(SplittableRandom r, AbsoluteDate from, AbsoluteDate to) {
+    /** @param odd whether a rate may not be a number, so that some attitudes are not either */
+    private static Both table(SplittableRandom r, AbsoluteDate from, AbsoluteDate to, boolean odd) {
         int samples = r.nextInt(1, 6), n = samples + r.nextInt(1, 40);
         var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
         double span = to.durationFrom(from);
@@ -144,7 +145,7 @@ public final class GuidanceParity {
         Rotation q = AttitudeParity.rotation(r);
         for (int i = 0; i <= n; i++) {
             AbsoluteDate d = i == 0 ? from : i == n ? to : from.shiftedBy(at[i - 1] * span);
-            Vector3D rate = AttitudeParity.vector(r).scalarMultiply(1e-3);
+            Vector3D rate = odd && r.nextInt(100) == 0 ? Vector3D.NaN : AttitudeParity.vector(r).scalarMultiply(1e-3);
             rows.add(new TimeStampedAngularCoordinates(d, q, rate, r.nextBoolean() ? Vector3D.ZERO : AttitudeParity.vector(r).scalarMultiply(1e-6)));
             q = r.nextInt(12) == 0 ? AttitudeParity.rotation(r) : new Rotation(AttitudeParity.vector(r), uniform(r, 0, 0.6), RotationConvention.FRAME_TRANSFORM).applyTo(q);
         }
