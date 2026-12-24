@@ -43,6 +43,9 @@ public final class RustGuidance implements AutoCloseable {
             return new Provider(RustEvents.code(2, laws.size(), laws.entrySet().stream().flatMapToLong(e -> Arrays.stream(RustEvents.code(e.getKey(), e.getValue()))).toArray()));
         }
 
+        /** SpinStabilized with any other law. */
+        public static Provider spinning(Provider base, AbsoluteDate start, Vector3D axis, double rate) { return new Provider(RustEvents.code(4, base, start, axis, rate)); }
+
         /** TorqueFree from an attitude relative to GCRF. */
         public static Provider torqueFree(AbsoluteDate start, AngularCoordinates attitude, Inertia inertia) {
             InertiaAxis a = inertia.getInertiaAxis1(), b = inertia.getInertiaAxis2(), c = inertia.getInertiaAxis3();

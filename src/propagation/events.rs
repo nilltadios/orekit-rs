@@ -77,6 +77,8 @@ pub(crate) trait Track {
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: usize, _at: &At<Self::Time, Self::State>, _increasing: bool, action: Action) -> Action { action }
+    /// Whether the motion has failed, so that the search ends.
+    fn failed(&self) -> bool { false }
 }
 
 /// No root could be found before this time.
@@ -194,6 +196,7 @@ impl<T: Clock> EventState<T> {
             }
         }
         while (after.1 == 0.0 || (after.1 > 0.0) == self.positive) && self.before(after.0, b.0) {
+            if track.failed() { return Err(Lost(after.0)); }
             if at.1 == 0.0 {
                 before = at;
                 after.0 = self.earlier(self.nudge(at.0), b.0);
@@ -274,6 +277,7 @@ pub(crate) fn walk<T: Clock, S: Copy>(states: &mut [EventState<T>], mut from: At
     for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }
     loop {
         'events: while !queue.is_empty() {
+            if track.failed() { return Err(Lost(from.0)); }
             let current = take(&mut queue, 0, states);
             let pending = states[current].pending.unwrap();
             let at = track.at(pending.t);

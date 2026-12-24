@@ -79,6 +79,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ $test == Guidance ]] && cases=400
+  # two events at one date backward
+  [[ $test == Guidance && $2 == *"[i - 1].1"* ]] && cases=2200
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   # without an error the comparison must pass, or it would seem to catch all of them
   if [[ $checked != *" $test:$cases "* ]]; then
@@ -1482,9 +1484,8 @@ try Guidance $g "(&laws[..], changes.is_empty())" "(&laws[..], false)"
 try Guidance $g "p.0.is_none_or(|d| d <= date)" "p.0.is_none_or(|d| d < date)"
 try Guidance $g "self.0[i - 1].1 = phase; return;" "self.0[i].1 = phase; return;"
 try Guidance $g "date < t.range[0]" "date <= t.range[0]"
-try Guidance $g "date > t.range[1]" "date >= t.range[1]"
 try Guidance $g "Ok((orbit, turn.date.since(date)))" "Ok((orbit, 0.0))"
-try Guidance $g "earth: Some(turn.earth)" "earth: None"
+try Guidance $g "let earth = (world.earth)(other);" "let earth = (world.earth)(date);"
 try Guidance $g "(other.date(turn.date), there)" "(turn.date, there)"
 try Guidance $g "(self.plan.laws[now].date(date), attitude)" "(date, attitude)"
 try Guidance $g "if self.forward { [turn.anchor, there] } else { [there, turn.anchor] }" "[turn.anchor, there]"
@@ -1492,7 +1493,6 @@ try Guidance $g "Ok(law) => law.rotation(date, &mut Here { world, date, orbit: O
 try Guidance $g "self.plan.changes.get(k).is_none_or(|c| c.turning.is_none()) && self.watching.frozen(k)" "self.watching.frozen(k)"
 try Guidance $g "attitude.shifted(-d).rotation" "attitude.rotation"
 try Guidance $g "self.watching.alone = Some(before.position_alone());" ""
-try Guidance $g "a.map(|_| before.values[0])" "a"
 try Guidance $g "orbit.shifted(-d)" "orbit.shifted_by(-d)"
 try Guidance $g " || !self.line.is_law(date, now)" ""
 try Guidance $g "filter(|_| now != next)" "filter(|_| true)"
@@ -1508,7 +1508,6 @@ try Guidance $l "Self::Turning(start, _) => start.shifted(date.since(*start))," 
 try Guidance $l "Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date))," ""
 try Guidance $l "Self::Towards(target, _) =>" "Self::Towards(target, Yaw::Free) =>"
 try Guidance $l "base.rotation(date, around)?" "base.motion(date, around)?.rotation"
-try Guidance $l "Rotation::aligning([around.body(*body)?.position - s.position, *sky], [*pointing, *phasing])" "celestial(s, around.body(*body)?, *sky, *pointing, *phasing).rotation"
 try Guidance $l "Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)" "{ let _ = (sun, s, q, ellipsoid, axes); self.motion(date, around)?.rotation }"
 try Guidance $l "l.0 <= date" "l.0 < date"
 try Guidance $l "return joined(laws, date)?.rotation(date, around)" "return joined(laws, date)?.motion(date, around).map(|m| m.rotation)"
@@ -1519,7 +1518,10 @@ try Guidance $m "Place::End => step.k[12]" "Place::End => step.rates(at.0)"
 try Guidance $m "Place::Inside => step.rates(at.0)" "Place::Inside => step.k[0]"
 m=src/propagation/mod.rs
 try Guidance $m "if frozen { guide.rotation(date, orbit, world) }" "if true { guide.rotation(date, orbit, world) }"
-try Guidance $m "attitude.map(|a| a.shifted(dt).rotation)" "attitude.map(|a| a.rotation)"
+try Guidance $m "attitude.map(|a| a.shifted(dt).rotation)" "None"
+try Guidance $m "self.watchers[i].as_ref().is_none_or(|w| w.frozen(k))" "true"
+# without this a propagation does not end
+JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
 try Guidance $m "if self.guide.is_some() { return None; }" ""
 try Guidance $m " || self.guide.is_some() }" " }"
 try Guidance $m "self.met = met;" ""

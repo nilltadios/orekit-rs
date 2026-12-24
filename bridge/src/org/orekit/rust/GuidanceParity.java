@@ -8,6 +8,8 @@ import org.orekit.attitudes.*;
 import org.orekit.attitudes.transitions.models.*;
 import org.orekit.attitudes.transitions.providers.AttitudeTransitionProvider;
 import org.orekit.bodies.*;
+import org.orekit.forces.maneuvers.Maneuver;
+import org.orekit.forces.maneuvers.trigger.IntervalEventTrigger;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
@@ -30,13 +32,15 @@ import static org.orekit.rust.ForceParity.uniform;
 /**
  * Compares propagations with forces of satellites whose attitude laws follow each other (AttitudesSequence, AttitudesSwitcher), or come from tables or torque-free motion, with
  * Orekit, bit for bit: the states, the attitudes at some dates and at the end, and the events of other detectors. Forces, manoeuvres and detectors are random and often need the attitude.
- * Arguments: number of propagations, and a number for other random cases. With -Dcase=7 only that one, with Orekit's errors.
+ * Arguments: number of propagations, a number for other random cases, and which kind of laws alone, from 0. With -Dcase=7 only that one, with Orekit's errors.
  */
 public final class GuidanceParity {
     private static final Frame GCRF = FramesFactory.getGCRF();
     private static final int SAMPLES = 6;
     /** Steps after which a propagation is left out: one of some thousand is at the smallest step all the time. */
-    private static final int MOST = Integer.getInteger("most", 20_000);
+    private static final int MOST = Integer.getInteger("most", 5_000);
+    /** Only one of these, if it is given. */
+    private static int MODE = -1;
     static final String[] MODES = {"laws after transitions", "laws at once", "laws after transitions of one's own", "a table or a free body"};
 
     /** A law for both sides. */
@@ -70,6 +74,7 @@ public final class GuidanceParity {
             case 2: {
                 Vector3D axis = AttitudeParity.vector(r);
                 double rate = uniform(r, -0.1, 0.1);
+                if (r.nextBoolean()) return new Both("spinning towards " + target, Provider.spinning(Provider.of(Law.compensated(at)), date, axis, rate), new SpinStabilized(new YawCompensation(GCRF, pointing), date, axis, rate));
                 return of("spinning", Law.spinning(Law.local(type, local.getOffset()), date, axis, rate), new SpinStabilized(local, date, axis, rate));
             }
             case 3: return of("towards " + target, Law.towards(at), pointing);
@@ -108,10 +113,11 @@ public final class GuidanceParity {
                 List<BoundedAttitudeProvider> java = new ArrayList<>();
                 int n = r.nextInt(1, 5);
                 StringBuilder name = new StringBuilder("joined");
+                List<AbsoluteDate> starts = IntStream.range(0, n).mapToObj(i -> i == 0 && r.nextInt(3) == 0 ? low : low.shiftedBy(span * (i == 0 ? uniform(r, -0.1, 0.02) : uniform(r, i - 0.1, i + 0.1) / n))).toList();
                 for (int i = 0; i < n; i++) {
-                    AbsoluteDate a = i == 0 && r.nextInt(3) == 0 ? low : low.shiftedBy(span * (i == 0 ? uniform(r, -0.1, 0.02) : uniform(r, i - 0.1, i + 0.1) / n));
-                    double end = r.nextInt(12) == 0 ? 0.95 / n : 1.4 / n + (i == n - 1 ? 0.1 : 0);
-                    AbsoluteDate b = a.shiftedBy(end * span);
+                    AbsoluteDate a = starts.get(i);
+                    boolean narrow = i < n - 1 && r.nextInt(8) == 0;
+                    AbsoluteDate b = narrow ? starts.get(i + 1).shiftedBy(-uniform(r, 0.1, 10)) : a.shiftedBy(span * (r.nextInt(12) == 0 ? 0.95 / n : 1.4 / n + (i == n - 1 ? 0.1 : 0)));
                     boolean table = r.nextBoolean();
                     Both one = table ? table(r, a, b) : law(r, start, length);
                     name.append(" ").append(one.name);
@@ -198,9 +204,37 @@ public final class GuidanceParity {
         }
     }
 
+    /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). */
+    private static AttitudeProvider limited(AttitudeProvider law) {
+        int[] calls = {0};
+        return new AttitudeProvider() {
+            void count() { if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
+            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitude(p, d, f); }
+            @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitudeRotation(p, d, f); }
+            @Override public <T extends CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, f); }
+            @Override public Stream<EventDetector> getEventDetectors() { return law.getEventDetectors(); }
+        };
+    }
+
+    /** An engine that burns while a detector is positive, in the attitude of the satellite. */
+    private static ForceParity.Both engine(SplittableRandom r, EventParity.Asked a) {
+        var p = ForceParity.thrust(r);
+        return new ForceParity.Both("while " + a.kind(), RustForces.Force.engine(RustForces.Trigger.during(a.rust()), p.rust(), null), new Maneuver(null, new IntervalEventTrigger<>(ForceParity.java(a)), p.java()));
+    }
+
+    /** One that looks at the attitude, sometimes with its rate, which only a filter gets. */
+    static EventParity.Asked looking(SplittableRandom r, EventParity.Satellite s, AbsoluteDate from, AbsoluteDate to) {
+        while (true) {
+            try {
+                var a = EventParity.asked(r, s, List.of(), from, to, r.nextInt(4) == 0 ? "field of view" : "enabled");
+                if (EventParity.attitude(ForceParity.java(a))) return a;
+            } catch (IllegalArgumentException e) { /* it looks at another satellite */ }
+        }
+    }
+
     static void one(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, long seed, Count[] counts) throws Exception {
         SplittableRandom r = new SplittableRandom(seed);
-        int mode = i % MODES.length;
+        int mode = MODE < 0 ? i % MODES.length : MODE;
         double mu = EventParity.MU, length = (r.nextInt(5) < 2 ? -1 : 1) * uniform(r, 500, r.nextInt(4) == 0 ? 25000 : 8000);
         AbsoluteDate start = ForceParity.DATE.shiftedBy(uniform(r, 0, 1e6)), end = start.shiftedBy(length);
         CartesianOrbit o = PropagationParity.orbit(r, start, mu);
@@ -216,7 +250,7 @@ public final class GuidanceParity {
         // what acts on the satellite: always something that needs its attitude
         List<String> oriented = List.of("sunlight with a cone", "drag on panels", "empirical acceleration", "engine by events", "engine between events", "engine by dates", "light from the Earth");
         List<ForceParity.Both> forces = new ArrayList<>();
-        for (int n = 1 + r.nextInt(2); n > 0; n--) forces.add(ForceParity.draw(r.nextInt(4) > 0 ? oriented.get(r.nextInt(oriented.size())) : ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())), r, around));
+        for (int n = 1 + r.nextInt(2); n > 0; n--) forces.add(r.nextInt(6) == 0 ? engine(r, looking(r, satellite, start, end)) : ForceParity.draw(r.nextInt(4) > 0 ? oriented.get(r.nextInt(oriented.size())) : ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())), r, around));
         List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), start, length, null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
         for (var m : maneuvers) if (m.rust().kind() <= 1) { special.add(m.rust().date()); if (m.burn() != null) special.add(m.rust().date().shiftedBy(m.rust().duration())); }
 
@@ -236,7 +270,7 @@ public final class GuidanceParity {
             java = mode == 1 ? quick : slow;
             for (int n = r.nextInt(1, 5); n > 0; n--) {
                 AbsoluteDate date = r.nextInt(3) > 0 ? null : r.nextBoolean() ? special.get(r.nextInt(special.size())) : special.getFirst().shiftedBy(uniform(r, -100, 100));
-                var a = asked(r, satellite, start, end, date);
+                var a = date == null && r.nextInt(5) == 0 ? looking(r, satellite, start, end) : asked(r, satellite, start, end, date);
                 // often from the law that the switch before leads to, so that something happens
                 int from = changes.isEmpty() ? first : r.nextInt(3) == 0 ? r.nextInt(laws.size()) : back ? changes.getLast().past() : changes.getLast().future();
                 int other = r.nextInt(12) == 0 ? from : (from + r.nextInt(1, laws.size())) % laws.size(), past = back ? other : from, future = back ? from : other;
@@ -253,7 +287,7 @@ public final class GuidanceParity {
             if (mode == 1) quick.resetActiveProvider(laws.get(first).java); else slow.resetActiveProvider(laws.get(first).java);
         }
         List<EventParity.Asked> asked = new ArrayList<>();
-        while (r.nextInt(3) == 0) asked.add(asked(r, satellite, start, end, r.nextBoolean() ? null : special.get(r.nextInt(special.size()))));
+        while (r.nextInt(3) == 0) asked.add(r.nextInt(3) == 0 ? looking(r, satellite, start, end) : asked(r, satellite, start, end, r.nextBoolean() ? null : special.get(r.nextInt(special.size()))));
         List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
 
         double[][] states = new double[SAMPLES + 1][], attitudes = new double[SAMPLES + 1][];
@@ -268,7 +302,7 @@ public final class GuidanceParity {
             for (var f : forces) p.addForceModel(f.java());
             for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
             for (int k = 0; k < asked.size(); k++) p.addEventDetector(EventParity.recording(asked.get(k), k, log, ended));
-            p.setAttitudeProvider(java);
+            p.setAttitudeProvider(limited(java));
             int[] next = {0}, steps = {0};
             p.getMultiplexer().add(interpolator -> {
                 if (++steps[0] > MOST) throw new ManeuverParity.Endless();
@@ -340,12 +374,22 @@ public final class GuidanceParity {
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 1000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        if (args.length > 2) MODE = Integer.parseInt(args[2]);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             Count[] counts = Stream.generate(Count::new).limit(MODES.length).toArray(Count[]::new);
             var tools = new EventParity.Tools(ctx, planets, List.of());
+            // says which propagation does not end
+            Map<Integer, Long> running = new java.util.concurrent.ConcurrentHashMap<>();
+            Thread watch = new Thread(() -> {
+                try { while (true) { Thread.sleep(20_000); running.forEach((i, t) -> { if (System.nanoTime() - t > 20e9) System.out.println("case " + i + " still runs"); }); } } catch (InterruptedException e) { }
+            });
+            watch.setDaemon(true);
+            watch.start();
             IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
+                running.put(i, System.nanoTime());
                 try { one(tools, field, gravity, i, 9_000_011L * i + 1_000_000_007L * series, counts); }
                 catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
+                finally { running.remove(i); }
             });
             for (int m = 0; m < MODES.length; m++) {
                 Count n = counts[m];

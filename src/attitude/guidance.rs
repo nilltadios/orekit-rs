@@ -218,7 +218,7 @@ impl<'a> Guide<'a> {
         let (p, v) = (before.position, before.velocity);
         self.watching.turned = Some(attitude.shifted(-d).rotation);
         self.watching.alone = Some(before.position_alone());
-        let g = self.watching.value(k, date.shifted(-d), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], a.map(|_| before.values[0]));
+        let g = self.watching.value(k, date.shifted(-d), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None);
         self.watching.alone = None;
         g
     }
@@ -248,7 +248,6 @@ impl<'a> Guide<'a> {
 
     fn add(&mut self, phase: Phase, date: Epoch) { if self.forward { self.line.add_after(phase, date); } else { self.line.add_before(phase, date); } }
 }
-
 
 #[cfg(test)]
 mod tests {

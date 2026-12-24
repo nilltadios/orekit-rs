@@ -263,7 +263,10 @@ impl Motion<'_, '_> {
     /// Turns the satellite for the function of an event as Orekit does, even if that does not look at the attitude; false if there is no attitude.
     fn turn_for(&mut self, event: usize, date: Epoch, y: &State) -> bool {
         let slope = self.slope;
-        let frozen = match self.watched(event) { Ok(k) => self.watching.as_ref().is_none_or(|w| w.frozen(k)), Err(_) => true };
+        let frozen = match self.watched(event) {
+            Ok(k) => self.watching.as_ref().is_none_or(|w| w.frozen(k)),
+            Err(event) => match self.source(event) { Source::More(_, i, k) => self.watchers[i].as_ref().is_none_or(|w| w.frozen(k)), _ => true },
+        };
         let Some(q) = self.guided(y, Some(&slope), |guide, orbit, world| if frozen { guide.rotation(date, orbit, world) } else { Some(guide.motion(date, orbit, world)?.rotation) }) else { return false };
         for w in self.watching.iter_mut().map(|w| &mut **w).chain(self.watchers.iter_mut().flatten()) { w.turned = Some(q); }
         true
@@ -404,6 +407,7 @@ impl Problem<7> for Motion<'_, '_> {
     }
     // elements that describe no orbit end the propagation, and so do laws without an attitude
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian || self.guide.is_some() }
+    fn failed(&self) -> bool { self.guide.is_some() && self.left_range }
     fn accepted(&mut self, step: &mut Step<7>) {
         if let Some(b) = &mut self.begins { b.push(step.t0); }
         let Some(mut recording) = self.recording.take() else { return };

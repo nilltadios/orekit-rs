@@ -50,7 +50,7 @@ fn motion(c: &mut Reader) -> Option<Motion> {
     Some(Motion::from_slice(&numbers))
 }
 
-/// 0 one of `ffi::attitudes` with the body it points at, 1 a table, 2 several laws one after the other, 3 without torque.
+/// 0 one of `ffi::attitudes` with the body it points at, 1 a table, 2 several laws one after the other, 3 without torque, 4 another one of these that turns about an axis.
 fn law(c: &mut Reader, ellipsoid: Ellipsoid, depth: u32) -> Option<Law> {
     if depth == 0 { return None; }
     Some(match c.int()? {
@@ -66,6 +66,7 @@ fn law(c: &mut Reader, ellipsoid: Ellipsoid, depth: u32) -> Option<Law> {
             let mut axis = || Some((c.double()?, c.vector()?));
             Law::Free(TorqueFree::new(start, motion, [axis()?, axis()?, axis()?])?)
         }
+        4 => Law::Spinning { base: Box::new(law(c, ellipsoid, depth - 1)?), start: c.date()?, axis: c.vector()?, rate: c.double()? },
         _ => return None,
     })
 }

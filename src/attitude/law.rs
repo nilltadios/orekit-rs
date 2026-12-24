@@ -110,10 +110,6 @@ impl Law {
                 let (s, q) = (around.satellite()?, around.earth().rotation);
                 target.pointing(s.position, s.velocity, q)?
             }
-            Self::Celestial { body, sky, pointing, phasing } => {
-                let s = around.satellite()?;
-                Rotation::aligning([around.body(*body)?.position - s.position, *sky], [*pointing, *phasing])
-            }
             Self::Aligned { ellipsoid, axes, directions } => {
                 let (sun, s, q) = (sun_for(directions, around)?.position, around.satellite()?, around.earth().rotation);
                 Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)

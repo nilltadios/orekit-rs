@@ -47,6 +47,8 @@ pub trait Problem<const N: usize> {
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
     /// Points that serve only output or a rejected step are skipped otherwise.
     fn every_point(&self) -> bool { false }
+    /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
+    fn failed(&self) -> bool { false }
     /// Called with each step that is accepted, before the output inside it.
     fn accepted(&mut self, _step: &mut Step<N>) {}
 }
@@ -87,6 +89,7 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
         self.show(at);
         self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)
     }
+    fn failed(&self) -> bool { self.problem.failed() }
 }
 
 impl<const N: usize, P: Problem<N>> Stretch<'_, N, P> {
@@ -340,6 +343,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
+    fn failed(&self) -> bool { self.problem.failed() }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }
 
