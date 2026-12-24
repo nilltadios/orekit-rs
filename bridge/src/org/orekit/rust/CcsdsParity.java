@@ -692,7 +692,7 @@ public final class CcsdsParity {
         return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    /** A trajectory with elements of some type and covariances of the same type. */
+    /** A trajectory with elements of some type and covariances of the same type, and manoeuvres. */
     static Input orbits(OrbitElementsType type) {
         int n = type.getUnits().size();
         StringBuilder s = new StringBuilder("CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nTIME_SYSTEM = " + one(List.of("UTC", "TAI", "TDB"))
@@ -717,6 +717,11 @@ public final class CcsdsParity {
             for (int i = 0; i < 3; i++) s.append(10 * i).append(random.doubles(values, -1, 1).mapToObj(v -> " " + v).collect(Collectors.joining())).append('\n');
             s.append("COV_STOP\n");
         }
+        s.append("MAN_START\nMAN_ID = M\nMAN_DEVICE_ID = THR_01\nMAN_REF_FRAME = RSW_ROTATING\nMAN_COMPOSITION = TIME_ABSOLUTE,MAN_DURA,DV_X,DV_Y,DV_Z\nMAN_UNITS = [s,km/s,km/s,km/s]\n");
+        // where the zero before the seconds ends
+        for (String seconds : List.of("00", "09.999999999999998", "10", "10.000000000000002", "" + random.nextDouble(10, 60)))
+            s.append("2017-01-01T00:00:" + seconds + " " + random.nextDouble(100) + random.doubles(3, -1, 1).mapToObj(v -> " " + v).collect(Collectors.joining()) + "\n");
+        s.append("MAN_STOP\n");
         return new Input(Kind.OCM, "made-up", s.toString().getBytes(StandardCharsets.UTF_8));
     }
 
