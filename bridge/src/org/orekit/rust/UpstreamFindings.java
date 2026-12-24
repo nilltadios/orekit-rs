@@ -3904,6 +3904,48 @@ public final class UpstreamFindings {
         System.out.printf("F258 Brouwer-Lyddane from mean elements, inclination below 0.5 degrees: %d orbits propagated without matrices, %d of them fail with matrices%n", plain, failed);
     }
 
+    /** NEW-1 to NEW-3: memories of a frame, interpolated frames below fixed ones, and velocities at another date. */
+    static void treeOfFrames() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2012, 7, 1, 3, 4, 5.678, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5300, 5300)), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        Frame mod = FramesFactory.getMOD(IERSConventions.IERS_2010);
+        int differ = 0;
+        for (int i = 0; i < 1000; i++) {
+            Frame copy = new Frame(gcrf, mod.getTransformProvider(), "copy");
+            AbsoluteDate t = date.shiftedBy(17.3 * i);
+            Rotation without = copy.getStaticTransformTo(gcrf, t).getRotation();
+            copy.setPeerCaching(gcrf, 10);
+            Rotation with = copy.getStaticTransformTo(gcrf, t).getRotation();
+            if (without.getQ0() != with.getQ0() || without.getQ1() != with.getQ1() || without.getQ2() != with.getQ2() || without.getQ3() != with.getQ3()) differ++;
+        }
+        System.out.println("NEW-1 with its parent as peer, the static transform from MOD has other bits at " + differ + " of 1000 dates");
+
+        var updatable = new UpdatableFrame(gcrf, new Transform(date, new Vector3D(1, 0, 0)), "updatable");
+        var below = new Frame(updatable, Transform.IDENTITY, "below");
+        below.setPeerCaching(gcrf, 10);
+        Vector3D before = below.getTransformTo(gcrf, date).getTranslation();
+        updatable.updateTransform(gcrf, updatable, new Transform(date, new Vector3D(5, 0, 0)), date);
+        System.out.println("NEW-1 origin of a frame with a peer: " + before + "; after its parent was moved: " + below.getTransformTo(gcrf, date).getTranslation() + ", one second later "
+            + below.getTransformTo(gcrf, date.shiftedBy(1)).getTranslation() + ", in the other direction " + gcrf.getTransformTo(below, date).getTranslation());
+
+        for (boolean shifting : new boolean[] {false, true}) {
+            TransformProvider raw = new FixedTransformProvider(new Transform(date, new Vector3D(1, 0, 0)));
+            TransformProvider around = shifting ? new ShiftingTransformProvider(raw, CartesianDerivativesFilter.USE_PVA, AngularDerivativesFilter.USE_RRA, 4, 60, 10, 1e6, 1e5)
+                : new InterpolatingTransformProvider(raw, CartesianDerivativesFilter.USE_PVA, AngularDerivativesFilter.USE_RRA, 4, 60, 10, 1e6, 1e5);
+            String result;
+            try { result = around.getTransform(date.shiftedBy(1000)).getTranslation().toString(); } catch (org.orekit.errors.OrekitException e) { result = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+            System.out.println("NEW-2 " + around.getClass().getSimpleName() + " around a FixedTransformProvider, 1000 s after the date of its transform: " + result);
+        }
+
+        Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        for (double dt : new double[] {0, 60, 3000}) {
+            AbsoluteDate t = date.shiftedBy(dt);
+            System.out.println("NEW-3 velocity in ITRF " + dt + " s after the date of an orbit: Orbit.getVelocity differs from Orbit.getPVCoordinates by "
+                + Vector3D.distance(orbit.getVelocity(t, itrf), orbit.getPVCoordinates(t, itrf).getVelocity()) + " m/s");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -3996,6 +4038,7 @@ public final class UpstreamFindings {
         changedStates();
         matricesOfChangedStates();
         effectsAndParts();
+        treeOfFrames();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

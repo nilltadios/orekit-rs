@@ -17,6 +17,19 @@ memory. Java Orekit (`$OREKIT_REPO`, see `tools/env.sh`) is the reference and is
   On a branch, number new findings `NEW-1`, `NEW-2`, …; the merge gives them their numbers. Single letters are not safe: `C1`
   and `E1` are also gravity coefficients, satellites and signals.
 
+## Frames of any kind
+
+Code that needs a frame other than one fixed kind takes a `&frames::Tree` and `Frame`s of it. The caller makes the tree, which borrows the Earth orientation (`Tree::earth`) and the ephemeris (`Tree::body`); there is
+no global one. Frames are small numbers, valid only for their tree. Asking needs `&Tree`, so many threads can do it; adding a frame needs `&mut Tree`.
+
+- `tree.position`, `position_velocity`, `state`, `orbit` and `attitude` take what is given in one frame to another at a date. `tree.transform::<StaticTransform | Transform | FullTransform>(from, to, date)` gives the
+  change itself. The kind counts: Orekit's three kinds differ in the last bits, so use the one that Orekit uses at that place.
+- `fixed` and `hang` put frames below others; a `Provider` is anything that gives a change for a date, also a closure `|date| -> FullTransform`. `station`, `orbital`, `centered` and `turned` are ready-made; a `Mover` is a motion
+  given in some frame of the tree, such as a propagation. Results along such a way are only the same as Orekit's if the frames hang below the same parents as there.
+- `Level` is what a kind of change must offer to be put together along the way (`between` in `src/frames/transform.rs`). Changes with derivatives by date or parameters fit in as one more `Level`, with one more method of
+  `Provider`.
+- Known frames that a hot loop needs all the time keep their direct functions in `src/frames` and `src/bodies`, which skip the walk through the tree and never allocate.
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
