@@ -2424,6 +2424,62 @@ public final class UpstreamFindings {
         System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
     }
 
+    static void modelMatrices() {
+        KeplerianOrbit k = orbit(0.02, 1.1, 1, 0.7);
+        CartesianOrbit o = new CartesianOrbit(k);
+        AbsoluteDate end = o.getDate().shiftedBy(6000);
+        RealMatrix twice = MatrixUtils.createRealIdentityMatrix(6).scalarMultiply(2);
+        for (RealMatrix first : new RealMatrix[] {null, twice}) {
+            NumericalPropagator num = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 100, 1e-6, 1e-9));
+            num.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            num.setInitialState(new SpacecraftState(o));
+            for (AbstractPropagator p : new AbstractPropagator[] {num, new KeplerianPropagator(o)}) {
+                MatricesHarvester h = p.setupMatricesComputation("stm", first, null);
+                System.out.printf("NEW-1 matrix at the start %s, %s: dx/dx0 after 6,000 s is %.6f%n", first == null ? "not given" : "given as twice the identity", p.getClass().getSimpleName(),
+                    h.getStateTransitionMatrix(p.propagate(end)).getEntry(0, 0));
+            }
+        }
+        for (PropagationType type : PropagationType.values()) for (boolean circular : new boolean[] {false, true}) {
+            java.util.function.Function<Orbit, AbstractPropagator> model = x -> circular ? eckstein(x, type, 1) : brouwer(x, type, 1, 1e-13);
+            AbstractPropagator p = model.apply(o);
+            RealMatrix m = p.setupMatricesComputation("stm", null, null).getStateTransitionMatrix(p.propagate(end));
+            double worst = 0;
+            for (int j = 0; j < 6; j++) {
+                double h = j < 3 ? 10 : 0.01;
+                double[][] y = new double[2][];
+                for (int side = 0; side < 2; side++) {
+                    double[] x = KeplerParity.state(o.getPVCoordinates());
+                    x[j] += side == 0 ? h : -h;
+                    y[side] = KeplerParity.state(model.apply(new CartesianOrbit(new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])),
+                        o.getFrame(), o.getDate(), o.getMu())).propagate(end).getPVCoordinates());
+                }
+                double size = 0, off = 0;
+                for (int i = 0; i < 3; i++) {
+                    size = Math.max(size, Math.abs(m.getEntry(i, j)));
+                    off = Math.max(off, Math.abs(m.getEntry(i, j) - (y[0][i] - y[1][i]) / (2 * h)));
+                }
+                worst = Math.max(worst, off / size);
+            }
+            System.out.printf("NEW-2 %s from %s elements: derivatives of the position after 6,000 s differ from differences by up to %.1g of the largest%n",
+                p.getClass().getSimpleName(), type.toString().toLowerCase(), worst);
+        }
+        SplittableRandom r = new SplittableRandom(1);
+        int plain = 0, failed = 0;
+        for (int i = 0; i < 200; i++) {
+            BrouwerLyddanePropagator p = brouwer(orbit(0.8 * r.nextDouble(), Math.toRadians(0.5 * r.nextDouble()), 6 * r.nextDouble(), 6 * r.nextDouble()), PropagationType.MEAN, 1, 1e-13);
+            p.propagateOrbit(end).getPosition();
+            plain++;
+            MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+            AbsoluteDate start = p.getInitialState().getDate();
+            double before = h.getStateTransitionMatrix(p.propagate(start)).getEntry(0, 0);
+            try { p.propagate(end); }
+            catch (OrekitException e) {
+                if (failed++ == 0) System.out.println("NEW-3 dx/dx0 at the start " + before + "; 6,000 s later: " + e.getMessage() + "; at the start again " + h.getStateTransitionMatrix(p.propagate(start)).getEntry(0, 0));
+            }
+        }
+        System.out.printf("NEW-2 Brouwer-Lyddane from mean elements, inclination below 0.5 degrees: %d orbits propagated without matrices, %d of them fail with matrices%n", plain, failed);
+    }
+
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
@@ -2479,6 +2535,7 @@ public final class UpstreamFindings {
         multipleShooting();
         rotatingPartials();
         tiles();
+        modelMatrices();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

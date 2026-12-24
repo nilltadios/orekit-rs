@@ -4,6 +4,7 @@ pub(crate) mod cartesian;
 mod circular;
 mod equinoctial;
 mod keplerian_partials;
+pub(crate) mod smooth;
 pub mod walker;
 pub use circular::Circular;
 pub use equinoctial::Equinoctial;

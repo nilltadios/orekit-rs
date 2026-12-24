@@ -26,6 +26,8 @@ propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations 
 propagation: AbstractMatricesHarvester=.5
 propagation/covariance: StateCovariance=.6
 propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
+  AbstractAnalyticalMatricesHarvester=.6 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5
+  KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
 propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils
 attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6

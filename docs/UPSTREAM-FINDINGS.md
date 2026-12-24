@@ -43,8 +43,20 @@ F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: t
 F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
+NEW-1 to NEW-3 are about state transition matrices of orbit models: the port copies NEW-2 and NEW-3, and always starts from the identity (NEW-1).
 
 ## Affects results
+
+**NEW-1. State transition matrices of the analytical models ignore the matrix they should start from.** `setupMatricesComputation` takes
+an initial matrix. With twice the identity, the derivative of x by x at the start is -2.698688 after 6,000 s from `NumericalPropagator` and
+-1.349344 from `KeplerianPropagator`, the same as with the identity. `AbstractAnalyticalMatricesHarvester.setReferenceState` sets the matrix
+to zero before it adds the derivatives. The same class serves the other analytical propagators.
+
+**NEW-2. State transition matrices of Brouwer-Lyddane and Eckstein-Hechler are wrong if the propagator was made from mean elements.** For
+an orbit at 830 km with an eccentricity of 0.02, the derivatives of the position after 6,000 s differ from differences by up to 2 % (Brouwer-Lyddane)
+and 4 % (Eckstein-Hechler) of the largest one; for a propagator made from osculating elements it is 1e-9. The gradient converters
+take the initial orbit for an osculating one in both cases. They then look for mean elements that nobody needs, which can fail: of 200 mean orbits with
+an inclination below 0.5 degrees, all can be propagated, and 7 of them no longer when matrices are asked for.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
@@ -739,6 +751,10 @@ y = 343.8 mas in 2024. The IERS web
 pages say that updated chapters 6 and 7 replace the mean pole by a secular pole, and also that these updates are working
 versions, not an approved edition. The new formula was not checked here, so the size of the difference is not known.
 Sources: https://iers-conventions.obspm.fr/chapter7.php and https://iers-conventions.obspm.fr/conventions_versions.php
+
+**NEW-3. After a failure, state transition matrices of the analytical models are zero.** For one of the orbits of NEW-2 without mean elements the
+derivative of x by x is 1 at the start; the propagation over 6,000 s ends in an exception, as it should; after that, the derivative at the
+start is 0, without a warning. `setReferenceState` clears the matrix first and remembers the new date last.
 
 **F17. `FixedPointConverter` reports one iteration too many when it fails:** "after 201 iterations" with a limit of 200.
 

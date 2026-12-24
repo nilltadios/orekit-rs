@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, and of the matrices of orbit models notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -17,6 +17,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
+  [[ $test == Matrices ]] && cases=400
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -561,4 +562,25 @@ try Walker $m "spread * f64::from(to.plane.wrapping_sub(from.plane)) / f64::from
 try Walker $m "Pattern::Star => PI" "Pattern::Star => 2.0 * PI"
 try Walker src/orbits.rs "let (p, v) = k.position_velocity(mu);
         Some((k, [p, v]))" "Some((k, [p, v]))"
+m=src/analytical/partials/mod.rs
+try Matrices $m "tolerance: 1.0e-13, .." "tolerance: 1.0e-11, .."
+try Matrices $m "let a = r / (-r * v2 / mu).plus(2.0);" ""
+try Matrices $m "if date != last {" "if date != last || date == start.date {"
+try Matrices $m "let Some([p, v]) = state(dt) else { (*out, rows) = ([[f64::NAN; N]; 6], [[0.0; N]; 6]); continue };" "let Some([p, v]) = state(dt) else { *out = [[f64::NAN; N]; 6]; continue };"
+try Matrices $m "fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }" "fn over_plain(self, b: f64) -> Self { Self(self.0 / b) }"
+try Matrices $m "Self(self.0 * b.0.inverse())" "Self(self.0 / b.0)"
+try Matrices $m "if N == 7 { Gradient::variable(6, m2) } else { number(m2) }" "number(m2)"
+try Matrices $m "let (s, c) = if h.v == 0.0 { node.sin_cos() } else { (hy / h, hx / h) };" "let (s, c) = node.sin_cos();"
+try Matrices $m "let sigma = p.dot(v) / mu.sqrt();" "let sigma = p.dot(v) * mu.sqrt().inverse();"
+try Matrices src/orbits/smooth.rs "const LARGEST: f64 = 1.0e3;" "const LARGEST: f64 = 1.0e2;"
+m=src/analytical/partials/brouwer_lyddane.rs
+try Matrices $m "let w22 = over(open * ecf.plus(2.0), n2);" "let w22 = open * ecf.plus(2.0) / n2;"
+try Matrices $m "if self.i_long[0].v.is_finite() { i1 = i1 + c2g * self.i_long[0]; }" "i1 = i1 + c2g * self.i_long[0];"
+try Matrices $m ".at_most(MAX_ECCENTRICITY)" ""
+try Matrices $m ".at_least(0.0)" ""
+try Matrices $m "(self.rates[0] + one) * turn" "(self.rates[0] * turn + turn)"
+m=src/analytical/partials/eckstein_hechler.rs
+try Matrices $m "Self { v: self.v * b.v, d: Gradient::combine([self.d, self.v], [b.v, b.d]) }" "Self { v: self.v * b.v, d: self.d * b.v + self.v * b.d }"
+try Matrices $m "d: self.d / (s * 2.0)" "d: self.d * (s * 2.0).inverse()"
+try Matrices $m "shift.v.v.abs() > 1.0e-12" "shift.v.v.abs() > 1.0e-9"
 exit $missed
