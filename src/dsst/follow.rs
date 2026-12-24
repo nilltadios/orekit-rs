@@ -1,6 +1,6 @@
 //! Mean orbits with derivatives past the dates of measurements, as Orekit follows them in batch least squares.
 use super::osculating::{converted, SEARCH};
-use super::{first, wide, Averaged, Kind, Motion, Orbit, State, FIXED, Surface};
+use super::{first, wide, Averaged, Kind, Motion, Orbit, State, FIXED};
 use crate::math::matrix::Matrix6;
 use crate::propagation::{integrate, Failure, Parameter, Steps};
 use crate::time::Epoch;
@@ -24,8 +24,6 @@ impl Passing<'_> {
 impl<'a> Averaged<'a> {
     pub(crate) fn mu(&self) -> f64 { self.forces.mu }
 
-    fn undecided(&self) -> bool { self.surface.iter().any(Surface::undecided) }
-
     /// Goes from `start` to the first of the `ends` and then past all dates `wanted` to the other. `state` is of the `given` kind, `output` gets the other one.
     /// The equations come back as they are then: Orekit keeps what was decided about sunlight, drag and other bodies for the next time.
     #[allow(clippy::too_many_arguments)]
@@ -39,10 +37,6 @@ impl<'a> Averaged<'a> {
         let short = kind == Kind::Osculating;
         // changes start from none
         let mut y: [f64; N] = std::array::from_fn(|i| if i < 7 { state[i] } else if i < FIXED && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
-        if given == Kind::Osculating && self.undecided() {
-            // Orekit converts it several times, and only the first time decides about the quadratures
-            self = converted(self, start, Orbit::mean(state), state[6], SEARCH).ok_or(Failure::Singular)?.1;
-        }
         for (end, wanted) in [(ends[0], &[][..]), (ends[1], wanted)] {
             if start == end { continue; }
             let mut mean = Orbit::mean(&first(&y));

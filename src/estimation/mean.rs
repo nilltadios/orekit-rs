@@ -149,9 +149,8 @@ impl MeanFilter<'_> {
             step.set(&values);
             true
         }).map_err(Unfit::Propagation)?;
-        // Orekit scales the difference and back
-        for (x, g) in values.iter_mut().zip(known) { *x = g.at((*x - g.value) / g.scale); }
         if let Some(e) = failed { return Err(e); }
+        // Orekit scales the difference and back; parameters have scales that are powers of two and stay as they are
         let found = std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i]));
         self.ellipse(found).map(|_| (date, found, values))
     }
