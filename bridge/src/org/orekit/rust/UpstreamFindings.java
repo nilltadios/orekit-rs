@@ -2469,6 +2469,22 @@ public final class UpstreamFindings {
         }
     }
 
+    static void encounterFrames() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        Frame gcrf = FramesFactory.getGCRF();
+        Vector3D p = new Vector3D(7e6, 1e5, 2e5), v = new Vector3D(100, 5000, 5600);
+        CartesianOrbit first = new CartesianOrbit(new PVCoordinates(p, v), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        CartesianOrbit second = new CartesianOrbit(new PVCoordinates(p.add(new Vector3D(20, 10, 5)), new Vector3D(-300, 5200, -5300)), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        var covariance = new org.orekit.propagation.covariance.StateCovariance(MatrixUtils.createRealDiagonalMatrix(new double[] {100, 10000, 400, 1e-4, 1e-4, 1e-4}), date, LOFType.QSW_INERTIAL);
+        for (Frame frame : List.of(gcrf, FramesFactory.getEME2000(), FramesFactory.getTOD(IERSConventions.IERS_2010, true), FramesFactory.getEcliptic(IERSConventions.IERS_2010))) {
+            CartesianOrbit same = new CartesianOrbit(second.getPVCoordinates(frame), frame, date, second.getMu());
+            var encounter = new org.orekit.ssa.collision.shorttermencounter.probability.twod.ShortTermEncounter2DDefinition(first, covariance, same, covariance, 5);
+            System.out.printf("NEW-7 second orbit in %s: distance %.6f m, in the plane %.6f m; duration %.9f s; probability %.9e%n", frame, encounter.computeMissDistance(),
+                encounter.computeOtherPositionInCollisionPlane().getNorm(), encounter.computeCoppolaEncounterDuration(),
+                new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005().compute(encounter).getValue());
+        }
+    }
+
     static void modelMatrices() {
         KeplerianOrbit k = orbit(0.02, 1.1, 1, 0.7);
         CartesianOrbit o = new CartesianOrbit(k);
@@ -2583,6 +2599,7 @@ public final class UpstreamFindings {
         modelMatrices();
         tleMatrices();
         gnssMatrices();
+        encounterFrames();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

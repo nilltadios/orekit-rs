@@ -32,18 +32,14 @@ type Corrections<T> = [T; 12];
 pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
     const { assert!(N == 6 || N == 6 + PARAMETERS) };
     let (date, down) = (message.toe.date, frame.below_gcrf());
-    let to_inertial = |date: Epoch| {
-        let up = earth.gcrf_to_itrf(date, None).inverse();
-        down.map_or(up, |down| up.then(&down))
-    };
-    let back = to_inertial(date);
+    let back = frame.from_earth(earth, date);
     let [x, y, z, vx, vy, vz] = message.states(Lanes([0.0]))[0];
     let (position, velocity) = back.position_velocity(Vector3::new(x, y, z), Vector3::new(vx, vy, vz));
     let start = Start { date, position, velocity, mu: message.system.mu() };
     let elements = elements(message, start.state::<N>(), Frozen::new(earth.gcrf_to_itrf(date, None), down))?;
     let corrections = message.corrections(|i, v| if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
     rows(&start, dates, out, |dt| {
-        let state = turn(&to_inertial(date.shifted(dt)), fixed(message, elements, &corrections, dt));
+        let state = turn(&frame.from_earth(earth, date.shifted(dt)), fixed(message, elements, &corrections, dt));
         Some(state.map(Triple))
     });
     Ok(())
@@ -51,10 +47,8 @@ pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Ea
 
 /// The derivatives of position and velocity at the reference date by the six elements of the message.
 pub fn by_elements(message: &Broadcast, frame: Inertial, earth: &Earth) -> Rows<6> {
-    let up = earth.gcrf_to_itrf(message.toe.date, None).inverse();
-    let spin = frame.below_gcrf().map_or(up, |down| up.then(&down));
     let elements = from_fn(|i| Gradient::variable(i, message.elements[i]));
-    let [p, v] = turn(&spin, fixed(message, elements, &message.corrections(|_, v| number(v)), 0.0));
+    let [p, v] = turn(&frame.from_earth(earth, message.toe.date), fixed(message, elements, &message.corrections(|_, v| number(v)), 0.0));
     from_fn(|i| if i < 3 { p[i] } else { v[i - 3] }.d)
 }
 
@@ -62,6 +56,12 @@ impl Inertial {
     /// The way from GCRF.
     fn below_gcrf(self) -> Option<Spin> {
         match self { Self::Gcrf => None, Self::Eme2000 => Some(Spin { rotation: gcrf_to_eme2000(), rate: Vector3::ZERO }) }
+    }
+
+    /// The way from the Earth-fixed frame.
+    pub(crate) fn from_earth(self, earth: &Earth, date: Epoch) -> Spin {
+        let up = earth.gcrf_to_itrf(date, None).inverse();
+        self.below_gcrf().map_or(up, |down| up.then(&down))
     }
 }
 
@@ -282,8 +282,7 @@ mod tests {
             matrices(&message, frame, &earth, &[toe.date, date], &mut out).unwrap();
             matrices(&message, frame, &earth, &[toe.date, date], &mut narrow).unwrap();
             let start = by_elements(&message, frame, &earth);
-            let up = earth.gcrf_to_itrf(date, None).inverse();
-            let spin = frame.below_gcrf().map_or(up, |down| up.then(&down));
+            let spin = frame.from_earth(&earth, date);
             let position = |m: Broadcast| { let [x, y, z, ..] = m.states(Lanes([5000.0]))[0]; spin.position(Vector3::new(x, y, z)) };
             let check = |found: [f64; 3], change: &dyn Fn(&mut Broadcast, f64), h: f64| {
                 let [mut above, mut below] = [message; 2];

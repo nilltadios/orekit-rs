@@ -42,10 +42,7 @@ public final class RustMatrices {
         int n = orbits.size();
         if (dates.byteSize() < 16 * n * m || out.byteSize() < 48L * (drag ? 7 : 6) * n * m) throw new IllegalArgumentException("buffer too small");
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = arena.allocate(80L * n, 8), status = arena.allocate(JAVA_INT, n), f = arena.allocate(JAVA_DOUBLE, 7);
-            f.setAtIndex(JAVA_DOUBLE, 0, field.radius);
-            f.setAtIndex(JAVA_DOUBLE, 1, field.mu);
-            for (int i = 0; i < field.c.length; i++) f.setAtIndex(JAVA_DOUBLE, 2 + i, field.c[i]);
+            MemorySegment in = arena.allocate(80L * n, 8), status = arena.allocate(JAVA_INT, n), f = write(arena, field);
             for (int i = 0; i < n; i++) {
                 Orbit o = orbits.get(i);
                 put(in, i, o.getPVCoordinates(), o.getMu(), m2 == null ? 0 : m2[i], o.getDate());
@@ -94,7 +91,15 @@ public final class RustMatrices {
         catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    private static RustAnalytical.Status[] status(MemorySegment numbers) {
+    static MemorySegment write(Arena arena, Field field) {
+        MemorySegment f = arena.allocate(JAVA_DOUBLE, 7);
+        f.setAtIndex(JAVA_DOUBLE, 0, field.radius);
+        f.setAtIndex(JAVA_DOUBLE, 1, field.mu);
+        for (int i = 0; i < field.c.length; i++) f.setAtIndex(JAVA_DOUBLE, 2 + i, field.c[i]);
+        return f;
+    }
+
+    static RustAnalytical.Status[] status(MemorySegment numbers) {
         return numbers.elements(JAVA_INT).map(s -> RustAnalytical.Status.values()[s.get(JAVA_INT, 0)]).toArray(RustAnalytical.Status[]::new);
     }
 

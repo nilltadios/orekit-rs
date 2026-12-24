@@ -111,10 +111,10 @@ pub unsafe extern "C" fn orekit_rs_gnss_element_matrices(ctx: &Context, n: usize
     0
 }
 
-fn inertial(eme2000: i32) -> Inertial { if eme2000 != 0 { Inertial::Eme2000 } else { Inertial::Gcrf } }
+pub(super) fn inertial(eme2000: i32) -> Inertial { if eme2000 != 0 { Inertial::Eme2000 } else { Inertial::Gcrf } }
 
 /// Calls `one` with every item, its `m` dates, and their places in `out`.
-fn all<T: Sync, const N: usize>(items: &[T], dates: &[Epoch], m: usize, out: &mut [Rows<N>], status: &mut [i32], threads: usize,
+pub(super) fn all<T: Sync, const N: usize>(items: &[T], dates: &[Epoch], m: usize, out: &mut [Rows<N>], status: &mut [i32], threads: usize,
     one: impl Fn(&T, &[Epoch], &mut [Rows<N>]) -> Result<(), Rejected> + Sync) {
     if m == 0 { return; }
     let mut parts: Vec<_> = out.chunks_mut(m).zip(status).collect();

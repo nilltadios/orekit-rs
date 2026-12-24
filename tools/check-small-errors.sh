@@ -20,6 +20,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Matrices ]] && cases=400
   [[ $test == TleMatrices ]] && cases=100
   [[ $test == GnssMatrices ]] && cases=6
+  [[ $test == Covariance ]] && cases=60
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -148,6 +149,17 @@ try Collision $m "(b * b).sqrt() }, d);" "(b * b).sqrt() }, d * (1.0 + f64::EPSI
 try Collision $m "atan(r - sign * (1.0 + pow(r, 2.0)).sqrt())" "atan(r - sign * (1.0 + r * r).sqrt() * (1.0 + f64::EPSILON))"
 try Collision $m "Representation::Inertial(_) => *second.covariance," "Representation::Inertial(Variables::Cartesian) => *second.covariance,"
 try Collision $m "mean + ((upper - mean)" "mean - ((upper - mean)"
+try Collision $m "REACH: f64 = 5.864" "REACH: f64 = 5.865"
+try Collision $m "c[2][2] - dot(slope, cross)" "c[2][2] + dot(slope, cross)"
+try Collision $m "(1.0 + steep).sqrt() + steep.sqrt()" "(1.0 + steep).sqrt() - steep.sqrt()"
+try Collision $m "let slope = [dot(cross, first?), dot(cross, second?)];" "let slope = [dot(cross, second?), dot(cross, first?)];"
+try Collision $m "plane[0][0].abs() >= SINGULAR && plane[1][1].abs() >= SINGULAR" "true"
+try Collision $m "cross.abs() > zero" "cross.abs() > ZERO"
+try Collision $m "2 * points + 1 > u64::from(evaluations)" "2 * points > u64::from(evaluations)"
+try Collision $m "xx.abs() < SINGULAR ||" "xx < SINGULAR ||"
+try Collision $m "[0.0 + c * x + s * y," "[c * x + s * y,"
+try Collision $m "Some(EarthFrame::ItrfEquinox)" "Some(EarthFrame::Itrf)"
+try Collision $m "&& !center.known" "&& center.known"
 m=src/math/special.rs
 try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
 try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
@@ -628,4 +640,18 @@ try GnssMatrices $m "[x.d[i], x.v, y.d[i], y.v]" "[x.d[i], x.v, y.d[i], x.v]"
 try GnssMatrices $m "self.chain(s, (s + s).inverse())" "self.chain(s, s.inverse())"
 m=src/analytical/partials/mod.rs
 try GnssMatrices $m "if date != last {" "if date != last || date == start.date {"
+m=src/covariance/along.rs
+try Covariance $m "(Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind)," ""
+try Covariance $m "Vector3::PLUS_K.angle(self.position.cross(self.velocity))" "2.0 * q.hx.hypot(q.hy).atan()"
+try Covariance $m "check(&k).ok()?;" ""
+try Covariance $m "orbit.convert(&orbit.convert(&propagate(&first?, transition), CARTESIAN, r.about)?, r.about, r.to)" "orbit.convert(&propagate(&first?, transition), CARTESIAN, r.to)"
+try Covariance $m "Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric)?)" "Own::Cartesian(None)"
+try Covariance $m "converted(Equinoctial::from_keplerian(&k, Anomaly::True), mu, kind)" "variables.jacobian_from_cartesian(p, v, mu)?"
+try Covariance $m "Orbit::of(k, Own::Keplerian(k), field.mu)" "Orbit::of(k, Own::Keplerian(k), start.mu)"
+try Covariance $m "let c = c.shifted(mu, dt);" "let c = c.shifted(mu, dt * (1.0 + f64::EPSILON));"
+try Covariance $m "Orbit::cartesian(p, v, tle::MU)" "Orbit::cartesian(p, v, 3.986004418e14)"
+try Covariance $m "(Own::Circular(c), Variables::Circular(kind)) => c.jacobian(kind, mu, p, v).matrix()," ""
+m=src/orbits/circular.rs
+try Covariance $m "let i = 2.0 * atan((q.hx * q.hx + q.hy * q.hy).sqrt());" "let i = 2.0 * atan(q.hx.hypot(q.hy)) * (1.0 + f64::EPSILON);"
+try Covariance $m "Self { longitude: c.angle(Anomaly::True) + c.node, kind: Anomaly::True," "Self { longitude: c.angle(Anomaly::Mean) + c.node, kind: Anomaly::Mean,"
 exit $missed
