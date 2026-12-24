@@ -267,8 +267,16 @@ public final class UtilitiesParity {
             if (kind == 3) shape[1] *= Math.pow(10, -8 * r.nextDouble());
             double low = -3 * r.nextDouble(), high = 3 * r.nextDouble();
             if (r.nextInt(20) == 0) { if (r.nextBoolean()) low = shape[way == 2 ? 3 : 0]; else high = shape[way == 2 ? 3 : 0]; }
+            // one end stays in place for more than 32 steps
+            boolean slow = kind == 1 && r.nextInt(4) == 0;
+            if (slow) {
+                boolean up = r.nextBoolean();
+                shape[0] = (up ? 1 : -1) * Math.pow(10, -20 - 200 * r.nextDouble());
+                if (up) low = 0; else high = 0;
+            }
             double[] limits = {low, high};
             double[] accuracy = {way == 2 ? 0.01 + r.nextDouble() : r.nextInt(8) == 0 ? 0 : Math.pow(10, -16 * r.nextDouble()), r.nextInt(3) == 0 ? 0 : Math.pow(10, -16 * r.nextDouble()), r.nextInt(3) == 0 ? 0 : Math.pow(10, -18 * r.nextDouble())};
+            if (slow) Arrays.fill(accuracy, way == 2 ? accuracy[0] : 0);
             UnivariateFunction f = x -> switch (kind) {
                 case 0 -> shape[0] + x * (shape[1] + x * (shape[2] + x * shape[3]));
                 case 1 -> x < shape[0] ? shape[1] : shape[2];

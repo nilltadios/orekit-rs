@@ -132,6 +132,13 @@ public final class UpstreamFindings {
         try {
             System.out.println("F10   C20 five years after the last interval: " + gravity(head + c20).onDate(quarter.shiftedBy(15 * Constants.JULIAN_YEAR)).getRawCnm(2, 0));
         } catch (RuntimeException e) { System.out.println("F10   C20 five years after the last interval: " + e); }
+        // C20 with one value until 2005 and another one afterwards, and a trend of 0 from 2003 to 2005
+        String first = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\n", second = "gfct 2 0 -4.9e-4 0 20050101.0000 20100101.0000\n", trend = "trnd 2 0 0.0 0 20030101.0000 20050101.0000\n";
+        for (String body : new String[] {first + second, first + second + trend, first + trend + second}) {
+            String lines = body.equals(first + second) ? "without a trend" : body.endsWith(trend) ? "trend after all values" : "trend after its value";
+            try { System.out.println("NEW-4 C20 in 2006, " + lines + ": " + gravity(head + body).onDate(quarter.shiftedBy(6 * Constants.JULIAN_YEAR)).getRawCnm(2, 0)); }
+            catch (org.orekit.errors.OrekitException e) { System.out.println("NEW-4 " + lines + ": " + e.getMessage()); }
+        }
     }
 
     static RawSphericalHarmonicsProvider gravity(String text) throws Exception {

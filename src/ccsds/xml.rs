@@ -1,4 +1,4 @@
-//! A small reader of well-formed XML 1.0 in UTF-8, enough for CCSDS messages. Document types are refused.
+//! A small reader of well-formed XML 1.0 in UTF-8, enough for CCSDS messages. Document types that refer to other files or contain declarations are refused.
 use std::borrow::Cow;
 
 const BLANK: [char; 4] = [' ', '\t', '\n', '\r'];
@@ -17,14 +17,16 @@ pub struct Reader<'a> {
     started: bool,
     /// The last tag was of the form `<a/>`.
     closed: bool,
+    /// There was a document type.
+    typed: bool,
 }
 
 impl<'a> Reader<'a> {
     /// Reads the XML declaration at the start of `text`, if there is one.
     pub fn new(text: &'a str) -> Result<Self, String> {
-        if !text.strip_prefix("<?xml").is_some_and(|t| t.starts_with(BLANK)) { return Ok(Self { text, at: 0, open: Vec::new(), started: false, closed: false }); }
+        if !text.strip_prefix("<?xml").is_some_and(|t| t.starts_with(BLANK)) { return Ok(Self { text, at: 0, open: Vec::new(), started: false, closed: false, typed: false }); }
         let end = text.find("?>").ok_or("unfinished XML declaration")?;
-        let mut header = Self { text: &text[..end], at: 5, open: Vec::new(), started: false, closed: false };
+        let mut header = Self { text: &text[..end], at: 5, open: Vec::new(), started: false, closed: false, typed: false };
         let attributes = header.attributes()?;
         let mut names = attributes.iter().map(|a| a.0).peekable();
         let version = names.next() == Some("version");
@@ -63,8 +65,13 @@ impl<'a> Reader<'a> {
                 let raw = self.take(9, "]]>")?;
                 if self.open.is_empty() { return Err("text outside of the root element".into()); }
                 return Ok(Some(Event::Text(check(raw)?)));
-            } else if rest.starts_with("<!") {
-                return Err("document types are not supported".into());
+            } else if rest.starts_with("<!DOCTYPE") {
+                self.at += 9;
+                if self.typed || self.started || !self.blanks() { return Err("misplaced document type".into()); }
+                self.typed = true;
+                self.name()?;
+                self.blanks();
+                if !self.eat(">") { return Err("document types with declarations are not supported".into()); }
             } else if rest.starts_with("<?") {
                 self.at += 2;
                 let (name, rest) = (self.name()?, self.take(0, "?>")?);
@@ -203,11 +210,11 @@ mod tests {
     #[test]
     fn refuses_others() {
         for text in ["", "<a>", "<a></b>", "<a/><b/>", "x<a/>", "<a>&x;</a>", "<a>&#0;</a>", "<a x='1' x='2'/>", "<a x=1/>", "<a x/>", "<1/>",
-            "<!DOCTYPE a><a/>", "<a", "<a x='", "<a>&amp</a>", "<a><!-- -- --></a>", "<a><!-- ---></a>", "<a>]]></a>", "<a><?xml?></a>", "<é", "</a>", "<"] {
+            "<!DOCTYPE a SYSTEM 'b'><a/>", "<!DOCTYPE a><!DOCTYPE a><a/>", "<!DOCTYPE><a/>", "<a/><!DOCTYPE a>", "<!doctype a><a/>", "<a", "<a x='", "<a>&amp</a>", "<a><!-- -- --></a>", "<a><!-- ---></a>", "<a>]]></a>", "<a><?xml?></a>", "<é", "</a>", "<"] {
             assert!(events(text).is_err(), "{text}");
         }
         let start = |text| Reader::new(text).and_then(|mut r| r.next().map(|_| ()));
         for text in ["<?xml", "<?xml?>", "<?xml version='1.1'?><a/>", "<?xml encoding='UTF-8' version='1.0'?><a/>", "<?xml=?><a/>", "<?a+?><a/>"] { assert!(start(text).is_err(), "{text}"); }
-        for text in ["<?xml version='1.0'?><a/>", "<?xml-a?><a/>", "<?a b?><a/>"] { assert!(start(text).is_ok(), "{text}"); }
+        for text in ["<?xml version='1.0'?><a/>", "<?xml-a?><a/>", "<!DOCTYPE b ><a/>", "<?a b?><a/>"] { assert!(start(text).is_ok(), "{text}"); }
     }
 }

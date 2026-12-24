@@ -1037,6 +1037,10 @@ for 225 of 1000 rays that are tangent to a sphere right above the pole, and for 
 `10001*m`, which Orekit itself then refuses to read ("units km and 10001*m are not compatible"). For `km/2*2` the writer ends in an `OrekitInternalError`. In `AbstractGenerator.siToCcsdsName`,
 the factor and the base `1` of a number are put next to each other. `1000m` is written as it was.
 
+**NEW-4. In ICGEM 2.0 gravity files, a term that ends with its interval but begins later spoils the interval that follows.** C20 is -4.8e-4 from 2000 to 2005 and -4.9e-4 from 2005 to 2010. With a trend
+of 0 from 2003 to 2005 at the end of the file, C20 in 2006 is -4.8e-4. With the same line right after the first value, the second value is refused as a duplicate. When `ICGEMFormatReader.getActive` splits
+an interval, it calls `addValidAfter` with the end of the term, which is the start of the next interval here, and so puts a copy of the first one there. This is another error than F9.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

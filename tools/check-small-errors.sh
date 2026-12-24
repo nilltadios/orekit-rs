@@ -3028,4 +3028,52 @@ try Math $m "if dot < (2.0e-15 - 1.0) * n" "if dot < (2.0e-12 - 1.0) * n"
 try Math $m "if sq == 0.0 { return if vector_op { Vector3::PLUS_I } else { Vector3::MINUS_I }; }" ""
 m=src/lambert.rs
 try Lambert $m "if normal.z < 0.0" "if normal.z <= 0.0"
+m=src/math/second.rs
+try Utilities $m "if x.v != 0.0 { (self / x).atan() } else { (-(x / self)).atan() }" "(self / x).atan()"
+try Utilities $m "self.compose([atan(self.v), k, -2.0 * self.v * k * k])" "self.compose([atan(self.v), k, -2.0 * self.v * (k * k)])"
+try Utilities $m "        let slope = inverse.sqrt();
+        self.compose([asin" "        let slope = 1.0 / (1.0 - self.v * self.v).sqrt();
+        self.compose([asin"
+m=src/math/quaternion.rs
+try Utilities $m "let (s, c) = (size * dt * 0.5).sin_cos();" "let (s, c) = (size * (dt * 0.4999999999999999)).sin_cos();"
+try Utilities $m "if size.value() == 0.0 { return compose([T::ONE, T::ZERO, T::ZERO, T::ZERO], now); }" "if size.value() == 0.0 { return now; }"
+try Utilities $m "(q0 * (a * q0 - b) + s * q) * 2.0 - a" "(q0 * (a * q0 - b) + s * q) * 2.0 - a * 1.0000000000000002"
+m=src/math/roots.rs
+try Utilities $m "let start = min + 0.5 * (max - min);" "let start = 0.5 * (min + max);"
+try Utilities $m "a.1.abs().max(b.1.abs()) < accuracy.value" "a.1.abs().min(b.1.abs()) < accuracy.value"
+try Utilities $m "a.0.next_up() >= b.0" "false"
+try Utilities $m "if value * a.1 <= 0.0 {" "if value * a.1 < 0.0 {"
+try Utilities $m "if lower >= start || start >= upper { return None; }" "if lower > start || start > upper { return None; }"
+m=src/math/gradient.rs
+try Utilities $m "self.compose(p * self.v, x * p)" "self.compose(fast::pow(self.v, x), x * p)"
+try Utilities $m "let p = fast::powi(self.v, n - 1);" "let p = fast::powi(self.v, n) / self.v;"
+CASES="60 0 APM"
+m=src/ccsds/apm.rs
+try Ccsds $m "same(\"MAN_TOR_Y\", \"MAN_TOR_2\"), same(\"MAN_TOR_Z\", \"MAN_TOR_3\")" "same(\"MAN_TOR_Y\", \"MAN_TOR_3\"), same(\"MAN_TOR_Z\", \"MAN_TOR_2\")"
+try Ccsds $m "to_body: forward || block.table.name == SPIN.name" "to_body: forward"
+try Ccsds $m "body_rate: kind != Sort::EulerRate || body_rate" "body_rate"
+try Ccsds $m "(Some(rates), _) => (e, Sort::EulerDerivative, angles, Some(rates)),
+                (_, Some(v)) => (e, Sort::EulerRate, angles, Some(v))," "(_, Some(v)) => (e, Sort::EulerRate, angles, Some(v)),
+                (Some(rates), _) => (e, Sort::EulerDerivative, angles, Some(rates)),"
+CASES="60 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "Key::new(\"CP\", Type::Vector(\"m\")).open()" "Key::new(\"CP\", Type::Vector(\"m\"))"
+CASES="60 0 OCM"
+m=src/ccsds/ocm.rs
+try Ccsds $m "b.frame(frame).is_none_or(" "b.frame(frame).is_some_and("
+CASES="30 0"
+m=src/ccsds/token.rs
+try Ccsds $m "\"MESSAGE_FOR\" if self.format.root != \"cdm\" => return Ok(false)," ""
+try Ccsds $m "let content = before.trim_end_matches([' ', '\\t']);" "let content = before.trim_end();"
+m=src/ccsds/xml.rs
+try Ccsds $m "found.push((name, decode(value)?.replace(['\\t', '\\n'], \" \")));" "found.push((name, decode(value)?.into_owned()));"
+try Ccsds $m "raw.replace(\"\\r\\n\", \"\\n\").replace('\\r', \"\\n\").into()" "raw.replace(\"\\r\\n\", \"\\n\").into()"
+m=src/ccsds/names.rs
+try Ccsds $m "\"GYRO_FRAME\", \"GYRO\", " "\"GYRO\", \"GYRO_FRAME\", "
+m=src/ccsds/block.rs
+try Ccsds $m "self.notes.closed |= keys[i].exception == self.table.open;" "self.notes.closed |= !keys[i].exception;"
+try Ccsds $m "let (row, column) = (i.max(j), i.min(j));" "let (row, column) = (i.min(j), i.max(j));"
+try Ccsds $m "c.is_ascii_alphanumeric() || c == b'-' || c == b'_');" "c.is_ascii_alphanumeric() || c == b'-');"
+try Ccsds $m "\"yes\" | \"true\" => true, \"no\" | \"false\" => false" "\"yes\" => true, \"no\" => false"
+try Ccsds $m "if parts.len() > 1 { while parts.last() == Some(&\"\") { parts.pop(); } }" "if parts.len() > 1 && parts.last() == Some(&\"\") { parts.pop(); }"
 exit $missed

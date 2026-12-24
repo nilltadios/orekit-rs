@@ -794,6 +794,8 @@ public final class CcsdsParity {
         }).collect(Collectors.joining("\n", "", "\n"));
         if (odd == 6) text = text.replaceFirst(xml ? "(</ORIGINATOR>)" : "(ORIGINATOR *=.*)", xml ? "$1<MESSAGE_FOR>X</MESSAGE_FOR>" : "$1\nMESSAGE_FOR = X");
         if (odd == 7) text = text.replaceFirst(xml ? "<ORIGINATOR>.*</ORIGINATOR>" : "(?m)^ORIGINATOR *=.*\\R", "");
+        if (odd == 8 && xml) text = text.replaceFirst("\\?>", "?>" + one(List.of("<!DOCTYPE a>", "\n<!DOCTYPE\t ndm  >", "<!-- - --><!DOCTYPE \u00e9:b-1>", "<!DOCTYPE a><!DOCTYPE a>", "<!DOCTYPE>", "<!DOCTYPEa>",
+            "<!DOCTYPE 1>", "<!doctype a>", "<!DOCTYPE a SYSTEM 'b'>", "<!DOCTYPE a PUBLIC 'b' 'c'>", "<!DOCTYPE a b>")));
         if (random.nextInt(4) == 0) text = text.replace("\n", one(List.of("\r", "\r\n")));
         return text.getBytes(StandardCharsets.UTF_8);
     }
@@ -1064,11 +1066,13 @@ public final class CcsdsParity {
         int n = type.getUnits().size(), m = rate.getUnits().size();
         StringBuilder s = new StringBuilder("CCSDS_ACM_VERS = 2.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nTIME_SYSTEM = " + one(List.of("UTC", "TAI", "TDB"))
             + "\nEPOCH_TZERO = 2016-12-31T23:59:50.25\nMETA_STOP\n");
-        for (int block = random.nextInt(1, 4), from = random.nextInt(50); block > 0; block--, from += random.nextInt(-20, 40)) {
+        // sometimes all blocks begin at the same date
+        boolean together = random.nextInt(4) == 0;
+        for (int block = random.nextInt(1, 4), from = random.nextInt(50); block > 0; block--, from += together ? 0 : random.nextInt(-20, 40)) {
             s.append("ATT_START\nREF_FRAME_A = EME2000\nREF_FRAME_B = " + one(List.of("SC_BODY_1", "GYRO_2", "ELSEWHERE")) + "\nEULER_ROT_SEQ = " + one(List.of("XYZ", "ZXY", "YXZ", "ZYX", "XYX", "ZXZ", "ZYZ"))
                 + "\nNUMBER_STATES = " + (n + m) + "\nATT_TYPE = " + type.name() + "\nRATE_TYPE = " + rate.name() + "\n");
             for (int i = 0; i < 12; i++) {
-                s.append(random.nextInt(8) == 0 ? from + 10 * random.nextInt(12) : from + 10 * i + random.nextDouble());
+                s.append(together && i == 0 ? from : random.nextInt(8) == 0 ? from + 10 * random.nextInt(12) : from + 10 * i + random.nextDouble());
                 double[] e = random.doubles(n, -180, 180).toArray();
                 if (n == 4) for (int j = 0; j < 4; j++) e[j] /= 200;
                 if (n == 9) {

@@ -412,6 +412,9 @@ public final class PartialsParity {
             given[i] = root.multiplyTransposed(root);
             steps[i] = new org.hipparchus.linear.Array2DRowRealMatrix(t);
         }
+        // without an acceleration, Rust takes that of two bodies as Orekit's orbits do
+        List<PVCoordinates> places = new ArrayList<>(orbits.stream().map(Orbit::getPVCoordinates).toList());
+        for (int i = 1; i < n; i += 4) places.set(i, new PVCoordinates(places.get(i).getPosition(), places.get(i).getVelocity()));
         long[] bad = new long[2], count = new long[2];
         int refused = 0;
         for (int from = 0; from < kinds.size(); from++) for (int to = 0; to < kinds.size(); to++) {
@@ -420,7 +423,7 @@ public final class PartialsParity {
             var a = kinds.get(from);
             var b = kinds.get(to);
             boolean step = (from + to) % 2 == 0;
-            RealMatrix[] got = RustCovariance.convert(orbits.stream().map(Orbit::getPVCoordinates).toList(), mu, a, b, step ? steps : null, given);
+            RealMatrix[] got = RustCovariance.convert(places, mu, a, b, step ? steps : null, given);
             for (int i = 0; i < n; i++) {
                 RealMatrix start = step ? steps[i].multiply(given[i].multiplyTransposed(steps[i])) : given[i], want = null;
                 Orbit o = orbits.get(i);

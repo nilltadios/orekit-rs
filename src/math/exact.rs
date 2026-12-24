@@ -159,4 +159,21 @@ mod tests {
         assert_eq!(tiny.times(&c).over(&tiny.times(&b)), Some(3.0 / -0.1));
         assert_eq!(c.over(&c.minus(&c)), None);
     }
+
+    /// Expected values from Hipparchus's `BigFraction`.
+    #[test]
+    fn numbers_next_to_ties_and_limits_are_rounded_as_in_hipparchus() {
+        let exact = |x: f64| Exact::new(x).unwrap();
+        let power = |b: f64, n: usize| (0..n).fold(exact(1.0), |p, _| p.times(&exact(b)));
+        // bits below the first 64
+        assert_eq!(power(2.0, 100).plus(&power(2.0, 47)).plus(&exact(1.0)).over(&exact(1.0)), Some(1.2676506002282297e30));
+        // beyond the largest double, where negative numbers are rounded down
+        let (tie, below) = (power(2.0, 1100).plus(&power(2.0, 1047)).plus(&exact(1.0)), power(3.0, 600));
+        assert_eq!(tie.over(&below), Some(7.24840412057269e44));
+        assert_eq!(exact(0.0).minus(&tie).over(&below), Some(-7.248404120572691e44));
+        assert_eq!(power(2.0, 1200).minus(&exact(1.0)).over(&below), Some(9.18844383414074e74));
+        assert_eq!(power(2.0, 1200).minus(&exact(1.0)).over(&power(3.0, 128)), Some(1.4604079679189102e300));
+        // subnormal numbers
+        assert_eq!(exact(5e-324).times(&power(2.0, 52)), exact(f64::MIN_POSITIVE));
+    }
 }
