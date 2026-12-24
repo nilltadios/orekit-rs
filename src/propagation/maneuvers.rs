@@ -199,7 +199,8 @@ impl Forces<'_> {
                 Some(law) => law.rotation(p, v, || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth }),
                 None => work.turned.unwrap_or(Rotation::IDENTITY),
             };
-            a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
+            // without thrust not even an attitude that is not a number matters
+            a = a + if burn.thrust == 0.0 { Vector3::ZERO } else { q.apply_inverse(burn.direction).scale(burn.thrust / y[6]) };
             along.thrust(i, burn, [p, v], y[6], to_earth);
         }
         a

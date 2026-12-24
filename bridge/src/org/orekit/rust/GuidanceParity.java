@@ -41,7 +41,7 @@ public final class GuidanceParity {
     private static final int MOST = Integer.getInteger("most", 5_000);
     /** Only one of these, if it is given. */
     private static int MODE = -1;
-    static final String[] MODES = {"laws after transitions", "laws at once", "laws after transitions of one's own", "a table or a free body"};
+    static final String[] MODES = {"laws after transitions", "laws at once", "laws after transitions of one's own", "a table or a free body", "tables with gaps between them"};
 
     /** A law for both sides. */
     record Both(String name, Provider rust, AttitudeProvider java) { }
@@ -96,10 +96,10 @@ public final class GuidanceParity {
     }
 
     /** A table of attitudes, or a torque-free body. */
-    static Both given(SplittableRandom r, AbsoluteDate start, double length) {
+    static Both given(SplittableRandom r, AbsoluteDate start, double length, boolean gaps) {
         AbsoluteDate low = length > 0 ? start : start.shiftedBy(length);
         double span = Math.abs(length);
-        switch (r.nextInt(4)) {
+        switch (gaps ? 1 : r.nextInt(4)) {
             case 0: {
                 double fast = Math.pow(10, uniform(r, -3, -1));
                 var inertia = new Inertia(new InertiaAxis(uniform(r, 1, 3), Vector3D.PLUS_I), new InertiaAxis(uniform(r, 1, 3), Vector3D.PLUS_J), new InertiaAxis(uniform(r, 1, 3), Vector3D.PLUS_K));
@@ -111,14 +111,14 @@ public final class GuidanceParity {
                 // one after the other, sometimes with a gap where there is no attitude
                 TreeMap<AbsoluteDate, Provider> rust = new TreeMap<>();
                 List<BoundedAttitudeProvider> java = new ArrayList<>();
-                int n = r.nextInt(1, 5);
+                int n = r.nextInt(gaps ? 2 : 1, 5);
                 StringBuilder name = new StringBuilder("joined");
                 List<AbsoluteDate> starts = IntStream.range(0, n).mapToObj(i -> i == 0 && r.nextInt(3) == 0 ? low : low.shiftedBy(span * (i == 0 ? uniform(r, -0.1, 0.02) : uniform(r, i - 0.1, i + 0.1) / n))).toList();
                 for (int i = 0; i < n; i++) {
                     AbsoluteDate a = starts.get(i);
-                    boolean narrow = i < n - 1 && r.nextInt(8) == 0;
-                    AbsoluteDate b = narrow ? starts.get(i + 1).shiftedBy(-uniform(r, 0.1, 10)) : a.shiftedBy(span * (r.nextInt(12) == 0 ? 0.95 / n : 1.4 / n + (i == n - 1 ? 0.1 : 0)));
-                    boolean table = r.nextBoolean();
+                    boolean narrow = i < n - 1 && (gaps || r.nextInt(8) == 0);
+                    AbsoluteDate b = narrow ? starts.get(i + 1).shiftedBy(-uniform(r, 0.1, 20)) : a.shiftedBy(span * (r.nextInt(12) == 0 ? 0.95 / n : 1.4 / n + (i == n - 1 ? 0.1 : 0)));
+                    boolean table = gaps || r.nextBoolean();
                     Both one = table ? table(r, a, b) : law(r, start, length);
                     name.append(" ").append(one.name);
                     rust.put(a, one.rust);
@@ -260,10 +260,10 @@ public final class GuidanceParity {
         AttitudeProvider java;
         int first = 0;
         boolean[] stopped = {false};
-        if (mode == 3) { laws.add(given(r, start, length)); java = laws.getFirst().java; }
+        if (mode >= 3) { laws.add(given(r, start, length, mode == 4)); java = laws.getFirst().java; }
         else {
             // rarely with a table that does not reach everywhere, or a free body
-            for (int n = r.nextInt(2, 5); n > 0; n--) laws.add(r.nextInt(6) == 0 ? given(r, start, length) : law(r, start, length));
+            for (int n = r.nextInt(2, 5); n > 0; n--) laws.add(r.nextInt(6) == 0 ? given(r, start, length, false) : law(r, start, length));
             first = r.nextInt(laws.size());
             var slow = new AttitudeParity.Shown();
             var quick = new AttitudeParity.ShownSwitcher();
