@@ -126,10 +126,10 @@ public final class MeanBatchParity {
         for (int v = 0; v <= 100; v++) for (int w = 0; w <= 100; w++) PolynomialsUtils.createJacobiPolynomial(1, v, w);
         long failures = 0;
         try (RustContext ctx = new RustContext(data);
-             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), date.shiftedBy(-120 * 86400), date.shiftedBy(120 * 86400))) {
+             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), date.shiftedBy(-120 * 86400), date.shiftedBy(120 * 86400))) {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
             var world = new MeanElementsParity.World(date, earth.getBodyFrame(), earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
-            for (String title : List.of("zonal 6", "J2 squared", "tesseral 4x4", "Moon", "sunlight", "Harris-Priester drag", "all 6x6", "zonal 6 with parameters", "tesseral 4x4 with parameters", "Moon with parameters",
+            for (String title : List.of("zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "all 6x6", "zonal 6 with parameters", "tesseral 4x4 with parameters", "Moon with parameters",
                 "sunlight with parameters", "Harris-Priester drag with parameters", "all 6x6 with parameters", "zonal 6 of other attraction", "zonal 6 of other attraction with parameters", "all 4x4 of other attraction with parameters")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::equals)) continue;
                 compared = true;
