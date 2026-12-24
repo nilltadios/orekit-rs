@@ -207,9 +207,10 @@ public final class EarthFramesParity {
         failures += c04(data, n);
         try (Arena arena = Arena.ofShared()) {
             List<AbsoluteDate> dates = new ArrayList<>(dates(400, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true)));
-            // at the epochs of the transformations and close to them, where some of their angles are zero or tiny
+            // close to the epochs of the transformations, and to the dates at which their angles pass through zero
             for (int i = 16 * 17; i < 20 * 17; i++) {
-                AbsoluteDate reference = new AbsoluteDate(new int[] {1988, 2000, 2010, 2015}[i / 17 % 4], 1, 1, TimeScalesFactory.getTT());
+                int k = i / 17 % 4;
+                AbsoluteDate epoch = new AbsoluteDate(k % 2 == 0 ? 2015 : 2010, 1, 1, TimeScalesFactory.getTT()), reference = epoch.shiftedBy(List.of(-18, -13, 0, 0).get(k) * Constants.JULIAN_YEAR);
                 dates.set(i, i % 3 == 0 ? reference : reference.shiftedBy(43200 * Math.sin(i)));
             }
             MemorySegment e = RustTles.epochs(arena, dates), one = arena.allocate(JAVA_DOUBLE, (long) RustEarthFrames.SIZE * 400);

@@ -43,6 +43,10 @@ public final class TimeParity {
                 }
                 failures += compare(ctx, k, scales[k].getName(), scales[k], dates);
             }
+        } catch (java.io.IOException | IllegalArgumentException | IllegalStateException e) {
+            // the calendar is needed to read the leap seconds
+            System.out.println("FAIL " + e);
+            failures++;
         }
         System.out.println(failures == 0 ? "ALL IDENTICAL TO THE ATTOSECOND" : failures + " DATES DIFFER");
         System.exit(failures == 0 ? 0 : 1);

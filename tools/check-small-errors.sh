@@ -8,8 +8,10 @@ export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
 missed=0 checked= only=${1:-} part=${2:-}
-# an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then
-run() { result=$(JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
+# an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then; or stop with a panic or an exception
+run() { result=$(JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]})
+  case $? in 0) ;; 137) result="DOES NOT END, FAILED" ;; *) [[ $result =~ (DIFFER|FAILED)$ ]] || result="STOPS WITH AN EXCEPTION, FAILED" ;; esac
+}
 compare() { # test, cases; true if something differs
   # orbit determination takes long: with all forces only if two-body motion shows nothing, and many cases only if few show nothing
   if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
@@ -1276,6 +1278,8 @@ try Math $m "if r == 0.0 { r * x } else { r }" "r"
 try Math $m "if n < -2098 {" "if n < -2096 {"
 try Math $m "if e <= -53 {" "if e <= -52 {"
 try Math $m "if v >= 0.5 {" "if v >= 0.49 {"
+CASES=300000
+try Math $m "x < 1.01 && x > 0.99" "x < 1.011 && x > 0.99"
 CASES=150
 m=src/tle/model.rs
 try Tle $m "} else if perigee < 220.0 {" "} else if perigee < 219.0 {"
@@ -1335,6 +1339,23 @@ try Tle $m "(0.00826..=0.00924).contains(&xnq)" "(0.00826..=0.00914).contains(&x
 try Tle $m "xnq < 0.0052359877 && xnq > 0.0034906585" "xnq < 0.0052359877 && xnq > 0.0036"
 m=src/tle/elements.rs
 try Tle $m "if y > 2056 { y - 100 }" "if y >= 2056 { y - 100 }"
+m=src/tle/model.rs
+try Tle $m "(1.0 / 3.0 + delta1 * (1.0 + 134.0 / 81.0" "(1.0 / 3.0 + delta1 * (1.0 + 133.0 / 81.0"
+try Tle $m "395.0 * theta4" "394.0 * theta4"
+m=src/tle/deep.rs
+try Tle $m "let flat = tle.i < PI / 60.0;" "let flat = tle.i < PI / 60.1;"
+try Tle $m "let last = left.abs() <= STEP;" "let last = left.abs() <= 2.0 * STEP;"
+try Tle $m "cur.time < 0.0 && t < cur.time" "cur.time < 0.0"
+try Tle $m "-0.95489237761529999" "-0.95489237761539999"
+try Tle $m "-6.0 + 6.60937 * e0sq" "-6.0 + 6.60927 * e0sq"
+m=src/tle/elements.rs
+try Tle $m "if s.is_empty() { Ok(0) } else { s.parse()" "if s.is_empty() { Ok(1) } else { s.parse()"
+try Tle $m ".trim().replace(' ', \"0\")" ".replace(' ', \"0\")"
+try Tle $m "* PI / 1.86624e9" "/ 1.86624e9 * PI"
+try Tle $m "* PI / 5.3747712e13" "/ 5.3747712e13 * PI"
+try Tle $m "b\"ABCDEFGHJKLMNPQRSTUVWXYZ\"" "b\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\""
+m=src/tle/model.rs
+try Tle $m "for j in 0..10 {" "for j in 0..4 {"
 CASES=400
 m=src/frames/conventions.rs
 try EarthFrames $m "Dual::constant(a.angle[5])" "Dual::constant(a.angle[4])"
@@ -1394,7 +1415,33 @@ try EarthFrames $m "&[5.311886287, 3.8133035638]" "&[5.311886287, 3.8133035639]"
 m=src/frames/transform.rs
 try EarthFrames $m "self.velocity + rotation.apply_inverse(next.velocity + rate.cross(next.translation))" "self.velocity + rotation.apply_inverse(next.velocity) + rotation.apply_inverse(rate.cross(next.translation))"
 try EarthFrames $m "Self { translation: -p, velocity: rate.cross(p) - v, spin" "Self { translation: -p, velocity: v - rate.cross(p), spin"
+m=src/frames/conventions.rs
+try EarthFrames $m "&ARGUMENTS_1996, Self::Iers2003 => &ARGUMENTS_2003" "&ARGUMENTS, Self::Iers2003 => &ARGUMENTS_2003"
+try EarthFrames $m "+ t * s(-0.07259)" "+ t * s(-0.07159)"
+m=src/frames/mod.rs
+try EarthFrames $m "const ERA_RATE: f64 = ERA_1A + ERA_1B;" "const ERA_RATE: f64 = ERA_1A * 1.00273781;"
+try EarthFrames $m "s - x * y / 2.0" "s - x * y / 2.00001"
+m=src/frames/earth.rs
+try EarthFrames $m "days - days as i32 as f64" "days - days.floor()"
+m=src/frames/poisson.rs
+try EarthFrames $m "c.iter().enumerate().skip(1).rev()" "c.iter().enumerate().skip(2).rev()"
+try EarthFrames $m "low[k] += (high[k] - h1) + (x[k] - x1);" "low[k] += high[k] - h1;"
+try EarthFrames $m "(0.0 - c * rate[j]) * sin[j] + (0.0 + s * rate[j]) * cos[j]" "c * rate[j] * sin[j] + s * rate[j] * cos[j]"
+m=src/frames/eop.rs
+try EarthFrames $m "(116, 125), mas" "(116, 124), mas"
+m=src/frames/eop_c04.rs
+try EarthFrames $m "\"08\" => ItrfVersion::I2008" "\"08\" => ItrfVersion::I2005"
+try EarthFrames $m "if hash { self.layout = Layout::WithRates; }" "if hash && year != \"20\" { self.layout = Layout::WithRates; }"
+m=src/frames/realizations.rs
+try EarthFrames $m "if angle < f64::MIN_POSITIVE { Rotation::IDENTITY }" "if angle < 1.0e-12 { Rotation::IDENTITY }"
 CASES=100000
+m=src/time/calendar.rs
+try Time $m "y % 400 == 0 || y % 100 != 0" "y % 100 != 0"
+try Time $m "365 * y + (y + 1) / 4 - 730123" "365 * y + (y + 1).div_euclid(4) - 730123"
+try Time $m "(-4 * l - 2920488) / 1461" "(-4 * l - 2920489) / 1461"
+try Time $m "if in_year < 32 { 1 }" "if in_year <= 32 { 1 }"
+try Time $m "if month > 2 { leap }" "if month >= 2 { leap }"
+try Time $m "if year < 1 {" "if year < 0 {"
 m=src/time/offset.rs
 try Time $m "let floor = sub.floor();" "let floor = sub.trunc();"
 try Time $m "(sub - floor >= 0.5) as i64" "(sub - floor > 0.5) as i64"
@@ -1412,4 +1459,125 @@ try Time $m "s * (0.001658 + 2.0 * 0.000014 * c)" "s * 0.001658 + 0.000014 * 2.0
 try Time $m "to_radians(357.53) + fast::to_radians(0.9856003) * days" "to_radians(357.53 + 0.9856003 * days)"
 try Time $m "1.550519768e-8 * date.since(ORIGIN)" "1.550519768e-8 * date.since(Epoch::J2000)"
 try Time $m "for _ in 0..8 {" "for _ in 0..1 {"
+m=src/time/calendar.rs
+try Time $m "y % 400 == 0 || y % 100 != 0" "y % 400 == 0 || y % 200 != 0"
+try Time $m "if n >= -152384 {" "if n >= -152383 {"
+try Time $m "if n >= -152384 {" "if n >= -152385 {"
+try Time $m "} else if n > -730122 {" "} else if n > -730123 {"
+try Time $m "} else if n > -730122 {" "} else if n > -730121 {"
+try Time $m "(4 * l + 2921948)" "(4 * l + 2921949)"
+try Time $m "(1582, 10, 5)" "(1582, 9, 5)"
+CASES=2000
+m=src/time/mod.rs
+try Frame $m "TimeOffset::new(-33, 816" "TimeOffset::new(-33, 815"
+m=src/time/scales.rs
+try Frame $m "tc * (0.093104 + tc * -0.0000062)" "tc * (0.093104 - tc * -0.0000062)"
+try Frame $m "TimeOffset::from_f64(gmst) + ut1.offset_from_tai(date);" "TimeOffset::from_f64(gmst + ut1.offset_from_tai(date).to_f64());"
+m=src/time/iso.rs
+try TimeFiles $m "Some(i) if i > 0 =>" "Some(i) if i > 8 =>"
+try TimeFiles $m "second.seconds < 62" "second.seconds < 61"
+try TimeFiles $m "first + offset - if offset > 3 { 7 } else { 0 }" "first + offset"
+try TimeFiles $m "[b'W', w @ .., b'-', d] =>" "[b'w', w @ .., b'-', d] =>"
+try TimeFiles $m "rest[..n.min(18)]" "rest[..n.min(17)]"
+try TimeFiles $m "[] | [b'Z'] => 0," "[] | [b'Z', ..] => 0,"
+try TimeFiles $m "} else if days > 363 {" "} else if days > 364 {"
+try TimeFiles $m "if n == 0 { return None; }" ""
+try TimeFiles $m "let day_of_week = match (n + 6) % 7" "let day_of_week = match (n + 7) % 7"
+try TimeFiles $m "* if *sign == b'-' { -1 } else { 1 }" ""
+CASES=300
+m=src/propagation/events.rs
+try NumericalEvent $m "if forward { self.next_up() } else { self.next_down() }" "if forward { self.next_up().next_up() } else { self.next_down() }"
+CASES=60
+try Event $m "f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }" "f64::EPSILON } else { -f64::EPSILON / 2.0 }"
+try Event $m "if (d >= 0.0) == (x <= 0.5 * d) {" "if x <= 0.5 * d {"
+CASES=300
+try NumericalEvent $m "((left.abs() / max_check).ceil() as i32).max(1)" "((left.abs() / max_check).floor() as i32).max(1)"
+try NumericalEvent $m "if b.1 == 0.0 || self.positive != (b.1 > 0.0) {" "if self.positive != (b.1 > 0.0) {"
+try NumericalEvent $m "if (next.1 > 0.0) == self.positive { at = next; } else { (before, after) = ((a.0, again), next); }" "at = next;"
+try NumericalEvent $m "if (a.1 > 0.0) != (again > 0.0) {" "if false {"
+try NumericalEvent $m "if self.forward { (left, right) } else { (right, left) };" "(left, right);"
+try NumericalEvent $m "if before.0 == after.0 {" "if false {"
+try NumericalEvent $m "stop: if before.1 == 0.0 { before.0 } else { after.0 }" "stop: after.0"
+try NumericalEvent $m "stop: if before.1 == 0.0 { before.0 } else { after.0 }, after" "stop: before.0, after"
+try NumericalEvent $m "&& old != self.pending.map(|p| p.t);" ";"
+try NumericalEvent $m "if !sooner(heap[child], heap[at], states) { break; }" "if sooner(heap[at], heap[child], states) { break; }"
+try NumericalEvent $m "while k > 0 && sooner(heap[k], heap[(k - 1) / 2], states)" "while k > 0 && !sooner(heap[(k - 1) / 2], heap[k], states)"
+try NumericalEvent $m "if wanted == increasing => return" "if wanted != increasing => return"
+try NumericalEvent $m "((s.t0, s.g0), s.positive) = (pending.after, pending.increasing);" "((s.t0, s.g0), s.positive) = ((pending.t, 0.0), pending.increasing);"
+CASES=
+m=src/displacement/mod.rs
+try Displacement $m "const H3: f64 = 0.292;" "const H3: f64 = 0.291;"
+try Displacement $m "[0.6078, -0.0006]" "[0.6078, 0.0006]"
+try Displacement $m "const L_IMAGINARY: [f64; 2] = [-0.0007, -0.0007];" "const L_IMAGINARY: [f64; 2] = [-0.0007, -0.0008];"
+try Displacement $m "[r4 * m, r4 * m * radius]" "[r4 * m, r4 * (m * radius)]"
+try Displacement $m "factor3: ratio3 / (r2 * r2)" "factor3: ratio3 / r2 / r2"
+try Displacement $m "let f = (z2 - 0.5 * rho2) / r2;" "let f = 1.5 * sin2 - 0.5;"
+try Displacement $m "(7.5 * dot2 - 1.5)" "(7.5 * dot2 - 1.0)"
+try Displacement $m "sun.0 + moon.0 + sun.1 + moon.1" "sun.0 + sun.1 + moon.0 + moon.1"
+try Displacement $m "+ -0.75 * H_IMAGINARY[1] * cos2 * both(|b| b.cos2, 2);" "+ -0.75 * H_IMAGINARY[1] * cos2 * both(|b| b.cos2, 3);"
+try Displacement $m "+ -0.25 * L1[1] * sin_2phi * both(|b| b.p22, 3);" "+ 0.25 * L1[1] * sin_2phi * both(|b| b.p22, 3);"
+try Displacement $m "+ L1[0] * sin * cos_2phi * both(|b| b.p21, 0)" "+ L1[0] * (sin * cos_2phi) * both(|b| b.p21, 0)"
+try Displacement $m "-0.25 * L1[1] * sin_2phi * sin * both(|b| b.p22, 2)" "-0.25 * L1[1] * sin_2phi * both(|b| b.p22, 2)"
+try Displacement $m "[up_d + (1.5 * sin2 - 0.5) * z[0], north_d" "[up_d + 1.5 * (sin2 - 1.0 / 3.0) * z[0], north_d"
+try Displacement $m "let factor = (1.25 / PI).sqrt();" "let factor = (5.0 / (4.0 * PI)).sqrt() * (1.0 + 2e-16);"
+m=src/displacement/ocean.rs
+try Displacement $m "(2, 1), (2, 2), (2, 0), (2, 3), (1, 3)" "(2, 1), (2, 2), (2, 3), (2, 0), (1, 3)"
+try Displacement $m "(0, 2), (0, 1), (0, 0)];" "(0, 0), (0, 1), (0, 2)];"
+try Displacement $m "[PI, 0.5 * PI, 0.0][species]" "[PI, -0.5 * PI, 0.0][species]"
+try Displacement $m "rate[g].0[j].max(knots[0]).min(knots[knots.len() - 1])" "rate[g].0[j]"
+try Displacement $m "take_while(|&&k| k <= r)" "take_while(|&&k| k < r)"
+try Displacement $m "o.after[g].0[j] = r - knots[i];" "o.after[g].0[j] = (r - knots[i]) * (1.0 + 2e-16);"
+try Displacement $m "rows[k][column] * sin / scale;" "rows[k][column] * (sin / scale);"
+try Displacement $m "AMPLITUDES[MAIN[species][j]].abs()" "AMPLITUDES[MAIN[species][j]]"
+try Displacement $m "((c(3) * t + c(2)) * t + c(1)) * t + c(0)" "(c(3) * t + c(2)) * (t * t) + c(1) * t + c(0)"
+try Displacement $m "*total += amplitude * size * cos; }" "*total += amplitude * (size * cos); }"
+try Displacement $m "for j in (0..n).rev() {" "for j in (1..n).rev() {"
+try Displacement $m "- h[j] * (next[k] + 2.0 * c) / 3.0;" "- h[j] / 3.0 * (next[k] + 2.0 * c);"
+try Displacement $m "strip_prefix(\"RADI TANG\").unwrap_or(rest)" "strip_prefix(\"RADI TANG\")?"
+m=src/displacement/tables.rs
+try Displacement $m "4.22E-4, 8.55E-4" "4.32E-4, 8.55E-4"
+try Displacement $m "8.55E-4, -2.23E-4" "8.65E-4, -2.23E-4"
+try Displacement $m "-3.21E-4, -0.004921" "-3.31E-4, -0.004921"
+try Displacement $m "-9.25E-4, -5.97E-4" "-9.25E-4, -5.17E-4"
+try Displacement $m "-8.9E-5, 5.0E-5" "-8.9E-5, 5.1E-5"
+try Displacement $m "(0, -2.2E-4, 1.0E-5)" "(0, -2.3E-4, 1.0E-5)"
+try Displacement $m "(28, -1.0E-5, -1.1E-4)" "(28, -1.1E-5, -1.1E-4)"
+try Displacement $m "(28, -1.0E-5, 0.0)" "(28, -1.1E-5, 0.0)"
+try Displacement $m "(0, -1.1E-4, -2.0E-4)" "(0, -1.2E-4, -2.0E-4)"
+try Displacement $m "(4, 7.000000000000001E-5, 2.3E-4)" "(4, 7.100000000000001E-5, 2.3E-4)"
+try Displacement $m "(3, -3.0E-5, -5.0E-5)" "(3, -3.1E-5, -5.0E-5)"
+m=src/displacement/mod.rs
+try Displacement $m "if rho == 0.0 { (0.0, 1.0) }" "if rho == 0.0 { (0.6, 0.8) }"
+try Displacement $m "b.factor2 * 0.5 * h2 * (3.0 * dot2 - 1.0)" "b.factor2 * 0.5 * (h2 * (3.0 * dot2 - 1.0))"
+m=src/magnetic.rs
+try Magnetic $m "let key = (year * 100.0) as i32;" "let key = (year * 100.0).round() as i32;"
+try Magnetic $m "[g + dt * dg, h + dt * dh]" "[g + dt * dg, h + dt * dg]"
+try Magnetic $m "model.degree.max(other.degree)" "model.degree"
+try Magnetic $m "[a[0] + factor * (b[0] - a[0]), a[1]" "[a[0] * (1.0 - factor) + factor * b[0], a[1]"
+try Magnetic $m "(n - m + 1) * if m == 1 { 2 } else { 1 }" "(n - m + 1) * if m >= 1 { 2 } else { 1 }"
+try Magnetic $m "((n - 1) * (n - 1) - m * m) as f64" "((n - 1) * (n - 1) - m) as f64"
+try Magnetic $m "0.0066943799901413169961" "0.00669437999014132"
+try Magnetic $m "* (1.0 + n as f64) * (p[0] * t.norm)" "* (1.0 + n as f64) * p[0] * t.norm"
+try Magnetic $m "(t.g * s - t.h * c) * m as f64 * (p[0] * t.norm)" "(t.g * s - t.h * c) * (m as f64 * p[0] * t.norm)"
+try Magnetic $m "if cos_phi.abs() > 1.0e-10 {" "if cos_phi.abs() > 0.0 {"
+try Magnetic $m "for n in 1..=self.degree {
+            power *= ratio;
+            if n > 1" "for n in 1..self.degree {
+            power *= ratio;
+            if n > 1"
+try Magnetic $m "(before, p) = (p, sine * p - k * before);" "(before, p) = (p, sine * p + k * before);"
+try Magnetic $m "((n - 1) * (n - 1) - 1) as f64" "((n - 1) * (n - 1)) as f64"
+try Magnetic $m "((1.0 - x) * (1.0 + x)).sqrt()" "(1.0 - x * x).sqrt()"
+try Magnetic $m "row[n - 1] = [x * q[0], x * q[1] - z * q[0]];" "row[n - 1] = [x * q[0], x * q[1]];"
+try Magnetic $m "row[n] = [z * q[0], z * q[1] + x * q[0]];" "row[n] = [z * q[0], x * q[0] + (z * q[1]) * (1.0 + 2e-16)];"
+try Magnetic $m "cm * s + sm * c, cm * c - sm * s" "sin(m as f64 * longitude), cos(m as f64 * longitude)"
+try Magnetic $m "total: NT * field.norm()" "total: field.scale(NT).norm()"
+m=src/refraction.rs
+try Magnetic $m "(pressure / 101000.0) * (283.0 / temperature)" "pressure / 101000.0 * 283.0 / temperature"
+try Magnetic $m "e > -2.0 && e < 89.89" "e >= -2.0 && e < 89.89"
+try Magnetic $m "e < 89.89" "e <= 89.89"
+try Magnetic $m "factor * (1.02 / tan(to_radians(e + 10.3 / (e + 5.11))) / 60.0)" "factor * (0.017 / tan(to_radians(e + 10.3 / (e + 5.11))))"
+try Magnetic $m "-PI / 30.0, PI / 4.0, 1e-5, 1e-10" "-PI / 30.0, PI / 4.0, 1e-5, 1e-9"
+try Magnetic $m "p.abs() < (0.5 * q * before).abs()" "p.abs() < (q * before).abs()"
+try Magnetic $m "else if fu <= fv ||" "else if fu < 0.0 * fv ||"
 exit $missed

@@ -82,7 +82,7 @@ public final class TleParity {
         for (int i = 0; i < 40; i++) {
             AbsoluteDate middle = good.shiftedBy(bad.durationFrom(good) / 2);
             if (refuses(java, middle)) bad = middle; else good = middle;
-            dates.set(i % 20, middle);
+            dates.set(i, middle);
         }
     }
 

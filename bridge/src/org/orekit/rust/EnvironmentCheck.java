@@ -112,13 +112,15 @@ final class EnvironmentCheck {
         return t[t.length / 2];
     }
 
+    /** Not with -Dspeed=false, for runs that only look for differences. */
     static void speed(String name, int n, Runnable java, Runnable rust) {
+        if (System.getProperty("speed", "").equals("false")) return;
         double a = time(n, java), b = time(n, rust);
         System.out.printf("speed %s, 1 thread: Orekit %.0f ns, Rust %.0f ns, ratio %.1f%n", name, a, b, a / b);
     }
 
     void finish() {
-        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " FAILURES");
+        System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER OR CHECKS FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
 }

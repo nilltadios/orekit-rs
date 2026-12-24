@@ -247,6 +247,12 @@ public final class TimeFilesParity {
 
     /** Dates in all forms of ISO 8601, often at the ends of years, months, weeks and days, and some with damage. */
     static String iso(SplittableRandom r) {
+        if (r.nextInt(20) == 0) {
+            // around a leap second, given in the time of somewhere else
+            int away = r.nextInt(-840, 841), day = List.of(1972, 1981, 1999, 2006, 2015, 2017).get(r.nextInt(6));
+            var t = java.time.LocalDateTime.of(day, List.of(1981, 2015).contains(day) || day == 1972 && r.nextBoolean() ? 7 : 1, 1, 0, 0).plusMinutes(away + r.nextInt(-1, 2));
+            return t.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE) + String.format("T%02d:%02d:%02d%s%02d:%02d", t.getHour(), t.getMinute(), r.nextInt(3) * 29, away < 0 ? "-" : "+", Math.abs(away) / 60, Math.abs(away) % 60);
+        }
         int year = switch (r.nextInt(8)) { case 0 -> r.nextInt(-3000, 9999); case 1 -> r.nextInt(1580, 1585); case 2 -> r.nextInt(-2, 3); case 3 -> r.nextInt(9998, 12000); default -> r.nextInt(1955, 2040); };
         boolean dash = Math.abs(year) > 9999 || r.nextBoolean();
         String y = year < 0 ? String.format("-%04d", -year) : String.format("%04d", year), separator = dash ? "-" : "";

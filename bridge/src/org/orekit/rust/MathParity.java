@@ -152,6 +152,10 @@ public final class MathParity {
         one("round", 23, n, 1e5, x -> FastMath.round(x));
         one("sin, 4 at once", 21, n, (r, i) -> lane(r, i, i % 64 < 32 ? 1e7 : 1e4), FastMath::sin);
         one("cos, 4 at once", 22, n, (r, i) -> lane(r, i, i % 64 < 32 ? 1e7 : 1e4), FastMath::cos);
+        // where the way to compute changes
+        one("log, near", 7, n / 4, (r, i) -> (r.nextBoolean() ? 1.01 : 0.99) + (r.nextDouble() - 0.5) * 0.004, FastMath::log);
+        one("sin, near", 0, n / 4, (r, i) -> (r.nextBoolean() ? 1 : -1) * (3294198 + (r.nextDouble() - 0.5) * 600), FastMath::sin);
+        one("cos, near", 1, n / 4, (r, i) -> 3294198 + (r.nextDouble() - 0.5) * 600, FastMath::cos);
         two("scalb", 4, n, 1e10, 2300, (x, y) -> FastMath.scalb(x, (int) y));
         // from and to the smallest and largest numbers
         pairs("scalb, limits", 4, n, (r, i) -> {

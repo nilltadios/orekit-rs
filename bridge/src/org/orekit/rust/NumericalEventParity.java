@@ -58,8 +58,10 @@ public final class NumericalEventParity {
         List<String> kinds = EventParity.common().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
         do {
             if (!asked.isEmpty() && r.nextInt(4) == 0) { var a = asked.getFirst(); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), a.response())); }
-            else asked.add(EventParity.asked(r, s, others, from, to, asked.isEmpty() ? kinds.get(i % kinds.size()) : kinds.get(r.nextInt(kinds.size()))));
+            else asked.add(EventParity.asked(r, s, others, from, to, asked.isEmpty() ? kinds.get(i % kinds.size()) : r.nextInt(3) == 0 ? "date" : kinds.get(r.nextInt(kinds.size()))));
         } while (r.nextInt(5) < 2);
+        // many at the same time, whose order depends on how the queue moves them
+        if (r.nextInt(6) == 0) for (int k = r.nextInt(3, 8); k > 0; k--) { var a = asked.get(r.nextInt(asked.size())); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), Response.values()[r.nextInt(3)])); }
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.01 : 10).getTolerances(o, set, angle);
         // an impulse in the attitude of the propagator takes it with its rate, which rounds laws that point to the Earth in another way than RustManeuvers does
         var maneuvers = law instanceof GroundPointing || r.nextInt(3) == 0 ? List.<ManeuverParity.Both>of() : ManeuverParity.draw(r, r.nextInt(100), from, length, law, EventParity.earth, o.getKeplerianPeriod(), 200);
@@ -98,7 +100,7 @@ public final class NumericalEventParity {
             Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(models.fleet()).with(Law.of(law));
             got = RustEvents.propagate(scene, settings, List.of(job), List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList()), asked.stream().map(EventParity.Asked::rust).toList(), List.of());
         }
-        List<Event> a = EventParity.settle(want.events), b = EventParity.settle(got.events());
+        List<Event> a = want.events, b = got.events();
         double[] end = want.last, last = got.result().last()[0];
         String wrong = !a.equals(b) ? EventParity.describe(a, b) : IntStream.range(0, 7).allMatch(k -> MathParity.same(end[k], last[k])) ? null
             : ", final state\n  java=" + Arrays.toString(end) + "\n  rust=" + Arrays.toString(last);

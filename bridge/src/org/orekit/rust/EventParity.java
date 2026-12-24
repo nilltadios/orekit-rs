@@ -111,7 +111,13 @@ public final class EventParity {
         EventDetectionSettings s, Interval interval) {
         double between(double a, double b) { return a + (b - a) * r.nextDouble(); }
         double angle(double most) { return between(-most, most); }
-        AbsoluteDate date() { return from.shiftedBy(between(-0.1, 1.1) * to.durationFrom(from)); }
+        /** Anywhere, or at the start, the end or the first check of the motion, exactly or within a few times the accuracy. */
+        AbsoluteDate date() {
+            double length = to.durationFrom(from);
+            if (s == null || r.nextInt(3) > 0) return from.shiftedBy(between(-0.1, 1.1) * length);
+            AbsoluteDate d = switch (r.nextInt(3)) { case 0 -> from; case 1 -> to; default -> from.shiftedBy(length / Math.ceil(Math.abs(length) / List.of(300, 600, 900).get(r.nextInt(3)))); };
+            return r.nextBoolean() ? d : d.shiftedBy(between(-2, 2) * s.getThreshold());
+        }
         GeodeticPoint station() {
             return r.nextInt(12) == 0 ? new GeodeticPoint(Math.PI / 2, angle(3), 2800) : new GeodeticPoint(angle(Math.PI / 2), angle(Math.PI), between(-100, 5000));
         }
