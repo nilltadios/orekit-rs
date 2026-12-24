@@ -8,22 +8,22 @@ use crate::math::vector::linear_combination;
 use crate::time::{Date, Epoch};
 use std::array::from_fn;
 
-const DEG: f64 = 1.74533e-2;
-const DAY: f64 = 1.72142e-2;
-const HOUR: f64 = 0.2618;
-const SEC: f64 = 7.2722e-5;
-const AMU: f64 = 1.66e-27;
-const R_GAS: f64 = 831.4;
-const FLUX_REF: f64 = 150.0;
-const MIN_TEMP: f64 = 50.0;
+pub(super) const DEG: f64 = 1.74533e-2;
+pub(super) const DAY: f64 = 1.72142e-2;
+pub(super) const HOUR: f64 = 0.2618;
+pub(super) const SEC: f64 = 7.2722e-5;
+pub(super) const AMU: f64 = 1.66e-27;
+pub(super) const R_GAS: f64 = 831.4;
+pub(super) const FLUX_REF: f64 = 150.0;
+pub(super) const MIN_TEMP: f64 = 50.0;
 /// Heights (km) of the temperature nodes, from 123 km to the ground.
-const ZN1: [f64; 5] = [123.435, 110.0, 100.0, 90.0, 72.5];
-const ZN2: [f64; 4] = [72.5, 55.0, 45.0, 32.5];
-const ZN3: [f64; 5] = [32.5, 20.0, 15.0, 10.0, 0.0];
-const ZMIX: f64 = 62.5;
+pub(super) const ZN1: [f64; 5] = [123.435, 110.0, 100.0, 90.0, 72.5];
+pub(super) const ZN2: [f64; 4] = [72.5, 55.0, 45.0, 32.5];
+pub(super) const ZN3: [f64; 5] = [32.5, 20.0, 15.0, 10.0, 0.0];
+pub(super) const ZMIX: f64 = 62.5;
 /// Lower boundary of the diffusive part (km).
-const ZLB: f64 = 120.0;
-const MASS: [f64; 7] = [4.0, 16.0, 28.0, 32.0, 40.0, 1.0, 14.0];
+pub(super) const ZLB: f64 = 120.0;
+pub(super) const MASS: [f64; 7] = [4.0, 16.0, 28.0, 32.0, 40.0, 1.0, 14.0];
 
 /// Where and when, in the units of the model.
 #[derive(Clone, Copy, Debug)]
@@ -35,14 +35,14 @@ pub struct Place { pub day_of_year: i32, /// Seconds in the day.
 
 /// What only changes with the day, kept from one call to the next: midnight and the seasonal terms of every set.
 #[derive(Default)]
-pub struct Seasons { pub(super) midnight: Option<(Date, Epoch)>, pub(super) dtm2000: Option<super::dtm2000::Season>, day: i32, wide: Vec<[f64; 4]>, narrow: Vec<[f64; 8]> }
+pub struct Seasons { pub(super) midnight: Option<(Date, Epoch)>, pub(super) dtm2000: Option<super::dtm2000::Season>, day: i32, pub(super) wide: Vec<[f64; 4]>, pub(super) narrow: Vec<[f64; 8]> }
 
 /// The 11 sets for `globe`: exospheric temperature, gradient, then densities; and the 14 for `region`.
-fn wide(i: usize) -> &'static [f64; 150] { match i { 0 => &PT, 1 => &PS, _ => &PD[i - 2] } }
-fn narrow(i: usize) -> &'static [f64; 100] { if i < 4 { &PTL[i] } else { &PMA[i - 4] } }
+pub(super) fn wide(i: usize) -> &'static [f64; 150] { match i { 0 => &PT, 1 => &PS, _ => &PD[i - 2] } }
+pub(super) fn narrow(i: usize) -> &'static [f64; 100] { if i < 4 { &PTL[i] } else { &PMA[i - 4] } }
 
 impl Seasons {
-    fn update(&mut self, day: i32) {
+    pub(super) fn update(&mut self, day: i32) {
         if self.day == day && !self.wide.is_empty() { return; }
         self.day = day;
         let doy = day as f64;

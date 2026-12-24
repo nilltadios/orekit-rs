@@ -12,7 +12,7 @@ arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
 gives the state after it (F47).
 F49 to F57 are about models of the Earth's environment: the port copies F49 and F51 to F54, gives NaN for F50 and refuses the files of
-F56 and F57; F55 was not compared.
+F56 and F57; F55 was compared for the density with derivatives, which copies it.
 F58 to F71 are about observation, clock, antenna and station files: the port copies F58, F63, F67, F70 and F71, refuses the files
 of F59 to F62, F64 and F65, and avoids F66, F68 and F69, where it keeps all entries with their times.
 F72 to F74 are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the two
@@ -44,6 +44,7 @@ NEW-1 to NEW-3 are about interpolated frames and the one along the magnetic fiel
 NEW-4 to NEW-8 are about motion without a central body: the port copies NEW-4, NEW-5 and NEW-8, gives the derivatives of NEW-6 as Orekit does if their first
 values are already in the state, and has no parameters where NEW-7 needs them.
 NEW-9 to NEW-11 are about geometry: the port copies NEW-9 and NEW-10, and gives the area and the cap where NEW-11 ends in an exception.
+NEW-12 to NEW-14 are about air density with derivatives: the port copies all three.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -133,6 +134,16 @@ of the ellipsoid (Heiskanen and Moritz) give 9.780325 and 9.832185. The series f
 
 **NEW-11. The complement of a region fails once its boundary was needed.** For two squares on the sphere that overlap, `RegionFactory.getComplement` works, but after a call of `getSize()` it ends in a
 `NullPointerException`. The nodes whose cut is not on the boundary then have attributes without a list of splitters. `SphericalPolygonsSet.getEnclosingCap` runs into this itself for such regions if no hemisphere holds them.
+
+**NEW-12. `HarrisPriester` leaves the rotation of the Earth out of the derivative by the date.** For a fixed position in GCRF 400 km above the Earth on 2015-04-10 the density changes by 4.9e-19 kg/m³ per second
+according to differences over 20 s, but the version with derivatives gives -1.6e-16. For a position in ITRF both are 1.2e-16. `getDensity(FieldAbsoluteDate, ...)` turns the position into the frame of the Earth with
+`date.toAbsoluteDate()`, but the Sun with the date that has derivatives. The other models turn both with the latter.
+
+**NEW-13. The derivative of the density by the date leaves out the activity.** With `DTM2000` and `CssiSpaceWeatherData` the density at the same place and date falls by 9.9e-15 kg/m³ per second (1.6e-14 for a position in ITRF)
+because the magnetic index changes within three hours, while the version with derivatives gives -3.6e-18 (4.7e-17). With `JB2008` it rises by 6.2e-17 and the derivative is 2.3e-19. The activity is always asked for a date without derivatives.
+
+**NEW-14. On the axis of the Earth all derivatives of the density are `NaN`** for `DTM2000`, `NRLMSISE00`, `JB2006` and `JB2008`, though the density itself is a number: `OneAxisEllipsoid.transform` takes the square root of
+x² + y² = 0, whose derivatives end up in the latitude. `HarrisPriester` and `SimpleExponentialAtmosphere` do not use that.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles

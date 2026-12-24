@@ -2301,6 +2301,34 @@ public final class UpstreamFindings {
             System.out.println("NEW-11 smallest cap around two such squares with corners " + size + " rad from their centers: " + cap);
         }
     }
+    static void densityDerivatives() {
+        var utc = TimeScalesFactory.getUTC();
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        var sun = CelestialBodyFactory.getSun();
+        var activity = new org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData(org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
+        Map<String, org.orekit.models.earth.atmosphere.Atmosphere> models = new LinkedHashMap<>();
+        models.put("Harris-Priester", new org.orekit.models.earth.atmosphere.HarrisPriester(sun, earth));
+        models.put("DTM2000", new org.orekit.models.earth.atmosphere.DTM2000(activity, sun, earth, utc));
+        models.put("NRLMSISE-00", new org.orekit.models.earth.atmosphere.NRLMSISE00(activity, sun, earth));
+        models.put("JB2008", new org.orekit.models.earth.atmosphere.JB2008(new org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData(
+            org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData.DEFAULT_SUPPORTED_NAMES_SOLFSMY, org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData.DEFAULT_SUPPORTED_NAMES_DTC), sun, earth, utc));
+        models.put("exponential", new org.orekit.models.earth.atmosphere.SimpleExponentialAtmosphere(earth, 0.0004, 42000, 7500));
+        AbsoluteDate date = new AbsoluteDate(2015, 4, 10, 3, 0, 0, utc);
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(4);
+        Vector3D far = new Vector3D(6778e3, new Vector3D(2.5, 0.4)), axis = new Vector3D(0, 0, 6778e3);
+        models.forEach((name, model) -> {
+            var moving = new FieldAbsoluteDate<>(field, date).shiftedBy(org.hipparchus.analysis.differentiation.Gradient.variable(4, 3, 0));
+            java.util.function.BiFunction<Vector3D, Frame, org.hipparchus.analysis.differentiation.Gradient> rho = (p, frame) -> model.getDensity(moving, new FieldVector3D<>(
+                org.hipparchus.analysis.differentiation.Gradient.variable(4, 0, p.getX()), org.hipparchus.analysis.differentiation.Gradient.variable(4, 1, p.getY()),
+                org.hipparchus.analysis.differentiation.Gradient.variable(4, 2, p.getZ())), frame);
+            java.util.function.BiFunction<Vector3D, Frame, Double> slope = (p, frame) -> (model.getDensity(date.shiftedBy(10), p, frame) - model.getDensity(date.shiftedBy(-10), p, frame)) / 20;
+            System.out.printf("NEW-12, NEW-13 %s, change of the density at a fixed position with time (kg/m^3/s): in GCRF %.4e, from differences %.4e; in ITRF %.4e, from differences %.4e%n", name,
+                rho.apply(far, gcrf).getPartialDerivative(3), slope.apply(far, gcrf), rho.apply(far, itrf).getPartialDerivative(3), slope.apply(far, itrf));
+            var pole = rho.apply(axis, itrf);
+            System.out.println("NEW-14 " + name + " on the axis of the Earth: density " + pole.getValue() + ", derivatives by position and date " + Arrays.toString(pole.getGradient()));
+        });
+    }
     /** A direction whose angles from the foci (or, for circles, from the center) add up to the larger aperture, for half apertures along x and y. */
     static Vector3D edge(double alongX, double alongY, double angle) {
         double large = Math.max(alongX, alongY), small = Math.min(alongX, alongY), focus = FastMath.acos(FastMath.cos(large) / FastMath.cos(small));
@@ -2631,6 +2659,7 @@ public final class UpstreamFindings {
         multipleShooting();
         rotatingPartials();
         tiles();
+        densityDerivatives();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

@@ -7,6 +7,8 @@ pub mod sun;
 pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
 pub use poles::Pole;
 
+use crate::math::gradient::{Gradient, Real, Triple};
+use crate::lof::Number;
 use crate::math::Vector3;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_DAY};
 
@@ -184,7 +186,32 @@ impl<'a> File<'a> {
     }
 }
 
+impl Track {
+    /// Position with derivatives, for a date with the derivatives `shift` (s). See [`Self::at`].
+    fn at_moving<const N: usize>(&self, at: Moment, shift: [f64; N]) -> Triple<Gradient<N>> {
+        let Some((t, coefficients)) = self.piece(at) else { return NOWHERE.into() };
+        let t = Gradient { v: t, d: shift.map(|d| d * 2.0 / self.duration) };
+        let (twice, mut old, mut now) = (t + t, Gradient::ONE, t);
+        let mut sums = coefficients.map(|c| <Gradient<N> as Real>::constant(c[0]));
+        for k in 1..self.terms {
+            for (sum, c) in sums.iter_mut().zip(coefficients) { *sum = *sum + now * c[k]; }
+            (old, now) = (now, twice * now - old);
+        }
+        Triple(sums)
+    }
+}
+
 impl Ephemeris {
+    /// Position in GCRF with derivatives, for a date with the derivatives `shift` (s). Needs the same bodies as [`Self::motion`].
+    pub(crate) fn position_moving<const N: usize>(&self, body: Body, at: Moment, shift: [f64; N]) -> Triple<Gradient<N>> {
+        let raw = |body: Body| self.tracks[body as usize].at_moving(at, shift);
+        if body == Body::Moon { return raw(body); }
+        let ratio = 1.0 / (1.0 + self.earth_moon_ratio);
+        let barycenter = Triple(raw(Body::Moon).0.map(|c| c * ratio));
+        if body == Body::EarthMoon { return barycenter; }
+        (barycenter - raw(Body::EarthMoon)) + raw(body)
+    }
+
     /// Reads the records between two dates; `None` reads everything. Memory use grows with the span, by about
     /// 16 kB per year at most for a planet and 29 kB for the Moon.
     pub fn parse(bytes: &[u8], bodies: &[Body], span: Option<(Epoch, Epoch)>) -> Result<Self, String> {

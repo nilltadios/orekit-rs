@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -658,4 +658,37 @@ try Walker $m "spread * f64::from(to.plane.wrapping_sub(from.plane)) / f64::from
 try Walker $m "Pattern::Star => PI" "Pattern::Star => 2.0 * PI"
 try Walker src/orbits.rs "let (p, v) = k.position_velocity(mu);
         Some((k, [p, v]))" "Some((k, [p, v]))"
+m=src/atmosphere/gradient/mod.rs
+try DensityGradient $m "if matches!(self, Self::HarrisPriester { .. }) { Instant::from(at.date) } else { at }" "at"
+try DensityGradient $m "half2 * half.pow(exponent - 2.0)" "half.pow(exponent)"
+try DensityGradient $m "((cl2 * -e2 + 1.0).inverse() * (1.0 - e2)).sqrt()" "(Gradient::constant_of(1.0 - e2) / (cl2 * -e2 + 1.0)).sqrt()"
+try DensityGradient $m "((h - altitude) / -scale).exp()" "((h - altitude) * (-1.0 / scale)).exp()"
+try DensityGradient $m "normalize_angle(longitude.v, 0.0)" "longitude.v"
+try DensityGradient $m "at.seconds(date.since(day.midnight))" "at.seconds(day.sec)"
+try DensityGradient $m "at.seconds(in_day.to_f64()) / JULIAN_DAY" "at.seconds(in_day.to_f64()) * (1.0 / JULIAN_DAY)"
+try DensityGradient $m "let solar_time = solar_time - (solar_time.v / 24.0).floor() * 24.0;" ""
+try DensityGradient $m "(part * log(high[k] / low[k])).exp()" "(part * (log(high[k]) - log(low[k]))).exp()"
+m=src/atmosphere/gradient/jacchia_bowman.rs
+try DensityGradient $m "self.t = Gradient::ZERO;" ""
+try DensityGradient $m "if dz.v <= 0.0 {" "if dz.v <= 0.1 {"
+try DensityGradient $m "let to = if km.v < 105.0" "let to = if km.v <= 105.0"
+try DensityGradient $m "let below = if km.v < 500.0" "let below = if km.v <= 500.0"
+try DensityGradient $m "if t.v >= 24.0 { t - 24.0 }" "if t.v >= 48.0 { t - 24.0 }"
+try DensityGradient $m "c.square() * c.sqrt()" "c.pow(2.5)"
+try DensityGradient $m "if size.v > 1.0e-6 { wave * size }" "if true { wave * size }"
+try DensityGradient $m "km * (C[3] * f10b) + km * C[2]" "km * (C[3] * f10b + C[2])"
+try DensityGradient $m "b1(km / 100.0 * b2())" "b1(km * b2() / 100.0)"
+m=src/atmosphere/gradient/dtm2000.rs
+try DensityGradient $m "(c * 5.5 * p50 - p40 * 2.5) / 3.0" "(c * 5.5 * p50 - p40 * 2.5) * (1.0 / 3.0)"
+try DensityGradient $m "even.rows[i] * COUPLED[i] + 1.0" "even.rows[i] + 1.0"
+try DensityGradient $m "sums.wave(39, p30, half_odd);" "sums.wave(39, p30, year_odd);"
+try DensityGradient $m "((km + RADIUS).inverse() * (BASE + RADIUS))" "((BASE + RADIUS) * (km + RADIUS).inverse().v)"
+m=src/atmosphere/gradient/msis.rs
+try DensityGradient $m "if z[M - 1] == 0.0 { d2 * q * q } else { d2 * q.square() }" "d2 * q.square()"
+try DensityGradient $m "if alt.v > ZMIX {" "if alt.v > 62.0 {"
+try DensityGradient $m "if y.v < -10.0 { dd }" "if y.v < -9.0 { dd }"
+try DensityGradient $m "self.magnetic = ap;" "self.magnetic = apd;"
+try DensityGradient $m "if ground.v < ZN2[0] {" "if ground.v <= ZN2[0] {"
+try DensityGradient src/math/gradient.rs "(self.log() * p).exp()" "self.pow(p.v)"
+try DensityGradient src/math/gradient.rs "self.compose(less * self.v, p * less)" "self.compose(fast::pow(self.v, p), p * less)"
 exit $missed

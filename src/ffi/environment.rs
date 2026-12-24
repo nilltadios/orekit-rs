@@ -2,13 +2,17 @@
 //! a point is latitude (from -pi/2 to pi/2), longitude (from -pi to pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
 //! decrease factor.
 use super::Context;
-use crate::atmosphere::{dtm2000, jacchia_bowman, SolarIndices, SpaceWeather};
+use crate::atmosphere::gradient::Instant;
+use crate::atmosphere::msis::Seasons;
+use crate::atmosphere::{dtm2000, jacchia_bowman, Atmosphere, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::displacement::{Loading, OceanMoment, SolidMoment, SolidTide};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::frames::Spin;
 use crate::geoid::{Geoid, Reference};
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth, Version};
 use crate::magnetic::{Elements, Field, FieldWork, MagneticModels};
+use crate::math::gradient::Gradient;
 use crate::math::Vector3;
 use crate::propagation::GravityWork;
 use crate::refraction::Refraction;
@@ -460,12 +464,61 @@ pub unsafe extern "C" fn orekit_rs_air_density(ctx: &Context, ephemeris: &Epheme
         };
         let x = &indices[row * i..][..row];
         if model == 2 {
-            return crate::atmosphere::dtm2000(utc, &ellipsoid, date, p, sun, &dtm2000::Indices { flux: x[0], mean_flux: x[1], kp3: x[2], kp24: x[3] }, season);
+            return crate::atmosphere::dtm2000(utc, &ellipsoid, date, p, sun, &dtm2000_indices(x), season);
         }
         let version = if model == 0 { jacchia_bowman::Version::Jb2006 } else { jacchia_bowman::Version::Jb2008 };
-        crate::atmosphere::jacchia_bowman(version, utc, &ellipsoid, date, p, sun, &jacchia_bowman::Indices { f10: x[0], f10b: x[1], s10: x[2], s10b: x[3], m10: x[4], m10b: x[5], y10: x[6], y10b: x[7], storm: x[8] })
+        crate::atmosphere::jacchia_bowman(version, utc, &ellipsoid, date, p, sun, &jacchia_bowman_indices(x))
     });
     0
+}
+
+/// Air density (kg/m3) with four derivatives at `n` dates and positions by JB2006 (0), JB2008 (1), DTM2000 (2), Harris-Priester (3), an
+/// exponential (4) or NRLMSISE-00 (5). A number with derivatives is five doubles, the value first; `slopes` are the derivatives of the dates
+/// (s). The positions are in GCRF if `inertial` is not zero, else Earth-fixed. `indices` are as for [`orekit_rs_air_density`], null for models
+/// 3 to 5. `settings` are the exponent of Harris and Priester, or the density, altitude and scale of the exponential. NaN where a model has no
+/// density. Returns 1 for another model or if the ephemeris, the weather or the indices it needs are null.
+/// # Safety
+/// `epochs`, `slopes`, `positions` and `indices` must point to `n` items, and `out` to `n` times five doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_density_gradient(ctx: &Context, ephemeris: Option<&Ephemeris>, weather: Option<&SpaceWeather>, model: i32, settings: &[f64; 3],
+        radius: f64, flattening: f64, inertial: i32, n: usize, epochs: *const Epoch, slopes: *const [f64; 4], positions: *const [[f64; 5]; 3], indices: *const f64,
+        out: *mut [f64; 5], threads: i32) -> i32 {
+    let (epochs, slopes, positions) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(slopes, n), slice::from_raw_parts(positions, n)) };
+    let row = if model == 2 { 4 } else { 9 };
+    let Some(indices) = (if model > 2 { Some(&[][..]) } else { unsafe { optional(indices, row * n) } }) else { return 1 };
+    let ellipsoid = Ellipsoid { radius, flattening };
+    let atmosphere = |i: usize| Some(match model {
+        0 | 1 => {
+            let version = if model == 0 { jacchia_bowman::Version::Jb2006 } else { jacchia_bowman::Version::Jb2008 };
+            Atmosphere::JacchiaBowman { version, ephemeris: ephemeris?, activity: Known::Always(jacchia_bowman_indices(&indices[row * i..][..row])) }
+        }
+        2 => Atmosphere::Dtm2000 { ephemeris: ephemeris?, activity: Known::Always(dtm2000_indices(&indices[row * i..][..row])) },
+        3 => Atmosphere::HarrisPriester { ephemeris: ephemeris?, exponent: settings[0] },
+        4 => Atmosphere::Exponential { density: settings[0], altitude: settings[1], scale: settings[2] },
+        5 => Atmosphere::Nrlmsise00(weather?),
+        _ => return None,
+    });
+    if n > 0 && atmosphere(0).is_none() { return 1; }
+    // the frame is kept as long as the date is the same
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || (None::<(Epoch, Spin)>, Seasons::default()), |(frame, seasons), i| {
+        let at = Instant { date: epochs[i], d: slopes[i] };
+        let spin = match *frame {
+            Some((date, spin)) if date == at.date => spin,
+            _ => frame.insert((at.date, ctx.earth.gcrf_to_itrf(at.date, None))).1,
+        };
+        let p = positions[i].map(|[v, d @ ..]| Gradient { v, d });
+        let Some(atmosphere) = atmosphere(i) else { return [f64::NAN; 5] };
+        let Gradient { v, d: [a, b, c, d] } = if inertial != 0 { atmosphere.density_with_derivatives_in_gcrf(&ctx.earth, &ellipsoid, at, p, &spin, seasons) }
+            else { atmosphere.density_with_derivatives(&ctx.earth, &ellipsoid, at, p, &spin, seasons) };
+        [v, a, b, c, d]
+    });
+    0
+}
+
+fn dtm2000_indices(x: &[f64]) -> dtm2000::Indices { dtm2000::Indices { flux: x[0], mean_flux: x[1], kp3: x[2], kp24: x[3] } }
+
+fn jacchia_bowman_indices(x: &[f64]) -> jacchia_bowman::Indices {
+    jacchia_bowman::Indices { f10: x[0], f10b: x[1], s10: x[2], s10b: x[3], m10: x[4], m10b: x[5], y10: x[6], y10b: x[7], storm: x[8] }
 }
 
 /// Density at Earth-fixed positions that falls exponentially from `density` at `altitude`.
