@@ -52,7 +52,7 @@ pub struct Outcome<const N: usize> {
     /// Where integration ended, before the requested end if an event stopped it.
     pub t: f64,
     pub y: [f64; N],
-    /// Slope there, as interpolated if an event stopped the integration.
+    /// Slope there, as interpolated if an event stopped the integration. Not numbers if it had to end where it started.
     pub slope: [f64; N],
     /// Number of calls to `slope`.
     pub calls: u32,

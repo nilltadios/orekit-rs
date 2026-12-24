@@ -3313,6 +3313,18 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Mean elements propagated over no time, and over almost none. */
+    static void meanElementsOverNoTime() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new EquinoctialOrbit(new KeplerianOrbit(7.2e6, 0.01, 1, 2, 3, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        for (var given : PropagationType.values()) for (var wanted : PropagationType.values()) for (double length : new double[] {1e-3, 0}) {
+            var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(1e-6, 86400, 1, 1e-9), wanted);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(GravityFieldFactory.getUnnormalizedProvider(2, 0)));
+            p.setInitialState(new SpacecraftState(orbit), given);
+            System.out.println("NEW-5 DSST from " + given + " to " + wanted + " over " + length + " s changes the semi-major axis by " + (p.propagate(start.shiftedBy(length)).getOrbit().getA() - orbit.getA()) + " m");
+        }
+    }
+
     /** Regions that reach over more than half of the Earth. */
     static void wideRegions() {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
@@ -3601,6 +3613,7 @@ public final class UpstreamFindings {
         trackOfEccentricOrbit();
         ephemerisWithoutLength();
         sunlightNowhere();
+        meanElementsOverNoTime();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();

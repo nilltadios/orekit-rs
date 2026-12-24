@@ -191,17 +191,21 @@ public final class CollisionParity {
                 if (i % 50 == 49) m[0].addToEntry(0, 1, 1e-3 * m[0].getEntry(0, 0));
                 pairs.add(new Pair(a, m[0], b, m[1], Math.pow(10, 3 * r.nextDouble() - 0.5)));
             }
+            // elements of an orbit above the equator have no covariance, but the satellites a distance
+            PVCoordinates level = new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(-100, 7500, 0));
+            RealMatrix errors = MatrixUtils.createRealIdentityMatrix(6);
+            pairs.add(new Pair(level, errors, new PVCoordinates(new Vector3D(7e6, 1e5, 40), new Vector3D(-100, 0, 7500)), errors, 5));
             double[][] got = RustCollision.probabilities(MU, plane, kind[0], kind[1], pairs);
             long bad = 0;
             int[] none = new int[7];
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < pairs.size(); i++) {
                 double[] want = orekit(pairs.get(i), date, plane, kind[0], kind[1]);
                 if (Double.isNaN(want[0])) none[6]++; else for (int k = 0; k < 6; k++) if (Double.isNaN(want[4 + 3 * k])) none[k]++;
                 for (int j = 0; j < 22; j++) if (!MathParity.same(want[j], got[i][j]) && bad++ < 5)
                     System.out.printf("  %s %s %d, value %d: Orekit %s, Rust %s%n", kind[0], plane, i, j, want[j], got[i][j]);
             }
             System.out.printf("%-4s covariances in %s and %s, %s: %,d pairs, %,d values differ (no probability by method %s, no encounter %d)%n", bad == 0 ? "PASS" : "FAIL",
-                kind[0].frame() == null ? kind[0].type() : kind[0].frame(), kind[1].frame() == null ? kind[1].type() : kind[1].frame(), plane, n, bad, Arrays.toString(Arrays.copyOf(none, 6)), none[6]);
+                kind[0].frame() == null ? kind[0].type() : kind[0].frame(), kind[1].frame() == null ? kind[1].type() : kind[1].frame(), plane, pairs.size(), bad, Arrays.toString(Arrays.copyOf(none, 6)), none[6]);
             failures += bad;
 
             double zero = new double[] {ShortTermEncounter2DPOCMethod.DEFAULT_ZERO_THRESHOLD, 0, 1e2, 1e6}[(int) (Arrays.asList(kinds).indexOf(kind) + plane.ordinal()) % 4];
@@ -209,7 +213,7 @@ public final class CollisionParity {
             var passages = RustCollision.encounters(MU, plane, kind[0], kind[1], zero, evaluations, pairs);
             bad = 0;
             int durations = 0, integrals = 0;
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < pairs.size(); i++) {
                 Pair p = pairs.get(i);
                 double[] want = encounter(new ShortTermEncounter2DDefinition(new CartesianOrbit(p.first(), GCRF, date, MU), covariance(p.firstCovariance(), date, kind[0]),
                     new CartesianOrbit(p.second(), GCRF, date, MU), covariance(p.secondCovariance(), date, kind[1]), p.radius(), plane, 1e-6), zero, evaluations);
@@ -217,7 +221,7 @@ public final class CollisionParity {
                 if (!Double.isNaN(want[7])) integrals++;
                 bad += differ("pair " + i, want, passages.get(i));
             }
-            System.out.printf("%-4s encounters with zero up to %s m^2 and %,d evaluations: %,d pairs, %,d durations, %,d integrals, %,d values differ%n", bad == 0 ? "PASS" : "FAIL", zero, evaluations, n, durations, integrals, bad);
+            System.out.printf("%-4s encounters with zero up to %s m^2 and %,d evaluations: %,d pairs, %,d durations, %,d integrals, %,d values differ%n", bad == 0 ? "PASS" : "FAIL", zero, evaluations, pairs.size(), durations, integrals, bad);
             failures += bad;
         }
         try (RustContext ctx = RustEarthFrames.context(java.nio.file.Path.of(System.getProperty("orekit.data")), IERSConventions.IERS_2010, false)) {

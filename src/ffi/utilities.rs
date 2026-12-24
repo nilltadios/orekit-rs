@@ -49,7 +49,7 @@ pub unsafe extern "C" fn orekit_rs_motion(what: i32, a: *const f64, b: *const f6
 pub unsafe extern "C" fn orekit_rs_waypoints(radius: f64, flattening: f64, way: i32, waits: i32, n: usize, dates: *const Epoch, points: *const Geodetic, m: usize, at: *const Epoch, out: *mut [Vector3; 2]) -> i32 {
     let way = match way { 0 => Way::Straight, 1 => Way::Loxodrome, _ => Way::GreatCircle };
     let (dates, points) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(points, n)) };
-    let points: Vec<_> = dates.iter().copied().zip(points.iter().map(|p| Geodetic::normalized(p.latitude, p.longitude, p.altitude))).collect();
+    let points: Vec<_> = dates.iter().copied().zip(points.iter().copied()).collect();
     let Some(way) = Waypoints::new(Ellipsoid { radius, flattening }, way, &points, waits & 1 != 0, waits & 2 != 0) else { return 1 };
     let nothing = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
     for (date, o) in unsafe { slice::from_raw_parts(at, m).iter().zip(slice::from_raw_parts_mut(out, m)) } { *o = way.at(*date).unwrap_or([nothing; 2]); }

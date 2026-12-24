@@ -81,11 +81,11 @@ impl Leg {
             Self::Loxodrome { ref arc, duration, speed } => {
                 let point = arc.at_fraction(d / duration);
                 let p = earth.position(&point);
-                let station = Station::new(earth, point.latitude, point.longitude, point.altitude);
+                let station = Station::at(earth, &point);
                 let ((sa, ca), (se, ce)) = (sin_cos(arc.line.azimuth), sin_cos(0.0));
                 let ahead = Vector3::new(speed * ce * sa, speed * ce * ca, speed * se);
                 let next = earth.geodetic(station.rotation.apply_inverse(ahead - station.rotation.apply(station.offset)));
-                [p, earth.position(&Geodetic::normalized(next.latitude, next.longitude, next.altitude)) - p]
+                [p, earth.position(&next) - p]
             }
             Self::GreatCircle { axes, phase, length, duration, altitude, climb } => {
                 let place = |angle: f64, altitude: f64| {

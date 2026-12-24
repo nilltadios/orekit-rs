@@ -71,7 +71,8 @@ F257 to F262 are about state transition matrices of orbit models: the port copie
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it.
 NEW-1 is about two events at the same time, and the port copies it: such a search does not end in it either. NEW-2 is about tiles along a track: the port gives no track there. NEW-3 is about a propagation without length:
-the port gives the state at the start. NEW-4 is about sunlight on a satellite whose state is not a number: the port gives no numbers.
+the port gives the state at the start. NEW-4 is about sunlight on a satellite whose state is not a number: the port gives no numbers. NEW-5 is
+about mean elements over no time: `dsst::propagate` converts them, and only the bridge gives the initial state as Orekit does.
 
 ## Affects results
 
@@ -263,6 +264,10 @@ ends in a `NullPointerException`, because no step was made. With an end 1e-9 s l
 
 **NEW-4. Sunlight on a satellite whose state is not a number ends in a `NullPointerException`.** `Ellipsoid.pointOnLimb` uses the section of a plane that does not exist then. A Kalman filter that loses its
 satellite, so that its estimate is not a number, stops with this error if `SolarRadiationPressure` is among the forces; with other forces it goes on, or gives an error of Orekit.
+
+**NEW-5. Over no time, `DSSTPropagator` does not convert the elements.** If the propagation ends at the date of the initial state, it returns that state, also when that holds mean elements and osculating
+ones are wanted, or the reverse. For an orbit with a semi-major axis of 7,200 km
+and J2 alone, the step from mean to osculating elements is 6,392 m after 1 ms, and nothing after 0 s.
 
 **F178. Tiles near a pole can take forever.** For tiles of 1000 km towards north on a zone of 20 degrees around its center, 45 nodes are enough if the center is at 40 or 60 degrees
 of latitude; at 65 and 68 degrees the work was not finished after a million nodes and was stopped. The pole itself is outside these zones, so

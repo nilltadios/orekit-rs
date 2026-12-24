@@ -59,16 +59,22 @@ pub struct Probability { pub value: f64, pub lower: f64, pub upper: f64 }
 /// Two satellites that pass each other, in axes of which two span the plane of the collision.
 #[derive(Clone, Copy, Debug)]
 pub struct Passage {
-    /// Covariance of the relative position, with the two axes of the plane first.
-    covariance: [[f64; 3]; 3],
-    /// Position of the second satellite in the plane, as seen from the first.
-    seen: [f64; 2],
+    /// `None` if the covariances cannot be used.
+    view: Option<View>,
     relative: Place,
 }
 
-impl Passage {
-    /// Both satellites are in one inertial frame, `mu` is the attraction of the central body. `None` if the covariances cannot be used.
-    pub fn new(mu: f64, [first, second]: [Satellite; 2], plane: Plane) -> Option<Self> {
+/// How the first satellite sees the second one.
+#[derive(Clone, Copy, Debug)]
+struct View {
+    /// Covariance of the relative position, with the two axes of the plane first.
+    covariance: [[f64; 3]; 3],
+    /// Position of the second satellite in the plane.
+    seen: [f64; 2],
+}
+
+impl View {
+    fn new(mu: f64, [first, second]: [Satellite; 2], relative: &Place, plane: Plane) -> Option<Self> {
         const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
         const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
         let a = &first.place;
@@ -82,7 +88,7 @@ impl Passage {
         for (c, o) in combined.as_flattened_mut().iter_mut().zip(other.as_flattened()) { *c += o; }
 
         // from the local orbital frame of the first satellite to the plane
-        let (dp, dv) = (second.place.position - a.position, second.place.velocity - a.velocity);
+        let (dp, dv) = (relative.position, relative.velocity);
         let rotation = match plane {
             Plane::Default => {
                 let z = dv.normalize();
@@ -95,7 +101,16 @@ impl Passage {
         let combined = transform_covariance(&change.jacobian(), &combined);
         let seen = change.position(a.transform(Lof { inertial: false, ..TNW }, mu).position(second.place.position));
         let (axes, seen) = match plane { Plane::Default => ([0, 1, 2], [seen.x, seen.y]), Plane::Valsecchi => ([0, 2, 1], [seen.x, seen.z]) };
-        Some(Self { covariance: axes.map(|i| axes.map(|j| combined[i][j])), seen, relative: Place { position: dp, velocity: dv, acceleration: Vector3::ZERO } })
+        Some(Self { covariance: axes.map(|i| axes.map(|j| combined[i][j])), seen })
+    }
+}
+
+impl Passage {
+    /// Both satellites are in one inertial frame, `mu` is the attraction of the central body. Only the distance is known if the covariances cannot be used.
+    pub fn new(mu: f64, satellites: [Satellite; 2], plane: Plane) -> Self {
+        let [a, b] = satellites.map(|s| s.place);
+        let relative = Place { position: b.position - a.position, velocity: b.velocity - a.velocity, acceleration: Vector3::ZERO };
+        Self { view: View::new(mu, satellites, &relative, plane), relative }
     }
 
     /// The encounter along the principal axes, for satellites with this sum of radii (m). The axes are not turned if the covariance between those of the plane is up to `zero`.
@@ -112,8 +127,7 @@ impl Passage {
 
     /// Position and variances along the principal axes.
     fn principal(&self, zero: f64) -> Option<([f64; 2], [f64; 2])> {
-        let [[a, cross, _], [other, b, _], _] = self.covariance;
-        let [x, y] = self.seen;
+        let View { covariance: [[a, cross, _], [other, b, _], _], seen: [x, y] } = self.view?;
         let angle = if cross.abs() > zero {
             let r = (b - a) / (2.0 * cross);
             let correlation = cross / (a * b).sqrt();
@@ -128,10 +142,10 @@ impl Passage {
     pub fn miss_distance(&self) -> f64 { self.relative.position.norm() }
 
     /// How long the encounter lasts (s), by Coppola: the time that the error of the relative position (at 5.864 of [`std::f64::consts::SQRT_2`] standard deviations) and
-    /// the disk of the collision, with this radius (m), need to pass through the plane. `None` if the variances in the plane are below 1e-11 m^2.
+    /// the disk of the collision, with this radius (m), need to pass through the plane. `None` if the variances in the plane are below 1e-11 m^2 or the covariances cannot be used.
     pub fn duration(&self, radius: f64) -> Option<f64> {
         const REACH: f64 = 5.864;
-        let c = &self.covariance;
+        let c = &self.view?.covariance;
         let cross = [c[0][2], c[1][2]];
         // the columns of the inverse
         let [first, second] = [[1.0, 0.0], [0.0, 1.0]].map(|mut unit| {
@@ -160,7 +174,7 @@ impl Conjunction {
         Ok(Self { places: [first, second], covariances: [c, d] })
     }
 
-    pub fn passage(&self, plane: Plane) -> Option<Passage> {
+    pub fn passage(&self, plane: Plane) -> Passage {
         let about = Representation::Local(Lof { axes: Axes::Qsw, inertial: true });
         Passage::new(EARTH_MU, std::array::from_fn(|i| Satellite { place: self.places[i], covariance: &self.covariances[i], about }), plane)
     }
@@ -193,7 +207,7 @@ fn state<'a>(object: &'a Object, date: Epoch, earth: &Earth) -> Result<(&'a str,
 /// What the methods below start from, which is also all that a method of one's own needs.
 impl Encounter {
     /// Both satellites are in one inertial frame, `mu` is the attraction of the central body. `None` if the covariances cannot be used.
-    pub fn new(mu: f64, satellites: [Satellite; 2], radius: f64, plane: Plane) -> Option<Self> { Passage::new(mu, satellites, plane)?.encounter(radius, ZERO) }
+    pub fn new(mu: f64, satellites: [Satellite; 2], radius: f64, plane: Plane) -> Option<Self> { Passage::new(mu, satellites, plane).encounter(radius, ZERO) }
 
     /// `None` where Orekit finds no probability between 0 and 1.
     pub fn probability(&self, method: Method) -> Option<Probability> {
@@ -462,7 +476,7 @@ mod tests {
         let passage = |variance: f64| {
             let c: Matrix6 = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { variance } else { 0.0 }));
             let about = Representation::Inertial(Variables::Cartesian);
-            Passage::new(EARTH_MU, [(0.0, 7500.0), (10.0, -7500.0)].map(|(x, vy)| Satellite { place: place(x, vy), covariance: &c, about }), Plane::Default).unwrap()
+            Passage::new(EARTH_MU, [(0.0, 7500.0), (10.0, -7500.0)].map(|(x, vy)| Satellite { place: place(x, vy), covariance: &c, about }), Plane::Default)
         };
         // independent errors: along the relative velocity of 15 km/s, 2 sqrt(2) 5.864 standard deviations, and the disk
         let expected = |variance: f64, radius: f64| (2.0 * 2f64.sqrt() * 5.864 * (2.0 * variance).sqrt() + radius) / 15000.0;

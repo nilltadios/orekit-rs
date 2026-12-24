@@ -101,11 +101,7 @@ public final class UtilitiesParity {
         for (int i = 0; i < n; i++) {
             var earth = i % 9 == 0 ? new OneAxisEllipsoid(3396190, 0.00589, itrf) : new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, i % 7 == 0 ? 0 : Constants.WGS84_EARTH_FLATTENING, itrf);
             Way way = Way.values()[i % 3];
-            WaypointPVBuilder builder = switch (way) {
-                case CARTESIAN -> WaypointPVBuilder.cartesianBuilder(earth);
-                case LOXODROME -> WaypointPVBuilder.loxodromeBuilder(earth);
-                case GREAT_CIRCLE -> WaypointPVBuilder.greatCircleBuilder(earth);
-            };
+            WaypointPVBuilder builder = builder(way, earth);
             boolean before2 = r.nextBoolean(), after = r.nextBoolean();
             if (before2) builder.constantBefore();
             if (after) builder.constantAfter();
@@ -121,19 +117,44 @@ public final class UtilitiesParity {
             }
             for (AbsoluteDate d : dates) for (long k = -1; k <= 1; k++) at.add(d.shiftedBy(new org.orekit.time.TimeOffset(0, k)));
             for (int k = 0; k < 20; k++) at.add(start.shiftedBy(12000 * r.nextDouble() - 1000));
-            String name = way.toString().toLowerCase();
-            PVCoordinatesProvider want;
-            try { want = builder.build(); } catch (RuntimeException e) { want = null; }
-            double[] got = orNull(() -> RustUtilities.waypoints(earth, way, before2, after, dates, points, at));
-            if (want == null || got == null) { check(name, want == null ? null : new double[0], got); continue; }
-            for (int k = 0; k < at.size(); k++) {
-                final int j = k;
-                final PVCoordinatesProvider w = want;
-                double[] mine = Arrays.copyOfRange(got, 6 * k, 6 * k + 6), theirs = orNull(() -> Arrays.copyOf(write(w.getPVCoordinates(at.get(j), itrf)), 6));
-                check(name, theirs, Double.isNaN(mine[0]) && theirs == null ? null : mine);
-            }
+            along(way, builder, earth, itrf, before2, after, dates, points, at);
+        }
+        // along the meridian of 180 degrees, whose longitude changes each time that it is brought to the usual range
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        for (int i = 0; i < 90; i++) {
+            Way way = Way.values()[i % 3];
+            double side = Math.PI;
+            for (int k = 0; k < i / 3 % 5; k++) side = Math.nextDown(side);
+            double longitude = i % 2 == 0 ? side : -side;
+            List<GeodeticPoint> points = List.of(new GeodeticPoint(0.1 * (i / 6) - 0.7, longitude, 10 * i), new GeodeticPoint(0.6 - 0.09 * (i / 6), longitude, 1000));
+            List<AbsoluteDate> dates = List.of(AbsoluteDate.J2000_EPOCH, AbsoluteDate.J2000_EPOCH.shiftedBy(600)), at = DoubleStream.iterate(0, t -> t <= 600, t -> t + 37.5).mapToObj(dates.getFirst()::shiftedBy).toList();
+            WaypointPVBuilder builder = builder(way, earth);
+            for (int k = 0; k < 2; k++) builder.addWaypoint(points.get(k), dates.get(k));
+            along(way, builder, earth, itrf, false, false, dates, points, at);
         }
         report("ways", before);
+    }
+
+    static WaypointPVBuilder builder(Way way, OneAxisEllipsoid earth) {
+        return switch (way) {
+            case CARTESIAN -> WaypointPVBuilder.cartesianBuilder(earth);
+            case LOXODROME -> WaypointPVBuilder.loxodromeBuilder(earth);
+            case GREAT_CIRCLE -> WaypointPVBuilder.greatCircleBuilder(earth);
+        };
+    }
+
+    static void along(Way way, WaypointPVBuilder builder, OneAxisEllipsoid earth, Frame itrf, boolean before2, boolean after, List<AbsoluteDate> dates, List<GeodeticPoint> points, List<AbsoluteDate> at) {
+        String name = way.toString().toLowerCase();
+        PVCoordinatesProvider want;
+        try { want = builder.build(); } catch (RuntimeException e) { want = null; }
+        double[] got = orNull(() -> RustUtilities.waypoints(earth, way, before2, after, dates, points, at));
+        if (want == null || got == null) { check(name, want == null ? null : new double[0], got); return; }
+        for (int k = 0; k < at.size(); k++) {
+            final int j = k;
+            final PVCoordinatesProvider w = want;
+            double[] mine = Arrays.copyOfRange(got, 6 * k, 6 * k + 6), theirs = orNull(() -> Arrays.copyOf(write(w.getPVCoordinates(at.get(j), itrf)), 6));
+            check(name, theirs, Double.isNaN(mine[0]) && theirs == null ? null : mine);
+        }
     }
 
     static void trends(int n) {
@@ -176,6 +197,8 @@ public final class UtilitiesParity {
             double step = span / (5 + r.nextInt(30));
             AbsoluteDate since = reference.shiftedBy(span * r.nextDouble()), start = at.get(0), end = start.shiftedBy(span * r.nextDouble());
             check("polynomials", orNull(() -> want.approximateAsPolynomialOnly(combined, since, d, h, start, end, step)), got.polynomial(combined, since, d, h, start, end, step).orElse(null));
+            // without a point there is nothing to fit
+            if (i % 100 == 0) check("polynomials", orNull(() -> want.approximateAsPolynomialOnly(combined, since, d, h, start, start, step)), got.polynomial(combined, since, d, h, start, start, step).orElse(null));
         }
         report("trends", before);
     }
