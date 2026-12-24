@@ -117,7 +117,8 @@ impl Stored for Flight {
     }
 }
 
-/// Stored orbits one after the other. Each is used from its earliest date until that of the next one.
+/// Stored orbits one after the other. Each is used from its earliest date until that of the next one. For flights on analytical models, which can be
+/// asked before their first date and have other dates than those of their use, there is [`crate::analytical::flight::Flight::joined`].
 #[derive(Clone)]
 pub struct Chain { parts: Vec<Arc<dyn Stored + Send + Sync>> }
 
@@ -148,8 +149,9 @@ pub struct J2Effect { date: Epoch, before: bool, perigee_rate: f64, node_rate: f
 
 impl J2Effect {
     /// From the orbits without and with the change, at one date. `before`: whether the effect applies to earlier dates too.
-    /// `radius` (m) and `j2` belong to the gravity field. `None` for an orbit without a plane.
-    pub fn new(date: Epoch, without: &Orbit, with: &Orbit, before: bool, radius: f64, mu: f64, j2: f64) -> Option<Self> {
+    /// `radius` (m), `mu`
+    /// and `j2` belong to the gravity field. `None` for an orbit without a plane.
+    pub fn new(date: Epoch, without: &Orbit, with: &Orbit, before: bool, [radius, mu, j2]: [f64; 3]) -> Option<Self> {
         let ([a0, e0, i0], [a1, e1, i1]) = (without.shape()?, with.shape()?);
         let open = 1.0 - e0 * e0;
         let ratio = radius / (a0 * open);
@@ -164,9 +166,9 @@ impl J2Effect {
     }
 
     /// From an orbit and a direct effect, such as an impulse, which is seen a millisecond later.
-    pub fn of(date: Epoch, orbit: &Orbit, effect: impl FnOnce(Epoch, Orbit) -> Option<Orbit>, before: bool, radius: f64, mu: f64, j2: f64) -> Option<Self> {
+    pub fn of(date: Epoch, orbit: &Orbit, effect: impl FnOnce(Epoch, Orbit) -> Option<Orbit>, before: bool, field: [f64; 3]) -> Option<Self> {
         let with = effect(date.shifted(0.001), orbit.shifted(0.001)?)?.shifted(-0.001)?;
-        Self::new(date, orbit, &with, before, radius, mu, j2)
+        Self::new(date, orbit, &with, before, field)
     }
 
     /// The orbit with the effect, on which only the central body then acts.
@@ -182,7 +184,8 @@ impl J2Effect {
     }
 }
 
-/// A stored orbit with effects, applied one after the other.
+/// A stored orbit with effects, applied one after the other. The effects of [`crate::analytical::flight::Flight::with_effects`] also change the mass, and the
+/// flight can get new states and meet events, so they go without rates of the mass and turn the satellite as without them.
 #[derive(Clone)]
 pub struct Adapted { pub reference: Arc<dyn Stored + Send + Sync>, pub effects: Vec<J2Effect> }
 
@@ -240,7 +243,7 @@ mod tests {
     fn drift_after_a_change_grows_from_its_date() {
         let (orbit, flight) = flight(6000.0);
         let faster = Orbit::new(orbit.variables, [7.21e6, 0.01, 1.0, 0.5, 6.2, 6.2], MU).unwrap();
-        let effect = J2Effect::new(START.shifted(100.0), &orbit, &faster, false, 6378137.0, MU, 1.0826e-3).unwrap();
+        let effect = J2Effect::new(START.shifted(100.0), &orbit, &faster, false, [6378137.0, MU, 1.0826e-3]).unwrap();
         let changed = Adapted { reference: Arc::new(flight.clone()), effects: vec![effect] };
         let moved = |t: f64| (changed.at(START.shifted(t)).unwrap().orbit.position - flight.at(START.shifted(t)).unwrap().orbit.position).norm();
         assert_eq!(moved(50.0), 0.0);

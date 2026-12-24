@@ -227,10 +227,16 @@ pub(super) type Grids = Option<(NutationGrid, TemeGrid)>;
 impl<'a> Watcher<'a> {
     /// `orbits` are those of the others.
     pub(super) unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
+        let (code, scene) = unsafe { self.scene(earth, grids, orbits) }?;
+        Some((detectors(code, scene.ellipsoid)?, scene))
+    }
+
+    /// The scene, and the list of what to watch as it is.
+    pub(super) unsafe fn scene(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(&'a [i64], Scene<'a>)> {
         let ellipsoid = Ellipsoid { radius: self.radius, flattening: self.flattening };
         let attitude = attitude(i32::try_from(self.attitude).ok()?, &self.axes, ellipsoid)?;
         let others = unsafe { self.others.fleet(orbits) };
-        Some((detectors(unsafe { slice::from_raw_parts(self.code, self.length) }, ellipsoid)?,
+        Some((unsafe { slice::from_raw_parts(self.code, self.length) },
             Scene { earth, grids: grids.as_ref(), ellipsoid, ephemeris: self.ephemeris, others, attitude, magnetic: self.magnetic }))
     }
 }
@@ -240,9 +246,9 @@ pub(super) fn grids(fast: bool, from: Epoch, to: Epoch) -> Grids { fast.then(|| 
 /// `change` is 1 if the measure increases, 0 if it decreases, 2 at the end of a propagation that the event before has
 /// stopped and -1 if the propagation failed, at that date if it is known, else at the start.
 #[repr(C)]
-pub struct EventRow { satellite: i64, detector: i64, date: Epoch, change: i64 }
+pub struct EventRow { pub(super) satellite: i64, pub(super) detector: i64, pub(super) date: Epoch, pub(super) change: i64 }
 
-fn hand_over(rows: Vec<EventRow>, count: &mut i64) -> *mut EventRow {
+pub(super) fn hand_over(rows: Vec<EventRow>, count: &mut i64) -> *mut EventRow {
     *count = rows.len() as i64;
     Box::into_raw(rows.into_boxed_slice()) as *mut EventRow
 }

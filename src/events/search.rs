@@ -119,7 +119,7 @@ impl<'a> Satellite<'a> {
         place.unwrap_or_else(|| {
             if self.broken.get().is_none() { self.broken.set(Some(date)); }
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-            Place { p: nan, v: nan, a: None, orbit: None }
+            Place { p: nan, v: nan, a: None, orbit: None, paired: None }
         })
     }
 
@@ -157,7 +157,7 @@ impl<'a> Satellite<'a> {
         let Some(sky) = sky else { unreachable!() };
         let fleet = &self.search.fleet;
         let (scene, broken) = match self.rough.filter(|_| rough) { Some(scene) => (scene, &self.ignored), None => (&self.search.scene, &self.broken) };
-        View { scene, sky, date: *date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, frozen: false, rough, broken }
+        View { scene, sky, date: *date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, facing: None, whole: None, frozen: false, rough, broken }
     }
 }
 
@@ -186,6 +186,7 @@ impl Track for Flight<'_, '_> {
         let interval = &search.detectors[self.first + event].interval;
         Some(interval.constant().unwrap_or_else(|| interval.at(&self.satellite.view(at.0), search.to >= search.from)))
     }
+    fn is_lost(&self) -> bool { self.satellite.broken.get().is_some() }
     fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
         let detector = self.first + event;
         let (date, increasing) = self.live[event].told(at.0, increasing);

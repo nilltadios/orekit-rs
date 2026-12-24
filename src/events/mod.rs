@@ -9,6 +9,7 @@
 mod driven;
 mod ellipse;
 mod field_of_view;
+mod flying;
 mod live;
 mod measures;
 pub(crate) mod moon;
@@ -22,6 +23,7 @@ mod zone;
 pub use driven::{Driven, Limit};
 pub use ellipse::{Beyond, Ellipse};
 pub use field_of_view::FieldOfView;
+pub use flying::{fly, fly_all, Effect, Flown, Watch};
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Scene};

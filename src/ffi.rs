@@ -39,6 +39,7 @@ mod ephemeris;
 mod estimation;
 mod events;
 mod fields_of_view;
+mod flights;
 mod forces;
 mod frames;
 mod free;

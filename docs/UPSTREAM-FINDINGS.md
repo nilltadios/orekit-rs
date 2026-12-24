@@ -70,6 +70,8 @@ F228 is about regions on the ground: the port takes the cap around a region from
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it.
+F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
+matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 
 ## Affects results
 
@@ -102,6 +104,38 @@ The derivatives by the other corrections of the orbit are formed in the same way
 makes the axes of the encounter from the coordinates of the second orbit in its own frame and uses them with those of the first. For one encounter, with the first orbit and
 all covariances the same, Patera's method gives 3.593369e-3 with the second orbit in GCRF, 3.593249e-3 in TOD at J2000.0 and 3.602485e-3 in the ecliptic frame; the
 distance in the plane is 22.2316, 22.2317 and 21.6943 m, and the encounter lasts 0.146710, 0.146716 and 0.147484 s.
+
+**F265. `TLEPropagator` ignores a new state except for its mass.** With `resetInitialState` and a state that is 100 m/s faster, the velocity at that date and the
+position 3,000 s later do not change at all, and the mass does. An `ImpulseManeuver` of 100 m/s burns 33.4 kg of 1,000 kg and changes nothing else. There is no
+error. `resetInitialState` and `resetIntermediateState` build the elements by `TLEFactory.createFromDrivers` from the template, without the state.
+
+**F266. After a change of the state, `GNSSPropagator` puts a satellite at the wrong place.** When a GPS satellite gets the state that it already has, 60 s after the
+reference date of its message, it is then 235 km away from there, and 13,848 km for 3,600 s. It comes to the place of the new state at the reference date.
+`buildOrbitalElements` finds elements for the date of the state, but `toField` keeps the time of ephemeris of the message. Besides, `resetIntermediateState`
+changes the orbit and the mass for all dates, also those on the other side of the change. For states that go almost straight up or down the search for elements can
+diverge: after 177 of 1,000 such states the position is not a number, without an error, and a search for events along such an orbit need not end.
+
+**F267. State transition matrices of the analytical models ignore changes of the state on the way.** For an orbit at 660 km, the derivative of y after 6,000 s by the
+velocity along y at the start is -6953.175 s from `KeplerianPropagator` and from differences. With an `ImpulseManeuver` of 100 m/s after 3,000 s it is still -6953.175 s, and
+-6267.516 s from differences. `AbstractAnalyticalMatricesHarvester` computes everything from the initial state; what `resetIntermediateState` changes does not reach it.
+`KeplerianPropagator`, `BrouwerLyddanePropagator`, `EcksteinHechlerPropagator` and `TLEPropagator` are the same in this. There is no error.
+
+**F268. A `GNSSPropagator` with a selected parameter cannot get another state.** After `getParametersDrivers().get(0).setSelected(true)`, `resetInitialState` with the state that
+the satellite already has ends in `ArrayIndexOutOfBoundsException: Index 6 out of bounds for length 6`; without a selected parameter it is accepted. An `ImpulseManeuver` ends in the
+same way. `buildOrbitalElements` uses gradients with 6 parameters, and the drivers ask for a seventh.
+
+**F269. `AggregateBoundedPropagator` ignores the dates in the map that it gets.** The constructor with a `NavigableMap` says that each propagator is used from the date of its key. With
+a low orbit from 0 s and a high one from 3,000 s, which can both be used from 0 s to 6,000 s, it is on the high one at 1,000 s, 9,725 km from the low one. The constructor
+takes the first date of each propagator instead of the key, so here the second one replaces the first.
+
+**F270. `AdapterPropagator` adds its effects again at every event that changes the state.** A satellite gets the effect of a small impulse of 0.1 m/s after 1,000 s
+(`SmallManeuverAnalyticalModel`). After 6,000 s it is 1,663.7 m away from the orbit without it, with a semi-major axis that is 175.3 m larger. With an `ImpulseManeuver` of 0 m/s after
+3,000 s it is 3,327.6 m, and 350.6 m larger, and the mass falls twice as much. `resetIntermediateState` gives the state with the effects to the
+propagator without them, on top of whose motion they are then added.
+
+**F271. After a refused state, propagators report it as their initial state.** `EcksteinHechlerPropagator.resetInitialState` throws for an orbit with a = 40,000 km and an eccentricity of
+0.5. After that `getInitialState()` gives this orbit, while `propagateOrbit` goes on with the old one of 7,200 km. `BrouwerLyddanePropagator` does the same for a
+hyperbola with a = -10,000 km. If matrices were asked for before, every further propagation ends in the same exception.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along

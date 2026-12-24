@@ -76,10 +76,10 @@ pub struct Change { date: Epoch, without: Row, with: Row, impulse: Vector3, radi
 
 impl Change {
     fn effect(&self) -> Option<J2Effect> {
-        let (without, before) = (self.without.orbit()?, self.before != 0);
-        if self.direct == 0 { return J2Effect::new(self.date, &without, &self.with.orbit()?, before, self.radius, self.mu, self.j2); }
+        let (without, before, field) = (self.without.orbit()?, self.before != 0, [self.radius, self.mu, self.j2]);
+        if self.direct == 0 { return J2Effect::new(self.date, &without, &self.with.orbit()?, before, field); }
         let push = |_, o: Orbit| Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + self.impulse, Vector3::ZERO, o.mu)?.convert(o.variables);
-        J2Effect::of(self.date, &without, push, before, self.radius, self.mu, self.j2)
+        J2Effect::of(self.date, &without, push, before, field)
     }
 }
 

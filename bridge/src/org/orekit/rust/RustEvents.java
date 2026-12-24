@@ -297,9 +297,10 @@ public final class RustEvents {
     }
 
     /** The scene without the satellites that are watched, and the detectors. */
-    static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) {
+    static MemorySegment watcher(Arena arena, Scene scene, List<Detector> detectors) { return watcher(arena, scene, code(detectors)); }
+
+    static MemorySegment watcher(Arena arena, Scene scene, long[] code) {
         MemorySegment s = arena.allocate(104, 8);
-        long[] code = code(detectors);
         Rotation q = scene.attitude.rotation();
         s.set(JAVA_DOUBLE, 0, scene.earth.getEquatorialRadius());
         s.set(JAVA_DOUBLE, 8, scene.earth.getFlattening());
@@ -349,7 +350,7 @@ public final class RustEvents {
     }
 
     /** Copies events and frees them. */
-    private static List<Event> take(MemorySegment found, MemorySegment count) throws Throwable {
+    static List<Event> take(MemorySegment found, MemorySegment count) throws Throwable {
         if (found.address() == 0) throw new IllegalArgumentException(count.get(JAVA_LONG, 0) == -5 ? RustPropagation.NO_DERIVATIVES : "these detectors cannot be used here");
         long size = count.get(JAVA_LONG, 0);
         MemorySegment e = found.reinterpret(40 * size);

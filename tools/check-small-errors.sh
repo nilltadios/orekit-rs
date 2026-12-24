@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -65,6 +65,16 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == TleMatrices ]] && cases=100
   [[ $test == GnssMatrices ]] && cases=6
   [[ $test == Covariance ]] && cases=60
+  [[ $test == StateChange ]] && cases=1000
+  [[ $test == Impulse ]] && cases=100
+  # only an attitude of the impulse itself on an orbit made from a position and velocity shows it
+  [[ $test == Impulse && $2 =~ shifted\(0.0\)|facing|"if to =="|angle\(kind\) ]] && cases=1500
+  # the last digit of the position moves only a few events of these detectors
+  [[ $test == Impulse && $2 =~ "self.itrf()"|"let a" ]] && cases=1500
+  [[ $test == Effects ]] && cases=300
+  # the last digit of a product shows only after a large change
+  [[ $test == Effects && $2 =~ "sin * cos" ]] && cases=1200
+  [[ $test == FlightMatrices ]] && cases=150
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
   # an order of adding days that matters in few cases
@@ -1418,7 +1428,7 @@ try Matrices $m "Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b
 try Matrices $m "d: self.d.over(s * 2.0)" "d: self.d.over(s)"
 m=src/tle/partials/mod.rs
 try TleMatrices $m "let ratio = (n * 60.0).inverse() * XKE;" "let ratio = number(XKE) / (n * 60.0);"
-try TleMatrices $m "Gradient::variable(6, tle.bstar)" "number(tle.bstar)"
+try TleMatrices $m "Gradient::variable(6, bstar)" "number(tle.bstar)"
 try TleMatrices $m "((a.inverse() * number(MU)).sqrt() / a" "((number(MU) / a).sqrt() / a"
 try TleMatrices $m "perigee.v <= 98.0 { number(20.0) }" "perigee.v <= 98.0 { perigee.plus(-78.0) }"
 try TleMatrices $m "perigee.v < 220.0" "perigee.v < 219.5"
@@ -1473,4 +1483,112 @@ try Covariance $m "(Own::Circular(c), Variables::Circular(kind)) => c.jacobian(k
 m=src/orbits/circular.rs
 try Covariance $m "let i = 2.0 * atan((q.hx * q.hx + q.hy * q.hy).sqrt());" "let i = 2.0 * atan(q.hx.hypot(q.hy)) * (1.0 + f64::EPSILON);"
 try Covariance $m "Self { longitude: c.angle(Anomaly::True) + c.node, kind: Anomaly::True," "Self { longitude: c.angle(Anomaly::Mean) + c.node, kind: Anomaly::Mean,"
+m=src/analytical/flight.rs
+try StateChange $m "partition_point(|l| l.0 <= date)" "partition_point(|l| l.0 < date)"
+try StateChange $m "if self.later.get(k).is_none_or(|l| l.0 != date)" "if true"
+try StateChange $m "else if k == 0 { self.first = value; } else { self.later[k - 1].1 = value; }" "else { self.first = value; }"
+try StateChange $m "if forward { self.later[k].1 = value; }" "if forward { self.later[k].1 = value; self.later.truncate(k + 1); }"
+try StateChange $m "values[5] = orbit.angle(Anomaly::Mean)?.0; }" "values[5] = orbit.angle(Anomaly::Eccentric)?.0; }"
+try StateChange $m "let orbit = mean_angle(orbit, *mu)" "let orbit = mean_angle(orbit, orbit.mu)"
+try StateChange $m "Theory::Kepler(_) => Path::Kepler(date, *orbit)," "Theory::Kepler(mu) => Path::Kepler(date, mean_angle(orbit, *mu).ok_or(Rejected::NotElliptic)?),"
+try StateChange $m "BrouwerLyddane::from_osculating(date, k, orbit.mu, field" "BrouwerLyddane::from_osculating(date, k, field.mu, field"
+try StateChange $m "keplerian(orbit)?, equinoctial, orbit.mu, field" "keplerian(orbit)?, equinoctial, field.mu, field"
+try StateChange $m "x, orbit.mu).and_then(|o| o.convert(orbit.variables));" "x, orbit.mu);"
+try StateChange $m "Theory::Navigation(..) => return self.reset_initial(state, earth)," "Theory::Navigation(..) => Path::Whole,"
+try StateChange $m "a > 0.0 || o.angle(Anomaly::Mean)" "a.abs() > 0.0 || o.angle(Anomaly::Mean)"
+m=src/gnss/refit.rs
+try StateChange $m "message.elements = first_guess(&message, p, v, orbit.mu);" ""
+try StateChange $m "Self { message, mu: orbit.mu };" "Self { message, mu: self.mu };"
+try StateChange $m "earth.gcrf_to_itrf(self.message.toe.date, None)" "earth.gcrf_to_itrf(date, None)"
+try StateChange $m "length(&rest[..3]) < 1.0e-6 && length(&rest[3..]) < 1.0e-9" "length(&rest[..3]) < 1.0e-6"
+try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Rejected::Singular); }" "return Err(Rejected::Singular);"
+try StateChange $m "factor *= 0.5" "factor *= 0.25"
+try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
+try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
+try StateChange $m "if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }" "if mismatched(message.elements[0], message.elements[1]) { message.elements = [f64::NAN; 6]; }"
+try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
+m=src/events/flying.rs
+try Impulse $m "Self::Restart => Some(*old)," "Self::Restart => return None,"
+try Impulse $m "(-delta_v, -1.0)" "(delta_v, 1.0)"
+try Impulse $m "exp(-sign * cost.of(delta_v) / (G0 * isp))" "exp(-cost.of(delta_v) / (G0 * isp))"
+try Impulse $m "mass: old.mass + mass, " ""
+try Impulse $m "rotation.apply_inverse(delta_v)" "rotation.apply(delta_v)"
+try Impulse $m "frozen: true, " ""
+try Impulse $m "at: Place::from(&orbit.shifted(0.0)?), " ""
+try Impulse $m "        self.recent = [const { None }; 4];
+" ""
+try Impulse $m "for l in &mut self.live { l.restart(); }" ""
+try Impulse $m "self.flight.reset_from(&new, self.forward," "self.flight.reset_from(&new, true,"
+try Impulse $m "Self { p: from_elements, " "Self { p, "
+try Impulse $m "(from_elements != p).then_some(p)" "None"
+try Impulse $m "flight.start = end.date;" ""
+try Impulse $m "action == Action::Stop && self.watches[event].effect.is_some()" "self.watches[event].effect.is_some()"
+try Impulse $m "from = self.change(last, effect).ok_or(Lost(date))?;" "from = self.change(last, effect).ok_or(Lost(date))?.shifted(0.001);"
+m=src/analytical/flight.rs
+try Impulse $m "values[i] = normalize_angle(values[i], self.values[i]);" ""
+try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" ""
+try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" "if values[1] < 1.0 { values[5] = normalize_angle(values[5], self.angle(kind)?.0); }"
+m=src/events/scene.rs
+try Impulse $m "        let (p, v) = self.at.motion();
+        if to ==" "        let (p, v) = (self.at.p, self.at.v);
+        if to =="
+try Impulse $m "self.facing.unwrap_or_else(|| self.at.motion());" "self.facing.unwrap_or((self.at.p, self.at.v));"
+try Impulse $m "        let (p, v) = self.at.motion();
+        self.itrf()" "        let (p, v) = (self.at.p, self.at.v);
+        self.itrf()"
+m=src/events/measures.rs
+try Impulse $m "let (p, v) = s.at.motion();
+                let (p, v) = s.station_motion" "let (p, v) = (s.at.p, s.at.v);
+                let (p, v) = s.station_motion"
+try Impulse $m "let (p, v) = s.at.motion();
+                let a" "let (p, v) = (s.at.p, s.at.v);
+                let a"
+f=src/analytical/flight.rs
+try FlightMatrices $f "self.given = given(&orbit);" "self.given = given(&orbit).map(|s| Start { mu: s.mu * (1.0 + 1e-15), ..s });"
+try FlightMatrices $f "{ self.given = given(orbit); Path::Whole }" "Path::Whole,"
+try FlightMatrices $f "(self.start, self.given) = (if self.effects.is_some() { start } else { date }, given(orbit));" "self.start = date;"
+try FlightMatrices $f "self.legs.change(date, Leg { path, mass }, forward);" "self.legs.change(date, Leg { path, mass }, forward); self.given = Some(Start { date, position: orbit.position, velocity: orbit.velocity, mu: orbit.mu });"
+f=src/analytical/flight/matrices.rs
+try FlightMatrices $f "brouwer_lyddane(field, *m2, start" "brouwer_lyddane(field, 0.0, start"
+try FlightMatrices $f "matrices_from(start, model.tle().bstar" "matrices_from(start, 0.0"
+try FlightMatrices $f "to_date_time(start.date)" "to_date_time(model.tle().epoch)"
+f=src/gnss/partials.rs
+try FlightMatrices $f "message.states_with(mu, Lanes([0.0]))" "message.states_with(message.system.mu(), Lanes([0.0]))"
+try FlightMatrices $f "first_guess(message, mu, target)" "first_guess(message, message.system.mu(), target)"
+try FlightMatrices $f "elements(message, mu, start.state" "elements(message, message.system.mu(), start.state"
+try FlightMatrices $f "let mu = number(mu);" "let mu = number(message.system.mu());"
+try FlightMatrices $f "fixed_by(mu, message, elements, &corrections, dt)" "fixed_by(message.system.mu(), message, elements, &corrections, dt)"
+try FlightMatrices $f "if mismatched(elements[0].v, elements[1].v) { return" "if elements[1].v >= 1.0 { return"
+try FlightMatrices $f "fixed_by(mu, message, variables" "fixed_by(message.system.mu(), message, variables"
+try FlightMatrices src/tle/partials/mod.rs "matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, tle.bstar" "matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, -tle.bstar"
+f=src/analytical/flight/effects.rs
+try Effects $f "if e < 0.9 {" "if e < 0.8 {"
+try Effects $f "x * delta_v.x + y * delta_v.y + z * delta_v.z" "delta_v.dot(Vector3::new(x, y, z)) * (1.0 + 2e-16)"
+try Effects $f "slope: -1.5 * (orbit.mu / a).sqrt() / (a * a)" "slope: -1.5 * (orbit.mu / a).sqrt() / a / a"
+try Effects $f "orbit.convert(elements)?.jacobian(elements)?" "orbit.jacobian(elements)?"
+try Effects $f "if state.date <= self.date { return" "if state.date < self.date { return"
+try Effects $f "change[5] += self.slope * change[0] * state.date.since(self.date);" "change[5] += self.slope * (change[0] * state.date.since(self.date));"
+try Effects $f "if let Some((angle, _)) = orbit.angle(Anomaly::Mean) { values[5] = angle; }" ""
+try Effects $f "mass: self.mass_ratio * state.mass" "mass: state.mass"
+f=src/stored.rs
+try Effects $f "(mu / a0).sqrt() / a0) * j2" "(without.mu / a0).sqrt() / a0) * j2"
+try Effects $f "4.0 - 5.0 * sin * sin" "4.0 - 5.0 * (sin * sin)"
+try Effects $f "-node * tan(i0)" "-node * sin / cos"
+try Effects $f "-7.5 * c * sin * cos" "-7.5 * c * (sin * cos)"
+try Effects $f "?.shifted(-0.001)?" "?"
+try Effects $f "effect(date.shifted(0.001)," "effect(date,"
+try Effects $f "if date <= self.date && !self.before" "if date <= self.date"
+try Effects $f "let along = (self.perigee_rate + self.node_rate) * dt;" "let along = self.perigee_rate * dt + self.node_rate * dt;"
+try Effects $f "o.angle(Anomaly::True)?.0 + along" "o.values[5] + along"
+f=src/analytical/flight.rs
+try Effects $f "Self { start: self.initial_date(), effects" "Self { effects"
+try Effects $f "self.start = if self.effects.is_some() { start } else if" "self.start = if"
+try Effects $f "(self.start, self.given) = (if self.effects.is_some() { start } else { date }," "(self.start, self.given) = (date,"
+try Effects $f "facing: Some((plain.orbit.position, plain.orbit.velocity))" "facing: None"
+try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
+try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
+try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
+try Effects src/events/flying.rs "facing: None, at: Place" "at: Place"
+try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
+try Effects src/orbits/orbit.rs "&& Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan()" "&& false"
 exit $missed

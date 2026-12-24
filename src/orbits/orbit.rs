@@ -114,6 +114,8 @@ impl Orbit {
     /// An orbit on which only the central body acts; `None` where Orekit refuses the elements.
     pub fn new(variables: Variables, values: [f64; 6], mu: f64) -> Option<Self> {
         if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, Vector3::ZERO, mu); }
+        // the anomaly of a hyperbola, which Orekit cannot always find
+        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] <= 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
         Self::with_rates(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu)
     }
 
@@ -124,7 +126,8 @@ impl Orbit {
         Some(Self::accept(variables, values, rates, mu))
     }
 
-    fn accept(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Self {
+    /// The orbit with these elements even where Orekit refuses to make one from them: it can still get there from other orbits.
+    pub(crate) fn accept(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Self {
         let (position, velocity) = with_elements!(variables, values, k => k.position_velocity(mu), split(values));
         let forced = rates[..5].iter().any(|&r| r != 0.0) || (rates[5] - kepler_rate(variables, &values, mu)).abs() > 1e-15;
         Self { mu, variables, values, rates, position, velocity, acceleration: None, memory: None, forced }
@@ -169,6 +172,13 @@ impl Orbit {
         }
         Some(Self { mu, variables, values, rates, position, velocity, acceleration: Some(a), memory: None, forced })
     }
+
+    /// A Cartesian orbit that was made from equinoctial elements remembers these ex, ey and true longitude argument, and their rates.
+    pub(crate) fn remembering(self, memory: [[f64; 3]; 2]) -> Self { Self { memory: Some(memory), ..self } }
+
+    /// Whether position, velocity and elements do not say everything about it: it has rates that are not those of two-body motion, or remembers the
+    /// elements it was made from.
+    pub(crate) fn is_more(&self) -> bool { self.forced || self.memory.is_some() }
 
     /// Whether Orekit can compute the position.
     fn has_place(&self) -> bool { self.acceleration.is_some() || self.converges() }

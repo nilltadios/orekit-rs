@@ -12,7 +12,8 @@ use crate::ground::Station;
 use crate::magnetic::MagneticModels;
 use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};
-use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
+use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Orbit};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use crate::tle::{self, ResonanceCursor, Sgp4};
 use std::cell::Cell;
@@ -32,7 +33,20 @@ pub enum Fleet<'a> {
 
 /// Position and velocity, with the semi-major axis or all elements if they describe the motion.
 #[derive(Clone, Copy)]
-pub(crate) struct Place { pub p: Vector3, pub v: Vector3, pub a: Option<f64>, pub orbit: Option<Keplerian> }
+pub(crate) struct Place {
+    pub p: Vector3,
+    pub v: Vector3,
+    pub a: Option<f64>,
+    pub orbit: Option<Keplerian>,
+    /// The position that Orekit gives together with the velocity, if it rounds it differently: `getPosition()` of an orbit made from
+    /// position and velocity comes from its elements.
+    pub paired: Option<Vector3>,
+}
+
+impl Place {
+    /// Where Orekit gives an orbit's position and velocity together.
+    pub fn motion(&self) -> (Vector3, Vector3) { (self.paired.unwrap_or(self.p), self.v) }
+}
 
 impl<'a> Fleet<'a> {
     pub const NONE: Fleet<'a> = Fleet::Kepler { orbits: &[], mu: 0.0 };
@@ -54,19 +68,19 @@ impl<'a> Fleet<'a> {
 
     /// `None` where the model stops working. Decaying two-line elements can also give NaN, which Orekit accepts.
     pub(super) fn at(&self, satellite: usize, date: Epoch, cursor: &mut ResonanceCursor) -> Option<Place> {
-        let formula = |s: [f64; 6]| Place { p: Vector3::new(s[0], s[1], s[2]), v: Vector3::new(s[3], s[4], s[5]), a: None, orbit: None };
+        let formula = |s: [f64; 6]| Place { p: Vector3::new(s[0], s[1], s[2]), v: Vector3::new(s[3], s[4], s[5]), a: None, orbit: None, paired: None };
         match self {
             Self::Tle(models) => {
                 let model = &models[satellite];
                 let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
-                Some(Place { p, v, a: None, orbit: None })
+                Some(Place { p, v, a: None, orbit: None, paired: None })
             }
             Self::Kepler { orbits, mu } => {
                 let (start, orbit) = &orbits[satellite];
                 // Orekit's propagator keeps the mean anomaly, also for the date of the orbit itself
                 let orbit = orbit.with_mean().shifted(*mu, date.since(*start));
                 let (p, v) = orbit.position_velocity(*mu);
-                Some(Place { p, v, a: Some(orbit.a), orbit: Some(orbit) })
+                Some(Place { p, v, a: Some(orbit.a), orbit: Some(orbit), paired: None })
             }
             Self::BrouwerLyddane { models, .. } => {
                 let model = models[satellite].as_ref().ok()?;
@@ -205,6 +219,10 @@ pub(crate) struct View<'a> {
     pub own: Frame,
     pub mu: f64,
     pub at: Place,
+    /// The position and velocity that the attitude follows, if they are not those of the satellite.
+    pub facing: Option<(Vector3, Vector3)>,
+    /// The orbit if its place does not say everything about it.
+    pub whole: Option<&'a Orbit>,
     /// Take the attitude without its rate, which Orekit rounds differently.
     pub frozen: bool,
     /// Only signs are wanted, from frames that are interpolated: see [`Measure::sign`](super::Measure).
@@ -227,7 +245,8 @@ impl<'a> View<'a> {
     }
     pub fn position_velocity(&self, frame: Frame) -> (Vector3, Vector3) {
         let to = self.frame(frame);
-        if to == self.own { (self.at.p, self.at.v) } else { self.sky.motion(self.scene, self.own, to).position_velocity(self.at.p, self.at.v) }
+        let (p, v) = self.at.motion();
+        if to == self.own { (p, v) } else { self.sky.motion(self.scene, self.own, to).position_velocity(p, v) }
     }
 
     /// The station for positions in the satellite's own frame.
@@ -244,7 +263,7 @@ impl<'a> View<'a> {
     fn other(&self, k: usize) -> Place {
         let others = &self.scene.others;
         let place = (k < others.len()).then(|| others.at(k, self.date, &mut ResonanceCursor::default())).flatten();
-        place.unwrap_or_else(|| { self.fail(); Place { p: NAN, v: NAN, a: None, orbit: None } })
+        place.unwrap_or_else(|| { self.fail(); Place { p: NAN, v: NAN, a: None, orbit: None, paired: None } })
     }
 
     pub fn object(&self, object: &Object, frame: Frame) -> Vector3 {
@@ -305,7 +324,7 @@ impl<'a> View<'a> {
     /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation unless they
     /// are `frozen`.
     pub fn attitude(&self) -> Rotation {
-        let (p, v) = (self.at.p, self.at.v);
+        let (p, v) = self.facing.unwrap_or_else(|| self.at.motion());
         if self.frozen { return self.scene.attitude.rotation(p, v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation); }
         self.scene.attitude.rotation_with_rate(p, v, [&|| self.itrf().now(), &|| self.sky.motion(self.scene, self.own, Frame::Itrf).spin.rotation])
     }
@@ -316,7 +335,10 @@ impl<'a> View<'a> {
     }
 
     /// Earth-fixed position with its rate.
-    pub fn earth_fixed(&self) -> [Dual; 3] { self.itrf().apply(geodetic::dual(self.at.p, self.at.v)) }
+    pub fn earth_fixed(&self) -> [Dual; 3] {
+        let (p, v) = self.at.motion();
+        self.itrf().apply(geodetic::dual(p, v))
+    }
 
     /// Semi-major axis (m).
     pub fn a(&self) -> f64 {
@@ -331,6 +353,10 @@ impl<'a> View<'a> {
     /// The angle along the orbit; NaN if the elements cannot describe it.
     pub fn angle(&self, angle: Angle, kind: Anomaly) -> f64 {
         let Place { p, v, orbit, .. } = self.at;
+        if let Some(whole) = self.whole {
+            let elements = match angle { Angle::Anomaly => Variables::Keplerian(kind), Angle::Latitude => Variables::Circular(kind), Angle::Longitude => Variables::Equinoctial(kind) };
+            return whole.convert(elements).and_then(|o| o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);
+        }
         match (angle, orbit) {
             (Angle::Anomaly, Some(k)) => Some(k.angle(kind)),
             (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
