@@ -46,6 +46,7 @@ values are already in the state, and has no parameters where NEW-7 needs them.
 NEW-9 to NEW-11 are about geometry: the port copies NEW-9 and NEW-10, and gives the area and the cap where NEW-11 ends in an exception.
 NEW-12 to NEW-14 are about air density with derivatives: the port copies all three.
 NEW-15 is about clock models: a polynomial without terms is zero at any date in the port, also with derivatives.
+NEW-16 to NEW-19 are about joining SP3 files: the port copies NEW-16 and NEW-17, and refuses files where NEW-18 gives a date twice or NEW-19 ends in an exception.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -148,6 +149,17 @@ x² + y² = 0, whose derivatives end up in the latitude. `HarrisPriester` and `S
 
 **NEW-15. A `PolynomialClockModel` without terms works only in part.** Its constructor takes an empty list of terms, and `getOffset` then gives zeros, but `getValidityStart` and `getValidityEnd` throw
 `NoSuchElementException`, so that it cannot be part of a sum or difference whose validity is asked for, and `getOffset` of the models from its `toField` and `toGradient` throws "empty polynomials coefficients array".
+
+**NEW-16. `SP3.splice` leaves out only one of the satellites missing from a file.** Joining a file of G01, G02 and G03 with one of G01 only gives a file of G01 and G03, in which G03 has the
+accuracy `NaN` and ends with the first file. Only satellites in all files are meant to be kept; the search stops at the first one that is not in a file.
+
+**NEW-17. `SP3.splice` loses points before gaps.** If the last date of a file is the first one of the next, the last point is left out not once but in every stretch without a gap: a satellite with points at
+0:00, 0:15, 0:45 and 1:00 loses those of 0:15 and 1:00, and only the second one is in the next file.
+
+**NEW-18. `SP3.splice` can keep a date twice.** Whether the last date of a file is left out depends only on the last satellite of both files: if G02 has no data at the first date of the second file, then G01 has two points at 0:30.
+If two dates are in both files, only one of them is left out, and the earlier one is there twice. Nothing reports this.
+
+**NEW-19. `SP3.splice` throws `NullPointerException` if a satellite has no data in one of the files,** though the satellite is in its header, as happens for one that is out of service.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles

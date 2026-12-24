@@ -43,7 +43,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target, ways between two places, manoeuvres along circles, lines and drops, orbits around the target | `src/relative` | `RelativeMotionParity` |
 | Optimal low thrust by adjoint equations: costs of time, energy and fuel, shooting for a wanted state; Lambert transfers corrected for any forces | `src/control` | `ControlParity` |
-| SP3 precise orbits and clocks, read and written | `src/sp3.rs` | `Sp3Parity` |
+| SP3 precise orbits and clocks, read, joined and written | `src/sp3.rs` | `Sp3Parity` |
 | Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity` |
 | CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |

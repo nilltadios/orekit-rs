@@ -2315,6 +2315,44 @@ public final class UpstreamFindings {
         }
     }
 
+    /** An SP3 file with a row for each satellite every 15 minutes, but for "satellite number" in {@code lost}. */
+    private static org.orekit.files.sp3.SP3 orbits(int from, int to, List<String> satellites, java.util.function.BiPredicate<String, Integer> lost) {
+        String time = "2019  2  2 %2d %2d  0.00000000";
+        StringBuilder text = new StringBuilder("#dP" + time.formatted(from / 4, from % 4 * 15) + " %7d ORBIT IGS14 FIT  IGS%n".formatted(to - from));
+        text.append("## 2038 518400.00000000   900.00000000 58516 0.0000000000000%n".formatted());
+        for (int i = 0; i < 5; i++) text.append(i == 0 ? "+  %3d   %s%s%n".formatted(satellites.size(), String.join("", satellites), "  0".repeat(17 - satellites.size())) : "+        " + "  0".repeat(17) + "\n");
+        for (int i = 0; i < 5; i++) text.append("++       ").append("  2".repeat(i == 0 ? 17 : 0)).append("  0".repeat(i == 0 ? 0 : 17)).append("\n");
+        text.append("%c G  cc GPS ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc\n%c cc cc ccc ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc\n");
+        text.append("%f  1.2500000  1.025000000  0.00000000000  0.000000000000000\n%f  0.0000000  0.000000000  0.00000000000  0.000000000000000\n");
+        text.append("%i    0    0    0    0      0      0      0      0         0\n%i    0    0    0    0      0      0      0      0         0\n");
+        text.append("/* made for this test\n".repeat(4));
+        for (int i = from; i < to; i++) {
+            text.append("*  ").append(time.formatted(i / 4, i % 4 * 15)).append("\n");
+            for (String s : satellites) text.append(lost.test(s, i) ? "P%s      0.000000      0.000000      0.000000 999999.999999%n".formatted(s) : String.format(Locale.US, "P%s%14.6f%14.6f%14.6f%14.6f%n", s, 26000.0 - i, 100.0 * i, 7.0, 1.0));
+        }
+        return new org.orekit.files.sp3.SP3Parser().parse(new org.orekit.data.DataSource("made", () -> new java.io.ByteArrayInputStream((text + "EOF\n").getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+    }
+
+    private static String joined(org.orekit.files.sp3.SP3... files) {
+        try {
+            var all = org.orekit.files.sp3.SP3.splice(List.of(files));
+            StringBuilder s = new StringBuilder(all.getHeader().getNumberOfEpochs() + " dates in the header");
+            all.getSatellites().forEach((name, e) -> s.append(", ").append(name).append(" (accuracy ").append(all.getHeader().getAccuracy(name)).append(" m):").append(e.getSegments().stream()
+                .map(g -> g.getCoordinates().stream().map(c -> c.getDate().toString(org.orekit.time.TimeScalesFactory.getGPS()).substring(11, 16)).toList().toString()).reduce("", (a, b) -> a + " " + b)));
+            return s.toString();
+        } catch (RuntimeException e) { return e.toString(); }
+    }
+
+    static void splicedOrbits() {
+        java.util.function.BiPredicate<String, Integer> none = (s, i) -> false;
+        var three = List.of("G01", "G02", "G03");
+        System.out.println("NEW-16 G02 and G03 missing from the second file: " + joined(orbits(0, 3, three, none), orbits(2, 5, List.of("G01"), none)));
+        System.out.println("NEW-17 one date in both files, a gap of G01 in the first one: " + joined(orbits(0, 5, List.of("G01", "G02"), (s, i) -> s.equals("G01") && i == 2), orbits(4, 6, List.of("G01", "G02"), none)));
+        System.out.println("NEW-18 one date in both files, G02 without data there in the second one: " + joined(orbits(0, 3, List.of("G01", "G02"), none), orbits(2, 5, List.of("G01", "G02"), (s, i) -> s.equals("G02") && i == 2)));
+        System.out.println("NEW-18 two dates in both files: " + joined(orbits(0, 4, List.of("G01"), none), orbits(2, 5, List.of("G01"), none)));
+        System.out.println("NEW-19 G02 without any data in the second file: " + joined(orbits(0, 3, List.of("G01", "G02"), none), orbits(2, 5, List.of("G01", "G02"), (s, i) -> s.equals("G02"))));
+    }
+
     static void densityDerivatives() {
         var utc = TimeScalesFactory.getUTC();
         Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
@@ -2675,6 +2713,7 @@ public final class UpstreamFindings {
         tiles();
         densityDerivatives();
         clockWithoutTerms();
+        splicedOrbits();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
