@@ -4222,7 +4222,7 @@ try FieldTime $m "FieldEpoch::from(self.date).shifted_by(shift)" "FieldEpoch { d
 try FieldTime $m "Self { date: self.date.shifted_exact(offset), shift: self.shift }" "Self::from(self.date.shifted_exact(offset))"
 try FieldTime $m "shift: self.shift + seconds.addendum() }" "shift: self.shift - seconds.addendum() }"
 try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ self.shift + self.date.since(other.date) }"
-try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ self.shift - (other.shift + other.date.since(self.date)) }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ (other.shift - self.shift) * -1.0 + self.date.since(other.date) }"
 try FieldTime $m "{ self.shift + self.date.since(other) }" "{ T::from(self.date.since(other)) }"
 try FieldTime $m "{ self.shift - other.shift + self.date.since_exact(other.date).rounded(unit) as f64 }" "{ self.shift + self.date.since_exact(other.date).rounded(unit) as f64 }"
 try FieldTime $m "self.date.since_exact(other).rounded(unit) as f64" "self.date.since_exact(other).rounded(Unit::Seconds) as f64"
