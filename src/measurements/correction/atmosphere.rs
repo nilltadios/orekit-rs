@@ -212,7 +212,7 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
         for k in 0..EarthShift::COUNT {
             if chosen >> (first + k) & 1 == 0 { continue; }
             // the angles have limits
-            let moved = |at: f64| { let mut s = shift; s[k] = if k % 2 == 0 { at.min(PI).max(-PI) } else { at }; station.on_shifted_earth(station.shift.with_values(s)) };
+            let moved = |at: f64| { let mut s = shift; s[k] = if k % 2 == 0 { at.clamp(-PI, PI) } else { at }; station.on_shifted_earth(station.shift.with_values(s)) };
             rows[0].d[6 + first + k] += sign * difference(shift[k], 10.0 * EarthShift::SCALE, |at| Path { medium, earth, observer: &moved(at) }.change(kind, &satellite))?;
         }
     }

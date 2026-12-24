@@ -1100,12 +1100,12 @@ try Measurement $m "if chosen >> (j - 6) & 1 == 0 { 0.0 } else { row.d" "if j < 
 try Measurement $m "let second = place(&second, other);
             let [down, up, out, start]" "let second = Place::new(&second, earth, unknowns, other, None);
             let [down, up, out, start]"
-try Measurement $m "self.from_shifted(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation" "revert(to_itrf(self.earth, date))"
+try Measurement $m "self.known_from(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation" "revert(to_itrf(self.earth, date))"
 try Measurement $m "ambiguity: 27 }" "ambiguity: 15 }"
 m=src/measurements/correction/atmosphere.rs
 try Correction $m "there.shift().map_or(back.rotation, |s| back.rotation.compose(s.spin(date).inverse().rotation, Convention::FrameTransform))" "back.rotation"
 try Correction $m "difference(shift[k], 10.0 * EarthShift::SCALE," "difference(shift[k], EarthShift::SCALE,"
-try Correction $m "if k % 2 == 0 { at.min(PI).max(-PI) } else { at }" "at"
+try Correction $m "if k % 2 == 0 { at.clamp(-PI, PI) } else { at }" "at"
 try Correction $m "WITHOUT_SHIFT + first - 6)" "WITHOUT_SHIFT)"
 try Correction src/measurements/correction/angles.rs "Some(std::array::from_fn(|k| WITHOUT_SHIFT + k))" "None"
 try Estimation src/estimation.rs "o.found.iter().rposition(" "o.found.iter().position("

@@ -312,18 +312,18 @@ impl<'a, const N: usize> Place<'a, N> {
 
     fn turning(&self, origin: V<N>, spin: Spin, date: Moment<N>) -> (V<N>, V<N>) {
         let rate = V::from(spin.rate);
-        let back = self.from_shifted(Turn { rotation: turned(quaternion(spin.rotation), rate.0, date.shift), rate }, date);
+        let back = self.known_from(Turn { rotation: turned(quaternion(spin.rotation), rate.0, date.shift), rate }, date);
         let p = Triple(apply(back.rotation, origin.0));
         (p, Triple([Gradient::ZERO; 3]) - back.rate.cross(p))
     }
 
     /// The change from the real frame of the Earth, given that from the known one.
-    fn from_shifted(&self, known: Turn<N>, date: Moment<N>) -> Turn<N> { self.shift.as_ref().map_or(known, |s| s.at(date).inverse().then(known)) }
+    fn known_from(&self, known: Turn<N>, date: Moment<N>) -> Turn<N> { self.shift.as_ref().map_or(known, |s| s.at(date).inverse().then(known)) }
 
     /// The same, but the position is that of [`Self::in_own_frame`].
     pub fn moving_in_own_frame(&self, date: Moment<N>) -> (V<N>, V<N>) {
         let (p, back) = (self.in_own_frame(date), self.earth.gcrf_to_itrf(date.date, None).inverse());
-        (p, Triple([Gradient::ZERO; 3]) - self.from_shifted(Turn { rotation: quaternion(back.rotation), rate: V::from(back.rate) }, date).rate.cross(p))
+        (p, Triple([Gradient::ZERO; 3]) - self.known_from(Turn { rotation: quaternion(back.rotation), rate: V::from(back.rate) }, date).rate.cross(p))
     }
 
     /// The position again, but by way of the frame of the station at its latitude, longitude and altitude, which is rounded differently.
@@ -335,7 +335,7 @@ impl<'a, const N: usize> Place<'a, N> {
         let south = east.cross(zenith).normalize();
         let axes = from_axes([east.normalize().0, south.opposite().0, south.cross(east).normalize().0]);
         let origin = if self.observer.moves.is_none() { geodetic::position(ellipsoid, place) } else { origin };
-        let back = self.from_shifted(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation;
+        let back = self.known_from(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation;
         Triple(apply(compose(back, revert(axes)), apply(axes, origin)))
     }
 }
