@@ -3,8 +3,10 @@
 //!
 //! All of them have the bits of Orekit's `ClockModel` and `FieldClockModel`. Where those end in an exception there is no offset.
 use crate::ephemeris::window;
-use crate::time::{Epoch, TimeOffset};
+use crate::math::gradient::Gradient;
+use crate::time::{Dated, Epoch, Interpolation, TimeOffset};
 use std::array::from_fn;
+use std::ops::{Add, Neg, Sub};
 
 pub use crate::math::scalar::Scalar as Value;
 pub use crate::time::FieldEpoch as When;
@@ -23,7 +25,35 @@ impl<T: Value> Offset<T> {
         let dt = at.since(&self.at);
         dt * (dt * self.acceleration + self.rate) + self.bias
     }
+
+    /// From the bias, the rate and the acceleration, of which the last ones may be missing and are zero then. None if there are more.
+    pub fn from_terms(at: When<T>, terms: &[T]) -> Option<Self> {
+        let term = |i: usize| terms.get(i).copied().unwrap_or(T::ZERO);
+        (terms.len() <= 3).then(|| Self { at, bias: term(0), rate: term(1), acceleration: term(2) })
+    }
+
+    /// The same without derivatives.
+    pub fn plain(&self) -> Offset<f64> { Offset { at: self.at.date.into(), bias: self.bias.value(), rate: self.rate.value(), acceleration: self.acceleration.value() } }
 }
+
+/// The sum of two offsets, at the date of the first.
+impl<T: Value> Add for Offset<T> {
+    type Output = Self;
+    fn add(self, b: Self) -> Self { Self { at: self.at, bias: self.bias + b.bias, rate: self.rate + b.rate, acceleration: self.acceleration + b.acceleration } }
+}
+
+/// The difference of two offsets, at the date of the first.
+impl<T: Value> Sub for Offset<T> {
+    type Output = Self;
+    fn sub(self, b: Self) -> Self { Self { at: self.at, bias: self.bias - b.bias, rate: self.rate - b.rate, acceleration: self.acceleration - b.acceleration } }
+}
+
+impl<T: Value> Neg for Offset<T> {
+    type Output = Self;
+    fn neg(self) -> Self { Self { at: self.at, bias: -self.bias, rate: -self.rate, acceleration: -self.acceleration } }
+}
+
+impl<T: Value> Dated<T> for Offset<T> { fn at(&self) -> When<T> { self.at } }
 
 /// Offsets at some dates, in their order, of which the nearest `points` are used for each date.
 #[derive(Clone, Debug)]
@@ -113,15 +143,27 @@ impl<T: Value> Clock<T> {
     }
 }
 
+impl Clock<f64> {
+    /// The model with derivatives by some of its terms: `indices` gives for each term of all polynomials, in their order, the number of the parameter
+    /// that it is, if it is one. What comes after the last index has none.
+    pub fn with_parameters<const N: usize>(&self, indices: &[Option<usize>]) -> Clock<Gradient<N>> { self.vary(&mut indices.iter().copied()) }
+
+    fn vary<const N: usize>(&self, indices: &mut impl Iterator<Item = Option<usize>>) -> Clock<Gradient<N>> {
+        let mut term = |v: f64| indices.next().flatten().map_or(Gradient::constant(v), |i| Gradient::variable(i, v));
+        match self {
+            Self::Polynomial { reference, terms } => Clock::Polynomial { reference: reference.map(|r| r.date.into()), terms: terms.iter().map(|&t| term(t)).collect() },
+            Self::Constant(_) | Self::Sampled(_) => self.map(&Gradient::constant),
+            Self::Aggregated(spans) => Clock::Aggregated(spans.iter().map(|(start, clock)| (*start, clock.as_ref().map(|c| c.vary(indices)))).collect()),
+            Self::Sum(p) => Clock::Sum(Box::new([p[0].vary(indices), p[1].vary(indices)])),
+            Self::Difference(p) => Clock::Difference(Box::new([p[0].vary(indices), p[1].vary(indices)])),
+        }
+    }
+}
+
 /// Interpolates `points` of the samples, which are sorted by date, at a date that is at most `threshold` seconds outside of them; if there
 /// are no more samples than that, at any date.
 pub fn interpolate<T: Value>(samples: &[Offset<T>], points: usize, threshold: f64, at: &When<T>) -> Option<Offset<T>> {
-    if points == 0 || samples.len() < points { return None; }
-    if samples.len() == points { return hermite(samples, at); }
-    let (first, last) = (samples[0].at.date, samples[samples.len() - 1].at.date);
-    let near = |end: Epoch| at.date.since(end).abs() <= threshold;
-    let center = if at.date < first && near(first) { first } else if at.date > last && near(last) { last } else { at.date };
-    hermite(window(samples, points, center, |o| o.at.date)?, at)
+    hermite(Interpolation { points, threshold }.neighbors(samples, at.date, |o| o.at.date)?, at)
 }
 
 /// A polynomial and its first two derivatives.
@@ -171,7 +213,6 @@ fn hermite<T: Value>(samples: &[Offset<T>], at: &When<T>) -> Option<Offset<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::gradient::Gradient;
 
     fn at(t: f64) -> When<f64> { Epoch::J2000.shifted(t).into() }
 

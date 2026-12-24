@@ -147,7 +147,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldTime ]] && cases="300 numbers"
   [[ $test == FieldTime && $1 =~ src/time ]] && cases="300 dates"
   [[ $test == FieldTime && $1 =~ frames ]] && cases="300 orientation"
-  [[ $test == FieldTime && $1 =~ hermite ]] && cases="300 orientation"
+  [[ $test == FieldTime && $1 =~ hermite|interpolation ]] && cases="300 interpolation"
+  [[ $test == FieldTime && $1 =~ clocks ]] && cases="300 clocks"
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -1677,8 +1678,9 @@ try Clocks $m "self.v == b.v && self.d.iter()" "self.d.iter()"
 try Clocks $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
 m=src/time/field.rs
 try Clocks $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ other.shift - self.shift + self.date.since(other.date) }"
+m=src/time/interpolation.rs
+try Clocks $m "<= self.threshold;" "< self.threshold;"
 m=src/clocks.rs
-try Clocks $m "<= threshold;" "< threshold;"
 try Clocks $m "dt * (dt * self.acceleration + self.rate) + self.bias" "dt * dt * self.acceleration + dt * self.rate + self.bias"
 try Clocks $m "None if terms.len() < 2 => T::ZERO" "None if terms.is_empty() => T::ZERO"
 try Clocks $m "s.0 <= at.date" "s.0 < at.date"
@@ -4345,4 +4347,21 @@ try FieldTime $m "            c = c * (x - x0);
 
     /// The values and the first"
 try FieldTime $m "if j > 0 { c[j] = c[j] + T::from(j as f64) * c[j - 1]; }" "if j > 0 { c[j] = c[j] + c[j - 1]; }"
+m=src/time/interpolation.rs
+try FieldTime $m "points: 2, threshold: 1e-3" "points: 2, threshold: 1e-2"
+try FieldTime $m "if n == self.points { return Some(samples); }" ""
+try FieldTime $m "(n - 2).saturating_sub((self.points - 1) / 2)" "(n - 1).saturating_sub((self.points - 1) / 2)"
+try FieldTime $m ".abs() <= self.threshold" ".abs() < self.threshold"
+try FieldTime $m "if at < first && near(first) { first }" "if at < first { first }"
+try FieldTime $m "at > last && near(last) { last }" "at > last { last }"
+try FieldTime $m "at.since(previous) / next.since(previous)" "at.since(previous) * next.since(previous).inverse()"
+try FieldTime $m "s.at.since(at), &[[s.value]]" "T::from(s.at.date.since(at.date)), &[[s.value]]"
+try FieldTime $m "tolerance.unwrap_or(1e-9)" "tolerance.unwrap_or(1e-3)"
+m=src/clocks.rs
+try FieldTime $m "terms.len() <= 3" "terms.len() <= 4"
+try FieldTime $m "bias: self.bias + b.bias, rate: self.rate + b.rate" "bias: self.bias + b.bias, rate: self.rate - b.rate"
+try FieldTime $m "acceleration: self.acceleration - b.acceleration" "acceleration: self.acceleration"
+try FieldTime $m "bias: -self.bias, rate: -self.rate, acceleration: -self.acceleration" "bias: T::ZERO - self.bias, rate: -self.rate, acceleration: -self.acceleration"
+try FieldTime $m "Gradient::variable(i, v)" "Gradient::variable(i, v) * 2.0"
+try FieldTime $m "(*start, clock.as_ref().map(|c| c.vary(indices)))" "(*start, clock.as_ref().map(|c| c.map(&Gradient::constant)))"
 exit $missed

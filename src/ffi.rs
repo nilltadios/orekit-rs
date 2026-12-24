@@ -40,6 +40,7 @@ mod ephemeris;
 mod estimation;
 mod events;
 mod field_dates;
+mod field_interpolation;
 mod fields;
 mod fields_of_view;
 mod flights;

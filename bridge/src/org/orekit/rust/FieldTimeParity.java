@@ -112,14 +112,17 @@ public final class FieldTimeParity {
 
     public static void main(String[] args) {
         int n = args.length > 0 ? 10 * Integer.parseInt(args[0]) : 20_000;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("numbers", "dates", "orientation");
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("numbers", "dates", "orientation", "interpolation", "clocks");
         FieldTimeParity p = new FieldTimeParity();
         if (parts.contains("numbers")) for (FieldKind<?> kind : FieldKind.all()) p.numbers(kind, n);
         // dates need the leap seconds
         FieldDateCases dates = parts.equals(List.of("numbers")) ? null : new FieldDateCases(p);
         if (parts.contains("dates")) for (FieldKind<?> kind : FieldKind.all()) dates.dates(kind, n);
         if (parts.contains("orientation")) for (FieldKind<?> kind : FieldKind.all()) dates.orientation(kind, n / 20);
-        if (args.length == 0) for (FieldKind<?> kind : FieldKind.all()) { p.speedOfNumbers(kind); dates.speed(kind); }
+        FieldInterpolationCases others = new FieldInterpolationCases(p);
+        if (parts.contains("interpolation")) for (FieldKind<?> kind : FieldKind.all()) others.interpolate(kind, n / 10);
+        if (parts.contains("clocks")) { for (FieldKind<?> kind : FieldKind.all()) others.clocks(kind, n / 5); others.parameters(n / 20); }
+        if (args.length == 0) for (FieldKind<?> kind : FieldKind.all()) { p.speedOfNumbers(kind); dates.speed(kind); others.speed(kind); }
         p.c.finish();
     }
 }
