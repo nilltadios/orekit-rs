@@ -115,7 +115,7 @@ public final class RustGnss implements AutoCloseable {
         w[1] = m.getPrn() & 0xFFFFFFFFL | (long) issue << 32;
         int k = 2;
         for (GNSSDate d : new GNSSDate[] {m.getTimeOfEphemeris(), m.getTimeOfClock(), sent}) {
-            if (d == null) { w[k + 1] = Double.doubleToLongBits(Double.NaN); w[k + 3] = -0xFF; k += 4; continue; }
+            if (d == null) { w[k] = Long.MIN_VALUE; w[k + 1] = Double.doubleToLongBits(Double.NaN); w[k + 3] = -0xFF; k += 4; continue; }
             w[k++] = d.getWeekNumber();
             w[k++] = Double.doubleToLongBits(d.getSecondsInWeek());
             w[k++] = d.getDate().getSeconds();

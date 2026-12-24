@@ -167,7 +167,8 @@ public final class RinexWriterParity {
         file.getComments().forEach(c -> r.add("comment", c.getLineNumber(), c.getText()));
         for (SystemTimeOffsetMessage m : file.getSystemTimeOffsets()) {
             notice(r, "time offset", m, m.getReferenceEpoch(), m.getTransmissionTime(), m.getA0(), m.getA1(), m.getA2());
-            r.add("time systems", m.getDefinedTimeSystem().getTwoLettersCode(), m.getReferenceTimeSystem().getTwoLettersCode(), m.getSbasId() == null ? "" : m.getSbasId(), m.getUtcId() == null ? "" : m.getUtcId().getId());
+            // none in a file that ends after the first line of the message
+            r.add("time systems", m.getDefinedTimeSystem() == null ? "" : m.getDefinedTimeSystem().getTwoLettersCode(), m.getReferenceTimeSystem() == null ? "" : m.getReferenceTimeSystem().getTwoLettersCode(), m.getSbasId() == null ? "" : m.getSbasId(), m.getUtcId() == null ? "" : m.getUtcId().getId());
         }
         for (EarthOrientationParameterMessage m : file.getEarthOrientationParameters())
             notice(r, "earth orientation", m, m.getReferenceEpoch(), m.getXp(), m.getXpDot(), m.getXpDotDot(), m.getYp(), m.getYpDot(), m.getYpDotDot(), m.getTransmissionTime(), m.getDut1(), m.getDut1Dot(), m.getDut1DotDot());

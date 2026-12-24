@@ -204,7 +204,7 @@ impl Navigation<'_> {
     fn kepler(&mut self, name: &str, b: &Broadcast, d: &Details) {
         use Message::*;
         // only of a file that ends within a message
-        if b.sent.seconds.is_nan() && b.sent.week == 0 { return self.w.fail("a message without its time of transmission"); }
+        if b.sent.week == GnssDate::NONE.week { return self.w.fail("a message without its time of transmission"); }
         self.kind("> EPH", name, match b.message { Unnamed => None, Lnav => Some("LNAV"), Cnav => Some("CNAV"), Cnv1 => Some("CNV1"), Cnv2 => Some("CNV2"), Cnv3 => Some("CNV3"),
             Inav => Some("INAV"), Fnav => Some("FNAV"), D1 => Some("D1"), D2 => Some("D2"), L1nv => Some("L1NV") });
         let beidou = b.system == System::Beidou;

@@ -92,6 +92,8 @@ try() { # test, file, text to replace (must occur once), new text
   # types, signals and time scales of a program
   [[ $test == GnssFiles && $2 =~ own_type|Some\(own\)|own\.names|other\ ==\ t|GPS..into ]] && cases="60 own"
   [[ $test == RinexWriter && $2 =~ own_scale|b.C.\ =\>|scales\( ]] && cases=600
+  # a blank time of transmission in week 0 is rare
+  [[ $test == RinexWriter && $2 =~ NONE\.week|i64::MIN ]] && cases=1200
   [[ $test == Data ]] && cases=300
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
@@ -4165,7 +4167,9 @@ try RinexWriter $m "date: GnssDate::NONE.date, values: Vec::new() });" "date: Ep
 try RinexWriter $m "State::First(Kind::Notice) => (Record::Notice, 0)," "State::First(Kind::Notice) => return Err(String::new()),"
 try RinexWriter $m "Record::Glonass(nothing(-0.0)" "Record::Glonass(nothing(0.0)"
 m=src/gnss/navigation_writer.rs
-try RinexWriter $m "if b.sent.seconds.is_nan() && b.sent.week == 0 {" "if false {"
+try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if false {"
+try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if b.sent.seconds.is_nan() {"
+try RinexWriter src/gnss/date.rs "week: i64::MIN," "week: 0,"
 try RinexWriter $m ".any(|d| d.0.is_nan())" ".any(|_| false)"
 m=src/gnss/frames.rs
 try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize) << 8"
