@@ -9,3 +9,5 @@ if [ "$(uname)" = Darwin ]; then
   OREKIT_RS_LIB=liborekit_rs.dylib
   export PATH=/opt/homebrew/opt/openjdk@25/bin:$PATH  # the bridge needs Java 22 or later; brew install openjdk@25
 fi
+# DataParity makes files whose names are not ASCII; Java can do that only with such a locale
+[ "$(locale charmap 2>/dev/null)" = UTF-8 ] || export LC_ALL=C.UTF-8
