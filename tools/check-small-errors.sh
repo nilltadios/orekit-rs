@@ -9,7 +9,7 @@ export OREKIT_RS_PROFILE=quick
 trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
 missed=0 checked= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then
-run() { result=$(JAVA_LIMIT=600 tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
+run() { result=$(JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
 compare() { # test, cases; true if something differs
   # orbit determination takes long: with all forces only if two-body motion shows nothing
   if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
@@ -536,6 +536,7 @@ m=src/propagation/partials/pointing.rs
 try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
 try ForcePartials $m "Attitude::Fixed(q) => [q.q0," "Attitude::Fixed(q) => [-q.q0,"
 m=src/forces/partials/craft.rs
+try ForcePartials $m "if f.v < f64::EPSILON / 2.0 { return axis.orthogonal().into(); }" ""
 try ForcePartials $m "-(k * d)]" "-(k * d.v)]"
 try ForcePartials $m "plus(dot * panel.reflection / pressure, -(diffuse / 3.0))" "(dot * panel.reflection / pressure - Gradient::constant(diffuse) * (1.0 / 3.0))"
 try ForcePartials $m "k: 2 * span + i" "k: 2 * span + 1 - i"
@@ -567,6 +568,8 @@ try ForcePartials $m "v: v.scale(coasting(p, v, self.forces.mu))" "v"
 try ForcePartials $m "self.work.with_rate = true;" ""
 try ForcePartials src/math/gradient.rs "Self::from(spin.rate).0, time" "Self::from(-spin.rate).0, time"
 try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
+try ForceEstimation $m "matrix[6 * (3 + i) + j] += by_mass[i] * m[j];" ""
+try ForceEstimation $m "sum + jump[3] * gradient[k]" "sum + 0.0 * gradient[k]"
 m=src/propagation/partials/forces.rs
 try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
 try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"

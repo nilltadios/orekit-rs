@@ -7,9 +7,10 @@ import org.hipparchus.analysis.differentiation.Gradient;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.RealMatrix;
+import org.hipparchus.util.Precision;
 import org.orekit.attitudes.*;
 import org.orekit.errors.*;
-import org.orekit.forces.ForceModel;
+import org.orekit.forces.*;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.NewtonianAttraction;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
@@ -114,20 +115,52 @@ public final class ForcePartialsParity {
         for (ForceModel f : forces) for (ParameterDriver d : f.getParametersDrivers()) d.setSelected(chosen.contains(d.getName()));
     }
 
+    /** A force on a satellite that turns by some law, and places for it. */
+    record Posed(Both both, AttitudeProvider law, List<CartesianOrbit> orbits) { }
+
+    /** At the first of the places, the axis of a panel points at the body that it follows, so that its normal is any direction across. */
+    static final String ALONG_AXIS = "a panel whose axis points at the Sun or the Moon";
+
+    static Posed posed(String kind, SplittableRandom r, int n) {
+        if (!kind.equals(ALONG_AXIS)) {
+            Both both = draw(kind, r, new Around(null, DATE.shiftedBy(-80 * 86400), 160 * 86400));
+            AttitudeProvider law = law(r);
+            return new Posed(both, law, null);
+        }
+        List<CartesianOrbit> orbits = IntStream.range(0, n).mapToObj(i -> state(r, i)).toList();
+        boolean near = r.nextInt(4) > 0;
+        Vector3D there = (near ? moon : sun).getPosition(orbits.getFirst().getDate(), GCRF).subtract(orbits.getFirst().getPosition()).normalize(), axis;
+        Rotation turned;
+        double d;
+        // only a cosine of 1 to the last bit counts
+        do {
+            axis = direction(r).normalize();
+            turned = new Rotation(there, axis);
+            d = Vector3D.dotProduct(turned.applyTo(there), axis);
+        } while (1 - d * d >= Precision.EPSILON);
+        double area = uniform(r, 1, 20), cd = uniform(r, 1.5, 3), lift = r.nextDouble(), a = r.nextDouble(), s = r.nextDouble() * (1 - a);
+        var rust = RustForces.Panels.of(1, List.of(RustForces.Panel.pointing(axis, near ? RustEphemeris.Body.MOON : RustEphemeris.Body.SUN, area, cd, lift, a, s)));
+        var java = new BoxAndSolarArraySpacecraft(List.of(new PointingPanel(axis, near ? moon : sun, area, cd, lift, a, s)));
+        return new Posed(r.nextBoolean() ? drag("Harris-Priester", RustForces.Hull.panels(rust), java, r)
+            : new Both(RustForces.Force.light(REFERENCE, RustForces.Shadow.cylinder(RADIUS), RustForces.Search.CYLINDER, RustForces.Craft.panels(rust)), new RadiationPressureModel(new CylindricallyShadowedLightFluxModel(sun, RADIUS), java)),
+            new FrameAlignedProvider(turned, GCRF), orbits);
+    }
+
     /** The variables that Orekit's harvester gives to a force. */
     static final class Converter extends AbstractGradientConverter {
         Converter(SpacecraftState s, AttitudeProvider law) { super(6); initStates(buildBasicGradientSpacecraftState(s, 6, law)); }
     }
 
     static void derivatives(RustContext ctx, RustPropagation.Settings settings, int forces, int states) {
-        for (String kind : KNOWN) {
+        for (String kind : Stream.concat(KNOWN.stream(), Stream.of(ALONG_AXIS)).toList()) {
             if (kind.startsWith("engine")) continue;
             int n = kind.equals("light from the Earth") ? states / 10 : states;
             long[] bad = new long[4];
             new SplittableRandom(kind.hashCode()).longs(forces).parallel().forEach(seed -> {
                 SplittableRandom r = new SplittableRandom(seed);
-                Both both = draw(kind, r, new Around(null, DATE.shiftedBy(-80 * 86400), 160 * 86400));
-                AttitudeProvider law = law(r);
+                Posed posed = posed(kind, r, n);
+                Both both = posed.both;
+                AttitudeProvider law = posed.law;
                 Names names = new Names();
                 names.add(0, both.java());
                 List<String> chosen = names.choose(r, r.nextInt(9), List.of(both.java()));
@@ -138,7 +171,7 @@ public final class ForcePartialsParity {
                 names.ids.put("epoch", Parameter.EPOCH);
                 // Orekit has them in the order of the force
                 List<String> order = both.java().getParametersDrivers().stream().filter(ParameterDriver::isSelected).map(ParameterDriver::getName).toList();
-                List<CartesianOrbit> orbits = IntStream.range(0, n).mapToObj(i -> state(r, i)).toList();
+                List<CartesianOrbit> orbits = posed.orbits != null ? posed.orbits : IntStream.range(0, n).mapToObj(i -> state(r, i)).toList();
                 double mass = uniform(r, 1, 5000);
                 double[][][] got = RustForces.derivatives(ctx, settings, More.of(RustManeuvers.Law.of(law), List.of(both.rust())), orbits.stream().map(Orbit::getDate).toList(),
                     orbits.stream().map(o -> values(o, mass)).toArray(double[][]::new), chosen.stream().map(names.ids::get).toList());
