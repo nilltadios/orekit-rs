@@ -20,7 +20,7 @@ import static java.lang.foreign.ValueLayout.*;
  * numbers, flags, accuracies and time systems; then the speed.
  */
 public final class Sp3Parity {
-    static final Pattern MINUTES = Pattern.compile("(\\*.{13})([ \\d]{3})  0\\.0+");
+    static final Pattern MINUTES = Pattern.compile("(\\*.{15})([ \\d]{3})  0\\.0+");
 
     static byte[] bytes(Path file) throws Exception {
         DataSource s = new GzipFilter().filter(new UnixCompressFilter().filter(new DataSource(file.getFileName().toString(), () -> Files.newInputStream(file))));
@@ -47,6 +47,7 @@ public final class Sp3Parity {
         String[] types = {"G ", "M ", "R ", "L ", "E ", "S ", "I ", "C ", "J ", " j", "m "}, used = {"ORBIT", "u+U", "dD+", "SLR", "d"};
         int rate = 1 << r.nextInt(2, 9);
         boolean bases = r.nextInt(8) == 0, all = r.nextInt(3) == 0;
+        int odd = r.nextInt(2 * (int) text.lines().filter(l -> l.startsWith("*")).count() + 1);
         StringBuilder out = new StringBuilder();
         for (String line : text.lines().toList()) {
             char kind = line.isEmpty() ? ' ' : line.charAt(0);
@@ -62,12 +63,10 @@ public final class Sp3Parity {
             } else if (kind == '#' && line.charAt(1) != '#' || kind == '*') {
                 b = new StringBuilder(line.replaceFirst(" 0\\.0+", second));
                 if (kind == '#' && r.nextInt(4) == 0) b = new StringBuilder(b.toString().replaceFirst(" ORBIT ", " " + used[r.nextInt(used.length)] + " "));
-                // not the number of epochs that follow
-                if (kind == '#' && r.nextInt(12) == 0) b = new StringBuilder(b.toString().replaceFirst("(?<=\\.\\d{1,14}) +\\d+", String.format(" %7d", r.nextInt(5))));
-                // 60 seconds instead of a minute more, or too much, or a minute later than expected
+                // one date with 60 seconds instead of a minute more, or too much, or a minute later than expected
                 Matcher minutes = MINUTES.matcher(line);
-                if (kind == '*' && r.nextInt(8) == 0 && minutes.matches()) {
-                    int minute = Integer.parseInt(minutes.group(2)), how = r.nextInt(3);
+                if (kind == '*' && odd-- == 0 && minutes.matches()) {
+                    int minute = Integer.parseInt(minutes.group(2).trim()), how = r.nextInt(3);
                     if (how == 0 ? minute > 0 : minute < 59) b = new StringBuilder(minutes.group(1) + String.format("%3d", minute + how - 1) + (how == 2 ? "  0.00000000" : " 60.00000000"));
                 }
             } else if (line.startsWith("%c") && line.charAt(3) != 'c') b.replace(9, 12, system).replace(3, 5, types[r.nextInt(types.length)]);
@@ -178,6 +177,14 @@ public final class Sp3Parity {
                         }
                     }
                 } catch (IOException e) { System.out.println("     " + e.getMessage()); bad++; }
+                // one epoch more or less than there are
+                for (int more : new int[] {1, -1}) {
+                    byte[] wrong = new String(text, StandardCharsets.ISO_8859_1).replaceFirst("(?<=\\.\\d{1,14}) +\\d+(?= +\\S)", String.format(" %7d", java.getHeader().getNumberOfEpochs() + more)).getBytes(StandardCharsets.ISO_8859_1);
+                    boolean read = false;
+                    try { java(wrong, 7); read = true; } catch (Exception e) { }
+                    try (RustSp3 rust = new RustSp3(ctx, wrong)) { if (!read) { bad++; System.out.println("     read with a wrong number of epochs"); } } catch (IOException e) { if (read) bad++; }
+                    compared++;
+                }
                 String again = written(java);
                 try (RustSp3 rust = new RustSp3(ctx, text)) { compared++; if (!again.equals(written(rust))) { bad++; System.out.println("     written: " + difference(again, written(rust))); } } catch (IOException e) { }
                 if (text.length < 40_000 && !again.equals("refused") && rewritten(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), 100) != 0) failures++;

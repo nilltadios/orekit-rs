@@ -64,7 +64,8 @@ pub unsafe extern "C" fn orekit_rs_iirv_new(ctx: &Context, like: &Kind, points: 
 pub unsafe extern "C" fn orekit_rs_ephemeris_file_free(file: *mut Kind) { drop(unsafe { Box::from_raw(file) }); }
 
 /// Text `what` of the file, returning its length (-1 if there is none): 0: name of satellite `i`, 1: numbers of its
-/// segments, 2: frame of segment `i`, 3: header of a CPF, version of an STK file or settings and satellite of an IIRV.
+/// segments, 2: frame of segment `i`, 3: header of a CPF, version of an STK file or settings and satellite of an IIRV,
+/// 4: leap second flags of the points of a CPF and, in lines after them, its comments.
 /// # Safety
 /// `out` must point to `room` bytes.
 #[unsafe(no_mangle)]
@@ -75,6 +76,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_text(file: &Kind, what: i32, i
         (1, _) => satellite.map(|s| s.segments.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")),
         (2, _) => segment.map(|s| match &s.frame { Frame::Other(name) => name.clone(), known => format!("{known:?}").to_uppercase() }),
         (3, Kind::Cpf(f)) => Some(f.header.to_string()),
+        (4, Kind::Cpf(f)) => Some(f.leaps.iter().map(i32::to_string).collect::<Vec<_>>().join(" ") + "\n" + &f.comments.join("\n")),
         (3, Kind::Stk(f)) => Some(f.version.clone()),
         (3, Kind::Iirv(f)) => Some(f.to_string()),
         _ => None,

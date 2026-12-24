@@ -5,7 +5,7 @@ import java.lang.foreign.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.data.*;
@@ -128,7 +128,10 @@ public final class EphemerisFileParity {
                 for (int k = 0; k < 36; k++) same("covariance", covariances.get(i).getCovarianceMatrix().getEntry(k / 6, k % 6), matrices, 38L * i + 2 + k);
             }
         }
-        if (java instanceof CPF cpf) same("header", header(cpf.getHeader()), rust.header());
+        if (java instanceof CPF cpf) {
+            same("header", header(cpf.getHeader()), rust.header());
+            same("leap second flags and comments", segments.getFirst().getCoordinates().stream().map(p -> "" + ((CPF.CPFCoordinate) p).getLeap()).collect(Collectors.joining(" ")) + "\n" + String.join("\n", cpf.getComments()), rust.remarks());
+        }
         if (java instanceof IIRVEphemerisFile iirv) same("settings", settings(iirv.getIIRV()), rust.header());
         if (java instanceof STKEphemerisFile stk) same("version", stk.getSTKVersion(), rust.header());
     }
@@ -145,15 +148,21 @@ public final class EphemerisFileParity {
     }
 
     static void write(Oem java, RustEphemerisFile rust) {
-        String want, got;
-        try {
-            StringBuilder text = new StringBuilder();
-            if (java.getHeader().getCreationDate() == null) throw new IllegalArgumentException();
-            new WriterBuilder().buildOemWriter().writeMessage(new KvnGenerator(text, OemWriter.KVN_PADDING_WIDTH, "", 0, 0), java);
-            want = text.toString();
-        } catch (IOException | RuntimeException e) { want = "cannot be written"; }
-        try { got = new String(rust.write(RustCcsds.Style.TEXT), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
-        sameText(want, got);
+        // large files as text only
+        boolean large = java.getSegments().stream().mapToInt(s -> s.getCoordinates().size()).sum() > 2000;
+        for (RustCcsds.Style style : large ? List.of(RustCcsds.Style.TEXT) : List.of(RustCcsds.Style.values())) {
+            String want, got;
+            try {
+                if (java.getHeader().getCreationDate() == null) throw new IllegalArgumentException();
+                want = CcsdsParity.write(java, style, 0);
+            } catch (IOException | RuntimeException e) { want = "cannot be written"; }
+            try { got = new String(rust.write(style), StandardCharsets.UTF_8); } catch (IOException e) {
+                // Orekit writes XML that is not well-formed
+                if (e.getMessage().contains("escaped")) continue;
+                got = "cannot be written";
+            }
+            sameText(want, got);
+        }
     }
 
     static void sameText(String want, String got) {
@@ -437,6 +446,8 @@ public final class EphemerisFileParity {
         if (differ > 0) failed++;
         System.out.printf("%s damaged copies: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         if (!vectors(files, copies)) failed++;
+        if (!numbers(100 * copies)) failed++;
+        if (!madeUp(20 * copies)) failed++;
         System.out.printf("%,d messages written by both%n", written);
         for (Input f : List.of(large(Format.OEM), large(Format.CPF), large(Format.STK))) if (!speed(f)) failed++;
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
@@ -511,6 +522,192 @@ public final class EphemerisFileParity {
                 read(arena, want, got);
             } catch (IOException e) { same("a message of states", want == null ? "refused" : "made", "refused"); }
         }
+    }
+
+    /** Files with numbers of all sizes, written again by both. */
+    static boolean numbers(int lines) throws IOException {
+        compared = differ = 0;
+        for (Format format : List.of(Format.OEM, Format.CPF)) {
+            String[] text = new String(large(format).text, StandardCharsets.UTF_8).split("\n");
+            int from = 0;
+            while (!text[from].startsWith("2016") && !text[from].startsWith("10 ")) from++;
+            for (int i = from; i < from + lines; i++) {
+                String[] words = text[i].split(" ");
+                int k = words.length - (format == Format.OEM ? 6 : 3);
+                StringBuilder line = new StringBuilder(String.join(" ", Arrays.copyOf(words, k)));
+                for (int j = 0; j < (format == Format.OEM ? 9 : 3); j++) line.append(' ').append(number(format == Format.CPF));
+                text[i] = line.toString();
+            }
+            Input f = new Input(format, "numbers", (String.join("\n", Arrays.copyOf(text, from + lines)) + (format == Format.CPF ? "\n99\n" : "\n")).getBytes(StandardCharsets.UTF_8));
+            EphemerisFile<?, ?> java = java(f);
+            try (RustEphemerisFile rust = rust(f)) { if (java instanceof Oem oem) write(oem, rust); else write(java, rust); }
+        }
+        System.out.printf("%s files with numbers of all sizes: %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", compared, differ, differ == 0 ? "" : "; first: " + first);
+        return differ == 0;
+    }
+
+    static boolean chance(int n) { return random.nextInt(n) == 0; }
+    @SafeVarargs static <T> T pick(T... all) { return all[random.nextInt(all.length)]; }
+
+    /** Files with settings that the others do not have. */
+    static boolean madeUp(int count) throws IOException {
+        compared = differ = 0;
+        Map<String, Integer> outcomes = new TreeMap<>();
+        for (int i = 0; i < count; i++) {
+            Input f = switch (i % 4) { case 0 -> oem(false); case 1 -> oem(true); case 2 -> stk(); default -> cpf(); };
+            long before = differ;
+            String outcome = compare(f, 5);
+            outcomes.merge(f.format + " " + outcome.replaceAll("(?s): .*", ""), 1, Integer::sum);
+            if (differ > before && before == 0) System.out.println(new String(f.text, StandardCharsets.UTF_8));
+        }
+        boolean all = Stream.of(Format.OEM, Format.STK, Format.CPF).allMatch(f -> outcomes.getOrDefault(f + " read by both", 0) > 0);
+        System.out.printf("%s made-up files: %s; %,d values, %,d differ%s%n", differ == 0 && all ? "PASS" : "FAIL", outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
+        return differ == 0 && all;
+    }
+
+    /** A number in one of the forms that Java reads. */
+    static String form(double x) {
+        String s = String.format(Locale.US, pick("%.3f", "%.6f", "%.12f", "%.0f", "%e", "%.9E"), x);
+        return switch (random.nextInt(24)) { case 0 -> s + pick("d", "D", "f", "F"); case 1 -> s.replaceFirst("^(-?)0\\.", "$1."); case 2 -> s.contains(".") ? s : s + "."; case 3 -> s.startsWith("-") ? s : "+" + s; default -> s; };
+    }
+
+    static Input oem(boolean xml) {
+        StringBuilder b = new StringBuilder(xml ? "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<oem id=\"CCSDS_OEM_VERS\" version=\"3.0\">\n<header>\n" : "CCSDS_OEM_VERS = 3.0\n");
+        BiConsumer<String, Object> put = (key, value) -> { if (xml) b.append("<%s>%s</%s>\n".formatted(key, value, key)); else b.append(key.equals("COMMENT") ? "COMMENT " + value : key + " = " + value).append('\n'); };
+        BiConsumer<String, String> part = (tag, line) -> { if (xml) { if (!tag.isEmpty()) b.append('<').append(tag).append(">\n"); } else if (!line.isEmpty()) b.append(line).append('\n'); };
+        if (chance(3)) put.accept("COMMENT", "made up");
+        put.accept("CREATION_DATE", "2024-01-01T00:00:00"); put.accept("ORIGINATOR", "TEST");
+        if (chance(2)) put.accept("MESSAGE_ID", "ID 1");
+        part.accept("/header", ""); part.accept("body", "");
+        AbsoluteDate zero = new AbsoluteDate(chance(4) ? 2016 : random.nextInt(1975, 2030), 12, 31, 23, 58, 0.0, TimeScalesFactory.getUTC());
+        String system = pick("UTC", "TAI", "GPS", "TT", "UTC"), id = pick("UNKNOWN", "2020-001A"), name = pick("SAT", "OTHER");
+        TimeScale scale = switch (system) { case "TAI" -> TimeScalesFactory.getTAI(); case "GPS" -> TimeScalesFactory.getGPS(); case "TT" -> TimeScalesFactory.getTT(); default -> TimeScalesFactory.getUTC(); };
+        Function<AbsoluteDate, String> at = d -> d.getComponents(scale).toStringWithoutUtcOffset();
+        String center = chance(6) ? pick("MARS", "SUN", "") : "EARTH", frame = pick("GCRF", "ICRF", "EME2000", "J2000", "TEME", "ITRF2014", "TOD");
+        for (int s = random.nextInt(1, 5); s > 0; s--) {
+            if (chance(4)) { id = pick("UNKNOWN", "2020-001A", "2020-002B"); name = pick("SAT", "OTHER", "2020-001A"); }
+            int n = random.nextInt(1, 14);
+            double step = pick(1.0, 60.0, 7.5);
+            // segments after each other, at the same start, or in another order
+            AbsoluteDate from = zero.shiftedBy(chance(3) ? 0 : 60 * random.nextInt(10));
+            part.accept("segment", ""); part.accept("metadata", "META_START");
+            if (chance(4)) put.accept("COMMENT", "about it");
+            put.accept("OBJECT_NAME", name); put.accept("OBJECT_ID", id); put.accept("CENTER_NAME", center); put.accept("REF_FRAME", frame);
+            if (chance(4)) put.accept("REF_FRAME_EPOCH", at.apply(zero.shiftedBy(-1000.25)));
+            put.accept("TIME_SYSTEM", system); put.accept("START_TIME", at.apply(from));
+            if (chance(3)) put.accept("USEABLE_START_TIME", at.apply(from.shiftedBy(step * random.nextInt(2))));
+            if (chance(3)) put.accept("USEABLE_STOP_TIME", at.apply(from.shiftedBy(step * (n - 1 - random.nextInt(2)))));
+            put.accept("STOP_TIME", at.apply(from.shiftedBy(step * (n - 1))));
+            if (!chance(4)) { put.accept("INTERPOLATION", pick("HERMITE", "LAGRANGE", "LINEAR", "PROPAGATE")); if (!chance(4)) put.accept("INTERPOLATION_DEGREE", pick(0, 1, 2, 3, 5, 7, n - 1, n)); }
+            part.accept("/metadata", "META_STOP"); part.accept("data", "");
+            if (chance(3)) put.accept("COMMENT", "about  the states");
+            int columns = pick(6, 6, 9, 9, -1);
+            for (int i = 0; i < n; i++) {
+                String[] keys = {"EPOCH", "X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT", "X_DDOT", "Y_DDOT", "Z_DDOT"};
+                int most = chance(200) ? pick(5, 7, 8) : columns > 0 ? columns : pick(6, 9);
+                part.accept("stateVector", "");
+                StringBuilder line = new StringBuilder(at.apply(from.shiftedBy(step * i)));
+                if (xml) put.accept(keys[0], line);
+                for (int k = 1; k <= most; k++) { String x = form(random.nextDouble(-1, 1) * (k < 4 ? 40000 : k < 7 ? 10 : 0.01)); if (xml) put.accept(keys[k], x); else line.append(' ').append(x); }
+                part.accept("/stateVector", line.toString());
+            }
+            int covariances = random.nextInt(3);
+            if (covariances > 0) part.accept("", "COVARIANCE_START");
+            for (int c = 0; c < covariances; c++) {
+                part.accept("covarianceMatrix", "");
+                if (chance(4)) put.accept("COMMENT", "about the covariance");
+                put.accept("EPOCH", at.apply(from.shiftedBy(c)));
+                if (chance(2)) put.accept("COV_REF_FRAME", pick("RTN", "TNW", "EME2000", "SC_BODY_1", "LVLH", "TNW_INERTIAL", "STARTRACKER_2", "QSW"));
+                String[] keys = {"X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"};
+                for (int i = 0; i < 6; i++) {
+                    StringBuilder line = new StringBuilder();
+                    for (int k = 0; k <= i; k++) { String x = form(random.nextDouble(-1, 1) * 1e-3); if (xml) put.accept("C" + keys[i] + "_" + keys[k], x); else line.append(k > 0 ? " " : "").append(x); }
+                    part.accept("", line.toString());
+                }
+                part.accept("/covarianceMatrix", "");
+            }
+            if (covariances > 0) part.accept("", "COVARIANCE_STOP");
+            part.accept("/data", ""); part.accept("/segment", "");
+        }
+        part.accept("/body", ""); part.accept("/oem", "");
+        return new Input(Format.OEM, "made-up " + (xml ? "XML" : "text"), b.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    static Input stk() {
+        int n = random.nextInt(1, 30), rows = random.nextInt(1, 4);
+        StringBuilder b = new StringBuilder(pick("stk.v.12.0", "stk.v.4.3", "STK.V.11.10") + "\nBEGIN Ephemeris\n");
+        List<String> h = new ArrayList<>();
+        h.add("ScenarioEpoch " + String.format("%02d %s %d %02d:%02d:%s", random.nextInt(1, 29), pick("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "sep", "OCT"), random.nextInt(1975, 2030), random.nextInt(24), random.nextInt(60),
+            pick("00", "00.000", "59.999883", "30.5")));
+        if (!chance(4)) h.add("NumberOfEphemerisPoints " + n);
+        if (!chance(3)) h.add("InterpolationSamplesM1 " + random.nextInt(0, 9));
+        if (chance(2)) h.add("InterpolationMethod " + pick("Lagrange", "Hermite"));
+        if (chance(2)) h.add("CentralBody Earth");
+        if (!chance(5)) h.add(pick("CoordinateSystem ", "coordinatesystem   ") + pick("ICRF", "Inertial", "INERTIAL", "J2000", "Fixed", "TEMEOfDate", "TrueOfDate", "MeanOfDate"));
+        if (chance(2)) h.add("DistanceUnit " + pick("Meters", "Kilometers", "kilometers"));
+        double step = pick(1.0, 60.0, 0.1);
+        double[] times = new double[n];
+        // boundaries with one point or with two of the same time, which may also be the first or the last point
+        List<Integer> bounds = new ArrayList<>();
+        for (int i = 0, k = 0; i < n; i++, k++) {
+            if (i > 0 && bounds.contains(i - 1) && chance(2)) k--;
+            times[i] = step * k;
+            if (chance(6)) bounds.add(i);
+        }
+        if (!bounds.isEmpty()) h.add("BEGIN SegmentBoundaryTimes\n" + bounds.stream().map(i -> times[i] + "\n").collect(Collectors.joining()) + "END SegmentBoundaryTimes");
+        Collections.shuffle(h, new Random(random.nextLong()));
+        for (String l : h) b.append(l).append('\n').append(chance(6) ? "# a comment\n\n" : "");
+        b.append(List.of("EphemerisTimePos", "EphemerisTimePosVel", "EphemerisTimePosVelAcc").get(rows - 1)).append(chance(6) ? " # comment\n" : "\n");
+        for (int i = 0; i < n; i++) {
+            b.append(times[i]);
+            for (int k = 0; k < 3 * rows; k++) b.append(' ').append(form(random.nextDouble(-1, 1) * (k < 3 ? 1e7 : k < 6 ? 8e3 : 10)));
+            b.append('\n');
+        }
+        return new Input(Format.STK, "made-up STK", b.append("END Ephemeris\n").toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    static Input cpf() {
+        int version = random.nextInt(1, 3), n = random.nextInt(1, 30), year = chance(3) ? 2016 : random.nextInt(1975, 2030);
+        StringBuilder b = new StringBuilder(String.format("H1 CPF  %d  TST %d 12 %2d %2d  %d %ssat %s%n", version, year, random.nextInt(1, 32), random.nextInt(24), random.nextInt(9999), version == 2 ? random.nextInt(9) + " " : "", pick("", "NONE")));
+        if (chance(4)) b.append("00 a comment\n");
+        b.append(String.format("H2  1234567 7646    43564 %d 12 31 23 %d  0 %d  1  1  0 %d  0 %5d %d %d %2d %d %d%s%n", year, random.nextInt(60), year + 1, random.nextInt(60), pick(0, 60, 240, -60, 99999),
+            random.nextInt(3), random.nextInt(-1, 3), random.nextInt(4), random.nextInt(2), random.nextInt(3), version == 2 ? " " + random.nextInt(9) : ""));
+        if (chance(3)) b.append("H3 unused\n");
+        if (chance(2)) b.append("H4 ").append(form(random.nextDouble(1e4))).append(' ').append(form(random.nextDouble(1e3))).append(' ').append(form(random.nextDouble(-1e3, 1e3))).append(' ').append(form(random.nextDouble(-1e3, 1e3))).append(version == 2 ? " " + form(random.nextDouble(1e3)) : "").append('\n');
+        if (chance(2)) b.append("H5 ").append(form(random.nextDouble(-5, 5))).append('\n');
+        b.append("H9\n");
+        int day = new DateComponents(year, 12, 31).getMJD();
+        double step = pick(1.0, 60.0, 0.5), start = pick(86400 - 5 * step, 86395.25, 86399.0, 0.0, 86400.0, 86400.5);
+        boolean leap = year == 2016 && chance(2);
+        for (int i = 0; i < n; i++) {
+            double second = start + step * i, length = leap ? 86401 : 86400;
+            // the second before midnight may also be called the first one after it, and the other way round
+            int k = second >= length && !(chance(3) && second < 86401) ? 1 : 0;
+            b.append(String.format(Locale.US, "10 0 %d %.6f %d", day + k, second - k * length, random.nextInt(-1, 2)));
+            for (int j = 0; j < 3; j++) b.append(' ').append(form(random.nextDouble(-1e7, 1e7)));
+            b.append('\n');
+            if (chance(3)) b.append("20 0 ").append(form(random.nextDouble(-1e4, 1e4))).append(' ').append(form(random.nextDouble(-1e4, 1e4))).append(' ').append(form(random.nextDouble(-1e4, 1e4))).append('\n');
+            if (chance(12)) b.append(chance(20) ? "00\n" : pick("00 with 00 in it\n", "00 text\n"));
+            if (chance(12)) b.append("30 0 1 2 3 4\n");
+        }
+        return new Input(Format.CPF, "made-up CPF", b.append("99\n").toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Any number, or one that is a special case when the shortest text for it is looked for. */
+    static double number(boolean small) {
+        double sign = random.nextBoolean() ? 1 : -1;
+        if (small) return sign * random.nextDouble() * Math.pow(10, random.nextInt(-9, 12));
+        double x = switch (random.nextInt(8)) {
+            case 0 -> Double.longBitsToDouble(random.nextLong());
+            case 1 -> Math.scalb(1.0, random.nextInt(-1074, 1024));
+            case 2 -> Math.pow(10, random.nextInt(-323, 309)) * (1 + random.nextInt(-3, 4) * 1.1e-16);
+            case 3 -> random.nextLong(1L << 53) * Math.pow(5, random.nextInt(24));
+            case 4 -> random.nextLong(1L << random.nextInt(1, 53)) * Math.scalb(1.0, random.nextInt(-70, 70));
+            case 5 -> random.nextInt(1, 1000) * Math.pow(10, random.nextInt(-8, 12));
+            case 6 -> random.nextInt(8) == 0 ? sign * 0.0 : random.nextInt(1, 100) * Double.MIN_VALUE;
+            default -> random.nextDouble() * Math.pow(10, random.nextInt(-5, 9));
+        };
+        return Double.isFinite(x) ? sign * x : sign * Double.MAX_VALUE;
     }
 
     /** A made-up file with numbers of all lengths. */

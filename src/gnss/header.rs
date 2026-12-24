@@ -73,13 +73,14 @@ impl ObsType {
 
     /// The signal it is measured on, for a satellite of some system, such as `G01`.
     pub fn signal(&self, system: u8) -> Option<&'static str> {
-        self.signals()?.split(',').find(|s| s.starts_with(if system == b'C' { 'B' } else { system as char }))
+        // signals of BeiDou start with B or, for the types of old files, with C
+        self.signals()?.split(',').find(|s| s.starts_with(system as char) || system == b'C' && s.starts_with('B'))
     }
 
     /// Tracking code, 0 if there is none.
     pub(super) fn code(&self) -> u8 {
         match self.0 {
-            [b'C', b'1'..=b'8', b' '] | [_, b'A' | b'D', b' '] | [_, _, b'E'] => b'C',
+            [b'C', b'1'..=b'8', b' '] | [_, b'A' | b'D', b' '] | [_, b'1', b'E'] => b'C',
             [_, b'B' | b'C', b' '] => b'L',
             [_, b'0', b' '] | [_, _, b'N'] => 0,
             [_, _, b' '] => b'P',

@@ -118,6 +118,9 @@ public final class RustEphemerisFile implements AutoCloseable {
     /** Header values of a CPF separated by blanks, first line of an STK file, or settings and satellites of an IIRV between bars. */
     public String header() { return text(3, 0); }
 
+    /** Leap second flags of the points of a CPF in one line, then its comments. */
+    public String remarks() { return text(4, 0); }
+
     /**
      * Writes an OEM with the bytes of Orekit's OemWriter.
      * @throws IOException if the message lacks something mandatory

@@ -5,7 +5,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.file.*;
 import java.util.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
-import org.hipparchus.util.FastMath;
+import org.hipparchus.util.*;
 import org.orekit.bodies.*;
 import org.orekit.data.DataSource;
 import org.orekit.errors.OrekitException;
@@ -157,8 +157,16 @@ public final class IonosphereParity {
                 double pole = c.random.nextBoolean() ? 1 : -1, longitude = c.uniform(-3, 3), lowest = NeQuickModel.RE + c.uniform(1e5, 1e6), a = c.uniform(0.1, 0.5), b = c.uniform(0.6, 1.4);
                 pairs[i] = new GeodeticPoint[] {new GeodeticPoint(pole * (FastMath.PI / 2 - a), longitude, lowest / FastMath.cos(a) - NeQuickModel.RE),
                     new GeodeticPoint(pole * (FastMath.PI / 2 - b), longitude + FastMath.PI, lowest / FastMath.cos(b) - NeQuickModel.RE)};
-                GeodeticPoint up = pairs[i + 1][0];
-                pairs[i + 1][1] = new GeodeticPoint(up.getLatitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getLongitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getAltitude() + FastMath.pow(10, c.uniform(3, 7)));
+                // the cosine of the angle between both directions can come out above 1
+                GeodeticPoint up = pairs[i + 1][0], top;
+                double cosine;
+                do {
+                    up = new GeodeticPoint(c.uniform(-1.5, 1.5), up.getLongitude(), up.getAltitude());
+                    top = new GeodeticPoint(up.getLatitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getLongitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getAltitude() + FastMath.pow(10, c.uniform(3, 7)));
+                    SinCos a1 = FastMath.sinCos(up.getLatitude()), a2 = FastMath.sinCos(top.getLatitude());
+                    cosine = a1.sin() * a2.sin() + a1.cos() * a2.cos() * FastMath.cos(top.getLongitude() - up.getLongitude());
+                } while (cosine <= 1 && i % 2 == 0);
+                pairs[i + 1] = new GeodeticPoint[] {up, top};
                 pairs[i + 2] = new GeodeticPoint[] {new GeodeticPoint(0.5, longitude, (NeQuickModel.RE + 1e5 * i) / FastMath.cos(a) - NeQuickModel.RE), new GeodeticPoint(0.5 - a, longitude, 1e5 * i)};
             }
             MemorySegment rays = c.rows(n, i -> new double[] {pairs[i][0].getLatitude(), pairs[i][0].getLongitude(), pairs[i][0].getAltitude(), pairs[i][1].getLatitude(), pairs[i][1].getLongitude(), pairs[i][1].getAltitude()});

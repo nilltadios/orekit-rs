@@ -280,6 +280,15 @@ public final class RinexWriterParity {
     static String day() {
         String zone = pick(List.of("UTC", "GPS", "LCL", "", "GMT"));
         int y = R.nextInt(1981, 2060), m = R.nextInt(1, 13), d = R.nextInt(1, 29), h = R.nextInt(24), min = R.nextInt(60), s = R.nextInt(60);
+        if (chance(6)) {
+            // other forms of dates, and years and seconds at limits
+            y = pick(List.of(1979, 1980, 1981, 1999, 2000, 2079, 2080, y));
+            if (chance(3)) s = R.nextInt(58, 64);
+            zone = pick(List.of("UTC", "GPS", "GLO", "GAL", "BDT", "QZS", "IRN", "TAI", "XYZ", ""));
+            String month = Month.getMonth(m).getCapitalizedAbbreviation();
+            return pick(List.of("%1$04d-%2$02d-%3$02d", "%1$04d%2$02d-%3$02d", "%1$04d-%2$02d%3$02d", "%1$04d%2$02d%3$02d", "%4$02d/%2$02d/%3$02d", "%3$02d-%5$s-%1$04d", "%3$d-%5$s-%4$02d", "%3$02d-%5$s-%6$03d", "%1$04d %5$s %3$d", "%1$04d-%5$s-%3$02d", "%1$04d%2$01d-%3$02d"))
+                .formatted(y, m, d, y % 100, month, R.nextInt(98, 103)) + String.format(pick(List.of(" %02d%02d%02d %s", " %02d:%02d:%02d %s")), h, min, s, zone);
+        }
         return chance(12) ? word(20) : chance(2) ? String.format("%04d%02d%02d %02d%02d%02d %s", y, m, d, h, min, s, zone)
             : String.format("%02d-%s-%02d %02d:%02d %s", d, Month.getMonth(m).getCapitalizedAbbreviation(), y % 100, h, min, zone);
     }
@@ -306,7 +315,7 @@ public final class RinexWriterParity {
         char system = chance(2) ? 'M' : systems.getFirst();
         systems = systems.subList(0, system != 'M' ? 1 : R.nextInt(1, 8));
         TimeScales scales = TimeScalesFactory.getTimeScales();
-        String scaleName = switch (system) { case 'M', 'S' -> pick(List.of("GPS", "GLO", "BDT", "GAL")); case 'R' -> "GLO"; case 'C' -> "BDT"; default -> "GPS"; };
+        String scaleName = switch (system) { case 'M', 'S' -> pick(List.of("GPS", "GLO", "BDT", "GAL", "QZS", "IRN")); case 'R' -> "GLO"; case 'C' -> "BDT"; case 'E' -> pick(List.of("GPS", "GAL")); case 'J' -> pick(List.of("GPS", "QZS")); case 'I' -> pick(List.of("GPS", "IRN")); default -> "GPS"; };
         TimeScale scale = scaleName.equals("GLO") ? scales.getGLONASS() : scaleName.equals("BDT") ? scales.getBDT() : scales.getGPS();
         AbsoluteDate start = chance(4) ? new AbsoluteDate(2016, 12, 31, 23, 59, 30.0, scales.getUTC()).shiftedBy(chance(2) ? -10800 : 0) : new AbsoluteDate(R.nextInt(1995, 2030), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, chance(4) ? 59 : R.nextInt(60), scales.getGPS());
         double interval = pick(List.of(1.0, 30.0, 0.1, 15.0));
@@ -461,7 +470,10 @@ public final class RinexWriterParity {
         AbsoluteDate start = new AbsoluteDate(R.nextInt(1995, 2030), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, R.nextInt(60), TimeScalesFactory.getGPS());
         String scaleName = pick(List.of("GPS", "UTC", "TAI", "GLO", "GAL", "BDT", "QZS", "IRN"));
         List<String> body = new ArrayList<>();
-        if (version >= 3) h.add(line("   " + scaleName, end, "TIME SYSTEM ID"));
+        // without it, the system of the satellites says it
+        char only = pick(List.of('G', 'E', 'J', 'S'));
+        boolean one = version >= 3 && chance(8);
+        if (version >= 3 && !one) h.add(line("   " + scaleName, end, "TIME SYSTEM ID"));
         for (char c : List.of('G', 'E', 'R')) if (chance(2)) {
             int n = R.nextInt(1, 30), most = wide ? 14 : 13;
             StringBuilder b = new StringBuilder(String.format("%c  %3d", c, n));
@@ -470,7 +482,7 @@ public final class RinexWriterParity {
         }
         String place = "%04d %02d %02d %02d %02d%10.6f";
         for (int n = R.nextInt(4); n > 0; n--) {
-            AbsoluteDate a = start.shiftedBy(R.nextInt(5) * 1000.5), b = a.shiftedBy(R.nextInt(1, 5) * 1000.5);
+            AbsoluteDate a = start.shiftedBy(R.nextInt(5) * 1000.5), b = a.shiftedBy((chance(20) ? 0 : R.nextInt(1, 5)) * 1000.5);
             int k = R.nextInt(1, 4);
             h.add(line(String.format("%6d", k) + (chance(4) ? "" : " " + date(a, TimeScalesFactory.getGPS(), place) + gap + date(b, TimeScalesFactory.getGPS(), place)), end, "# OF CLK REF"));
             for (int i = 0; i < k; i++) h.add(line(String.format(wide ? "%-9s %-20s               %s" : "%-4s %-20s               %s", word(4), word(20), chance(3) ? "" : number()), end, "ANALYSIS CLK REF"));
@@ -478,7 +490,7 @@ public final class RinexWriterParity {
         List<String> names = new ArrayList<>();
         int n = R.nextInt(6);
         if (n > 0) {
-            h.add(line(String.format("%6d    IGS%02d", n, pick(List.of(5, 8, 14))), end, "# OF SOLN STA / TRF"));
+            h.add(line(String.format("%6d    %s%02d", n, chance(3) ? pick(List.of("IER", "ITR", "ITRF", "IGS", "IGB", "IGC", "SLR", "XYZ")) : "IGS", chance(3) ? pick(List.of(87, 88, 89, 90, 91, 95, 97, 0, 20)) : pick(List.of(5, 8, 14))), end, "# OF SOLN STA / TRF"));
             for (int i = 0; i < n; i++) {
                 String name = "ST" + (char) ('A' + i) + R.nextInt(10) + (wide && chance(2) ? "00XYZ" : "");
                 names.add("AR " + name);
@@ -490,7 +502,7 @@ public final class RinexWriterParity {
         StringBuilder list = new StringBuilder();
         for (int i = 0; i < n; i++) {
             if (i > 0 && i % (wide ? 16 : 15) == 0) list.append('\n');
-            String name = String.format("%c%02d", version < 3 ? 'G' : pick(List.of('G', 'E', 'J', 'S')), i + 1);
+            String name = String.format("%c%02d", version < 3 ? 'G' : one ? only : pick(List.of('G', 'E', 'J', 'S')), i + 1);
             if (chance(3)) names.add("AS " + name);
             list.append(name).append(' ');
         }
@@ -599,7 +611,8 @@ public final class RinexWriterParity {
                 continue;
             }
             String type = version >= 4 ? pick(MESSAGES.get(c)) : MESSAGES.get(c).getFirst();
-            if (version >= 4) s.append(String.format("> EPH %c%02d %s%n", c, prn, type));
+            // a message without a name is the same as in version 3
+            if (version >= 4) s.append(String.format("> EPH %c%02d", c, prn)).append(type.equals(MESSAGES.get(c).getFirst()) && chance(5) ? " ".repeat(R.nextInt(5)) : " " + type).append('\n');
             if (old && (c == 'G' || c == 'R')) {
                 s.append(String.format("%2d %02d %2d %2d %2d %2d%5.1f", prn, t.getDate().getYear() % 100, t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute(), chance(3) ? R.nextInt(chance(3) ? 594 : 0, 600) / 10.0 : second)).append(fields("ddd", 0, 0)).append('\n');
             } else s.append(old ? String.format("%2d  ", prn) : String.format("%c%02d ", c, prn)).append(at).append(old ? fields("ddd", 0, 0).substring(1) : fields(c == 'S' ? "ddt" : "ddd", week, seconds)).append('\n');
