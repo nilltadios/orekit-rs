@@ -24,9 +24,9 @@ pub struct Plan { step: f64, period: f64, size: i32, align: i32, detector: i32, 
 #[repr(C)]
 pub struct Plans { count: usize, items: *const Plan, parts: usize, part: *const Part, effects: Effects }
 
-const WIDEST: usize = 16;
+const WIDEST: usize = 8;
 
-/// The number of the plan, how many values there are, and these.
+/// The number of the plan, how many values there are from here on, and these. Those for which there is no room are in the next rows.
 #[repr(C)]
 pub struct Row { plan: i64, date: Epoch, count: i64, values: [f64; WIDEST] }
 
@@ -88,8 +88,10 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
     let movers: Vec<Mover> = jobs.iter().zip(clocks).map(|(j, &clock)| Mover { forces: shared.forces(j, None), start: j.start, state: j.state,
         steps: Steps { min: set.min_step, max: set.max_step, absolute: j.absolute, relative: j.relative }, clock }).collect();
     let made = generate(&ctx.earth, &scene, &movers, series, first.start, first.end).map_err(|e| match e { Unmade::Propagation(..) => -1, Unmade::Detector => -2, Unmade::Measurement(_) => -3, Unmade::Endless(_) => -5 })?;
-    made.into_iter().map(|g| (g.values.len() <= WIDEST).then(|| Row { plan: g.series as i64, date: g.date, count: g.values.len() as i64, values: std::array::from_fn(|i| g.values.get(i).copied().unwrap_or(f64::NAN)) }))
-        .collect::<Option<Vec<_>>>().ok_or(UNKNOWN)
+    Ok(made.into_iter().flat_map(|g| (0..g.values.len()).step_by(WIDEST).map(move |k| {
+        let rest = &g.values[k..];
+        Row { plan: g.series as i64, date: g.date, count: rest.len() as i64, values: std::array::from_fn(|i| rest.get(i).copied().unwrap_or(f64::NAN)) }
+    })).collect())
 }
 
 /// # Safety

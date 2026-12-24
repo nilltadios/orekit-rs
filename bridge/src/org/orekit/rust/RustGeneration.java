@@ -15,7 +15,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustGeneration {
     private static final MethodHandle GENERATE = Native.bind("orekit_rs_generate", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_generated_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
-    private static final int PLAN = 48, PART = 16 + RustMeasurements.SIZE, CLOCK = 40, ROW = 32 + 16 * 8;
+    private static final int PLAN = 48, PART = 16 + RustMeasurements.SIZE, CLOCK = 40, WIDEST = 8, ROW = 32 + WIDEST * 8;
 
     private RustGeneration() { }
 
@@ -77,7 +77,13 @@ public final class RustGeneration {
                 MemorySegment r = rows.reinterpret(ROW * size);
                 for (long i = 0; i < size; i++) {
                     MemorySegment row = r.asSlice(ROW * i, ROW);
-                    all.add(new Generated((int) row.get(JAVA_LONG, 0), new AbsoluteDate(new TimeOffset(row.get(JAVA_LONG, 8), row.get(JAVA_LONG, 16))), row.asSlice(32, 8 * row.get(JAVA_LONG, 24)).toArray(JAVA_DOUBLE)));
+                    double[] values = new double[(int) row.get(JAVA_LONG, 24)];
+                    // the next rows have what one has no room for
+                    for (int k = 0; k < values.length; k++) {
+                        if (k > 0 && k % WIDEST == 0) i++;
+                        values[k] = r.get(JAVA_DOUBLE, ROW * i + 32 + 8 * (k % WIDEST));
+                    }
+                    all.add(new Generated((int) row.get(JAVA_LONG, 0), new AbsoluteDate(new TimeOffset(row.get(JAVA_LONG, 8), row.get(JAVA_LONG, 16))), values));
                 }
                 FREE.invokeExact(rows, size);
                 return 0;

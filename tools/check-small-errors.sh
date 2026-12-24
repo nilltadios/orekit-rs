@@ -10,10 +10,11 @@ trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' 
 missed=0 checked= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then
 run() { result=$(JAVA_LIMIT=600 tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
-compare() { # test, cases; true if something differs
+compare() { # test, cases and perhaps the only one of them to run; true if something differs
   # orbit determination takes long: with all forces only if two-body motion shows nothing
   if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
-  run ${1}Parity $2
+  local test=$1; shift
+  run ${test}Parity "$@"
   [[ $result =~ (DIFFER|FAILED)$ ]]
 }
 try() { # test, file, text to replace (must occur once), new text
@@ -25,6 +26,12 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $2 =~ least|most|numbers ]] && cases=16
   [[ $test == InitialOrbit ]] && cases=3000
   # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
+  # one case of 4000 has a last step as short as a rounding error in which a measurement is made, and some of 20000 have that among
+  # several satellites, simultaneous measurements that are not in the order of their values, or one with 18 values
+  [[ $test == Generation && $2 =~ short\[one\]|step\ \>=\ over ]] && cases="2000 463"
+  [[ $test == Generation && ($2 == *"last[next]"* || $2 == *"over.clone()"*) ]] && cases="10000 6081"
+  [[ $test == Generation && $2 == *"first.iter()"* ]] && cases="10000 4218"
+  [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push|increased ]] && cases=400
   [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
@@ -150,8 +157,8 @@ try Measurement $m "first.clock.offset(here)) - (there.since(sent)" "first.clock
 m=src/measurements.rs
 try Measurement $m "self.standing_at(self.origin + self.moved(earth, date, self.origin))" "self.standing_at(self.origin)"
 try Measurement $m "displacement(m, earth, &self.ellipsoid, origin, date))" "displacement(m, earth, &self.ellipsoid, origin, date.shifted(1.0)))"
-try Measurement $m "translation: back.apply_inverse(there.origin)" "translation: there.station.at_rest().inverse().offset"
-try Measurement $m "on.map_or(to_gcrf, |on| to_gcrf.then(&on))" "to_gcrf"
+try Measurement $m "translation: back.apply_inverse(there.origin)" "translation: there.station.inverse().offset"
+try Correction $m "on.map_or(to_gcrf, |on| to_gcrf.then(&on))" "to_gcrf"
 try Measurement src/displacement/mod.rs "sum + d.at(earth, shape, p, date)" "sum + d.at(earth, shape, p + sum, date)"
 try Measurement src/displacement/mod.rs "sum + d.at(earth, shape, p, date)" "d.at(earth, shape, p, date)"
 m=src/measurements/partials.rs
@@ -339,6 +346,12 @@ try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"
 m=src/measurements/generation.rs
 try Generation src/measurements/generation.rs "to.abs().next_up() - to.abs()" "-1.0"
 try Generation src/measurements/generation.rs ".filter(|v| !v.is_nan())" ""
+try Generation src/measurements/generation.rs "if short[one] { over[one] = ends.len() - 1; }" ""
+try Generation src/measurements/generation.rs "if step >= over[i]" "if step > over[i]"
+try Generation src/measurements/generation.rs "over.clone()" "vec![usize::MAX; over.len()]"
+try Generation src/measurements/generation.rs "last[next] = steps.len();" "last[next] = steps.len() + 1;"
+try Generation src/measurements/generation.rs "first.iter().zip(second)" "a.values.iter().zip(&b.values)"
+try Generation src/ffi/generation.rs "&g.values[k..]" "&g.values[..]"
 try Generation src/propagation/mod.rs "ends.push(o.t);" "ends.push(o.t); ends.sort_by(|a, b| if forward { a.total_cmp(b) } else { b.total_cmp(a) });"
 try Generation src/events/watching.rs "        self.increased.push(increasing);
         let (date, increasing) = self.live[k].told(self.start.shifted(t), increasing);" "        let (date, increasing) = self.live[k].told(self.start.shifted(t), increasing);
@@ -354,7 +367,7 @@ try Generation $m "(own[i].1 == forward)" "own[i].1"
 try Generation src/measurements/generation.rs "else { (previous, end) }" "else { (start, end) }"
 try Generation src/ffi/generation.rs "p.item.observer(earth, moves)" "p.item.observer(earth, &[])"
 try Estimation src/ffi/estimation.rs "m.observer(ellipsoid, &all.moves)" "m.observer(ellipsoid, &[])"
-try Generation $m "let date = start.shifted(wanted[i].since(*start));" "let date = wanted[i];"
+try Generation $m "satellite(wanted[i].since(*start), y, &slope())" "Satellite { date: wanted[i], ..satellite(wanted[i].since(*start), y, &slope()) }"
 try Generation $m "*near = first[0]" "*near = 0.0"
 try Generation $m "position(|i| i == all).unwrap_or(0)" "position(|i| i == all)?"
 try Generation $m "clock: at(i).clock, .." ".."

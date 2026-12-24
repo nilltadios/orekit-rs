@@ -1524,7 +1524,8 @@ public final class UpstreamFindings {
             String result;
             try {
                 g.generate(start, start.shiftedBy(30));
-                result = Arrays.toString(seen.getGeneratedMeasurements().first().getEstimatedValue());
+                var made = seen.getGeneratedMeasurements().first();
+                result = Arrays.toString(made.getEstimatedValue()) + ", observed " + Arrays.toString(made.getObservedValue());
             } catch (RuntimeException e) { result = e.toString(); }
             System.out.println("F208 multiplexed " + new String[] {"positions of one satellite, twice", "positions of satellites 0 and 1", "position of satellite 0, range from 1 to 0, position of 1"}[form] + ": " + result);
         }

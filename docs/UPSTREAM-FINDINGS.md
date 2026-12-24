@@ -767,6 +767,7 @@ Findings about simulated measurements (`estimation/measurements/generation`), nu
 **F208. `MultiplexedMeasurementBuilder` confuses satellites.** It measures the parts, and then all of them again with the states that this leaves. But it finds the place of a state with
 `getMultiplexedStateIndex`, which returns the contrary, the number of a satellite of the whole in the part. Positions of two satellites at the same time end with a `NullPointerException`. A position of satellite 0, a range from
 1 to 0 and a position of satellite 1 give the position of satellite 1 twice and a range of 9e-10 m, without an error. The port copies the values and refuses where Orekit fails.
+The observed values are those of the first time, so simultaneous measurements are not in the order of their estimated values either.
 
 **F209. Dates chosen by a `BurstSelector` depend on the steps of the propagator.** The bursts that are left when a step ends are forgotten, and the next step starts with a new one. Bursts every 40 s for 200 s come
 at 0, 40, 80, 120 and 160 s in one step, but at 0, 40, 80, 100, 140 and 180 s if a step ends at 100 s. Another step without length there, as comes with several satellites, moves the last ones to 142 and 182 s. The port copies this.
