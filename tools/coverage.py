@@ -159,11 +159,12 @@ files/general: EphemerisSegmentPropagator=.5
 propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.7
 propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
 propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
-propagation/analytical/gnss: GLONASSAnalyticalPropagator=.8 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.6 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
+propagation/analytical/gnss: GNSSPropagatorBuilder=.8 GLONASSAnalyticalPropagator=.8 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.6 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
   BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.4 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
   GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.5 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
-  NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6 NonKeplerianDriversFactory=.5 FieldGnssOrbitalElements=.3
+  NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6 NonKeplerianDriversFactory FieldGnssOrbitalElements=.3 GNSSOrbitalElementsFactory=.9
+  GPSAlmanacFactory=.4 GalileoAlmanacFactory=.4 BeidouAlmanacFactory=.4 QZSSAlmanacFactory=.4 NavICAlmanacFactory=.4 GPSLegacyNavigationMessageFactory=.4 QZSSLegacyNavigationMessageFactory=.4 BeidouLegacyNavigationMessageFactory=.4 NavICLegacyNavigationMessageFactory=.4 GPSCivilianNavigationMessageFactory=.4 QZSSCivilianNavigationMessageFactory=.4 BeidouCivilianNavigationMessageFactory=.4 GalileoNavigationMessageFactory=.4 NavICL1NvNavigationMessageFactory=.4
 propagation/numerical: GLONASSNumericalPropagator=.7
 files/rinex/navigation: RinexNavigationParser=.9 RinexNavigation=.6 RinexNavigationHeader=.7 SbasId RinexNavigationWriter EarthOrientationParameterMessage=.7 IonosphereAij=.8 IonosphereBDGIMMessage=.7
   IonosphereBaseMessage=.7 IonosphereGlonassCdmsMessage=.7 IonosphereKlobucharMessage=.7 IonosphereNavICKlobucharMessage=.7 IonosphereNavICNeQuickNMessage=.7 IonosphereNequickGMessage=.7 IonosphericCorrection=.7

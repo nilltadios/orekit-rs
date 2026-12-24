@@ -14,6 +14,7 @@ mod clock_writer;
 pub mod combination;
 mod date;
 pub mod dop;
+pub mod factory;
 pub mod glonass;
 #[cfg(test)]
 mod file_tests;

@@ -29,7 +29,7 @@ use std::slice;
 pub struct StateRow { date: Epoch, values: [f64; 6], rates: [f64; 6], mu: f64, mass: f64, position: Vector3, velocity: Vector3, equinoctial: [[f64; 3]; 2], set: i32, angle: i32 }
 
 impl StateRow {
-    fn read(&self) -> Option<State> {
+    pub(super) fn read(&self) -> Option<State> {
         let variables = Variables::from_ids(self.set, self.angle)?;
         let cartesian = variables == Variables::Cartesian;
         let mut orbit = if cartesian { Orbit::with_rates(variables, self.values, self.rates, self.mu)? } else { Orbit::accept(variables, self.values, self.rates, self.mu) };

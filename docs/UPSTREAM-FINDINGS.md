@@ -5,8 +5,7 @@ without any Rust code. Nothing has been reported upstream. The port copies the b
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
-F30 to F38 are about satellite navigation: the port copies F30, F31 and F34 to F37 and avoids F32 and F38; F33 concerns a code
-path it does not have.
+F30 to F38 are about satellite navigation: the port copies F30, F31 and F33 to F37 and avoids F32 and F38.
 F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is not a number) and F44; F39 and F42 do not
 arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
@@ -1222,6 +1221,21 @@ given one. For the turned frame of an `EarthBasedStation`, the displacement is t
 
 **F282. Making a `MultiplexedMeasurement` changes the stations.** Drivers of the same name get the same value, that of the last one. Two `EarthBasedStation`s with prime meridian offsets of 1e-5 and -1e-5 rad both have -1e-5 rad afterwards, also for
 measurements that do not belong to it: the range of the first is then 2 mm shorter. Simulated measurements with a `MultiplexedMeasurementBuilder` do this during the propagation. The port leaves each station its own values.
+
+**NEW-1. A navigation message that its factory makes again has lost its issue, health, accuracy and transmission date.** A GPS message with issues 7 and 8, an accuracy of 2.8 m, health 1 and a transmission date comes back from
+`message.factory(...).createFromDrivers()` with issues 0, accuracy 0, health 0 and no transmission date, without an error. Without that date `getJacobianWrtParameters` of the factory ends in a `NullPointerException` in `FieldGNSSDate`; almanacs have no such date and give
+the derivatives. The port copies the loss, but gives the derivatives for all.
+
+**NEW-2. `resetOrbit` of a `GNSSPropagatorBuilder` puts the satellite somewhere else.** A GPS satellite that gets the orbit that it already has, at the reference date of its message, is then 21,541 km away from there, and 16,124 km with its orbit 3,600 s later.
+With `KeplerianPropagatorBuilder` it is 0.000 km. `GNSSOrbitalElementsFactory.reset` takes the elements of the orbit in the Earth-fixed frame stopped at the old reference date, but the node of a message is counted from where the frame was at the start of the week,
+so the node lacks the angle by which the Earth turned since then. The port copies this in `Factory::reset`; `Orbiting::through` gives elements for the state.
+
+**NEW-3. `GNSSPropagatorBuilder` ignores impulses.** With an `ImpulseManeuver` of 100 m/s given to `addImpulseManeuver`, 600 s after the start, position and mass after 3,600 s are the same as without. With `KeplerianPropagatorBuilder` the position changes by 291 km and 33.4 kg are
+burnt. There is no error.
+
+**NEW-4. `BatchLSEstimator` with a `GNSSPropagatorBuilder` has wrong derivatives or stops.** For positions and velocities on the orbit of an almanac, the Jacobian matrix that the optimizer gets differs from differences by up to 4e7 times the size of the columns.
+`fetchEvaluatedMeasurement` multiplies the derivatives of the coordinates by the Keplerian elements of the current orbit with a transition matrix for position and velocity. If a parameter such as `GnssClock0` is selected too, or if the builder comes from a message instead of an almanac (NEW-1),
+`estimate` ends in a `NullPointerException`. The port has no such orbit determination.
 
 ## Wasted work (seen in the source, not timed separately)
 

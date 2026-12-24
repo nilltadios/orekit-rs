@@ -55,6 +55,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
 | GLONASS almanacs (`GLONASSAnalyticalPropagator`), Intelsat's eleven elements, and mean elements by Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST (package `conversion.averaging`) | `src/analytical` | `AlmanacParity` |
 | Orbit models fitted to states of another one: two-body motion, Brouwer-Lyddane (also its M2), Eckstein-Hechler, DSST, numerical propagation and two-line elements (also their drag term), by finite differences (`FiniteDifferencePropagatorConverter`) or with integrated derivatives (`JacobianPropagatorConverter`); mean elements by least squares with Brouwer-Lyddane, Eckstein-Hechler, SGP4 and SDP4, and DSST (`LeastSquaresConverter`) | `src/conversion.rs`, `src/conversion`, `src/tle/changing.rs` | `ConversionParity`, `LeastSquaresMeanParity` |
+| Messages and almanacs of navigation satellites as parameters with names, scales and limits (`GNSSOrbitalElementsFactory`): changed one by one, made again, with elements from an orbit or for a state with the corrections kept, and fitted to states of another trajectory by finite differences with any choice of free elements, corrections, clock terms and reference time (`GNSSPropagatorBuilder` with `FiniteDifferencePropagatorConverter`) | `src/gnss/factory.rs`, `src/conversion/navigation.rs` | `GnssFitParity` |
 | OEM, OCM and AEM written piece by piece while orbits and attitudes are computed, or whole from the data of other files, with the same bytes | `src/ccsds/stream.rs` | `MessageStreamParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
@@ -108,7 +109,9 @@ formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of vi
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
 differ from Orekit's in the last digits. From navigation files, the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
-it up with defaults; orbit fitting from broadcast elements is not there either. GLONASS almanacs and
+it up with defaults. Navigation messages are fitted to states only, not to measurements (Orekit's `BatchLSEstimator` accepts a `GNSSPropagatorBuilder`, but with wrong derivatives, finding NEW-4),
+and what only some messages have, as delays of single signals, is not kept by a factory;
+GLONASS and SBAS satellites are not fitted, because their builders in Orekit are no `PropagatorBuilder`s. GLONASS almanacs and
 Intelsat's elements give positions without attitude and mass, in GCRF or ITRF.
 Orbit models are fitted without parameters of forces, impulses or a free attraction in DSST and numerical propagation; integrated derivatives need Cartesian
 coordinates and DSST the mean longitude argument. Mean elements by least squares with DSST take drag only in the Harris-Priester atmosphere.
@@ -202,7 +205,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustFreeMotion`, `RustTessellation`, `RustGeometry`, `RustWalker`, `RustShapes`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustFlights`, `RustMatrices`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGround`,
+`RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustFlights`, `RustMatrices`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGnssFactory`, `RustGround`,
 `RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
