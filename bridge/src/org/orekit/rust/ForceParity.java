@@ -203,7 +203,8 @@ public final class ForceParity {
                     all.add(Hiding.moon(size, 0.0012));
                 } else for (int n = r.nextInt(3); n > 0; n--) {
                     boolean near = r.nextInt(4) > 0;
-                    double size = near ? uniform(r, 1.7e6, 1e8) : uniform(r, 6e6, 1e10);
+                    // a satellite of the Moon would mostly be inside a larger one
+                    double size = near ? w.in != null && r.nextInt(3) > 0 ? 1.7374e6 : uniform(r, 1.7e6, 1e8) : uniform(r, 6e6, 1e10);
                     java.addOccultingBody(near ? moon : CelestialBodyFactory.getVenus(), size);
                     all.add(Hiding.sphere(near ? RustEphemeris.Body.MOON : RustEphemeris.Body.VENUS, size));
                 }
@@ -259,7 +260,7 @@ public final class ForceParity {
             }
             case "empirical acceleration", "empirical accelerations one after the other" -> {
                 Vector3D u = direction(r);
-                AttitudeProvider own = r.nextInt(3) == 0 ? law(r) : null;
+                AttitudeProvider own = r.nextInt(3) == 0 ? w.law.apply(r) : null;
                 boolean inertial = r.nextBoolean();
                 Sized first = size(r, w, 0);
                 List<AbsoluteDate> dates = kind.endsWith("other") ? w.dates(r, 1 + r.nextInt(4)) : List.of();
@@ -271,20 +272,21 @@ public final class ForceParity {
                     for (AbsoluteDate d : dates) { Sized s = size(r, w, later.size() + 1); later.add(new Later<>(d, s.rust)); spans.addAccelerationModelValidAfter(s.java, d); }
                     java = spans;
                 }
-                yield new Both(own == null ? Force.parametric(u, inertial, first.rust, later) : Force.parametric(u, RustManeuvers.Law.of(own), first.rust, later), java);
+                yield new Both(own == null ? Force.parametric(u, inertial, first.rust, later) : Force.parametric(u, RustManeuvers.Law.of(own, w.laws), first.rust, later), java);
             }
             case "engine by events", "engine between events", "engine by dates", "engine with a profile" -> {
                 Triggered t = trigger(kind, r, w);
                 Pushing p = kind.endsWith("profile") ? profile(r, w) : thrust(r);
-                AttitudeProvider own = r.nextInt(3) == 0 ? null : law(r);
-                yield new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own)), new Maneuver(own, t.java, p.java));
+                AttitudeProvider own = r.nextInt(3) == 0 ? null : w.law.apply(r);
+                yield new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own, w.laws)), new Maneuver(own, t.java, p.java));
             }
             default -> throw new IllegalArgumentException(kind);
         };
     }
 
-    /** The propagation that a force is for. */
-    record Around(CartesianOrbit orbit, AbsoluteDate start, double length) {
+    /** The propagation that a force is for, with the frame of a motion without a central body or null, and the frame of the attitude laws. */
+    record Around(CartesianOrbit orbit, AbsoluteDate start, double length, LocalFramesParity.Pair in, Frame laws, java.util.function.Function<SplittableRandom, AttitudeProvider> law) {
+        Around(CartesianOrbit orbit, AbsoluteDate start, double length) { this(orbit, start, length, null, GCRF, ForceParity::law); }
         /** Dates in order, sometimes with the start and the end. */
         List<AbsoluteDate> dates(SplittableRandom r, int n) {
             var all = new TreeSet<AbsoluteDate>();
@@ -322,12 +324,16 @@ public final class ForceParity {
     /** Any detector that numerical propagation and engines allow. */
     static EventParity.Asked detector(SplittableRandom r, Around w) {
         List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
-        var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(w.orbit));
+        var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(w.orbit), w.in);
+        kinds = kinds.stream().filter(k -> EventParity.allowed(s, k)).toList();
         while (true) try { return EventParity.asked(r, s, List.of(), w.start, w.start.shiftedBy(w.length), kinds.get(r.nextInt(kinds.size()))); }
         catch (IllegalArgumentException e) { /* it compares with another satellite */ }
     }
 
-    static org.orekit.propagation.events.EventDetector java(EventParity.Asked a) { return a.both().java().apply(new StopOnEvent()); }
+    static org.orekit.propagation.events.EventDetector java(EventParity.Asked a) {
+        var d = a.both().java().apply(new StopOnEvent());
+        return a.world().satellite().in() == null ? d : FreeEventParity.patient(d);
+    }
 
     static Triggered trigger(String kind, SplittableRandom r, Around w) {
         if (kind.equals("engine by events")) {

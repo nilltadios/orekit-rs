@@ -20,7 +20,7 @@ public final class RustAnalytical implements AutoCloseable {
 
     /** Why an orbit has no model, in the order Rust numbers them; OK if it has one. */
     public enum Status { OK, BELOW_REFERENCE_RADIUS, TOO_ECCENTRIC, NOT_CONVERGED, ALMOST_EQUATORIAL, ALMOST_CRITICAL_INCLINATION, NOT_ELLIPTIC,
-        CONIC_MISMATCH, NEGATIVE_ECCENTRICITY, ANOMALY_OUT_OF_RANGE, ECCENTRIC_LATITUDE, SINGULAR }
+        CONIC_MISMATCH, NEGATIVE_ECCENTRICITY, ANOMALY_OUT_OF_RANGE, ECCENTRIC_LATITUDE, SINGULAR, FIXED }
 
     /** Mean elements: a, e, i, argument of perigee, node, anomaly (Brouwer-Lyddane), or a, ex, ey, i, node, latitude
      * argument (Eckstein-Hechler); the last one is of the given type. */

@@ -5,6 +5,7 @@ import java.lang.foreign.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.*;
 import java.util.zip.*;
 import org.orekit.data.*;
 import org.orekit.errors.*;
@@ -20,6 +21,8 @@ import static java.lang.foreign.ValueLayout.*;
  * numbers, flags, accuracies and time systems; then the speed.
  */
 public final class Sp3Parity {
+    static final Pattern MINUTES = Pattern.compile("(\\*.{15})([ \\d]{3})  0\\.0+");
+
     static byte[] bytes(Path file) throws Exception {
         DataSource s = new GzipFilter().filter(new UnixCompressFilter().filter(new DataSource(file.getFileName().toString(), () -> Files.newInputStream(file))));
         try (InputStream in = s.getOpener().openStreamOnce()) { return in.readAllBytes(); }
@@ -40,10 +43,12 @@ public final class Sp3Parity {
 
     /** A copy with other digits, flags, accuracies, bases and seconds, mostly one that can be read. */
     static String changed(SplittableRandom r, String text) {
-        String[] systems = {"GPS", "GLO", "GAL", "TAI", "UTC", "QZS", "BDT", "IRN", "GMT", "LCL", "ccc"}, seconds = {" 0.00000000", "59.99999999", "59.999999996", " 7.123456785", "59.999999994999"};
+        String[] systems = {"GPS", "GLO", "GAL", "TAI", "UTC", "QZS", "BDT", "IRN", "GMT", "LCL", "ccc", "CCC", "cCc"}, seconds = {" 0.00000000", "59.99999999", "59.999999996", " 7.123456785", "59.999999994999"};
         String system = systems[r.nextInt(systems.length)], second = seconds[r.nextInt(seconds.length)];
+        String[] types = {"G ", "M ", "R ", "L ", "E ", "S ", "I ", "C ", "J ", " j", "m "}, used = {"ORBIT", "u+U", "dD+", "SLR", "d"};
         int rate = 1 << r.nextInt(2, 9);
         boolean bases = r.nextInt(8) == 0, all = r.nextInt(3) == 0;
+        int odd = r.nextInt(2 * (int) text.lines().filter(l -> l.startsWith("*")).count() + 1);
         StringBuilder out = new StringBuilder();
         for (String line : text.lines().toList()) {
             char kind = line.isEmpty() ? ' ' : line.charAt(0);
@@ -58,7 +63,14 @@ public final class Sp3Parity {
                 if (r.nextInt(rate) == 0) b.setLength(r.nextInt(46, b.length() + 1));
             } else if (kind == '#' && line.charAt(1) != '#' || kind == '*') {
                 b = new StringBuilder(line.replaceFirst(" 0\\.0+", second));
-            } else if (line.startsWith("%c") && line.charAt(3) != 'c') b.replace(9, 12, system);
+                if (kind == '#' && r.nextInt(4) == 0) b = new StringBuilder(b.toString().replaceFirst(" ORBIT ", " " + used[r.nextInt(used.length)] + " "));
+                // one date with 60 seconds instead of a minute more, or too much, or a minute later than expected
+                Matcher minutes = MINUTES.matcher(line);
+                if (kind == '*' && odd-- == 0 && minutes.matches()) {
+                    int minute = Integer.parseInt(minutes.group(2).trim()), how = r.nextInt(3);
+                    if (how == 0 ? minute > 0 : minute < 59) b = new StringBuilder(minutes.group(1) + String.format("%3d", minute + how - 1) + (how == 2 ? "  0.00000000" : " 60.00000000"));
+                }
+            } else if (line.startsWith("%c") && line.charAt(3) != 'c') b.replace(9, 12, system).replace(3, 5, types[r.nextInt(types.length)]);
             else if (line.startsWith("%f") && bases) b.replace(3, 13, String.format(Locale.US, "%10.7f", 10 * r.nextDouble()));
             else if (line.startsWith("++")) for (int i = 9; i + 3 <= b.length(); i += 3) if (r.nextInt(rate) == 0) b.replace(i, i + 3, String.format("%3d", r.nextInt(-9, 200)));
             out.append(b).append('\n');
@@ -82,8 +94,12 @@ public final class Sp3Parity {
         for (int i = 0; i < copies; i++) {
             String copy = changed(r, text), java = null, rust = null, why = "";
             byte[] bytes = copy.getBytes(StandardCharsets.ISO_8859_1);
-            try { java = written(java(bytes, 7)); } catch (Exception e) { why = e.getMessage(); }
-            try (RustSp3 file = new RustSp3(ctx, bytes)) { rust = written(file); } catch (IOException e) { }
+            SP3 exact = null;
+            try { exact = java(bytes, 1); java = written(exact); } catch (Exception e) { why = e.getMessage(); }
+            try (RustSp3 file = new RustSp3(ctx, bytes)) {
+                rust = written(file);
+                if (exact != null && !dates(exact, file, r)) rust = "other dates";
+            } catch (IOException e) { }
             // Orekit checks more when it reads
             if (java == null) { if (rust != null && !rust.equals("refused") && bad++ < 3) System.out.println("     only Orekit refuses to read a copy of " + name + ": " + why); continue; }
             files++;
@@ -213,6 +229,21 @@ public final class Sp3Parity {
         return good;
     }
 
+    /** Whether both sides have the points of a satellite at the same dates. */
+    static boolean dates(SP3 java, RustSp3 rust, SplittableRandom r) {
+        if (java.getSatelliteCount() == 0) return true;
+        int s = r.nextInt(java.getSatelliteCount());
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(88, 8);
+            for (SP3Segment segment : java.getSatellites().get(rust.satellites.get(s)).getSegments()) for (SP3Coordinate c : segment.getCoordinates()) {
+                rust.states(s, 1, 1, RustTles.epochs(arena, List.of(c.getDate())), out);
+                double x = out.get(JAVA_DOUBLE, 0);
+                if (x != c.getPosition().getX() && c.getDate().isBefore(segment.getStop())) return false;
+            }
+        }
+        return true;
+    }
+
     static String difference(String java, String rust) {
         String[] a = java.split("\n", -1), b = rust.split("\n", -1);
         int k = 0;
@@ -266,6 +297,14 @@ public final class Sp3Parity {
                         }
                     }
                 } catch (IOException e) { System.out.println("     " + e.getMessage()); bad++; }
+                // one epoch more or less than there are
+                for (int more : new int[] {1, -1}) {
+                    byte[] wrong = new String(text, StandardCharsets.ISO_8859_1).replaceFirst("(?<=\\.\\d{1,14}) +\\d+(?= +\\S)", String.format(" %7d", java.getHeader().getNumberOfEpochs() + more)).getBytes(StandardCharsets.ISO_8859_1);
+                    boolean read = false;
+                    try { java(wrong, 7); read = true; } catch (Exception e) { }
+                    try (RustSp3 rust = new RustSp3(ctx, wrong)) { if (!read) { bad++; System.out.println("     read with a wrong number of epochs"); } } catch (IOException e) { if (read) bad++; }
+                    compared++;
+                }
                 String again = written(java);
                 try (RustSp3 rust = new RustSp3(ctx, text)) { compared++; if (!again.equals(written(rust))) { bad++; System.out.println("     written: " + difference(again, written(rust))); } } catch (IOException e) { }
                 if (text.length < 40_000 && !again.equals("refused") && rewritten(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), 100) != 0) failures++;

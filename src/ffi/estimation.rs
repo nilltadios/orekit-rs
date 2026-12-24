@@ -6,7 +6,7 @@ use super::{dsst, forces, partials, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
-use crate::estimation::{fit, Errors, Filter, Guess, Limits, Measurement as Measured, MeanModel, Method, Model, Noise, Observation, Outlier, Quantity, Sought, Spread, Unfit};
+use crate::estimation::{fit, fit_mean, Errors, Filter, Fit, Guess, Limits, Measurement as Measured, MeanModel, MeanOrbits, Method, Model, Noise, Observation, Outlier, Quantity, Sought, Spread, Unfit};
 use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
@@ -26,6 +26,15 @@ pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: 
 /// observations to find, with a first guess, the scale, and the least and the largest value of each. Then the manoeuvres.
 #[repr(C)]
 pub struct Wanted { scale: f64, tolerance: f64, known: usize, parameters: *const i32, count: usize, others: *const [f64; 4], maneuvers: usize, plan: *const Maneuver }
+
+impl Wanted {
+    /// The numbers of the observations to find.
+    /// # Safety
+    /// There must be as many as are counted.
+    unsafe fn guesses(&self) -> Vec<Guess> {
+        unsafe { slice::from_raw_parts(self.others, self.count) }.iter().map(|&[value, scale, least, most]| Guess { limits: [least, most], ..Guess::new(value, scale) }).collect()
+    }
+}
 
 /// Measurements; those that are direct have their dates only, and `near` is not used, nor the state of others from a station. Some of them, one after the other, may count as one: see [`Together`].
 #[repr(C)]
@@ -106,7 +115,7 @@ pub struct Satellite<'a> { set: &'a Settings<'a>, job: *mut Job, wanted: &'a Wan
 /// The pointers must point to as many items as are counted.
 unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observations, derivatives: bool, run: impl FnOnce(&[Sought], &[Measured]) -> i32) -> i32 {
     let Some(one) = satellites.first() else { return -5 };
-    let others: Vec<Guess> = unsafe { slice::from_raw_parts(one.wanted.others, one.wanted.count) }.iter().map(|&[value, scale, least, most]| Guess { limits: [least, most], ..Guess::new(value, scale) }).collect();
+    let others = unsafe { one.wanted.guesses() };
     let ellipsoid = Ellipsoid { radius: one.set.radius, flattening: one.set.flattening };
     let Some(parts) = (unsafe { given.effects.parts() }) else { return -5 };
     let Some(around) = (unsafe { given.effects.all(&parts) }) else { return -5 };
@@ -167,15 +176,48 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, count: usize, satellites: 
     let mut states = Vec::new();
     let result = unsafe { with_models(ctx, satellites, given, true, |sought, measurements| {
         let f = match fit(sought, measurements, method, limits) { Ok(f) => f, Err(e) => return code(e) };
-        states = f.states;
-        for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
-        let p = f.parameters.len();
-        let all = sought.iter().flat_map(|s| s.found).filter(|f| *f).count() + p;
-        write(slice::from_raw_parts_mut(summary, 1 + p + all * all), [f.rms].into_iter().chain(f.parameters).chain(f.covariance.into_iter().flatten().flatten()));
-        f.iterations as i32
+        states.clone_from(&f.states);
+        report(f, sought.iter().flat_map(|s| s.found).filter(|f| *f).count(), estimates, summary)
     }) };
     for (s, state) in satellites.iter().zip(states) { unsafe { (*s.job).state = state; } }
     result
+}
+
+/// # Safety
+/// As for `orekit_rs_fit`; the covariance is about so many `coordinates` and the parameters.
+unsafe fn report(f: Fit, coordinates: usize, estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+    unsafe {
+        for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
+        let k = f.parameters.len();
+        let all = coordinates + k;
+        write(slice::from_raw_parts_mut(summary, 1 + k + all * all), [f.rms].into_iter().chain(f.parameters).chain(f.covariance.into_iter().flatten().flatten()));
+    }
+    f.iterations as i32
+}
+
+/// The mean or osculating elements that fit measurements best, as `orekit_rs_fit`; of `wanted`, the tolerance and the manoeuvres are not used. The settings say of which kind the elements of the job are, and with which ones
+/// the measurements are compared.
+/// # Safety
+/// As for `orekit_rs_fit`; the settings must be valid.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Settings, job: &mut dsst::Job, wanted: &Wanted, given: &Observations, method: i32, threshold: f64, iterations: i32, evaluations: i32,
+    estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+    let method = if method == 0 { Method::GaussNewton } else { Method::LevenbergMarquardt };
+    let limits = Limits { threshold, iterations: iterations.max(0) as usize, evaluations: evaluations.max(0) as usize };
+    let others = unsafe { wanted.guesses() };
+    let (Some(parameters), Some(parts)) = (unsafe { partials::read(wanted.known, wanted.parameters) }, unsafe { given.effects.parts() }) else { return -5 };
+    let Some(around) = (unsafe { given.effects.all(&parts) }) else { return -5 };
+    let Some(observations) = (unsafe { given.read(&around, 1, others.len(), Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
+    let shared = unsafe { dsst::Shared::new(ctx, set) };
+    let [given, kind] = [set.from_osculating, set.to_osculating].map(|k| if k != 0 { Elements::Osculating } else { Elements::Mean });
+    let orbits = MeanOrbits { earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, given, kind,
+        scale: wanted.scale, parameters: &parameters, others: &others };
+    if parameters.iter().any(|&p| orbits.forces.value(p).is_none()) { return -5; }
+    match fit_mean(&orbits, job.start, &job.state, &observations, method, limits) {
+        Ok(f) => { job.state = f.states[0]; unsafe { report(f, 6, estimates, summary) } }
+        Err(e) => code(e),
+    }
 }
 
 /// How large the errors of a filter are at first and what each measurement adds to them, for each satellite about its coordinates that are looked for, its parameters and then the numbers of the observations.
@@ -257,30 +299,35 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, count: usize, satellite
 }
 
 /// A Kalman filter over mean elements, by the measurements in the order of time; see `orekit_rs_filter` for `spread`, `first`, which is about the mean elements, and `growing`.
-/// `out` gets for each measurement the osculating elements, the correction of the mean ones, its covariance by rows, and six values as predicted and as corrected; `last` the date of the last one and the mean elements then.
+/// Finds `count` parameters of the forces too, which are given as in `partials.rs`; with them there are n unknowns. `out` gets for each measurement the osculating elements, the correction of the n unknowns, its covariance by rows, and six values as predicted and as corrected;
+/// `last` the date of the last one and the mean elements then, and `values` the parameters.
 /// Returns 0, or an error, see `code`; then what was not reached is not a number.
 /// # Safety
-/// The settings must be valid, `first` must point to 72 numbers, and `out` to 60 for each measurement.
+/// The settings must be valid, `parameters` and `values` must point to `count` numbers, `first` to 2 n^2, and `out` to 18 + n + n^2 for each measurement.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, scale: f64, given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, growing: Option<&Growing>, last: &mut (Epoch, [f64; 6]), out: *mut [f64; 60]) -> i32 {
-    let (matrices, out) = unsafe { (slice::from_raw_parts(first, 72), slice::from_raw_parts_mut(out, given.count)) };
-    let matrices: Vec<Vec<f64>> = matrices.chunks(6).map(<[f64]>::to_vec).collect();
-    for o in &mut *out { o.fill(f64::NAN); }
+pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, scale: f64, count: usize, parameters: *const i32,
+    given: &Observations, spread: Option<&[f64; 3]>, first: *const f64, growing: Option<&Growing>, last: &mut (Epoch, [f64; 6]), values: *mut f64, out: *mut f64) -> i32 {
+    let (n, Some(parameters)) = (6 + count, unsafe { partials::read(count, parameters) }) else { return -5 };
+    let each = 18 + n + n * n;
+    let (matrices, out, values) = unsafe { (slice::from_raw_parts(first, 2 * n * n), slice::from_raw_parts_mut(out, each * given.count), slice::from_raw_parts_mut(values, count)) };
+    let matrices: Vec<Vec<f64>> = matrices.chunks(n).map(<[f64]>::to_vec).collect();
+    out.fill(f64::NAN);
     let Some(parts) = (unsafe { given.effects.parts() }) else { return -5 };
     let Some(around) = (unsafe { given.effects.all(&parts) }) else { return -5 };
     let Some(observations) = (unsafe { given.read(&around, 1, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
-    let growing = match growing.map(|g| unsafe { g.read(6) }) { None => None, Some(None) => return -5, Some(g) => g };
+    let growing = match growing.map(|g| unsafe { g.read(n) }) { None => None, Some(None) => return -5, Some(g) => g };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let model = MeanModel {
         earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
-        kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..6], scale,
-        noise: growing.as_ref().map_or(Noise::Constant(&matrices[6..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
+        kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..n], scale, parameters: &parameters,
+        noise: growing.as_ref().map_or(Noise::Constant(&matrices[n..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
     };
-    let result = model.filter(&observations, spread.map(|s| self::spread(s, 6)).as_ref(), |i, f| {
-        write(&mut out[i], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
+    if parameters.iter().any(|&p| model.forces.value(p).is_none()) { return -5; }
+    let result = model.filter(&observations, spread.map(|s| self::spread(s, n)).as_ref(), |i, f| {
+        write(&mut out[i * each..][..each], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
     });
-    match result { Ok(l) => { *last = l; 0 } Err(e) => code(e) }
+    match result { Ok((date, elements, found)) => { *last = (date, elements); values.copy_from_slice(&found); 0 } Err(e) => code(e) }
 }
 
 /// Three observations: positions of the satellite for the methods 0 (Gibbs) and 1 (Herrick-Gibbs), otherwise the directions to it. `observers`

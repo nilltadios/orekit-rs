@@ -139,7 +139,7 @@ public final class SeveralEstimationParity {
                 Observation o = plan.rust(m, w.get(of), earth, reference, names);
                 return new Observation(o.date(), o.station(), o.link(), o.value(), o.sigma(), o.weight(), o.bias(), o.found(), outlier, of, of);
             }
-            int[] found = new int[16], bias = {pair.biases == null ? -1 : names.indexOf(pair.biases[0])};
+            int[] found = new int[RustMeasurements.PARAMETERS], bias = {pair.biases == null ? -1 : names.indexOf(pair.biases[0])};
             Arrays.fill(found, -1);
             List<RustMeasurements.Clock> clocks = new ArrayList<>();
             for (int k = 0; k < 2; k++) {
@@ -190,7 +190,7 @@ public final class SeveralEstimationParity {
         @Override public String getMeasurementType() { return "whole"; }
     }
 
-    /** Several measurements as one. Orekit has the clocks of the satellites twice in there, and knows no derivatives for one of the two (NEW-6). */
+    /** Several measurements as one. Orekit has the clocks of the satellites twice in there, and knows no derivatives for one of the two (NEW-5). */
     static final class Several extends MultiplexedMeasurement {
         Several(List<ObservedMeasurement<?>> all) { super(all); }
         @Override public List<ParameterDriver> getParametersDrivers() { return super.getParametersDrivers().stream().filter(d -> d instanceof ParameterDriversList.DelegatingDriver).toList(); }
@@ -201,7 +201,7 @@ public final class SeveralEstimationParity {
         for (ParameterDriver d : m.getParametersDrivers()) {
             if (d.getName().startsWith(CorrectionParity.KNOWN)) continue;
             Given x = numbers.apply(d.getName());
-            d.setReferenceDate(reference);
+            d.setReferenceDate(EstimationParity.since(d.getName(), reference));
             d.setReferenceValue(x.guess());
             d.setValue(truth ? x.truth() : x.guess());
             if (x.scale() > 0) d.setScale(x.scale());
@@ -304,9 +304,10 @@ public final class SeveralEstimationParity {
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, reference, mu))).limit(3).toList();
         Map<String, Given> numbers = new TreeMap<>();
         // half of the cases have numbers to be found
-        Function<String, Given> number = name -> numbers.computeIfAbsent(name, x -> EstimationParity.given(r, i % 4, x));
+        Function<String, Given> number = name -> numbers.computeIfAbsent(name, x -> EstimationParity.given(r, EstimationParity.ofEarth(x) ? i : i % 4, x));
         List<World> real = worlds(n, earth, points, moves, others), guessed = worlds(n, earth, points, moves, others);
 
+        boolean seeksEarth = EstimationParity.seeksEarth(number);
         // sometimes there are too few of them
         int count = i % 10 == 9 ? 3 : 15 * n + r.nextInt(20 * n);
         List<Group> groups = new ArrayList<>();
@@ -337,6 +338,8 @@ public final class SeveralEstimationParity {
                     boolean positions = real.get(of).satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
                     Plan plan = EstimationParity.plan(r, i % 2, 1, date, positions);
                     while ((many || sure) && positions && plan.sigma().length < 6) plan = EstimationParity.plan(r, i % 2, 1, date, true);
+                    // Orekit fails if two stations of a measurement look for the same one, except for this kind (F278 in docs/UPSTREAM-FINDINGS.md)
+                    if (seeksEarth && plan.kind() != RustMeasurements.Kind.TURN_AROUND_RANGE && plan.turned(moves)) continue;
                     part = new Part(of, plan, null, outlier(r, i));
                 }
                 var m = part.whole(real, earth);
@@ -353,7 +356,7 @@ public final class SeveralEstimationParity {
 
         // building a measurement of several changes the values of what they share, so these are set in the end
         Function<List<World>, List<List<ObservedMeasurement<?>>>> single = w -> {
-            // Orekit loses the number of a measurement of several if another one of the same name turns up later, as that of the next station, so all are brought together before (NEW-7 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit loses the number of a measurement of several if another one of the same name turns up later, as that of the next station, so all are brought together before (NEW-6 in docs/UPSTREAM-FINDINGS.md)
             var together = new ParameterDriversList();
             return groups.stream().<List<ObservedMeasurement<?>>>map(g -> {
                 List<ObservedMeasurement<?>> all = new ArrayList<>();
@@ -380,8 +383,7 @@ public final class SeveralEstimationParity {
         var first = single.apply(guessed);
         for (var parts : first) for (var m : parts) set(m, numbers::get, reference, false);
         List<String> names = first.stream().flatMap(List::stream).flatMap(m -> m.getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
-        double[][] shown = names.stream().map(name -> new double[] {numbers.get(name).guess(), numbers.get(name).scale(), name.startsWith("zenith") || name.startsWith("content") ? 0 : Double.NEGATIVE_INFINITY,
-            name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY}).toArray(double[][]::new);
+        double[][] shown = names.stream().map(name -> EstimationParity.shown(name, numbers.get(name))).toArray(double[][]::new);
         List<Observation> seen = new ArrayList<>();
         for (int g = 0; g < groups.size(); g++) for (int k = 0; k < groups.get(g).parts.size(); k++) seen.add(groups.get(g).parts.get(k).rust(first.get(g).get(k), guessed, earth, reference, names));
 

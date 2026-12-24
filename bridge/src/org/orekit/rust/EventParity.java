@@ -66,8 +66,9 @@ public final class EventParity {
     /** How satellites move. */
     enum Motion { TLE, KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, NUMERICAL }
 
-    /** One satellite on both sides. */
-    record Satellite(Motion motion, TLE tle, KeplerianOrbit orbit) {
+    /** One satellite on both sides; {@code in} is the frame of a motion without a central body, or null. */
+    record Satellite(Motion motion, TLE tle, KeplerianOrbit orbit, LocalFramesParity.Pair in) {
+        Satellite(Motion motion, TLE tle, KeplerianOrbit orbit) { this(motion, tle, orbit, null); }
         AbstractAnalyticalPropagator java(AttitudeProvider law) {
             double[] c = AnalyticalParity.C;
             return switch (motion) {
@@ -78,7 +79,7 @@ public final class EventParity {
                 case NUMERICAL -> throw new IllegalStateException();
             };
         }
-        org.orekit.frames.Frame frame() { return motion == Motion.TLE ? teme : gcrf; }
+        org.orekit.frames.Frame frame() { return in != null ? in.orekit() : motion == Motion.TLE ? teme : gcrf; }
     }
 
     /** Several satellites of one kind for Rust. */
@@ -114,7 +115,13 @@ public final class EventParity {
         EventDetectionSettings s, Interval interval) {
         double between(double a, double b) { return a + (b - a) * r.nextDouble(); }
         double angle(double most) { return between(-most, most); }
-        AbsoluteDate date() { return from.shiftedBy(between(-0.1, 1.1) * to.durationFrom(from)); }
+        /** Anywhere, or at the start, the end or the first check of the motion, exactly or within a few times the accuracy. */
+        AbsoluteDate date() {
+            double length = to.durationFrom(from);
+            if (s == null || r.nextInt(3) > 0) return from.shiftedBy(between(-0.1, 1.1) * length);
+            AbsoluteDate d = switch (r.nextInt(3)) { case 0 -> from; case 1 -> to; default -> from.shiftedBy(length / Math.ceil(Math.abs(length) / List.of(300, 600, 900).get(r.nextInt(3)))); };
+            return r.nextBoolean() ? d : d.shiftedBy(between(-2, 2) * s.getThreshold());
+        }
         GeodeticPoint station() {
             return r.nextInt(12) == 0 ? new GeodeticPoint(Math.PI / 2, angle(3), 2800) : new GeodeticPoint(angle(Math.PI / 2), angle(Math.PI), between(-100, 5000));
         }
@@ -138,8 +145,20 @@ public final class EventParity {
 
     record Looked(org.orekit.frames.Frame java, RustEvents.Frame rust) { }
 
+    /** Those of other bodies, for motion without a central one. */
+    static final java.util.function.Supplier<List<LocalFramesParity.Pair>> FRAMES = new java.util.function.Supplier<>() {
+        private List<LocalFramesParity.Pair> all;
+        @Override public synchronized List<LocalFramesParity.Pair> get() {
+            try { return all == null ? all = FreeMotionParity.frames() : all; } catch (Exception e) { throw new IllegalStateException(e); }
+        }
+    };
+
     static Looked frame(World w, boolean inertial) {
         IERSConventions c = IERSConventions.IERS_2010;
+        if (w.satellite.in != null && w.r.nextInt(3) == 0) {
+            var f = FRAMES.get().get(w.r.nextInt(FRAMES.get().size()));
+            return new Looked(f.orekit(), RustEvents.Frame.of(f.rust()));
+        }
         return switch (w.r.nextInt(inertial ? 5 : 9)) {
             case 0 -> new Looked(w.satellite.frame(), RustEvents.Frame.OWN);
             case 1 -> new Looked(gcrf, RustEvents.Frame.GCRF);
@@ -151,6 +170,16 @@ public final class EventParity {
             case 7 -> new Looked(exact(FramesFactory.getTIRF(c, true)), RustEvents.Frame.earth(7));
             default -> new Looked(itrf, RustEvents.Frame.ITRF);
         };
+    }
+
+    /** A place from which the satellite passes the zenith at most at a fifth of a degree. */
+    static GeodeticPoint below(World w) {
+        try {
+            AbsoluteDate d = w.from.shiftedBy(w.r.nextDouble() * w.to.durationFrom(w.from));
+            GeodeticPoint g = earth.transform(w.satellite.java(new FrameAlignedProvider(w.satellite.frame())).propagate(d).getPosition(earth.getBodyFrame()), earth.getBodyFrame(), d);
+            double most = 0.0035 * g.getAltitude() / RADIUS;
+            return new GeodeticPoint(Math.clamp(g.getLatitude() + w.angle(most), -1.57, 1.57), g.getLongitude(), 0);
+        } catch (OrekitException e) { return w.station(); }
     }
 
     /** The model is null without refraction. */
@@ -293,8 +322,10 @@ public final class EventParity {
             return new Both(h -> new TimeIntervalDetector(w.s, h, TimeInterval.of(low, high)), Measure.between(low, high));
         });
         KINDS.put("elevation", w -> {
-            GeodeticPoint p = w.station(); Bending air = air(w); TopocentricFrame topo = w.topo(p);
-            return Both.of(w.between(-0.1, 0.8), 1, x -> new Both(h -> new ElevationDetector(topo).withConstantElevation(x).withRefraction(air.java).withDetectionSettings(w.s).withHandler(h), Measure.elevation(p, x, air.rust)));
+            // sometimes right below the satellite at some time, near the end of the refraction at 89.89 degrees
+            boolean below = w.satellite.motion != Motion.NUMERICAL && w.r.nextInt(8) == 0;
+            GeodeticPoint p = below ? below(w) : w.station(); Bending air = air(w); TopocentricFrame topo = w.topo(p);
+            return Both.of(below ? w.between(1.568, 1.5706) : w.between(-0.1, 0.8), 1, x -> new Both(h -> new ElevationDetector(topo).withConstantElevation(x).withRefraction(air.java).withDetectionSettings(w.s).withHandler(h), Measure.elevation(p, x, air.rust)));
         });
         KINDS.put("elevation mask", w -> {
             GeodeticPoint p = w.station(); Bending air = air(w); TopocentricFrame topo = w.topo(p);
@@ -311,10 +342,12 @@ public final class EventParity {
             int k = w.r.nextInt(4);
             Aim light = k == 0 ? new Aim(moon, Target.MOON) : k == 1 ? new Aim(venus, Target.body(RustEphemeris.Body.VENUS)) : new Aim(sun, Target.SUN);
             double radius = k == 0 ? Constants.MOON_EQUATORIAL_RADIUS : k == 1 ? 6.05e6 : Constants.SUN_RADIUS;
+            // sometimes a larger body, which the orbit enters; there is no limb from the inside
+            OneAxisEllipsoid by = w.r.nextInt(6) == 0 ? new OneAxisEllipsoid(w.between(6.4e6, 1.2e7), w.between(0, 0.1), earth.getBodyFrame()) : earth;
             return Both.of(w.r.nextInt(3) == 0 ? w.angle(0.3) : 0, -1, x -> new Both(h -> {
-                EclipseDetector d = new EclipseDetector((CelestialBody) light.java, radius, earth).withMargin(x).withDetectionSettings(w.s).withHandler(h);
+                EclipseDetector d = new EclipseDetector((CelestialBody) light.java, radius, by).withMargin(x).withDetectionSettings(w.s).withHandler(h);
                 return umbra ? d.withUmbra() : d.withPenumbra();
-            }, Measure.eclipse(light.rust, radius, RustEvents.Frame.ITRF, earth.getEquatorialRadius(), earth.getFlattening(), umbra, x)));
+            }, Measure.eclipse(light.rust, radius, RustEvents.Frame.ITRF, by.getEquatorialRadius(), by.getFlattening(), umbra, x)));
         });
         KINDS.put("eclipse by the Moon", w -> {
             boolean umbra = w.r.nextBoolean();
@@ -412,8 +445,10 @@ public final class EventParity {
 
     /** One that the motion of the satellite allows. */
     static String pick(World w, List<String> names) {
-        while (true) { String name = names.get(w.r.nextInt(names.size())); if (shifts(w.satellite.motion) || !name.equals("position angle")) return name; }
+        while (true) { String name = names.get(w.r.nextInt(names.size())); if ((shifts(w.satellite.motion) || !name.equals("position angle")) && allowed(w.satellite, name)) return name; }
     }
+    /** The port has the extrema of latitude and longitude in GCRF and TEME only. */
+    static boolean allowed(Satellite s, String name) { return s.in == null || s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude"); }
     /** Whether Rust can shift states of this motion, which Orekit does with the accelerations of the models. */
     static boolean shifts(Motion m) { return m == Motion.TLE || m == Motion.KEPLER; }
     /** A shifted attitude is not ported. */

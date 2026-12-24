@@ -8,7 +8,7 @@ pub use ends::Antenna;
 pub(crate) use links::estimate_link_corrected;
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
-use super::partials::{estimate, G, PARAMETERS};
+use super::partials::{estimate, G, PARAMETERS, WITHOUT_SHIFT};
 use super::passage::{passage, Case};
 use super::{Kind, Observer, Satellite};
 use crate::frames::Earth;
@@ -121,8 +121,15 @@ pub fn measure_corrected(kind: Kind, earth: &Earth, observer: &Observer, satelli
 
 /// The same as [`super::measure_with_parameters`], with corrections, and the derivatives of the first value for the numbers in these that are to be found.
 pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<([[f64; 7 + PARAMETERS]; 2], ByNumber)> {
-    let (rows, _, numbers) = estimate_corrected::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, corrections, chosen)?;
+    let (rows, _, numbers) = estimate_chosen(kind, earth, observer, satellite, date, corrections, chosen)?;
     Some((rows.map(Gradient::row), numbers))
+}
+
+/// [`estimate_corrected`] with no more variables than these need.
+pub(crate) fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<([Gradient<{ 6 + PARAMETERS }>; 2], [f64; 2], ByNumber)> {
+    if chosen >> WITHOUT_SHIFT != 0 { return estimate_corrected(kind, earth, observer, satellite, date, corrections, chosen); }
+    let (rows, steps, numbers) = estimate_corrected::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, corrections, chosen)?;
+    Some((rows.map(Gradient::wider), steps, numbers))
 }
 
 /// The same, with the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps.

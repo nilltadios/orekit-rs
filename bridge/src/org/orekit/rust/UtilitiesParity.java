@@ -2,6 +2,10 @@ package org.orekit.rust;
 
 import java.util.*;
 import java.util.stream.*;
+import org.hipparchus.CalculusFieldElement;
+import org.hipparchus.analysis.UnivariateFunction;
+import org.hipparchus.analysis.differentiation.*;
+import org.hipparchus.analysis.solvers.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
 import org.orekit.forces.gravity.potential.*;
@@ -210,6 +214,87 @@ public final class UtilitiesParity {
         return IntStream.rangeClosed(0, degree).boxed().flatMap(k -> IntStream.rangeClosed(0, Math.min(k, order)).mapToObj(m -> cs.apply(k, m))).flatMapToDouble(Arrays::stream).toArray();
     }
 
+    static <T extends CalculusFieldElement<T>> T numbers(int what, T a, T b, T c, T d, double e) {
+        return switch (what) {
+            case 0 -> a.add(b); case 1 -> a.subtract(b); case 2 -> a.negate(); case 3 -> a.multiply(e); case 4 -> a.multiply(b); case 5 -> a.divide(b); case 6 -> a.divide(e);
+            case 7 -> a.linearCombination(a, b, c, d); case 8 -> a.square(); case 9 -> a.sqrt(); case 10 -> a.reciprocal(); case 11 -> a.atan(); case 12 -> a.atan2(b);
+            case 13 -> a.sinCos().sin(); case 14 -> a.sinCos().cos(); case 15 -> a.copySign(e); case 16 -> a.scalb((int) e); case 17 -> a.linearCombination(a, b, c, d, a, c);
+            case 18 -> a.asin(); case 19 -> a.acos();
+            case 20, 21, 22 -> new FieldRotation<>(a, b, c, d, false).applyTo(new FieldVector3D<>(b.add(d), c, a)).toArray()[what - 20];
+            case 23, 24, 25, 26 -> {
+                var r = new FieldAngularCoordinates<>(new FieldRotation<>(a, b, c, d, false), new FieldVector3D<>(d, a, c), FieldVector3D.getZero(a.getField())).shiftedBy(b).getRotation();
+                yield switch (what) { case 23 -> r.getQ0(); case 24 -> r.getQ1(); case 25 -> r.getQ2(); default -> r.getQ3(); };
+            }
+            case 30 -> a.tan(); case 31 -> a.pow((int) e); case 32 -> a.pow(e); case 33 -> a.sinh(); case 34 -> a.sinhCosh().cosh(); default -> a.asinh();
+        };
+    }
+
+    /** Numbers with derivatives by time and by parameters, each function with many numbers, some of them zero. */
+    static void numbers(int n) {
+        long before = failures;
+        SplittableRandom r = new SplittableRandom(6);
+        for (int i = 0; i < 20 * n; i++) {
+            boolean partial = i % 2 == 0;
+            int what = r.nextInt(partial ? 33 : 27);
+            if (what >= 27) what += 3;
+            double[] x = new double[12];
+            for (int j = 0; j < 12; j++) x[j] = r.nextInt(12) == 0 ? r.nextBoolean() ? 0.0 : -0.0 : 2 * r.nextDouble() - 1;
+            if (what == 9 || what == 32) x[0] = Math.abs(x[0]);
+            double e = what == 16 || what == 31 ? r.nextInt(-5, 8) : what == 32 && r.nextInt(5) == 0 ? r.nextInt(3) : 4 * r.nextDouble() - 1.5;
+            double[] want;
+            if (partial) {
+                Gradient[] g = IntStream.range(0, 4).mapToObj(j -> new Gradient(x[3 * j], x[3 * j + 1], x[3 * j + 2])).toArray(Gradient[]::new);
+                Gradient y = numbers(what, g[0], g[1], g[2], g[3], e);
+                want = new double[] {y.getValue(), y.getPartialDerivative(0), y.getPartialDerivative(1)};
+            } else {
+                UnivariateDerivative2[] g = IntStream.range(0, 4).mapToObj(j -> new UnivariateDerivative2(x[3 * j], x[3 * j + 1], x[3 * j + 2])).toArray(UnivariateDerivative2[]::new);
+                UnivariateDerivative2 y = numbers(what, g[0], g[1], g[2], g[3], e);
+                want = new double[] {y.getValue(), y.getFirstDerivative(), y.getSecondDerivative()};
+            }
+            check("function " + what + (partial ? " with partial derivatives" : " with time derivatives"), want, RustUtilities.numbers(partial, what, x, e));
+        }
+        report("numbers with derivatives", before);
+    }
+
+    /** The solver that events use and the search for an interval, with functions that are easy, flat, steep or have no zero. */
+    static void roots(int n) {
+        long before = failures;
+        SplittableRandom r = new SplittableRandom(7);
+        for (int i = 0; i < 10 * n; i++) {
+            int way = i % 3, kind = r.nextInt(4), calls = r.nextInt(4) == 0 ? r.nextInt(1, 12) : 100;
+            double[] shape = {2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1};
+            if (kind == 1 && r.nextBoolean()) for (int k = 1; k < 3; k++) shape[k] *= Math.pow(10, -170 * r.nextDouble());
+            if (kind == 3) shape[1] *= Math.pow(10, -8 * r.nextDouble());
+            double low = -3 * r.nextDouble(), high = 3 * r.nextDouble();
+            if (r.nextInt(20) == 0) { if (r.nextBoolean()) low = shape[way == 2 ? 3 : 0]; else high = shape[way == 2 ? 3 : 0]; }
+            // one end stays in place for more than 32 steps
+            boolean slow = kind == 1 && r.nextInt(4) == 0;
+            if (slow) {
+                boolean up = r.nextBoolean();
+                shape[0] = (up ? 1 : -1) * Math.pow(10, -20 - 200 * r.nextDouble());
+                if (up) low = 0; else high = 0;
+            }
+            double[] limits = {low, high};
+            double[] accuracy = {way == 2 ? 0.01 + r.nextDouble() : r.nextInt(8) == 0 ? 0 : Math.pow(10, -16 * r.nextDouble()), r.nextInt(3) == 0 ? 0 : Math.pow(10, -16 * r.nextDouble()), r.nextInt(3) == 0 ? 0 : Math.pow(10, -18 * r.nextDouble())};
+            if (slow) Arrays.fill(accuracy, way == 2 ? accuracy[0] : 0);
+            UnivariateFunction f = x -> switch (kind) {
+                case 0 -> shape[0] + x * (shape[1] + x * (shape[2] + x * shape[3]));
+                case 1 -> x < shape[0] ? shape[1] : shape[2];
+                case 2 -> shape[1] + 1 / (x - shape[0]);
+                default -> { double y = x - shape[0], z = y * y * y; yield z * z * z - shape[1]; }
+            };
+            check((way == 0 ? "zero" : way == 1 ? "interval" : "search") + " of function " + kind, orNull(() -> switch (way) {
+                case 0 -> new double[] {new BracketingNthOrderBrentSolver(accuracy[1], accuracy[0], accuracy[2], 5).solve(calls, f, limits[0], limits[1], AllowedSolution.ANY_SIDE), 0, 0, 0};
+                case 1 -> {
+                    var found = new BracketingNthOrderBrentSolver(0, accuracy[0], 0, 5).solveInterval(calls, f, limits[0], limits[1]);
+                    yield new double[] {found.getLeftAbscissa(), found.getLeftValue(), found.getRightAbscissa(), found.getRightValue()};
+                }
+                default -> Arrays.copyOf(UnivariateSolverUtils.bracket(f, shape[3], limits[0], limits[1], accuracy[0], 1, calls), 4);
+            }), RustUtilities.root(way, kind, shape, limits, accuracy, calls));
+        }
+        report("zeros of functions", before);
+    }
+
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 20_000;
         Setup.orekitData();
@@ -217,6 +302,8 @@ public final class UtilitiesParity {
         if (args.length < 2 || args[1].contains("w")) ways(n);
         if (args.length < 2 || args[1].contains("t")) trends(n);
         normalization(n);
+        numbers(n);
+        roots(n);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

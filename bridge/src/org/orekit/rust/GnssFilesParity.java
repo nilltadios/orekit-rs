@@ -194,11 +194,145 @@ public final class GnssFilesParity {
         }
 
         /** All combinations of a file. */
-        static void combinations(Path file) throws IOException {
-            String text = text(file);
+        /** The differences of a number up to some order. */
+        private static final class Differences {
+            long[] last = new long[0];
+            int order;
+
+            /** The next number, or a new start, with the wanted order. */
+            String next(long value, boolean start, int wanted) {
+                if (start) { order = wanted; last = new long[] {value}; return order + "&" + value; }
+                long[] now = new long[Math.min(last.length, order) + 1];
+                now[0] = value;
+                for (int i = 1; i < now.length; i++) now[i] = now[i - 1] - last[i - 1];
+                last = now;
+                return Long.toString(now[now.length - 1]);
+            }
+        }
+
+        /** What turns one text into another: blanks where they agree, and & for characters that become blank. */
+        private static String changes(String from, String to) {
+            StringBuilder s = new StringBuilder();
+            for (int i = 0; i < Math.max(from.length(), to.length()); i++) {
+                char a = i < from.length() ? from.charAt(i) : ' ', b = i < to.length() ? to.charAt(i) : ' ';
+                s.append(a == b ? ' ' : b == ' ' ? '&' : b);
+            }
+            return s.toString().stripTrailing();
+        }
+
+        private static long whole(String number) { return new java.math.BigDecimal(number.trim()).movePointRight(number.length() - 1 - number.indexOf('.')).longValueExact(); }
+
+        /** Compresses a file, with differences of any order and with new starts in between. */
+        static String compressed(String plain) {
+            Iterator<String> lines = plain.lines().iterator();
+            StringBuilder out = new StringBuilder();
+            boolean old = false;
+            Map<Character, Integer> types = new HashMap<>();
+            for (String l = ""; !l.contains("END OF HEADER"); ) {
+                l = lines.next();
+                if (out.isEmpty()) {
+                    old = l.charAt(5) < '3';
+                    out.append(String.format("%-20s%-40s%s%n%-60s%s%n", old ? "1.0" : "3.0", "COMPACT RINEX FORMAT", "CRINEX VERS   / TYPE", "TEST", "CRINEX PROG / DATE"));
+                }
+                if (l.contains("SYS / # / OBS TYPES") && l.charAt(0) != ' ') types.put(l.charAt(0), Integer.parseInt(l.substring(1, 6).trim()));
+                if (l.contains("# / TYPES OF OBSERV") && !l.startsWith("      ")) types.put(' ', Integer.parseInt(l.substring(0, 6).trim()));
+                out.append(l).append('\n');
+            }
+            String epoch = "";
+            Map<String, Differences[]> numbers = new HashMap<>();
+            Map<String, String> flags = new HashMap<>();
+            Differences clock = new Differences();
+            int most = R.nextInt(1, 10);
+            while (lines.hasNext()) {
+                String l = lines.next();
+                int at = old ? 28 : 31, n = Integer.parseInt(l.substring(at + 1, at + 4).trim());
+                boolean start = epoch.isEmpty() || R.nextInt(8) == 0;
+                String now = l.substring(0, at + 4);
+                if (start) { numbers.clear(); flags.clear(); }
+                if (l.charAt(at) > '1') {
+                    out.append(old ? "&" : ">").append(now.substring(1)).append('\n');
+                    for (int i = 0; i < n; i++) out.append(lines.next()).append('\n');
+                    epoch = "";
+                    numbers.clear(); flags.clear();
+                    continue;
+                }
+                String offset = old ? l.length() > 68 ? l.substring(68) : "" : l.length() > 41 ? l.substring(41, 56).trim() : "";
+                List<String> satellites = new ArrayList<>(), rows = new ArrayList<>();
+                if (old) {
+                    String list = l.substring(32, Math.min(l.length(), 68)).stripTrailing();
+                    while (list.length() < 3 * n) list += lines.next().trim();
+                    for (int i = 0; i < n; i++) satellites.add(list.substring(3 * i, 3 * i + 3));
+                }
+                for (int i = 0; i < n; i++) {
+                    String row = old ? "" : lines.next();
+                    if (old) for (int k = 0; k < types.get(' '); k += 5) row += String.format("%-80s", lines.next());
+                    else { satellites.add(row.substring(0, 3)); row = row.substring(3); }
+                    rows.add(row);
+                }
+                now = String.format("%-" + (old ? 32 : 41) + "s", now) + String.join("", satellites);
+                out.append(start ? (old ? "&" : ">") + now.substring(1) : changes(epoch, now)).append('\n');
+                epoch = now;
+                // the Rust code refuses an epoch without an offset after others
+                if (offset.isEmpty() && clock.last.length > 0) offset = old ? "0.000000000" : "0.000000000000";
+                if (!offset.isEmpty()) out.append(clock.next(whole(offset), start || clock.last.length == 0 || R.nextInt(9) == 0, R.nextInt(10)));
+                out.append('\n');
+                for (int i = 0; i < n; i++) {
+                    String name = satellites.get(i), row = rows.get(i);
+                    int count = types.get(old ? ' ' : name.charAt(0));
+                    Differences[] own = numbers.computeIfAbsent(name, key -> new Differences[count]);
+                    StringBuilder marks = new StringBuilder();
+                    for (int k = 0; k < count; k++) {
+                        String field = String.format("%-16s", row.substring(Math.min(row.length(), 16 * k), Math.min(row.length(), 16 * k + 16))), number = field.substring(0, 14).trim();
+                        if (k > 0) out.append(' ');
+                        if (number.isEmpty()) own[k] = null;
+                        else {
+                            boolean first = own[k] == null || R.nextInt(12) == 0;
+                            if (first) own[k] = new Differences();
+                            out.append(own[k].next(whole(number), first, R.nextInt(most + 1)));
+                        }
+                        marks.append(number.isEmpty() ? "  " : field.substring(14));
+                    }
+                    out.append(' ').append(changes(flags.getOrDefault(name, ""), marks.toString())).append('\n');
+                    flags.put(name, marks.toString());
+                }
+            }
+            return out.toString();
+        }
+
+        /** Files with every type that has a signal in a system, with the others of the same band and code, and some more. */
+        static void allTypes(Kind<RinexObservation> observations) throws IOException {
+            for (char kind : "CLDSPXA".toCharArray()) for (char band : "0123456789ABCD".toCharArray()) for (char code : " ABCDEFGHIJKLMNOPQRSTUVWXYZ1".toCharArray())
+                both(observations, "type " + kind + band + code, oneRow('G', List.of(("" + kind + band + code).trim())), true);
+            for (char letter : "GRECJSI".toCharArray()) {
+                SatelliteSystem system = SatelliteSystem.parseSatelliteSystem("" + letter);
+                List<ObservationType> known = new ArrayList<>();
+                for (ObservationType type : PredefinedObservationType.values()) if (type.getSignal(system) != null) known.add(type);
+                for (String end : known.stream().map(type -> type.getName().substring(1)).distinct().toList()) {
+                    List<String> types = new ArrayList<>(known.stream().map(ObservationType::getName).filter(name -> name.substring(1).equals(end)).toList());
+                    for (int i = 0; i < 6; i++) types.add(known.get(R.nextInt(known.size())).getName());
+                    types = types.stream().distinct().limit(13).toList();
+                    int before = unknown;
+                    combinations(letter + " " + end, oneRow(letter, types));
+                    if (unknown != before) fail("a type without a signal");
+                }
+            }
+        }
+
+        /** A file with one satellite at one date. */
+        static String oneRow(char letter, List<String> types) {
+            StringBuilder s = new StringBuilder();
+            s.append(String.format("     3.04           OBSERVATION DATA    %-20cRINEX VERSION / TYPE%n%-60sPGM / RUN BY / DATE%n%-60sMARKER NAME%n%-60sOBSERVER / AGENCY%n%-60sREC # / TYPE / VERS%n%-60sANT # / TYPE%n", letter, "", "x", "", "", ""));
+            s.append(String.format("%-60sAPPROX POSITION XYZ%n%-60sANTENNA: DELTA H/E/N%n", "  4000000.0000  1000000.0000  4000000.0000", "        0.0000        0.0000        0.0000"));
+            s.append(String.format("%-60sSYS / # / OBS TYPES%n", String.format("%c  %3d", letter, types.size()) + types.stream().map(name -> String.format(" %-3s", name)).collect(Collectors.joining())));
+            s.append(String.format("%-60sTIME OF FIRST OBS%n%-60sEND OF HEADER%n> 2019 01 01 00 00  0.0000000  0  1%n%c02", "  2019     1     1     0     0    0.0000000     GPS", "", letter));
+            for (int i = 0; i < types.size(); i++) s.append(String.format(Locale.US, "%14.3f  ", R.nextDouble(2e7, 1.2e8)));
+            return s.append('\n').toString();
+        }
+
+        static void combinations(String name, String text) throws IOException {
             RinexObservation java;
             try { java = java(text); } catch (RuntimeException e) { return; }
-            context = file.getFileName().toString();
+            context = name;
             List<ObservationDataSet> sets = java.getObservationDataSets();
             if (sets.isEmpty()) return;
             try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8)); Arena arena = Arena.ofConfined()) {
@@ -223,7 +357,7 @@ public final class GnssFilesParity {
                         while (end < all.byteSize() && all.get(JAVA_INT, end + 16) == row) end += 24;
                         if (want != null) {
                             compared++;
-                            if (want.size() != (end - at) / 24) { fail(kind + " row " + row + ", " + want.size() + " and " + (end - at) / 24); return; }
+                            if (want.size() != (end - at) / 24) { fail(kind + " row " + row + ", " + want.size() + " and " + (end - at) / 24 + " of " + set.getObservationData().stream().map(o -> o.getObservationType().getName()).toList()); return; }
                             for (int i = 0; i < want.size(); i++) {
                                 CombinedObservationData c = want.get(i);
                                 long r = at + 24L * i;
@@ -359,6 +493,9 @@ public final class GnssFilesParity {
                 from = Math.min(most, Math.max(0, end + (R.nextInt(6) == 0 ? R.nextInt(200) : R.nextInt(8) == 0 ? -R.nextInt(400) : -back)));
                 parts.add(part.toString());
             }
+            // the first epoch of a part a bit after the last one of the part before
+            if (R.nextInt(3) == 0) parts.replaceAll(part -> { int data = part.indexOf("END OF HEADER"); String when = data + 60 < part.length() ? epoch(part.substring(data).lines().skip(1).findFirst().orElse("")) : "";
+                return when.endsWith("  0.000000") ? part.substring(0, data) + part.substring(data).replace(when, when.replace("  0.000000", R.nextBoolean() ? "  0.000001" : "  0.000100")) : part; });
             Collections.shuffle(parts, new Random(round));
             double gap = new double[] {1, 30, 301, 901, 1e9}[R.nextInt(5)];
             context = "joined clocks " + round;
@@ -404,6 +541,45 @@ public final class GnssFilesParity {
             }
         }
 
+        private static final String[] SIGNALS = "G01 G02 G05 R01 R02 R03 R04 R06 E01 E05 E07 E08 E06 C01 C02 C05 C06 C07 C08 B01 B02 B03 B1C B1A B2A B2B B08 B3A J01 J02 J05 J06 I01 I05 I09 S01 S05".split(" "),
+            SATELLITES = {"BLOCK IIA", "BLOCK IIR-M", "GLONASS-K2", "BEIDOU-2G", "BEIDOU-3M-SECM", "GALILEO-0B", "QZSS-2G", "QZSS", "IRNSS-1IGSO", "BLOCK IIIA"};
+
+        private static String line(String contents, String label) { return String.format("%-60s%s%n", contents, label); }
+
+        /** A file with settings that the others do not have. */
+        static String random() {
+            StringBuilder s = new StringBuilder(line(String.format("%8s            %c", R.nextInt(12) == 0 ? pick(new String[] {"1.3", "1.401", "1.402", "1.399", "1.0"}) : "1.4", pick(new Character[] {'G', 'M', 'R'})), "ANTEX VERSION / SYST") + line("A", "PCV TYPE / REFANT") + line("", "END OF HEADER"));
+            for (int n = R.nextInt(1, 5); n > 0; n--) {
+                boolean satellite = R.nextInt(3) > 0;
+                double[] steps = pick(new double[][] {{0, 0, 90, 5}, {5, 0, 80, 5}, {0, 0, 17, 1}, {30, 0, 90, 10}, {7.5, 5, 45, 2.5}, {0, 0, 30, 5}});
+                s.append(line("", "START OF ANTENNA"));
+                String code = "" + pick(new Character[] {'G', 'R', 'E', 'C', 'J', 'I', 'S', R.nextInt(6) == 0 ? 'M' : 'G'});
+                s.append(line(satellite ? String.format("%-20s%s%02d                 %c%03d      2000-001A ", pick(SATELLITES), code, R.nextInt(1, 4), code.charAt(0), R.nextInt(1, 999)) : String.format("%-20s%-20s", "RECEIVER " + n, R.nextInt(3)), "TYPE / SERIAL NO"));
+                s.append(line("", "METH / BY / # / DATE")).append(line(String.format("  %6.1f", steps[0]), "DAZI")).append(line(String.format("  %6.1f%6.1f%6.1f", steps[1], steps[2], steps[3]), "ZEN1 / ZEN2 / DZEN"));
+                int most = R.nextInt(1, 4);
+                s.append(line(String.format("%6d", most), "# OF FREQUENCIES"));
+                int year = R.nextInt(1990, 2025);
+                if (R.nextInt(5) > 0) s.append(line(String.format("%6d%6d%6d%6d%6d%13.7f", year, R.nextInt(1, 13), R.nextInt(1, 29), 0, 0, 0.0), "VALID FROM"));
+                if (R.nextInt(2) > 0) s.append(line(String.format("%6d%6d%6d%6d%6d%13.7f", year + R.nextInt(1, 5), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, 59.9999999), "VALID UNTIL"));
+                if (R.nextInt(2) > 0) s.append(line("IGS14_1935", "SINEX CODE"));
+                double size = R.nextInt(6) == 0 ? 0 : 20;
+                List<String> signals = new ArrayList<>(List.of(SIGNALS));
+                Collections.shuffle(signals, new Random(R.nextLong()));
+                for (String signal : signals.subList(0, most)) {
+                    s.append(line("   " + signal, "START OF FREQUENCY")).append(line(String.format("%10.2f%10.2f%10.2f", R.nextDouble(-200, 200), R.nextDouble(-200, 200), R.nextDouble(0, 2000)), "NORTH / EAST / UP"));
+                    int columns = 1 + (int) Math.round((steps[2] - steps[1]) / steps[3]);
+                    for (double azimuth = -1; azimuth <= (steps[0] == 0 ? -1 : 360); azimuth = azimuth < 0 ? 0 : azimuth + steps[0]) {
+                        s.append(azimuth < 0 ? "   NOAZI" : String.format("%8.1f", azimuth));
+                        for (int i = 0; i < columns; i++) s.append(chance(azimuth < 0 ? 400 : 20_000) ? "     x.y" : String.format("%8.2f", R.nextDouble(-1, 1) * size));
+                        s.append('\n');
+                    }
+                    s.append(line("   " + signal, "END OF FREQUENCY"));
+                }
+                s.append(line("", "END OF ANTENNA"));
+            }
+            return s.toString();
+        }
+
         /** Both sides are brought into the same order: satellites, then receivers, with the frequencies of each by name. */
         static void compare(AntexLoader java, RustGnssFiles rust) {
             Records want = new Records();
@@ -444,7 +620,7 @@ public final class GnssFilesParity {
             GnssFilesParity.compare(want, sorted);
             if (index.size() != patterns.size()) { fail("patterns"); return; }
             for (int p = 0; p < index.size(); p++) {
-                List<Vector3D> directions = new ArrayList<>(List.of(Vector3D.PLUS_K, Vector3D.MINUS_K, Vector3D.PLUS_I, Vector3D.MINUS_I, Vector3D.MINUS_J));
+                List<Vector3D> directions = new ArrayList<>(List.of(Vector3D.ZERO, Vector3D.PLUS_K, Vector3D.MINUS_K, Vector3D.PLUS_I, Vector3D.MINUS_I, Vector3D.MINUS_J));
                 for (int i = 0; i < 40; i++) {
                     double azimuth = i % 2 == 0 ? Math.toRadians(5 * R.nextInt(-72, 72)) : R.nextDouble(-7, 7), polar = i % 3 == 0 ? Math.toRadians(R.nextInt(0, 91)) : R.nextDouble(0, 1.7);
                     directions.add(new Vector3D(R.nextDouble(0.1, 1e7), new Vector3D(azimuth, Math.PI / 2 - polar)));
@@ -462,6 +638,8 @@ public final class GnssFilesParity {
                 SatInSystem satellite = map.getFirstSpan().getData().getSatInSystem();
                 for (int i = 0; i < 20; i++) {
                     AbsoluteDate date = new AbsoluteDate(1990, 1, 1, GPS).shiftedBy(R.nextDouble(0, 1.2e9));
+                    // the ends of the time of an antenna, and just before and after them
+                    if (i % 2 == 0) { SatelliteAntenna b = map.get(date); date = (R.nextBoolean() ? b.getValidFrom() : b.getValidUntil()).shiftedBy(pick(new Double[] {0.0, 1e-18, -1e-18})); }
                     SatelliteAntenna a = map.get(date);
                     int found = rust.findAntenna(satellite, date);
                     compared++;
@@ -525,11 +703,15 @@ public final class GnssFilesParity {
         static <T> void overTime(String what, List<List<String>> entries, int from, TimeSpanMap<T> java, ToIntFunction<AbsoluteDate> find, BiConsumer<T, List<String>> compare) {
             boolean ordered = ordered(entries, from);
             for (int i = 0; i < 12; i++) {
-                AbsoluteDate d = i < 2 || entries.isEmpty() ? new AbsoluteDate(1975, 1, 1, GPS).shiftedBy(R.nextDouble(0, 1.6e9)) : date(entries.get(R.nextInt(entries.size())), from + (i & 2)).shiftedBy(R.nextDouble(-1e6, 1e6));
+                AbsoluteDate d = i < 2 || entries.isEmpty() ? new AbsoluteDate(1975, 1, 1, GPS).shiftedBy(R.nextDouble(0, 1.6e9)) : date(entries.get(R.nextInt(entries.size())), from + (i & 2)).shiftedBy(i % 3 > 0 ? pick(new Double[] {0.0, 1.0, 0.5, -1.0, 1 - 1e-9, -1e-9}) : R.nextDouble(-1e6, 1e6));
                 if (d.isInfinite()) continue;
                 int found = find.applyAsInt(d);
                 T value = java.get(d);
                 looked++;
+                // the last entry whose time, up to the end of its last second, has the date
+                int valid = entries.size() - 1;
+                while (valid >= 0 && (date(entries.get(valid), from).isAfter(d) || !date(entries.get(valid), from + 2).shiftedBy(1.0).isAfter(d))) valid--;
+                check(what + " at " + d, valid, found);
                 boolean last = found >= 0 && !date(entries.get(found), from + 2).isAfter(d);
                 if (last) continue; // Orekit ends at the start of this second
                 if (found >= 0 && ordered) {
@@ -629,6 +811,117 @@ public final class GnssFilesParity {
                 if (v[6] != 0 && v[7] != 0) { check("nutation", e.getDx(), v[6]); check("nutation", e.getDy(), v[7]); }
             }
         }
+    }
+
+    static boolean chance(int n) { return R.nextInt(n) == 0; }
+
+    /** A date as SINEX files give it, with a year of two or four digits. */
+    static String sinexDate(int year, int day, int second, boolean full) { return String.format("%0" + (full ? 4 : 2) + "d:%03d:%05d", full ? year : year % 100, day, second); }
+
+    /** Times that follow each other, of which the first and the last may be open. */
+    static List<String[]> spans(int n, boolean full) {
+        List<String[]> all = new ArrayList<>();
+        // years of two digits are from 1951 to 2050
+        int year = pick(new Integer[] {1951, 1952, 1972, 1980, 1999, 2000, 2005, 2015, 2016, 2045, R.nextInt(1960, 2040)});
+        String open = sinexDate(0, 0, 0, full), from = chance(3) ? open : sinexDate(year, R.nextInt(1, 366), 0, full);
+        // the files start in 2001 at the latest
+        if (from.equals(open)) year = Math.max(year, 2001);
+        for (int i = 0; i < n && year < 2049; i++) {
+            year++;
+            int day = R.nextInt(1, 367);
+            // the next time starts a second after the end of this one, later, or at its very end
+            boolean touch = chance(3);
+            String until = i == n - 1 && chance(2) ? open : sinexDate(year, day, touch ? 43200 : 86399, full);
+            all.add(new String[] {from, until});
+            from = touch ? until : sinexDate(year, day + (chance(3) ? 5 : 1), 0, full);
+            if (day > 360) { year++; from = sinexDate(year, 3, 0, full); }
+        }
+        return all;
+    }
+
+    static String randomStations() {
+        StringBuilder s = new StringBuilder(String.format("%%=SNX 2.0%d IGN %s IGN %s %s P 00012 1 S%n", R.nextInt(3), sinexDate(2020, 3, 57600, false), sinexDate(pick(new Integer[] {1951, 1980, 2001}), 1, 0, false), sinexDate(2049, 5, 0, false)));
+        List<String> codes = List.of("AAAA", "BBBB", "CC01");
+        Function<String[], String> places = v -> String.join(" ", v);
+        IntFunction<String> vector = width -> IntStream.range(0, 3).mapToObj(i -> String.format("%" + width + "." + (width == 6 ? 4 : 4) + "f", R.nextDouble(-0.5, 0.9)).replace("-0.", "-.").replaceFirst("^0\\.", " .")).map(x -> String.format("%" + width + "s", x)).collect(Collectors.joining(" "));
+        s.append("+SITE/ID\n");
+        for (String code : codes) for (int i = 0; i < (chance(4) ? 2 : 1); i++) s.append(String.format(" %4s  %s 1000%dM00%d P somewhere%n", code, "AB".charAt(i), codes.indexOf(code), i + 1));
+        s.append("-SITE/ID\n+SITE/ANTENNA\n");
+        // the same antenna with and without radome and serial number, in the order in which Orekit looks for its phase centers
+        String[] radomes = {"NONE", "SCIS"}, serials = {"-----", "12345"};
+        for (String code : codes) for (String[] span : spans(R.nextInt(4), false)) s.append(String.format(" %4s  A    1 P %s %s %-15s %4s %s%n", code, span[0], span[1], "ANT" + R.nextInt(3), pick(radomes), pick(serials)));
+        s.append("-SITE/ANTENNA\n+SITE/GPS_PHASE_CENTER\n");
+        for (int i = 0; i < 3; i++) for (String radome : radomes) for (String serial : serials) if (radome.equals("NONE") && serial.equals("-----") || chance(2))
+            s.append(String.format(" %-15s %4s %s %s %s IGS14_1935%n", "ANT" + i, radome, serial, vector.apply(6), vector.apply(6)));
+        s.append("-SITE/GPS_PHASE_CENTER\n");
+        if (chance(2)) {
+            s.append("+SITE/GAL_PHASE_CENTER\n");
+            for (int i = 0; i < 3; i++) if (chance(2)) for (int k = 0; k < 3; k++) s.append(String.format(" %-15s NONE ----- %s %s IGS14_1935%n", "ANT" + i, vector.apply(6), k < 2 ? vector.apply(6) : " ".repeat(20)));
+            s.append("-SITE/GAL_PHASE_CENTER\n");
+        }
+        s.append("+SITE/ECCENTRICITY\n");
+        for (String code : codes) { String axes = pick(new String[] {"UNE", "XYZ"}); for (String[] span : spans(R.nextInt(4), false)) s.append(String.format(" %4s  A    1 P %s %s %s %s%n", code, span[0], span[1], axes, vector.apply(8))); }
+        s.append("-SITE/ECCENTRICITY\n");
+        if (chance(2)) {
+            s.append("+SATELLITE/PHASE_CENTER\n");
+            for (int i = 0; i < 6; i++) {
+                String system = pick(new String[] {"G", "E", "R", "J"});
+                String[] signals = switch (system) { case "E" -> new String[] {"1", "5", "6", "7", "8"}; default -> new String[] {"1", "2", "5"}; };
+                int a = R.nextInt(signals.length), b = (a + 1) % signals.length;
+                boolean two = !chance(3);
+                s.append(String.format(" %s%03d %s %s %s %20s IGS14_1935 A E%n", system, 10 + i, signals[a], vector.apply(6), two ? signals[b] : " ", two ? vector.apply(6) : ""));
+            }
+            s.append("-SATELLITE/PHASE_CENTER\n");
+        }
+        s.append("+SOLUTION/EPOCHS\n");
+        for (String code : codes) for (String[] span : spans(R.nextInt(1, 3), false)) s.append(String.format(" %4s  A    1 P %s %s %s%n", code, span[0], span[1], span[0]));
+        s.append("-SOLUTION/EPOCHS\n+SOLUTION/ESTIMATE\n");
+        int[] index = {1};
+        // type, station, date, unit and value
+        interface Estimate { void add(String type, String code, String date, String unit, double value); }
+        Estimate estimate = (type, code, date, unit, value) -> s.append(String.format(Locale.US, " %5d %-6s %4s  A    1 %s %-4s 2 %21.14E %11.5E%n", index[0]++, type, code, date, unit, value, 0.001));
+        for (String code : codes) for (int i = 0; i < (chance(4) ? 2 : 1); i++) {
+            String date = sinexDate(chance(6) ? pick(new Integer[] {1951, 2049, 2050}) : R.nextInt(1951, 2051), R.nextInt(1, 366), 43200, false), unit = pick(new String[] {"m/y", "m/yr"});
+            for (String axis : List.of("X", "Y", "Z")) estimate.add("STA" + axis, code, date, "m", R.nextDouble(-6.4e6, 6.4e6));
+            if (chance(2)) for (String axis : List.of("X", "Y", "Z")) estimate.add("VEL" + axis, code, date, unit, R.nextDouble(-0.1, 0.1));
+        }
+        for (String code : codes) for (String axis : List.of("E", "N", "U")) if (chance(3)) {
+            String kind = pick(new String[] {"LOG_", "EXP_"}), date = sinexDate(R.nextInt(1980, 2030), R.nextInt(1, 366), 100, false);
+            boolean first = R.nextBoolean();
+            for (int k = 0; k < 2; k++) if (k == 0 == first) estimate.add("A" + kind + axis, code, date, "m", R.nextDouble(-0.1, 0.1)); else estimate.add("T" + kind + axis, code, date, "y", R.nextDouble(0.1, 10));
+        }
+        if (chance(2)) {
+            int year = R.nextInt(1981, 2028), day = R.nextInt(1, 360);
+            boolean angles = R.nextBoolean();
+            for (String type : List.of("XPO", "YPO", "LOD", "UT", angles ? "NUT_X" : "NUT_LN", angles ? "NUT_Y" : "NUT_OB")) {
+                boolean time = type.equals("LOD") || type.equals("UT");
+                String unit = time ? pick(new String[] {"ms", "s", "ns", "ps"}) : pick(new String[] {"mas", "as", "nas", "pas", "mrad"});
+                double size = unit.startsWith("m") ? 1e3 : unit.startsWith("n") ? 1e9 : unit.startsWith("p") ? 1e12 : 1;
+                for (int i = 0; i < 4; i++) estimate.add(type, "----", sinexDate(year, day + i, 43200, false), unit, R.nextDouble(-0.4, 0.4) * size * (unit.endsWith("rad") ? 1e-6 : 1));
+            }
+        }
+        return s.append("-SOLUTION/ESTIMATE\n%ENDSNX\n").toString();
+    }
+
+    static String randomBiases() {
+        StringBuilder s = new StringBuilder(String.format("%%=BIA 1.00 IGN %s IGN %s %s R 00000012%n", sinexDate(2022, 3, 57600, true), sinexDate(pick(new Integer[] {1951, 1980, 2001}), 1, 0, true), sinexDate(2049, 5, 0, true)));
+        s.append("+BIAS/DESCRIPTION\n");
+        BiConsumer<String, Object> put = (name, value) -> s.append(String.format(" %-39s %s%n", name, value));
+        if (chance(2)) put.accept("OBSERVATION_SAMPLING", String.format("%12d", chance(4) ? -1 : 30));
+        if (chance(2)) put.accept("PARAMETER_SPACING", String.format("%12d", chance(4) ? -1 : 86400));
+        put.accept("DETERMINATION_METHOD", "COMBINED_ANALYSIS");
+        if (chance(2)) put.accept("BIAS_MODE", pick(new String[] {"ABSOLUTE", "RELATIVE"}));
+        if (!chance(4)) put.accept("TIME_SYSTEM", pick(new String[] {"G", "R", "E", "C", "J", "I", "S", "UTC", "TAI"}));
+        s.append("-BIAS/DESCRIPTION\n+BIAS/SOLUTION\n");
+        for (int n = R.nextInt(1, 12); n > 0; n--) {
+            String system = pick(new String[] {"G", "R", "E", "C", "J", "I", "S"}), station = chance(3) ? "STA" + n + "00XYZ" : "";
+            boolean differential = R.nextBoolean(), phase = R.nextBoolean();
+            String signal = pick(phase ? new String[] {"L1C", "L2W", "L5Q"} : new String[] {"C1C", "C1W", "C5Q"}), other = differential ? pick(phase ? new String[] {"L2C", "L7X"} : new String[] {"C2W", "C7X", "L2L"}) : "";
+            String unit = pick(phase ? new String[] {"cyc", "mcyc"} : new String[] {"ns", "ps", "s", "ms"});
+            for (String[] span : spans(R.nextInt(1, 5), true))
+                s.append(String.format(Locale.US, " %s  %4s %-3s %-9s %-4s %-4s %s %s %-4s %21.15f %11.4f%n", differential ? "DSB" : "OSB", station.isEmpty() ? system + "0" + (10 + n) : "", station.isEmpty() ? system + String.format("%02d", n) : system, station, signal, other, span[0], span[1], unit, R.nextDouble(-99, 99), 0.01));
+        }
+        return s.append("-BIAS/SOLUTION\n%=ENDBIA\n").toString();
     }
 
     static final class Biases {
@@ -774,6 +1067,17 @@ public final class GnssFilesParity {
         if (outcome[1] == 0) failures++;
     }
 
+    static <T> T pick(T[] all) { return all[R.nextInt(all.length)]; }
+
+    static <T> void random(Kind<T> kind, String what, Supplier<String> text, int count) {
+        int[] outcome = new int[3];
+        for (int i = 0; i < count; i++) outcome[both(kind, what + " " + i, text.get(), true)]++;
+        // these have nothing that is not supported, and no list of scaled types that Orekit does not apply
+        if (alone.keySet().stream().anyMatch(r -> r.contains("scale factor")) || outcome[2] > 0 && (what.contains("station") || what.contains("bias"))) fail(what + ", refused by Rust only: " + alone);
+        report(what + ", " + outcome[1] + " read, " + outcome[0] + " refused by both, " + outcome[2] + " by Rust only");
+        if (outcome[1] == 0) failures++;
+    }
+
     static final String[] SYMBOLS = {" ", " ", "0", "9", "1", "-", ".", "D", "E", "x", "\t", "\u00e9", "G", "R", "+", "N", "d", ">", "&", "M", "L", "/"};
 
     /** The start of a file, as long as allowed, that both sides read; null if there is none. */
@@ -908,46 +1212,76 @@ public final class GnssFilesParity {
         ctx = new RustContext(Setup.orekitData());
         GPS = DataContext.getDefault().getTimeScales().getGPS();
         int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 60;
-        if (args.length > 1) R = new SplittableRandom(Long.parseLong(args[1]));
+        // after the number of rounds either a seed, or the names of the kinds of files, for those alone
+        if (args.length > 1 && Character.isDigit(args[1].charAt(0))) R = new SplittableRandom(Long.parseLong(args[1]));
+        Predicate<String> wanted = kind -> args.length < 2 || Character.isDigit(args[1].charAt(0)) || List.of(args[1].split(",")).contains(kind);
         Kind<RinexObservation> observations = new Kind<>(RustGnssFiles.Kind.OBSERVATIONS, Observations::java, Observations::compare);
         List<Path> observed = find("**{.[0-9][0-9]o,.[0-9][0-9]d,.[0-9][0-9]o.Z,.[0-9][0-9]d.Z,.crx,.crx.gz}");
-        files(observations, "observation files", observed);
-        for (Path file : observed) {
-            String text = text(file);
-            if (!compact(text)) continue;
-            byte[] want = null, got = null;
-            try { want = Observations.plain(text).getBytes(StandardCharsets.UTF_8); } catch (RuntimeException e) { }
-            try { got = RustGnssFiles.uncompress(text.getBytes(StandardCharsets.UTF_8)); } catch (IOException e) { }
-            compared += want == null ? 1 : want.length;
-            if (!Arrays.equals(want, got)) { context = file.getFileName().toString(); fail("uncompressed text"); };
+        if (wanted.test("observations")) {
+            files(observations, "observation files", observed);
+            List<String> texts = new ArrayList<>(), names = new ArrayList<>();
+            int uncompressed = 0;
+            for (Path file : observed) { texts.add(text(file)); names.add(file.getFileName().toString()); }
+            for (int i = 0; i < 10 * rounds; i++) { texts.add(Observations.compressed(RinexWriterParity.randomObservations())); names.add("random compressed file " + i); }
+            for (int i = 0; i < texts.size(); i++) {
+                String text = texts.get(i);
+                if (!compact(text)) continue;
+                byte[] want = null, got = null;
+                try { want = Observations.plain(text).getBytes(StandardCharsets.UTF_8); } catch (RuntimeException e) { }
+                try { got = RustGnssFiles.uncompress(text.getBytes(StandardCharsets.UTF_8)); } catch (IOException e) {
+                    // where Orekit writes the epoch at a wrong place
+                    if (i >= observed.size() && e.getMessage().contains("a clock offset after an event record")) continue;
+                }
+                compared += want == null ? 1 : want.length;
+                if (!Arrays.equals(want, got)) { context = names.get(i); fail("uncompressed text"); }
+                if (i >= observed.size() && want != null) uncompressed++;
+            }
+            report("Hatanaka compressed files as text, " + uncompressed + " of " + 10 * rounds + " random ones read");
         }
-        report("Hatanaka compressed files as text");
-        for (Path file : observed) if (Files.size(file) < 2_000_000) Observations.combinations(file);
-        report("combinations of observations");
-        if (Observations.unknown > 0) System.out.println("     rows that Orekit cannot combine: " + Observations.unknown);
-        damaged(observations, "observation files", observed, rounds, 120);
-        Kind<RinexClock> clocks = new Kind<>(RustGnssFiles.Kind.CLOCKS, Clocks::java, Clocks::compare);
-        files(clocks, "clock files", find("gnss/clock/*"));
-        damaged(clocks, "clock files", find("gnss/clock/*"), 4 * rounds, 90);
-        spliced(find("gnss/clock/*"), 4 * rounds);
-        Kind<AntexLoader> antennas = new Kind<>(RustGnssFiles.Kind.ANTENNAS, Antennas::java, Antennas::compare);
-        files(antennas, "antenna files", find("antex/*"));
-        System.out.printf("     Orekit gave an antenna that is not valid at %d of %d dates%n", Antennas.invalid, Antennas.looked);
-        damaged(antennas, "antenna files", find("antex/*"), 4 * rounds, 900);
-        Kind<Sinex> stations = new Kind<>(RustGnssFiles.Kind.STATIONS, Stations::java, Stations::compare);
-        List<Path> sinex = Stream.of("sinex/*.{snx,SNX}", "orbit-determination/**.snx").flatMap(p -> { try { return find(p).stream(); } catch (IOException e) { throw new UncheckedIOException(e); } }).toList();
-        files(stations, "station files", sinex);
-        System.out.println("     " + Stations.histories + " of them with Earth orientation");
-        System.out.printf("     at %,d dates, Orekit gave an eccentricity or antenna that is not valid at %d, and none though there is one at %d%n", Stations.looked, Stations.invalid, Stations.missing);
-        damaged(stations, "station files", sinex, 2 * rounds, 400);
-        joined(stations, "joined station files", sinex, 4 * rounds);
-        ends(stations, sinex);
-        Kind<SinexBias> biases = new Kind<>(RustGnssFiles.Kind.BIASES, Biases::java, Biases::compare);
-        List<Path> biased = find("sinex/*.{bia,BSX}");
-        files(biases, "bias files", biased);
-        damaged(biases, "bias files", biased, 4 * rounds, 400);
-        joined(biases, "joined bias files", biased, 4 * rounds);
-        speed();
+        if (wanted.test("combinations")) {
+            for (Path file : observed) if (Files.size(file) < 2_000_000) Observations.combinations(file.getFileName().toString(), text(file));
+            Observations.allTypes(observations);
+            report("combinations of observations");
+            if (Observations.unknown > 0) System.out.println("     rows that Orekit cannot combine: " + Observations.unknown);
+        }
+        if (wanted.test("observations")) {
+            damaged(observations, "observation files", observed, rounds, 120);
+            random(observations, "random observation files", RinexWriterParity::randomObservations, 10 * rounds);
+        }
+        if (wanted.test("clocks")) {
+            Kind<RinexClock> clocks = new Kind<>(RustGnssFiles.Kind.CLOCKS, Clocks::java, Clocks::compare);
+            files(clocks, "clock files", find("gnss/clock/*"));
+            damaged(clocks, "clock files", find("gnss/clock/*"), 4 * rounds, 90);
+            spliced(find("gnss/clock/*"), 4 * rounds);
+            random(clocks, "random clock files", RinexWriterParity::randomClocks, 40 * rounds);
+        }
+        if (wanted.test("antennas")) {
+            Kind<AntexLoader> antennas = new Kind<>(RustGnssFiles.Kind.ANTENNAS, Antennas::java, Antennas::compare);
+            files(antennas, "antenna files", find("antex/*"));
+            System.out.printf("     Orekit gave an antenna that is not valid at %d of %d dates%n", Antennas.invalid, Antennas.looked);
+            damaged(antennas, "antenna files", find("antex/*"), 4 * rounds, 900);
+            random(antennas, "random antenna files", Antennas::random, 20 * rounds);
+        }
+        if (wanted.test("stations")) {
+            Kind<Sinex> stations = new Kind<>(RustGnssFiles.Kind.STATIONS, Stations::java, Stations::compare);
+            List<Path> sinex = Stream.of("sinex/*.{snx,SNX}", "orbit-determination/**.snx").flatMap(p -> { try { return find(p).stream(); } catch (IOException e) { throw new UncheckedIOException(e); } }).toList();
+            files(stations, "station files", sinex);
+            System.out.println("     " + Stations.histories + " of them with Earth orientation");
+            System.out.printf("     at %,d dates, Orekit gave an eccentricity or antenna that is not valid at %d, and none though there is one at %d%n", Stations.looked, Stations.invalid, Stations.missing);
+            damaged(stations, "station files", sinex, 2 * rounds, 400);
+            joined(stations, "joined station files", sinex, 4 * rounds);
+            ends(stations, sinex);
+            random(stations, "random station files", GnssFilesParity::randomStations, 20 * rounds);
+        }
+        if (wanted.test("biases")) {
+            Kind<SinexBias> biases = new Kind<>(RustGnssFiles.Kind.BIASES, Biases::java, Biases::compare);
+            List<Path> biased = find("sinex/*.{bia,BSX}");
+            files(biases, "bias files", biased);
+            damaged(biases, "bias files", biased, 4 * rounds, 400);
+            joined(biases, "joined bias files", biased, 4 * rounds);
+            random(biases, "random bias files", GnssFilesParity::randomBiases, 20 * rounds);
+        }
+        if (args.length < 2) speed();
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -1,15 +1,21 @@
 //! Motion without a central body, or in the frame of any body: what Orekit does with `AbsolutePVCoordinates` and no orbit type.
+mod seen;
 mod shooting;
+mod varied;
+pub use seen::Seen;
 pub use shooting::{Arc, Patch, Shooting};
 
 use super::partials::{Along, EpochVariation};
 use super::{integrate, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
+use crate::attitude::Attitude;
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
+use crate::events::Watching;
+use crate::forces::Force;
 use crate::frames::{Chain, FullTransform};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::three_body::restricted;
 use crate::tides::Tides;
 use crate::time::Epoch;
@@ -50,16 +56,68 @@ pub struct Free<'a> {
 }
 
 impl<'a> Free<'a> {
-    /// `others` are forces near the Earth, of which `mu` is only used for relativity. They need the frame to be GCRF, and cannot be maneuvers or less
-    /// common forces.
+    /// `others` are forces near the Earth, of which `mu` is only used for relativity. They need the frame to be GCRF, except for maneuvers,
+    /// engines, empirical accelerations and sunlight among the less common forces.
     pub fn new(ephemeris: &'a Ephemeris, frame: BodyFrame, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, &'static str> {
         let near_earth = others.gravity.is_some() || others.bodies.is_some_and(|(_, b)| !b.is_empty()) || others.relativity || others.sunlight.is_some() || others.drag.is_some() || others.tides.is_some();
-        if others.more.is_some() || others.maneuvers.is_some() { return Err("maneuvers and less common forces need an orbit"); }
+        if others.more.is_some_and(|m| !m.forces.iter().all(Force::anywhere)) && frame != BodyFrame::GCRF { return Err("most less common forces need GCRF"); }
         if near_earth && frame != BodyFrame::GCRF { return Err("forces near the Earth need GCRF"); }
         if pulls.iter().any(|p| matches!(p, Pull::Inertial(from) if !from.is_inertial())) { return Err("inertial forces need an inertial frame to refer to"); }
         if !frame.is_inertial() && !pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) { return Err("a frame that is not inertial needs inertial forces"); }
-        Ok(Self { ephemeris, frame, pulls, others, central, stop: None, tides: None })
+        let mut free = Self { ephemeris, frame, pulls, others, central, stop: None, tides: None };
+        free.set_laws(BodyFrame::GCRF)?;
+        Ok(free)
     }
+
+    /// Sets the frame in which attitude laws are given, which is GCRF at first. Local axes need an inertial one, and laws that look at the Earth need GCRF.
+    pub fn set_laws(&mut self, laws: BodyFrame) -> Result<(), &'static str> {
+        let seen = Seen { ephemeris: self.ephemeris, frame: self.frame, laws };
+        let all = self.others.maneuvers.iter().flat_map(|m| m.burns.iter().map(|b| &b.attitude).chain(m.impulses.iter().map(|i| &i.attitude)));
+        let more = self.others.more.iter().flat_map(|m| m.forces.iter().filter_map(Force::law).chain([&m.scene.attitude]));
+        if !all.into_iter().chain(more).all(|law| seen.fits(law)) { return Err("the attitudes do not fit their frame"); }
+        self.others.seen = Some(seen);
+        Ok(())
+    }
+
+    /// Whether Orekit's derivatives are known here; `whole` if it finds attitudes with their rates.
+    fn differentiable(&self, whole: bool) -> bool {
+        let forces = || self.others.more.iter().flat_map(|m| &m.forces);
+        let known = |law: &Attitude| self.others.seen.is_none_or(|seen| seen.differentiable(law));
+        // at the edge of a shadow too it takes the rates of the satellite's own attitude, and those of the point below from five positions, since the state has no acceleration
+        let rates = whole || forces().any(|f| f.has_edge(self.frame));
+        let own = |law: &Attitude| known(law) && !(rates && matches!(law, Attitude::Nadir(_)));
+        self.others.maneuvers.is_none_or(|m| m.burns.iter().all(|b| if b.own { own(&b.attitude) } else { known(&b.attitude) }))
+            && self.others.more.is_none_or(|m| m.differentiable() && (!m.oriented() || own(&m.scene.attitude)))
+            && forces().all(|f| match f {
+                // Orekit asks for an orbit
+                Force::Empirical(_) => f.law().is_none(),
+                // the edge of the shadow needs the motion of the Sun, which is not known here along axes that turn
+                Force::Light(l) if l.shadow.is_round() => self.frame.is_still(),
+                _ => f.law().is_none_or(known),
+            })
+    }
+
+    /// The attitude law of the satellite itself, if a force or an engine goes by it.
+    fn law(&self) -> Option<&Attitude> {
+        self.others.more.map(|m| &m.scene.attitude).or_else(|| self.others.maneuvers.iter().flat_map(|m| &m.burns).find(|b| b.own).map(|b| &b.attitude))
+    }
+
+    /// Whether axes that follow the orbit have no direction at a state, for example in a motion straight away from the centre.
+    fn unturned(&self, date: Epoch, p: Vector3, v: Vector3) -> bool {
+        let (Some(seen), Some(law @ Attitude::Local(..))) = (self.others.seen, self.law()) else { return false };
+        seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan()
+    }
+
+    /// Whether Orekit cannot differentiate the attitude of the satellite at a position, which it does for all forces but those that go by the position
+    /// alone, and always for derivatives by the date of the start (`whole`).
+    pub(super) fn undifferentiable(&self, p: Vector3, whole: bool) -> bool {
+        let (Some(seen), Some(law)) = (self.others.seen, self.law()) else { return false };
+        seen.over_pole(law, p) && (whole || self.others.maneuvers.is_some_and(|m| !m.burns.is_empty()) || self.others.drag.is_some() || self.others.sunlight.is_some() || self.others.relativity
+            || self.pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) || self.others.more.is_some_and(|m| !m.forces.iter().all(Force::by_position)))
+    }
+
+    /// Whether detectors can watch this motion.
+    pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen)) }
 
     pub(super) fn derivative_along(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along) -> State {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
@@ -123,7 +181,7 @@ impl<'a> Free<'a> {
                 a = a + p.scale(-mu / (r2 * r2.sqrt()));
             }
         }
-        [y[3], y[4], y[5], a.x, a.y, a.z, 0.0]
+        [y[3], y[4], y[5], a.x, a.y, a.z, self.others.mass_rate(date, work)]
     }
 }
 
@@ -148,37 +206,77 @@ fn third_body_epoch(p: Vector3, body: Vector3, velocity: Vector3, gm: f64) -> [f
     a.0.map(|a| a.d[0] * velocity.x + a.d[1] * velocity.y + a.d[2] * velocity.z)
 }
 
+/// The options that all ways to follow such a motion have.
+type Watched<'w, 'a> = Option<&'w mut Watching<'a>>;
+
 /// Follows a state (m, m/s, kg) in the frame of the motion from `start` to `end`. `output` gets the index and state for each date in `wanted`, which must go from `start` towards `end`.
-pub fn propagate_free(free: &Free, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
+pub fn propagate_free(free: &Free, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State)) -> Result<Outcome<7>, Failure> {
+    propagate_free_watching(free, start, state, end, steps, wanted, output, None)
+}
+
+/// The same while detectors look for events, which may stop the motion; what they find is left in `watching`. Their attitude is given in the frame of the laws. The result counts events of impulses first,
+/// then those of the detectors and then the plane.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_free_watching<'a>(free: &'a Free<'a>, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State), watching: Watched<'_, 'a>)
+    -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
-    let mut motion = Motion::free(free, start, end >= start)?;
-    integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y))
+    let mut motion = Motion::free(free, start, end >= start, state, watching)?;
+    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
+    if motion.lost() { return Err(Failure::Singular); }
+    if let (Ok(o), Some(w)) = (&outcome, motion.watching) { w.end(o.t); }
+    outcome
 }
 
 /// The same with derivatives with respect to the state at the start and to at most 16 parameters.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_with_partials(free: &Free, start: Epoch, state: &State, parameters: &[Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
-    super::partials::run_free(Motion::free(free, start, end >= start)?, state, parameters, end.since(start), steps, wanted, output, last)
+    propagate_free_watching_with_partials(free, start, state, parameters, end, steps, wanted, output, last, None)
+}
+
+/// The same while detectors look for events.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_free_watching_with_partials<'a>(free: &'a Free<'a>, start: Epoch, state: &State, parameters: &'a [Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), watching: Watched<'_, 'a>) -> Result<Outcome<7>, Failure> {
+    if !free.differentiable(false) { return Err(Failure::NoDerivatives); }
+    super::partials::run_free(Motion::free(free, start, end >= start, state, watching)?, state, parameters, end.since(start), steps, wanted, output, last)
 }
 
 /// The same with derivatives with respect to the state at the start, by rows after the state, and then to the date of the start, as `EpochDerivativesEquations` has them: only the
 /// motion of the bodies in [`Pull::Third`] counts for the date.
-pub fn propagate_free_with_epoch(free: &Free, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &[f64; 49]))
+pub fn propagate_free_with_epoch(free: &Free, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &[f64; 49]))
     -> Result<Outcome<49>, Failure> {
+    propagate_free_watching_with_epoch(free, start, state, end, steps, wanted, output, None)
+}
+
+/// The same while detectors look for events.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &[f64; 49]),
+    watching: Watched<'_, 'a>) -> Result<Outcome<49>, Failure> {
+    if !free.differentiable(true) { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     // Orekit solves equations for this matrix, and they give zeros with a minus sign
     let y: [f64; 49] = from_fn(|i| if i < 7 { state[i] } else if i >= 43 { 0.0 } else if (i - 7).is_multiple_of(7) { 1.0 } else { -0.0 });
     let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; 49], relative: [0.0; 49] };
     limits.absolute[..7].copy_from_slice(&steps.absolute);
     limits.relative[..7].copy_from_slice(&steps.relative);
-    integrate(&mut EpochVariation::new(Motion::free(free, start, end >= start)?), &y, end.since(start), &limits, &wanted, |i, y, _| output(i, y))
+    let mut variation = EpochVariation::new(Motion::free(free, start, end >= start, state, watching)?);
+    let outcome = integrate(&mut variation, &y, end.since(start), &limits, &wanted, |i, y, _| output(i, y));
+    let motion = variation.motion;
+    if motion.lost() { return Err(Failure::Singular); }
+    if let (Ok(o), Some(w)) = (&outcome, motion.watching) { w.end(o.t); }
+    outcome
 }
 
-impl<'a> Motion<'a, 'a> {
-    fn free(free: &'a Free<'a>, start: Epoch, forward: bool) -> Result<Self, Failure> {
-        let mut motion = Self::new(&free.others, Variables::Cartesian, start, forward, None)?;
+impl<'a, 'w> Motion<'a, 'w> {
+    fn free(free: &'a Free<'a>, start: Epoch, forward: bool, state: &State, mut watching: Watched<'w, 'a>) -> Result<Self, Failure> {
+        if let (Some(w), Some(seen)) = (&mut watching, free.others.seen) {
+            w.within(seen).map_err(|_| Failure::Singular)?;
+            w.begin(f64::NAN, start, forward);
+        }
+        let mut motion = Self::new(&free.others, Variables::Cartesian, start, forward, watching)?;
         motion.free = Some(free);
+        motion.begin(state);
         Ok(motion)
     }
 }
@@ -196,5 +294,31 @@ mod tests {
         let steps = Steps { min: 1e-3, max: 100.0, absolute: [1e-3; 7], relative: [0.0; 7] };
         let end = propagate_free(&free, Epoch::J2000, &[1.0, -500.0, 0.0, 2.0, 10.0, 0.0, 5.0], Epoch::J2000.shifted(1000.0), &steps, &[], |_, _| ()).unwrap();
         assert!((end.t - 50.0).abs() < 1e-8 && (end.y[0] - 101.0).abs() < 1e-7);
+    }
+
+    #[test]
+    fn attitudes_must_fit_their_frame() {
+        use crate::attitude::Attitude;
+        use crate::bodies::{BodyAxes, Center};
+        use crate::ellipsoid::Ellipsoid;
+        use crate::frames::{Conventions, Earth, Eop};
+        use crate::lof::Lof;
+        use crate::math::Rotation;
+        use crate::propagation::{Burn, Cost, Maneuvers};
+        use crate::time::Utc;
+        let ephemeris = Ephemeris::parse(&file(3, 1, 1), &[], None).unwrap();
+        let utc = Utc::parse_tai_utc_dat(" 1999 JAN  1 =JD 2451179.5  TAI-UTC=  32.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
+        let turning = BodyFrame::new(Center::Moon, BodyAxes::Fixed);
+        let fits = |attitude: Attitude, laws: BodyFrame| {
+            let burn = Burn::new(Epoch::J2000, 1.0, 1.0, 300.0, Vector3::new(1.0, 0.0, 0.0), Cost::Norm, attitude);
+            let maneuvers = Maneuvers { burns: vec![burn], impulses: vec![], earth: &earth };
+            let mut free = Free::new(&ephemeris, turning, vec![Pull::Inertial(BodyFrame::GCRF)], Forces { maneuvers: Some(&maneuvers), ..Forces::default() }, None).unwrap();
+            free.set_laws(laws).is_ok()
+        };
+        let local = Attitude::Local(Lof::from_name("QSW").unwrap(), Rotation::IDENTITY);
+        assert!(fits(Attitude::Fixed(Rotation::IDENTITY), turning) && fits(local, BodyFrame::GCRF) && !fits(local, turning));
+        let nadir = Attitude::Nadir(Ellipsoid { radius: 6378137.0, flattening: 1.0 / 298.257 });
+        assert!(fits(nadir, BodyFrame::GCRF) && !fits(nadir, BodyFrame::new(Center::Moon, BodyAxes::Icrf)));
     }
 }

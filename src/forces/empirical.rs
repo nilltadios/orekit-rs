@@ -52,7 +52,7 @@ impl Empirical {
         let direction = match &self.direction {
             Direction::Inertial(u) => *u,
             Direction::Satellite(u) => s.attitude.apply_inverse(*u),
-            Direction::Following(u, law) => law.rotation(s.p, s.v, || earth).apply_inverse(*u),
+            Direction::Following(u, law) => s.turned(law, earth).apply_inverse(*u),
         };
         direction.scale(self.sizes.at(s.date).at(s.date))
     }

@@ -8,7 +8,7 @@ use crate::time::Epoch;
 
 #[derive(Clone, Debug)]
 pub struct Fit {
-    /// Position, velocity and mass of each satellite at the date of its first guess.
+    /// Position, velocity and mass of each satellite at the date of its first guess, or elements and mass.
     pub states: Vec<State>,
     /// Parameters of the forces in the order in which they first appear, and numbers of the observations, as far as they were looked for.
     pub parameters: Vec<f64>,
@@ -17,9 +17,9 @@ pub struct Fit {
     pub estimates: Vec<[f64; 6]>, pub residuals: Vec<[f64; 6]>,
     /// Which observations are left out as outliers.
     pub left_out: Vec<bool>,
-    /// Root mean square of the residuals of the others.
+    /// Root mean square of the residuals of the others. As in Orekit their number is that of the orbits that were tried last, even if the ones before were better (F288 in docs/UPSTREAM-FINDINGS.md).
     pub rms: f64,
-    /// Covariance of the coordinates that were looked for and the parameters; `None` if the measurements do not determine them all.
+    /// Covariance of the coordinates or elements that were looked for and the parameters; `None` if the measurements do not determine them all.
     pub covariance: Option<Vec<Vec<f64>>>,
 }
 
@@ -40,14 +40,81 @@ const SINGULAR: f64 = 1e-11;
 pub fn fit(sought: &[Sought], measurements: &[Measurement], method: Method, limits: Limits) -> Result<Fit, Unfit> {
     let (places, unknowns) = Places::new(sought);
     places.have(measurements)?;
+    search(Several { places, measurements }, unknowns, sought[0].start, measurements, method, limits)
+}
+
+/// How to propagate orbits past the measurements.
+pub(super) trait Way {
+    /// Goes from the start to the first of the `ends` and then to the other, and shows the measurements in this order, with the dates when the signals were at the satellites. Shows `None` where a signal cannot be followed.
+    fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Option<Sight>)) -> Result<(), Unfit>;
+    /// The orbits and the other numbers among the values of the unknowns.
+    fn split(&self, values: Vec<f64>) -> (Vec<State>, Vec<f64>);
+}
+
+/// What the parts of a measurement should be.
+pub(super) struct Sight<'s> {
+    /// When the signal was at the first satellite.
+    pub when: Epoch,
+    pub values: Vec<[f64; 6]>,
+    /// Calls its last argument with the derivatives of a number of a part with respect to unknowns, all of which count if one comes twice.
+    pub partials: &'s dyn Fn(usize, usize, &mut dyn FnMut(usize, f64)),
+}
+
+/// Satellites with numerical propagation. Each goes its own way, so one can follow them one after the other.
+struct Several<'a> { places: Places<'a>, measurements: &'a [Measurement<'a>] }
+
+impl Way for Several<'_> {
+    fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Option<Sight>)) -> Result<(), Unfit> {
+        let (places, others) = (&self.places, &values[self.places.known..]);
+        let involved: Vec<Vec<usize>> = next.iter().map(|n| self.measurements[n.1].satellites()).collect();
+        let mut pictures = Vec::with_capacity(places.sought.len());
+        for (k, s) in places.sought.iter().enumerate() {
+            let dates: Vec<Epoch> = next.iter().zip(&involved).filter(|(_, of)| of.contains(&k)).map(|(n, _)| n.0).collect();
+            let mut seen = Vec::with_capacity(dates.len());
+            if !dates.is_empty() {
+                let (state, coefficients) = (places.state(k, values, s.state), places.coefficients(k, values));
+                let changed = s.model.changed(&coefficients);
+                follow(&s.model.forces(&changed), s.model.parameters, s.start, &state, ends, &s.model.steps(&state), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())))
+                    .map_err(Unfit::Propagation)?;
+            }
+            pictures.push(seen.into_iter());
+        }
+        for (n, (&(_, i), of)) in next.iter().zip(&involved).enumerate() {
+            let m = &self.measurements[i];
+            let at: Vec<(usize, Picture)> = of.iter().filter_map(|&k| Some((k, pictures[k].next()?))).collect();
+            let of = |k: usize| at.iter().find(|p| p.0 == k).map(|(_, p)| (p.date, &p.state, &p.slope)).expect("each satellite of a measurement is followed to its date");
+            let Some(estimates) = places.estimates(m, others, of) else { see(n, None); continue };
+            let partials = |p: usize, j: usize, tell: &mut dyn FnMut(usize, f64)| {
+                let (o, estimate) = (&m.parts()[p], &estimates[p]);
+                for (k, picture) in &at {
+                    let Some(estimate) = about(o, estimate, *k) else { continue };
+                    for (c, i) in places.coordinates(*k) { tell(i, estimate.along(j, picture.matrix.map(|row| row[c]), picture.rate.map(|row| row[c]))); }
+                    for (place, column) in places.parameters(*k).iter().zip(&picture.columns) { tell(place.value, estimate.along(j, column[0], column[1])); }
+                }
+                for i in places.known..places.count { tell(i, estimate.0.by_number(o, j, i - places.known)); }
+            };
+            see(n, Some(Sight { when: estimates[0].0.when(at[0].1.date), values: estimates.iter().map(|e| e.0.value).collect(), partials: &partials }));
+        }
+        Ok(())
+    }
+
+    fn split(&self, mut values: Vec<f64>) -> (Vec<State>, Vec<f64>) {
+        let states = self.places.sought.iter().enumerate().map(|(k, s)| self.places.state(k, &values, s.state)).collect();
+        (states, values.split_off(self.places.orbits))
+    }
+}
+
+/// See [`fit`]; `start` is the date of the first orbit.
+pub(super) fn search<W: Way>(way: W, unknowns: Vec<Guess>, start: Epoch, measurements: &[Measurement], method: Method, limits: Limits) -> Result<Fit, Unfit> {
     let mut order: Vec<usize> = (0..measurements.len()).collect();
     order.sort_by_key(|&i| measurements[i].date());
-    let distance = |i: usize| sought[0].start.since(measurements[i].date()).abs();
-    let forward = distance(order[0]) <= distance(order[order.len() - 1]);
+    let (&earliest, &latest) = order.first().zip(order.last()).ok_or(Unfit::NoMeasurements)?;
+    let distance = |i: usize| start.since(measurements[i].date()).abs();
+    let forward = distance(earliest) <= distance(latest);
     let mut point: Vec<f64> = unknowns.iter().map(|u| u.start).collect();
     let mut first = vec![0];
     for m in measurements { first.push(first[first.len() - 1] + m.parts().len()); }
-    let mut batch = Batch { places, measurements, first, unknowns, forward, order, light: vec![0.0; measurements.len()] };
+    let mut batch = Batch { way, measurements, first, unknowns, forward, order, light: vec![0.0; measurements.len()], used: 0 };
     let converged = |before: &[f64], now: &[f64]| now.iter().zip(before).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= limits.threshold;
     if method == Method::LevenbergMarquardt {
         let optimum = minimize(&point, Rule { iterations: limits.iterations, evaluations: limits.evaluations, one_matrix: true }, |iteration, point| batch.evaluate(iteration, point), |a, b| converged(&a.point, &b.point))?;
@@ -66,8 +133,8 @@ pub fn fit(sought: &[Sought], measurements: &[Measurement], method: Method, limi
     Err(Unfit::TooManyIterations)
 }
 
-struct Batch<'a> {
-    places: Places<'a>, measurements: &'a [Measurement<'a>],
+struct Batch<'a, W> {
+    way: W, measurements: &'a [Measurement<'a>],
     /// How many observations there are before each measurement.
     first: Vec<usize>,
     unknowns: Vec<Guess>,
@@ -76,56 +143,42 @@ struct Batch<'a> {
     order: Vec<usize>,
     /// How long before each measurement the signal was at its first satellite (s), by the last evaluation.
     light: Vec<f64>,
+    /// How many numbers of observations the last evaluation did not leave out.
+    used: usize,
 }
 
 /// Which value of which observation each residual belongs to, in the order in which they are met; which observations are left out; and what they should be.
-struct Seen { rows: Vec<(usize, usize)>, left_out: Vec<bool>, estimates: Vec<[f64; 6]> }
-type Evaluation = Sample<Seen>;
+struct Notes { rows: Vec<(usize, usize)>, left_out: Vec<bool>, estimates: Vec<[f64; 6]> }
+type Evaluation = Sample<Notes>;
 
-impl Batch<'_> {
+impl<W: Way> Batch<'_, W> {
     fn values(&self, point: &[f64]) -> Vec<f64> { point.iter().zip(&self.unknowns).map(|(p, u)| u.at(*p)).collect() }
 
     fn evaluate(&mut self, iteration: usize, scaled: &[f64]) -> Result<Evaluation, Unfit> {
         // Orekit turns scaled values into real ones, back, and once more
         let point: Vec<f64> = scaled.iter().zip(&self.unknowns).map(|(p, u)| rounded(*p, u)).collect();
         let values = self.values(&point);
-        let (places, measurements) = (&self.places, self.measurements);
+        let Self { way, measurements, first, unknowns, light, .. } = self;
 
         // the orbits are wanted when the signals were at the satellites, as far as that is known
-        let mut next: Vec<(Epoch, usize)> = self.order.iter().map(|&i| (measurements[i].date().shifted(-self.light[i]), i)).collect();
+        let mut next: Vec<(Epoch, usize)> = self.order.iter().map(|&i| (measurements[i].date().shifted(-light[i]), i)).collect();
         next.sort_by_key(|n| n.0);
         let ends = [next[0].0.shifted(-1.0), next[next.len() - 1].0.shifted(1.0)];
         let ends = if self.forward { ends } else { next.reverse(); [ends[1], ends[0]] };
 
-        // each satellite goes its own way, so one can follow them one after the other
-        let involved: Vec<Vec<usize>> = next.iter().map(|n| measurements[n.1].satellites()).collect();
-        let mut pictures = Vec::with_capacity(places.sought.len());
-        for (k, s) in places.sought.iter().enumerate() {
-            let dates: Vec<Epoch> = next.iter().zip(&involved).filter(|(_, of)| of.contains(&k)).map(|(n, _)| n.0).collect();
-            let mut seen = Vec::with_capacity(dates.len());
-            if !dates.is_empty() {
-                let (state, coefficients) = (places.state(k, &values, s.state), places.coefficients(k, &values));
-                let changed = s.model.changed(&coefficients);
-                follow(&s.model.forces(&changed), s.model.parameters, s.start, &state, ends, &s.model.steps(&state), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())))
-                    .map_err(Unfit::Propagation)?;
-            }
-            pictures.push(seen.into_iter());
-        }
-
-        let (count, others) = (self.first[measurements.len()], &values[places.known..]);
-        let seen = Seen { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
-        let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: seen };
-        for (&(_, i), of) in next.iter().zip(&involved) {
-            let (m, first) = (&measurements[i], self.first[i]);
-            let at: Vec<(usize, Picture)> = of.iter().filter_map(|&k| Some((k, pictures[k].next()?))).collect();
-            let of = |k: usize| at.iter().find(|p| p.0 == k).map(|(_, p)| (p.date, &p.state, &p.slope)).expect("each satellite of a measurement is followed to its date");
-            let estimates = places.estimates(m, others, of).ok_or(Unfit::Measurement(first))?;
-            self.light[i] = m.date().since(estimates[0].0.when(at[0].1.date));
+        let count = first[measurements.len()];
+        let notes = Notes { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
+        let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: notes };
+        let mut lost = None;
+        way.follow(&values, ends, &next, &mut |n, sight| {
+            let i = next[n].1;
+            let (m, first) = (&measurements[i], first[i]);
+            let Some(sight) = sight else { lost = lost.or(Some(first)); return };
+            light[i] = m.date().since(sight.when);
             let numbers = m.numbers();
-            let value: Vec<f64> = m.rows().map(|(p, j)| estimates[p].0.value[j]).collect();
+            let value: Vec<f64> = m.rows().map(|(p, j)| sight.values[p][j]).collect();
             let out = numbers.is_outlier(&value, iteration, None);
             for (row, (p, j)) in m.rows().enumerate() {
-                let (o, estimate) = (&m.parts()[p], &estimates[p]);
                 e.more.left_out[first + p] = out;
                 e.more.estimates[first + p][j] = value[row];
                 e.more.rows.push((first + p, j));
@@ -134,33 +187,27 @@ impl Batch<'_> {
                     e.residuals.push(0.0);
                     continue;
                 }
-                let (weight, sigma) = (o.weight[j], numbers.sigma[row]);
+                let (weight, sigma, last) = (m.parts()[p].weight[j], numbers.sigma[row], e.residuals.len());
                 e.residuals.push(0.0 - weight * (value[row] - numbers.observed[row]) / sigma);
-                let entry = |partial: f64, i: usize| weight * partial / sigma * self.unknowns[i].scale;
-                let last = e.residuals.len() - 1;
-                for (k, picture) in &at {
-                    let Some(estimate) = about(o, estimate, *k) else { continue };
-                    for (c, i) in places.coordinates(*k) { e.columns[i][last] = entry(estimate.along(j, picture.matrix.map(|row| row[c]), picture.rate.map(|row| row[c])), i); }
-                    for (place, column) in places.parameters(*k).iter().zip(&picture.columns) { e.columns[place.value][last] += entry(estimate.along(j, column[0], column[1]), place.value); }
-                }
-                for i in places.known..places.count { e.columns[i][last] = entry(estimate.0.by_number(o, j, i - places.known), i); }
+                (sight.partials)(p, j, &mut |i, partial| e.columns[i][last] += weight * partial / sigma * unknowns[i].scale);
             }
-        }
-        Ok(e)
+        })?;
+        self.used = e.more.rows.iter().filter(|r| !e.more.left_out[r.0]).count();
+        lost.map_or(Ok(e), |i| Err(Unfit::Measurement(i)))
     }
 
     fn finish(&self, e: Evaluation, iterations: usize) -> Fit {
         let values = self.values(&e.point);
-        let Seen { rows, left_out, estimates } = e.more;
+        let Notes { rows, left_out, estimates } = e.more;
         let mut residuals = vec![[f64::NAN; 6]; left_out.len()];
-        for (&(i, j), r) in rows.iter().zip(&e.residuals) { residuals[i][j] = if left_out[i] { f64::NAN } else { -r }; }
+        for (&(i, j), r) in rows.iter().zip(&e.residuals) { residuals[i][j] = if left_out[i] { f64::NAN } else { 0.0 - r }; }
         let sum = e.residuals.iter().fold(0.0, |sum, r| sum + r * r);
-        let used = rows.iter().filter(|r| !left_out[r.0]).count();
         let mut covariance = identity(values.len());
         let determined = solve(&mut normal(&e.columns), &mut covariance, SINGULAR);
         for (row, a) in covariance.iter_mut().zip(&self.unknowns) { for (c, b) in row.iter_mut().zip(&self.unknowns) { *c *= a.scale * b.scale; } }
-        Fit { states: self.places.sought.iter().enumerate().map(|(k, s)| self.places.state(k, &values, s.state)).collect(), parameters: values[self.places.orbits..].to_vec(), iterations, estimates, residuals,
-            rms: (sum / used as f64).sqrt(), left_out, covariance: determined.then_some(covariance) }
+        let (states, parameters) = self.way.split(values);
+        Fit { states, parameters, iterations, estimates, residuals,
+            rms: (sum / self.used as f64).sqrt(), left_out, covariance: determined.then_some(covariance) }
     }
 }
 
@@ -201,7 +248,7 @@ mod tests {
             let satellite = Satellite { date, position: Vector3::new(state[0], state[1], state[2]), velocity: Vector3::new(state[3], state[4], state[5]), acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT, elements: None };
             let observer = Observer::new(wgs84, 0.5, i as f64, 100.0);
             let [a, b] = measure(kind, &earth, &observer, &satellite, date).unwrap();
-            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; 16], corrections: Default::default(), outlier: None }
+            Observation { quantity: Quantity::FromStation(kind, observer), date, value: [a, b, 0.0, 0.0, 0.0, 0.0], sigma: [sigma; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
         }).collect();
         let guess = std::array::from_fn(|i| TRUE[i] + [900.0, -500.0, 700.0, 0.5, -0.8, 0.3, 0.0][i]);
         let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, parameters: &[], others: &[] };

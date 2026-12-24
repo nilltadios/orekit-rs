@@ -37,6 +37,8 @@ fn date(s: &str) -> Option<Epoch> {
     let int = |a: usize, b: usize| s.get(a..b)?.parse::<i32>().ok();
     let day = Date::new(int(0, 4)?, int(4, 6)?, int(6, 8)?)?;
     let (hour, minute) = if s.len() > 8 { (int(9, 11)?, int(11, 13)?) } else { (12, 0) };
+    // 60 minutes occur, but nothing after the end of the day
+    if hour * 60 + minute > 24 * 60 { return None; }
     Some(Scale::Tt.to_epoch(&DateTime { date: day, hour, minute, second: TimeOffset::ZERO }))
 }
 
@@ -44,7 +46,7 @@ impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.
     pub fn parse(text: &[u8], degree: usize, order: usize) -> Result<Self, String> {
         let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Vec::new() };
-        let (mut version, mut sigmas, mut in_header) = (1.0, None, true);
+        let (mut version, mut sigmas, mut in_header, mut empty) = (1.0, None, true, true);
         // which entry of `varying` holds a coefficient
         let mut slots = Vec::new();
         let mut rates: Vec<f64> = Vec::new();
@@ -55,13 +57,13 @@ impl GravityFile {
             let Some(&key) = tab.first() else { continue };
             let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, &mut slots) } else {
                 match key {
-                    "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut slots, &mut rates),
+                    "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => { empty = false; file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut slots, &mut rates) }
                     _ => Some(()),
                 }
             };
             ok.ok_or_else(|| format!("cannot read line {}: {}", i + 1, line.trim_end()))?;
         }
-        if in_header || sigmas.is_none() || file.constant.is_empty() || file.mu.is_nan() || file.radius.is_nan() {
+        if in_header || empty || sigmas.is_none() || file.constant.is_empty() || file.mu.is_nan() || file.radius.is_nan() {
             return Err("not a complete ICGEM gravity field file".into());
         }
         for n in 2..=file.degree {
@@ -77,10 +79,12 @@ impl GravityFile {
         let Some(&value) = tab.get(1) else { return Some(()) };
         match tab[0] {
             "format" => {
-                *version = value.strip_prefix("icgem")?.parse().ok()?;
+                let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+                *version = value.strip_prefix("icgem").filter(|v| v.split_once('.').is_some_and(|(a, b)| digits(a) && digits(b)))?.parse().ok()?;
                 if *version > 2.0 { return None; }
             }
             "product_type" if value != "gravity_field" => return None,
+            "tide_system" if !matches!(value, "zero_tide" | "tide_free" | "unknown") => return None,
             "norm" if value != "fully_normalized" => return None,
             "radius" => self.radius = number(value)?,
             "max_degree" => {
@@ -110,23 +114,28 @@ impl GravityFile {
             return Some(());
         }
         let extra = &tab[(5 + sigmas).min(tab.len())..];
-        let span = if version < 2.0 { None } else { Some((date(extra.first()?)?, date(extra.get(1)?)?)) };
+        let span = if version < 2.0 { None } else { Some((date(extra.first()?)?, date(extra.get(1)?)?)).filter(|(a, b)| a < b) };
+        if version >= 2.0 && (span.is_none() || tab[0] == "dot") { return None; }
         let start = span.map(|s| s.0);
         if tab[0] == "gfct" {
             if slots[i] == usize::MAX {
                 slots[i] = self.varying.len();
                 self.varying.push((i, Varying::default()));
-                self.constant[i] = [0.0; 2];
             }
+            self.constant[i] = [0.0; 2];
             let v = &mut self.varying[slots[i]].1;
             // one value at a time
             let overlaps = |t: &Term| match (t.span, span) { (Some(a), Some(b)) => a.0 < b.1 && b.0 < a.1, _ => true };
             if v.base.iter().any(overlaps) { return None; }
-            let reference = start.or(date(extra.first()?));
-            v.base.push(Term { cs, reference, span, rate: 0.0 });
+            // one date holds for a whole file without spans
+            let reference = match start { Some(start) => start, None => date(extra.first()?)? };
+            if start.is_none() && self.varying.iter().flat_map(|v| &v.1.base).any(|t| t.reference != Some(reference)) { return None; }
+            self.varying[slots[i]].1.base.push(Term { cs, reference: Some(reference), span, rate: 0.0 });
             return Some(());
         }
         let v = &mut self.varying.get_mut(slots[i])?.1;
+        // the rest changes values that must be there all the time
+        if let Some((mut at, end)) = span { while at < end { at = v.base.iter().find(|t| t.holds(at))?.span?.1; } }
         if tab[0] == "trnd" || tab[0] == "dot" {
             v.trend.push(Term { cs: cs.map(|x| x / JULIAN_YEAR), reference: None, span, rate: 0.0 });
             return Some(());

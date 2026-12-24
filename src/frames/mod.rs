@@ -16,6 +16,7 @@ mod interpolated;
 pub(crate) mod poisson;
 mod realizations;
 mod series;
+mod shift;
 mod tables;
 mod transform;
 mod varying;
@@ -28,6 +29,7 @@ pub use equinox::{gcrf_to_eme2000, gcrf_to_teme, teme_to_gcrf, teme_to_gcrf_stat
 pub use grid::{NutationGrid, TemeGrid};
 pub use interpolated::{Conditions, Grid, Interpolating, Shifting};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
+pub use shift::{Drift, EarthShift};
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
 pub(crate) use transform::between;
 

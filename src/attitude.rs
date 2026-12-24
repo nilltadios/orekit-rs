@@ -71,12 +71,12 @@ pub(crate) fn central(earth: &Ellipsoid, f: Vector3) -> Vector3 {
     f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar).norm())
 }
 
-fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+pub(crate) fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
     let sight = target - p;
     Rotation::aligning([sight.normalize(), sight.cross(v).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J])
 }
 
-fn pointing(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+pub(crate) fn pointing(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
     let [q0, q1, q2, q3] = towards::<f64>(target.into(), p.into(), v.into(), false);
     Rotation::new(q0, q1, q2, q3)
 }

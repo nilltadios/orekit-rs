@@ -29,8 +29,9 @@ import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.*;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
-import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
+import org.hipparchus.ode.nonstiff.*;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
+import org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer;
 import org.hipparchus.util.*;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
@@ -81,9 +82,14 @@ import org.orekit.propagation.analytical.*;
 import org.orekit.propagation.analytical.gnss.*;
 import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.tle.*;
+import org.orekit.propagation.conversion.ClassicalRungeKuttaIntegratorBuilder;
 import org.orekit.propagation.conversion.DSSTPropagatorBuilder;
 import org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
+import org.orekit.propagation.conversion.PropagatorBuilder;
+import org.orekit.propagation.semianalytical.dsst.DSSTPropagator;
+import org.orekit.propagation.semianalytical.dsst.forces.DSSTSolarRadiationPressure;
+import org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal;
 import org.orekit.propagation.covariance.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.PlaneCrossingFunction;
@@ -132,6 +138,13 @@ public final class UpstreamFindings {
         try {
             System.out.println("F10   C20 five years after the last interval: " + gravity(head + c20).onDate(quarter.shiftedBy(15 * Constants.JULIAN_YEAR)).getRawCnm(2, 0));
         } catch (RuntimeException e) { System.out.println("F10   C20 five years after the last interval: " + e); }
+        // C20 with one value until 2005 and another one afterwards, and a trend of 0 from 2003 to 2005
+        String first = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\n", second = "gfct 2 0 -4.9e-4 0 20050101.0000 20100101.0000\n", trend = "trnd 2 0 0.0 0 20030101.0000 20050101.0000\n";
+        for (String body : new String[] {first + second, first + second + trend, first + trend + second}) {
+            String lines = body.equals(first + second) ? "without a trend" : body.endsWith(trend) ? "trend after all values" : "trend after its value";
+            try { System.out.println("F277 C20 in 2006, " + lines + ": " + gravity(head + body).onDate(quarter.shiftedBy(6 * Constants.JULIAN_YEAR)).getRawCnm(2, 0)); }
+            catch (org.orekit.errors.OrekitException e) { System.out.println("F277 " + lines + ": " + e.getMessage()); }
+        }
     }
 
     static RawSphericalHarmonicsProvider gravity(String text) throws Exception {
@@ -702,6 +715,27 @@ public final class UpstreamFindings {
             try { result = gpt.getWeatherParameters(new GeodeticPoint(FastMath.toRadians(latitude), 0, 3000), date).getPressure() + " Pa"; } catch (RuntimeException e) { result = e.toString(); }
             System.out.println("F50   GPT3 pressure at latitude " + latitude + ": " + result);
         }
+        // the first meridian of the grid, and the next numbers to the west of it
+        double meridian = FastMath.toRadians(-177.5);
+        int failed = 0;
+        String error = "";
+        for (int k = 0; k < 100; k++, meridian = Math.nextDown(meridian)) {
+            try { gpt.getWeatherParameters(new GeodeticPoint(0.8, meridian, 3000), date); } catch (ArrayIndexOutOfBoundsException e) { failed++; error = "longitude " + meridian + " rad: " + e; }
+        }
+        System.out.println("F274 GPT3 at -177.5 degrees and the next 99 numbers below: " + failed + " exceptions, the last one at " + error);
+        var quick = new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc);
+        for (boolean pole : new boolean[] {true, false}) {
+            int fail = 0;
+            String first = "none";
+            for (int k = 0; k < 1000; k++) {
+                // two points on the tangent of the sphere of radius r, which touches it above the pole or at the satellite
+                double r = 6371200 + 200000 + 100 * k, a = 0.3, b = pole ? 1 : 0;
+                var receiver = new GeodeticPoint(FastMath.PI / 2 - a, 0, r / FastMath.cos(a) - 6371200);
+                var satellite = pole ? new GeodeticPoint(FastMath.PI / 2 - b, FastMath.PI, r / FastMath.cos(b) - 6371200) : new GeodeticPoint(FastMath.PI / 2 - 2 * a, 0, r - 6371200);
+                try { quick.stec(date, receiver, satellite); } catch (ArrayIndexOutOfBoundsException e) { if (fail++ == 0) first = receiver + " to " + satellite + ": " + e; }
+            }
+            System.out.println("F275 NeQuick for 1000 rays with their lowest point " + (pole ? "above the pole: " : "at the satellite: ") + fail + " exceptions, the first one from " + first);
+        }
 
         for (String name : new String[] {"vmf1-tropospheric-coefficients/VMFG_20181119.H18", "vmf3-5x5-tropospheric-coefficients/VMF3_20181125.H00"}) {
             StringBuilder s = new StringBuilder();
@@ -1229,6 +1263,205 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Orbit determination of two satellites at once, and with measurements that count as one. */
+    static void severalSatellites() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var one = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var two = new CartesianOrbit(new PVCoordinates(new Vector3D(0, 7.5e6, 1e5), new Vector3D(-5e3, 0, 5.3e3)), gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        AbsoluteDate later = start.shiftedBy(600);
+        java.util.function.Supplier<ObservableSatellite[]> satellites = () -> IntStream.range(0, 2).mapToObj(k -> {
+            var satellite = new ObservableSatellite(k);
+            for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+            return satellite;
+        }).toArray(ObservableSatellite[]::new);
+
+        // each has an engine, of which only the first one burns 10 % more than expected; only this satellite is observed
+        for (String[] names : new String[][] {{"a ", "b "}, {"b ", "a "}}) {
+            var filter = new KalmanEstimatorBuilder();
+            Propagator truth = null;
+            for (int k = -1; k < 2; k++) {
+                var orbit = k < 1 ? one : two;
+                var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+                builder.setMass(1000);
+                builder.addForceModel(new ConstantThrustManeuver(start.shiftedBy(60), 300, k < 0 ? 11 : 10, 300, new FrameAlignedProvider(gcrf), Vector3D.PLUS_I, k < 0 ? "" : names[k]));
+                if (k < 0) {
+                    truth = builder.buildPropagator();
+                    continue;
+                }
+                for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(d.getName().endsWith("thrust"));
+                var errors = MatrixUtils.createRealDiagonalMatrix(new double[] {1e-4, 1e-4, 1e-4, 1e-10, 1e-10, 1e-10, 1});
+                filter.addPropagationConfiguration(builder, new ConstantProcessNoise(errors, errors.scalarMultiply(1e-9)));
+            }
+            var estimator = filter.build();
+            var satellite = satellites.get();
+            for (int i = 1; i < 10; i++) {
+                AbsoluteDate date = start.shiftedBy(60 * i);
+                estimator.estimationStep(new PositionMeasurement(date, truth.propagate(date).getPosition(), 0.01, 1, satellite[0]));
+            }
+            var found = new StringBuilder();
+            for (var d : estimator.getPropagationParametersDrivers(true).getDrivers()) found.append(String.format(", %s %.3f N", d.getName(), d.getValue()));
+            System.out.println("NEW-1 the first satellite burns with 11 N instead of 10 N, the other one is not observed" + found);
+        }
+
+        // the orbit of the second satellite is known, and so is the first one but for a bias of 5 m
+        for (boolean known : new boolean[] {false, true}) {
+            var builder = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(one, 1));
+            var other = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(two, 1));
+            var bias = new Bias<InterSatellitesRange>(new String[] {"bias"}, new double[] {0}, new double[] {1}, new double[] {-100}, new double[] {100});
+            var driver = bias.getParametersDrivers().getFirst();
+            driver.setSelected(true);
+            var list = new ParameterDriversList();
+            list.add(driver);
+            var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(list, null);
+            filter.addPropagationConfiguration(builder, new ConstantProcessNoise(MatrixUtils.createRealDiagonalMatrix(new double[] {1e-6, 1e-6, 1e-6, 1e-12, 1e-12, 1e-12, 100})));
+            if (known) for (var d : other.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers()) d.setSelected(false);
+            filter.addPropagationConfiguration(other, new ConstantProcessNoise(MatrixUtils.createRealDiagonalMatrix(known ? new double[] {100} : new double[] {1e-6, 1e-6, 1e-6, 1e-12, 1e-12, 1e-12, 100})));
+            var estimator = filter.build();
+            var satellite = satellites.get();
+            var m = new InterSatellitesRange(satellite[0], satellite[1], false, later, 0, 0.1, 1);
+            m.setObservedValue(new double[] {5 + m.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(one.shiftedBy(600)), new SpacecraftState(two.shiftedBy(600))}).getEstimatedValue()[0]});
+            m.addModifier(bias);
+            var before = estimator.getPhysicalEstimatedCovarianceMatrix();
+            estimator.estimationStep(m);
+            System.out.printf("NEW-2 range with a bias of 5 m, orbit of the second satellite %s: variance of the first guess %.0f m^2, bias found %.3f m%n", known ? "known" : "looked for",
+                before.getEntry(before.getRowDimension() - 1, before.getRowDimension() - 1), driver.getValue());
+        }
+
+        java.util.function.Supplier<PropagatorBuilder[]> builders = () -> Stream.of(one, two).map(o -> new KeplerianPropagatorBuilder(new CartesianOrbitFactory(o, 1))).toArray(PropagatorBuilder[]::new);
+        var noise = new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(6));
+        for (boolean both : new boolean[] {false, true}) for (boolean unscented : new boolean[] {false, true}) {
+            var satellite = satellites.get();
+            var b = builders.get();
+            var second = new PositionMeasurement(later, two.shiftedBy(600).getPosition(), 1, 1, satellite[1]);
+            ObservedMeasurement<?> m = both ? new MultiplexedMeasurement(List.of(second, new PositionMeasurement(later, one.shiftedBy(600).getPosition(), 1, 1, satellite[0]))) : second;
+            String result;
+            try {
+                double[][] predicted = new double[1][];
+                KalmanObserver observer = e -> predicted[0] = e.getPredictedMeasurement().getEstimatedValue();
+                if (unscented) {
+                    var filter = new UnscentedKalmanEstimatorBuilder().addPropagationConfiguration(b[0], noise).addPropagationConfiguration(b[1], noise).unscentedTransformProvider(new JulierUnscentedTransform(12)).build();
+                    filter.setObserver(observer);
+                    filter.estimationStep(m);
+                } else {
+                    var filter = new KalmanEstimatorBuilder().addPropagationConfiguration(b[0], noise).addPropagationConfiguration(b[1], noise).build();
+                    filter.setObserver(observer);
+                    filter.estimationStep(m);
+                }
+                result = String.format("the first position is %.0f m off the prediction", new Vector3D(Arrays.copyOf(predicted[0], 3)).distance(new Vector3D(Arrays.copyOf(m.getObservedValue(), 3))));
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("NEW-3 perfect orbits, " + (both ? "position of the second and of the first satellite together, " : "position of the second satellite, ") + (unscented ? "unscented" : "extended") + " filter: " + result);
+        }
+
+        // both have the same attraction, so the order of the two must not matter
+        for (int first = 0; first < 2; first++) {
+            var filter = new KalmanEstimatorBuilder();
+            for (var orbit : List.of(one, two)) {
+                var b = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+                b.getPropagationParametersDrivers().getDrivers().getFirst().setSelected(true);
+                filter.addPropagationConfiguration(b, new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(7)));
+            }
+            var estimator = filter.build();
+            RealMatrix[] slopes = new RealMatrix[1];
+            estimator.setObserver(e -> slopes[0] = e.getPhysicalMeasurementJacobian());
+            var satellite = satellites.get();
+            estimator.estimationStep(new InterSatellitesRange(satellite[first], satellite[1 - first], true, later, 1e7, 1, 1));
+            double[] range = new double[2];
+            for (int k = 0; k < 2; k++) {
+                double mu = Constants.EIGEN5C_EARTH_MU + (k == 0 ? -1e8 : 1e8);
+                range[k] = Stream.of(one, two).map(o -> new CartesianOrbit(new PVCoordinates(o.getPosition(), o.getVelocity()), gcrf, start, mu).shiftedBy(600).getPosition()).reduce(Vector3D::subtract).get().getNorm();
+            }
+            System.out.printf("NEW-4 derivative of the two-way range from satellite %d to %d by the attraction that both have: %.4e, of the distance: %.4e%n", first, 1 - first, slopes[0].getEntry(0, 12), (range[1] - range[0]) / 2e8);
+        }
+
+        for (boolean together : new boolean[] {false, true}) {
+            var satellite = satellites.get();
+            var clock = satellite[0].getParametersDrivers().getFirst();
+            clock.setSelected(true);
+            var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builders.get()[0]);
+            estimator.setParametersConvergenceThreshold(1e-3);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            var station = new GroundStation(new TopocentricFrame(new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true)), new GeodeticPoint(0.1, 0.2, 0), "station"));
+            for (int i = 0; i < 20; i++) {
+                AbsoluteDate date = start.shiftedBy(300 * i);
+                clock.setValue(1e-6);
+                List<ObservedMeasurement<?>> parts = new ArrayList<>();
+                for (boolean rate : new boolean[] {false, true}) {
+                    ObservedMeasurement<?> m = rate ? new RangeRate(station, date, 0, 1e-3, 1, false, satellite[0]) : new org.orekit.estimation.measurements.Range(station, false, date, 0, 1, 1, satellite[0]);
+                    for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+                    m.setObservedValue(m.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(one.shiftedBy(300 * i))}).getEstimatedValue());
+                    parts.add(m);
+                }
+                clock.setValue(0);
+                if (together) estimator.addMeasurement(new MultiplexedMeasurement(parts)); else parts.forEach(estimator::addMeasurement);
+            }
+            String result;
+            try {
+                estimator.estimate();
+                result = String.format("clock bias found %.3e s", clock.getValue());
+            } catch (RuntimeException e) { result = e.toString().replaceAll("(.{150}).*", "$1..."); }
+            System.out.println("NEW-5 ranges and range rates with a clock bias of 1e-6 s of the satellite, " + (together ? "each two as one measurement: " : "on their own: ") + result);
+        }
+
+        // two ranges with the same bias, but each with a modifier of its own
+        for (boolean same : new boolean[] {true, false}) {
+            var satellite = satellites.get();
+            var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builders.get());
+            estimator.setParametersConvergenceThreshold(1e-3);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            java.util.function.Supplier<Bias<InterSatellitesRange>> made = () -> {
+                var bias = new Bias<InterSatellitesRange>(new String[] {"bias"}, new double[] {0}, new double[] {1}, new double[] {-100}, new double[] {100});
+                bias.getParametersDrivers().getFirst().setSelected(true);
+                return bias;
+            };
+            var shared = made.get();
+            for (int i = 0; i < 10; i++) {
+                AbsoluteDate date = start.shiftedBy(300 * i);
+                var states = Stream.of(one, two).map(o -> new SpacecraftState(o.shiftedBy(date.durationFrom(start)))).toArray(SpacecraftState[]::new);
+                var range = new InterSatellitesRange(satellite[0], satellite[1], false, date, 0, 1, 1);
+                range.setObservedValue(new double[] {5 + range.estimateWithoutDerivatives(0, 0, states).getEstimatedValue()[0]});
+                range.addModifier(same ? shared : made.get());
+                List<ObservedMeasurement<?>> parts = new ArrayList<>(List.of(range));
+                for (int k = 0; k < 2; k++) parts.add(new PositionMeasurement(date, states[k].getPosition(), 1, 1, satellite[k]));
+                estimator.addMeasurement(new MultiplexedMeasurement(parts));
+            }
+            String result;
+            try {
+                estimator.estimate();
+                result = String.format("bias found %.3f m", estimator.getMeasurementsParametersDrivers(true).getDrivers().getFirst().getValue());
+            } catch (RuntimeException e) { result = e.toString().replaceAll("(.{150}).*", "$1..."); }
+            System.out.println("NEW-6 positions and a range as one measurement, ten times, " + (same ? "with one modifier: " : "with a modifier each: ") + result);
+        }
+
+        // the row of y of the last position, and its derivative by the speed along x at the start
+        for (boolean last : new boolean[] {false, true}) {
+            var satellite = satellites.get();
+            var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), Stream.of(one, two).map(o -> new KeplerianPropagatorBuilder(new CartesianOrbitFactory(
+                new CartesianOrbit(new PVCoordinates(o.getPosition().add(new Vector3D(10, 10, 10)), o.getVelocity()), gcrf, start, o.getMu()), 1))).toArray(PropagatorBuilder[]::new));
+            estimator.setParametersConvergenceThreshold(1e-3);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            for (int i = 0; i < 10; i++) {
+                AbsoluteDate date = start.shiftedBy(300 * i);
+                var states = Stream.of(one, two).map(o -> new SpacecraftState(o.shiftedBy(date.durationFrom(start)))).toArray(SpacecraftState[]::new);
+                List<ObservedMeasurement<?>> parts = new ArrayList<>();
+                for (int k = 0; k < 2; k++) parts.add(new PositionMeasurement(date, states[k].getPosition(), 1, 1, satellite[k]));
+                var range = new InterSatellitesRange(satellite[0], satellite[1], false, date, 0, 1, 1);
+                range.setObservedValue(range.estimateWithoutDerivatives(0, 0, states).getEstimatedValue());
+                parts.add(last ? 2 : 0, range);
+                estimator.addMeasurement(new MultiplexedMeasurement(parts));
+            }
+            Propagator found = estimator.estimate()[0];
+            var slopes = estimator.getOptimum().getJacobian();
+            System.out.printf("NEW-7 positions of two satellites and a range between them as one measurement, the range %s: derivative of y of the first satellite after 2700 s by its speed along y at the start %.6f s%n", last ? "last" : "first",
+                slopes.getEntry(9 * 7 + (last ? 1 : 2), 4));
+            System.out.printf("NEW-8 the same measurements, without errors, from a guess that is 17 m off: orbit of the first satellite %.3f m off, root mean square of the residuals %.3f%n",
+                found.getInitialState().getPosition().distance(one.getPosition()), estimator.getOptimum().getRMS());
+        }
+    }
+
     /** What Gooding's method gives to a guess of the ranges, and how it fails when no guess leads to an orbit. */
     static void gooding() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -1634,6 +1867,14 @@ public final class UpstreamFindings {
         show("F130  AEM of type QUATERNION/ANGVEL with the scalar component first", quaternion, turning);
         show("F130  the same, written as XML and read again", s -> quaternion.read(xml(g -> writers.buildAemWriter().writeMessage(g, parsers().buildAemParser().parseMessage(text(s))))), turning);
 
+        Reading ocm = s -> {
+            StringBuilder b = new StringBuilder();
+            writers.buildOcmWriter().writeMessage(new KvnGenerator(b, 1, "x", 0, 0), parsers().buildOcmParser().parseMessage(text(s)));
+            return lines(b, "TRAJ_UNITS") + ", the first state read again: " + parsers().buildOcmParser().parseMessage(text(b.toString())).getData().getTrajectoryBlocks().get(0).getTrajectoryStates().get(0).getElements()[0] + " m";
+        };
+        for (String unit : new String[] {"km", "1000m", "1000*m", "km/2*2"})
+            show("F276 OCM with x in " + unit + ", written", ocm, ccsds("odm/ocm/OCMExample1.txt").replace("[km,", "[" + unit + ","));
+
         String opm = ccsds("odm/opm/OPMExample1.txt").replaceAll("(?m)^(OBJECT_NAME *= ).*$", "$1A & B");
         show("F131  OPM of the object A & B, written as XML and read again",
             s -> parsers().buildOpmParser().parseMessage(text(xml(g -> writers.buildOpmWriter().writeMessage(g, parsers().buildOpmParser().parseMessage(text(s)))))).getMetadata().getObjectName(), opm);
@@ -1926,6 +2167,110 @@ public final class UpstreamFindings {
             : new SemiAnalyticalKalmanEstimatorBuilder().addPropagationConfiguration(builder, noise).estimatedMeasurementsParameters(list, others).build().processMeasurements(all);
         var orbit = (EquinoctialOrbit) OrbitParamsType.EQUINOCTIAL.convertType(found.getInitialState().getOrbit());
         return new double[] {orbit.getA() - guess.getA(), orbit.getEquinoctialEx() - guess.getEquinoctialEx()};
+    }
+
+    /** Kalman filters over mean elements that look for a parameter of the forces too, with a perfect first orbit and 50 perfect positions in 12 hours. */
+    static void meanParameters() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
+        var truth = new EquinoctialOrbit(4.2e7, 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, mu);
+        var satellite = new ObservableSatellite(0);
+        for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+        for (double step : new double[] {86400, 10800, 3600}) {
+            var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(truth, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(step), PropagationType.MEAN, PropagationType.MEAN);
+            var driver = builder.getPropagationParametersDrivers().findByName("central attraction coefficient");
+            driver.setValue(mu * (1 + 1e-6));
+            System.out.printf("F283 the attraction of the Earth is 1e-6 too large, extended filter over mean elements with steps of %.0f s: it is %.3g too large after that%n", step,
+                found(builder, driver, t -> truth.shiftedBy(t).getPosition(), satellite, start, 1e9, false) / mu - 1);
+        }
+        java.util.function.DoubleFunction<DSSTSolarRadiationPressure> light = c -> new DSSTSolarRadiationPressure(c, 20, CelestialBodyFactory.getSun(), earth, mu);
+        for (boolean unscented : new boolean[] {false, true}) for (double guess : unscented ? new double[] {1.5} : new double[] {1.5, 1.2}) {
+            var real = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(86400), PropagationType.OSCULATING);
+            real.addForceModel(light.apply(1.5));
+            real.setInitialState(new SpacecraftState(truth), PropagationType.MEAN);
+            var generator = real.getEphemerisGenerator();
+            real.propagate(start.shiftedBy(43201));
+            var way = generator.getGeneratedEphemeris();
+            var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(truth, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(86400), PropagationType.MEAN, PropagationType.MEAN);
+            builder.addForceModel(light.apply(guess));
+            var driver = builder.getPropagationParametersDrivers().findByName("reflection coefficient");
+            try {
+                double value = found(builder, driver, t -> way.getPosition(start.shiftedBy(t), gcrf), satellite, start, 0.1, unscented);
+                System.out.printf("F285 the reflection coefficient is 1.5 and guessed as %.1f, extended filter over mean elements with one step: finds %.3f%n", guess, value);
+            } catch (OrekitException e) { System.out.println("F284 a reflection coefficient, unscented filter over mean elements: " + e.getMessage()); }
+        }
+        var other = new EquinoctialOrbit(truth.getA(), 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, Constants.EGM96_EARTH_MU);
+        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(other, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(86400), PropagationType.MEAN, PropagationType.MEAN);
+        double before = builder.buildPropagator().getInitialState().getOrbit().getMu();
+        builder.addForceModel(new DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(6378137, 3.986e14, TideSystem.UNKNOWN, new double[][] {{1}, {0}, {-1.0826e-3}}, new double[][] {{0}, {0}, {0}})));
+        System.out.printf("F286 an orbit about an attraction of %.10g, from DSSTPropagatorBuilder: %.10g, and after a force with a field of 3.986e14 was added: %.10g%n",
+            other.getMu(), before, builder.buildPropagator().getInitialState().getOrbit().getMu());
+    }
+
+    /** Derivatives of a position one hour after the start, of batch least squares with mean elements. */
+    static void meanBatch() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var orbit = new EquinoctialOrbit(7e6, 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var satellite = new ObservableSatellite(0);
+        for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+        for (PropagationType type : PropagationType.values()) {
+            var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(orbit, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(3600), type, PropagationType.MEAN);
+            builder.addForceModel(new DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(6378137, Constants.EIGEN5C_EARTH_MU, TideSystem.UNKNOWN, new double[][] {{1}, {0}, {-1.0826e-3}}, new double[][] {{0}, {0}, {0}})));
+            var model = builder.buildLeastSquaresModel(new PropagatorBuilder[] {builder}, new ArrayList<>(List.of(new PositionMeasurement(start.shiftedBy(3600), Vector3D.ZERO, 1, 1, satellite))), new ParameterDriversList(), (o, e) -> { });
+            model.setIterationsCounter(new Incrementor(1000));
+            model.setEvaluationsCounter(new Incrementor(1000));
+            RealMatrix told = model.value(new ArrayRealVector(6)).getSecond().copy();
+            double worst = 0;
+            for (int k = 0; k < 6; k++) {
+                var point = new ArrayRealVector(6);
+                point.setEntry(k, 1);
+                RealVector change = model.value(point).getFirst().copy();
+                change = change.subtract(model.value(point.mapMultiply(-1)).getFirst()).mapDivide(2);
+                worst = Math.max(worst, change.subtract(told.getColumnVector(k)).getNorm() / change.getNorm());
+            }
+            System.out.printf("F287 batch least squares with DSST and %s elements: derivatives of a position after an hour differ by up to %.2g from differences%n", type, worst);
+        }
+    }
+
+    /** A fit that ends after it tried an orbit that leaves out another number of measurements than the one it returns. */
+    static void rmsOfRejected() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (int seed = 0; seed < 10_000; seed++) {
+            var r = new SplittableRandom(seed);
+            var estimator = new BatchLSEstimator(new LevenbergMarquardtOptimizer(), new KeplerianPropagatorBuilder(new CartesianOrbitFactory(truth, 1)));
+            estimator.setParametersConvergenceThreshold(1e-12);
+            estimator.setMaxIterations(1000);
+            estimator.setMaxEvaluations(1000);
+            for (int i = 0; i < 20; i++) {
+                double t = 300 * i;
+                var seen = new PositionMeasurement(start.shiftedBy(t), truth.shiftedBy(t).getPosition().add(new Vector3D(2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1)), 1, 1, new ObservableSatellite(0));
+                seen.addModifier(new org.orekit.estimation.measurements.modifiers.OutlierFilter<>(0, 0.9));
+                estimator.addMeasurement(seen);
+            }
+            try { estimator.estimate(); } catch (OrekitException e) { continue; }
+            double[] residuals = estimator.getOptimum().getResiduals().toArray();
+            double sum = Arrays.stream(residuals).map(x -> x * x).sum();
+            long used = Arrays.stream(residuals).filter(x -> x != 0).count();
+            if (Math.abs(estimator.getOptimum().getRMS() / Math.sqrt(sum / used) - 1) < 1e-6 || used < 30) continue;
+            System.out.printf("F288 batch least squares, fit %d: the optimum has %d residuals of measurements that were not rejected, with a root mean square of %.4f, but getRMS() is %.4f%n", seed, used, Math.sqrt(sum / used), estimator.getOptimum().getRMS());
+            return;
+        }
+        System.out.println("F288 no fit ended like this");
+    }
+
+    /** What a filter over mean elements finds for a parameter with a standard deviation of {@code sigma} from 50 positions in 12 hours, given with 1 m. */
+    static double found(DSSTPropagatorBuilder builder, ParameterDriver driver, java.util.function.DoubleFunction<Vector3D> position, ObservableSatellite satellite, AbsoluteDate start, double sigma, boolean unscented) {
+        driver.setSelected(true);
+        List<ObservedMeasurement<?>> seen = new ArrayList<>();
+        for (int i = 0; i < 50; i++) seen.add(new PositionMeasurement(start.shiftedBy(43200 / 49. * i), position.apply(43200 / 49. * i), 1, 1, satellite));
+        var noise = new ConstantProcessNoise(MatrixUtils.createRealDiagonalMatrix(new double[] {100, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, sigma * sigma}), MatrixUtils.createRealMatrix(7, 7));
+        if (unscented) new SemiAnalyticalUnscentedKalmanEstimatorBuilder().addPropagationConfiguration(builder, noise).unscentedTransformProvider(new JulierUnscentedTransform(7)).build().processMeasurements(seen);
+            else new SemiAnalyticalKalmanEstimatorBuilder().addPropagationConfiguration(builder, noise).build().processMeasurements(seen);
+        return driver.getValue();
     }
 
     /** Kalman filters over mean elements, about an orbit that they know from the start or that is a little off. */
@@ -2773,6 +3118,40 @@ public final class UpstreamFindings {
         return p;
     }
 
+    /** F272 and F273. */
+    static void freeMotionWithDetectorsAndForces() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        CelestialBody earth = CelestialBodyFactory.getEarth(), moon = CelestialBodyFactory.getMoon();
+        Frame around = moon.getInertiallyOrientedFrame();
+        var state = new SpacecraftState(new AbsolutePVCoordinates(around, date, new PVCoordinates(new Vector3D(3e6, 1e5, 2e5), new Vector3D(-50, 1200, 300))));
+        var flat = new SpacecraftState(new AbsolutePVCoordinates(around, date, new PVCoordinates(new Vector3D(3e6, 1e5, 0), new Vector3D(-50, 1200, 0))));
+        var detectors = new LinkedHashMap<String, EventDetector>();
+        detectors.put("an AlignmentDetector for the Earth", new org.orekit.propagation.events.AlignmentDetector(60, 1e-6, earth, 0.5).withHandler(new ContinueOnEvent()));
+        detectors.put("an AlignmentDetector for the Moon", new org.orekit.propagation.events.AlignmentDetector(60, 1e-6, moon, 0.5).withHandler(new ContinueOnEvent()));
+        detectors.put("a NodeDetector in the plane of the motion", new org.orekit.propagation.events.NodeDetector(around).withHandler(new ContinueOnEvent()));
+        for (var detector : detectors.entrySet()) {
+            var p = withoutCenter(around, new SingleBodyAbsoluteAttraction(moon));
+            p.setInitialState(detector.getKey().startsWith("a Node") ? flat : state);
+            p.addEventDetector(detector.getValue());
+            Thread run = new Thread(() -> p.propagate(date.shiftedBy(600)));
+            run.setDaemon(true);
+            run.start();
+            run.join(5000);
+            System.out.println("F272 600 s around the Moon with " + detector.getKey() + ": " + (run.isAlive() ? "still running after 5 s" : "finished"));
+        }
+
+        for (boolean own : new boolean[] {false, true}) for (boolean derivatives : new boolean[] {false, true}) {
+            var law = own ? new FrameAlignedProvider(around) : null;
+            var push = new org.orekit.forces.empirical.ParametricAcceleration(Vector3D.PLUS_I, law, new org.orekit.forces.empirical.PolynomialAccelerationModel("push", date, 0));
+            var p = withoutCenter(around, new SingleBodyAbsoluteAttraction(moon), push);
+            p.setInitialState(derivatives ? new EpochDerivativesEquations("derivatives", p).setInitialJacobians(state) : state);
+            String said = "works";
+            try { p.propagate(date.shiftedBy(600)); }
+            catch (org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalStateException e) { said = e.getMessage(); }
+            System.out.println("F273 ParametricAcceleration " + (own ? "with an attitude of its own" : "in the attitude of the spacecraft") + ", " + (derivatives ? "with" : "without") + " derivatives: " + said);
+        }
+    }
+
     static void geometry() {
         Vector3D x = Vector3D.PLUS_I, y = Vector3D.PLUS_J, z = Vector3D.PLUS_K;
         var trigger = org.orekit.propagation.events.VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV;
@@ -3398,6 +3777,73 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Two stations with their own frames of the Earth, whose drivers have the same names. */
+    static void sharedEarth() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(8e6, 1e6, 2e6), new Vector3D(-1e3, 6e3, 3e3)), FramesFactory.getGCRF(), date, Constants.EIGEN5C_EARTH_MU);
+        var state = new SpacecraftState[] {new SpacecraftState(orbit)};
+        var below = earth.transform(orbit.getPosition(), orbit.getFrame(), date);
+        java.util.function.Supplier<List<EarthBasedStation>> stations = () -> {
+            var all = List.of(new EarthBasedStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() + 0.1, below.getLongitude(), 0), "a")),
+                new EarthBasedStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.1, below.getLongitude() + 0.1, 0), "b")));
+            for (var s : all) for (var d : s.getParametersDrivers()) d.setReferenceDate(date);
+            return all;
+        };
+        for (String kind : List.of("TurnAroundRange", "TurnAroundRange with ionospheric delay", "BistaticRange", "BistaticRangeRate", "TDOA", "FDOA")) {
+            var s = stations.get();
+            var satellite = new ObservableSatellite(0);
+            for (var d : satellite.getParametersDrivers()) d.setReferenceDate(date);
+            for (var x : s) x.getPrimeMeridianOffsetDriver().setSelected(true);
+            var one = s.getFirst();
+            var two = s.getLast();
+            ObservedMeasurement<?> m = switch (kind) {
+                case "BistaticRange" -> new BistaticRange(two, one, date, 0, 1, 1, satellite);
+                case "BistaticRangeRate" -> new BistaticRangeRate(two, one, date, 0, 1, 1, satellite);
+                case "TDOA" -> new TDOA(one, two, date, 0, 1, 1, satellite);
+                case "FDOA" -> new FDOA(one, two, 1e9, date, 0, 1, 1, satellite);
+                default -> new TurnAroundRange(one, two, date, 0, 1, 1, satellite);
+            };
+            if (m instanceof TurnAroundRange t && kind.contains("delay")) t.addModifier(new org.orekit.estimation.measurements.modifiers.TurnAroundRangeIonosphericDelayModifier(
+                new org.orekit.models.earth.ionosphere.KlobucharIonoModel(earth, new double[] {1e-7, 0, 0, 0}, new double[] {1e5, 0, 0, 0}), 1e6));
+            String result;
+            try {
+                var e = m.estimate(0, 0, state);
+                result = "derivatives by the prime meridian offset " + e.getParameterDerivatives(one.getPrimeMeridianOffsetDriver())[0] + " with the driver of the first station and " + e.getParameterDerivatives(two.getPrimeMeridianOffsetDriver())[0] + " with that of the second";
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println((m instanceof TurnAroundRange ? "F279 " : "F278 ") + kind + " with two stations whose prime meridian is to be found: " + result);
+        }
+        var provider = new EstimatedEarthFrameProvider(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true));
+        for (var d : List.of(provider.getPrimeMeridianOffsetDriver(), provider.getPolarOffsetXDriver(), provider.getPolarOffsetYDriver())) d.setReferenceDate(date);
+        provider.getPrimeMeridianDriftDriver().setValue(1e-3);
+        provider.getPolarDriftXDriver().setValue(2e-3);
+        provider.getPolarDriftYDriver().setValue(3e-3);
+        var still = new FieldAbsoluteDate<>(GradientField.getField(1), date);
+        System.out.println("F280 drifts of 0.001, 0.002 and 0.003 rad/s: EstimatedEarthFrameProvider.getStaticTransform moves the origin by " + provider.getStaticTransform(date).getTranslation() + ", with a field by "
+            + provider.getStaticTransform(still).getTranslation().toVector3D() + ", with a field and indices by " + provider.getStaticTransform(still, 1, new HashMap<>()).getTranslation().toVector3D());
+
+        var loading = new org.orekit.models.earth.displacement.OceanLoading(earth, new org.orekit.models.earth.displacement.OceanLoadingCoefficientsBlqParser()
+            .parse(new org.orekit.data.DataSource(java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources/oso-blq/hardisp.blq").toFile())).getFirst());
+        var elements = IERSConventions.IERS_2010.getNutationArguments(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true)).evaluateAll(date);
+        var place = new Vector3D(6378137, 0, 0);
+        for (double angle : new double[] {0, 1e-6, FastMath.PI / 2}) {
+            var turned = new Frame(itrf, new Transform(date, new Rotation(Vector3D.PLUS_K, angle, RotationConvention.FRAME_TRANSFORM)), "turned");
+            System.out.println("F281 ocean loading, with the same elements, of the point (6378137, 0, 0) of a frame of the Earth that is turned by " + angle + " rad: " + loading.displacement(elements, turned, place));
+        }
+
+        var s = stations.get();
+        s.getFirst().getPrimeMeridianOffsetDriver().setValue(1e-5);
+        s.getLast().getPrimeMeridianOffsetDriver().setValue(-1e-5);
+        var satellite = new ObservableSatellite(0);
+        for (var d : satellite.getParametersDrivers()) d.setReferenceDate(date);
+        List<ObservedMeasurement<?>> ranges = List.of(new Range(s.getFirst(), false, date, 0, 1, 1, satellite), new Range(s.getLast(), false, date, 0, 1, 1, satellite));
+        double before = ranges.getFirst().estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0];
+        new MultiplexedMeasurement(ranges);
+        System.out.println("F282 range of a station with a prime meridian offset of 1e-5 rad: " + before + " m; after a MultiplexedMeasurement was made of it and one with a station with -1e-5 rad: "
+            + ranges.getFirst().estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0] + " m, and the offset is " + s.getFirst().getPrimeMeridianOffsetDriver().getValue());
+    }
+
     static void ambiguityCache() {
         int same = 0;
         for (int i = 0; i < 1000; i++) {
@@ -3450,6 +3896,131 @@ public final class UpstreamFindings {
             double[] sameStart = {0, 0};
             for (int k = 0; k < 2; k++) sameStart[k] = new GNSSPropagator<>(p.getInitialState(), gps.apply(k == 0 ? 49 : 51).getOrbitalElements(), itrf, FrameAlignedProvider.of(gcrf), 1000).propagate(date).getPosition().getX();
             System.out.printf("F262 after %.3f s, dx/dCrs: harvester %.6f; from two orbits with the same elements %.6f, with the same start %.6f%n", dt, byCrs.getEntry(0, 0), sameElements, (sameStart[1] - sameStart[0]) / 2);
+        }
+    }
+
+    /** Of an analytical propagator, which only subclasses and handlers of events can call. */
+    static void reset(org.orekit.propagation.analytical.AbstractAnalyticalPropagator p, SpacecraftState s) {
+        try {
+            var m = org.orekit.propagation.analytical.AbstractAnalyticalPropagator.class.getDeclaredMethod("resetIntermediateState", SpacecraftState.class, boolean.class);
+            m.setAccessible(true);
+            m.invoke(p, s, true);
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
+
+    static void changedStates() {
+        String one = "1 27421U 02021A   02124.48976499 -.00021470  00000-0 -89879-2 0    20", two = "2 27421  98.7490 199.5121 0001333 133.9522 226.1918 14.26113993    62";
+        TLEPropagator tle = TLEPropagator.selectExtrapolator(new TLE(one, two));
+        AbsoluteDate at = tle.getInitialState().getDate().shiftedBy(3000), later = at.shiftedBy(3000);
+        SpacecraftState old = tle.propagate(at);
+        PVCoordinates pv = old.getPVCoordinates();
+        SpacecraftState changed = new SpacecraftState(new CartesianOrbit(new PVCoordinates(pv.getPosition(), pv.getVelocity().add(new Vector3D(100, pv.getVelocity().normalize()))), old.getFrame(), at, old.getOrbit().getMu())).withMass(500);
+        Vector3D before = tle.propagateOrbit(later).getPosition();
+        tle.resetInitialState(changed);
+        System.out.printf("F265 two-line elements, 100 m/s faster by resetInitialState: at that date the velocity is changed by %.6f m/s, 3,000 s later the position by %.6f m, and the mass is %.1f kg%n",
+            tle.propagateOrbit(at).getVelocity().subtract(pv.getVelocity()).getNorm(), tle.propagateOrbit(later).getPosition().subtract(before).getNorm(), tle.propagate(later).getMass());
+        TLEPropagator burning = TLEPropagator.selectExtrapolator(new TLE(one, two));
+        burning.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(at), new Vector3D(100, 0, 0), 300));
+        SpacecraftState end = burning.propagate(later);
+        System.out.printf("F265 an ImpulseManeuver of 100 m/s: 3,000 s later the position is changed by %.6f m, the mass is %.3f kg%n", end.getPosition(old.getFrame()).subtract(before).getNorm(), end.getMass());
+
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var toe = new GNSSDate(2200, 100000, SatelliteSystem.GPS);
+        KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
+        for (double dt : new double[] {0, 60, 3600}) {
+            var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 0, 0, 0, 0, 0, 0, 0);
+            var gps = new org.orekit.propagation.analytical.gnss.GNSSPropagator<>(message, gcrf, itrf, org.orekit.attitudes.FrameAlignedProvider.of(gcrf), 1000);
+            SpacecraftState s = gps.propagate(toe.getDate().shiftedBy(dt));
+            reset(gps, s);
+            System.out.printf("F266 a GPS satellite gets its own state %.0f s after the reference date of its message: it is then %.3f m away from there, and at that place %.3f s earlier (%.6f m away)%n", dt,
+                gps.propagateOrbit(s.getDate()).getPosition().subtract(s.getPosition()).getNorm(), dt, gps.propagateOrbit(toe.getDate()).getPosition().subtract(s.getPosition()).getNorm());
+        }
+    }
+
+    /** A satellite in two-body motion with an impulse on the way. */
+    static KeplerianPropagator kicked(Vector3D p, Vector3D v, AbsoluteDate start, double at, double kick) {
+        var out = new KeplerianPropagator(new CartesianOrbit(new PVCoordinates(p, v), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        out.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(start.shiftedBy(at)), new Vector3D(kick, 0, 0), 300));
+        return out;
+    }
+
+    static void matricesOfChangedStates() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH, end = start.shiftedBy(6000);
+        Vector3D p = new Vector3D(7e6, 1e5, 2e5), v = new Vector3D(100, 5000, 5600), dv = new Vector3D(0, 0.01, 0);
+        for (double kick : new double[] {0, 100}) {
+            var satellite = kicked(p, v, start, 3000, kick);
+            var harvester = satellite.setupMatricesComputation("stm", null, null);
+            SpacecraftState last = satellite.propagate(end);
+            double difference = (kicked(p, v.add(dv), start, 3000, kick).propagate(end).getPosition().getY() - kicked(p, v.subtract(dv), start, 3000, kick).propagate(end).getPosition().getY()) / 0.02;
+            System.out.printf("F267 y after 6,000 s by the velocity along y at the start, with an ImpulseManeuver of %.0f m/s after 3,000 s: %.3f s by KeplerianPropagator, %.3f s by differences%n",
+                kick, harvester.getStateTransitionMatrix(last).getEntry(1, 4), difference);
+        }
+
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var toe = new GNSSDate(2200, 100000, SatelliteSystem.GPS);
+        KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
+        for (boolean selected : new boolean[] {false, true}) {
+            var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 0, 0, 0, 0, 0, 0, 0);
+            var gps = new org.orekit.propagation.analytical.gnss.GNSSPropagator<>(message, gcrf, itrf, org.orekit.attitudes.FrameAlignedProvider.of(gcrf), 1000);
+            gps.getParametersDrivers().get(0).setSelected(selected);
+            String result = "is accepted";
+            try { gps.resetInitialState(gps.getInitialState()); } catch (RuntimeException e) { result = "ends in " + e; }
+            System.out.printf("F268 GNSSPropagator with %s selected: a new state %s%n", selected ? gps.getParametersDrivers().get(0).getName() : "no parameter", result);
+        }
+        // states that go almost straight up
+        int none = 0;
+        var random = new java.util.SplittableRandom(1);
+        for (int i = 0; i < 1000; i++) {
+            var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 0, 0, 0, 0, 0, 0, 0);
+            var gps = new org.orekit.propagation.analytical.gnss.GNSSPropagator<>(message, gcrf, itrf, org.orekit.attitudes.FrameAlignedProvider.of(gcrf), 1000);
+            SpacecraftState now = gps.getInitialState();
+            Vector3D up = now.getPosition().normalize(), aside = new Vector3D(random.nextDouble() - 0.5, random.nextDouble() - 0.5, random.nextDouble() - 0.5);
+            Vector3D speed = new Vector3D(3000 * (random.nextDouble() - 0.5), up, 2 * Math.pow(10, -6 + 6 * random.nextDouble()), aside);
+            try {
+                gps.resetInitialState(new SpacecraftState(new CartesianOrbit(new PVCoordinates(now.getPosition(), speed), gcrf, now.getDate(), now.getOrbit().getMu())));
+                if (Double.isNaN(gps.propagateOrbit(now.getDate()).getPVCoordinates().getPosition().getX())) none++;
+            } catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.hipparchus.exception.MathRuntimeException e) { }
+        }
+        System.out.printf("F266 a GPS satellite gets 1,000 states that go almost straight up or down: after %d of them its position is not a number, without an error%n", none);
+
+        double[] c = {-1.0826e-3, 2.532e-6, 1.619e-6, 2.27e-7, -5.4e-7};
+        KeplerianOrbit first = new KeplerianOrbit(7.2e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU), wide = new KeplerianOrbit(4e7, 0.5, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        for (boolean lyddane : new boolean[] {false, true}) for (boolean matrices : new boolean[] {false, true}) {
+            var refusing = lyddane ? new org.orekit.propagation.analytical.BrouwerLyddanePropagator(first, 6378136.46, Constants.EIGEN5C_EARTH_MU, c[0], c[1], c[2], c[3], 0)
+                : new org.orekit.propagation.analytical.EcksteinHechlerPropagator(first, 6378136.46, Constants.EIGEN5C_EARTH_MU, c[0], c[1], c[2], c[3], c[4]);
+            if (matrices) refusing.setupMatricesComputation("stm", null, null);
+            String error = "none", further = "goes on";
+            KeplerianOrbit open = new KeplerianOrbit(-1e7, 1.7, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+            try { refusing.resetInitialState(new SpacecraftState(lyddane ? open : wide)); } catch (OrekitException e) { error = e.getMessage(); }
+            try { refusing.propagate(start.shiftedBy(100)); } catch (RuntimeException e) { further = "ends in " + e; }
+            System.out.printf("F271 %s refuses a new state (%s): then getInitialState() has a = %.0f km, and propagateOrbit a = %.0f km; a propagation %s matrices %s%n", refusing.getClass().getSimpleName(), error,
+                refusing.getInitialState().getOrbit().getA() / 1000, refusing.propagateOrbit(start).getA() / 1000, matrices ? "with" : "without", further);
+        }
+    }
+
+    static void effectsAndParts() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        Vector3D p = new Vector3D(7e6, 1e5, 2e5), v = new Vector3D(100, 5000, 5600);
+        java.util.function.Supplier<KeplerianPropagator> make = () -> new KeplerianPropagator(new CartesianOrbit(new PVCoordinates(p, v), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        KeplerianPropagator low = make.get(), high = new KeplerianPropagator(new CartesianOrbit(new PVCoordinates(p.scalarMultiply(2), v), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        var parts = new java.util.TreeMap<AbsoluteDate, org.orekit.propagation.BoundedPropagator>();
+        for (KeplerianPropagator k : List.of(low, high)) {
+            k.propagate(start, start.shiftedBy(6000));
+            parts.put(start.shiftedBy(k == low ? 0 : 3000), k.getEphemerisGenerator().getGeneratedEphemeris());
+        }
+        var all = new org.orekit.propagation.analytical.AggregateBoundedPropagator(parts, start, start.shiftedBy(6000));
+        System.out.printf("F269 AggregateBoundedPropagator from a map with a low orbit from 0 s and a high one from 3,000 s, which both know 0 s to 6,000 s: at 1,000 s it is %.0f km from the low one and %.0f km from the high one%n",
+            all.propagate(start.shiftedBy(1000)).getPosition().subtract(low.propagateOrbit(start.shiftedBy(1000)).getPosition()).getNorm() / 1000,
+            all.getPosition(start.shiftedBy(1000), FramesFactory.getGCRF()).subtract(high.propagateOrbit(start.shiftedBy(1000)).getPosition()).getNorm() / 1000);
+
+        SpacecraftState at = make.get().propagate(start.shiftedBy(1000));
+        for (double kick : new double[] {Double.NaN, 0}) {
+            var adapter = new org.orekit.propagation.analytical.AdapterPropagator(make.get());
+            adapter.addEffect(new org.orekit.forces.maneuvers.SmallManeuverAnalyticalModel(at, FramesFactory.getGCRF(), new Vector3D(0.1, at.getVelocity().normalize()), 300));
+            if (kick == 0) adapter.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(start.shiftedBy(3000)), Vector3D.ZERO, 300));
+            SpacecraftState end = adapter.propagate(start.shiftedBy(6000)), plain = make.get().propagate(start.shiftedBy(6000));
+            System.out.printf("F270 AdapterPropagator with the effect of a small impulse of 0.1 m/s%s: after 6,000 s it is %.1f m from the orbit without effect, with a = %+.1f m and a mass of %.6f kg%n",
+                kick == 0 ? ", and an ImpulseManeuver of 0 m/s after 3,000 s" : "", end.getPosition().subtract(plain.getPosition()).getNorm(), end.getOrbit().getA() - plain.getOrbit().getA(), end.getMass());
         }
     }
 
@@ -3568,7 +4139,11 @@ public final class UpstreamFindings {
         frames();
         estimation();
         filterWithFixedCoordinates();
+        severalSatellites();
         meanFilters();
+        meanParameters();
+        meanBatch();
+        rmsOfRejected();
         gooding();
         collision();
         resonance();
@@ -3586,6 +4161,7 @@ public final class UpstreamFindings {
         ambiguityCache();
         delayAtZenith();
         stateOfModifiers();
+        sharedEarth();
         processing();
         turns();
         messages();
@@ -3610,6 +4186,9 @@ public final class UpstreamFindings {
         tleMatrices();
         gnssMatrices();
         encounterFrames();
+        changedStates();
+        matricesOfChangedStates();
+        effectsAndParts();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
@@ -3630,6 +4209,7 @@ public final class UpstreamFindings {
         // last, because they can leave threads running
         movingFrames();
         freeMotion();
+        freeMotionWithDetectorsAndForces();
         geometry();
         attitudes();
         gnssFiles();

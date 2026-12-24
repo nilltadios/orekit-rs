@@ -183,6 +183,7 @@ impl Message for Acm {
         out.comments(m.comments());
         for k in &METADATA.keys[1..] {
             match k.name {
+                "OBJECT_NAME" => out.required(m, &[k.name])?,
                 "EPOCH_TZERO" => out.required(m, &["TIME_SYSTEM", k.name])?,
                 "NEXT_LEAP_TAIMUTC" if m.get("NEXT_LEAP_EPOCH").is_none() => {}
                 "NEXT_LEAP_TAIMUTC" => out.required(m, &[k.name])?,
@@ -370,7 +371,7 @@ impl<'u> Reader<'u> {
             self.core.next = State::Own(BETWEEN);
         }
         if matches!(t.kind, Kind::Start | Kind::Stop) { return Ok(true); }
-        if t.content.split_ascii_whitespace().count() > fields.len() { return Err("columns would be lost".into()); }
+        if words(t.content).count() > fields.len() { return Err("columns would be lost".into()); }
         history.push(t.content, fields, &context)?;
         Ok(true)
     }

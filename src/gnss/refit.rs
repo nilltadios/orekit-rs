@@ -1,0 +1,88 @@
+//! Navigation satellites that go on from another state: Orekit's `GNSSPropagator.buildOrbitalElements`.
+use super::partials::{fixed_by, turn, Frozen, Inertial};
+use super::{wrapped, Broadcast};
+use crate::analytical::Rejected;
+use crate::frames::Earth;
+use crate::math::fast::{atan2, hypot, sin_cos};
+use crate::math::gradient::Gradient;
+use crate::math::lanes::Lanes;
+use crate::math::matrix::least_squares;
+use crate::math::Vector3;
+use crate::orbits::{convert_anomaly, Anomaly, Orbit};
+use crate::time::Epoch;
+use std::array::from_fn;
+
+/// A message with a central attraction (m^3/s^2), which after a change of the state is the one that came with it.
+#[derive(Clone, Copy, Debug)]
+pub struct Orbiting { pub message: Broadcast, pub mu: f64 }
+
+impl From<Broadcast> for Orbiting { fn from(message: Broadcast) -> Self { Self { message, mu: message.system.mu() } } }
+
+impl Orbiting {
+    /// Earth-fixed position and velocity.
+    pub(crate) fn at(&self, date: Epoch) -> (Vector3, Vector3) {
+        let [[x, y, z, vx, vy, vz]] = self.message.states_with(self.mu, Lanes([date.since(self.message.toe.date)]));
+        (Vector3::new(x, y, z), Vector3::new(vx, vy, vz))
+    }
+
+    /// Takes elements for this state with the corrections of the message. The reference date stays, and as in Orekit (finding F266) the
+    /// satellite comes to the position and velocity then, not at the date of the state.
+    pub(crate) fn refit(&mut self, date: Epoch, orbit: &Orbit, frame: Inertial, earth: &Earth) -> Result<(), Rejected> {
+        let frozen = Frozen::apart(earth.gcrf_to_itrf(date, None), earth.gcrf_to_itrf(self.message.toe.date, None), frame.below_gcrf());
+        let (p, v) = frozen.from_inertial.position_velocity(orbit.position, orbit.velocity);
+        let mut message = self.message;
+        message.elements = first_guess(&message, p, v, orbit.mu);
+        if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }
+        for _ in 0..100 {
+            let variables: [Gradient<6>; 6] = from_fn(|i| Gradient::variable(i, message.elements[i]));
+            let [q, w] = turn(&frozen.from_earth, fixed_by(orbit.mu, &message, variables, &message.corrections(|_, v| Gradient { v, d: [0.0; 6] }), wrapped(0.0, message.system.cycle())));
+            let now: [Gradient<6>; 6] = from_fn(|i| if i < 3 { q[i] } else { w[i - 3] });
+            let target = [p.x, p.y, p.z, v.x, v.y, v.z];
+            let mut rest: [f64; 6] = from_fn(|i| target[i] - now[i].v);
+            let length = |r: &[f64]| (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+            if length(&rest[..3]) < 1.0e-6 && length(&rest[3..]) < 1.0e-9 { break; }
+            let (mut columns, mut step): ([[f64; 6]; 6], _) = (from_fn(|j| from_fn(|i| now[i].d[j])), [0.0; 6]);
+            if !least_squares(&mut columns, &mut rest, &mut step, 1.0e-12) {
+                // the step holds the diagonal here, and Orekit goes on if that is not a number
+                if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Rejected::Singular); }
+                message.elements = [f64::NAN; 6];
+                break;
+            }
+            let mut factor = 1.0;
+            message.elements = loop {
+                let next: [f64; 6] = from_fn(|i| message.elements[i] + step[i] * factor);
+                if next[0] < 0.0 || next[1] < 0.0 || next[1] >= 1.0 { factor *= 0.5; } else { break next; }
+            };
+        }
+        *self = Self { message, mu: orbit.mu };
+        Ok(())
+    }
+}
+
+/// What Orekit does not take for Keplerian elements.
+pub(super) fn mismatched(a: f64, e: f64) -> bool { a * (1.0 - e) < 0.0 }
+
+/// Elements that take the position and velocity in the stopped frame for an orbit without corrections of its rates.
+fn first_guess(message: &Broadcast, p: Vector3, v: Vector3, mu: f64) -> [f64; 6] {
+    let [[uc, us], _, [ic, is]] = message.harmonics;
+    let r = p.norm();
+    let normal = p.cross(v).normalize();
+    let i = normal.angle(Vector3::PLUS_K);
+    let q = hypot(normal.x, normal.y);
+    let (c, s) = (-normal.y / q, normal.x / q);
+    let u = atan2((p.y * c - p.x * s) / normal.z, p.x * c + p.y * s);
+    let mut latitude = u;
+    for _ in 0..100 {
+        let last = latitude;
+        let (s2, c2) = sin_cos(2.0 * latitude);
+        latitude = u - (c2 * uc + s2 * us);
+        if (latitude - last).abs() <= 1.0e-12 { break; }
+    }
+    let (s2, c2) = sin_cos(2.0 * latitude);
+    let node = atan2(s, c) + message.system.earth_rate() * message.toe.seconds;
+    let ratio = r * v.norm_sq() / mu;
+    let a = r / (2.0 - ratio);
+    let (ec, es) = (ratio - 1.0, p.dot(v) / (mu * a).sqrt());
+    let (e, x) = (hypot(ec, es), atan2(es, ec));
+    [a, e, i - (c2 * ic + s2 * is), latitude - x, node, convert_anomaly(Anomaly::Eccentric, x, e, Anomaly::Mean)]
+}

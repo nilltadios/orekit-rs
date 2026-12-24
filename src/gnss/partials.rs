@@ -1,16 +1,17 @@
 //! Derivatives of the states of navigation satellites by position and velocity at the reference date, by the corrections that
 //! are broadcast, and by the Keplerian elements.
+use super::refit::{mismatched, Orbiting};
 use super::{wrapped, Broadcast};
 use crate::analytical::partials::moving::{self, Moving};
 use crate::analytical::partials::{number, rows, Rows, Start, State};
-use crate::analytical::{Model, Rejected};
+use crate::analytical::Rejected;
 use crate::frames::dual::{exponent, Timed};
 use crate::frames::{gcrf_to_eme2000, Earth, Spin};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
-use crate::orbits::smooth::{anomaly, Smooth};
+use crate::orbits::smooth::{anomaly, Settling, Smooth};
 use crate::orbits::Anomaly;
 use crate::time::Epoch;
 use std::array::from_fn;
@@ -30,16 +31,21 @@ type Corrections<T> = [T; 12];
 /// The matrices by position and velocity at the reference date, `N` = 6, or also by all parameters, `N` = 21. The columns of the latter
 /// hold the Keplerian elements, not the start, as Orekit does (finding F262).
 pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+    matrices_of(&(*message).into(), frame, earth, dates, out)
+}
+
+/// The same for a satellite that may have got another state on the way.
+pub fn matrices_of<const N: usize>(&Orbiting { ref message, mu }: &Orbiting, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
     const { assert!(N == 6 || N == 6 + PARAMETERS) };
     let (date, down) = (message.toe.date, frame.below_gcrf());
     let back = frame.from_earth(earth, date);
-    let [x, y, z, vx, vy, vz] = message.states(Lanes([0.0]))[0];
+    let [x, y, z, vx, vy, vz] = message.states_with(mu, Lanes([0.0]))[0];
     let (position, velocity) = back.position_velocity(Vector3::new(x, y, z), Vector3::new(vx, vy, vz));
-    let start = Start { date, position, velocity, mu: message.system.mu() };
-    let elements = elements(message, start.state::<N>(), Frozen::new(earth.gcrf_to_itrf(date, None), down))?;
+    let start = Start { date, position, velocity, mu };
+    let elements = elements(message, mu, start.state::<N>(), Frozen::new(earth.gcrf_to_itrf(date, None), down))?;
     let corrections = message.corrections(|i, v| if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
     rows(&start, dates, out, |dt| {
-        let state = turn(&frame.from_earth(earth, date.shifted(dt)), fixed(message, elements, &corrections, dt));
+        let state = turn(&frame.from_earth(earth, date.shifted(dt)), fixed_by(mu, message, elements, &corrections, dt));
         Some(state.map(Triple))
     });
     Ok(())
@@ -48,13 +54,13 @@ pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Ea
 /// The derivatives of position and velocity at the reference date by the six elements of the message.
 pub fn by_elements(message: &Broadcast, frame: Inertial, earth: &Earth) -> Rows<6> {
     let elements = from_fn(|i| Gradient::variable(i, message.elements[i]));
-    let [p, v] = turn(&frame.from_earth(earth, message.toe.date), fixed(message, elements, &message.corrections(|_, v| number(v)), 0.0));
+    let [p, v] = turn(&frame.from_earth(earth, message.toe.date), fixed_by(message.system.mu(), message, elements, &message.corrections(|_, v| number(v)), 0.0));
     from_fn(|i| if i < 3 { p[i] } else { v[i - 3] }.d)
 }
 
 impl Inertial {
     /// The way from GCRF.
-    fn below_gcrf(self) -> Option<Spin> {
+    pub(super) fn below_gcrf(self) -> Option<Spin> {
         match self { Self::Gcrf => None, Self::Eme2000 => Some(Spin { rotation: gcrf_to_eme2000(), rate: Vector3::ZERO }) }
     }
 
@@ -66,29 +72,32 @@ impl Inertial {
 }
 
 /// The Earth-fixed frame stopped at the reference date.
-struct Frozen { from_inertial: Spin, from_earth: Spin }
+pub(super) struct Frozen { pub from_inertial: Spin, pub from_earth: Spin }
 
 impl Frozen {
     /// `down` leads from GCRF to the inertial frame, of which this frame is a child.
-    fn new(to_earth: Spin, down: Option<Spin>) -> Self {
+    pub fn new(to_earth: Spin, down: Option<Spin>) -> Self { Self::apart(to_earth, to_earth, down) }
+
+    /// The same if the way from the Earth-fixed frame is wanted for another date, to which `later` leads.
+    pub fn apart(to_earth: Spin, later: Spin, down: Option<Spin>) -> Self {
         let there = down.map_or(to_earth, |down| down.inverse().then(&to_earth));
         let from_inertial = Spin { rotation: there.rotation, rate: Vector3::ZERO };
-        Self { from_inertial, from_earth: to_earth.inverse().then(&down.map_or(from_inertial, |down| down.then(&from_inertial))) }
+        Self { from_inertial, from_earth: later.inverse().then(&down.map_or(from_inertial, |down| down.then(&from_inertial))) }
     }
 }
 
 impl Broadcast {
-    fn corrections<T>(&self, new: impl Fn(usize, f64) -> T) -> Corrections<T> {
+    pub(super) fn corrections<T>(&self, new: impl Fn(usize, f64) -> T) -> Corrections<T> {
         let ([a, i, node], [dn, dn_rate], [[uc, us], [rc, rs], [ic, is]]) = (self.rates, self.motion, self.harmonics);
         let values = [self.toe.seconds, a, dn, dn_rate, i, node, uc, us, rc, rs, ic, is];
         from_fn(|k| new(k, values[k]))
     }
 }
 
-/// Earth-fixed position and velocity, as in [`super::orbit`], from the elements in the order of the message.
-fn fixed<T: moving::Base>(message: &Broadcast, [a, e, i, perigee, node, mean]: [T; 6], parameters: &Corrections<T>, dt: f64) -> [[T; 3]; 2] {
+/// Earth-fixed position and velocity, as in [`super::orbit`], from the elements in the order of the message, with this central attraction.
+pub(super) fn fixed_by<T: moving::Base>(mu: f64, message: &Broadcast, [a, e, i, perigee, node, mean]: [T; 6], parameters: &Corrections<T>, dt: f64) -> [[T; 3]; 2] {
     let [time, a_rate, dn, dn_rate, i_rate, node_rate, uc, us, rc, rs, ic, is] = *parameters;
-    let (mu, earth_rate) = (message.system.mu(), message.system.earth_rate());
+    let earth_rate = message.system.earth_rate();
     let t = Moving { v: T::constant(wrapped(dt, message.system.cycle())), d: T::ONE };
     let size = if a.value().is_sign_negative() { -a } else { a };
     let n = (t * (dn_rate * 0.5)).shift(dn).shift((size.inverse() * mu).sqrt().over(size));
@@ -107,7 +116,7 @@ fn fixed<T: moving::Base>(message: &Broadcast, [a, e, i, perigee, node, mean]: [
 }
 
 /// Position and velocity in another frame.
-fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]; 2] {
+pub(super) fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]; 2] {
     let q = spin.rotation;
     let apply = |[x, y, z]: [T; 3]| {
         let s = x * q.q1 + y * q.q2 + z * q.q3;
@@ -121,14 +130,16 @@ fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]; 2] {
 }
 
 /// The Keplerian elements that give an inertial state at the reference date with the corrections of the message, with their derivatives.
-fn elements<const N: usize>(message: &Broadcast, state: State<N>, frozen: Frozen) -> Result<[Gradient<N>; 6], Rejected> {
+fn elements<const N: usize>(message: &Broadcast, mu: f64, state: State<N>, frozen: Frozen) -> Result<[Gradient<N>; 6], Rejected> {
     let target = turn(&frozen.from_inertial, state.map(|t| t.0));
-    let mut elements = first_guess(message, target);
+    let mut elements = first_guess(message, mu, target);
+    // on an orbit that is almost a straight line, rounding can take the eccentricity above 1
+    if mismatched(elements[0].v, elements[1].v) { return Err(Rejected::ConicMismatch); }
     // the derivatives by the corrections are left out here
     let corrections = message.corrections(|_, v| <Nested<N> as moving::Base>::constant(v));
     for _ in 0..100 {
         let variables = from_fn(|i| Nested { v: elements[i], d: from_fn(|k| if k == i { Gradient::ONE } else { Gradient::ZERO }) });
-        let now = turn(&frozen.from_earth, fixed(message, variables, &corrections, 0.0));
+        let now = turn(&frozen.from_earth, fixed_by(mu, message, variables, &corrections, 0.0));
         let rest: [Gradient<N>; 6] = from_fn(|i| target[i / 3][i % 3] - now[i / 3][i % 3].v);
         let step = solve(from_fn(|j| from_fn(|i| now[i / 3][i % 3].d[j])), rest).ok_or(Rejected::Singular)?;
         let mut factor = 1.0;
@@ -144,7 +155,7 @@ fn elements<const N: usize>(message: &Broadcast, state: State<N>, frozen: Frozen
 }
 
 /// Elements that take the position and velocity in the stopped frame for an orbit without corrections of its rates.
-fn first_guess<const N: usize>(message: &Broadcast, [p, v]: [[Gradient<N>; 3]; 2]) -> [Gradient<N>; 6] {
+fn first_guess<const N: usize>(message: &Broadcast, mu: f64, [p, v]: [[Gradient<N>; 3]; 2]) -> [Gradient<N>; 6] {
     let [_, _, _, _, _, _, uc, us, _, _, ic, is] = message.corrections(|i, v| if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
     let (p, v) = (Triple(p), Triple(v));
     let r = p.norm();
@@ -165,7 +176,7 @@ fn first_guess<const N: usize>(message: &Broadcast, [p, v]: [[Gradient<N>; 3]; 2
     let (s2, c2) = (latitude * 2.0).sin_cos();
     let i = i - (c2 * ic + s2 * is);
     let node = s.atan2(c).plus(message.system.earth_rate() * message.toe.seconds);
-    let mu = number(message.system.mu());
+    let mu = number(mu);
     let ratio = r * v.norm_sq() / mu;
     let a = r / (-ratio).plus(2.0);
     let (ec, es) = (ratio.plus(-1.0), p.dot(v) / (mu * a).sqrt());
@@ -259,11 +270,24 @@ fn combine4<const N: usize>(a: [Gradient<N>; 4], b: [Gradient<N>; 4]) -> Gradien
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analytical::Model;
     use crate::frames::{Conventions, Eop};
     use crate::gnss::{GnssDate, Message, System};
     use crate::time::Utc;
 
     const STACK: usize = 32 << 20;
+
+    /// The eccentricity found from the state of this almost straight orbit is above 1 by rounding, which Orekit refuses.
+    #[test]
+    fn almost_straight_orbit_is_refused() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
+        let toe = GnssDate { week: 0, date: Epoch::J2000, seconds: 302400.0 };
+        let elements = [26345272.77435343, 0.9999999999999999, 1.4882642663214942, 3.6656204458369643, 5.293200419440687, 0.8568265241324716];
+        let message = Broadcast { system: System::Gps, message: Message::Lnav, prn: 1, issue: 0, toe, toc: toe, sent: toe, elements,
+            rates: [0.0; 3], motion: [0.0; 2], harmonics: [[0.0; 2]; 3], clock: [0.0; 3], tgd: 0.0, delays: [0.0; 2], accuracy: 0.0, health: 0.0 };
+        assert_eq!(matrices(&message, Inertial::Gcrf, &earth, &[toe.date], &mut [[[0.0; 6]; 6]]), Err(Rejected::ConicMismatch));
+    }
 
     /// Without optimization the numbers with 21 times 6 derivatives need more stack than a test has.
     #[test]

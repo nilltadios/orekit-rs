@@ -87,7 +87,7 @@ impl<'a> Filter<'a> {
             let picture = picture.ok_or(Unfit::Stuck)?;
             let width = places.coordinates(k).count();
             for (r, row) in places.coordinates(k) {
-                // Orekit takes only as many coordinates into account as are looked for, counted from the first one (NEW-4 in docs/UPSTREAM-FINDINGS.md)
+                // Orekit takes only as many coordinates into account as are looked for, counted from the first one (F89 in docs/UPSTREAM-FINDINGS.md)
                 for (c, column) in places.coordinates(k).filter(|p| p.0 < width) { transition[row][column] = picture.matrix[r][c]; }
                 for (p, by) in places.parameters(k).iter().zip(&picture.columns) { transition[row][p.column] = by[0][r]; }
             }
@@ -104,7 +104,7 @@ impl<'a> Filter<'a> {
             for &k in &satellites {
                 let e = about(o, estimate, k);
                 if let Some(e) = e { for (c, i) in places.coordinates(k) { row[i] = e.slopes[j][c] / sigma * unknowns[i].scale; } }
-                // Orekit replaces what another satellite with the same parameter has told, instead of adding to it (NEW-5 in docs/UPSTREAM-FINDINGS.md)
+                // Orekit replaces what another satellite with the same parameter has told, instead of adding to it (NEW-4 in docs/UPSTREAM-FINDINGS.md)
                 for (p, by) in places.parameters(k).iter().zip(&pictures[k].columns) { row[p.column] = e.map_or(0.0, |e| e.along(j, by[0], by[1])) / sigma * unknowns[p.value].scale; }
             }
             for i in places.known..places.count { row[i] = estimate.0.by_number(o, j, i - places.known) / sigma * unknowns[i].scale; }
@@ -214,7 +214,7 @@ mod tests {
             for i in 1..20 {
                 let date = start.shifted(300.0 * i as f64);
                 let state = propagate(&forces, Variables::Cartesian, start, &truth, date, &steps, &[], |_, _| {}).unwrap().y;
-                let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; 16], corrections: Default::default(), outlier: None };
+                let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None };
                 let m = Measurement::One(&observation);
                 if let Some(s) = &spread { filter.update_unscented(&m, s) } else { filter.update(&m) }.unwrap();
                 assert_eq!(filter.dates(), [date]);

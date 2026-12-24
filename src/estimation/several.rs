@@ -152,7 +152,7 @@ impl<'a> Places<'a> {
             self.sought[o.of[i]].model.satellite(date, state, slope, clock)
         })).collect::<Option<Vec<_>>>()?;
         if let Measurement::Together(..) = m {
-            // Orekit remembers only when the signal of the last part was at each satellite, and takes that for all
+            // Orekit remembers only when the signal of the last part was at each satellite, and takes that for all (NEW-7 in docs/UPSTREAM-FINDINGS.md)
             for k in m.satellites() {
                 let Some(steps) = parts.iter().zip(&all).rev().find_map(|(o, e)| about(o, e, k)).map(|e| e.steps) else { continue };
                 for (o, e) in parts.iter().zip(&mut all) {
@@ -189,5 +189,58 @@ pub(super) struct Picture { pub date: Epoch, pub state: State, pub slope: State,
 impl Picture {
     pub fn new(date: Epoch, at: &Snapshot, parameters: usize) -> Self {
         Self { date, state: *at.state, slope: *at.slope, matrix: at.tangent.matrix(), rate: at.tangent_slope.matrix(), columns: (0..parameters).map(|k| [at.tangent.column(k), at.tangent_slope.column(k)]).collect() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::estimation::{fit, Errors, Filter, Limits, Method, Noise, Quantity};
+    use crate::frames::{Earth, Eop};
+    use crate::math::Vector3;
+    use crate::measurements::{measure_link, Clock, Link, Satellite, PARAMETERS};
+    use crate::propagation::{propagate, Forces, Steps, Variables};
+    use crate::time::Utc;
+
+    /// Positions of one satellite and ranges from it to another one show both orbits.
+    #[test]
+    fn a_satellite_shows_the_orbit_of_another_one() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let (earth, forces, start) = (Earth { utc, eop: Eop::EMPTY }, Forces { mu: 3.986004415e14, ..Forces::default() }, Epoch::J2000);
+        let truth: [State; 2] = [[7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0], [1e5, 7.8e6, 2e5, -5.2e3, 1e2, 4.9e3, 300.0]];
+        let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
+        let link = Link::Range { two_way: true };
+        let pairs: Vec<[Observation; 2]> = (1..40).map(|i| {
+            let date = start.shifted(200.0 * i as f64);
+            let [a, b] = truth.map(|y| {
+                let y = propagate(&forces, Variables::Cartesian, start, &y, date, &steps, &[], |_, _| {}).unwrap().y;
+                Satellite { date, position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::ZERO, mu: forces.mu, clock: Clock::PERFECT, elements: None }
+            });
+            let observation = |quantity, value, of| Observation { quantity, date, value, sigma: [1.0; 6], weight: [1.0; 6], of, clock: Clock::PERFECT, bias: [None; 6], found: [None; PARAMETERS], corrections: Default::default(), outlier: None };
+            // the position comes last, as otherwise a fit takes it for that of the date when the signal was sent (NEW-8 in docs/UPSTREAM-FINDINGS.md)
+            [observation(Quantity::Between(link, Clock::PERFECT), [measure_link(link, [&a, &b], date).unwrap(), 0.0, 0.0, 0.0, 0.0, 0.0], [0, 1]),
+                observation(Quantity::Position, [a.position.x, a.position.y, a.position.z, 0.0, 0.0, 0.0], [0; 2])]
+        }).collect();
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 1.0, parameters: &[], others: &[] };
+        let guesses = truth.map(|y| std::array::from_fn(|i| y[i] + [40.0, -50.0, 30.0, 0.03, -0.04, 0.02, 0.0][i]));
+        let sought = guesses.map(|guess| Sought::alone(&model, start, guess));
+        let near = |found: &[State], truth: &[State], by: f64| found.iter().zip(truth).all(|(a, b)| (0..6).all(|i| (a[i] - b[i]).abs() < [by, by * 1e-3][i / 3]));
+
+        let apart: Vec<Measurement> = pairs.iter().flatten().map(Measurement::One).collect();
+        let together: Vec<Measurement> = pairs.iter().map(|p| Measurement::Together(p, None)).collect();
+        for all in [&apart, &together] {
+            let found = fit(&sought, all, Method::GaussNewton, Limits { threshold: 1e-3, iterations: 20, evaluations: 20 }).unwrap();
+            assert!(near(&found.states, &truth, 0.1), "{:?}", found.states);
+            assert_eq!((found.estimates.len(), found.covariance.unwrap().len()), (78, 12));
+        }
+
+        let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();
+        let (first, noise) = (diagonal(100.0, 0.1), diagonal(1e-3, 1e-6));
+        let errors = [Errors { covariance: &first, noise: Noise::Constant(&noise) }; 2];
+        let mut filter = Filter::new(&sought, &errors, None);
+        for m in &together { filter.update(m).unwrap(); }
+        let last = truth.map(|y| propagate(&forces, Variables::Cartesian, start, &y, start.shifted(7800.0), &steps, &[], |_, _| {}).unwrap().y);
+        assert!(near(filter.states(), &last, 1.0), "{:?} {last:?}", filter.states());
+        assert!(matches!(fit(&sought[..1], &apart, Method::GaussNewton, Limits { threshold: 1e-3, iterations: 2, evaluations: 2 }), Err(Unfit::NoMeasurements)));
     }
 }

@@ -3,6 +3,7 @@
 mod correction;
 mod ellipse;
 mod filtering;
+mod forced;
 pub mod generation;
 mod links;
 mod oneway;
@@ -13,17 +14,19 @@ pub use correction::{measure_from_corrected, measure_from_corrected_with_derivat
 pub use filtering::{is_close, is_above};
 pub use links::{measure_link, measure_link_with_derivatives, measure_link_with_parameters, Link};
 pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
-pub(crate) use correction::{estimate_corrected, estimate_link_corrected};
+pub(crate) use correction::{estimate_chosen, estimate_corrected, estimate_link_corrected};
+pub(crate) use partials::after_steps;
 pub use partials::{measure_with_derivatives, measure_with_parameters, PARAMETERS};
 
 use crate::displacement::{displacement, Displacement};
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{Earth, Spin, Transform};
+use crate::frames::{Earth, EarthShift, Spin, Transform};
 use crate::ground::Station;
 use crate::math::fast::{asin, atan2, normalize_angle, sin_cos};
 use crate::math::gradient::Real;
 use crate::math::{Rotation, Vector3};
-use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial};
+use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial, Orbit};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 
 /// Speed of light (m/s).
@@ -52,28 +55,60 @@ fn faster<T: Real>([_, b, c]: [T; 3], t: T) -> T { c * 2.0 * t + b }
 /// A satellite in GCRF. Its acceleration may be left at zero if there are no forces but the central attraction.
 #[derive(Clone, Copy, Debug)]
 pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64, pub clock: Clock,
-    /// If it has these elements rather than a position and velocity: as given, and as found again from position and velocity. Orekit moves it with the first ones, and signals with the second ones.
-    pub elements: Option<[Equinoctial; 2]> }
+    /// If it has elements rather than a position and velocity.
+    pub elements: Option<Moved> }
+
+/// Elements as given and as found `again` from position and velocity, the acceleration by other forces than the central attraction, if their rates tell of any, and whether they were found from the place where such an acceleration
+/// moved the satellite. Orekit moves it with the first ones, and signals with the second ones, which only satellites have whose signals are followed without derivatives.
+#[derive(Clone, Copy, Debug)]
+pub struct Moved { orbit: Equinoctial, again: Option<Equinoctial>, extra: Option<Vector3>, from_place: bool }
 
 impl Satellite {
     /// On an orbit with these elements.
     pub(crate) fn on(orbit: Equinoctial, date: Epoch, mu: f64, clock: Clock) -> Self {
         let (position, velocity) = orbit.position_velocity(mu);
         let again = Equinoctial::from_cartesian_orbit(position, velocity, mu, Anomaly::True).unwrap_or(orbit);
-        Self { date, position, velocity, acceleration: Vector3::ZERO, mu, clock, elements: Some([orbit, again]) }
+        Self { date, position, velocity, acceleration: Vector3::ZERO, mu, clock, elements: Some(Moved { orbit, again: Some(again), extra: None, from_place: false }) }
+    }
+
+    /// On an orbit whose elements also change by other forces, if its rates say so. `None` where Orekit throws.
+    pub(crate) fn moving(orbit: &Orbit, date: Epoch, clock: Clock) -> Option<Self> {
+        let Variables::Equinoctial(kind) = orbit.variables else { return None };
+        let (acceleration, extra) = if orbit.forced { (orbit.acceleration()?, Some(orbit.extra_acceleration()?)) } else { (Vector3::ZERO, None) };
+        let elements = Some(Moved { orbit: Equinoctial::new(orbit.values, kind), again: None, extra, from_place: false });
+        Some(Self { date, position: orbit.position, velocity: orbit.velocity, acceleration, mu: orbit.mu, clock, elements })
     }
 
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> {
         let dt = date.since(self.date);
-        match self.elements { Some([_, orbit]) => Some(orbit.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+        match self.elements { Some(Moved { again, .. }) => Some(again?.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+    }
+
+    /// Position and velocity as they follow from the elements, which other forces make differ in the last digits from those that it was moved to. Orekit takes these for some corrections.
+    fn by_elements(&self) -> (Vector3, Vector3) {
+        match self.elements { Some(Moved { orbit, from_place: true, .. }) => orbit.position_velocity(self.mu), _ => (self.position, self.velocity) }
     }
 
     /// All of it `dt` seconds later.
     pub fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
-        if dt == 0.0 { return Some(Self { date, ..*self }); }
-        if let Some([orbit, _]) = self.elements { return (!orbit.refused()).then(|| Self::on(orbit.shifted(self.mu, dt), date, self.mu, self.clock)); }
+        if dt == 0.0 {
+            let (position, velocity) = self.by_elements();
+            return Some(Self { date, position, velocity, ..*self });
+        }
+        if let Some(Moved { orbit, extra, .. }) = self.elements {
+            if orbit.refused() { return None; }
+            let there = orbit.shifted(self.mu, dt);
+            let Some(extra) = extra else { return Some(Self::on(there, date, self.mu, self.clock)); };
+            let (p, v) = there.position_velocity(self.mu);
+            let (position, velocity) = (extra.scale(dt * dt / 2.0) + p, extra.scale(dt) + v);
+            let r2 = position.norm_sq();
+            let whole = extra + p.scale(-self.mu / (r2 * r2.sqrt()));
+            let mut moved = Self::moving(&Orbit::from_motion(Variables::Equinoctial(Anomaly::True), position, velocity, whole, self.mu)?, date, self.clock)?;
+            if let Some(e) = &mut moved.elements { e.from_place = true; }
+            return Some(moved);
+        }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
         if !has_other_forces(self.position, self.acceleration, self.mu) { return Some(Self { date, position: p, velocity: v, acceleration: Vector3::ZERO, ..*self }); }
         let r = self.position.norm();
@@ -107,19 +142,25 @@ fn has_other_forces(p: Vector3, a: Vector3, mu: f64) -> bool {
 
 /// A station that measures. It stands `offset` (m) to the east, to the north and up from its `base`.
 #[derive(Clone, Copy, Debug)]
-pub struct Observer<'a> { base: Station, offset: Vector3, station: Station, origin: Vector3, ellipsoid: Ellipsoid, clock: Clock, moves: Option<&'a [Displacement<'a>]> }
+pub struct Observer<'a> { base: Station, offset: Vector3, station: Station, origin: Vector3, ellipsoid: Ellipsoid, clock: Clock, moves: Option<&'a [Displacement<'a>]>, shift: EarthShift }
 
 impl<'a> Observer<'a> {
     /// With a perfect clock.
     pub fn new(ellipsoid: Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
         let base = Station::new(&ellipsoid, latitude, longitude, altitude);
-        Self { base, offset: Vector3::ZERO, station: base, origin: Vector3::ZERO, ellipsoid, clock: Clock::PERFECT, moves: None }.with_offset(Vector3::ZERO)
+        Self { base, offset: Vector3::ZERO, station: base, origin: Vector3::ZERO, ellipsoid, clock: Clock::PERFECT, moves: None, shift: EarthShift::NONE }.with_offset(Vector3::ZERO)
     }
 
     pub fn with_clock(self, clock: Clock) -> Self { Self { clock, ..self } }
 
     /// The same station, but moved by the tides or whatever else moves it. Also without any of these its places are rounded as for an `EarthBasedStation`, and no longer as for a `GroundStation`.
     pub fn moved_by(self, moves: &'a [Displacement<'a>]) -> Self { Self { moves: Some(moves), ..self } }
+
+    /// The same station on an Earth that is turned besides its known orientation, which only matters for one that [`Self::moved_by`] was asked for. Each station may have its own shift.
+    pub fn on_shifted_earth(self, shift: EarthShift) -> Self { Self { shift, ..self } }
+
+    /// How the Earth is turned, if it is.
+    fn shift(&self) -> Option<&EarthShift> { (self.moves.is_some() && self.shift.values() != [0.0; EarthShift::COUNT]).then_some(&self.shift) }
 
     /// The same station so far (m) to the east, to the north and up from the place that it was made for.
     pub fn with_offset(self, offset: Vector3) -> Self {
@@ -144,13 +185,16 @@ impl<'a> Observer<'a> {
     }
 
     /// How far it is moved from its `origin` at a date.
-    fn moved(&self, earth: &Earth, date: Epoch, origin: Vector3) -> Vector3 { self.moves.map_or(Vector3::ZERO, |m| displacement(m, earth, &self.ellipsoid, origin, date)) }
+    fn moved(&self, earth: &Earth, date: Epoch, origin: Vector3) -> Vector3 { self.moves.map_or(Vector3::ZERO, |m| displacement(m, earth, self.shift(), &self.ellipsoid, origin, date)) }
 
     /// The same with another clock and offset, see [`Clock::changed`].
-    fn changed(self, first: usize, now: &impl Fn(usize, f64) -> f64) -> Self {
+    /// `earth` is the number of the first one of the shift of the Earth.
+    fn changed(self, first: usize, earth: usize, now: &impl Fn(usize, f64) -> f64) -> Self {
+        let shift = self.shift.values();
+        let shift = self.shift.with_values(std::array::from_fn(|k| now(earth + k, shift[k])));
         let [x, y, z] = [self.offset.x, self.offset.y, self.offset.z];
         let offset = Vector3::new(now(first + 3, x), now(first + 4, y), now(first + 5, z));
-        let other = self.with_clock(self.clock.changed(first, now));
+        let other = self.with_clock(self.clock.changed(first, now)).on_shifted_earth(shift);
         if offset == self.offset { other } else { other.with_offset(offset) }
     }
 
@@ -167,8 +211,9 @@ impl<'a> Observer<'a> {
         if self.moves.is_some() {
             let there = self.at_date(earth, date);
             let (back, to_gcrf) = (there.station.rotation.revert(), to_itrf.inverse());
+            let known = on.map_or(to_gcrf, |on| to_gcrf.then(&on));
             return Transform { translation: back.apply_inverse(there.origin), velocity: Vector3::ZERO, spin: Spin { rotation: back, rate: Vector3::ZERO } }
-                .then(&on.map_or(to_gcrf, |on| to_gcrf.then(&on)).into());
+                .then(&self.shift().map_or(known, |s| s.spin(date).inverse().then(&known)).into());
         }
         let s = self.station.at_rest().after(&to_itrf);
         let back = Transform { translation: s.offset, velocity: s.drift, spin: s.spin }.inverse();
@@ -186,16 +231,16 @@ impl<'a> Observer<'a> {
 /// A measurement with other values of its [`PARAMETERS`], see [`Clock::changed`].
 pub(crate) fn changed<'a>(kind: Kind<'a>, observer: Observer<'a>, now: &impl Fn(usize, f64) -> f64) -> (Kind<'a>, Observer<'a>) {
     let kind = match kind {
-        Kind::TurnAroundRange { second } => Kind::TurnAroundRange { second: second.changed(9, now) },
-        Kind::BistaticRange { emitter } => Kind::BistaticRange { emitter: emitter.changed(9, now) },
-        Kind::BistaticRangeRate { emitter } => Kind::BistaticRangeRate { emitter: emitter.changed(9, now) },
-        Kind::ArrivalTime { second } => Kind::ArrivalTime { second: second.changed(9, now) },
-        Kind::ArrivalFrequency { second, frequency } => Kind::ArrivalFrequency { second: second.changed(9, now), frequency },
+        Kind::TurnAroundRange { second } => Kind::TurnAroundRange { second: second.changed(9, 22, now) },
+        Kind::BistaticRange { emitter } => Kind::BistaticRange { emitter: emitter.changed(9, 22, now) },
+        Kind::BistaticRangeRate { emitter } => Kind::BistaticRangeRate { emitter: emitter.changed(9, 22, now) },
+        Kind::ArrivalTime { second } => Kind::ArrivalTime { second: second.changed(9, 22, now) },
+        Kind::ArrivalFrequency { second, frequency } => Kind::ArrivalFrequency { second: second.changed(9, 22, now), frequency },
         Kind::Phase { wavelength, ambiguity } => Kind::Phase { wavelength, ambiguity: now(15, ambiguity) },
         Kind::OneWay(kind) => Kind::OneWay(kind.changed(now)),
         _ => kind,
     };
-    (kind, observer.changed(3, now))
+    (kind, observer.changed(3, 16, now))
 }
 
 /// What is measured; `date` is when the signal arrives at the station, by its clock.
@@ -223,6 +268,15 @@ pub enum Kind<'a> {
     Phase { wavelength: f64, ambiguity: f64 },
     /// What the satellite itself measures of a signal of the station.
     OneWay(OneWay),
+}
+
+impl<'a> Kind<'a> {
+    fn second(&self) -> Option<&Observer<'a>> {
+        match self {
+            Self::TurnAroundRange { second: o } | Self::BistaticRange { emitter: o } | Self::BistaticRangeRate { emitter: o } | Self::ArrivalTime { second: o } | Self::ArrivalFrequency { second: o, .. } => Some(o),
+            _ => None,
+        }
+    }
 }
 
 /// Seconds a signal needs from where `emitter` was to `receiver`. `guess` is an estimate of when it left, `offset` seconds before it

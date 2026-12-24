@@ -6,6 +6,7 @@ mod batch;
 mod filter;
 pub mod initial;
 mod mean;
+mod mean_batch;
 mod noise;
 mod several;
 mod smoother;
@@ -13,6 +14,7 @@ mod unscented;
 pub use batch::{fit, Fit, Limits, Method};
 pub use filter::{Errors, Filter, Filtered};
 pub use mean::{MeanFiltered, MeanModel};
+pub use mean_batch::{fit_mean, MeanOrbits};
 pub use noise::Noise;
 pub use several::{Measurement, Sought};
 pub use smoother::Smoothed;
@@ -25,7 +27,7 @@ use crate::frames::Earth;
 use crate::math::gradient::Gradient;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
-use crate::measurements::{changed, estimate_corrected, estimate_link_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, ByNumber, Clock, Corrections, Kind, Link, Observer, OneWay, Satellite, PARAMETERS};
+use crate::measurements::{changed, estimate_chosen, estimate_corrected, estimate_link_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, ByNumber, Clock, Corrections, Kind, Link, Observer, OneWay, Satellite, PARAMETERS};
 use crate::propagation::{Failure, Forces, Maneuvers, Parameter, State, Steps, Sunlight};
 use crate::time::Epoch;
 
@@ -124,7 +126,7 @@ impl Quantity<'_> {
     fn estimate(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimate> {
         Some(match self {
             Self::FromStation(kind, observer) if chosen == 0 => Estimate::of(estimate_corrected::<6>(*kind, earth, observer, satellite, date, corrections, 0)?),
-            Self::FromStation(kind, observer) => Estimate::of(estimate_corrected::<{ 6 + PARAMETERS }>(*kind, earth, observer, satellite, date, corrections, chosen)?),
+            Self::FromStation(kind, observer) => Estimate::of(estimate_chosen(*kind, earth, observer, satellite, date, corrections, chosen)?),
             Self::FromSatellite(kind, sender, ellipsoid) => {
                 // there, the ambiguity comes right after the clocks
                 let chosen = chosen & 0x3f | (chosen >> 15 & 1) << 6;
@@ -348,7 +350,8 @@ impl Estimate {
     fn by_number(&self, o: &Observation, j: usize, other: usize) -> f64 {
         // if only the second angle has a bias, Orekit takes it for the first (F88 in docs/UPSTREAM-FINDINGS.md)
         if o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&other) { return 1.0; }
-        if let Some(p) = o.found.iter().position(|f| *f == Some(other)) { return self.parameters[j][p]; }
+        // the shift of the Earth is one for all stations, but may be different for two of them after corrections, and Orekit then takes the last one
+        if let Some(p) = o.found.iter().rposition(|f| *f == Some(other)) { return self.parameters[j][p]; }
         // only what has one value depends on numbers of its corrections, as angles do not in Orekit
         self.numbers.iter().find(|n| n.0 == other).map_or(0.0, |n| n.1)
     }

@@ -1,20 +1,23 @@
 //! Deep-space part of SDP4 with derivatives; see [`crate::tle`]'s module of the same name.
-use super::{Common, Elements};
+use super::{Common, Elements, Now};
 use crate::analytical::partials::{normalized, number};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::sin_cos;
 use crate::math::gradient::Gradient;
-use crate::orbits::smooth::Smooth;
+use crate::orbits::smooth::Settling;
 use crate::time::DateTime;
-use crate::tle::deep::{cubics, Sky, STEP, THDT, ZEL, ZES, ZNL, ZNS};
+use crate::tle::deep::{cubics, sky, Body, Sky, STEP, THDT, ZEL, ZES, ZNL, ZNS};
 use std::f64::consts::PI;
 
-/// Direction of the perturbing body's orbit, relative to the satellite's node.
-struct Body<const N: usize> { cc: f64, ze: f64, zn: f64, sing: f64, cosg: f64, sini: f64, cosi: f64, sinh: Gradient<N>, cosh: Gradient<N> }
+/// What the pull of the Sun and the Moon depends on: eccentricity, inclination, sines and cosines of inclination, argument of perigee and node, mean motion, e^2, 1 - e^2 and its root.
+pub(in crate::tle) struct Place<const N: usize> {
+    pub e: Gradient<N>, pub i: Gradient<N>, pub turn: (Gradient<N>, Gradient<N>), pub perigee: (Gradient<N>, Gradient<N>), pub node: (Gradient<N>, Gradient<N>),
+    pub n: Gradient<N>, pub e2: Gradient<N>, pub beta2: Gradient<N>, pub beta: Gradient<N>,
+}
 
 /// Secular rates due to one body, and the coefficients of its periodic terms.
-struct Pull<const N: usize> {
+pub(in crate::tle) struct Pull<const N: usize> {
     se: Gradient<N>, si: Gradient<N>, sl: Gradient<N>, sgh: Gradient<N>, sh: Gradient<N>,
     e: [Gradient<N>; 2], i: [Gradient<N>; 2], l: [Gradient<N>; 3], gh: [Gradient<N>; 3], h: [Gradient<N>; 2],
 }
@@ -34,7 +37,7 @@ pub(super) struct Deep<const N: usize> {
 }
 
 /// Elements while the deep-space corrections are being applied.
-pub(super) struct Slow<const N: usize> { pub xll: Gradient<N>, pub omgadf: Gradient<N>, pub xnode: Gradient<N>, pub em: Gradient<N>, pub xinc: Gradient<N>, pub xn: Gradient<N> }
+pub(in crate::tle) struct Slow<const N: usize> { pub xll: Gradient<N>, pub omgadf: Gradient<N>, pub xnode: Gradient<N>, pub em: Gradient<N>, pub xinc: Gradient<N>, pub xn: Gradient<N> }
 
 /// Last whole resonance step reached, for reuse at a later time in the same direction; it does not change results.
 #[derive(Clone, Copy)]
@@ -42,14 +45,16 @@ pub(super) struct Cursor<const N: usize> { time: f64, xli: Gradient<N>, xni: Gra
 
 impl<const N: usize> Default for Cursor<N> { fn default() -> Self { Self { time: 0.0, xli: Gradient::ZERO, xni: Gradient::ZERO } } }
 
-fn pull<const N: usize>(b: &Body<N>, tle: &Elements<N>, c: &Common<N>) -> Pull<N> {
-    let &Common { e0sq, cosi0, sini0, beta0, beta02, .. } = c;
-    let (sing, cosg) = tle.pa.sin_cos();
-    let a1 = b.cosh * b.cosg + b.sinh * b.sing * b.cosi;
-    let a3 = b.cosh * -b.sing + b.sinh * b.cosg * b.cosi;
-    let a7 = -b.sinh * b.cosg + b.cosh * b.cosi * b.sing;
+/// Inlined, so that who needs only some of it computes no more.
+#[inline(always)]
+pub(in crate::tle) fn pull<const N: usize>(b: &Body, place: &Place<N>) -> Pull<N> {
+    let &Place { e, i, turn: (sini0, cosi0), perigee: (sing, cosg), node: (sinq, cosq), n, e2: e0sq, beta2: beta02, beta: beta0 } = place;
+    let (sinh, cosh) = (sinq * b.cosh - cosq * b.sinh, cosq * b.cosh + sinq * b.sinh);
+    let a1 = cosh * b.cosg + sinh * b.sing * b.cosi;
+    let a3 = cosh * -b.sing + sinh * b.cosg * b.cosi;
+    let a7 = -sinh * b.cosg + cosh * b.cosi * b.sing;
     let a8 = b.sing * b.sini;
-    let a9 = b.sinh * b.sing + b.cosh * b.cosi * b.cosg;
+    let a9 = sinh * b.sing + cosh * b.cosi * b.cosg;
     let a10 = b.cosg * b.sini;
     let a2 = cosi0 * a7 + sini0 * a8;
     let a4 = cosi0 * a9 + sini0 * a10;
@@ -69,10 +74,10 @@ fn pull<const N: usize>(b: &Body<N>, tle: &Elements<N>, c: &Common<N>) -> Pull<N
     let z21 = a2 * a5 * 6.0 + e0sq * (x1 * x5 * 24.0 - x3 * x7 * 6.0);
     let z22 = (a4 * a5 + a2 * a6) * 6.0 + e0sq * ((x2 * x5 + x1 * x6) * 24.0 - (x4 * x7 + x3 * x8) * 6.0);
     let z23 = a4 * a6 * 6.0 + e0sq * (x2 * x6 * 24.0 - x4 * x8 * 6.0);
-    let s3 = c.xn0dp.inverse() * b.cc;
+    let s3 = n.inverse() * b.cc;
     let s2 = beta0.inverse() * (s3 * -0.5);
     let s4 = s3 * beta0;
-    let s1 = tle.e * s4 * -15.0;
+    let s1 = e * s4 * -15.0;
     let s5 = x1 * x3 + x2 * x4;
     let s6 = x2 * x3 + x1 * x4;
     let s7 = x2 * x4 - x1 * x3;
@@ -87,7 +92,7 @@ fn pull<const N: usize>(b: &Body<N>, tle: &Elements<N>, c: &Common<N>) -> Pull<N
         si: s2 * b.zn * (z11 + z13),
         sl: s3 * -b.zn * ((z1 + z3).plus(-14.0) - e0sq * 6.0),
         sgh: s4 * b.zn * (z31 + z33).plus(-6.0),
-        sh: if tle.i.v < PI / 60.0 { Gradient::ZERO } else { s2 * -b.zn * (z21 + z23) },
+        sh: if i.v < PI / 60.0 { Gradient::ZERO } else { s2 * -b.zn * (z21 + z23) },
         e: [s1 * s6 * 2.0, s1 * s7 * 2.0],
         i: [s2 * z12 * 2.0, s2 * (z13 - z11) * 2.0],
         l: [s3 * z2 * -2.0, s3 * (z3 - z1) * -2.0, s3 * (e0sq * -9.0).plus(-21.0) * b.ze * -2.0],
@@ -96,20 +101,25 @@ fn pull<const N: usize>(b: &Body<N>, tle: &Elements<N>, c: &Common<N>) -> Pull<N
     }
 }
 
+/// Changes of eccentricity, inclination, mean anomaly, argument of perigee and node (times the sine of the inclination) by the body whose mean anomaly is `zm`.
+pub(in crate::tle) fn effects<const N: usize>(p: &Pull<N>, zm: f64, ze: f64) -> [Gradient<N>; 5] {
+    let (sinzf, coszf) = sin_cos(zm + sin_cos(zm).0 * (2.0 * ze));
+    let (f2, f3) = (sinzf * sinzf * 0.5 - 0.25, sinzf * coszf * -0.5);
+    let two = |c: &[Gradient<N>]| c[0] * f2 + c[1] * f3;
+    [two(&p.e), two(&p.i), two(&p.l) + p.l[2] * sinzf, two(&p.gh) + p.gh[2] * sinzf, two(&p.h)]
+}
+
 impl<const N: usize> Deep<N> {
     pub fn new(tle: &Elements<N>, c: &Common<N>, epoch: &DateTime) -> Self {
         let &Common { cosi0, sini0, xmdot, omgdot, xnodot, xn0dp: xnq, .. } = c;
-        let (sinq, cosq) = tle.raan.sin_cos();
-        let sky = Sky::at(epoch);
-        let sun = pull(&Body { cc: 2.9864797E-6, ze: ZES, zn: ZNS, sing: -0.98088458, cosg: 0.1945905, sini: 0.39785416, cosi: 0.91744867, sinh: sinq, cosh: cosq }, tle, c);
-        let moon = pull(&Body { cc: 4.7968065E-7, ze: ZEL, zn: ZNL, sing: sky.sing, cosg: sky.cosg, sini: sky.sini, cosi: sky.cosi,
-            sinh: sinq * sky.cosh - cosq * sky.sinh, cosh: cosq * sky.cosh + sinq * sky.sinh }, tle, c);
+        let Sky { greenwich: thgr, anomalies: [zmos, zmol], bodies } = sky(epoch);
+        let place = Place { e: tle.e, i: tle.i, turn: (sini0, cosi0), perigee: tle.pa.sin_cos(), node: tle.raan.sin_cos(), n: xnq, e2: c.e0sq, beta2: c.beta02, beta: c.beta0 };
+        let [sun, moon] = bodies.map(|b| pull(&b, &place));
         let unless_flat = |x: Gradient<N>| if tle.i.v < PI / 60.0 { Gradient::ZERO } else { x };
         let ssh = unless_flat(sun.sh / sini0);
         let ssg = sun.sgh - cosi0 * ssh + moon.sgh - unless_flat(cosi0 / sini0 * moon.sh);
         let ssh = ssh + unless_flat(moon.sh / sini0);
         let ssl = sun.sl + moon.sl;
-        let thgr = sky.thgr;
         let (resonance, xlamo, bfact) = if (0.00826..=0.00924).contains(&xnq.v) && tle.e.v >= 0.5 {
             (half_day(tle, c), (tle.anomaly + tle.raan + tle.raan).plus(-(thgr + thgr)), (xmdot + xnodot + xnodot).plus(-(THDT + THDT)) + ssl + ssh + ssh)
         } else if xnq.v < 0.0052359877 && xnq.v > 0.0034906585 {
@@ -117,7 +127,7 @@ impl<const N: usize> Deep<N> {
         } else {
             (Resonance::None, Gradient::ZERO, Gradient::ZERO)
         };
-        Self { zmos: sky.zmos, zmol: sky.zmol, sse: sun.se + moon.se, ssi: sun.si + moon.si, ssl, ssg, ssh, sun, moon, resonance, thgr, xlamo, xfact: bfact - xnq, xnq }
+        Self { zmos, zmol, sse: sun.se + moon.se, ssi: sun.si + moon.si, ssl, ssg, ssh, sun, moon, resonance, thgr, xlamo, xfact: bfact - xnq, xnq }
     }
 
     pub fn secular(&self, t: f64, tle: &Elements<N>, c: &Common<N>, cursor: &mut Cursor<N>) -> Slow<N> {
@@ -190,36 +200,41 @@ impl<const N: usize> Deep<N> {
 
     /// Lunar and solar periodic terms.
     pub fn periodic(&self, t: f64, s: &mut Slow<N>) {
-        let effects = |p: &Pull<N>, zm: f64, ze: f64| {
-            let (sinzf, coszf) = sin_cos(zm + sin_cos(zm).0 * (2.0 * ze));
-            let (f2, f3) = (sinzf * sinzf * 0.5 - 0.25, sinzf * coszf * -0.5);
-            let two = |c: &[Gradient<N>]| c[0] * f2 + c[1] * f3;
-            [two(&p.e), two(&p.i), two(&p.l) + p.l[2] * sinzf, two(&p.gh) + p.gh[2] * sinzf, two(&p.h)]
-        };
         let a = effects(&self.sun, t * ZNS + self.zmos, ZES);
         let b = effects(&self.moon, t * ZNL + self.zmol, ZEL);
-        let [pe, pinc, pl, pgh, ph] = std::array::from_fn(|k| a[k] + b[k]);
+        s.change(std::array::from_fn(|k| a[k] + b[k]));
+    }
+}
 
-        let xinc = s.xinc + pinc;
+impl<const N: usize> Slow<N> {
+    /// Adds what [`effects`] tells.
+    pub fn change(&mut self, [pe, pinc, pl, pgh, ph]: [Gradient<N>; 5]) {
+        let xinc = self.xinc + pinc;
         let (sinis, cosis) = xinc.sin_cos();
-        s.em = s.em + pe;
-        s.xll = s.xll + pl;
-        s.omgadf = s.omgadf + pgh;
-        s.xinc = normalized(xinc, 0.0);
-        if s.xinc.v.abs() >= 0.2 {
+        self.em = self.em + pe;
+        self.xll = self.xll + pl;
+        self.omgadf = self.omgadf + pgh;
+        self.xinc = normalized(xinc, 0.0);
+        if self.xinc.v.abs() >= 0.2 {
             let v = ph / sinis;
-            s.omgadf = s.omgadf - cosis * v;
-            s.xnode = s.xnode + v;
+            self.omgadf = self.omgadf - cosis * v;
+            self.xnode = self.xnode + v;
         } else {
             // near-equatorial orbits: apply the node change in Cartesian form
-            let (sinok, cosok) = s.xnode.sin_cos();
+            let (sinok, cosok) = self.xnode.sin_cos();
             let k = pinc * cosis + sinis;
             let (alfdp, betdp) = (ph * cosok + k * sinok, -ph * sinok + k * cosok);
-            let delta = normalized(alfdp.atan2(betdp) - s.xnode, 0.0);
-            let dls = -s.xnode * sinis * pinc;
-            s.omgadf = s.omgadf + (dls - cosis * delta);
-            s.xnode = s.xnode + delta;
+            let delta = normalized(alfdp.atan2(betdp) - self.xnode, 0.0);
+            let dls = -self.xnode * sinis * pinc;
+            self.omgadf = self.omgadf + (dls - cosis * delta);
+            self.xnode = self.xnode + delta;
         }
+    }
+
+    /// With this semi-major axis.
+    pub fn now(self, a: Gradient<N>) -> Now<N> {
+        let (sini0, cosi0) = self.xinc.sin_cos();
+        Now { a, e: self.em, i: self.xinc, omega: self.omgadf, xl: self.xll + self.omgadf + self.xnode, xnode: self.xnode, cosi0, sini0 }
     }
 }
 

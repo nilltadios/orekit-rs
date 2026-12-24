@@ -161,6 +161,30 @@ pub(crate) fn decimal(mut v: u64, buffer: &mut [u8; 20]) -> &str {
     }
 }
 
+/// Appends a number with a fixed count of decimals at the right of a field, as Java's `Formatter` writes it: the shortest digits that
+/// identify the number are rounded half up.
+pub(crate) fn push_fixed(out: &mut String, value: f64, width: usize, places: usize) {
+    let start = out.len();
+    if value.is_sign_negative() && !value.is_nan() { out.push('-'); }
+    if value.is_nan() { out.push_str("NaN"); } else if value.is_infinite() { out.push_str("Infinity"); } else {
+        let (number, exponent) = if value == 0.0 { (0, 0) } else { digits(value.abs()) };
+        // the last decimal of the text over that of the number
+        let shift = places as i32 + exponent - number.checked_ilog10().unwrap_or(0) as i32;
+        let units = match shift {
+            0.. => number as u128 * 10_u128.pow(shift.min(20) as u32),
+            -19.. => { let power = 10_u64.pow(-shift as u32); ((number + power / 2) / power) as u128 }
+            _ => 0,
+        };
+        let mut text = format!("{units:0least$}", least = places + 1);
+        text.extend((20..shift).map(|_| '0'));
+        let point = text.len() - places;
+        out.push_str(&text[..point]);
+        if places > 0 { out.push('.'); out.push_str(&text[point..]); }
+    }
+    let blanks = (start + width).saturating_sub(out.len());
+    out.insert_str(start, &" ".repeat(blanks));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,28 +221,4 @@ mod tests {
             assert!(digits(&text) <= digits(&format!("{v:e}")).max(2), "{text}");
         }
     }
-}
-
-/// Appends a number with a fixed count of decimals at the right of a field, as Java's `Formatter` writes it: the shortest digits that
-/// identify the number are rounded half up.
-pub(crate) fn push_fixed(out: &mut String, value: f64, width: usize, places: usize) {
-    let start = out.len();
-    if value.is_sign_negative() && !value.is_nan() { out.push('-'); }
-    if value.is_nan() { out.push_str("NaN"); } else if value.is_infinite() { out.push_str("Infinity"); } else {
-        let (number, exponent) = if value == 0.0 { (0, 0) } else { digits(value.abs()) };
-        // the last decimal of the text over that of the number
-        let shift = places as i32 + exponent - number.checked_ilog10().unwrap_or(0) as i32;
-        let units = match shift {
-            0.. => number as u128 * 10_u128.pow(shift.min(20) as u32),
-            -19.. => { let power = 10_u64.pow(-shift as u32); ((number + power / 2) / power) as u128 }
-            _ => 0,
-        };
-        let mut text = format!("{units:0least$}", least = places + 1);
-        text.extend((20..shift).map(|_| '0'));
-        let point = text.len() - places;
-        out.push_str(&text[..point]);
-        if places > 0 { out.push('.'); out.push_str(&text[point..]); }
-    }
-    let blanks = (start + width).saturating_sub(out.len());
-    out.insert_str(start, &" ".repeat(blanks));
 }

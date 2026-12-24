@@ -193,7 +193,12 @@ public final class ManeuverParity {
         IntStream.range(0, cases).parallel().forEach(i -> {
             SplittableRandom r = new SplittableRandom(seed[i]);
             AbsoluteDate start = date.shiftedBy(r.nextDouble() * 1e6);
-            CartesianOrbit o = PropagationParity.orbit(r, start, mu);
+            CartesianOrbit first = PropagationParity.orbit(r, start, mu), o = first;
+            // sometimes with the ascending node about half a turn from the origin, where its angle jumps
+            if (i % 8 == 5) {
+                KeplerianOrbit k = new KeplerianOrbit(o);
+                o = new CartesianOrbit(new KeplerianOrbit(k.getA(), k.getE(), k.getI(), k.getPeriapsisArgument(), Math.PI + 1e-3 * (r.nextDouble() - 0.5), k.getTrueAnomaly(), PositionAngleType.TRUE, GCRF, start, mu));
+            }
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             double length = (i % 3 == 0 ? -1 : 1) * (1000 + r.nextDouble() * (forces ? 2e4 : 6e4));
             AttitudeProvider common = i % 3 == 0 ? new FrameAlignedProvider(FramesFactory.getEME2000()) : local(LOFType.values()[i % LOFType.values().length], r);

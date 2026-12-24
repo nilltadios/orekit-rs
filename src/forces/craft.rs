@@ -1,6 +1,6 @@
 //! What light and air push on: a sphere, or panels that turn with the satellite.
 use super::Satellite;
-use crate::bodies::{Body, Ephemeris, Moment};
+use crate::bodies::{Body, Ephemeris};
 use crate::math::fast::{asin, sin_cos};
 use crate::math::Vector3;
 use crate::time::Epoch;
@@ -71,7 +71,7 @@ impl<'a> Facing<'a> {
         match self {
             Self::Fixed(normal) => *normal,
             Self::At { axis, body, ephemeris } => {
-                let target = s.attitude.apply((ephemeris.position(*body, Moment::new(s.date)) - s.p).normalize());
+                let target = s.attitude.apply((s.body(ephemeris, *body) - s.p).normalize());
                 let d = target.dot(*axis);
                 let f = 1.0 - d * d;
                 // the body is along the axis: any direction does

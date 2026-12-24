@@ -1,19 +1,20 @@
 //! Delays of signals between stations and the satellite.
-use super::super::partials::{number, quaternion, Orbit, G, V};
+use super::super::partials::{number, quaternion, Orbit, G, V, WITHOUT_SHIFT};
 use super::super::passage::Case;
 use super::super::{Kind, Observer, OneWay, Satellite, C};
 use super::add;
 #[allow(unused_imports)] // for the documentation
 use super::Corrections;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::Earth;
+use crate::frames::{Earth, EarthShift};
 use crate::geodetic;
 use crate::ionosphere::Source;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::apply;
-use crate::math::{Rotation, Vector3};
+use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 use crate::ground::Station;
+use std::f64::consts::PI;
 use crate::troposphere::{day_of_year, Model, Weather, ZenithDelay};
 
 /// A delay at zenith that counts from a date until that of the next one; the first one also before. The counterpart of the models in a `TimeSpanEstimatedModel`.
@@ -110,13 +111,13 @@ impl Path<'_> {
 
     /// Delay (m) `dt` seconds after the date of the satellite, or none if it is below the horizon at first.
     fn delay(&self, satellite: &Satellite, dt: f64) -> Option<Option<f64>> {
-        let there = satellite.after(dt)?;
+        let there = if dt == 0.0 { *satellite } else { satellite.after(dt)? };
         let (observer, itrf) = (self.observer.known_at(self.earth, there.date)?, self.earth.gcrf_to_itrf(there.date, None).rotation);
         let Observer { station, ellipsoid, origin, .. } = observer;
         if let Medium::Ionosphere(source, frequency, _) = self.medium {
-            return ionosphere(&source, frequency, &ellipsoid, itrf, &there, on_ground(&observer)).map(Some);
+            return ionosphere(&source, frequency, &ellipsoid, itrf, &there, on_ground(&observer, there.date)).map(Some);
         }
-        let elevation = station.after(itrf).elevation(there.position);
+        let elevation = station.after(itrf).elevation(there.by_elements().0);
         if elevation <= 0.0 && dt == 0.0 { return Some(None); }
         let point = ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) });
         let [dry, wet] = match self.medium {
@@ -135,7 +136,7 @@ impl Path<'_> {
         let Observer { station, ellipsoid, origin, .. } = observer;
         let itrf = self.earth.gcrf_to_itrf(date, None).rotation;
         if let Medium::Ionosphere(source, frequency, found) = self.medium {
-            let (delay, by_content) = ionosphere_with_derivatives(&source, frequency, ellipsoid, itrf, &there, on_ground(observer))?;
+            let (delay, by_content) = ionosphere_with_derivatives(&source, frequency, ellipsoid, itrf, &there, on_ground(observer, date))?;
             return Some(Some((delay, (found, by_content))));
         }
         let station = station.after(itrf);
@@ -162,9 +163,11 @@ impl Path<'_> {
 }
 
 /// Where a station is in the frame of the Earth, by way of its own axes.
-fn on_ground(there: &Observer) -> Vector3 {
+fn on_ground(there: &Observer, date: Epoch) -> Vector3 {
     let back = there.station.inverse();
-    if there.moves.is_none() { back } else { Station { offset: there.station.rotation.apply(there.origin), ..back } }.local(Vector3::ZERO)
+    if there.moves.is_none() { return back.local(Vector3::ZERO); }
+    let rotation = there.shift().map_or(back.rotation, |s| back.rotation.compose(s.spin(date).inverse().rotation, Convention::FrameTransform));
+    Station { offset: there.station.rotation.apply(there.origin), rotation }.local(Vector3::ZERO)
 }
 
 /// Delay (m) between a satellite and a point in the frame of the Earth to which `itrf` leads then.
@@ -201,7 +204,16 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
         for k in 0..3 {
             if chosen >> (first + k) & 1 == 0 { continue; }
             let moved = |at: f64| { let mut o = [x, y, z]; o[k] = at; station.with_offset(Vector3::new(o[0], o[1], o[2])) };
-            rows[0].d[6 + first + k] += sign * difference([x, y, z][k], |at| Path { medium, earth, observer: &moved(at) }.change(kind, &satellite))?;
+            rows[0].d[6 + first + k] += sign * difference([x, y, z][k], 10.0, |at| Path { medium, earth, observer: &moved(at) }.change(kind, &satellite))?;
+        }
+        if station.moves.is_none() { continue; }
+        // those of the shift of the Earth, each of which Orekit takes for this station only
+        let (shift, first) = (station.shift.values(), WITHOUT_SHIFT + first - 6);
+        for k in 0..EarthShift::COUNT {
+            if chosen >> (first + k) & 1 == 0 { continue; }
+            // the angles have limits
+            let moved = |at: f64| { let mut s = shift; s[k] = if k % 2 == 0 { at.clamp(-PI, PI) } else { at }; station.on_shifted_earth(station.shift.with_values(s)) };
+            rows[0].d[6 + first + k] += sign * difference(shift[k], 10.0 * EarthShift::SCALE, |at| Path { medium, earth, observer: &moved(at) }.change(kind, &satellite))?;
         }
     }
     add(&mut rows[0], 1.0, whole);
@@ -213,11 +225,10 @@ pub(super) fn constant<const N: usize>(row: &mut Gradient<N>, first: usize, chos
     for k in 0..3 { if chosen >> k & 1 != 0 { row.d[first + k] += 0.0 * delay; } }
 }
 
-/// Slope of a function at `x` from its values there and 10 before and after, as by Hipparchus.
-fn difference(x: f64, f: impl Fn(f64) -> Option<f64>) -> Option<f64> {
-    const STEP: f64 = 10.0;
-    let start = x - STEP;
-    let [a, b, c] = [f(start + 0.0 * STEP)?, f(start + STEP)?, f(start + 2.0 * STEP)?];
-    let (first, second) = ((b - a) / STEP, (c - b) / STEP);
-    Some(first + ((x - (start + STEP)) + (x - start)) * ((second - first) / (2.0 * STEP)))
+/// Slope of a function at `x` from its values there and a `step` before and after, as by Hipparchus.
+fn difference(x: f64, step: f64, f: impl Fn(f64) -> Option<f64>) -> Option<f64> {
+    let start = x - step;
+    let [a, b, c] = [f(start + 0.0 * step)?, f(start + step)?, f(start + 2.0 * step)?];
+    let (first, second) = ((b - a) / step, (c - b) / step);
+    Some(first + ((x - (start + step)) + (x - start)) * ((second - first) / (2.0 * step)))
 }

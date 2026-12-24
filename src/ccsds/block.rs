@@ -153,7 +153,9 @@ impl Block {
         self.next = i + 1;
         let slot = if let Type::Same(other) = keys[i].kind { self.table.position(other).unwrap_or(i) } else { i };
         let value = read(t, keys[slot].kind, || self.table.unit(slot), context).map_err(|e| if e.contains(t.name) { e } else { format!("{e} for {}", t.name) })?;
-        self.values[slot] = Some(value);
+        // a list of nothing but commas is the same as none
+        let none = match &value { Value::Texts(v) => v.is_empty() && !matches!(keys[slot].kind, Type::Units), Value::Choices(v) => v.is_empty(), Value::Centers(v) => v.is_empty(), _ => false };
+        self.values[slot] = if none { None } else { Some(value) };
         self.notes.closed |= keys[i].exception == self.table.open;
         Ok(true)
     }

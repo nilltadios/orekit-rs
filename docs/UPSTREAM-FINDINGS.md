@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F264
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F288 and NEW-1 to NEW-8
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -22,7 +22,7 @@ leaves counting to the caller (F76), and reports the propagation as failed inste
 F78 to F86 are about the other CCSDS messages: the port copies F78 to F80 (but refuses an APM without an epoch), F84, F85 and the names of F86,
 and refuses the files of F81 and F83, messages that would lose parameters as in F82, and those that end in an exception in F82 and F86.
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
-F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
+F91, F94, F96 to F100, and of F95 the covariance only (and the root mean square, F288); it copies F89, refuses the orbits of F92, and has no
 table that threads share (F93).
 F101 to F109 are about integer ambiguities and GNSS observations: the port copies F101 to F103 and F106 to F109, refuses covariances as in F104, and fixes
 all ambiguities of a covariance or none (F105).
@@ -42,7 +42,7 @@ F155 to F162 are about optimal control: the port copies them except F155.
 F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: the port copies all four.
 F229 to F231 are about interpolated frames and the one along the magnetic field: the port refuses the spans of F229 and copies the others.
 F232 to F236 are about motion without a central body: the port copies F232, F233 and F236, gives the derivatives of F234 as Orekit does if their first
-values are already in the state, and has no parameters where F235 needs them.
+values are already in the state, and has no parameters where F235 needs them. F272 and F273 too: the port gives an error for both.
 F237 to F239 are about geometry: the port copies F237 and F238, and gives the area and the cap where F239 ends in an exception.
 F240 to F242 are about air density with derivatives: the port copies all three.
 F243 is about clock models: a polynomial without terms is zero at any date in the port, also with derivatives.
@@ -63,13 +63,19 @@ F220 to F222 are about files that are read together: the port refuses those of F
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
-F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it estimates only the orbit.
+F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it does not estimate parameters of measurements there.
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
 F226 and F227 are about matrices with forces that have parameters: the port copies both.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it.
+F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
+matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
+F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
+F277 is about gravity files: the port gives the second value after the change and accepts the line.
+F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
+F283 to F288 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F288, and refuses what F284 is about.
 
 ## Affects results
 
@@ -102,6 +108,38 @@ The derivatives by the other corrections of the orbit are formed in the same way
 makes the axes of the encounter from the coordinates of the second orbit in its own frame and uses them with those of the first. For one encounter, with the first orbit and
 all covariances the same, Patera's method gives 3.593369e-3 with the second orbit in GCRF, 3.593249e-3 in TOD at J2000.0 and 3.602485e-3 in the ecliptic frame; the
 distance in the plane is 22.2316, 22.2317 and 21.6943 m, and the encounter lasts 0.146710, 0.146716 and 0.147484 s.
+
+**F265. `TLEPropagator` ignores a new state except for its mass.** With `resetInitialState` and a state that is 100 m/s faster, the velocity at that date and the
+position 3,000 s later do not change at all, and the mass does. An `ImpulseManeuver` of 100 m/s burns 33.4 kg of 1,000 kg and changes nothing else. There is no
+error. `resetInitialState` and `resetIntermediateState` build the elements by `TLEFactory.createFromDrivers` from the template, without the state.
+
+**F266. After a change of the state, `GNSSPropagator` puts a satellite at the wrong place.** When a GPS satellite gets the state that it already has, 60 s after the
+reference date of its message, it is then 235 km away from there, and 13,848 km for 3,600 s. It comes to the place of the new state at the reference date.
+`buildOrbitalElements` finds elements for the date of the state, but `toField` keeps the time of ephemeris of the message. Besides, `resetIntermediateState`
+changes the orbit and the mass for all dates, also those on the other side of the change. For states that go almost straight up or down the search for elements can
+diverge: after 177 of 1,000 such states the position is not a number, without an error, and a search for events along such an orbit need not end.
+
+**F267. State transition matrices of the analytical models ignore changes of the state on the way.** For an orbit at 660 km, the derivative of y after 6,000 s by the
+velocity along y at the start is -6953.175 s from `KeplerianPropagator` and from differences. With an `ImpulseManeuver` of 100 m/s after 3,000 s it is still -6953.175 s, and
+-6267.516 s from differences. `AbstractAnalyticalMatricesHarvester` computes everything from the initial state; what `resetIntermediateState` changes does not reach it.
+`KeplerianPropagator`, `BrouwerLyddanePropagator`, `EcksteinHechlerPropagator` and `TLEPropagator` are the same in this. There is no error.
+
+**F268. A `GNSSPropagator` with a selected parameter cannot get another state.** After `getParametersDrivers().get(0).setSelected(true)`, `resetInitialState` with the state that
+the satellite already has ends in `ArrayIndexOutOfBoundsException: Index 6 out of bounds for length 6`; without a selected parameter it is accepted. An `ImpulseManeuver` ends in the
+same way. `buildOrbitalElements` uses gradients with 6 parameters, and the drivers ask for a seventh.
+
+**F269. `AggregateBoundedPropagator` ignores the dates in the map that it gets.** The constructor with a `NavigableMap` says that each propagator is used from the date of its key. With
+a low orbit from 0 s and a high one from 3,000 s, which can both be used from 0 s to 6,000 s, it is on the high one at 1,000 s, 9,725 km from the low one. The constructor
+takes the first date of each propagator instead of the key, so here the second one replaces the first.
+
+**F270. `AdapterPropagator` adds its effects again at every event that changes the state.** A satellite gets the effect of a small impulse of 0.1 m/s after 1,000 s
+(`SmallManeuverAnalyticalModel`). After 6,000 s it is 1,663.7 m away from the orbit without it, with a semi-major axis that is 175.3 m larger. With an `ImpulseManeuver` of 0 m/s after
+3,000 s it is 3,327.6 m, and 350.6 m larger, and the mass falls twice as much. `resetIntermediateState` gives the state with the effects to the
+propagator without them, on top of whose motion they are then added.
+
+**F271. After a refused state, propagators report it as their initial state.** `EcksteinHechlerPropagator.resetInitialState` throws for an orbit with a = 40,000 km and an eccentricity of
+0.5. After that `getInitialState()` gives this orbit, while `propagateOrbit` goes on with the old one of 7,200 km. `BrouwerLyddanePropagator` does the same for a
+hyperbola with a = -10,000 km. If matrices were asked for before, every further propagation ends in the same exception.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
@@ -175,6 +213,14 @@ numbers are taken for the column of the epoch. After a day near the Earth and th
 
 **F236. Derivatives by the epoch count one kind of force only.** After a day at 150000 km from the Earth, the position changes with the epoch by (-0.133; 0.089; 0.054) m/s because the Moon
 moves. `EpochDerivativesEquations` gives that with `ThirdBodyAttractionEpoch`, but zero with `ThirdBodyAttraction`, `SingleBodyAbsoluteAttraction` and all other forces, without a warning.
+
+**F272. A propagation does not end with an `AlignmentDetector` for a body at the origin of the frame.** In a frame around the Moon without a central body, 600 s with a detector for the
+Moon itself are still running after 5 s, while one for the Earth finishes. The direction to such a body is a zero vector, so the function is always 0, and `EventState.reinitializeBegin` moves the start by
+half the threshold until it is not (as in F77). The same happens with a `NodeDetector` for motion that stays in its plane.
+
+**F273. Empirical accelerations with an attitude of their own have no derivatives without an orbit.** `ParametricAcceleration` with an attitude provider works with `AbsolutePVCoordinates`, but with
+`EpochDerivativesEquations` or `setupMatricesComputation` the propagation ends with "orbit not defined, state rather contains an absolute position-velocity-acceleration".
+`AbstractParametricAcceleration.getAccelerationDirection` asks whether there is an orbit in its version for numbers, and not in that for fields.
 
 **F237. Elliptical fields of view measure from the wrong end of the ellipse for directions on its major axis.** With half apertures of 0.4 rad along x and 0.2 rad along y the center
 is 0.2000 rad from the boundary, but `EllipticalFieldOfView.offsetFromBoundary` gives -0.4000 rad. For 0.2 and 0.4 rad and the direction (0; 0.35; 1) it gives -0.3896 instead of -0.0633 rad; a direction
@@ -603,7 +649,7 @@ both biases are selected, and does not finish in 50 if only that of the elevatio
 **F89. A Kalman filter that does not estimate one of the first coordinates forgets the last ones.** `KalmanModel.getErrorStateTransitionMatrix`
 looks for the selected columns among the first n of the six, where n is how many are selected. If x is not estimated, the column of vz is
 never set: after 600 s in a low orbit, y should change by 7.567 m for each m/s of vz, but the matrix says 0. All is right if only the last coordinates are left out.
-The port always estimates all six.
+The port copies this.
 
 **F90. Gooding's method guesses the ranges with a wrong second observer, and fails with an unexpected exception.** `IodGooding.makeNextRangeGuess`
 passes the third position of the observer as the second one too. For an observer in a low orbit with 300 s between the observations that is 2243 km off,
@@ -975,6 +1021,28 @@ is -42,169,259 m in the filter, and -42,169,313 m by finite differences. The por
 but `createSlot` for fields only from the date of the state on. So within a step, `DSSTZonal` still uses those of the step before (`DSSTTesseral` and `DSSTThirdBody` have the same code). In the middle of a step of a day, the term of hx by J2 is 1.04e-5 for plain numbers,
 -7.58e-6 for those of a field, and 1.40e-6 with coefficients made for that date. The extended filter over mean elements thus takes derivatives of other terms than it uses. The port copies this.
 
+**F283. The extended filter over mean elements adds corrections of force parameters again after each step.** `SemiAnalyticalKalmanModel.updateParameters` adds the whole correction to the parameters after each step of the propagator.
+The orbit is set back by the next measurement, the parameters are not, though their correction counts from the first guess. If the attraction of the Earth is 1e-6 too large, 50 perfect positions in 12 hours leave an error of 4.29e-11 with one step,
+of -7.87e-7 with steps of three hours, and of 1.13e-6 with steps of one hour. The port copies this.
+
+**F284. The unscented filter over mean elements cannot find parameters of forces.** `SemiAnalyticalUnscentedKalmanModel.computeOsculatingElements` adds six elements and a correction that also has the parameters, and ends with
+"inconsistent dimensions: 6 != 7" at the first measurement. The port stops there too.
+
+**F285. The extended filter over mean elements goes astray if a parameter changes the short-period terms.** Its measurement matrix has the derivatives of these terms with respect to the parameters (B4), but `computeOsculatingElements` leaves out what
+the correction of the parameters does to them. So the filter corrects the same difference again and again. With a perfect orbit, a perfect reflection coefficient of 1.5 and 50 perfect positions with a standard deviation of 1 m, all within one step, it finds a
+coefficient of 394.292, and of 9947.356 if the first guess is 1.2. The same filter without these derivatives in the matrix finds 1.519 and 1.366. The port copies this.
+
+**F286. `DSSTPropagatorBuilder.addForceModel` changes the attraction of the orbit without saying so.** All drivers named "central attraction coefficient" are bound together and take the value of the last one, also that of the orbit in the builder,
+which keeps its elements. An orbit about 3.986004415e14 m^3/s^2 becomes one about 3.986e14 m^3/s^2 once a `DSSTZonal` with a field of that attraction is added, and so has another period. `DSSTPropagator` itself leaves each force its own.
+The port copies this in orbit determination.
+
+**F287. Batch least squares with DSST and osculating elements uses the derivatives of the mean elements.** `DSSTBatchLSModel.configureOrbits` says that it computes the derivatives of the short-period terms, but `setReferenceState` does not, and
+nothing calls `updateFieldShortPeriodTerms`, so `DSSTHarvester.getStateTransitionMatrix` adds zeros. With J2 only, the derivatives of a position an hour later are off by up to 2.6e-3 of their size, but with mean elements by 2.2e-9.
+The estimates can still converge, and their covariance is off as much. The port copies this.
+
+**F288. After a rejected step, `BatchLSEstimator` divides by the number of measurements of the orbit that was rejected.** `OrekitOptimum` gets the number of residuals that were not outliers from `getLastEstimations()`, which are those of the orbit tried last (F95),
+but the residuals are those of the optimum. In one fit of 20 positions with limits for outliers, the 45 residuals of the optimum have a root mean square of 0.4774, but `getRMS()` gives 0.4622, for 48. The port copies this.
+
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
 **F57. A BLQ site whose coordinates cannot be read is left out without a message,** with all its tides: a file with `11.92o4`
@@ -1122,6 +1190,73 @@ of 27 January is 20,000 km from the two others.
 **F264. Modifiers forget all forces but the central attraction when they look for a parameter.** `AbstractGradientConverter.getState` makes the state again if the model has a selected parameter, by `mapArrayToOrbit` without
 the derivatives of the elements, so an acceleration by other forces is lost. Without a selected parameter the state keeps it. With 0.01 m/s² besides the central attraction, the two are 0.5 m apart after `shiftedBy(10)`. The modifiers of
 range rates and bistatic range rates take the delay at such a later state: their derivatives with respect to position and velocity change a little when the zenith delay or the content of the ionosphere is selected. The port copies this.
+**F274. `GlobalPressureTemperature2`, `2w` and `3` fail right next to the first meridian of the grid.** With the 5 degree grids of Orekit's tests, which begin at 177.5 degrees
+west, `getWeatherParameters` ends in an `ArrayIndexOutOfBoundsException` ("Index 73 out of bounds for length 73") for the 17 numbers right below the longitude of -177.5 degrees in radians. `Grid` adds
+a turn to such a longitude, and the sum is rounded to a whole turn after the first meridian, one column too far. On the meridian itself and from 8e-15 rad to the west of it there is a result.
+
+**F275. `NeQuickItu` and `NeQuickGalileo` fail for some rays whose lowest point is above a pole or at the satellite.** `stec` ends in an `ArrayIndexOutOfBoundsException` in `ModipGrid`
+for 225 of 1000 rays that are tangent to a sphere right above the pole, and for 67 of 1000 whose satellite is itself the point closest to the centre of the Earth, below the receiver. In `Ray`,
+`1.0 - sinLatP * sinLatP` or `r2 * r2 - rp * rp` is then rounded to a number below zero, and the square root is no number.
+
+**F276. An OCM whose units have a factor of their own is written with other units or not at all.** `OcmParser` accepts `TRAJ_UNITS = [1000*m,...]` for kilometres, but `OcmWriter` writes
+`10001*m`, which Orekit itself then refuses to read ("units km and 10001*m are not compatible"). For `km/2*2` the writer ends in an `OrekitInternalError`. In `AbstractGenerator.siToCcsdsName`,
+the factor and the base `1` of a number are put next to each other. `1000m` is written as it was.
+
+**F277. In ICGEM 2.0 gravity files, a term that ends with its interval but begins later spoils the interval that follows.** C20 is -4.8e-4 from 2000 to 2005 and -4.9e-4 from 2005 to 2010. With a trend
+of 0 from 2003 to 2005 at the end of the file, C20 in 2006 is -4.8e-4. With the same line right after the first value, the second value is refused as a duplicate. When `ICGEMFormatReader.getActive` splits
+an interval, it calls `addValidAfter` with the end of the term, which is the start of the next interval here, and so puts a copy of the first one there. This is another error than F9.
+
+**F278. Four measurements with two `EarthBasedStation`s fail if both look for the prime meridian or the pole.** The six drivers of `EstimatedEarthFrameProvider` have the same names for all stations. For `BistaticRange`,
+`BistaticRangeRate`, `TDOA` and `FDOA`, each station counts the selected ones again, so the number of the variable is larger than the number of variables: `estimate` ends in an `ArrayIndexOutOfBoundsException`. `TurnAroundRange` works. In orbit
+determination drivers of the same name are selected together, so it is enough to select one at one station. The port gives the derivative for a change of both stations, as for `TurnAroundRange`.
+
+**F279. The derivative of a corrected turn-around range by the prime meridian depends on the station whose driver is asked.** Without corrections, both drivers have the derivative for a change of both stations. The modifiers of
+`TurnAroundRange` add to each what the change of this station alone does to the delay. With an ionospheric delay, at 1 MHz to make it large, they differ by a factor of 33. `BatchLSEstimator` and the Kalman filters write both into the same column, so only
+the part of the last station counts. The port copies this.
+
+**F280. `EstimatedEarthFrameProvider.getStaticTransform` with indices of parameters moves the origin.** It gives the drifts of the prime meridian and the pole (rad/s) as translations (m); the variants without indices have none. `EarthBasedStation` takes only the
+rotation, so its places are right. The port has no such translation.
+
+**F281. `OceanLoading` takes up, west and south in another frame than the point.** It takes the point in the given frame of the Earth, but its directions where that point is in the frame of the ellipsoid, and gives them as if they were in the
+given one. For the turned frame of an `EarthBasedStation`, the displacement is turned by this angle; `TidalDisplacement` stays in the given frame. With a real correction of 1e-6 rad this is some nanometres, with a quarter turn the height becomes a horizontal shift. The port copies this.
+
+**F282. Making a `MultiplexedMeasurement` changes the stations.** Drivers of the same name get the same value, that of the last one. Two `EarthBasedStation`s with prime meridian offsets of 1e-5 and -1e-5 rad both have -1e-5 rad afterwards, also for
+measurements that do not belong to it: the range of the first is then 2 mm shorter. Simulated measurements with a `MultiplexedMeasurementBuilder` do this during the propagation. The port leaves each station its own values.
+
+Findings about orbit determination of several satellites and with `MultiplexedMeasurement`, numbered anew:
+
+**NEW-1. A Kalman filter for several satellites corrects the wrong parameter of the forces.** `AbstractKalmanEstimationCommon` gives the propagation parameters columns in the order of their names, for the covariance, the transition matrix and the
+derivatives. But the state, the scales and the correction of the drivers go through `allEstimatedPropagationParameters`, which has them in the order in which the builders bring them. These differ if a later satellite has a parameter whose name comes
+before one of an earlier satellite. If only the first of two satellites is observed, and burns with 11 N instead of 10 N, the filter finds 11.009 N if its parameter is called `a thrust` and that of the other one `b thrust`. With the names exchanged, the first
+engine stays at 10 N and that of the other satellite gets 11.729 N. The port copies this.
+
+**NEW-2. A Kalman filter forgets the errors of measurement parameters if nothing is looked for of the last satellite.** Without a provider of their own, the errors of measurement parameters come with those of each satellite, and the last one counts.
+`AbstractKalmanEstimationCommon` does not ask the provider of a satellite of which it estimates neither orbit nor propagation parameters, and writes zeros. For a range to a satellite whose orbit is known, the first guess of a bias has the variance 0 instead of
+100 m^2, and the bias stays at 0 m instead of 5 m. The same goes for the process noise. Without any measurement parameter, the constructor asks for a matrix without rows and ends with an exception. The port copies the zeros, and does without the matrix.
+
+**NEW-3. The unscented Kalman filter takes the wrong satellites.** `UnscentedKalmanModel` picks the states of the satellites of a measurement out with `filterRelevant`, and gives them to `estimateMeasurement`, which does the same with the result. That
+only works if the measurement has the satellites 0, 1, ... in this order. A position of satellite 1 of two ends with an `ArrayIndexOutOfBoundsException`; the extended filter takes it. Positions of the satellites 1 and 0 as one measurement are exchanged without
+an error: with perfect orbits, the first one is 9084 km off the prediction. The port copies the exchange, and takes the right satellites where Orekit fails.
+
+**NEW-4. A Kalman filter only sees the effect of a shared parameter on one of two satellites.** For a measurement between satellites, `KalmanModel.getMeasurementMatrix` writes the derivatives by the propagation parameters of each satellite with
+`setEntry`, so those of the second one replace those of the first one if both have the same parameter. A two-way range between two satellites changes by -4.88e-9 m per m^3/s^2 of the attraction that both have, but the matrix has -1.65e-9 or -3.24e-9, depending on
+which of the two comes last. `AbstractBatchLSModel` adds them up. The port copies this.
+
+**NEW-5. The clock of a satellite cannot be found with a `MultiplexedMeasurement`.** The list of its parameters has the drivers of the clocks of its satellites twice: as they are, from the constructor of `AbstractMeasurement`, and as delegating drivers like all
+others. It only has derivatives for the latter, so `BatchLSEstimator` and `KalmanEstimator` end with "unsupported parameter name sat-0-clock-bias = 0.0, supported names: sat-0-clock-bias = 0.0". On their own, the same ranges and range rates show the clock bias. The
+port finds it.
+
+**NEW-6. A `MultiplexedMeasurement` loses parameters when another one has drivers of the same names.** It keeps a list of its delegating drivers, and looks for them by their names in a `ParameterDriversList` for the derivatives. If that list and another one
+are brought together, as by `BatchLSEstimator.addMeasurement`, one delegating driver replaces the other in the `ParameterDriversList` but not in the list of the measurement. Ten measurements, each with a `Bias` of its own but with the same name, end with
+"unsupported parameter name bias = 0.0, supported names: bias = 0.0"; with one `Bias` for all they show it. The same happens to parameters that stations have in common, such as the prime meridian. The port has no such drivers.
+
+**NEW-7. The derivatives of a `MultiplexedMeasurement` are taken at the date of its last part.** The signals of its parts were at a satellite at different dates, but `getStates` only has one state for each satellite, that of the last part that has to do with it, and the
+estimators take the derivatives by the first orbit and by parameters there for all parts. A position with a range after it in the same measurement gets the derivatives of the date when the signal of the range was sent: 3.953821 s instead of 3.953856 s for y by the speed
+along y 2700 s before. The port copies this.
+
+**NEW-8. `BatchLSEstimator` compares a position in a `MultiplexedMeasurement` with the orbit at another date.** From the second evaluation on, `AbstractBatchLSModel` gives a measurement the states at the date when the signal was at its first satellite, by the
+state that the last evaluation returned. A position on its own returns the state that it got, so nothing changes. But together with a range after it, the state is that of the range, and the position is then compared with where the satellite was when the signal was
+sent. Ten times the positions of two satellites and the range between them, all without errors, give an orbit that is 239 m off and residuals of 19 standard deviations if the range comes last; with the range first the orbit is right. The Kalman filters always take the states at the date of the measurement. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

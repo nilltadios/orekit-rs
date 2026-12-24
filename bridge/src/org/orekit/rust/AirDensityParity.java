@@ -97,6 +97,8 @@ public final class AirDensityParity {
             }
             MemorySegment nine = c.rows(n, i -> x[i]), four = c.rows(n, i -> y[i]);
             for (var model : RustAirDensity.Model.values()) {
+                // arguments choose models, or "files"
+                if (args.length > 0 && !List.of(args).contains(model.toString())) continue;
                 Atmosphere java = switch (model) {
                     case JB2006 -> new JB2006(new Given(jacchia), sun, earth, utc);
                     case JB2008 -> new JB2008(new Given(jacchia), sun, earth, utc);
@@ -134,7 +136,12 @@ public final class AirDensityParity {
 
             // the files, with dates at their ends, on their entries and outside
             Path sol = data.resolve("Space-Environment-Data/SOLFSMY.TXT"), dtc = data.resolve("Space-Environment-Data/DTCFILE.TXT");
-            for (Path[] files : new Path[][] {{sol, dtc}, {resources.resolve("SOLFSMY_trunc.txt"), resources.resolve("DTCFILE_trunc.TXT")}, {resources.resolve("SOLFSMY_trunc.txt"), dtc}, {sol, resources.resolve("DTCFILE_trunc.TXT")}}) {
+            // the same days, but given for another time than noon
+            Path later = Files.createTempFile("SOLFSMY", ".txt");
+            Files.write(later, Files.readAllLines(resources.resolve("SOLFSMY_trunc.txt")).stream().map(l -> l.startsWith("#") ? l : l.replaceFirst("(24\\d{5})\\.0", "$1.7"))
+                // some days twice, with other values
+                .flatMap(l -> l.startsWith("#") || c.random.nextInt(5) > 0 ? java.util.stream.Stream.of(l) : java.util.stream.Stream.of(l, l.substring(0, 21) + l.substring(21).replace('1', '2'))).toList());
+            if (args.length == 0 || List.of(args).contains("files")) for (Path[] files : new Path[][] {{later, resources.resolve("DTCFILE_trunc.TXT")}, {sol, dtc}, {resources.resolve("SOLFSMY_trunc.txt"), resources.resolve("DTCFILE_trunc.TXT")}, {resources.resolve("SOLFSMY_trunc.txt"), dtc}, {sol, resources.resolve("DTCFILE_trunc.TXT")}}) {
                 var java = new JB2008SpaceEnvironmentData(new DataSource(files[0].toFile()), new DataSource(files[1].toFile()), utc);
                 List<AbsoluteDate> when = new ArrayList<>();
                 for (int i = 0; i < n; i++) when.add(switch (i % 8) {
@@ -154,6 +161,7 @@ public final class AirDensityParity {
                     }));
                 }
             }
+            Files.delete(later);
             for (String[] names : new String[][] {{"SOLFSMY_badparse.txt", "DTCFILE_trunc.TXT"}, {"SOLFSMY_nodata.txt", "DTCFILE_trunc.TXT"}, {"SOLFSMY_trunc.txt", "DTCFILE_badparse.TXT"}, {"SOLFSMY_trunc.txt", "DTCFILE_empty.TXT"}}) {
                 boolean refused = false;
                 try (var rust = new RustAirDensity.SolarIndices(context, resources.resolve(names[0]), resources.resolve(names[1]))) { } catch (IOException e) { refused = true; }
@@ -163,7 +171,19 @@ public final class AirDensityParity {
             var cssi = new CssiSpaceWeatherData(new DataSource(Setup.weather(data).toFile()), utc);
             List<AbsoluteDate> when = c.dates(n, 1957, 2070, utc);
             for (int i = 0; i < n; i += 3) when.set(i, new AbsoluteDate(2026, 6, 1, utc).shiftedBy(c.uniform(0, 400) * 86400));
-            for (int i = 1; i < n; i += 9) when.set(i, new AbsoluteDate(2016, 12, 31, 23, 59, 58 + c.uniform(0, 3), utc));
+            // in leap seconds, and where the file goes from one day to the next, from observations to predictions or months, or ends
+            int[][] leaps = {{2005, 12, 31}, {2008, 12, 31}, {2012, 6, 30}, {2015, 6, 30}, {2016, 12, 31}};
+            for (int i = 1; i < n; i += 9) { int[] d = leaps[i / 9 % 5]; when.set(i, new AbsoluteDate(d[0], d[1], d[2], 23, 59, 58 + c.uniform(0, 3), utc)); }
+            List<String> lines = Files.readAllLines(Setup.weather(data));
+            List<AbsoluteDate> changes = new ArrayList<>();
+            for (int i = 1; i < lines.size(); i++) if (lines.get(i).startsWith("END ") || lines.get(i - 1).startsWith("BEGIN ")) {
+                String day = lines.get(lines.get(i).startsWith("END ") ? i - 1 : i);
+                if (day.length() == 130) changes.add(new AbsoluteDate(new DateComponents(Integer.parseInt(day.substring(0, 4)), Integer.parseInt(day.substring(5, 7).trim()), Integer.parseInt(day.substring(8, 10).trim())), utc));
+            }
+            for (int i = 4; i < n; i += 9) {
+                AbsoluteDate d = i % 2 == 0 ? changes.get(c.random.nextInt(changes.size())) : new AbsoluteDate(when.get(i).getComponents(utc).getDate(), utc).shiftedBy(3600.0 * 3 * c.random.nextInt(8));
+                when.set(i, switch (i / 9 % 4) { case 0 -> d; case 1 -> d.shiftedBy(TimeOffset.ATTOSECOND); case 2 -> d.shiftedBy(TimeOffset.ATTOSECOND.negate()); default -> d.shiftedBy(c.uniform(-2, 2) * 86400); });
+            }
             RustAirDensity.indices(context, weather, n, RustTles.epochs(c.arena, when), out);
             c.compare("indices for DTM2000 from space weather", n, out, i -> orNaN(4, () -> {
                 AbsoluteDate d = when.get(i);

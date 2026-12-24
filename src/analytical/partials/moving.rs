@@ -3,7 +3,7 @@ use super::number;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::Gradient;
-use crate::orbits::smooth::Smooth;
+use crate::orbits::smooth::{Settling, Smooth};
 use std::ops::{Add, Mul, Neg, Sub};
 
 /// What the number itself must offer.
@@ -71,9 +71,12 @@ impl<T: Base> Timed for Moving<T> {
 impl<T: Base> Smooth for Moving<T> {
     fn compose(self, _: f64, _: f64) -> Self { missing() }
     fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
+    fn cbrt(self) -> Self { let c = self.v.cbrt(); self.chain(c, (c.square() * 3.0).inverse()) }
+}
+
+impl<T: Base> Settling for Moving<T> {
     fn size(self) -> f64 { missing() }
     fn is_small(self, _: Self, _: f64) -> bool { missing() }
-    fn cbrt(self) -> Self { let c = self.v.cbrt(); self.chain(c, (c.square() * 3.0).inverse()) }
 }
 
 /// The anomalies of an ellipse, for which these traits are here, do without the rest of them.

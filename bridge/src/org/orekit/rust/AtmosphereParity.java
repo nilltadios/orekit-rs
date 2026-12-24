@@ -3,7 +3,7 @@ package org.orekit.rust;
 import java.lang.foreign.*;
 import java.util.*;
 import java.util.stream.IntStream;
-import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
 import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.*;
@@ -27,6 +27,13 @@ public final class AtmosphereParity {
     }
 
     static void set(MemorySegment s, long i, Vector3D p) { MemorySegment.copy(p.toArray(), 0, s, JAVA_DOUBLE, 24 * i, 3); }
+
+    /** NaN where Orekit refuses the altitude, as from Rust. */
+    static double density(Atmosphere java, AbsoluteDate date, Vector3D p, Frame body) {
+        try { return java.getDensity(date, p, body); } catch (org.orekit.errors.OrekitException e) { return Double.NaN; }
+    }
+
+    static boolean differ(double a, double b) { return a != b && !(Double.isNaN(a) && Double.isNaN(b)); }
 
     public static void main(String[] args) throws Exception {
         var data = Setup.orekitData();
@@ -65,21 +72,42 @@ public final class AtmosphereParity {
 
             int m = 20_000;
             for (String model : new String[] {"NRLMSISE-00, 0 to 1000 km", "Harris-Priester, 100 to 1100 km"}) {
+                // an argument leaves out the model whose name does not start with it
+                if (args.length > 0 && !model.startsWith(args[0])) continue;
                 boolean msis = model.startsWith("N");
                 List<AbsoluteDate> dates = new ArrayList<>();
                 // up to 2060 for NRLMSISE-00, to use the long-term predictions as well
                 for (int i = 0; i < m; i++) dates.add(from.shiftedBy((msis && i % 4 == 0 ? 65 * 365.25 * 86400 : to.durationFrom(from)) * r.nextDouble()));
+                // some at the start of a day or next to it
+                if (msis) for (int i = 2; i < m; i += 9) dates.set(i, new AbsoluteDate(dates.get(i).getComponents(utc).getDate(), utc).shiftedBy(r.nextInt(-1, 2) * (r.nextBoolean() ? 0.5 : 1e-9)));
                 for (int i = 0; i < m; i++) set(p, i, earth.transform(new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 2 * Math.PI * r.nextDouble() - Math.PI,
                     msis ? (i % 3 == 0 ? 1.4e5 : 1e6) * r.nextDouble() : 1.3e5 + 1e6 * r.nextDouble())));
+                // exactly on the levels of the models and next to them
+                double[] levels = {0, 10, 15, 20, 25, 30, 32.5, 42.5, 45, 55, 60, 62.5, 70, 72.5, 80, 90, 100, 110, 120, 123.4, 130, 160, 180, 200, 220, 250, 300, 400, 420, 450, 500, 780, 800, 960, 1000, 1000.1};
+                for (int i = 0; i < m; i += 7) {
+                    double h = 1e3 * levels[r.nextInt(msis ? 0 : 16, levels.length)] + r.nextInt(-1, 2) * 1e-9;
+                    set(p, i, i % 2 == 0 ? new Vector3D(ae + h, 0, 0) : new Vector3D(0, -ae - h, 0));
+                }
                 MemorySegment epochs = RustTles.epochs(arena, dates);
                 if (msis) weather.density(context, ae, f, m, epochs, p, out); else RustWeather.harrisPriester(context, sun, 4, ae, f, m, epochs, p, out);
                 CssiSpaceWeatherData activity = new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
                 Atmosphere java = msis ? new NRLMSISE00(activity, CelestialBodyFactory.getSun(), earth) : new HarrisPriester(CelestialBodyFactory.getSun(), earth);
-                double[] want = IntStream.range(0, m).parallel().mapToDouble(i -> java.getDensity(dates.get(i), point(p, i), body)).toArray();
+                double[] want = IntStream.range(0, m).parallel().mapToDouble(i -> density(java, dates.get(i), point(p, i), body)).toArray();
                 long wrong = 0;
                 double worst = 0;
-                for (int i = 0; i < m; i++) if (want[i] != out.getAtIndex(JAVA_DOUBLE, i)) { wrong++; worst = Math.max(worst, Math.abs(out.getAtIndex(JAVA_DOUBLE, i) / want[i] - 1)); }
+                for (int i = 0; i < m; i++) if (differ(want[i], out.getAtIndex(JAVA_DOUBLE, i))) { wrong++; worst = Math.max(worst, Math.abs(out.getAtIndex(JAVA_DOUBLE, i) / want[i] - 1)); }
                 report("density, " + model + (wrong == 0 ? "" : ", largest relative difference " + worst), wrong, m);
+                if (!msis) for (double exponent : new double[] {2, 2.5, 3, 5, 6}) {
+                    // the side of the Earth that is opposite to the bulge as well, two hours after the Sun
+                    for (int i = 0; i < m; i += 5) {
+                        Vector3D noon = CelestialBodyFactory.getSun().getPosition(dates.get(i), body), away = new Rotation(Vector3D.PLUS_K, Math.PI / 6, RotationConvention.VECTOR_OPERATOR).applyTo(noon).negate();
+                        set(p, i, new Vector3D(ae + 1e5 + 9e5 * r.nextDouble(), new Vector3D(1, away.normalize(), Math.pow(10, -17 * r.nextDouble()), new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble())).normalize()));
+                    }
+                    RustWeather.harrisPriester(context, sun, exponent, ae, f, m, epochs, p, out);
+                    HarrisPriester other = new HarrisPriester(CelestialBodyFactory.getSun(), earth, exponent);
+                    long bad2 = IntStream.range(0, m).parallel().filter(i -> differ(density(other, dates.get(i), point(p, i), body), out.getAtIndex(JAVA_DOUBLE, i))).count();
+                    report("density, Harris-Priester with the exponent " + exponent, bad2, m);
+                }
                 if (msis) {
                     // consecutive dates, as along an orbit; Orekit's own frame, which is quicker than the exact one
                     int k = 3000;
