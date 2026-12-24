@@ -719,6 +719,6 @@ try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * v.plus(0.0)"
 try Clocks $m "s.acceleration.value().is_nan()" "s.acceleration.value() == 0.0"
 try Clocks $m "[s.bias, s.rate, s.acceleration * half]" "[s.bias, s.rate, s.acceleration]"
 try Clocks $m "if x.same_time(*x0) { return None; }" ""
-try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(top - *y0) * (x - *x0).inverse()"
+try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(x - *x0).inverse() * top - (x - *x0).inverse() * *y0"
 try Clocks $m "T::constant(j as f64) * powers[j - 1]" "powers[j - 1]"
 exit $missed
