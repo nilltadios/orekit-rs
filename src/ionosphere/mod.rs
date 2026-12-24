@@ -23,14 +23,6 @@ use std::f64::consts::PI;
 pub struct Path { pub base: Geodetic, pub ends: [Vector3; 2] }
 
 impl Path {
-    /// Between two positions in the Earth-fixed frame, with the base where the way is lowest. `None` if that is not found.
-    pub fn between(earth: &Ellipsoid, ends: [Vector3; 2]) -> Option<Self> {
-        let base = earth.lowest_between(ends[0], ends[1])?;
-        // there and back, as Orekit has it
-        let axes = ToEarth::new(earth, &base).0.inverse();
-        Some(Self { base, ends: ends.map(|p| axes.local(p)) })
-    }
-
     /// Whether there is a delay from the base to one of the ends, seen at some elevation.
     fn counts(&self, end: Vector3, elevation: f64) -> bool {
         let level = |p: Vector3| p.z.abs() < 1.0e-5;

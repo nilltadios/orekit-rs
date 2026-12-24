@@ -57,6 +57,21 @@ public final class RustDelayPartials {
     /** The SSR message 201 of the IGS. */
     public record Message(byte[] bytes) implements Source { }
 
+    static final int SOURCE_SIZE = 40;
+
+    /** For the Rust side; what it points to lives as long as the arena, and maps until they are closed. */
+    static void write(Arena arena, Source source, MemorySegment given) {
+        given.set(ADDRESS, 8, switch (source) {
+            case Klobuchar k -> { check(1, MemorySegment.ofArray(k.alphaBeta), 8); yield arena.allocateFrom(JAVA_DOUBLE, k.alphaBeta); }
+            case Layer l -> MemorySegment.NULL;
+            case Maps m -> m.maps.handle;
+            case Message m -> arena.allocateFrom(JAVA_BYTE, m.bytes);
+        });
+        given.set(JAVA_INT, 0, switch (source) { case Klobuchar k -> 0; case Layer l -> 1; case Maps m -> 2 + m.how.ordinal(); case Message m -> 5; });
+        if (source instanceof Message m) given.set(JAVA_LONG, 16, m.bytes.length);
+        if (source instanceof Layer l) { given.set(JAVA_DOUBLE, 24, l.content); given.set(JAVA_DOUBLE, 32, l.height); }
+    }
+
     /**
      * Delays (m) between satellites and places fixed to the Earth. They are not numbers outside the dates of maps.
      * @param satellites the three Earth-fixed coordinates (m), each followed by its six derivatives
@@ -67,16 +82,8 @@ public final class RustDelayPartials {
     public static void ionosphere(Source source, double radius, double flattening, double frequency, long n, MemorySegment epochs, MemorySegment satellites, MemorySegment places, MemorySegment values, MemorySegment out, int threads) {
         check(n, epochs, 2); check(n, satellites, 21); check(n, places, 3); check(n, values, 1); check(n, out, 8);
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment given = arena.allocate(40, 8);
-            given.set(ADDRESS, 8, switch (source) {
-                case Klobuchar k -> { check(1, MemorySegment.ofArray(k.alphaBeta), 8); yield arena.allocateFrom(JAVA_DOUBLE, k.alphaBeta); }
-                case Layer l -> MemorySegment.NULL;
-                case Maps m -> m.maps.handle;
-                case Message m -> arena.allocateFrom(JAVA_BYTE, m.bytes);
-            });
-            given.set(JAVA_INT, 0, switch (source) { case Klobuchar k -> 0; case Layer l -> 1; case Maps m -> 2 + m.how.ordinal(); case Message m -> 5; });
-            if (source instanceof Message m) given.set(JAVA_LONG, 16, m.bytes.length);
-            if (source instanceof Layer l) { given.set(JAVA_DOUBLE, 24, l.content); given.set(JAVA_DOUBLE, 32, l.height); }
+            MemorySegment given = arena.allocate(SOURCE_SIZE, 8);
+            write(arena, source, given);
             status((int) IONOSPHERE.invokeExact(given, radius, flattening, frequency, n, epochs, satellites, places, values, out, threads));
         } catch (Throwable t) { throw wrap(t); }
     }

@@ -68,26 +68,40 @@ public final class EstimationParity {
 
     /** Random numbers for the driver of this name: terms of clocks, offsets of stations (m), ambiguities or biases. Half of the cases and those with the most measurements know them, and all biases except in every other case. */
     static Given given(SplittableRandom r, int i, String name) {
-        if (name.equals("none")) return new Given(0, 0, 0);
+        // the frame of the Earth is known
+        if (name.equals("none") || name.startsWith("prime") || name.startsWith("polar")) return new Given(0, 0, 0);
         double x = r.nextDouble() - 0.5, scale, truth, often = i % 4 < 2 || i % 8 == 6 ? 0 : 0.3;
         if (name.startsWith("bias")) {
             int k = Integer.parseInt(name.substring(5));
             scale = k < 4 ? 4 : k < 8 ? 0.01 : 1e-5;
             truth = (k < 4 ? 10 : k < 8 ? 0.01 : 1e-4) * x;
             often = 1;
+        } else if (name.startsWith("zenith") || name.startsWith("content")) {
+            // the last ones are close to what Orekit allows at least or at most
+            boolean delay = name.startsWith("zenith");
+            int k = name.charAt(name.length() - 1) - '0';
+            scale = delay ? 0.1 : 8;
+            truth = delay ? k == 3 ? 0.01 : 2.4 + 0.4 * x : k == 3 ? 999 : k == 2 ? 1 : 50 + 90 * x;
+            // fewer measurements show these
+            often *= 2.5;
         } else if (name.startsWith("ambiguity")) { scale = 10; truth = Math.rint(1e6 * x); often *= 2; }
         else if (name.contains("offset")) { scale = 1; truth = 50 * x; }
         else if (name.endsWith("bias")) { scale = 1e-7; truth = 1e-3 * x; }
         else if (name.endsWith("drift")) { scale = 1e-11; truth = 1e-8 * x; often /= 2; }
         else { scale = 1e-15; truth = 1e-13 * x; often /= 8; }
         boolean wanted = r.nextDouble() < often;
-        return new Given(truth, wanted ? truth + 3 * scale * (r.nextDouble() - 0.5) : truth, wanted ? scale : 0);
+        double guess = wanted ? truth + 3 * scale * (r.nextDouble() - 0.5) : truth;
+        if (name.startsWith("zenith") || name.startsWith("content")) guess = Math.clamp(guess, 0, 1000);
+        return new Given(truth, guess, wanted ? scale : 0);
     }
 
     /** All that take part in measurements, with drivers of their own. */
-    record World(ObservableSatellite satellite, List<GroundStation> stations, List<ObserverSatellite> others, AmbiguityCache ambiguities) {
-        World(OneAxisEllipsoid earth, List<GeodeticPoint> points, List<CartesianOrbit> orbits) {
-            this(new ObservableSatellite(0), IntStream.range(0, points.size()).mapToObj(k -> new GroundStation(new TopocentricFrame(earth, points.get(k), "station " + k))).toList(),
+    record World(ObservableSatellite satellite, List<GroundStation> stations, List<List<Moving>> moves, List<ObserverSatellite> others, AmbiguityCache ambiguities) {
+        /** With stations that nothing moves. */
+        World(OneAxisEllipsoid earth, List<GeodeticPoint> points, List<CartesianOrbit> orbits) { this(earth, points, Collections.nCopies(points.size(), null), orbits); }
+
+        World(OneAxisEllipsoid earth, List<GeodeticPoint> points, List<List<Moving>> moves, List<CartesianOrbit> orbits) {
+            this(new ObservableSatellite(0), IntStream.range(0, points.size()).mapToObj(k -> Moving.station(earth, points.get(k), "station " + k, moves.get(k))).toList(), moves,
                 IntStream.range(0, orbits.size()).mapToObj(k -> new ObserverSatellite("other " + k, orbits.get(k))).toList(), new AmbiguityCache());
         }
     }
@@ -126,7 +140,17 @@ public final class EstimationParity {
             var r = new SplittableRandom(seed);
             // a propagator points the axes of the satellite along those of GCRF
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
-            List<Effect> effects = CorrectionParity.correct(r, m, sorts, earth, own, CorrectionParity.antenna(r, (int) (seed & 3)));
+            // a delay at zenith or a content is known here only, or one of four that measurements share
+            int first = r.nextInt(8);
+            int[] next = {first};
+            var known = CorrectionParity.known(r);
+            CorrectionParity.Numbers numbers = (what, d) -> {
+                if (first > 3) return known.number(what, d);
+                int k = next[0]++ % 4;
+                d.setName(what + " " + k);
+                return k;
+            };
+            List<Effect> effects = CorrectionParity.correct(r, m, sorts, earth, own, CorrectionParity.antenna(r, (int) (seed & 3)), numbers);
             return effects == null ? List.of() : effects;
         }
 
@@ -137,6 +161,7 @@ public final class EstimationParity {
             if (biases != null) addBias(m, biases);
             if (outlier != null) addFilter(m, outlier);
             for (ParameterDriver d : m.getParametersDrivers()) {
+                if (d.getName().startsWith(CorrectionParity.KNOWN)) continue;
                 Given x = numbers.apply(d.getName());
                 d.setReferenceDate(reference);
                 d.setReferenceValue(x.guess);
@@ -145,6 +170,23 @@ public final class EstimationParity {
                 d.setSelected(x.scale > 0);
             }
             return m;
+        }
+
+        /** An effect with the values of the drivers of {@code m}, and their numbers in {@code names}. What Orekit has no modifier for has no drivers. */
+        static Effect now(Effect e, ObservedMeasurement<?> m, List<String> names) {
+            Function<String, ParameterDriver> driver = name -> m.getParametersDrivers().stream().filter(d -> d.getName().equals(name)).findFirst().orElse(null);
+            if (e.ionosphere() instanceof RustDelayPartials.Layer l && e.model() >= 0) {
+                String name = "content " + e.model();
+                ParameterDriver d = driver.apply(name);
+                return d == null ? Effect.ionosphere(l, e.given()[0]) : Effect.ionosphere(new RustDelayPartials.Layer(d.getValue(), l.height()), e.given()[0], names.indexOf(name));
+            }
+            if (e.zenith().isEmpty()) return e;
+            return Effect.troposphere(e.zenith().stream().map(z -> {
+                if (z.found() < 0) return z;
+                String name = "zenith " + z.found();
+                ParameterDriver d = driver.apply(name);
+                return d == null ? new ZenithDelay(z.since(), z.delay(), z.mapping(), z.a(), z.weather()) : new ZenithDelay(z.since(), d.getValue(), z.mapping(), z.a(), z.weather(), names.indexOf(name));
+            }).toList());
         }
 
         /** The same for Rust, given one that {@link #whole} made of the first guesses, and the names of all numbers to be found. */
@@ -166,7 +208,8 @@ public final class EstimationParity {
                 ambiguity = d.getValue();
                 if (d.isSelected()) found[15] = names.indexOf(d.getName());
             }
-            var details = new Details(clocks, offsets, correct(made(w), earth));
+            var details = new Details(clocks, offsets, correct(made(w), earth).stream().map(e -> now(e, m, names)).toList(),
+                kind == null ? List.of() : paired() ? Arrays.asList(Moving.rust(w.moves.get(from)), Moving.rust(w.moves.get(second))) : Collections.singletonList(Moving.rust(w.moves.get(from))));
             Measurement station = null;
             Between other = null;
             if (kind != null) station = new Measurement(kind, twoWay, date, date, PVCoordinates.ZERO, w.stations.get(from).getBaseFrame().getPoint(), 0, GCRF.getStaticTransformTo(reference(), date).getRotation(),
@@ -236,6 +279,8 @@ public final class EstimationParity {
         p.propagate(truth.getDate().shiftedBy(span * side - 10), truth.getDate().shiftedBy(span * (side + 1) + 10));
         var ephemeris = generator.getGeneratedEphemeris();
         List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
+        List<List<Moving>> moves = new ArrayList<>();
+        for (GeodeticPoint x : points) moves.add(Moving.some(r, x, truth.getDate()));
         AbsoluteDate reference = truth.getDate().shiftedBy(1000 * r.nextDouble());
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, reference, mu))).limit(3).toList();
         List<Plan> plans = new ArrayList<>();
@@ -244,7 +289,7 @@ public final class EstimationParity {
         if (i % 4 != 1) Arrays.sort(when);
         Map<String, Given> numbers = new TreeMap<>();
         Function<String, Given> number = name -> numbers.computeIfAbsent(name, x -> given(r, i, x));
-        World real = new World(earth, points, others), guessed = new World(earth, points, others);
+        World real = new World(earth, points, moves, others), guessed = new World(earth, points, moves, others);
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = real.satellite.getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale > 0);
         for (int k = 0; k < n; k++) {
@@ -261,12 +306,13 @@ public final class EstimationParity {
         }
         // what no measurement shows does not exist for Orekit
         Supplier<List<ObservedMeasurement<?>>> java = () -> {
-            var w = new World(earth, points, others);
+            var w = new World(earth, points, moves, others);
             return plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(w, earth, numbers::get, reference, false)).toList();
         };
         List<ObservedMeasurement<?>> first = plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(guessed, earth, numbers::get, reference, false)).toList();
         List<String> names = first.stream().flatMap(m -> m.getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
-        double[][] shown = names.stream().map(numbers::get).map(x -> new double[] {x.guess, x.scale}).toArray(double[][]::new);
+        double[][] shown = names.stream().map(name -> new double[] {numbers.get(name).guess, numbers.get(name).scale, name.startsWith("zenith") || name.startsWith("content") ? 0 : Double.NEGATIVE_INFINITY,
+            name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY}).toArray(double[][]::new);
         List<Observation> seen = IntStream.range(0, n).mapToObj(k -> plans.get(k).rust(first.get(k), guessed, earth, reference, names)).toList();
         double error = Math.pow(10, 4 * r.nextDouble());
         Vector3D dp = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5), dv = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);
@@ -504,6 +550,8 @@ public final class EstimationParity {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
         long failures = 0;
         try (RustContext ctx = new RustContext(data)) {
+            CorrectionParity.openMaps(ctx, earth, start);
+            Moving.open(data, earth, start.shiftedBy(-10 * 86400), start.shiftedBy(30 * 86400));
             var planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), start.shiftedBy(-90 * 86400), start.shiftedBy(90 * 86400));
             for (String name : names) {
                 int degree = name.equals("two-body") ? 0 : Integer.parseInt(name.replaceAll("gravity (\\d+)x.*", "$1"));

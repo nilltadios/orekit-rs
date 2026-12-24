@@ -4,9 +4,9 @@ use super::super::oneway::{self, OneWay};
 use super::super::partials::{Orbit, Unknowns};
 use super::super::passage::End;
 use super::super::{Clock, Satellite};
-use super::atmosphere::{ionosphere, ionosphere_with_derivatives};
+use super::atmosphere::{collect, constant, ionosphere, ionosphere_with_derivatives, ByNumber, Medium};
 use super::ends::{longer, mount, Antenna, Sort};
-use super::{add, Correction};
+use super::{add, Correction, Corrections};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::Earth;
 use crate::math::gradient::Gradient;
@@ -27,7 +27,7 @@ pub fn measure_link_corrected_with_parameters(kind: Link, satellites: [&Satellit
 
 /// The measurement of [`super::super::measure_from`], with corrections. The Earth matters for the ionosphere only.
 #[allow(clippy::too_many_arguments)]
-pub fn measure_from_corrected(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, date: Epoch, corrections: &[Correction]) -> Option<f64> {
+pub fn measure_from_corrected(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Option<f64> {
     let way = oneway::way(satellite, date, clock, |d| sender(d).map(|s| (s.position, s.velocity)))?;
     let ends = way.ends();
     correct_from((earth, ellipsoid), kind, sender, satellite, ends, corrections, kind.value(way, kind.ambiguity()))
@@ -35,18 +35,23 @@ pub fn measure_from_corrected(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay
 
 /// The same with the derivatives of [`super::super::measure_from_with_derivatives`], to which only the ionosphere adds something.
 #[allow(clippy::too_many_arguments)]
-pub fn measure_from_corrected_with_derivatives(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, date: Epoch, corrections: &[Correction], chosen: u32)
-    -> Option<[f64; 14]> {
+pub fn measure_from_corrected_with_derivatives(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32)
+    -> Option<([f64; 14], ByNumber)> {
     let way = oneway::way_from(clock, &sender, satellite, date, chosen)?;
     let (ends, mut value) = (way.ends(), kind.value(way, Unknowns { first: 6, chosen }.number(6, kind.ambiguity())));
-    for c in corrections {
-        if let (OneWay::Range, Correction::Ionosphere(model, frequency)) = (kind, c) {
+    let mut numbers = ByNumber::new();
+    for c in corrections.all {
+        if let (OneWay::Range, Some(Medium::Ionosphere(source, frequency, found))) = (kind, c.medium(corrections.others)) {
             let itrf = earth.gcrf_to_itrf(satellite.date, None).rotation;
-            add(&mut value, 1.0, ionosphere_with_derivatives(model, *frequency, ellipsoid, itrf, &Orbit::of(satellite, 0), itrf.apply(sender(satellite.date)?.position))?);
+            let (change, by_content) = ionosphere_with_derivatives(&source, frequency, ellipsoid, itrf, &Orbit::of(satellite, 0), itrf.apply(sender(satellite.date)?.position))?;
+            add(&mut value, 1.0, change);
+            collect(&mut numbers, found, by_content);
+            // of the numbers of the clock, Orekit only looks at the first one here
+            constant(&mut value, 9, chosen >> 3 & 1, change.v);
         }
     }
     value.v = correct_from((earth, ellipsoid), kind, sender, satellite, ends, corrections, value.v)?;
-    Some(Gradient::row(value))
+    Some((Gradient::row(value), numbers))
 }
 
 fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Correction], mut value: f64) -> Option<f64> {
@@ -72,12 +77,12 @@ fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Co
     Some(value)
 }
 
-fn correct_from((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, ends: [End; 2], corrections: &[Correction], mut value: f64) -> Option<f64> {
+fn correct_from((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, ends: [End; 2], corrections: Corrections, mut value: f64) -> Option<f64> {
     let sort = kind.into();
-    for c in corrections {
-        if let (OneWay::Range, Correction::Ionosphere(model, frequency)) = (kind, c) {
+    for c in corrections.all {
+        if let (OneWay::Range, Some(Medium::Ionosphere(source, frequency, _))) = (kind, c.medium(corrections.others)) {
             let itrf = earth.gcrf_to_itrf(satellite.date, None).rotation;
-            value += ionosphere(model, *frequency, ellipsoid, itrf, satellite, itrf.apply(sender(satellite.date)?.position))?;
+            value += ionosphere(&source, frequency, ellipsoid, itrf, satellite, itrf.apply(sender(satellite.date)?.position))?;
         }
         if !c.matters(sort) { continue; }
         value += if let Correction::Antennas(own, other) = c {

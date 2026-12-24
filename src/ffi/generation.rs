@@ -2,6 +2,7 @@
 use super::events::Watcher;
 use super::measurements::{some, Effects, Measurement};
 use super::{Context, Job, Settings, Shared};
+use crate::displacement::Displacement;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::Quantity;
 use crate::measurements::generation::{generate, Condition, Mover, Rhythm, Selector, Series, Sight, Unmade};
@@ -23,17 +24,17 @@ pub struct Plan { step: f64, period: f64, size: i32, align: i32, detector: i32, 
 #[repr(C)]
 pub struct Plans { count: usize, items: *const Plan, parts: usize, part: *const Part, effects: Effects }
 
-const WIDEST: usize = 16;
+const WIDEST: usize = 8;
 
-/// The number of the plan, how many values there are, and these.
+/// The number of the plan, how many values there are from here on, and these. Those for which there is no room are in the next rows.
 #[repr(C)]
 pub struct Row { plan: i64, date: Epoch, count: i64, values: [f64; WIDEST] }
 
-unsafe fn sight(p: &Part, n: usize, mu: f64, earth: Ellipsoid) -> Option<Sight> {
+unsafe fn sight<'a>(p: &Part, n: usize, mu: f64, earth: Ellipsoid, moves: &'a [Displacement<'a>]) -> Option<Sight<'a>> {
     let number = |i: usize| usize::try_from(p.satellites[i]).ok().filter(|&k| k < n);
-    let kind = || p.item.near(0.0).kind(earth);
+    let kind = || p.item.near(0.0).kind(earth, moves);
     let quantity = match p.direct {
-        0 => Quantity::FromStation(kind()?, p.item.observer(earth)),
+        0 => Quantity::FromStation(kind()?, p.item.observer(earth, moves)),
         1 => if let Kind::OneWay(kind) = kind()? { Quantity::FromSatellite(kind, p.item.sender(mu), earth) } else { return None },
         2 => {
             let Kind::OneWay(kind) = kind()? else { return None };
@@ -66,7 +67,8 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
     let earth = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let orbits = unsafe { watcher.others.orbits() };
     let (detectors, scene) = unsafe { watcher.read(&ctx.earth, &None, &orbits) }.ok_or(UNKNOWN)?;
-    let corrections = unsafe { plans.effects.all() }.ok_or(UNKNOWN)?;
+    let effects = unsafe { plans.effects.parts() }.ok_or(UNKNOWN)?;
+    let all = unsafe { plans.effects.all(&effects) }.ok_or(UNKNOWN)?;
     let (items, parts) = unsafe { (slice::from_raw_parts(plans.items, plans.count), slice::from_raw_parts(plans.part, plans.parts)) };
     let dut1 = |date: Epoch| ctx.earth.eop.at(date).ut1_utc;
     let series = items.iter().map(|p| {
@@ -76,7 +78,7 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
             Ok(d) => Some(Condition { satellite: usize::try_from(p.satellite).ok().filter(|&s| s < jobs.len())?, detector: detectors.get(d)?.clone(), positive: p.positive != 0 }),
             Err(_) => None,
         };
-        let parts = parts.get(p.first as usize..(p.first + p.count) as usize)?.iter().map(|part| Some((unsafe { sight(part, jobs.len(), set.mu, earth) }?, some(&corrections, part.item.effects))));
+        let parts = parts.get(p.first as usize..(p.first + p.count) as usize)?.iter().map(|part| Some((unsafe { sight(part, jobs.len(), set.mu, earth, &all.moves) }?, some(&all.corrections, part.item.effects))));
         let parts = parts.collect::<Option<Vec<(Sight, &[Correction])>>>()?;
         // the velocity in it is that at one date
         if parts.iter().flat_map(|p| p.1).any(|c| matches!(c, Correction::Aberration { .. })) { return None; }
@@ -86,8 +88,10 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
     let movers: Vec<Mover> = jobs.iter().zip(clocks).map(|(j, &clock)| Mover { forces: shared.forces(j, None), start: j.start, state: j.state,
         steps: Steps { min: set.min_step, max: set.max_step, absolute: j.absolute, relative: j.relative }, clock }).collect();
     let made = generate(&ctx.earth, &scene, &movers, series, first.start, first.end).map_err(|e| match e { Unmade::Propagation(..) => -1, Unmade::Detector => -2, Unmade::Measurement(_) => -3, Unmade::Endless(_) => -5 })?;
-    made.into_iter().map(|g| (g.values.len() <= WIDEST).then(|| Row { plan: g.series as i64, date: g.date, count: g.values.len() as i64, values: std::array::from_fn(|i| g.values.get(i).copied().unwrap_or(f64::NAN)) }))
-        .collect::<Option<Vec<_>>>().ok_or(UNKNOWN)
+    Ok(made.into_iter().flat_map(|g| (0..g.values.len()).step_by(WIDEST).map(move |k| {
+        let rest = &g.values[k..];
+        Row { plan: g.series as i64, date: g.date, count: rest.len() as i64, values: std::array::from_fn(|i| rest.get(i).copied().unwrap_or(f64::NAN)) }
+    })).collect())
 }
 
 /// # Safety

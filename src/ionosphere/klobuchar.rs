@@ -1,12 +1,10 @@
 //! The model broadcast by GPS satellites.
-use super::{fields, number, Path, ToEarth};
-use crate::ellipsoid::{Ellipsoid, Geodetic};
+use super::{fields, number, Path};
+use crate::ellipsoid::Geodetic;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::{atan2, cos, powi, sin_cos, TWO_PI};
-use crate::math::gradient::{Gradient, Real, Triple};
-use crate::math::quaternion::apply;
-use crate::math::Vector3;
+use crate::math::gradient::{Gradient, Real};
 use crate::time::{Epoch, Scale, TimeOffset};
 use std::f64::consts::PI;
 
@@ -57,26 +55,6 @@ impl Klobuchar {
             let azimuth = atan2(p.x, p.y);
             self.delay(date, &path.base, if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth }, elevation, frequency)
         })
-    }
-
-    /// The delay between two positions in the Earth-fixed frame with its derivatives, which are those of the `satellite` alone: the lowest point of the way stays the same.
-    /// It is rounded differently, as in Orekit.
-    pub(crate) fn between_with_derivatives<const N: usize>(&self, earth: &Ellipsoid, date: Epoch, satellite: Triple<Gradient<N>>, receiver: Vector3, frequency: f64) -> Option<Gradient<N>> {
-        let [x, y, z] = satellite.0;
-        let path = Path::between(earth, [Vector3::new(x.v, y.v, z.v), receiver])?;
-        let axes = ToEarth::new(earth, &path.base).0.inverse();
-        // Orekit brings the coordinates to the usual ranges once more here
-        let base = Geodetic::normalized(path.base.latitude, path.base.longitude, path.base.altitude);
-        let q = [axes.rotation.q0, axes.rotation.q1, axes.rotation.q2, axes.rotation.q3].map(Real::constant);
-        let [a, b] = [satellite, receiver.into()].map(|p| {
-            let p = Triple(apply(q, (Triple::from(axes.offset) + p).0));
-            let [x, y, z] = p.0;
-            let elevation = Real::asin(z / p.norm());
-            if !path.counts(Vector3::new(x.v, y.v, z.v), elevation.v) { return Gradient::ZERO; }
-            let azimuth = x.atan2(y);
-            self.with_derivatives(date, &base, if azimuth.v < 0.0 { azimuth + Gradient::constant(TWO_PI) } else { azimuth }, elevation, frequency)
-        });
-        Some(a + b)
     }
 
     /// See [`Self::delay`].

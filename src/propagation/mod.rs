@@ -418,8 +418,10 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     let Motion { watching, recording, begins, .. } = motion;
     if let (Ok(o), Some(w)) = (&outcome, watching) { w.end(o.t); }
     if let (Ok(o), Some(ends)) = (&outcome, ends) {
-        *ends = begins.into_iter().flatten().skip(1).chain(o.events.iter().map(|e| e.t)).chain([o.t]).collect();
+        *ends = begins.into_iter().flatten().skip(1).chain(o.events.iter().map(|e| e.t)).collect();
         ends.sort_by(|a, b| if forward { a.total_cmp(b) } else { b.total_cmp(a) });
+        // the last step can go back by a rounding error
+        ends.push(o.t);
         ends.dedup();
     }
     outcome.map(|o| (o, recording))

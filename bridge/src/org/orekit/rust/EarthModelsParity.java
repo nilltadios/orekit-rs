@@ -151,9 +151,9 @@ public final class EarthModelsParity {
         if (shorter == 0 || shorter == refused || refused > n / 80) c.expect("some tables are refused", false);
     }
 
-    static byte[] message() {
+    static byte[] message(SplittableRandom r) {
         byte[] bytes = new byte[2600];
-        c.random.nextBytes(bytes);
+        r.nextBytes(bytes);
         GnssMessageParity.put(bytes, 0, 12, 4076);
         GnssMessageParity.put(bytes, 15, 8, 201);
         // the layers start after the header and the quality; low degrees are as frequent as high ones
@@ -166,7 +166,7 @@ public final class EarthModelsParity {
         int m = 100;
         List<double[]> want = new ArrayList<>(), got = new ArrayList<>();
         for (int k = 0; k < n / m; k++) {
-            byte[] bytes = message();
+            byte[] bytes = message(c.random);
             EncodedMessage encoded = new ByteArrayEncodedMessage(bytes);
             encoded.start();
             SsrVtecIonosphericModel java = new SsrVtecIonosphericModel(earth, (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false));

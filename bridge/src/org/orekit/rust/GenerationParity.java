@@ -68,6 +68,7 @@ public final class GenerationParity {
         final SplittableRandom r;
         final List<ObservableSatellite> satellites = new ArrayList<>();
         final List<GroundStation> stations = new ArrayList<>();
+        final List<List<Moving>> moves = new ArrayList<>();
         final List<RustMeasurements.Clock> clocks = new ArrayList<>(), ground = new ArrayList<>();
         final AmbiguityCache ambiguities = new AmbiguityCache();
         final boolean real;
@@ -83,14 +84,14 @@ public final class GenerationParity {
 
         RustMeasurements.Clock clock(MeasurementParticipant x) { return real ? MeasurementParity.clock(r, x, from.shiftedBy(length * r.nextDouble()), 0, new ArrayList<>()) : null; }
 
-        Details details(RustMeasurements.Clock second, RustMeasurements.Clock third, List<Vector3D> offsets, ObservedMeasurement<?> m, int satellite) {
+        Details details(RustMeasurements.Clock second, RustMeasurements.Clock third, List<Vector3D> offsets, List<List<Moving>> moves, ObservedMeasurement<?> m, int satellite) {
             List<CorrectionParity.Sort> sorts = new ArrayList<>();
             for (var s : CorrectionParity.Sort.values()) if (s != CorrectionParity.Sort.ABERRATION && r.nextInt(8) == 0) sorts.add(s);
             // a propagator points the axes of the satellite along those of GCRF
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
             var other = m.getSatellites().size() > 1 ? new Antenna(own.center().negate(), null, Rotation.IDENTITY) : CorrectionParity.antenna(r, r.nextInt(6));
-            List<Effect> effects = sorts.isEmpty() ? null : CorrectionParity.correct(r, m, sorts, EventParity.earth, own, other);
-            return new Details(Arrays.asList(clocks.get(satellite), second, third), offsets, effects == null ? List.of() : effects);
+            List<Effect> effects = sorts.isEmpty() ? null : CorrectionParity.correct(r, m, sorts, EventParity.earth, own, other, CorrectionParity.known(r));
+            return new Details(Arrays.asList(clocks.get(satellite), second, third), offsets, effects == null ? List.of() : effects, moves.stream().map(Moving::rust).toList());
         }
 
         Made position(int s) {
@@ -108,7 +109,7 @@ public final class GenerationParity {
                 case PHASE -> new org.orekit.estimation.measurements.gnss.InterSatellitesPhase(local, remote, from, 0, WAVELENGTH, 1, 1, ambiguities);
             };
             MeasurementParity.setAmbiguity(m, ambiguity);
-            Details d = details(clocks.get(b), null, List.of(), m, a);
+            Details d = details(clocks.get(b), null, List.of(), List.of(), m, a);
             var none = new TimeStampedPVCoordinates(from, PVCoordinates.ZERO);
             return new Made(builder(switch (kind) {
                 case RANGE -> new InterSatellitesRangeBuilder(local, remote, two, 1, 1);
@@ -129,7 +130,7 @@ public final class GenerationParity {
             Link kind = Link.values()[r.nextInt(3)];
             var m = MeasurementParity.received(kind, known, satellites.get(s), from, 0, 1, 1, WAVELENGTH, ambiguities);
             MeasurementParity.setAmbiguity(m, ambiguity);
-            Details d = details(knownClock, null, List.of(), m, s);
+            Details d = details(knownClock, null, List.of(), List.of(), m, s);
             var state = MeasurementParity.given(1, knownOrbit);
             return new Made(builder(received(kind, known, satellites.get(s)), m), Part.known(s, new Between(kind, Way.KNOWN, from, List.of(state, state), WAVELENGTH, ambiguity, d)));
         }
@@ -157,7 +158,7 @@ public final class GenerationParity {
                 case PHASE -> new org.orekit.estimation.measurements.gnss.PhaseBuilder(station, WAVELENGTH, 1, 1, satellite, ambiguities);
                 default -> received(Link.values()[kind.ordinal() - Kind.ONE_WAY_RANGE.ordinal()], station, satellite);
             };
-            Details d = details(ground.get(a), pair ? ground.get(b) : null, Stream.of(station, second).map(MeasurementParity::offset).toList(), m, s);
+            Details d = details(ground.get(a), pair ? ground.get(b) : null, Stream.of(station, second).map(MeasurementParity::offset).toList(), pair ? Arrays.asList(moves.get(a), moves.get(b)) : Collections.singletonList(moves.get(a)), m, s);
             return new Made(builder(java, m), Part.station(s, new Measurement(kind, twoWay, from, from, PVCoordinates.ZERO, station.getBaseFrame().getPoint(), 0, GCRF.getStaticTransformTo(axes, from).getRotation(),
                 pair ? second.getBaseFrame().getPoint() : null, pair ? new double[] {FREQUENCY} : new double[] {WAVELENGTH, ambiguity}, d)));
         }
@@ -238,7 +239,8 @@ public final class GenerationParity {
         for (int k = 0; k < 2; k++) {
             var below = EventParity.earth.transform(orbits.get(r.nextInt(n)).shiftedBy(length * r.nextDouble()).getPosition(), GCRF, from);
             var point = new GeodeticPoint(FastMath.max(-1.5, FastMath.min(1.5, below.getLatitude() + 0.3 * r.nextDouble())), below.getLongitude() + 0.3 * r.nextDouble(), 3000 * r.nextDouble());
-            w.stations.add(new GroundStation(new TopocentricFrame(EventParity.earth, point, "station" + k)));
+            w.moves.add(Moving.some(r, point, from));
+            w.stations.add(Moving.station(EventParity.earth, point, "station" + k, w.moves.get(k)));
             w.ground.add(w.clock(w.stations.get(k)));
         }
         w.knownOrbit = new CartesianOrbit(new KeplerianOrbit(26.56e6, 0.01, 0.96, 1, 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN, GCRF, from.shiftedBy(100 * r.nextDouble()), mu));
@@ -316,6 +318,7 @@ public final class GenerationParity {
             var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, epoch);
             try (RustContext ctx = new RustContext(data); RustGravity gravity = new RustGravity(field, epoch); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
                 Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
+                Moving.open(data, EventParity.earth, epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400));
                 var t = new Tools(ctx, planets, gravity, field, scales);
                 List<Result> all = IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().mapToObj(i -> {
                     try {

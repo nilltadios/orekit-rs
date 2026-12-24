@@ -78,30 +78,13 @@ public final class DelayPartialsParity {
             double micrometres = c.uniform(0.4, 1.2);
             RustDelayPartials.troposphere(context, model, micrometres, n, e, p, w, out, 3);
             compare(model.toString(), n, out, i -> {
-                var constant = weather(weather[i]);
-                TroposphericModel java = switch (model) {
-                    case CANONICAL_SAASTAMOINEN -> new CanonicalSaastamoinenModel(constant);
-                    case MODIFIED_SAASTAMOINEN -> new ModifiedSaastamoinenModel(constant);
-                    case MARINI_MURRAY -> new MariniMurray(micrometres, TroposphericModelUtils.MICRO_M, constant);
-                    case MENDES_PAVLIS -> new MendesPavlisModel(constant, micrometres, TroposphericModelUtils.MICRO_M);
-                    case MODIFIED_HOPFIELD -> new ModifiedHopfieldModel(constant);
-                };
+                TroposphericModel java = model(model, micrometres, weather[i]);
                 return row(java.pathDelay(sight(gradient(elevations[i], 0, 6)), new FieldGeodeticPoint<>(six, points[i]), new Gradient[0], new FieldAbsoluteDate<>(six, dates.get(i))).getDelay());
             });
         }
         for (var mapping : RustTroposphere.Mapping.values()) {
             double[] a = {c.uniform(1.1e-3, 1.3e-3), c.uniform(4e-4, 7e-4)};
-            var coefficients = new ConstantViennaAProvider(new ViennaACoefficients(a[0], a[1]));
-            var none = new ConstantAzimuthalGradientProvider(null);
-            TroposphericModel unused = new CanonicalSaastamoinenModel();
-            TroposphereMappingFunction function = switch (mapping) {
-                case NIELL -> new NiellMappingFunctionModel(utc);
-                case GLOBAL -> new GlobalMappingFunctionModel(utc);
-                case CHAO -> new ChaoMappingFunction();
-                case REVISED_CHAO -> new RevisedChaoMappingFunction();
-                case VIENNA_ONE -> new ViennaOne(coefficients, none, unused, utc);
-                case VIENNA_THREE -> new ViennaThree(coefficients, none, unused, utc);
-            };
+            TroposphereMappingFunction function = function(mapping, a, utc);
             RustDelayPartials.mapped(context, mapping, a, n, epochs, e, p, w, z, values, out, 3);
             c.compare("delay at zenith by " + mapping, n, values, i -> EarthModelsParity.delays(
                 new EstimatedModel(new ModifiedSaastamoinenModel(weather(weather[i])), function, zenith[i]).pathDelay(new TrackingCoordinates(1, plain[i], 1e7), points[i], new double[] {zenith[i]}, dates.get(i))));
@@ -109,6 +92,39 @@ public final class DelayPartialsParity {
                 new EstimatedModel(new ModifiedSaastamoinenModel(weather(weather[i])), function, zenith[i]).pathDelay(sight(gradient(elevations[i], 0, 7)), new FieldGeodeticPoint<>(seven, points[i]),
                     new Gradient[] {Gradient.variable(7, 6, zenith[i])}, new FieldAbsoluteDate<>(seven, dates.get(i))).getDelay()));
         }
+    }
+
+    static TroposphericModel model(RustTroposphere.Model model, double micrometres, double[] weather) {
+        var constant = weather(weather);
+        return switch (model) {
+            case CANONICAL_SAASTAMOINEN -> new CanonicalSaastamoinenModel(constant);
+            case MODIFIED_SAASTAMOINEN -> new ModifiedSaastamoinenModel(constant);
+            case MARINI_MURRAY -> new MariniMurray(micrometres, TroposphericModelUtils.MICRO_M, constant);
+            case MENDES_PAVLIS -> new MendesPavlisModel(constant, micrometres, TroposphericModelUtils.MICRO_M);
+            case MODIFIED_HOPFIELD -> new ModifiedHopfieldModel(constant);
+        };
+    }
+
+    static TroposphereMappingFunction function(RustTroposphere.Mapping mapping, double[] a, TimeScale utc) {
+        var coefficients = new ConstantViennaAProvider(new ViennaACoefficients(a[0], a[1]));
+        var none = new ConstantAzimuthalGradientProvider(null);
+        TroposphericModel unused = new CanonicalSaastamoinenModel();
+        return switch (mapping) {
+            case NIELL -> new NiellMappingFunctionModel(utc);
+            case GLOBAL -> new GlobalMappingFunctionModel(utc);
+            case CHAO -> new ChaoMappingFunction();
+            case REVISED_CHAO -> new RevisedChaoMappingFunction();
+            case VIENNA_ONE -> new ViennaOne(coefficients, none, unused, utc);
+            case VIENNA_THREE -> new ViennaThree(coefficients, none, unused, utc);
+        };
+    }
+
+    static IonosphericModel vtec(OneAxisEllipsoid earth, byte[] message) {
+        TimeScales scales = DataContext.getDefault().getTimeScales();
+        Frame gcrf = FramesFactory.getGCRF();
+        EncodedMessage encoded = new ByteArrayEncodedMessage(message);
+        encoded.start();
+        return new SsrVtecIonosphericModel(earth, (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false));
     }
 
     static PressureTemperatureHumidityProvider weather(double[] w) {
@@ -124,8 +140,6 @@ public final class DelayPartialsParity {
             return new TimeStampedPVCoordinates(date, place, Vector3D.ZERO, Vector3D.ZERO);
         }
     }
-
-    static byte[] message() { return EarthModelsParity.message(); }
 
     static void ionosphere(int n, Path resources) throws IOException {
         GeodeticPoint[] points = c.points(n, -300, 9000);
@@ -193,13 +207,9 @@ public final class DelayPartialsParity {
                 run.run("maps with the other mapping", new RustDelayPartials.Maps(maps, how), new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.SIMPLE_LINEAR, new DataSource(slanted.toFile())), L1, 0, n);
             }
         } finally { Files.delete(slanted); }
-        TimeScales scales = DataContext.getDefault().getTimeScales();
-        Frame gcrf = FramesFactory.getGCRF();
         for (int k = 0, m = FastMath.max(1, n / 8); k < 8 && k * m < n; k++) {
-            byte[] bytes = message();
-            EncodedMessage encoded = new ByteArrayEncodedMessage(bytes);
-            encoded.start();
-            run.run("SSR message " + k, new RustDelayPartials.Message(bytes), new SsrVtecIonosphericModel(earth, (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false)), L1, k * m, FastMath.min(n, (k + 1) * m));
+            byte[] bytes = EarthModelsParity.message(c.random);
+            run.run("SSR message " + k, new RustDelayPartials.Message(bytes), vtec(earth, bytes), L1, k * m, FastMath.min(n, (k + 1) * m));
         }
     }
 

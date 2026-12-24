@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F263
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F264
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -69,6 +69,7 @@ F226 and F227 are about matrices with forces that have parameters: the port refu
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
+F264 is about corrections of measurements with parameters: the port copies it.
 
 ## Affects results
 
@@ -932,6 +933,7 @@ Findings about simulated measurements (`estimation/measurements/generation`), nu
 **F208. `MultiplexedMeasurementBuilder` confuses satellites.** It measures the parts, and then all of them again with the states that this leaves. But it finds the place of a state with
 `getMultiplexedStateIndex`, which returns the contrary, the number of a satellite of the whole in the part. Positions of two satellites at the same time end with a `NullPointerException`. A position of satellite 0, a range from
 1 to 0 and a position of satellite 1 give the position of satellite 1 twice and a range of 9e-10 m, without an error. The port copies the values and refuses where Orekit fails.
+The observed values are those of the first time, so simultaneous measurements are not in the order of their estimated values either.
 
 **F209. Dates chosen by a `BurstSelector` depend on the steps of the propagator.** The bursts that are left when a step ends are forgotten, and the next step starts with a new one. Bursts every 40 s for 200 s come
 at 0, 40, 80, 120 and 160 s in one step, but at 0, 40, 80, 100, 140 and 180 s if a step ends at 100 s. Another step without length there, as comes with several satellites, moves the last ones to 142 and 182 s. The port copies this.
@@ -1116,6 +1118,10 @@ the argument of perigee becomes pi/2, or -pi/2 if it points away from it. With a
 **F186. A GLONASS almanac of day 27 counts its days differently.** `GLONASSAnalyticalPropagator` takes an interval of 1460 days instead of 1461 if the number of the day
 within four years, not of the interval, is 27. The same elements dated 26, 27 and 28 January 2024 give the same Earth-fixed position 700 days later; 800 days later, that
 of 27 January is 20,000 km from the two others.
+
+**F264. Modifiers forget all forces but the central attraction when they look for a parameter.** `AbstractGradientConverter.getState` makes the state again if the model has a selected parameter, by `mapArrayToOrbit` without
+the derivatives of the elements, so an acceleration by other forces is lost. Without a selected parameter the state keeps it. With 0.01 m/s² besides the central attraction, the two are 0.5 m apart after `shiftedBy(10)`. The modifiers of
+range rates and bistatic range rates take the delay at such a later state: their derivatives with respect to position and velocity change a little when the zenith delay or the content of the ionosphere is selected. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

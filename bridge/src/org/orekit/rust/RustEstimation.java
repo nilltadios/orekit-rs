@@ -80,7 +80,8 @@ public final class RustEstimation {
      * What to look for besides the orbit, and how to integrate.
      * @param parameters of the forces to find too, at most 8, starting from their values there or in the first guess; Orekit takes them in the order of their names
      * @param maneuvers with first guesses of their thrusts
-     * @param others first guess and scale of each number of the observations that is to be found: biases, terms of clocks, offsets of stations, ambiguities. Orekit sorts them by their names
+     * @param others first guess and scale of each number of the observations that is to be found, and maybe its least and largest value: biases, terms of clocks, offsets of stations, ambiguities, delays at zenith
+     *     (at least 0 in Orekit) and contents of layers of the ionosphere (0 to 1000). Orekit sorts them by their names
      * @param scale position scale of the orbit factory (m)
      * @param tolerance error of the position allowed in a step, as given to {@code DormandPrince853IntegratorBuilder} (m)
      */
@@ -204,8 +205,11 @@ public final class RustEstimation {
     }
 
     private static MemorySegment write(Arena arena, Model model) {
-        MemorySegment wanted = arena.allocate(64, 8), others = arena.allocate(16L * model.others.length + 8, 8);
-        for (int i = 0; i < model.others.length; i++) MemorySegment.copy(model.others[i], 0, others, JAVA_DOUBLE, 16L * i, 2);
+        MemorySegment wanted = arena.allocate(64, 8), others = arena.allocate(32L * model.others.length + 8, 8);
+        for (int i = 0; i < model.others.length; i++) {
+            double[] x = model.others[i], row = {x[0], x[1], x.length > 2 ? x[2] : Double.NEGATIVE_INFINITY, x.length > 2 ? x[3] : Double.POSITIVE_INFINITY};
+            MemorySegment.copy(row, 0, others, JAVA_DOUBLE, 32L * i, 4);
+        }
         wanted.set(JAVA_DOUBLE, 0, model.scale);
         wanted.set(JAVA_DOUBLE, 8, model.tolerance);
         wanted.set(JAVA_LONG, 16, model.parameters.size());
@@ -220,7 +224,7 @@ public final class RustEstimation {
     private static MemorySegment observations(Arena arena, List<Observation> all) {
         int n = all.size();
         List<Measurement> measurements = all.stream().map(Observation::measurement).toList();
-        MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(40, 8);
+        MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(24 + RustMeasurements.EFFECTS_SIZE, 8);
         for (int i = 0; i < n; i++) {
             Observation o = all.get(i);
             MemorySegment item = observed.asSlice(SIZE * i, SIZE);
@@ -238,7 +242,7 @@ public final class RustEstimation {
         given.set(JAVA_LONG, 0, n);
         given.set(ADDRESS, 8, RustMeasurements.write(arena, measurements));
         given.set(ADDRESS, 16, observed);
-        MemorySegment.copy(RustMeasurements.effects(arena, measurements.stream().map(Measurement::details).toList()), 0, given, 24, 16);
+        MemorySegment.copy(RustMeasurements.effects(arena, measurements.stream().map(Measurement::details).toList()), 0, given, 24, RustMeasurements.EFFECTS_SIZE);
         return given;
     }
 }

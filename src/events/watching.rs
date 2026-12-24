@@ -15,6 +15,8 @@ pub struct Watching<'a> {
     detectors: &'a [Detector],
     /// The detector, date and change of each event so far.
     pub found: Vec<(usize, Epoch, Change)>,
+    /// Whether the detectors themselves increased then; filters can tell their handlers otherwise.
+    pub(crate) increased: Vec<bool>,
     mu: f64, start: Epoch, forward: bool,
     /// Whether the latest event stops the propagation.
     stopping: bool,
@@ -32,7 +34,7 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, stopping: false, live: Vec::new(),
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, stopping: false, live: Vec::new(),
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None) })
     }
 
@@ -40,6 +42,7 @@ impl<'a> Watching<'a> {
         (self.mu, self.start, self.forward, self.stopping) = (mu, start, forward, false);
         self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
         self.found.clear();
+        self.increased.clear();
         self.broken.set(None);
     }
 
@@ -86,6 +89,7 @@ impl<'a> Watching<'a> {
     }
 
     pub(crate) fn respond(&mut self, k: usize, t: f64, increasing: bool) -> Action {
+        self.increased.push(increasing);
         let (date, increasing) = self.live[k].told(self.start.shifted(t), increasing);
         self.found.push((k, date, if increasing { Change::Increasing } else { Change::Decreasing }));
         let action = self.detectors[k].response.to(increasing);

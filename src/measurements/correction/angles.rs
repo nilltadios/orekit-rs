@@ -3,28 +3,28 @@ use super::super::partials::{number, Place, Unknowns, V};
 use super::super::passage::Case;
 use super::super::{wrap, Kind, Satellite, C};
 use super::atmosphere;
-use crate::ionosphere::Klobuchar;
+use crate::ionosphere::Source;
 use crate::frames::dual::Timed;
-use crate::frames::{Spin, Transform};
 use crate::math::fast::{atan2, exp, normalize_angle, tan, TWO_PI};
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
 use std::f64::consts::FRAC_PI_2;
 
 /// What the way of the satellite during the delay by the ionosphere adds to its azimuth and elevation.
-pub(super) fn ionosphere(case: &Case, model: &Klobuchar, frequency: f64, values: &mut [f64; 2]) -> Option<()> {
+pub(super) fn ionosphere(case: &Case, source: Source, frequency: f64, values: &mut [f64; 2]) -> Option<()> {
     let Kind::AzimuthElevation { near } = *case.kind else { return Some(()) };
-    let (state, station, ellipsoid) = (case.passage.satellite(case.satellite)?, case.observer.station, &case.observer.ellipsoid);
-    // where the station is at the date by its clock, as in Orekit
-    let sky = station.after(case.earth.gcrf_to_itrf(case.date, None).rotation);
+    let (state, ellipsoid) = (case.passage.satellite(case.satellite)?, &case.observer.ellipsoid);
+    let station = |s: &Satellite| case.observer.at_date(case.earth, s.date).station;
+    // how the Earth is turned at the date by the clock of the station, as in Orekit
+    let turned = case.earth.gcrf_to_itrf(case.date, None).rotation;
     let angles = |s: &Satellite| {
-        let p = sky.local(s.position);
+        let p = station(s).after(turned).local(s.position);
         let azimuth = atan2(p.x, p.y);
         let azimuth = if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth };
         [wrap(azimuth, near), p.delta()]
     };
     let itrf = case.earth.gcrf_to_itrf(state.date, None).rotation;
-    let delay = atmosphere::ionosphere(model, frequency, ellipsoid, itrf, &state, station.inverse().local(Vector3::ZERO))?;
+    let delay = atmosphere::ionosphere(&source, frequency, ellipsoid, itrf, &state, station(&state).inverse().local(Vector3::ZERO))?;
     let (now, before) = (angles(&state), angles(&state.after(-(delay / C))?));
     for i in 0..2 { values[i] += before[i] - now[i]; }
     Some(())
@@ -35,7 +35,7 @@ pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, value
     let (state, observer) = (case.passage.satellite(case.satellite)?, case.observer);
     let itrf = |date| case.earth.gcrf_to_itrf(date, None).rotation;
     let altitude = observer.ellipsoid.geodetic(itrf(case.date).apply(state.position)).altitude;
-    let station = observer.station.after(itrf(observer.clock.correct(case.date)));
+    let station = observer.at_date(case.earth, case.date).station.after(itrf(observer.clock.correct(case.date)));
     let back = station.inverse();
     let place = back.rotation.compose(axes, Convention::FrameTransform).apply(back.offset);
     let sight = axes.apply(state.position) - place;
@@ -62,9 +62,7 @@ fn at_rest<T: Real>([alpha, delta]: [T; 2], v: Triple<T>, sin_cos: impl Fn(T) ->
 
 pub(super) fn aberration(case: &Case, barycenter: Vector3, values: &mut [f64; 2]) {
     let Kind::RaDec { near, axes } = *case.kind else { return };
-    let s = case.observer.station.at_rest().after(&case.earth.gcrf_to_itrf(case.date, None));
-    let to_sky = Transform { translation: s.offset, velocity: s.drift, spin: s.spin }.inverse().then(&Spin { rotation: axes, rate: Vector3::ZERO }.into());
-    let velocity = to_sky.position_velocity(Vector3::ZERO, Vector3::ZERO).1;
+    let velocity = case.observer.to_sky(case.earth, case.date, Some(axes)).position_velocity(Vector3::ZERO, Vector3::ZERO).1;
     let seen = at_rest(*values, (barycenter - velocity).scale(1.0 / C).into(), crate::math::fast::sin_cos, |a, b| a / b).0;
     let seen = Vector3::new(seen[0], seen[1], seen[2]);
     *values = [wrap(seen.alpha(), near), seen.delta()];

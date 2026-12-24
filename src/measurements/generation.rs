@@ -1,7 +1,7 @@
 //! Simulated measurements: what satellites on numerical orbits would be measured at, as by `Generator` with its schedulers and builders.
 use super::links::trace;
 use super::passage::passage;
-use super::{measure_link_corrected, Clock, Correction, Kind, Link, Satellite};
+use super::{measure_link_corrected, Clock, Correction, Corrections, Kind, Link, Satellite};
 use crate::estimation::Quantity;
 use crate::events::{Change, Detector, Scene, Watching};
 use crate::frames::Earth;
@@ -115,14 +115,14 @@ pub struct Mover<'a> { pub forces: Forces<'a>, pub start: Epoch, pub state: Stat
 
 /// What a measurement is made of.
 #[derive(Clone, Copy, Debug)]
-pub enum Sight {
+pub enum Sight<'a> {
     /// One satellite, by its number.
-    One(usize, Quantity),
+    One(usize, Quantity<'a>),
     /// What the first satellite measures of a signal of the second one, or one that that returns.
     Two([usize; 2], Link),
 }
 
-impl Sight {
+impl Sight<'_> {
     fn satellites(&self) -> &[usize] { match self { Self::One(i, _) => std::slice::from_ref(i), Self::Two(both, _) => both } }
 }
 
@@ -131,7 +131,7 @@ impl Sight {
 pub struct Condition { pub satellite: usize, pub detector: Detector, pub positive: bool }
 
 /// A series of measurements, each of which consists of one or more that are made at the same date.
-pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<(Sight, &'a [Correction])>, pub condition: Option<Condition> }
+pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<(Sight<'a>, &'a [Correction<'a>])>, pub condition: Option<Condition> }
 
 /// The perfect values of a measurement, those of its parts one after the other.
 #[derive(Clone, Debug)]
@@ -148,6 +148,9 @@ pub enum Unmade {
     /// A signal cannot be followed, or Orekit confuses the satellites (F208 in docs/UPSTREAM-FINDINGS.md), in this series.
     Measurement(usize),
 }
+
+/// The satellites of a series, its dates with the numbers of the steps in which they were chosen, and from which step on each satellite is at its end whatever the date.
+struct Chosen { involved: Vec<usize>, dates: Vec<(Epoch, usize)>, over: Vec<usize> }
 
 /// How one satellite moves: the dates at which steps end, and when each of its conditions holds.
 struct Course { ends: Vec<Epoch>, feasible: Vec<(usize, Feasible)> }
@@ -167,39 +170,49 @@ impl Feasible {
 pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Series>, start: Epoch, end: Epoch) -> Result<Vec<Generated>, Unmade> {
     let forward = end >= start;
     let courses = (0..movers.len()).map(|i| course(scene, &movers[i], i, &all, end)).collect::<Result<Vec<_>, _>>()?;
-    let common = common_steps(&courses.iter().map(|c| c.ends.as_slice()).collect::<Vec<_>>(), start, forward);
+    // Hipparchus gives the end of a step for each date in it if it is no longer than a rounding error, as the last one can be
+    let short: Vec<_> = courses.iter().map(|c| c.ends.last().is_some_and(|&b| is_short(start, c.ends.iter().rev().nth(1).copied().unwrap_or(start), b))).collect();
+    let (common, mut over) = common_steps(&courses.iter().map(|c| c.ends.as_slice()).collect::<Vec<_>>(), start, forward);
+    for (over, short) in over.iter_mut().zip(&short) { if !short { *over = usize::MAX; } }
 
-    // when to measure, then where the satellites are at these dates
+    // when to measure, each with the number of the step, then where the satellites are at these dates
     let mut dates = Vec::new();
     for (k, s) in all.iter_mut().enumerate() {
         let involved = involved(&s.parts);
         let own: Vec<_>;
-        let steps = if let [one] = involved[..] {
+        let (steps, over) = if let [one] = involved[..] {
             let ends = &courses[one].ends;
             own = std::iter::once(start).chain(ends.iter().copied()).zip(ends.iter().copied()).collect();
-            &own
-        } else { &common };
+            let mut over = vec![usize::MAX; movers.len()];
+            if short[one] { over[one] = ends.len() - 1; }
+            (&own, over)
+        } else { (&common, over.clone()) };
         let condition = s.condition.as_ref().and_then(|c| courses[c.satellite].feasible.iter().find(|f| f.0 == k));
-        let mut all = Vec::new();
-        for &(a, b) in steps { all.extend(s.selector.select(a, b).map_err(|_| Unmade::Endless(k))?); }
-        let chosen = all.into_iter().filter(|&d| condition.is_none_or(|c| c.1.at(d)));
-        dates.push((involved.clone(), chosen.collect::<Vec<_>>()));
+        let mut chosen = Vec::new();
+        for (j, &(a, b)) in steps.iter().enumerate() {
+            let all = s.selector.select(a, b).map_err(|_| Unmade::Endless(k))?;
+            chosen.extend(all.into_iter().filter(|&d| condition.is_none_or(|c| c.1.at(d))).map(|d| (d, j)));
+        }
+        dates.push(Chosen { involved, dates: chosen, over });
     }
     let states = (0..movers.len()).map(|i| states(&movers[i], i, &dates, end)).collect::<Result<Vec<_>, _>>()?;
 
     let mut made = Vec::new();
-    for (series, (s, (involved, dates))) in all.iter().zip(&dates).enumerate() {
-        for &date in dates {
-            let at = |i: usize| states[i][states[i].partition_point(|s| if forward { s.0 < date } else { s.0 > date })].1;
-            let values = values(earth, &s.parts, involved, at, date).ok_or(Unmade::Measurement(series))?;
-            made.push(Generated { series, date, values });
+    for (series, (s, Chosen { involved, dates, over })) in all.iter().zip(&dates).enumerate() {
+        for &(date, step) in dates {
+            let at = |i: usize| {
+                let (all, last) = &states[i];
+                if step >= over[i] { *last } else { all[all.partition_point(|s| if forward { s.0 < date } else { s.0 > date })].1 }
+            };
+            let (first, values) = values(earth, &s.parts, involved, at, date).ok_or(Unmade::Measurement(series))?;
+            made.push((first, Generated { series, date, values }));
         }
     }
-    made.sort_by(|a, b| {
-        let order = a.date.cmp(&b.date).then(a.values.len().cmp(&b.values.len())).then_with(|| a.values.iter().zip(&b.values).fold(std::cmp::Ordering::Equal, |o, (a, b)| o.then(a.total_cmp(b))));
+    made.sort_by(|(first, a), (second, b)| {
+        let order = a.date.cmp(&b.date).then(first.len().cmp(&second.len())).then_with(|| first.iter().zip(second).fold(std::cmp::Ordering::Equal, |o, (a, b)| o.then(a.total_cmp(b))));
         if forward { order } else { order.reverse() }
     });
-    Ok(made)
+    Ok(made.into_iter().map(|m| m.1).collect())
 }
 
 /// The satellites that take part, each once, in the order in which they are met.
@@ -224,45 +237,56 @@ fn course(scene: &Scene, mover: &Mover, number: usize, all: &[Series], end: Epoc
     }).collect();
     let (mut watching, mut ends) = (watch()?, Vec::new());
     propagate_in_steps(forces, Variables::Cartesian, *start, state, end, steps, &[], |_, _, _| (), Some(&mut watching), Some(&mut ends)).map_err(|e| Unmade::Propagation(number, e))?;
-    for &(i, date, change) in &watching.found {
-        if change == Change::Stopped { return Err(Unmade::Detector); }
+    if watching.found.iter().any(|f| f.2 == Change::Stopped) { return Err(Unmade::Detector); }
+    for (&(i, date, _), &increasing) in watching.found.iter().zip(&watching.increased) {
         // what holds on the far side of the event
-        feasible[i].1.changes.push((date, (change == Change::Increasing) == (own[i].1 == forward)));
+        feasible[i].1.changes.push((date, increasing == (own[i].1 == forward)));
     }
     Ok(Course { ends: ends.into_iter().map(|t| start.shifted(t)).collect(), feasible })
 }
 
 /// The steps in which `PropagatorsParallelizer` goes through several propagations: each ends where the first of them ends its step, and there is one without length for each of the others that end there too.
-fn common_steps(ends: &[&[Epoch]], start: Epoch, forward: bool) -> Vec<(Epoch, Epoch)> {
+/// The dates are those of the first satellite: where its own step [is short](is_short), both are the end of that. Also gives the number of the first of these steps for the last one of each.
+fn common_steps(ends: &[&[Epoch]], start: Epoch, forward: bool) -> (Vec<(Epoch, Epoch)>, Vec<usize>) {
     let (mut at, mut done) = (vec![0; ends.len()], vec![false; ends.len()]);
     let (mut steps, mut previous) = (Vec::new(), start);
-    if ends.is_empty() { return steps; }
+    let mut last: Vec<_> = ends.iter().map(|e| if e.len() == 1 { 0 } else { usize::MAX }).collect();
+    if ends.is_empty() { return (steps, last); }
     loop {
         let mut next = 0;
         for i in 1..ends.len() { let (a, b) = (ends[next][at[next]], ends[i][at[i]]); if if forward { b < a } else { b > a } { next = i; } }
         let end = ends[next][at[next]];
-        steps.push((previous, end));
-        if done[next] { return steps; }
+        let (from, to) = (if at[0] == 0 { start } else { ends[0][at[0] - 1] }, ends[0][at[0]]);
+        steps.push(if is_short(start, from, to) { (to, to) } else { (previous, end) });
+        if done[next] { return (steps, last); }
         if at[next] + 1 < ends[next].len() { at[next] += 1; } else { done[next] = true; }
+        if !done[next] && at[next] + 1 == ends[next].len() { last[next] = steps.len(); }
         previous = end;
     }
 }
 
-/// The states of a satellite at all dates at which a series needs it, in the order of the propagation.
-fn states(mover: &Mover, number: usize, dates: &[(Vec<usize>, Vec<Epoch>)], end: Epoch) -> Result<Vec<(Epoch, Satellite)>, Unmade> {
+/// Whether a step, counted in seconds from the start of the propagation, is no longer than a rounding error.
+fn is_short(start: Epoch, from: Epoch, to: Epoch) -> bool {
+    let (from, to) = (from.since(start), to.since(start));
+    (to - from).abs() <= to.abs().next_up() - to.abs()
+}
+
+/// The states of a satellite at all dates at which a series needs it, in the order of the propagation, and that at its end.
+fn states(mover: &Mover, number: usize, dates: &[Chosen], end: Epoch) -> Result<(Vec<(Epoch, Satellite)>, Satellite), Unmade> {
     let Mover { forces, start, state, steps, clock } = mover;
-    let mut wanted: Vec<Epoch> = dates.iter().filter(|(involved, _)| involved.contains(&number)).flat_map(|(_, d)| d).copied().collect();
+    let mut wanted: Vec<Epoch> = dates.iter().filter(|c| c.involved.contains(&number)).flat_map(|c| c.dates.iter().filter(|d| d.1 < c.over[number]).map(|d| d.0)).collect();
     wanted.sort();
     wanted.dedup();
     if end < *start { wanted.reverse(); }
     let mut all = Vec::with_capacity(wanted.len());
-    propagate_in_steps(forces, Variables::Cartesian, *start, state, end, steps, &wanted, |i, y, slope| {
-        let (v, s) = (|k: usize| Vector3::new(y[k], y[k + 1], y[k + 2]), slope());
-        // as in Orekit, the state has the date that it gets from the rounded number of seconds
-        let date = start.shifted(wanted[i].since(*start));
-        all.push((wanted[i], Satellite { date, position: v(0), velocity: v(3), acceleration: Vector3::new(s[3], s[4], s[5]), mu: forces.mu, clock: *clock, elements: None }));
-    }, None, None).map_err(|e| Unmade::Propagation(number, e))?;
-    Ok(all)
+    // as in Orekit, the state has the date that it gets from the rounded number of seconds
+    let satellite = |t: f64, y: &State, s: &State| {
+        let v = |k: usize| Vector3::new(y[k], y[k + 1], y[k + 2]);
+        Satellite { date: start.shifted(t), position: v(0), velocity: v(3), acceleration: Vector3::new(s[3], s[4], s[5]), mu: forces.mu, clock: *clock, elements: None }
+    };
+    let last = propagate_in_steps(forces, Variables::Cartesian, *start, state, end, steps, &wanted, |i, y, slope| all.push((wanted[i], satellite(wanted[i].since(*start), y, &slope()))), None, None)
+        .map_err(|e| Unmade::Propagation(number, e))?;
+    Ok((all, satellite(last.t, &last.y, &last.slope)))
 }
 
 /// The satellites of a measurement as Orekit leaves them: where they were when the signal was there, or as they were.
@@ -280,25 +304,28 @@ fn left(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite, date: Epo
 
 fn value(earth: &Earth, (sight, corrections): &(Sight, &[Correction]), at: impl Fn(usize) -> Option<Satellite>, date: Epoch) -> Option<Vec<f64>> {
     Some(match sight {
-        Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, corrections)?[..quantity.width()].to_vec(),
-        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections)?],
+        Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
+        // satellites that Orekit confuses can be at one place, and there is no direction to itself
+        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).filter(|v| !v.is_nan())?],
     })
 }
 
-fn values(earth: &Earth, parts: &[(Sight, &[Correction])], involved: &[usize], at: impl Fn(usize) -> Satellite, date: Epoch) -> Option<Vec<f64>> {
-    if let [part] = parts { return value(earth, part, |i| Some(at(i)), date); }
+/// The values by which Orekit orders measurements of the same date, and those that it gives.
+fn values(earth: &Earth, parts: &[(Sight, &[Correction])], involved: &[usize], at: impl Fn(usize) -> Satellite, date: Epoch) -> Option<(Vec<f64>, Vec<f64>)> {
+    if let [part] = parts { return value(earth, part, |i| Some(at(i)), date).map(|v| (v.clone(), v)); }
     // Orekit measures each part, and then all of them again with the states that this leaves; but it assigns these wrongly: that of satellite j of a part goes
     // to the place in the part of satellite j of the whole
-    let (mut assigned, mut again) = (vec![None; involved.len()], parts.to_vec());
+    let (mut assigned, mut again, mut before) = (vec![None; involved.len()], parts.to_vec(), Vec::new());
     for (p, second) in parts.iter().zip(&mut again) {
         let first = value(earth, p, |i| Some(at(i)), date)?;
         if let Sight::One(_, Quantity::FromStation(Kind::AzimuthElevation { near } | Kind::RaDec { near, .. }, _)) = &mut second.0 { *near = first[0]; }
         let own = p.0.satellites();
         for (s, all) in left(earth, &p.0, &at, date)?.into_iter().zip(involved) { assigned[own.iter().position(|i| i == all).unwrap_or(0)] = Some(s); }
+        before.extend(first);
     }
     // the clocks stay with their satellites
     let given = |i| Some(Satellite { clock: at(i).clock, ..assigned[involved.iter().position(|&k| k == i)?]? });
-    Some(again.iter().map(|p| value(earth, p, given, date)).collect::<Option<Vec<_>>>()?.concat())
+    Some((before, again.iter().map(|p| value(earth, p, given, date)).collect::<Option<Vec<_>>>()?.concat()))
 }
 
 #[cfg(test)]

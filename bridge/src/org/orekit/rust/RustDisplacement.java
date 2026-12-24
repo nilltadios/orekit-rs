@@ -44,18 +44,51 @@ public final class RustDisplacement {
     public static void postSeismic(List<PsdCorrection> motions, boolean onlyLast, GeodeticPoint station, long n, MemorySegment epochs, MemorySegment out) {
         RustTroposphere.check(n, epochs, 2); RustTroposphere.check(n, out, 3);
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment all = arena.allocate(40L * motions.size() + 8, 8);
-            for (int i = 0; i < motions.size(); i++) {
-                PsdCorrection m = motions.get(i);
-                MemorySegment at = all.asSlice(40L * i, 40);
-                at.set(JAVA_INT, 0, m.getAxis().ordinal());
-                at.set(JAVA_INT, 4, m.getEvolution() == PsdCorrection.TimeEvolution.LOG ? 1 : 0);
-                MemorySegment.copy(RustTles.epochs(arena, List.of(m.getEarthquakeDate())), 0, at, 8, 16);
-                at.set(JAVA_DOUBLE, 24, m.getAmplitude());
-                at.set(JAVA_DOUBLE, 32, m.getRelaxationTime());
-            }
-            RustTroposphere.status((int) SEISMIC.invokeExact((long) motions.size(), all, onlyLast ? 1 : 0, arena.allocateFrom(JAVA_DOUBLE, station.getLatitude(), station.getLongitude(), station.getAltitude()), n, epochs, out));
+            RustTroposphere.status((int) SEISMIC.invokeExact((long) motions.size(), motions(arena, motions), onlyLast ? 1 : 0, arena.allocateFrom(JAVA_DOUBLE, station.getLatitude(), station.getLongitude(), station.getAltitude()), n, epochs, out));
         } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+    }
+
+    private static MemorySegment motions(Arena arena, List<PsdCorrection> motions) {
+        MemorySegment all = arena.allocate(40L * motions.size() + 8, 8);
+        for (int i = 0; i < motions.size(); i++) {
+            PsdCorrection m = motions.get(i);
+            MemorySegment at = all.asSlice(40L * i, 40);
+            at.set(JAVA_INT, 0, m.getAxis().ordinal());
+            at.set(JAVA_INT, 4, m.getEvolution() == PsdCorrection.TimeEvolution.LOG ? 1 : 0);
+            MemorySegment.copy(RustTles.epochs(arena, List.of(m.getEarthquakeDate())), 0, at, 8, 16);
+            at.set(JAVA_DOUBLE, 24, m.getAmplitude());
+            at.set(JAVA_DOUBLE, 32, m.getRelaxationTime());
+        }
+        return all;
+    }
+
+    /** What moves a station in measurements, as a {@code StationDisplacement} of an {@code EarthBasedStation}. An ephemeris and the sites must stay open while it is used. The numbers are explained in src/ffi/measurements.rs. */
+    public record Move(int kind, int flag, AbsoluteDate since, double[] given, RustEphemeris ephemeris, Ocean ocean, List<PsdCorrection> motions) {
+        static final int SIZE = 80;
+
+        /** TidalDisplacement; the ephemeris needs the Sun and the Moon. */
+        public static Move tides(RustEphemeris ephemeris, double earthRadius, double sunEarthSystemMassRatio, double earthMoonMassRatio, boolean removePermanent) {
+            return new Move(0, removePermanent ? 1 : 0, AbsoluteDate.J2000_EPOCH, new double[] {earthRadius, sunEarthSystemMassRatio, earthMoonMassRatio}, ephemeris, null, List.of());
+        }
+        /** OceanLoading with the coefficients of one of the sites. */
+        public static Move ocean(Ocean sites, int site) { return new Move(1, site, AbsoluteDate.J2000_EPOCH, new double[3], null, sites, List.of()); }
+        /** TectonicsDisplacement. */
+        public static Move plate(AbsoluteDate since, Vector3D velocity) { return new Move(2, 0, since, velocity.toArray(), null, null, List.of()); }
+        /** PostSeismicDeformation; see {@link #postSeismic} for {@code onlyLast}. */
+        public static Move earthquakes(List<PsdCorrection> motions, boolean onlyLast, GeodeticPoint station) {
+            return new Move(3, onlyLast ? 1 : 0, AbsoluteDate.J2000_EPOCH, new double[] {station.getLatitude(), station.getLongitude(), station.getAltitude()}, null, null, motions);
+        }
+
+        void write(Arena arena, MemorySegment o) {
+            o.set(JAVA_INT, 0, kind);
+            o.set(JAVA_INT, 4, flag);
+            MemorySegment.copy(RustTles.epochs(arena, List.of(since)), 0, o, 8, 16);
+            MemorySegment.copy(given, 0, o, JAVA_DOUBLE, 24, 3);
+            o.set(ADDRESS, 48, ephemeris == null ? MemorySegment.NULL : ephemeris.handle);
+            o.set(ADDRESS, 56, ocean == null ? MemorySegment.NULL : ocean.handle);
+            o.set(ADDRESS, 64, RustDisplacement.motions(arena, motions));
+            o.set(JAVA_LONG, 72, motions.size());
+        }
     }
 
     /** By solid tides. The arguments before the dates are those of Orekit's TidalDisplacement; the ephemeris needs the Sun and the Moon. */

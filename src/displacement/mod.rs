@@ -6,7 +6,7 @@ mod tables;
 pub use ocean::{Loading, OceanMoment};
 
 use crate::bodies::{Body, Ephemeris, Moment};
-use crate::ellipsoid::Geodetic;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::poisson::Arguments;
 use crate::frames::{Conventions, Earth};
 use crate::gnss::sinex::{Axis, PostSeismic};
@@ -37,6 +37,35 @@ pub fn post_seismic(motions: &[PostSeismic], only_last: bool, station: &Geodetic
         let factor = if m.logarithmic { log(1.0 + t) } else { 1.0 - exp(-t) };
         sum + match m.axis { Axis::East => station.east(), Axis::North => station.north(), Axis::Up => station.zenith() }.scale(m.amplitude * factor)
     })
+}
+
+/// Something that moves a station.
+#[derive(Clone, Copy, Debug)]
+pub enum Displacement<'a> {
+    /// Solid tides, by an ephemeris that must have the Sun and the Moon.
+    Tide(SolidTide, &'a Ephemeris),
+    Ocean(&'a Loading),
+    /// See [`tectonic`].
+    Plate { since: Epoch, velocity: Vector3 },
+    /// See [`post_seismic`].
+    Earthquakes { motions: &'a [PostSeismic], only_last: bool, station: Geodetic },
+}
+
+impl Displacement<'_> {
+    /// How far (m) a point of the Earth is moved at a date, in the frame of the Earth.
+    fn at(&self, earth: &Earth, shape: &Ellipsoid, p: Vector3, date: Epoch) -> Vector3 {
+        match *self {
+            Self::Tide(tide, ephemeris) => tide.at(earth, ephemeris, date).displacement(p),
+            Self::Ocean(site) => site.displacement(&OceanMoment::at(earth, date), &shape.geodetic(p)),
+            Self::Plate { since, velocity } => tectonic(since, velocity, date),
+            Self::Earthquakes { motions, only_last, station } => post_seismic(motions, only_last, &station, date),
+        }
+    }
+}
+
+/// How far (m) all of them move a point that is at `p` without them.
+pub fn displacement(all: &[Displacement], earth: &Earth, shape: &Ellipsoid, p: Vector3, date: Epoch) -> Vector3 {
+    all.iter().fold(Vector3::ZERO, |sum, d| sum + d.at(earth, shape, p, date))
 }
 
 /// Fundamental arguments with sidereal time and rates.

@@ -92,6 +92,8 @@ impl<const N: usize> Orbit<N> {
     }
     /// The same, but moved by its position and velocity whatever the state is given by.
     pub fn by_position(self) -> Self { Self { elements: None, ..self } }
+    /// The same, but moved by the central attraction only.
+    pub fn by_attraction(self) -> Self { Self { a: Triple([Gradient::ZERO; 3]), ..self } }
     fn on(self, e: Ellipse<N>, date: Moment<N>) -> Option<Self> {
         let (p, v) = e.place()?;
         Some(Self { date, p, v, elements: Some(e), ..self })
@@ -228,8 +230,8 @@ impl<const N: usize> Signal<N> {
     fn sight(&self, guess: Moment<N>) -> Option<V<N>> { Some(self.orbit.position(self.date.later(-self.from(guess, true)?))? - self.receiver) }
 }
 
-/// A station whose clock and offset may be variables.
-pub(super) struct Place<'a, const N: usize> { observer: &'a Observer, earth: &'a Earth, origin: V<N>, clock: Running<N> }
+/// A station whose clock and offset may be variables. `origin` is where it is if nothing moves it.
+pub(super) struct Place<'a, const N: usize> { observer: &'a Observer<'a>, earth: &'a Earth, origin: V<N>, clock: Running<N> }
 
 /// Rotation from GCRF to the Earth-fixed frame.
 fn to_itrf<const N: usize>(earth: &Earth, date: Moment<N>) -> [Gradient<N>; 4] {
@@ -239,31 +241,38 @@ fn to_itrf<const N: usize>(earth: &Earth, date: Moment<N>) -> [Gradient<N>; 4] {
 
 impl<'a, const N: usize> Place<'a, N> {
     /// The first of its variables has number `i`: three of the clock, then the offsets.
-    pub fn new(observer: &'a Observer, earth: &'a Earth, unknowns: Unknowns, i: usize) -> Self {
+    pub fn new(observer: &'a Observer<'a>, earth: &'a Earth, unknowns: Unknowns, i: usize) -> Self {
         let Vector3 { x, y, z } = observer.offset;
         let local = V::from(observer.center()) + Triple(unknowns.three(i + 3, [x, y, z]));
         Self { observer, earth, origin: Triple(apply(revert(quaternion(observer.base.rotation)), local.0)), clock: unknowns.clock(i, &observer.clock) }
     }
 
     /// Without variables.
-    pub fn known(observer: &'a Observer, earth: &'a Earth) -> Self { Self::new(observer, earth, Unknowns { first: 0, chosen: 0 }, 0) }
+    pub fn known(observer: &'a Observer<'a>, earth: &'a Earth) -> Self { Self::new(observer, earth, Unknowns { first: 0, chosen: 0 }, 0) }
 
     fn at(&self, date: Moment<N>) -> Option<V<N>> { Some(self.moving(date).0) }
 
+    /// Where it is on the Earth at a date. Orekit has no derivatives of what moves it.
+    fn origin(&self, date: Epoch) -> V<N> {
+        if self.observer.moves.is_none() { return self.origin; }
+        let [x, y, z] = self.origin.0;
+        self.origin + V::from(self.observer.moved(self.earth, date, Vector3::new(x.v, y.v, z.v)))
+    }
+
     /// Position and velocity in GCRF.
     pub fn moving(&self, date: Moment<N>) -> (V<N>, V<N>) {
-        self.turning(self.earth.gcrf_to_itrf(date.date, None).inverse(), date.shift)
+        self.turning(self.origin(date.date), self.earth.gcrf_to_itrf(date.date, None).inverse(), date.shift)
     }
 
     /// The same in the frame that `axes` leads to from GCRF.
     pub fn moving_seen_from(&self, date: Epoch, axes: Rotation) -> (V<N>, V<N>) {
-        self.turning(self.earth.gcrf_to_itrf(date, None).inverse().then(&Spin { rotation: axes, rate: Vector3::ZERO }), Gradient::ZERO)
+        self.turning(self.origin(date), self.earth.gcrf_to_itrf(date, None).inverse().then(&Spin { rotation: axes, rate: Vector3::ZERO }), Gradient::ZERO)
     }
 
-    fn turning(&self, spin: Spin, shift: Gradient<N>) -> (V<N>, V<N>) {
+    fn turning(&self, origin: V<N>, spin: Spin, shift: Gradient<N>) -> (V<N>, V<N>) {
         let rate = V::from(spin.rate);
         let q = turned(quaternion(spin.rotation), rate.0, shift);
-        let p = Triple(apply(q, self.origin.0));
+        let p = Triple(apply(q, origin.0));
         (p, Triple([Gradient::ZERO; 3]) - rate.cross(p))
     }
 
@@ -275,13 +284,14 @@ impl<'a, const N: usize> Place<'a, N> {
 
     /// The position again, but by way of the frame of the station at its latitude, longitude and altitude, which is rounded differently.
     fn in_own_frame(&self, date: Moment<N>) -> V<N> {
-        let ellipsoid = &self.observer.ellipsoid;
-        let place = geodetic::normalized(geodetic::coordinates(ellipsoid, self.origin.0));
+        let (ellipsoid, origin) = (&self.observer.ellipsoid, self.origin(date.date).0);
+        let place = geodetic::normalized(geodetic::coordinates(ellipsoid, origin));
         let ((sp, cp), (sl, cl)) = (place[0].sin_cos(), place[1].sin_cos());
         let (east, zenith) = (Axis([-sl, cl, Gradient::ZERO]), Axis([cl * cp, sl * cp, sp]));
         let south = east.cross(zenith).normalize();
         let axes = from_axes([east.normalize().0, south.opposite().0, south.cross(east).normalize().0]);
-        Triple(apply(compose(revert(to_itrf(self.earth, date)), revert(axes)), apply(axes, geodetic::position(ellipsoid, place))))
+        let origin = if self.observer.moves.is_none() { geodetic::position(ellipsoid, place) } else { origin };
+        Triple(apply(compose(revert(to_itrf(self.earth, date)), revert(axes)), apply(axes, origin)))
     }
 }
 
