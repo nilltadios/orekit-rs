@@ -268,6 +268,7 @@ fn combine4<const N: usize>(a: [Gradient<N>; 4], b: [Gradient<N>; 4]) -> Gradien
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analytical::Model;
     use crate::frames::{Conventions, Eop};
     use crate::gnss::{GnssDate, Message, System};
     use crate::time::Utc;

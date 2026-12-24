@@ -2560,8 +2560,8 @@ public final class UpstreamFindings {
                 : new org.orekit.propagation.analytical.EcksteinHechlerPropagator(first, 6378136.46, Constants.EIGEN5C_EARTH_MU, c[0], c[1], c[2], c[3], c[4]);
             if (matrices) refusing.setupMatricesComputation("stm", null, null);
             String error = "none", further = "goes on";
-            KeplerianOrbit low = new KeplerianOrbit(7e6, 0.2, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
-            try { refusing.resetInitialState(new SpacecraftState(lyddane ? low : wide)); } catch (OrekitException e) { error = e.getMessage(); }
+            KeplerianOrbit open = new KeplerianOrbit(-1e7, 1.7, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+            try { refusing.resetInitialState(new SpacecraftState(lyddane ? open : wide)); } catch (OrekitException e) { error = e.getMessage(); }
             try { refusing.propagate(start.shiftedBy(100)); } catch (RuntimeException e) { further = "ends in " + e; }
             System.out.printf("NEW-14 %s refuses a new state (%s): then getInitialState() has a = %.0f km, and propagateOrbit a = %.0f km; a propagation %s matrices %s%n", refusing.getClass().getSimpleName(), error,
                 refusing.getInitialState().getOrbit().getA() / 1000, refusing.propagateOrbit(start).getA() / 1000, matrices ? "with" : "without", further);

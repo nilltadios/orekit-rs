@@ -700,8 +700,7 @@ try Impulse $m "Self { p: from_elements, " "Self { p, "
 try Impulse $m "(from_elements != p).then_some(p)" "None"
 try Impulse $m "flight.start = end.date;" ""
 try Impulse $m "action == Action::Stop && self.watches[event].effect.is_some()" "self.watches[event].effect.is_some()"
-try Impulse $m "            from = date;
-" ""
+try Impulse $m "            from = date;" "            from = date.shifted(0.001);"
 m=src/analytical/flight.rs
 try Impulse $m "values[i] = normalize_angle(values[i], self.values[i]);" ""
 try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" ""

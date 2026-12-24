@@ -282,9 +282,45 @@ public final class ImpulseParity {
                 bad += n.bad.sum();
                 System.out.print(n.line(model.name(), began));
             }
+            if (args.length == 0) for (Model model : Model.values()) if (model != Model.NAVIGATION_EME2000) timing(t, model, utc);
         }
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
         System.exit(bad == 0 ? 0 : 1);
+    }
+
+    /** A day of ten satellites with an impulse at each ascending node, while apsides are watched, on one thread. */
+    static void timing(EventParity.Tools t, Model model, TimeScale utc) {
+        double[] best = {1e9, 1e9};
+        long[] events = {0, 0};
+        Law law = Law.of(new LofOffset(EventParity.gcrf, LOFType.TNW));
+        Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(law);
+        Vector3D kick = new Vector3D(0.1, 0, 0);
+        for (int turn = 0; turn < 6; turn++) {
+            double[] now = {0, 0};
+            events = new long[2];
+            for (int i = 0; i < 10; i++) {
+                Pair s = StateChangeParity.pair(t.ctx(), model, new SplittableRandom(i), model == Model.NAVIGATION ? near(i, 0) : null, utc, EventParity.epoch, true);
+                org.orekit.frames.Frame f = s.java().getFrame();
+                AbsoluteDate end = s.start().shiftedBy(86400);
+                s.java().setAttitudeProvider(new LofOffset(f, LOFType.TNW));
+                List<Event> log = new ArrayList<>();
+                EventHandler note = (state, d, up) -> { log.add(new Event(0, 0, state.getDate(), Change.INCREASING)); return d instanceof ApsideDetector || !up ? Action.CONTINUE : Action.STOP; };
+                s.java().addEventDetector(new ImpulseManeuver(new NodeDetector(new EventDetectionSettings(600, 1e-6, 100), note, f), kick, 300));
+                s.java().addEventDetector(new ApsideDetector(new EventDetectionSettings(600, 1e-6, 100), note));
+                List<Watch> watches = List.of(new Watch(new Detector(Measure.node(RustEvents.Frame.OWN)).with(Response.STOP_ON_INCREASING), Effect.impulse(kick, 300, Control3DVectorCostType.TWO_NORM, null)), new Watch(new Detector(Measure.apside()), Effect.NONE));
+                try (RustFlights rust = s.rust()) {
+                    long t0 = System.nanoTime();
+                    events[0] += rust.run(scene, List.of(watches), null, List.of(end), false, 1).events().size();
+                    long t1 = System.nanoTime();
+                    s.java().propagate(end);
+                    long t2 = System.nanoTime();
+                    now[0] += (t1 - t0) / 1e6; now[1] += (t2 - t1) / 1e6;
+                    events[1] += log.size();
+                } catch (OrekitException e) { }
+            }
+            if (turn > 1) for (int k = 0; k < 2; k++) best[k] = Math.min(best[k], now[k]);
+        }
+        System.out.printf("INFO %s: ten satellites for a day with %,d events (Orekit %,d) %.2f ms, Orekit %.2f ms (%.1fx)%n", model, events[0], events[1], best[0], best[1], best[1] / best[0]);
     }
 
     /** A message with the reference date where the planets are known. */

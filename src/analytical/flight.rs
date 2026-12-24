@@ -299,3 +299,60 @@ impl Orbit {
         Self::with_rates(new.variables, values, new.rates, new.mu)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::effects::{Drift, Impulse, SmallEffect};
+    use super::*;
+
+    const MU: f64 = 3.986004415e14;
+    const START: Epoch = Epoch::J2000;
+
+    fn state(a: f64, seconds: f64, mass: f64) -> State {
+        State { date: START.shifted(seconds), orbit: Orbit::new(Variables::Keplerian(Anomaly::Mean), [a, 0.01, 1.0, 0.5, 6.2, 0.1], MU).unwrap(), mass }
+    }
+    fn flight(a: f64) -> Flight { Flight::new(Theory::Kepler(MU), &state(a, 0.0, 1000.0)).unwrap() }
+    fn at(flight: &Flight, seconds: f64) -> State { flight.at(START.shifted(seconds), &mut ResonanceCursor::default(), &|_| unreachable!()).unwrap() }
+
+    #[test]
+    fn a_new_state_holds_up_to_the_next_change() {
+        let mut f = flight(7e6);
+        f.reset_from(&state(8e6, 1000.0, 900.0), true, None).unwrap();
+        f.reset_from(&state(9e6, 3000.0, 800.0), true, None).unwrap();
+        f.reset_from(&state(6.9e6, 2000.0, 700.0), false, None).unwrap();
+        let masses = [-1.0, 0.0, 999.0, 1000.0, 1999.0, 2000.0, 2999.0, 3000.0, 1e6].map(|t| at(&f, t).mass);
+        assert_eq!(masses, [1000.0, 1000.0, 1000.0, 700.0, 700.0, 900.0, 900.0, 800.0, 800.0]);
+        f.reset_initial(&state(7e6, 50.0, 600.0), None).unwrap();
+        assert_eq!([at(&f, -1e4).mass, at(&f, 1e4).mass, f.start.since(START)], [600.0, 600.0, 50.0]);
+    }
+
+    #[test]
+    fn a_small_impulse_moves_the_satellite_like_a_real_one() {
+        let (f, dt) = (flight(7e6), 1000.0);
+        let before = at(&f, dt);
+        let kick = before.orbit.velocity.normalize().scale(0.01);
+        let mut real = f.clone();
+        real.reset_from(&State { orbit: before.orbit.after_impulse(kick).unwrap(), ..before }, true, None).unwrap();
+        let effect = SmallEffect::Impulse(Impulse::new(before.date, &before.orbit, None, kick, 300.0).unwrap());
+        let small = f.clone().with_effects(vec![effect.clone()]);
+        let apart = |a: &Flight, b: &Flight, t: f64| (at(a, t).orbit.position - at(b, t).orbit.position).norm();
+        assert_eq!(apart(&small, &f, dt), 0.0);
+        assert!(apart(&real, &f, 7000.0) > 100.0 && apart(&small, &real, 7000.0) < 0.1);
+        assert!(at(&small, 7000.0).mass < 1000.0);
+        // the drift by J2 comes on top, and grows
+        let drift = SmallEffect::Drift(Drift::of(&before, &effect, false, [6378136.46, MU, 1.0826e-3]).unwrap());
+        let both = f.clone().with_effects(vec![effect, drift]);
+        assert!(apart(&both, &small, 9e5) > 5.0 * apart(&both, &small, 1e5) && apart(&both, &small, 1e5) > 0.0);
+    }
+
+    #[test]
+    fn joined_flights_change_over_at_the_first_date_of_the_next_one() {
+        let (low, high) = (flight(7e6), flight(8e6));
+        let span = |a: f64, b: f64| [START.shifted(a), START.shifted(b)];
+        let (mut all, dates) = Flight::joined(&[(&high, span(500.0, 900.0)), (&low, span(-100.0, 700.0))]).unwrap();
+        assert_eq!(dates, span(-100.0, 900.0));
+        for (t, part) in [(-1000.0, &low), (499.0, &low), (500.0, &high), (5000.0, &high)] { assert_eq!(at(&all, t).orbit.position, at(part, t).orbit.position); }
+        assert_eq!(all.reset_from(&state(7e6, 0.0, 1.0), true, None), Err(Rejected::Fixed));
+        assert!(Flight::joined(&[]).is_none());
+    }
+}

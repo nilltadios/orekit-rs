@@ -176,6 +176,33 @@ public final class FlightMatricesParity {
         return new Answers(status, all);
     }
 
+    /** Matrices at 288 dates of a day after two changes of the state, on one thread. */
+    static void timing(RustContext ctx, Model model, TimeScale utc) {
+        int m = 288;
+        double[] best = {1e9, 1e9};
+        for (int turn = 0; turn < 30; turn++) try (Arena arena = Arena.ofConfined()) {
+            Pair s = StateChangeParity.pair(ctx, model, new SplittableRandom(turn % 5), model.ordinal() < 4 ? null : ImpulseParity.near(turn % 5, 0), utc, EventParity.epoch, true);
+            List<SpacecraftState> states = new ArrayList<>();
+            for (int k = 0; k < 2; k++) {
+                SpacecraftState now = s.java().basicPropagate(s.start().shiftedBy(model.ordinal() < 4 ? 20000.0 * (k + 1) : 0));
+                states.add(StateChangeParity.state(new CartesianOrbit(new TimeStampedPVCoordinates(now.getDate(), now.getPosition(), now.getVelocity().add(StateChangeParity.kick(new SplittableRandom(k), 1))), now.getFrame(), now.getOrbit().getMu()), 900));
+            }
+            try (RustFlights rust = s.rust()) {
+                rust.reset(ctx, new int[2], new How[] {How.FORWARD, How.FORWARD}, states);
+                for (SpacecraftState x : states) StateChangeParity.call(StateChangeParity.RESET, s.java(), x, true);
+                List<AbsoluteDate> dates = IntStream.range(0, m).mapToObj(j -> s.start().shiftedBy(300.0 * j + 1)).toList();
+                MemorySegment epochs = RustTles.epochs(arena, dates), out = arena.allocate(288L * m, 8);
+                long t0 = System.nanoTime();
+                rust.matrices(ctx, 6, epochs, m, out, 1);
+                long t1 = System.nanoTime();
+                Answers java = answers(s.java(), s.java().setupMatricesComputation("stm", null, null), "stm", dates, null);
+                long t2 = System.nanoTime();
+                if (java.status() == RustAnalytical.Status.OK && turn > 9) { best[0] = Math.min(best[0], (t1 - t0) / 1e3 / m); best[1] = Math.min(best[1], (t2 - t1) / 1e3 / m); }
+            }
+        } catch (OrekitException | OrekitIllegalArgumentException e) { } // an orbit that the model does not take
+        System.out.printf("INFO %s: a matrix %.2f us, Orekit %.2f us (%.1fx)%n", model, best[0], best[1], best[1] / best[0]);
+    }
+
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData();
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000;
@@ -202,6 +229,7 @@ public final class FlightMatricesParity {
                 bad += MatricesParity.compare(model + (columns > 6 ? " with parameters" : ""), columns, done.stream().map(Case::java).toList(), done.stream().map(Case::status).toArray(RustAnalytical.Status[]::new), out,
                     (i, j) -> done.get(i).story + "after " + done.get(i).dates.get(j).durationFrom(done.get(i).dates.get(0)) + " s from the first");
             }
+            if (args.length == 0) for (Model model : Model.values()) timing(ctx, model, utc);
         }
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " MATRICES DIFFER");
         System.exit(bad == 0 ? 0 : 1);

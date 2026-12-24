@@ -109,8 +109,8 @@ takes the first date of each propagator instead of the key, so here the second o
 propagator without them, on top of whose motion they are then added.
 
 **NEW-14. After a refused state, propagators report it as their initial state.** `EcksteinHechlerPropagator.resetInitialState` throws for an orbit with a = 40,000 km and an eccentricity of
-0.5. After that `getInitialState()` gives this orbit, while `propagateOrbit` goes on with the old one of 7,200 km. `BrouwerLyddanePropagator` does the same for an orbit with
-a = 7,000 km that goes into the Earth. If matrices were asked for before, every further propagation ends in the same exception.
+0.5. After that `getInitialState()` gives this orbit, while `propagateOrbit` goes on with the old one of 7,200 km. `BrouwerLyddanePropagator` does the same for a
+hyperbola with a = -10,000 km. If matrices were asked for before, every further propagation ends in the same exception.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
