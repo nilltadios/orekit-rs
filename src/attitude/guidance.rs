@@ -249,3 +249,46 @@ impl<'a> Guide<'a> {
     fn add(&mut self, phase: Phase, date: Epoch) { if self.forward { self.line.add_after(phase, date); } else { self.line.add_before(phase, date); } }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{Interval, Measure};
+    use crate::math::Vector3;
+
+    fn at(t: f64) -> Epoch { Epoch::J2000.shifted(t) }
+
+    fn laws(line: &Timeline, dates: &[f64]) -> Vec<usize> { dates.iter().map(|&t| match line.at(at(t)) { Phase::Law(k) => *k, Phase::Turn(_) => 99 }).collect() }
+
+    #[test]
+    fn a_law_holds_up_to_the_next_date_that_is_known() {
+        let mut line = Timeline(vec![(None, Phase::Law(0))]);
+        line.add_after(Phase::Law(2), at(20.0));
+        line.add_after(Phase::Law(1), at(10.0));
+        assert_eq!(laws(&line, &[9.0, 10.0, 19.0, 20.0, 1e9]), [0, 1, 1, 2, 2]);
+        line.add_after(Phase::Law(3), at(10.0));
+        assert_eq!(laws(&line, &[9.0, 10.0, 20.0]), [0, 3, 2]);
+    }
+
+    #[test]
+    fn backward_a_law_holds_down_to_the_date_before() {
+        let mut line = Timeline(vec![(None, Phase::Law(0))]);
+        line.add_before(Phase::Law(1), at(-10.0));
+        line.add_before(Phase::Law(2), at(-20.0));
+        assert_eq!(laws(&line, &[0.0, -10.0, -11.0, -20.0, -21.0]), [0, 0, 1, 1, 2]);
+        line.add_before(Phase::Law(3), at(-10.0));
+        assert_eq!(laws(&line, &[0.0, -11.0, -20.0, -21.0]), [0, 3, 3, 2]);
+    }
+
+    #[test]
+    fn changes_that_make_no_sense_are_refused() {
+        let law = || Law::Fixed(Rotation::from_axis_angle(Vector3::PLUS_I, 1.0, crate::math::Convention::FrameTransform));
+        let change = |future, seconds| Change {
+            detector: Detector { measure: Measure::Date(at(0.0)), interval: Interval::Constant(60.0), threshold: 1e-6, max_calls: 100, response: Response::Continue },
+            increasing: true, decreasing: false, past: 0, future, turning: Some(Turning { duration: Duration::Fixed(seconds), blend: Blend::Conditions(2), path: None }),
+        };
+        let made = |change| Guidance::new(vec![law(), law()], 0, vec![change]).is_some();
+        assert!(made(change(1, 30.0)));
+        assert!(!made(change(2, 30.0)) && !made(change(1, 0.0)) && !made(change(1, f64::NAN)));
+    }
+}

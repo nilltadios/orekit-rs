@@ -68,7 +68,7 @@ impl Observations {
 }
 
 /// Calls `run` with all this as Rust has it. Returns -1 if the tides lack an ephemeris and -5 for unknown measurements, biases, corrections, manoeuvres, forces or parameters,
-/// and -8 if `derivatives` are needed and those of a force are not known here.
+/// and -8 for laws that follow each other, or if `derivatives` are needed and those of a force are not known here.
 /// # Safety
 /// The pointers must point to as many items as are counted.
 unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, derivatives: bool, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
@@ -79,7 +79,7 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
     let observations = unsafe { given.read(&around, others.len(), ellipsoid, set.mu) };
     let Some(observations) = observations else { return -5 };
     let (Some(more), Some(parameters)) = (unsafe { forces::read(ctx, set, 1) }, unsafe { partials::read(wanted.known, wanted.parameters) }) else { return -5 };
-    if derivatives && more.iter().any(|m| !m.differentiable()) { return -8; }
+    if more.iter().any(|m| m.guidance.is_some() || derivatives && !m.differentiable()) { return -8; }
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
     let plan = if wanted.maneuvers == 0 { &[] } else { unsafe { slice::from_raw_parts(wanted.plan, wanted.maneuvers) } };
     let Some(all) = collect(ctx, set, 1, plan) else { return -5 };
