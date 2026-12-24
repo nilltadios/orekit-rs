@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, and of optimal control notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -691,4 +691,23 @@ try DensityGradient $m "self.magnetic = ap;" "self.magnetic = apd;"
 try DensityGradient $m "if ground.v < ZN2[0] {" "if ground.v <= ZN2[0] {"
 try DensityGradient src/math/gradient.rs "(self.log() * p).exp()" "self.pow(p.v)"
 try DensityGradient src/math/gradient.rs "self.compose(less * self.v, p * less)" "self.compose(fast::pow(self.v, p), p * less)"
+m=src/clocks.rs
+try Clocks $m "self.v == b.v && self.d.iter()" "self.d.iter()"
+try Clocks $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a.to_bits().abs_diff(b.to_bits()) <= 0"
+try Clocks $m "(self.shift - other.shift).plus(" "(other.shift - self.shift).plus("
+try Clocks $m "dt * (dt * self.acceleration + self.rate) + self.bias" "dt * dt * self.acceleration + dt * self.rate + self.bias"
+try Clocks $m "None if terms.len() < 2 => T::ZERO" "None if terms.is_empty() => T::ZERO"
+try Clocks $m "s.0 <= at.date" "s.0 < at.date"
+try Clocks $m "|a, b| a - b" "|a, b| b - a"
+try Clocks $m "Some([a.max(c), b.min(d)])" "Some([a.max(c), b.max(d)])"
+try Clocks $m "spans.get(last + 1).map_or" "spans.get(last).map_or"
+try Clocks $m "<= threshold;" "< threshold;"
+try Clocks $m "v * (i + order - k) as f64" "v * (i + k + 1) as f64"
+try Clocks $m "while n > 1 && term(n - 1).is_zero() { n -= 1; }" ""
+try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * v.plus(0.0)"
+try Clocks $m "s.acceleration.value().is_nan()" "s.acceleration.value() == 0.0"
+try Clocks $m "[s.bias, s.rate, s.acceleration * half]" "[s.bias, s.rate, s.acceleration]"
+try Clocks $m "if x.same_time(*x0) { return None; }" ""
+try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(top - *y0) * (x - *x0).inverse()"
+try Clocks $m "T::constant(j as f64) * powers[j - 1]" "powers[j - 1]"
 exit $missed

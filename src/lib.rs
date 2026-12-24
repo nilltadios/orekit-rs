@@ -7,6 +7,7 @@ pub mod atmosphere;
 pub mod attitude;
 pub mod bodies;
 pub mod ccsds;
+pub mod clocks;
 pub mod collision;
 pub mod control;
 pub mod covariance;

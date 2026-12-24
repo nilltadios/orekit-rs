@@ -45,6 +45,7 @@ NEW-4 to NEW-8 are about motion without a central body: the port copies NEW-4, N
 values are already in the state, and has no parameters where NEW-7 needs them.
 NEW-9 to NEW-11 are about geometry: the port copies NEW-9 and NEW-10, and gives the area and the cap where NEW-11 ends in an exception.
 NEW-12 to NEW-14 are about air density with derivatives: the port copies all three.
+NEW-15 is about clock models: a polynomial without terms is zero at any date in the port, also with derivatives.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -144,6 +145,9 @@ because the magnetic index changes within three hours, while the version with de
 
 **NEW-14. On the axis of the Earth all derivatives of the density are `NaN`** for `DTM2000`, `NRLMSISE00`, `JB2006` and `JB2008`, though the density itself is a number: `OneAxisEllipsoid.transform` takes the square root of
 x² + y² = 0, whose derivatives end up in the latitude. `HarrisPriester` and `SimpleExponentialAtmosphere` do not use that.
+
+**NEW-15. A `PolynomialClockModel` without terms works only in part.** Its constructor takes an empty list of terms, and `getOffset` then gives zeros, but `getValidityStart` and `getValidityEnd` throw
+`NoSuchElementException`, so that it cannot be part of a sum or difference whose validity is asked for, and `getOffset` of the models from its `toField` and `toGradient` throws "empty polynomials coefficients array".
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles

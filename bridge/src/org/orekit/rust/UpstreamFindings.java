@@ -2301,6 +2301,20 @@ public final class UpstreamFindings {
             System.out.println("NEW-11 smallest cap around two such squares with corners " + size + " rad from their centers: " + cap);
         }
     }
+    static void clockWithoutTerms() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        var clock = new org.orekit.time.clocks.PolynomialClockModel(date, "clock", new double[0]);
+        System.out.println("NEW-15 clock model without terms: bias " + clock.getOffset(date).getBias());
+        java.util.concurrent.Callable<?>[] calls = {clock::getValidityStart, () -> clock.toGradient(1, Map.of()).getOffset(new FieldAbsoluteDate<>(field, date)).getBias()};
+        String[] names = {"start of its validity", "bias with derivatives"};
+        for (int i = 0; i < calls.length; i++) {
+            Object result;
+            try { result = calls[i].call(); } catch (Exception e) { result = e; }
+            System.out.println("NEW-15 " + names[i] + ": " + result);
+        }
+    }
+
     static void densityDerivatives() {
         var utc = TimeScalesFactory.getUTC();
         Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
@@ -2660,6 +2674,7 @@ public final class UpstreamFindings {
         rotatingPartials();
         tiles();
         densityDerivatives();
+        clockWithoutTerms();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
