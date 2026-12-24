@@ -182,7 +182,7 @@ public final class ImpulseParity {
         Pair s = dress == null ? plain : dress.of(plain, story);
         if (s == null) return;
         s.java().setAttitudeProvider(patient);
-        Satellite seen = dress == null ? seen(s) : new Satellite(Motion.BROUWER_LYDDANE, null, null);
+        Satellite seen = dress == null ? seen(s) : new Satellite(model == Model.TLE ? Motion.TLE : Motion.BROUWER_LYDDANE, null, null);
         Motion other = Motion.values()[r.nextInt(2)];
         List<Satellite> others = Stream.generate(() -> EventParity.satellite(r, other, null)).limit(2).toList();
         List<AbsoluteDate> met = new ArrayList<>(List.of(s.start()));
@@ -229,6 +229,8 @@ public final class ImpulseParity {
                 n.events.add(want.events.size());
                 for (Event e : want.events) { met.add(e.date()); if (e.change() == Change.STOPPED) n.stops.increment(); }
                 for (Event e : want.events) if (ties.get(e.detector()).how == 3) n.impulses.increment();
+                if (EventParity.ONE >= 0 && !want.events.equals(got.events())) for (List<Event> x : List.of(want.events, got.events()))
+                    System.out.println("  events after the start: " + x.stream().map(e -> e.detector() + " " + e.date().durationFrom(s.start())).toList());
                 if (!want.events.equals(got.events())) { bad(n, story + EventParity.describe(want.events, got.events())); return; }
                 End end = got.ends().getFirst();
                 double[] a = Arrays.copyOf(KeplerParity.state(want.end.getPVCoordinates()), 7), b = Arrays.copyOf(KeplerParity.state(end.state()), 7);

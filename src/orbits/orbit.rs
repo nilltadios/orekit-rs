@@ -126,7 +126,8 @@ impl Orbit {
         Some(Self::accept(variables, values, rates, mu))
     }
 
-    fn accept(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Self {
+    /// The orbit with these elements even where Orekit refuses to make one from them: it can still get there from other orbits.
+    pub(crate) fn accept(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Self {
         let (position, velocity) = with_elements!(variables, values, k => k.position_velocity(mu), split(values));
         let forced = rates[..5].iter().any(|&r| r != 0.0) || (rates[5] - kepler_rate(variables, &values, mu)).abs() > 1e-15;
         Self { mu, variables, values, rates, position, velocity, acceleration: None, memory: None, forced }

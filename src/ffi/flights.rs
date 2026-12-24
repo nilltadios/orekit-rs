@@ -22,14 +22,16 @@ use std::slice;
 /// An orbit with the mass (kg) at a date: its values and their rates, for Cartesian coordinates the velocity and acceleration, its central
 /// attraction, and the numbers of [`Variables::from_ids`]. An orbit in Orekit that was made from a position and velocity keeps them, and they
 /// are not quite the ones that its elements give; NaN if the elements are all there is. One in Cartesian coordinates that was made from equinoctial elements keeps ex, ey, the
-/// true longitude argument and their rates in the same way.
+/// true longitude argument and their rates in the same way. Elements are not checked: they are those of an orbit that Orekit has.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct StateRow { date: Epoch, values: [f64; 6], rates: [f64; 6], mu: f64, mass: f64, position: Vector3, velocity: Vector3, equinoctial: [[f64; 3]; 2], set: i32, angle: i32 }
 
 impl StateRow {
     fn read(&self) -> Option<State> {
-        let mut orbit = Orbit::with_rates(Variables::from_ids(self.set, self.angle)?, self.values, self.rates, self.mu)?;
+        let variables = Variables::from_ids(self.set, self.angle)?;
+        let cartesian = variables == Variables::Cartesian;
+        let mut orbit = if cartesian { Orbit::with_rates(variables, self.values, self.rates, self.mu)? } else { Orbit::accept(variables, self.values, self.rates, self.mu) };
         if !self.position.x.is_nan() { (orbit.position, orbit.velocity) = (self.position, self.velocity); }
         if !self.equinoctial[0][0].is_nan() { orbit = orbit.remembering(self.equinoctial); }
         Some(State { date: self.date, orbit, mass: self.mass })

@@ -197,8 +197,10 @@ public final class RustFlights implements AutoCloseable {
         double[] none = new double[6];
         Arrays.fill(none, Double.NaN);
         if (o.getType() != OrbitParamsType.CARTESIAN || !(o.getE() < 1)) return none;
-        double[] kept = longitude(o), plain = longitude(new CartesianOrbit(o.getPVCoordinates(), o.getFrame(), o.getMu()));
-        return Arrays.equals(kept, plain) ? none : kept;
+        try {
+            double[] kept = longitude(o), plain = longitude(new CartesianOrbit(o.getPVCoordinates(), o.getFrame(), o.getMu()));
+            return Arrays.equals(kept, plain) ? none : kept;
+        } catch (org.orekit.errors.OrekitException e) { return none; } // it was not made from any, and Orekit cannot make them
     }
 
     private static double[] longitude(Orbit o) {

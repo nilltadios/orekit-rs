@@ -94,7 +94,11 @@ public final class EffectsParity {
         }
         RustFlights with;
         try { with = s.rust().withEffects(List.of(rust)); }
-        catch (IllegalArgumentException e) { bad(n, story + "\n  rust: " + e.getMessage()); return null; }
+        catch (IllegalArgumentException e) {
+            if (EventParity.ONE >= 0) for (SmallEffect x : rust) if (x instanceof Drift d) System.out.println("  " + d.state().getOrbit() + "\n  with " + d.with());
+            bad(n, story + "\n  rust: " + e.getMessage());
+            return null;
+        }
         s.rust().close();
         return new Pair(s.model(), java, with, s.start());
     }

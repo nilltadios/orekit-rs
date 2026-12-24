@@ -226,7 +226,8 @@ impl Flight {
     pub fn at(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> { self.place(date, cursor, to_inertial).map(|p| p.state) }
 
     pub(crate) fn place(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<Placed> {
-        let plain = if let Theory::Joined(parts) = &self.theory { parts.at(date).at(date, cursor, to_inertial) } else { self.undisturbed(date, cursor, to_inertial) }?;
+        // the cursor holds for one satellite only
+        let plain = if let Theory::Joined(parts) = &self.theory { parts.at(date).at(date, &mut ResonanceCursor::default(), to_inertial) } else { self.undisturbed(date, cursor, to_inertial) }?;
         let Some(effects) = &self.effects else { return Some(Placed { state: plain, facing: None }) };
         let state = effects.iter().try_fold(plain, |s, e| e.apply(&s))?;
         Some(Placed { state, facing: Some((plain.orbit.position, plain.orbit.velocity)) })
