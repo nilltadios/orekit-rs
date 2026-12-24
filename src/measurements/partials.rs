@@ -2,7 +2,7 @@
 //! without derivatives, as in Orekit.
 use super::ellipse::Ellipse;
 use super::passage::Passage;
-use super::{ahead, faster, has_other_forces, oneway, ulp, Clock, Kind, Observer, Satellite, C, PER_C};
+use super::{ahead, faster, handed_on, has_other_forces, oneway, ulp, Clock, Kind, Observer, Satellite, C, PER_C};
 use crate::frames::dual::Timed;
 use crate::frames::{Earth, Spin};
 use crate::geodetic;
@@ -333,7 +333,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
     let signal = Signal { orbit, date, receiver };
     let to = |there: Moment<N>| there.date.since(satellite.date);
     let one = |x: Gradient<N>, sent: Moment<N>| Some(([x, Gradient::ZERO], Passage::new(to(sent), [satellite.stamp(sent.date), date.date], true)));
-    let relay = |x: Gradient<N>, transit: Moment<N>, up: Gradient<N>| Some(([x, Gradient::ZERO], Passage::new(to(transit), [transit.later(-up).date, satellite.stamp(transit.date), date.date], true)));
+    let relay = |x: Gradient<N>, date: Moment<N>, transit: Moment<N>, up: Gradient<N>| Some(([x, Gradient::ZERO], Passage::new(to(transit), [transit.later(-up).date, satellite.stamp(transit.date), date.date], true)));
     let angles = |a: Gradient<N>, near: f64, b: Gradient<N>, sent: Moment<N>| Some(([a + number(normalize_angle(a.v, near) - a.v), b], Passage::new(to(sent), [sent.date, date.date], true)));
     match kind {
         Kind::Range { two_way: false } => {
@@ -343,7 +343,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         }
         Kind::Range { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, |d| station.at(d))?;
-            relay((up + down) * (C / 2.0), date.later(-down), up)
+            relay((up + down) * (C / 2.0), date, date.later(-down), up)
         }
         Kind::RangeRate { two_way: false } => {
             let emission = date.later(-signal.first()?);
@@ -358,7 +358,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let transit = date.later(-down);
             let there = orbit.at(transit)?;
             let (q, w) = station.moving(transit.later(-up));
-            relay(((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v)) / 2.0, first, up)
+            relay(((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v)) / 2.0, date, first, up)
         }
         Kind::AzimuthElevation { near } => {
             let emission = date.later(-signal.from(date, false)?);
@@ -390,19 +390,23 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         Kind::BistaticRange { emitter } => {
             let emitter = place(&emitter, first[1]);
             let [up, down] = signal.return_trip(date, None, |d| emitter.at(d))?;
+            let date = Moment { date: handed_on(date.date, measured.date), ..date };
             let transit = date.later(-down);
-            relay((down + up + station.clock.offset(date.fixed()) - emitter.clock.offset(transit.later(-up).fixed())) * C, transit, up)
+            relay((down + up + station.clock.offset(date.fixed()) - emitter.clock.offset(transit.later(-up).fixed())) * C, date, transit, up)
         }
         Kind::BistaticRangeRate { emitter } => {
             let emitter = place(&emitter, first[1]);
             let place = |d: Moment<N>| emitter.at(d);
             let [up, down] = signal.return_trip(date, None, place)?;
+            let again = Moment { date: handed_on(date.date, measured.date), ..date };
+            let (receiver, receiver_velocity) = if again.date == date.date { (receiver, receiver_velocity) } else { station.moving(again) };
+            let (date, signal) = (again, Signal { date: again, receiver, ..signal });
             let first = date.later(-down);
             let [up, down] = signal.return_trip(first, Some(first.later(-up)), place)?;
             let transit = date.later(-down);
             let there = orbit.at(transit)?;
             let (q, w) = emitter.moving(transit.later(-up));
-            relay((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v), first, up)
+            relay((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v), date, first, up)
         }
         Kind::ArrivalTime { second } => {
             let second = place(&second, first[1]);

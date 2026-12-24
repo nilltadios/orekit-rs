@@ -209,8 +209,8 @@ public final class GenerationParity {
 
     record NumericalPropagatorAndDetector(Propagator p, org.orekit.propagation.events.EventDetector detector, boolean positive) { }
 
-    /** Cases for what is too rare for others: an azimuth just beyond half a turn from that before, and a satellite taken back by years to a date without tides. */
-    static final List<Integer> RARE = List.of(4249, 4979);
+    /** Cases for what is too rare for others: an azimuth just beyond half a turn from that before, a date rounded once more, and a satellite taken back by years to a date without tides. */
+    static final List<Integer> RARE = List.of(4249, 4539, 4979);
 
     static Result one(Tools t, int i, long seed, AbsoluteDate epoch) throws Exception {
         var r = new SplittableRandom(seed);

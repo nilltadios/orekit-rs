@@ -297,6 +297,9 @@ impl Signal<'_> {
     }
 }
 
+/// When a signal by way of the satellite was received from another station. Orekit hands this date on as a number of seconds after that of the measurement, which rounds it again.
+fn handed_on(received: Epoch, measured: Epoch) -> Epoch { measured.shifted(received.since(measured)) }
+
 /// The measurement that `satellite` should give at `date`: one number, or two angles. `None` if the orbit cannot be followed.
 pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<[f64; 2]> {
     let measured = date;
@@ -349,6 +352,7 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
         }
         Kind::BistaticRange { emitter } => {
             let [up, down] = signal.return_trip(date, None, false, |d| place(&emitter, d))?;
+            let date = handed_on(date, measured);
             let transit = date.shifted(-down);
             let start = transit.shifted(-up);
             one((transit.since(start) + date.since(transit) + observer.clock.offset(date) - emitter.clock.offset(start)) * C)
@@ -356,6 +360,9 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
         Kind::BistaticRangeRate { emitter } => {
             let place = |d: Epoch| place(&emitter, d);
             let [up, down] = signal.return_trip(date, None, false, place)?;
+            let again = handed_on(date, measured);
+            let (receiver, receiver_velocity) = if again == date { (receiver, receiver_velocity) } else { observer.at(earth, again) };
+            let (date, signal) = (again, Signal { date: again, receiver, ..signal });
             let transit = date.shifted(-down);
             let [up, down] = signal.return_trip(transit, Some(transit.shifted(-up)), false, place)?;
             let transit = date.shifted(-down);

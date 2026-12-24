@@ -50,14 +50,15 @@ pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite:
     let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
     let place = |o: &Observer, d: Epoch| Some(o.at(earth, d).0);
     let after = |d: Epoch| d.since(satellite.date);
-    let relay = |emitter: &Observer| {
+    let relay = |emitter: &Observer, received: Epoch| {
         let [up, down] = signal.return_trip(date, None, false, |d| place(emitter, d))?;
+        let date = received;
         let transit = date.shifted(-down);
         Some(Passage::new(after(transit), [transit.shifted(-up), satellite.stamp(transit), date], false))
     };
     match kind {
-        Kind::Range { two_way: true } | Kind::RangeRate { two_way: true } => relay(observer),
-        Kind::BistaticRange { emitter } | Kind::BistaticRangeRate { emitter } => relay(&emitter),
+        Kind::Range { two_way: true } | Kind::RangeRate { two_way: true } => relay(observer, date),
+        Kind::BistaticRange { emitter } | Kind::BistaticRangeRate { emitter } => relay(&emitter, super::handed_on(date, measured)),
         Kind::TurnAroundRange { second } => {
             let late = after(measured);
             let times = signal.turn_around(late, |d| place(observer, d), |d| place(&second, d))?;

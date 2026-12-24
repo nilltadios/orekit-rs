@@ -409,6 +409,7 @@ try Estimation src/ffi/estimation.rs "m.observer(ellipsoid, &all.moves)" "m.obse
 try Generation $m "satellite(wanted[i].since(*start), y, &slope())" "Satellite { date: wanted[i], ..satellite(wanted[i].since(*start), y, &slope()) }"
 try Generation $m "*near = first[0]" "*near = 0.0"
 try Generation src/measurements.rs "!(tides && there.origin.x.is_nan())" "true"
+try Generation src/measurements.rs "measured.shifted(received.since(measured))" "received"
 try Generation $m "position(|i| i == all).unwrap_or(0)" "position(|i| i == all)?"
 try Generation $m "clock: at(i).clock, .." ".."
 try Generation $m "vec![a.after(turn.since(a.date))?, b.after(turn.since(b.date))?]" "vec![a, b]"
