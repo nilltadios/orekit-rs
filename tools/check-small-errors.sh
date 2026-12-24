@@ -38,6 +38,7 @@ try() { # test, file, text to replace (must occur once), new text
   # a tiny step after the last measurement
   [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+ ]] && cases=1000
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
+  [[ $test == MeanBatch ]] && cases=40
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
   [[ $test == LeastSquaresMean && $2 =~ EPSILON|MU,$ ]] && cases="300 SGP4"
