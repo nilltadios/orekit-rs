@@ -105,7 +105,8 @@ mod tests {
     #[test]
     fn two_wedges_make_a_rectangle() {
         let field = Zone::double_dihedra(Vector3::PLUS_K, [Vector3::PLUS_I, Vector3::PLUS_J], [0.2, 0.1], 0.0).unwrap();
-        for (sight, offset) in [(Vector3::new(0.0, 0.3f64.sin(), 0.3f64.cos()), 0.1), (Vector3::new(0.3f64.sin(), 0.0, 0.3f64.cos()), 0.2), (Vector3::PLUS_K, -0.1)] {
+        // farther away the offset is that from the cap around it, as in Orekit
+        for (sight, offset) in [(Vector3::new(0.0, 0.21f64.sin(), 0.21f64.cos()), 0.01), (Vector3::new(0.15f64.sin(), 0.0, 0.15f64.cos()), 0.05), (Vector3::PLUS_K, -0.1)] {
             assert!((field.offset(sight, 0.0).unwrap() - offset).abs() < 1e-12);
         }
     }
