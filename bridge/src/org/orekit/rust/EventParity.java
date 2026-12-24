@@ -60,6 +60,9 @@ public final class EventParity {
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 
+    /** Semi-major axis of a satellite that is far away. */
+    static final double AFAR = 7e8;
+
     /** How satellites move. */
     enum Motion { TLE, KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, NUMERICAL }
 
@@ -356,7 +359,7 @@ public final class EventParity {
                 SphericalPolygonsSet zone = region(w, size);
                 List<String> samples = Stream.generate(() -> sampled(zone, step)).limit(4).distinct().toList();
                 if (samples.size() > 1 || samples.getFirst().isEmpty()) continue;
-                Seeing see = seeing(w, w.r.nextBoolean() ? Vector3D.PLUS_K : direction(w), w.between(0.05, 1.2), w.angle(0.05));
+                Seeing see = seeing(w, w.r.nextBoolean() || w.satellite.orbit != null && w.satellite.orbit.getA() > AFAR ? Vector3D.PLUS_K : direction(w), w.between(0.05, 1.2), w.angle(0.05));
                 return new Both(h -> new FootprintOverlapDetector(see.java, earth, zone, step).withDetectionSettings(w.s).withHandler(h), Measure.footprint(see.rust, earth, zone, step));
             }
         });
@@ -579,15 +582,19 @@ public final class EventParity {
         // the magnetic field is another one each year, and its models end in 2020
         AbsoluteDate epoch = !kind.equals("magnetic field") ? EventParity.epoch : new AbsoluteDate(2016 + r.nextInt(5), 1, 1, TimeScalesFactory.getUTC()).shiftedBy(r.nextBoolean() ? -43200 - 0.25 * r.nextInt(2) : -1e7);
         while (c == null) {
-            Satellite s = satellite(r, motions[r.nextInt(shifts ? 4 : 6)], null, epoch);
+            // from more than 100 radii of the Earth, a region is seen until it is almost 90 degrees away
+            boolean afar = kind.equals("footprint") && r.nextInt(5) == 0;
+            Satellite s = afar ? new Satellite(Motion.KEPLER, null, new KeplerianOrbit(AFAR * (1.1 + 5 * r.nextDouble()), 0.05 * r.nextDouble(), 0.5 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN, gcrf, epoch, MU))
+                : satellite(r, motions[r.nextInt(shifts ? 4 : 6)], null, epoch);
             Motion other = Motion.values()[r.nextInt(2)];
             List<Satellite> others = Stream.generate(() -> satellite(r, other, s, epoch)).limit(1 + r.nextInt(3)).toList();
             // few different dates, so that both sides meet the same frames again
             AbsoluteDate from = epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * new double[] {12345.678, 30000, 86400}[r.nextInt(8) == 0 ? 2 : r.nextInt(2)]);
-            Rotation q = new Rotation(direction(new World(r, s, others, null, from, to, null, null)), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
+            // a far one hardly moves around the Earth, and can look at it without turning
+            Rotation q = afar ? new Rotation(s.orbit.shiftedBy(from.durationFrom(epoch)).getPosition().negate(), Vector3D.PLUS_K) : new Rotation(direction(new World(r, s, others, null, from, to, null, null)), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
             LOFType lof = LOFType.values()[r.nextInt(LOFType.values().length)];
             record Laws(AttitudeProvider java, Law rust) { }
-            Laws law = switch (r.nextInt(4)) {
+            Laws law = switch (afar ? 0 : r.nextInt(4)) {
                 case 0 -> new Laws(new FrameAlignedProvider(q, s.frame()), new Law(0, q));
                 case 2 -> new Laws(new NadirPointing(s.frame(), earth), new Law(1, Rotation.IDENTITY));
                 case 3 -> new Laws(new BodyCenterPointing(s.frame(), earth), new Law(2, Rotation.IDENTITY));

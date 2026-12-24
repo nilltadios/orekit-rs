@@ -194,11 +194,14 @@ impl<'a, const N: usize> Seen<'_, 'a, N> {
     /// Those with derivatives at the beginning, from where Orekit takes them (F219 in docs/UPSTREAM-FINDINGS.md).
     pub fn changing_terms(&mut self) -> ChangingTerms<'a> { self.motion.averaged.changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0)) }
 
+    /// The same at the end, which Orekit takes for a date that is the end after rounding.
+    pub fn changing_terms_at_end(&mut self) -> ChangingTerms<'a> { self.motion.averaged.changing_terms(self.end, &first(&self.step.y1)) }
+
     /// That date after rounding, and the state then with its slope.
     pub fn at(&mut self, date: Epoch) -> (Epoch, [f64; N], [f64; N]) {
         let start = self.motion.start;
-        let t = date.since(start);
-        let y = self.step.at(t, self.motion).1;
+        // a step that is too short to interpolate is all at its end
+        let (t, y) = self.step.at(date.since(start), self.motion);
         (start.shifted(t), y, self.step.rates(t))
     }
 }

@@ -42,8 +42,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases=2000
   # these show only in one of some hundred filters
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
-  # a tiny step after the last measurement
-  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+ ]] && cases=1000
+  # a tiny step at the last measurement
+  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|if\ true|self\.motion\)\.1 ]] && cases=100
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
   # each of the many models is drawn rarely
@@ -70,7 +70,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
-  [[ $test == Event && $2 =~ zone|boundary|outline ]] && cases="150 region,footprint"
+  [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == OtherTides ]] && cases=100
@@ -131,7 +131,7 @@ try Attitude $q "if s.duration == 0.0 { d.response = Response::Restart; } else "
 try Attitude $q "line.later.insert(0, (date, line.first));" "line.later.push((date, line.first));"
 try Attitude $q "if forward { line.later.push((date, Phase::Law(s.future))); }" "if forward { line.later.push((date, Phase::Law(s.past))); }"
 try Attitude src/events/search.rs "self.restarts.push((date, orbit));" ""
-try Attitude src/events/search.rs "if forward { r.0 <= date } else { date < r.0 }" "if forward { r.0 < date } else { date <= r.0 }"
+try Attitude src/events/search.rs "if forward { r.0 <= date } else { date < r.0 }" "if forward { r.0 <= date } else { r.0 <= date }"
 try Attitude src/events/search.rs "for l in &mut flight.live { l.restart(); }" ""
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
 try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
@@ -371,7 +371,7 @@ m=src/dsst/hansen.rs
 try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs
 try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
-try MeanElements src/math/polynomial.rs "slope * x + value" "linear_combination([slope, value], [x, 1.0])"
+try MeanElements src/math/polynomial.rs "slope * x + value" "T::combine([slope, value], [x, T::constant(1.0)])"
 try MeanElements src/dsst.rs "(x.q * x.q + x.p * x.p).sqrt().atan()" "((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON)).atan()"
 m=src/tle/generation.rs
 try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
@@ -445,6 +445,8 @@ try MeanEstimation $m "+ elements[2] * elements[2] >= 1.0" "+ elements[2] * elem
 try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satellite, 0).by_position()" "Orbit::of(&satellite, 0)"
 try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
 try MeanEstimation $m "/ scales[i] + self.point[i])" "* 0.0 + self.point[i])"
+try MeanEstimation $m "terms: if date < end" "terms: if true"
+try MeanEstimation src/dsst.rs "let (t, y) = self.step.at(date.since(start), self.motion);" "let (t, y) = (date.since(start), self.step.at(date.since(start), self.motion).1);"
 try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0))" "changing_terms(self.end, &first(&self.step.y1))"
 f=src/dsst.rs
 try MeanPartials $f "|| q2 + p2 + one)" "|| one + q2 + p2)"

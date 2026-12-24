@@ -41,7 +41,43 @@ public final class MeanEstimationParity {
         @Override public ODEIntegrator buildIntegrator(AbsolutePVCoordinates pv) { return integrator(); }
     }
 
-    static Case make(SplittableRandom r, int i, String name, boolean extended, MeanElementsParity.World world, Settings set) {
+    /** Wrong elements to start from, by about {@code error} and with these standard deviations. */
+    record Start(double error, double[] elements, double[] sigma) {
+        static Start draw(SplittableRandom r, Mean truth) {
+            double error = Math.pow(10, -7 + 3 * r.nextDouble());
+            double[] e = truth.elements().clone(), sigma = new double[6];
+            for (int j = 0; j < 6; j++) { sigma[j] = error * (j == 0 ? e[0] : 1); e[j] += 2 * sigma[j] * (r.nextDouble() - 0.5); }
+            return new Start(error, e, sigma);
+        }
+    }
+
+    /**
+     * A date for the last measurement just before a tiny step, after which Orekit applies the last correction again (F217), or inside it: the start of the last step and its length do
+     * not add up to the end. This needs a last step that is longer than the time before it, a first one that is not cut to a round length, and a date finer than a double. Null if
+     * there is no such date.
+     */
+    static AbsoluteDate followed(SplittableRandom r, Settings set, Job guess, List<DSSTForceModel> models, AbsoluteDate first, AbsoluteDate before, double span, boolean inside) {
+        var p = new DSSTPropagator(new Steps(set, guess).integrator(), PropagationType.MEAN);
+        for (DSSTForceModel m : models) p.addForceModel(m);
+        p.setInitialState(new SpacecraftState(MeanElementsParity.orbit(guess.start())).withMass(guess.start().mass()), PropagationType.MEAN);
+        SpacecraftState there = p.propagate(first);
+        var starts = new TreeSet<Double>();
+        p.setStepHandler(step -> starts.add(step.getPreviousState().getDate().durationFrom(first)));
+        p.propagate(first, before.shiftedBy(span));
+        var steps = new TreeSet<>(starts);
+        for (int k = 0; k < 20000; k++) {
+            AbsoluteDate last = before.shiftedBy(span * r.nextDouble());
+            double end = Math.nextUp(last.durationFrom(first)), start = steps.lower(end);
+            if (start + (end - start) >= end) continue;
+            starts.clear();
+            p.resetInitialState(there);
+            p.propagate(first, first.shiftedBy(end));
+            if (first.shiftedBy(starts.last()).isAfter(last) != inside) return last;
+        }
+        return null;
+    }
+
+    static Case make(SplittableRandom r, int i, String name, boolean extended, boolean twice, MeanElementsParity.World world, Settings set) {
         Mean truth = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
         double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(truth), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         // from hours, all within one step, to days
@@ -56,8 +92,17 @@ public final class MeanEstimationParity {
         p.propagate(start, start.shiftedBy(span + 1));
         var ephemeris = generator.getGeneratedEphemeris();
 
-        int n = i % 7 == 6 ? 1 : 2 + r.nextInt(12);
+        int n = twice ? 3 + r.nextInt(3) : i % 7 == 6 ? 1 : 2 + r.nextInt(12);
         double[] when = r.doubles(n).toArray();
+        Start from = null;
+        AbsoluteDate end = null;
+        if (twice) {
+            Arrays.sort(when);
+            from = Start.draw(r, truth);
+            Job guess = new Job(new Mean(truth.date(), from.elements, truth.mass()), truth.date(), tolerances, real.area(), real.reflection(), real.dragArea(), real.dragCoefficient());
+            end = followed(r, set, guess, world.models(name, guess), start.shiftedBy(span * when[0]), start.shiftedBy(span * when[n - 2]), span * (1 - when[n - 2]), i % 2 == 0);
+            if (end == null) return null;
+        }
         Map<String, Given> numbers = new HashMap<>();
         // what the measurements depend on is known here
         Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> { double truly = y.startsWith("bias") ? 0 : EstimationParity.given(r, 0, y).truth(); return new Given(truly, truly, 0); });
@@ -66,7 +111,7 @@ public final class MeanEstimationParity {
         List<Plan> plans = new ArrayList<>();
         var w = new EstimationParity.World(world.earth(), points, others);
         for (int k = 0; k < n; k++) {
-            AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date() : start.shiftedBy(span * when[k]);
+            AbsoluteDate date = twice && k == n - 1 ? end : k % 7 == 6 ? plans.get(k - 1).date() : start.shiftedBy(span * when[k]);
             Plan plan = EstimationParity.plan(r, i, k, date, true);
             double[] value = plan.whole(w, world.earth(), number, start, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) plan.value()[j] = value[j] + plan.sigma()[j] * (r.nextDouble() + r.nextDouble() - 1);
@@ -74,9 +119,9 @@ public final class MeanEstimationParity {
         }
         List<Observation> seen = plans.stream().map(x -> x.rust(x.whole(w, world.earth(), number, start, false), w, world.earth(), start, List.of())).toList();
 
-        double error = Math.pow(10, -7 + 3 * r.nextDouble());
-        double[] e = truth.elements().clone(), sigma = new double[6];
-        for (int j = 0; j < 6; j++) { sigma[j] = error * (j == 0 ? e[0] : 1); e[j] += 2 * sigma[j] * (r.nextDouble() - 0.5); }
+        if (from == null) from = Start.draw(r, truth);
+        double error = from.error;
+        double[] e = from.elements, sigma = from.sigma;
         double[][] covariance = new double[6][6], noise = new double[6][6];
         for (int j = 0; j < 6; j++) for (int k = 0; k <= j; k++) {
             covariance[j][k] = covariance[k][j] = sigma[j] * sigma[k] * (j == k ? 1 : 0.1 * (r.nextDouble() - 0.5));
@@ -85,7 +130,7 @@ public final class MeanEstimationParity {
         double[] local = new double[6];
         for (int j = 0; j < 6; j++) local[j] = error * (j < 3 ? e[0] : Math.sqrt(set.mu() / e[0]));
         var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), real.reflection(), real.dragArea(), real.dragCoefficient());
-        return new Case(guess, Math.pow(10, 2 * r.nextDouble()), i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
+        return new Case(guess, Math.pow(10, 2 * r.nextDouble()), !twice && i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
             i % 3 == 2 ? EstimationParity.growing(r, local) : null, extended ? null : r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()));
     }
 
@@ -173,16 +218,19 @@ public final class MeanEstimationParity {
                 boolean extended = title.startsWith("extended: ");
                 String name = title.replace("extended: ", "");
                 Settings set = world.settings(name);
-                var results = IntStream.range(0, n).parallel().mapToObj(i -> {
+                // one more for every 20 has a tiny step at the last measurement
+                int total = n + (n + 19) / 20;
+                var results = IntStream.range(0, total).parallel().mapToObj(i -> {
                     var r = new SplittableRandom(title.hashCode() + 1_000_003L * i);
+                    Settings mine = i < n ? set : set.from(1e-3);
                     Case c = null;
                     // some measurements cannot be made
-                    while (c == null) try { c = make(r, i, name, extended, world, set); } catch (OrekitException | MathRuntimeException e) { }
-                    return compared(ctx, set, c, title, i, world.models(name, c.guess));
+                    while (c == null) try { c = make(r, i, name, extended, i >= n, world, mine); } catch (OrekitException | MathRuntimeException e) { }
+                    return compared(ctx, mine, c, title, i, world.models(name, c.guess));
                 }).toList();
                 results.forEach(x -> System.out.print(x.text));
                 long bad = results.stream().mapToLong(Result::bad).sum();
-                System.out.printf("%-4s mean orbits by %s: %d filters (Orekit throws in %d, Rust says %s), %,d values, %,d differ (%d measurements not used)%n", bad == 0 ? "PASS" : "FAIL", title, n, results.stream().filter(Result::thrown).count(),
+                System.out.printf("%-4s mean orbits by %s: %d filters (Orekit throws in %d, Rust says %s), %,d values, %,d differ (%d measurements not used)%n", bad == 0 ? "PASS" : "FAIL", title, total, results.stream().filter(Result::thrown).count(),
                     results.stream().filter(x -> x.code != 0).collect(Collectors.groupingBy(Result::code, TreeMap::new, Collectors.counting())), results.stream().mapToLong(Result::values).sum(), bad, results.stream().mapToInt(Result::missing).sum());
                 failures += bad;
             }
