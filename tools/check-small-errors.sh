@@ -99,8 +99,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Utilities ]] && cases=2000
   # NeQuick takes long, and the rest does not need it
   [[ $test == DelayPartials ]] && cases="2000 47 $([[ $1 =~ ionosphere ]] && echo 450 || echo 9)"
-  # an order of adding days that matters in few cases
-  [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases="12000 47 9"
+  # an order of adding days that matters in few cases, and tables that end below the zenith
+  [[ $test == DelayPartials && ($2 == *"more - first"* || $2 == *"< FRAC_PI_2"*) ]] && cases="12000 47 9"
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
@@ -1615,6 +1615,7 @@ try DelayPartials $m "over(q * pressure, q * 0.378 + 0.622)" "q * pressure / (q 
 m=src/troposphere/tabulated.rs
 try DelayPartials $m "if e.v > 0.5 * PI { -e + PI }" "if e.v > 0.5 * PI { number(PI - e.v) }"
 try DelayPartials $m "over(rise, w) * k" "rise / w * k"
+try DelayPartials $m "self.elevations[self.elevations.len() - 1] < FRAC_PI_2" "false"
 m=src/ionosphere/nequick/partials.rs
 try DelayPartials $m "(a * e + b) / (e + 1.0)" "b + (a - b) * (e / (e + 1.0))"
 try DelayPartials $m "amplitude * e / (one * one)" "amplitude * (e / (one * one))"

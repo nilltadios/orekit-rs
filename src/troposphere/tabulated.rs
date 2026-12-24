@@ -53,10 +53,11 @@ impl Table {
         Delay { zenith: [self.at(h, FRAC_PI_2), 0.0], slant: [self.at(h, e), 0.0] }
     }
 
-    /// The same delay along the line of sight with its derivatives, which come from the elevation.
+    /// The same delay along the line of sight with its derivatives, which come from the elevation. As in Orekit, NaN for a table that does not reach the zenith.
     pub(super) fn with_derivatives(&self, point: &Geodetic, elevation: G) -> G {
         let h = point.altitude.clamp(0.0, 5000.0);
         let number = <G as Real>::constant;
+        if self.elevations[self.elevations.len() - 1] < FRAC_PI_2 { return number(f64::NAN); }
         let e = if elevation.v < 0.0 { number(0.0) } else if elevation.v > PI { number(PI) } else { elevation };
         let e = if e.v > 0.5 * PI { -e + PI } else { e };
         let Some((k, start)) = self.piece::<true>(h, e.v) else { return number(f64::NAN) };
