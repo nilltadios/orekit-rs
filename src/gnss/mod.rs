@@ -12,6 +12,7 @@ pub mod attitude;
 pub mod clock;
 mod clock_writer;
 pub mod combination;
+pub mod custom;
 mod date;
 pub mod dop;
 pub mod glonass;

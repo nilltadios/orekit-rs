@@ -7,8 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.frames.ITRFVersion;
-import org.orekit.gnss.SatInSystem;
-import org.orekit.time.AbsoluteDate;
+import org.orekit.gnss.*;
+import org.orekit.time.*;
 import org.orekit.utils.IERSConventions;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -49,7 +49,7 @@ public final class RustGnssFiles implements AutoCloseable {
     public enum Combination { GEOMETRY_FREE, IONOSPHERE_FREE, NARROW_LANE, WIDE_LANE, MELBOURNE_WUBBENA, PHASE_MINUS_CODE, GRAPHIC }
 
     private static final MethodHandle READ = Native.bind("orekit_rs_gnss_file_read",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle FREE = Native.bind("orekit_rs_gnss_file_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle DESCRIBE = Native.bind("orekit_rs_gnss_file_describe", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_gnss_file_table", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
@@ -68,18 +68,68 @@ public final class RustGnssFiles implements AutoCloseable {
 
     private static final MethodHandle SET_VERSION = Native.bind("orekit_rs_gnss_file_set_version", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_gnss_file_write",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle FREE_TEXT = Native.bind("orekit_rs_text_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
+
+    /**
+     * Types of observations, time scales of the observations of a satellite system, and time systems of clock files that a program defines itself, by the names in the
+     * file. They take the place of the functions that {@code RinexObservationParser}, {@code RinexObservationWriter} and {@code RinexClockParser} can be given; as for those, nothing
+     * else is known then, so {@code PredefinedObservationType} and the like have to be in the maps if they are wanted. A file with a name that is missing cannot be read.
+     *
+     * <p>Names of types have at most three characters, and those of signals three; two signals with the same name are the same. A time scale is a constant offset, UTC or that
+     * of GLONASS.
+     */
+    public static final class Definitions {
+        final byte[] table;
+
+        public Definitions(Map<String, ? extends ObservationType> types, Map<SatelliteSystem, ? extends TimeScale> scales, Map<String, ? extends TimeSystem> systems, TimeScales known) {
+            StringBuilder s = new StringBuilder();
+            types.forEach((name, type) -> {
+                String code = type.getSignalCode() == SignalCode.CODELESS ? "" : type.getSignalCode().name();
+                s.append("type\t").append(plain(name, 3)).append('\t').append(plain(type.getName(), 3)).append('\t').append(type.getMeasurementType().ordinal()).append('\t').append(code).append('\t');
+                for (SatelliteSystem system : SatelliteSystem.values()) {
+                    GnssSignal signal = type.getSignal(system);
+                    if (signal == null) continue;
+                    // some of the format have shorter names, which they share with others
+                    String own = signal instanceof PredefinedGnssSignal p ? p.name() : signal.getName();
+                    if (signal.getFrequency() != signal.getRatio() * GnssSignal.F0 || own.length() != 3) throw new IllegalArgumentException("signal " + signal.getName());
+                    s.append(system.getKey()).append(' ').append(plain(own, 3)).append(' ').append(Long.toHexString(Double.doubleToRawLongBits(signal.getRatio()))).append(',');
+                }
+                s.append('\n');
+            });
+            scales.forEach((system, scale) -> s.append("scale\t").append(system.getKey()).append('\t').append(plain(scale.getName(), 99)).append('\t').append(scale(scale)).append('\n'));
+            systems.forEach((name, system) -> s.append("system\t").append(plain(name, 99)).append('\t').append(plain(system.getKey(), 99)).append('\t').append(scale(system.getTimeScale(known))).append('\n'));
+            table = s.toString().getBytes(StandardCharsets.UTF_8);
+        }
+
+        private static String plain(String name, int most) {
+            if (name.length() > most || name.chars().anyMatch(c -> c < ' ' || c > '~')) throw new IllegalArgumentException("name " + name);
+            return name;
+        }
+
+        private static String scale(TimeScale scale) {
+            if (scale instanceof ConstantOffsetTimeScale) { TimeOffset o = scale.offsetFromTAI(AbsoluteDate.J2000_EPOCH); return o.getSeconds() + "\t" + o.getAttoSeconds(); }
+            if (scale instanceof UTCScale) return "utc";
+            if (scale instanceof GLONASSScale) return "glonass";
+            throw new IllegalArgumentException("time scale " + scale.getName());
+        }
+    }
+
+    private static MemorySegment table(Definitions own, Arena arena) { return own == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_BYTE, own.table.length == 0 ? new byte[1] : own.table); }
+    private static long length(Definitions own) { return own == null ? 0 : own.table.length; }
 
     private final Arena arena = Arena.ofShared();
     final MemorySegment handle;
 
     /** Of {@code STATIONS} and {@code BIASES} there may be several files, with a zero byte between them. */
-    public RustGnssFiles(RustContext context, Kind kind, byte[] file) throws IOException {
+    public RustGnssFiles(RustContext context, Kind kind, byte[] file) throws IOException { this(context, kind, file, null); }
+
+    /** Reads a file of observations or clocks with types and time scales of the program; {@code own} may be null. */
+    public RustGnssFiles(RustContext context, Kind kind, byte[] file, Definitions own) throws IOException {
         String reason = null;
         try (Arena local = Arena.ofConfined()) {
             MemorySegment text = local.allocate(400);
-            handle = (MemorySegment) READ.invokeExact(context.handle, kind.ordinal(), local.allocateFrom(JAVA_BYTE, file), (long) file.length, text, text.byteSize());
+            handle = (MemorySegment) READ.invokeExact(context.handle, kind.ordinal(), local.allocateFrom(JAVA_BYTE, file), (long) file.length, table(own, local), length(own), text, text.byteSize());
             if (handle.address() == 0) reason = text.getString(0, StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (reason != null) { arena.close(); throw new IOException(reason); }
@@ -213,11 +263,14 @@ public final class RustGnssFiles implements AutoCloseable {
      * The clock of the receiver, for observations, is a polynomial of the time since a date, as in {@code PolynomialClockModel}; without
      * coefficients there is none.
      */
-    public byte[] write(RustContext context, AbsoluteDate reference, double... clock) throws IOException {
+    public byte[] write(RustContext context, AbsoluteDate reference, double... clock) throws IOException { return write(context, null, reference, clock); }
+
+    /** The same with the time scales that a program defines for observations of the systems; {@code own} may be null. */
+    public byte[] write(RustContext context, Definitions own, AbsoluteDate reference, double... clock) throws IOException {
         try (Arena local = Arena.ofConfined()) {
             MemorySegment date = reference == null ? local.allocate(16, 8) : local.allocateFrom(JAVA_LONG, reference.getSeconds(), reference.getAttoSeconds());
             MemorySegment terms = local.allocateFrom(JAVA_DOUBLE, clock), length = local.allocate(JAVA_LONG), reason = local.allocate(400), text;
-            try { text = (MemorySegment) WRITE.invokeExact(context.handle, handle, date, terms, (long) clock.length, length, reason, reason.byteSize()); }
+            try { text = (MemorySegment) WRITE.invokeExact(context.handle, handle, date, terms, (long) clock.length, table(own, local), length(own), length, reason, reason.byteSize()); }
             catch (Throwable t) { throw new IllegalStateException(t); }
             return take(text, length, reason);
         }

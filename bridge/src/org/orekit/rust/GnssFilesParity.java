@@ -109,10 +109,13 @@ public final class GnssFilesParity {
     /** A name by which Orekit's filter knows the format. */
     static String compactName(String text) { return text.startsWith(" ") && text.contains("3.0  ") && text.indexOf("3.0") < 9 || text.startsWith("3.0") ? "AAAA00AAA_R_20190320000_15M_30S_MO.crx" : "aaaa0010.01d"; }
 
+    /** Types and scales of a program with which files are read; null for those of the format. */
+    static Own own;
+
     static final class Observations {
         static RinexObservation java(String text) {
             DataSource s = compact(text) ? new HatanakaCompressFilter().filter(source(compactName(text), text)) : source("x", text);
-            return new RinexObservationParser().parse(s);
+            return (own == null ? new RinexObservationParser() : new RinexObservationParser(own.typeBuilder(), own.scaleBuilder(), Own.SCALES)).parse(s);
         }
 
         static Records records(RinexObservation file) {
@@ -158,10 +161,11 @@ public final class GnssFilesParity {
 
         static void compare(RinexObservation java, RustGnssFiles rust) {
             List<List<String>> records = rust.records();
-            GnssFilesParity.compare(records(java), records);
+            // the names of types that the program defines are compared with each value
+            GnssFilesParity.compare(records(java), records.stream().filter(r -> !r.getFirst().equals("own types")).toList());
             boolean old = java.getHeader().getFormatVersion() < 3;
             Map<String, String[]> types = new HashMap<>();
-            for (List<String> r : records) if (r.getFirst().equals("types")) types.put(r.get(1), r.get(2).split(","));
+            for (List<String> r : records) if (r.getFirst().equals(own == null ? "types" : "own types")) types.put(r.get(1), r.get(2).split(","));
             MemorySegment epochs = rust.table(RustGnssFiles.Observations.EPOCHS), satellites = rust.table(RustGnssFiles.Observations.SATELLITES),
                 starts = rust.table(RustGnssFiles.Observations.STARTS), values = rust.table(RustGnssFiles.Observations.VALUES), flags = rust.table(RustGnssFiles.Observations.FLAGS);
             List<ObservationDataSet> sets = java.getObservationDataSets();
@@ -316,6 +320,10 @@ public final class GnssFilesParity {
                     if (unknown != before) fail("a type without a signal");
                 }
             }
+            // types without a signal in the system, which count among the first and last ones; the letter B is not that of BeiDou, but of a program
+            List<String> all = Arrays.stream(PredefinedObservationType.values()).map(PredefinedObservationType::getName).toList();
+            for (char letter : "GRECJSIB".toCharArray()) for (int i = 0; i < 100; i++)
+                combinations(letter + " any types " + i, oneRow(letter, IntStream.range(0, 24).mapToObj(k -> all.get(R.nextInt(all.size()))).filter(name -> "CLP".indexOf(name.charAt(0)) >= 0).distinct().limit(13).toList()));
         }
 
         /** A file with one satellite at one date. */
@@ -335,7 +343,7 @@ public final class GnssFilesParity {
             context = name;
             List<ObservationDataSet> sets = java.getObservationDataSets();
             if (sets.isEmpty()) return;
-            try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8)); Arena arena = Arena.ofConfined()) {
+            try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8), own == null ? null : own.rust()); Arena arena = Arena.ofConfined()) {
                 for (RustGnssFiles.Combination kind : RustGnssFiles.Combination.values()) {
                     MemorySegment all = rust.combine(kind, 0, sets.size(), arena);
                     long at = 0;
@@ -388,7 +396,7 @@ public final class GnssFilesParity {
 
     static final class Clocks {
         static RinexClock java(String text) {
-            return new RinexClockParser().parse(source("x", text));
+            return (own == null ? new RinexClockParser() : new RinexClockParser(IGSUtils::guessFrame, own.typeBuilder(), own.systemBuilder(), Own.SCALES)).parse(source("x", text));
         }
 
         static Records records(RinexClock file) {
@@ -1052,7 +1060,7 @@ public final class GnssFilesParity {
         String why = "";
         context = name;
         try { java = kind.java.apply(text); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); }
-        try (RustGnssFiles rust = new RustGnssFiles(ctx, kind.kind, text.getBytes(StandardCharsets.UTF_8))) {
+        try (RustGnssFiles rust = new RustGnssFiles(ctx, kind.kind, text.getBytes(StandardCharsets.UTF_8), own == null ? null : own.rust())) {
             compared++;
             if (java == null) { fail("only Orekit refuses it: " + why); return 0; }
             kind.compare.accept(java, rust);
@@ -1262,6 +1270,20 @@ public final class GnssFilesParity {
             damaged(clocks, "clock files", find("gnss/clock/*"), 4 * rounds, 90);
             spliced(find("gnss/clock/*"), 4 * rounds);
             random(clocks, "random clock files", RinexWriterParity::randomClocks, 40 * rounds);
+        }
+        if (wanted.test("own")) {
+            Kind<RinexClock> clocks = new Kind<>(RustGnssFiles.Kind.CLOCKS, Clocks::java, Clocks::compare);
+            // what another program defines, so that names are missing, too
+            random(observations, "random observation files with types and scales of a program", () -> { own = Own.random(R); String text = RinexWriterParity.randomObservations(); if (R.nextInt(5) == 0) own = Own.random(R); return text; }, 20 * rounds);
+            random(clocks, "random clock files with types and scales of a program", () -> { own = Own.random(R); String text = RinexWriterParity.randomClocks(); if (R.nextInt(5) == 0) own = Own.random(R); return text; }, 20 * rounds);
+            int before = Observations.unknown;
+            for (int i = 0; i < 10 * rounds; i++) {
+                own = Own.random(R);
+                Observations.combinations("own types " + i, RinexWriterParity.randomObservations());
+                for (char letter : List.of('K', 'B', 'G')) Observations.combinations("own types " + i + " " + letter, Observations.oneRow(letter, own.names(R.nextBoolean())));
+            }
+            own = null;
+            report("combinations of types of a program, " + (Observations.unknown - before) + " that Orekit cannot combine");
         }
         if (wanted.test("antennas")) {
             Kind<AntexLoader> antennas = new Kind<>(RustGnssFiles.Kind.ANTENNAS, Antennas::java, Antennas::compare);

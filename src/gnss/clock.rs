@@ -3,6 +3,7 @@
 //! Follows Orekit's reader in what it accepts and in every value. These files are refused, although Orekit reads them, because data
 //! would be lost or made up without a message: those that end within the header or a clock, those with a negative number of values,
 //! none or more than six, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
+use super::custom::{Definitions, ScaleOf};
 use super::header::{letter, FileScale, Row};
 use super::observation::{applied, Applied, Join};
 use super::rinex::{integer, number, text};
@@ -55,6 +56,8 @@ pub struct Header {
     pub types: Vec<(u8, Vec<ObsType>)>,
     /// Name of the time scale, empty if it is the UTC of SBAS.
     pub time_system: String,
+    /// The time scale if a program defines it, not the format.
+    pub own_scale: Option<ScaleOf>,
     /// TAI - UTC and GPS - UTC, 0 if not given.
     pub leap_seconds: [i32; 2],
     pub code_biases: Vec<Applied>,
@@ -101,8 +104,11 @@ pub struct ClockFile {
 }
 
 impl ClockFile {
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
-        let mut reader = Reader::new(utc);
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_with(text, utc, None) }
+
+    /// Reads a file whose types of observations and time system a program defines itself. The header has the names that the program gives them.
+    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, String> {
+        let mut reader = Reader { own, ..Reader::new(utc) };
         for (i, raw) in Lines(text).enumerate() {
             reader.read(raw, i as u32 + 1).ok_or_else(|| {
                 let why = if reader.why.is_empty() { String::new() } else { format!(" ({})", reader.why) };
@@ -241,6 +247,7 @@ enum State {
 
 struct Reader<'a> {
     utc: &'a Utc,
+    own: Option<&'a Definitions<'a>>,
     file: ClockFile,
     state: State,
     line: u32,
@@ -260,7 +267,7 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn new(utc: &'a Utc) -> Self {
-        Self { utc, file: ClockFile::default(), state: State::Version, line: 0, why: "", scale: None, system: 0, references: Vec::new(), time: None, stations: 0, satellites: 0,
+        Self { utc, own: None, file: ClockFile::default(), state: State::Version, line: 0, why: "", scale: None, system: 0, references: Vec::new(), time: None, stations: 0, satellites: 0,
             clocks: HashMap::new(), previous: (String::new(), Epoch(TimeOffset::NAN)) }
     }
 
@@ -298,13 +305,19 @@ impl<'a> Reader<'a> {
         if version < 3.0 {
             self.file.header.system = Some(b'G');
             self.time_system("GPS")?;
+            // the scale may be another one, but not the name
+            self.file.header.time_system = "GPS".into();
         }
         Some(State::Header)
     }
 
     fn time_system(&mut self, name: &str) -> Option<()> {
-        self.scale = Some(FileScale::any(name, self.utc)?);
-        self.file.header.time_system = name.to_string();
+        let (key, scale) = match self.own {
+            Some(own) => { let (key, scale) = (own.systems)(name)?; self.file.header.own_scale = Some(scale); (key, scale.file(self.utc)) }
+            None => (name.to_string(), FileScale::any(name, self.utc)?),
+        };
+        self.scale = Some(scale);
+        self.file.header.time_system = key;
         Some(())
     }
 
@@ -381,7 +394,7 @@ impl<'a> Reader<'a> {
         if n == 0 { return Some(State::Header); }
         let list = &mut self.file.header.types;
         let i = list.iter().position(|t| t.0 == self.system).unwrap_or_else(|| { list.push((self.system, Vec::new())); list.len() - 1 });
-        for k in 0..n.min(most) { list[i].1.push(ObsType::parse(row.text(first + 4 * k, 3)).filter(ObsType::exists)?); }
+        for k in 0..n.min(most) { list[i].1.push(match self.own { Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None => ObsType::parse(row.text(first + 4 * k, 3)).filter(ObsType::exists)? }); }
         Some(if n > most { State::Types(n - most) } else { State::Header })
     }
 
@@ -412,7 +425,11 @@ impl<'a> Reader<'a> {
             // the system of all satellites, if there is only one
             let system = self.file.header.satellites.first()?.system;
             if self.file.header.satellites.iter().any(|s| s.system != system) { return None; }
-            if system == b'S' { self.scale = Some(FileScale::Utc(self.utc)); } else { self.time_system(FileScale::of(system)?)?; }
+            if system == b'S' { self.scale = Some(FileScale::Utc(self.utc)); } else {
+                let name = FileScale::of(system)?;
+                self.scale = FileScale::named(name, self.utc);
+                self.file.header.time_system = name.into();
+            }
         }
         let h = &self.file.header;
         (self.stations as i64 == h.stations.len() as i64 && self.satellites as i64 == h.satellites.len() as i64).then_some(())

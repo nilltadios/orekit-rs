@@ -14,7 +14,7 @@ impl ClockFile {
     /// date as long as those of each clock are. Fails if something does not fit its columns.
     pub fn write(&self, utc: &Utc) -> Result<String, String> {
         let h = &self.header;
-        let scale = if h.time_system.is_empty() { FileScale::Utc(utc) } else { FileScale::any(&h.time_system, utc).ok_or("unknown time system")? };
+        let scale = if let Some(scale) = h.own_scale { scale.file(utc) } else if h.time_system.is_empty() { FileScale::Utc(utc) } else { FileScale::any(&h.time_system, utc).ok_or("unknown time system")? };
         let new = h.version >= 3.04;
         let mut w = Writer::new(4000 + 100 * self.lines.len(), if new { 65 } else { 60 }, &self.comments);
         self.write_header(&mut w, scale, new);

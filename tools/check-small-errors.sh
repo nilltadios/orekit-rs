@@ -89,6 +89,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == GnssFiles ]] && cases=20
   [[ $test == GnssFiles && $1 =~ clock ]] && cases="60 clocks"
+  # types, signals and time scales of a program
+  [[ $test == GnssFiles && $2 =~ own_type|Some\(own\)|own\.names|other\ ==\ t|GPS..into ]] && cases="60 own"
+  [[ $test == RinexWriter && $2 =~ own_scale|b.C.\ =\>|scales\( ]] && cases=600
   [[ $test == Data ]] && cases=300
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
@@ -4125,4 +4128,28 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
+unset CASES
+c=src/gnss/custom.rs
+try GnssFiles $c "Some(other) => *other == t, None => { self.types.push(t); true }" "Some(_) => true, None => { self.types.push(t); true }"
+try GnssFiles $c "self.own_type(kind).map(|t| t.measured)" "kind.measured()"
+try GnssFiles $c "self.own_type(kind).map_or(0, |t| t.code)" "kind.code()"
+try GnssFiles $c "self.own_type(kind)?.signals.iter().find(|s| s.system == system)" "self.own_type(kind)?.signals.iter().find(|s| s.system >= system)"
+m=src/gnss/observation.rs
+try GnssFiles $m "Some(own) if h.system != MIXED => Some((own.scales)(h.system)?.1.file(self.utc))," "Some(own) => Some((own.scales)(h.system)?.1.file(self.utc)),"
+try GnssFiles $m "Some(own) => (own.types)(&name)?.name, None" "Some(own) => { (own.types)(&name)?; ObsType::parse(&name)? } None"
+try GnssFiles $m "own.names.push((*system, found.iter().map(|t| t.name).collect()));" "own.names.push((*system, types.clone()));"
+m=src/gnss/clock.rs
+try GnssFiles $m "self.file.header.time_system = \"GPS\".into();" ""
+try GnssFiles $m "Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None" "Some(own) => { (own.types)(row.text(first + 4 * k, 3))?; ObsType::parse(row.text(first + 4 * k, 3))? } None"
+try RinexWriter src/gnss/clock_writer.rs "if let Some(scale) = h.own_scale { scale.file(utc) } else if" "if"
+try RinexWriter src/gnss/observation_writer.rs "None => scales(b'G').ok_or(\"no time scale\")? };" "None => (\"   \".to_string(), scales(b'G').ok_or(\"no time scale\")?.1) };"
+try RinexWriter $c "b'C' => Self::Offset(TimeOffset { seconds: -33, attos: 0 })," "b'C' => Self::Offset(TimeOffset { seconds: -19, attos: 0 }),"
+CASES="20 combinations"
+m=src/gnss/combination.rs
+try GnssFiles $m ".unwrap_or((NO_SIGNAL, f64::NAN));" "?;"
+try GnssFiles $m "(phase || kind != Combination::GeometryFree)" "true"
+try GnssFiles $m "if a.signal == b.signal && a.signal != NO_SIGNAL { f(phase" "if a.signal == b.signal { f(phase"
+try GnssFiles src/gnss/header.rs "if system == b'B' { return None; }" ""
+unset CASES
+try GnssProcessing src/gnss/smoothing.rs "file.measured(o.kind) != Some(Measured::Range)" "o.kind.measured() != Some(Measured::Range)"
 exit $missed

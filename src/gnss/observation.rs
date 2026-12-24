@@ -7,6 +7,7 @@
 //! - version 2 epochs without satellites, and events without lines followed by an epoch, because Orekit skips the next line (finding F60);
 //! - lists of scaled types that Orekit does not apply: more than 12 types, or in version 2 none for all of them (findings F61 and F62);
 //! - negative counts, header lists that are not finished, dates without seconds, and values beyond the last announced type.
+use super::custom::{Definitions, OwnTypes};
 use super::hatanaka::{is_compressed, Hatanaka};
 use super::header::{field_real, letter, FileScale, Row};
 use super::rinex::{integer, number, text};
@@ -124,6 +125,8 @@ pub struct Observations {
     pub values: Vec<f64>,
     /// Sixteen times the loss of lock indicator plus the signal strength indicator.
     pub flags: Vec<u8>,
+    /// Of types that are not those of the format.
+    pub(super) own: OwnTypes,
 }
 
 /// One observation of a row.
@@ -145,9 +148,12 @@ pub fn uncompress(text: &str) -> Result<String, String> {
 }
 
 impl Observations {
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_with(text, utc, None) }
+
+    /// Reads a file whose types, and the time scale of whose system, a program defines itself.
+    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, String> {
         let mut source = if is_compressed(text) { Source::Compressed(Box::new(Hatanaka::new(text)?)) } else { Source::Plain(Lines(text)) };
-        let mut reader = Reader::new(utc);
+        let mut reader = Reader::new(utc, own);
         let mut line = 0;
         while let Some(raw) = source.next()? {
             line += 1;
@@ -159,10 +165,11 @@ impl Observations {
         reader.finish()
     }
 
-    /// The types of a system.
+    /// The types of a system, by their own names if a program defines them; the header has the names in the file.
     pub fn types(&self, system: u8) -> &[ObsType] {
         // version 2 has one list for all systems
-        let of = |system| self.header.types.iter().find(|t| t.0 == system);
+        let lists = if self.own.names.is_empty() { &self.header.types } else { &self.own.names };
+        let of = |system| lists.iter().find(|t| t.0 == system);
         of(system).or_else(|| of(self.header.system)).map_or(&[], |t| &t.1)
     }
 
@@ -207,6 +214,7 @@ impl Observations {
         r.maybe("satellites", &h.satellites);
         for (satellite, kind, n) in &h.counts { r.add("count", &[satellite, kind, n]); }
         for (system, types) in &h.types { r.add("types", &[&(*system as char), &Join(types)]); }
+        for (system, types) in &self.own.names { r.add("own types", &[&(*system as char), &Join(types)]); }
         for (line, comment) in &self.comments { r.add("comment", &[&(*line as usize), comment]); }
         r
     }
@@ -242,6 +250,7 @@ enum State {
 
 struct Reader<'a> {
     utc: &'a Utc,
+    own: Option<&'a Definitions<'a>>,
     file: Observations,
     state: State,
     line: u32,
@@ -276,15 +285,15 @@ const TYPES: &str = "SYS / # / OBS TYPES";
 const SHIFT: &str = "SYS / PHASE SHIFT";
 
 impl<'a> Reader<'a> {
-    fn new(utc: &'a Utc) -> Self {
+    fn new(utc: &'a Utc, own: Option<&'a Definitions<'a>>) -> Self {
         let header = Header { version: f64::NAN, system: b' ', program: None, marker_name: None, marker_number: None, marker_type: None, observer: None, receiver: None,
             antenna: None, position: None, antenna_height: f64::NAN, eccentricity: [0.0; 2], reference_point: None, phase_center: None, bore_sight: None, zero_azimuth: f64::NAN,
             zero_direction: None, center_of_mass: None, doi: None, license: None, station_information: None, strength_unit: None, interval: f64::NAN, first: None, last: None,
             clock_applied: false, code_biases: Vec::new(), phase_variations: Vec::new(), scale_factors: Vec::new(), phase_shifts: Vec::new(), channels: Vec::new(),
             glonass_biases: [f64::NAN; 4], leap_seconds: [0; 4], satellites: None, counts: Vec::new(), types: Vec::new() };
-        let file = Observations { header, comments: Vec::new(), epochs: Vec::new(), events: Vec::new(), satellites: Vec::new(), starts: vec![0], values: Vec::new(), flags: Vec::new() };
+        let file = Observations { header, comments: Vec::new(), epochs: Vec::new(), events: Vec::new(), satellites: Vec::new(), starts: vec![0], values: Vec::new(), flags: Vec::new(), own: OwnTypes::default() };
         let epoch = ObservationEpoch { date: Epoch(TimeOffset::NEG_INFINITY), clock: 0.0, first_row: 0, flag: 0 };
-        Self { utc, file, state: State::Version, line: 0, why: "", scale: None, columns: vec![None; 26], types: None, shift: None, glonass: None, counted: None, fixed_first: false,
+        Self { utc, own, file, state: State::Version, line: 0, why: "", scale: None, columns: vec![None; 26], types: None, shift: None, glonass: None, counted: None, fixed_first: false,
             fixed_last: false, previous: None, epoch, list: Vec::new(), expected: 0, done: 0, filled: 0, skipping: false }
     }
 
@@ -383,7 +392,11 @@ impl<'a> Reader<'a> {
             "SIGNAL STRENGTH UNIT" if !old => h.strength_unit = words(0, 20),
             "INTERVAL" => h.interval = row.real(0, 10)?,
             "TIME OF FIRST OBS" => {
-                let scale = FileScale::named(row.text(48, 3), self.utc).or_else(|| FileScale::named(FileScale::of(h.system)?, self.utc))?;
+                let scale = FileScale::named(row.text(48, 3), self.utc).or_else(|| match self.own {
+                    Some(own) if h.system != MIXED => Some((own.scales)(h.system)?.1.file(self.utc)),
+                    Some(_) => None,
+                    None => FileScale::named(FileScale::of(h.system)?, self.utc),
+                })?;
                 self.scale = Some(scale);
                 let first = self.date(row)?;
                 self.file.header.first = Some(first);
@@ -466,7 +479,8 @@ impl<'a> Reader<'a> {
                 let system = letter(row.text(0, 1))?;
                 let name = row.text(2, 3);
                 let observation = if name.is_empty() { None } else {
-                    Some(ObsType::parse(&if name.len() < 3 { format!("L{name}") } else { name.into() }).filter(ObsType::exists)?)
+                    let name = if name.len() < 3 { format!("L{name}") } else { name.into() };
+                    Some(match self.own { Some(own) => (own.types)(&name)?.name, None => ObsType::parse(&name).filter(ObsType::exists)? })
                 };
                 let correction = row.real(6, 8)?;
                 (self.count(row.integer(16, 2)?)?, PhaseShift { system, observation, correction, satellites: Vec::new() })
@@ -512,10 +526,24 @@ impl<'a> Reader<'a> {
         let place = if h.version < 3.0 { h.version >= 2.2 || h.position.is_some() && !h.antenna_height.is_nan() } else { !h.antenna_height.is_nan() || h.reference_point.is_some() };
         let complete = h.marker_name.is_some() && h.observer.is_some() && h.receiver.is_some() && h.antenna.is_some() && h.first.is_some() && place && !h.types.is_empty();
         if !complete { return None; }
+        let mut own = OwnTypes::default();
         for (system, types) in &h.types {
+            let exist = match self.own {
+                None => types.iter().all(ObsType::exists),
+                Some(definitions) => match types.iter().map(|t| (definitions.types)(t.name())).collect::<Option<Vec<_>>>() {
+                    None => { own.names.push((*system, types.clone())); false }
+                    Some(found) => {
+                        own.names.push((*system, found.iter().map(|t| t.name).collect()));
+                        if !found.into_iter().all(|t| own.add(t)) { return self.refuse("two types with the same name"); }
+                        true
+                    }
+                },
+            };
             let factor = |t: &ObsType| h.scale_factors.iter().find(|s| s.system == *system && s.types.contains(t)).map_or(1.0, |s| 1.0 / s.factor);
-            self.columns[(system - b'A') as usize] = Some(Column { scales: types.iter().map(factor).collect(), exist: types.iter().all(ObsType::exists) });
+            self.columns[(system - b'A') as usize] = Some(Column { scales: types.iter().map(factor).collect(), exist });
         }
+        self.file.own = own;
+        let h = &self.file.header;
         if h.version < 3.0 && h.types[0].1.is_empty() { return self.refuse("no observation types"); }
         Some(State::Epoch { comment: false })
     }

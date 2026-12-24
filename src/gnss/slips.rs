@@ -49,7 +49,7 @@ impl Detector {
             for row in file.rows(epoch) {
                 let satellite = file.satellites[row];
                 let combiner = combiners[(satellite.system - b'A') as usize]
-                    .get_or_insert_with(|| Combiner::new(Combination::GeometryFree, satellite.system, file.types(satellite.system)));
+                    .get_or_insert_with(|| Combiner::new(Combination::GeometryFree, file, satellite.system));
                 let values = &file.values[file.starts[row] as usize..file.starts[row + 1] as usize];
                 found.clear();
                 match self.series {
