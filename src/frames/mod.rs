@@ -129,13 +129,6 @@ impl Earth {
         let spin = self.cirf_to_tirf(date, e);
         Spin { rotation: self.gcrf_to_cirf(date, e, grid).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
     }
-
-    /// Rotation from GCRF to a frame that `last` leads to from ITRF. Orekit starts with the last one, which decides about the rounding.
-    pub(crate) fn gcrf_to_shifted(&self, date: Epoch, last: Rotation) -> Rotation {
-        let (c, e) = (Convention::FrameTransform, self.eop.at(date));
-        let polar = self.tirf_to_itrf(date, &e).compose(last, c);
-        self.gcrf_to_cirf(date, &e, None).compose(self.cirf_to_tirf(date, &e).rotation.compose(polar, c), c)
-    }
 }
 
 /// The changes of frame offered to other languages, by number.

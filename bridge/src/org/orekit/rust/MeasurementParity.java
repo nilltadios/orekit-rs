@@ -405,14 +405,14 @@ public final class MeasurementParity {
             stations.add(station);
         }
         var got = RustMeasurements.shifted(ctx, dates, shifts);
-        long bad = compare(out, "TURNED EARTH", 13, 1, got.stream().map(s -> {
+        long bad = compare(out, "TURNED EARTH", 17, 1, got.stream().map(s -> {
             Rotation q = s.turn().getRotation();
-            return numbers(q, s.turn().getRotationRate(), q, s.ut1());
+            return numbers(q, s.turn().getRotationRate(), q, s.fromGcrf(), s.ut1());
         }).toArray(double[][]::new), i -> {
             EarthBasedStation s = stations.get(i);
             // a new frame for each case, so nothing is kept from others
             var t = earth.getBodyFrame().getTransformTo(s.getEstimatedEarthFrame(), dates.get(i));
-            return numbers(t.getRotation(), t.getRotationRate(), earth.getBodyFrame().getStaticTransformTo(s.getEstimatedEarthFrame(), dates.get(i)).getRotation(), s.getEstimatedUT1().offsetFromTAI(dates.get(i)));
+            return numbers(t.getRotation(), t.getRotationRate(), earth.getBodyFrame().getStaticTransformTo(s.getEstimatedEarthFrame(), dates.get(i)).getRotation(), GCRF.getStaticTransformTo(s.getEstimatedEarthFrame(), dates.get(i)).getRotation(), s.getEstimatedUT1().offsetFromTAI(dates.get(i)));
         });
         int same = 0;
         for (int k = 0; k < 3; k++) {
@@ -427,8 +427,8 @@ public final class MeasurementParity {
         return bad + 3 - same;
     }
 
-    private static double[] numbers(Rotation q, Vector3D rate, Rotation still, org.orekit.time.TimeOffset ut1) {
-        return new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), rate.getX(), rate.getY(), rate.getZ(), still.getQ0(), still.getQ1(), still.getQ2(), still.getQ3(), ut1.getSeconds(), ut1.toDouble()};
+    private static double[] numbers(Rotation q, Vector3D rate, Rotation still, Rotation fromGcrf, org.orekit.time.TimeOffset ut1) {
+        return new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), rate.getX(), rate.getY(), rate.getZ(), still.getQ0(), still.getQ1(), still.getQ2(), still.getQ3(), fromGcrf.getQ0(), fromGcrf.getQ1(), fromGcrf.getQ2(), fromGcrf.getQ3(), ut1.getSeconds(), ut1.toDouble()};
     }
 
     static String name(Kind kind, boolean twoWay) { return kind + (twoWay ? ", two-way" : ""); }
@@ -474,6 +474,13 @@ public final class MeasurementParity {
                     return compareGround(out, name(kind, twoWay) + ", turned Earth", ctx, earth, all);
                 });
             }
+            // 1 of 100,000 cases shows that Orekit forms the date of a bistatic measurement again from its seconds
+            jobs.add(out -> {
+                SplittableRandom r = new SplittableRandom(99);
+                Case rare = null;
+                for (int i = 0; i <= 3555; i++) rare = ground(r, i, start, earth, Kind.BISTATIC_RANGE_RATE, false, true, false, true, false);
+                return compareGround(out, name(Kind.BISTATIC_RANGE_RATE, false) + ", a rounded date", ctx, earth, List.of(rare));
+            });
             for (boolean real : new boolean[] {false, true}) for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                 SplittableRandom r = new SplittableRandom(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));
                 jobs.add(out -> {

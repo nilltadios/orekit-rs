@@ -61,6 +61,8 @@ impl<const N: usize> Moment<N> {
     /// The same without the derivatives.
     pub fn fixed(self) -> Self { Self::still(self.date) }
     pub fn later(self, dt: Gradient<N>) -> Self { Self { date: self.date.shifted(dt.v), shift: self.shift + Gradient { v: 0.0, ..dt } } }
+    /// See [`super::counted_from`].
+    fn counted_from(self, start: Self) -> Self { Self { date: super::counted_from(self.date, start.date), ..self } }
     pub fn since(self, b: Self) -> Gradient<N> { self.shift - b.shift + number(self.date.since(b.date)) }
 }
 
@@ -458,6 +460,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         Kind::BistaticRange { emitter } => {
             let emitter = place(&emitter, other);
             let [up, down] = signal.return_trip(date, None, |d| emitter.at(d))?;
+            let date = date.counted_from(measured);
             let transit = date.later(-down);
             relay((down + up + station.clock.offset(date.fixed()) - emitter.clock.offset(transit.later(-up).fixed())) * C, transit, up)
         }
@@ -465,6 +468,9 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let emitter = place(&emitter, other);
             let place = |d: Moment<N>| emitter.at(d);
             let [up, down] = signal.return_trip(date, None, place)?;
+            let again = date.counted_from(measured);
+            let signal = if again.date == date.date { signal } else { Signal { date: again, receiver: station.at(again)?, ..signal } };
+            let (date, receiver) = (again, signal.receiver);
             let first = date.later(-down);
             let [up, down] = signal.return_trip(first, Some(first.later(-up)), place)?;
             let transit = date.later(-down);

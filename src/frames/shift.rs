@@ -49,6 +49,12 @@ impl EarthShift {
             .then(&about(Vector3::PLUS_J, -x.at(date), -x.rate).then(&about(Vector3::PLUS_I, -y.at(date), -y.rate)))
     }
 
+    /// From GCRF to the real frame of the Earth, or to the known one without a shift.
+    pub(crate) fn from_gcrf(shift: Option<&Self>, earth: &Earth, date: Epoch) -> Spin {
+        let known = earth.gcrf_to_itrf(date, None);
+        shift.map_or(known, |s| known.then(&s.spin(date)))
+    }
+
     /// UT1-TAI by the known orientation of the Earth and what the meridian adds.
     pub fn ut1_tai(&self, earth: &Earth, date: Epoch) -> TimeOffset {
         earth.utc.offset_from_tai(date) + TimeOffset::from_f64(earth.eop.at(date).ut1_utc) + TimeOffset::from_f64(self.meridian.at(date) / RATE)

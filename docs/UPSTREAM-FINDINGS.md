@@ -953,6 +953,23 @@ of 27 January is 20,000 km from the two others.
 the derivatives of the elements, so an acceleration by other forces is lost. Without a selected parameter the state keeps it. With 0.01 m/s² besides the central attraction, the two are 0.5 m apart after `shiftedBy(10)`. The modifiers of
 range rates and bistatic range rates take the delay at such a later state: their derivatives with respect to position and velocity change a little when the zenith delay or the content of the ionosphere is selected. The port copies this.
 
+**NEW-2. Four measurements with two `EarthBasedStation`s fail if both look for the prime meridian or the pole.** The six drivers of `EstimatedEarthFrameProvider` have the same names for all stations. For `BistaticRange`,
+`BistaticRangeRate`, `TDOA` and `FDOA`, each station counts the selected ones again, so the number of the variable is larger than the number of variables: `estimate` ends in an `ArrayIndexOutOfBoundsException`. `TurnAroundRange` works. In orbit
+determination drivers of the same name are selected together, so it is enough to select one at one station. The port gives the derivative for a change of both stations, as for `TurnAroundRange`.
+
+**NEW-3. The derivative of a corrected turn-around range by the prime meridian depends on the station whose driver is asked.** Without corrections, both drivers have the derivative for a change of both stations. The modifiers of
+`TurnAroundRange` add to each what the change of this station alone does to the delay. With an ionospheric delay, at 1 MHz to make it large, they differ by a factor of 33. `BatchLSEstimator` and the Kalman filters write both into the same column, so only
+the part of the last station counts. The port copies this.
+
+**NEW-4. `EstimatedEarthFrameProvider.getStaticTransform` with indices of parameters moves the origin.** It gives the drifts of the prime meridian and the pole (rad/s) as translations (m); the variants without indices have none. `EarthBasedStation` takes only the
+rotation, so its places are right. The port has no such translation.
+
+**NEW-5. `OceanLoading` takes up, west and south in another frame than the point.** It takes the point in the given frame of the Earth, but its directions where that point is in the frame of the ellipsoid, and gives them as if they were in the
+given one. For the turned frame of an `EarthBasedStation`, the displacement is turned by this angle; `TidalDisplacement` stays in the given frame. With a real correction of 1e-6 rad this is some nanometres, with a quarter turn the height becomes a horizontal shift. The port copies this.
+
+**NEW-6. Making a `MultiplexedMeasurement` changes the stations.** Drivers of the same name get the same value, that of the last one. Two `EarthBasedStation`s with prime meridian offsets of 1e-5 and -1e-5 rad both have -1e-5 rad afterwards, also for
+measurements that do not belong to it: the range of the first is then 2 mm shorter. Simulated measurements with a `MultiplexedMeasurementBuilder` do this during the propagation. The port leaves each station its own values.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

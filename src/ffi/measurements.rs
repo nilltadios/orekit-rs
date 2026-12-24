@@ -317,14 +317,15 @@ pub unsafe extern "C" fn orekit_rs_wind_up(ctx: &Context, radius: f64, flattenin
     0
 }
 
-/// How the Earth is turned by each of `n` shifts at a date of its own: the quaternion from the known frame of the Earth to the real one and its rate (rad/s) in `turns`, and UT1-TAI with it.
+/// How the Earth is turned by each of `n` shifts at a date of its own: the quaternion from the known frame of the Earth to the real one, its rate (rad/s) and the quaternion from GCRF to the real one in `turns`, and UT1-TAI with it.
 /// # Safety
 /// All pointers must point to `n` items.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_shift_earth(ctx: &Context, n: usize, dates: *const Epoch, shifts: *const EarthShift, turns: *mut [f64; 7], ut1: *mut TimeOffset) {
+pub unsafe extern "C" fn orekit_rs_shift_earth(ctx: &Context, n: usize, dates: *const Epoch, shifts: *const EarthShift, turns: *mut [f64; 11], ut1: *mut TimeOffset) {
     for i in 0..n {
         let (date, shift) = unsafe { (*dates.add(i), &*shifts.add(i)) };
-        let (q, w) = { let s = shift.spin(date); (s.rotation, s.rate) };
-        unsafe { (*turns.add(i), *ut1.add(i)) = ([q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z], shift.ut1_tai(&ctx.earth, date)) };
+        let s = shift.spin(date);
+        let (q, w, p) = (s.rotation, s.rate, EarthShift::from_gcrf(Some(shift), &ctx.earth, date).rotation);
+        unsafe { (*turns.add(i), *ut1.add(i)) = ([q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z, p.q0, p.q1, p.q2, p.q3], shift.ut1_tai(&ctx.earth, date)) };
     }
 }

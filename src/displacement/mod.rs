@@ -98,7 +98,7 @@ impl SolidTide {
     /// The ephemeris must have the Sun and the Moon at this date, else displacements are NaN.
     pub fn at(&self, earth: &Earth, shift: Option<&EarthShift>, ephemeris: &Ephemeris, date: Epoch) -> SolidMoment {
         let a = arguments(earth, shift, date);
-        let to_fixed = shift.map_or_else(|| earth.gcrf_to_itrf(date, None).rotation, |s| earth.gcrf_to_shifted(date, s.spin(date).rotation));
+        let to_fixed = EarthShift::from_gcrf(shift, earth, date).rotation;
         let moment = Moment::new(date);
         let body = |b, r| Attractor::new(to_fixed.apply(ephemeris.position(b, moment)), r);
         SolidMoment { bodies: [body(Body::Sun, self.ratios[0]), body(Body::Moon, self.ratios[1])], diurnal: tables::DIURNAL.value(&a), zonal: tables::ZONAL.value(&a),

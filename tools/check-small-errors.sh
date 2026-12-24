@@ -25,7 +25,9 @@ try() { # test, file, text to replace (must occur once), new text
   # a thrust or a delay that would become negative, a content above its limit, and delays that are to be found
   [[ $test == Estimation && $2 =~ least|most|numbers ]] && cases=16
   # the first of these looks for some of the shift of the Earth
-  [[ $test == Estimation && $2 =~ shift|emitter|rposition ]] && cases=11
+  [[ $test == Estimation && $2 =~ shift|emitter ]] && cases=11
+  # two stations of a turn-around range that both have a delay in the ionosphere
+  [[ $test == Estimation && $2 =~ rposition ]] && cases=23
   [[ $test == InitialOrbit ]] && cases=3000
   # a step without length during a burst, or a rhythm that ends where it starts, are rare
   [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
@@ -1075,7 +1077,7 @@ try Measurement $s "7.292115146706979e-5" "7.292115e-5"
 try Measurement $s "ut1_utc) + TimeOffset::from_f64(self.meridian.at(date) / RATE)" "ut1_utc + self.meridian.at(date) / RATE)"
 try Measurement $s "self.meridian.at(date) / RATE" "self.meridian.offset / RATE"
 m=src/displacement/mod.rs
-try Measurement $m "|s| earth.gcrf_to_shifted(date, s.spin(date).rotation)" "|s| earth.gcrf_to_itrf(date, None).then(&s.spin(date)).rotation"
+try Measurement src/frames/shift.rs "|s| known.then(&s.spin(date))" "|_| known"
 try Measurement $m "shift.map_or(p, |s| s.spin(date).rotation.revert().apply(p))" "p"
 try Measurement $m "|s| s.ut1_tai(earth, date).to_f64()" "|_| earth.ut1_tai(date, &earth.eop.at(date))"
 m=src/measurements.rs
@@ -1092,15 +1094,14 @@ try Measurement $m "next.rate + Triple(apply(next.rotation, self.rate.0))" "next
 try Measurement $m "rate: Triple([Gradient::ZERO; 3]) - Triple(apply(back, self.rate.0)) }" "rate: Triple([Gradient::ZERO; 3]) - self.rate }"
 try Measurement $m "date.since(Moment::still(self.dates[k])) *" "number(date.date.since(self.dates[k])) *"
 try Measurement $m "-self.values[3]).then(Turn::about(0, -angle(2), -self.values[5])))" "-self.values[3])).then(Turn::about(0, -angle(2), -self.values[5]))"
-try Measurement $m "if emitter_first { [15, 3] } else { [3, 15] }" "[3, 15]"
-try Measurement $m "if moved >> (9 + k) & 1 != 0 { 9 + k } else { 21 + k }" "if moved >> (21 + k) & 1 != 0 { 21 + k } else { 9 + k }"
 try Measurement $m "shift[(i - WITHOUT_SHIFT) % EarthShift::COUNT]" "place(i)"
-try Measurement $m "if chosen >> (j - 6) & 1 == 0 { 0.0 } else { row.d[6 + column(j - 6)] }" "row.d[6 + column(j - 6)]"
+try Measurement $m "Self { date: super::counted_from(self.date, start.date), ..self }" "self"
+try Measurement $m "if chosen >> (j - 6) & 1 == 0 { 0.0 } else { row.d" "if j < 22 && chosen >> (j - 6) & 1 == 0 { 0.0 } else { row.d"
 try Measurement $m "let second = place(&second, other);
             let [down, up, out, start]" "let second = Place::new(&second, earth, unknowns, other, None);
             let [down, up, out, start]"
 try Measurement $m "self.from_shifted(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation" "revert(to_itrf(self.earth, date))"
-try Measurement $m "self.from_shifted(Turn { rotation: quaternion(back.rotation), rate: V::from(back.rate) }, date).rate.cross(p)" "V::from(back.rate).cross(p)"
+try Correction $m "self.from_shifted(Turn { rotation: quaternion(back.rotation), rate: V::from(back.rate) }, date).rate.cross(p)" "V::from(back.rate).cross(p)"
 try Measurement $m "ambiguity: 27 }" "ambiguity: 15 }"
 m=src/measurements/correction/atmosphere.rs
 try Correction $m "there.shift().map_or(back.rotation, |s| back.rotation.compose(s.spin(date).inverse().rotation, Convention::FrameTransform))" "back.rotation"

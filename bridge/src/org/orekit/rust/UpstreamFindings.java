@@ -2925,6 +2925,73 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Two stations with their own frames of the Earth, whose drivers have the same names. */
+    static void sharedEarth() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(8e6, 1e6, 2e6), new Vector3D(-1e3, 6e3, 3e3)), FramesFactory.getGCRF(), date, Constants.EIGEN5C_EARTH_MU);
+        var state = new SpacecraftState[] {new SpacecraftState(orbit)};
+        var below = earth.transform(orbit.getPosition(), orbit.getFrame(), date);
+        java.util.function.Supplier<List<EarthBasedStation>> stations = () -> {
+            var all = List.of(new EarthBasedStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() + 0.1, below.getLongitude(), 0), "a")),
+                new EarthBasedStation(new TopocentricFrame(earth, new GeodeticPoint(below.getLatitude() - 0.1, below.getLongitude() + 0.1, 0), "b")));
+            for (var s : all) for (var d : s.getParametersDrivers()) d.setReferenceDate(date);
+            return all;
+        };
+        for (String kind : List.of("TurnAroundRange", "TurnAroundRange with ionospheric delay", "BistaticRange", "BistaticRangeRate", "TDOA", "FDOA")) {
+            var s = stations.get();
+            var satellite = new ObservableSatellite(0);
+            for (var d : satellite.getParametersDrivers()) d.setReferenceDate(date);
+            for (var x : s) x.getPrimeMeridianOffsetDriver().setSelected(true);
+            var one = s.getFirst();
+            var two = s.getLast();
+            ObservedMeasurement<?> m = switch (kind) {
+                case "BistaticRange" -> new BistaticRange(two, one, date, 0, 1, 1, satellite);
+                case "BistaticRangeRate" -> new BistaticRangeRate(two, one, date, 0, 1, 1, satellite);
+                case "TDOA" -> new TDOA(one, two, date, 0, 1, 1, satellite);
+                case "FDOA" -> new FDOA(one, two, 1e9, date, 0, 1, 1, satellite);
+                default -> new TurnAroundRange(one, two, date, 0, 1, 1, satellite);
+            };
+            if (m instanceof TurnAroundRange t && kind.contains("delay")) t.addModifier(new org.orekit.estimation.measurements.modifiers.TurnAroundRangeIonosphericDelayModifier(
+                new org.orekit.models.earth.ionosphere.KlobucharIonoModel(earth, new double[] {1e-7, 0, 0, 0}, new double[] {1e5, 0, 0, 0}), 1e6));
+            String result;
+            try {
+                var e = m.estimate(0, 0, state);
+                result = "derivatives by the prime meridian offset " + e.getParameterDerivatives(one.getPrimeMeridianOffsetDriver())[0] + " with the driver of the first station and " + e.getParameterDerivatives(two.getPrimeMeridianOffsetDriver())[0] + " with that of the second";
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println((m instanceof TurnAroundRange ? "NEW-3 " : "NEW-2 ") + kind + " with two stations whose prime meridian is to be found: " + result);
+        }
+        var provider = new EstimatedEarthFrameProvider(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true));
+        for (var d : List.of(provider.getPrimeMeridianOffsetDriver(), provider.getPolarOffsetXDriver(), provider.getPolarOffsetYDriver())) d.setReferenceDate(date);
+        provider.getPrimeMeridianDriftDriver().setValue(1e-3);
+        provider.getPolarDriftXDriver().setValue(2e-3);
+        provider.getPolarDriftYDriver().setValue(3e-3);
+        var still = new FieldAbsoluteDate<>(GradientField.getField(1), date);
+        System.out.println("NEW-4 drifts of 0.001, 0.002 and 0.003 rad/s: EstimatedEarthFrameProvider.getStaticTransform moves the origin by " + provider.getStaticTransform(date).getTranslation() + ", with a field by "
+            + provider.getStaticTransform(still).getTranslation().toVector3D() + ", with a field and indices by " + provider.getStaticTransform(still, 1, new HashMap<>()).getTranslation().toVector3D());
+
+        var loading = new org.orekit.models.earth.displacement.OceanLoading(earth, new org.orekit.models.earth.displacement.OceanLoadingCoefficientsBlqParser()
+            .parse(new org.orekit.data.DataSource(java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources/oso-blq/hardisp.blq").toFile())).getFirst());
+        var elements = IERSConventions.IERS_2010.getNutationArguments(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true)).evaluateAll(date);
+        var place = new Vector3D(6378137, 0, 0);
+        for (double angle : new double[] {0, 1e-6, FastMath.PI / 2}) {
+            var turned = new Frame(itrf, new Transform(date, new Rotation(Vector3D.PLUS_K, angle, RotationConvention.FRAME_TRANSFORM)), "turned");
+            System.out.println("NEW-5 ocean loading, with the same elements, of the point (6378137, 0, 0) of a frame of the Earth that is turned by " + angle + " rad: " + loading.displacement(elements, turned, place));
+        }
+
+        var s = stations.get();
+        s.getFirst().getPrimeMeridianOffsetDriver().setValue(1e-5);
+        s.getLast().getPrimeMeridianOffsetDriver().setValue(-1e-5);
+        var satellite = new ObservableSatellite(0);
+        for (var d : satellite.getParametersDrivers()) d.setReferenceDate(date);
+        List<ObservedMeasurement<?>> ranges = List.of(new Range(s.getFirst(), false, date, 0, 1, 1, satellite), new Range(s.getLast(), false, date, 0, 1, 1, satellite));
+        double before = ranges.getFirst().estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0];
+        new MultiplexedMeasurement(ranges);
+        System.out.println("NEW-6 range of a station with a prime meridian offset of 1e-5 rad: " + before + " m; after a MultiplexedMeasurement was made of it and one with a station with -1e-5 rad: "
+            + ranges.getFirst().estimateWithoutDerivatives(0, 0, state).getEstimatedValue()[0] + " m, and the offset is " + s.getFirst().getPrimeMeridianOffsetDriver().getValue());
+    }
+
     static void ambiguityCache() {
         int same = 0;
         for (int i = 0; i < 1000; i++) {
@@ -2991,6 +3058,7 @@ public final class UpstreamFindings {
         ambiguityCache();
         delayAtZenith();
         stateOfModifiers();
+        sharedEarth();
         processing();
         turns();
         messages();

@@ -238,6 +238,9 @@ impl<'a> Kind<'a> {
     }
 }
 
+/// The date again, but by its seconds since `start` as a number, which rounds. Orekit does this with what a station receives by a second one.
+fn counted_from(date: Epoch, start: Epoch) -> Epoch { start.shifted(date.since(start)) }
+
 /// Seconds a signal needs from where `emitter` was to `receiver`. `guess` is an estimate of when it left, `offset` seconds before it
 /// arrived. `warm` counts one more iteration, as Orekit does when it starts from a known solution.
 fn delay(receiver: Vector3, guess: Epoch, offset: f64, warm: bool, emitter: impl Fn(Epoch) -> Option<Vector3>) -> Option<f64> {
@@ -363,6 +366,7 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
         }
         Kind::BistaticRange { emitter } => {
             let [up, down] = signal.return_trip(date, None, false, |d| place(&emitter, d))?;
+            let date = counted_from(date, measured);
             let transit = date.shifted(-down);
             let start = transit.shifted(-up);
             one((transit.since(start) + date.since(transit) + observer.clock.offset(date) - emitter.clock.offset(start)) * C)
@@ -370,6 +374,9 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
         Kind::BistaticRangeRate { emitter } => {
             let place = |d: Epoch| place(&emitter, d);
             let [up, down] = signal.return_trip(date, None, false, place)?;
+            let again = counted_from(date, measured);
+            let signal = if again == date { signal } else { Signal { date: again, receiver: observer.at(earth, again).0, ..signal } };
+            let (date, receiver) = (again, signal.receiver);
             let transit = date.shifted(-down);
             let [up, down] = signal.return_trip(transit, Some(transit.shifted(-up)), false, place)?;
             let transit = date.shifted(-down);

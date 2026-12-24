@@ -72,19 +72,19 @@ public final class RustMeasurements {
         }
     }
 
-    /** What {@code EstimatedEarthFrameProvider} gives at a date: the change from the known frame of the Earth, and UT1-TAI. */
-    public record Shifted(AngularCoordinates turn, org.orekit.time.TimeOffset ut1) { }
+    /** What {@code EstimatedEarthFrameProvider} gives at a date: the change from the known frame of the Earth, that from GCRF, and UT1-TAI. */
+    public record Shifted(AngularCoordinates turn, Rotation fromGcrf, org.orekit.time.TimeOffset ut1) { }
 
     /** Each of some shifts of the Earth at a date of its own. */
     public static List<Shifted> shifted(RustContext c, List<AbsoluteDate> dates, List<EarthShift> shifts) {
         int n = dates.size();
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = arena.allocate((long) EarthShift.SIZE * n, 8), turns = arena.allocate(56L * n, 8), ut1 = arena.allocate(16L * n, 8);
+            MemorySegment in = arena.allocate((long) EarthShift.SIZE * n, 8), turns = arena.allocate(88L * n, 8), ut1 = arena.allocate(16L * n, 8);
             for (int i = 0; i < n; i++) shifts.get(i).write(arena, in.asSlice((long) EarthShift.SIZE * i, EarthShift.SIZE));
             SHIFT.invokeExact(c.handle, (long) n, RustTles.epochs(arena, dates), in, turns, ut1);
             return IntStream.range(0, n).mapToObj(i -> {
-                double[] x = turns.asSlice(56L * i, 56).toArray(JAVA_DOUBLE);
-                return new Shifted(new AngularCoordinates(new Rotation(x[0], x[1], x[2], x[3], false), new Vector3D(x[4], x[5], x[6])), new org.orekit.time.TimeOffset(ut1.get(JAVA_LONG, 16L * i), ut1.get(JAVA_LONG, 16L * i + 8)));
+                double[] x = turns.asSlice(88L * i, 88).toArray(JAVA_DOUBLE);
+                return new Shifted(new AngularCoordinates(new Rotation(x[0], x[1], x[2], x[3], false), new Vector3D(x[4], x[5], x[6])), new Rotation(x[7], x[8], x[9], x[10], false), new org.orekit.time.TimeOffset(ut1.get(JAVA_LONG, 16L * i), ut1.get(JAVA_LONG, 16L * i + 8)));
             }).toList();
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
