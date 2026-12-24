@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F264
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F282
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1180,6 +1180,23 @@ the factor and the base `1` of a number are put next to each other. `1000m` is w
 **F277. In ICGEM 2.0 gravity files, a term that ends with its interval but begins later spoils the interval that follows.** C20 is -4.8e-4 from 2000 to 2005 and -4.9e-4 from 2005 to 2010. With a trend
 of 0 from 2003 to 2005 at the end of the file, C20 in 2006 is -4.8e-4. With the same line right after the first value, the second value is refused as a duplicate. When `ICGEMFormatReader.getActive` splits
 an interval, it calls `addValidAfter` with the end of the term, which is the start of the next interval here, and so puts a copy of the first one there. This is another error than F9.
+
+**F278. Four measurements with two `EarthBasedStation`s fail if both look for the prime meridian or the pole.** The six drivers of `EstimatedEarthFrameProvider` have the same names for all stations. For `BistaticRange`,
+`BistaticRangeRate`, `TDOA` and `FDOA`, each station counts the selected ones again, so the number of the variable is larger than the number of variables: `estimate` ends in an `ArrayIndexOutOfBoundsException`. `TurnAroundRange` works. In orbit
+determination drivers of the same name are selected together, so it is enough to select one at one station. The port gives the derivative for a change of both stations, as for `TurnAroundRange`.
+
+**F279. The derivative of a corrected turn-around range by the prime meridian depends on the station whose driver is asked.** Without corrections, both drivers have the derivative for a change of both stations. The modifiers of
+`TurnAroundRange` add to each what the change of this station alone does to the delay. With an ionospheric delay, at 1 MHz to make it large, they differ by a factor of 33. `BatchLSEstimator` and the Kalman filters write both into the same column, so only
+the part of the last station counts. The port copies this.
+
+**F280. `EstimatedEarthFrameProvider.getStaticTransform` with indices of parameters moves the origin.** It gives the drifts of the prime meridian and the pole (rad/s) as translations (m); the variants without indices have none. `EarthBasedStation` takes only the
+rotation, so its places are right. The port has no such translation.
+
+**F281. `OceanLoading` takes up, west and south in another frame than the point.** It takes the point in the given frame of the Earth, but its directions where that point is in the frame of the ellipsoid, and gives them as if they were in the
+given one. For the turned frame of an `EarthBasedStation`, the displacement is turned by this angle; `TidalDisplacement` stays in the given frame. With a real correction of 1e-6 rad this is some nanometres, with a quarter turn the height becomes a horizontal shift. The port copies this.
+
+**F282. Making a `MultiplexedMeasurement` changes the stations.** Drivers of the same name get the same value, that of the last one. Two `EarthBasedStation`s with prime meridian offsets of 1e-5 and -1e-5 rad both have -1e-5 rad afterwards, also for
+measurements that do not belong to it: the range of the first is then 2 mm shorter. Simulated measurements with a `MultiplexedMeasurementBuilder` do this during the propagation. The port leaves each station its own values.
 
 ## Wasted work (seen in the source, not timed separately)
 

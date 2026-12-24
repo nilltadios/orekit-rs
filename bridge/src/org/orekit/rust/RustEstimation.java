@@ -24,7 +24,7 @@ public final class RustEstimation {
     private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Bytes of what Rust gets for each observation. */
-    private static final long SIZE = 248;
+    private static final long SIZE = 296;
     private static final GeodeticPoint NOWHERE = new GeodeticPoint(0, 0, 0);
 
     private RustEstimation() { }
@@ -34,7 +34,7 @@ public final class RustEstimation {
      * @param station what is measured with a station, or null
      * @param link what the satellite measures of a signal from another one on a known orbit, which has the second of the states, or null. If both are null, this is a position in GCRF or, with six values, position and velocity
      * @param bias which of {@link Model#others} is the bias in each value, as with the modifier {@code Bias}, or -1
-     * @param found which of them is each of the 16 parameters of {@link Details}, or -1 if its value is known; null if all are
+     * @param found which of them is each of the 28 parameters of {@link Details}, or -1 if its value is known; null if all are
      * @param outlier when to leave the measurement out, or null for never
      */
     public record Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier) {
@@ -230,11 +230,11 @@ public final class RustEstimation {
             MemorySegment item = observed.asSlice(SIZE * i, SIZE);
             double[][] three = {o.value, o.sigma, o.weight};
             for (int j = 0; j < 3; j++) MemorySegment.copy(three[j], 0, item, JAVA_DOUBLE, 48 * j, three[j].length);
-            int[] numbers = new int[26];
+            int[] numbers = new int[10 + RustMeasurements.PARAMETERS];
             Arrays.fill(numbers, -1);
             System.arraycopy(o.bias, 0, numbers, 0, o.bias.length);
-            if (o.found != null) System.arraycopy(o.found, 0, numbers, 10, 16);
-            MemorySegment.copy(numbers, 0, item, JAVA_INT, 144, 26);
+            if (o.found != null) System.arraycopy(o.found, 0, numbers, 10, RustMeasurements.PARAMETERS);
+            MemorySegment.copy(numbers, 0, item, JAVA_INT, 144, numbers.length);
             item.set(JAVA_INT, 168, o.station != null ? 0 : o.link != null ? 1 : o.value.length);
             item.set(JAVA_INT, 172, o.outlier == null ? 0 : o.outlier.dynamic ? -1 - o.outlier.warmup : o.outlier.warmup);
             item.set(JAVA_DOUBLE, 176, o.outlier == null ? 0 : o.outlier.maxSigma);

@@ -398,7 +398,7 @@ fn main() {
         let sites = Loading::parse(&grids("complete-format.blq")).unwrap();
         for _ in 0..300 {
             let (date, at) = (start.shifted(r.between(-3e7, 3e7)), place(&mut r, 1e3));
-            let (solid, ocean) = (tide.at(earth, &planets, date), OceanMoment::at(earth, date));
+            let (solid, ocean) = (tide.at(earth, None, &planets, date), OceanMoment::at(earth, None, date));
             h.vector(solid.displacement(ellipsoid.position(&at)));
             for s in &sites { h.vector(s.displacement(&ocean, &at)); }
         }

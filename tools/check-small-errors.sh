@@ -29,17 +29,21 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
   # a thrust or a delay that would become negative, a content above its limit, and delays that are to be found
   [[ $test == Estimation && $2 =~ least|most|numbers ]] && cases=16
+  # the first of these looks for some of the shift of the Earth
+  [[ $test == Estimation && $2 =~ shift|emitter ]] && cases=11
+  # two stations of a turn-around range that both have a delay in the ionosphere
+  [[ $test == Estimation && $2 =~ rposition ]] && cases=17
   [[ $test == InitialOrbit ]] && cases=3000
-  # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
+  # a step without length during a burst, or a rhythm that ends where it starts, are rare
+  [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
   # one case of 4000 has a last step as short as a rounding error in which a measurement is made, and some of 20000 have that among
   # several satellites, simultaneous measurements that are not in the order of their values, or one with 18 values
-  [[ $test == Generation && $2 =~ short\[one\]|step\ \>=\ over ]] && cases="2000 463"
+  [[ $test == Generation && $2 == *"short[one]"* ]] && cases="2000 463"
   [[ $test == Generation && ($2 == *"last[next]"* || $2 == *"over.clone()"*) ]] && cases="10000 6081"
   [[ $test == Generation && $2 == *"first.iter()"* ]] && cases="10000 4218"
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push|increased ]] && cases=400
-  [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases=100
   # a resonance that becomes another one is rare
@@ -51,7 +55,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
   # each of the many models is drawn rarely
-  [[ $test == Correction && $2 =~ spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||0\.11 ]] && cases=1000
+  [[ $test == Correction && $2 =~ spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||0\.11|\(PI\) ]] && cases=1000
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000
@@ -191,7 +195,7 @@ try Measurement $m "one(change * (-frequency / C))" "one(-change * frequency / C
 try Measurement $m "Some([wrap(sight.alpha(), near), sight.delta()])" "Some([wrap(sight.alpha(), 0.0), sight.delta()])"
 try Measurement $m "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?.normalize());" "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?);"
 m=src/measurements/partials.rs
-try Measurement $m "let q = turned(quaternion(spin.rotation), rate.0, shift);" "let q = quaternion(spin.rotation);"
+try Measurement $m "rotation: turned(quaternion(spin.rotation), rate.0, date.shift)" "rotation: quaternion(spin.rotation)"
 try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a = (-(r * v.norm_sq() / mu) + number(2.0)).inverse() * r;"
 try Measurement $m "let there = orbit.at(date.later(-signal.from(emission, true)?))?;" "let there = orbit.shifted(-signal.from(emission, true)?)?;"
 try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))" "self.position.scale(self.mu / r / r / r)"
@@ -221,17 +225,17 @@ try Measurement $m "T { (c * t + b) * t + a }" "T { c * t * t + (b * t + a) }"
 try Measurement $m "first.clock.offset(here)) - (there.since(sent)" "first.clock.offset(sent)) - (there.since(sent)"
 m=src/measurements.rs
 try Measurement $m "self.standing_at(self.origin + self.moved(earth, date, self.origin))" "self.standing_at(self.origin)"
-try Measurement $m "displacement(m, earth, &self.ellipsoid, origin, date))" "displacement(m, earth, &self.ellipsoid, origin, date.shifted(1.0)))"
+try Measurement $m "&self.ellipsoid, origin, date))" "&self.ellipsoid, origin, date.shifted(1.0)))"
 try Measurement $m "translation: back.apply_inverse(there.origin)" "translation: there.station.inverse().offset"
 try Correction $m "on.map_or(to_gcrf, |on| to_gcrf.then(&on))" "to_gcrf"
-try Measurement src/displacement/mod.rs "sum + d.at(earth, shape, p, date)" "sum + d.at(earth, shape, p + sum, date)"
-try Measurement src/displacement/mod.rs "sum + d.at(earth, shape, p, date)" "d.at(earth, shape, p, date)"
+try Measurement src/displacement/mod.rs "sum + d.at(earth, shift, shape, p, date)" "sum + d.at(earth, shift, shape, p + sum, date)"
+try Measurement src/displacement/mod.rs "sum + d.at(earth, shift, shape, p, date)" "d.at(earth, shift, shape, p, date)"
 m=src/measurements/partials.rs
 try Measurement $m "if self.observer.moves.is_none() { return self.origin; }" "return self.origin;"
 try Measurement $m "if self.observer.moves.is_none() { geodetic::position(ellipsoid, place) } else { origin }" "geodetic::position(ellipsoid, place)"
-try Measurement $m "date, swapped, [9, 3])?" "date, chosen, [9, 3])?"
+try Measurement $m "date, swapped, Order" "date, chosen, Order"
 try Measurement $m "row.d[9..21].rotate_left(6);" "row.d[9..21].rotate_left(0);"
-try Measurement $m "unknowns.number(15, ambiguity)" "number(ambiguity)"
+try Measurement $m "unknowns.number(order.ambiguity, ambiguity)" "number(ambiguity)"
 try Measurement $m "Triple(unknowns.three(i + 3, [x, y, z]))" "Triple(unknowns.three(i + 3, [y, x, z]))"
 m=src/measurements/correction/atmosphere.rs
 try Correction $m "(Kind::Phase { .. }, Self::Ionosphere(_, f, _)) => C / f" "(Kind::Phase { wavelength, .. }, Self::Ionosphere(..)) => *wavelength"
@@ -239,11 +243,11 @@ try Correction $m "Kind::ArrivalTime { second: o } => [own(1.0), second(o, -1.0)
 try Correction $m "whole + slope" "slope"
 try Correction $m "if let Kind::TurnAroundRange { .. } = kind { whole" "if let Kind::ArrivalFrequency { .. } = kind { whole"
 try Correction $m "if let Kind::OneWay(_) = kind { continue; }" ""
-try Correction $m "const STEP: f64 = 10.0;" "const STEP: f64 = 1.0;"
-try Correction $m "((x - (start + STEP)) + (x - start)) *" "((x - start) + (x - start)) *"
+try Correction $m "difference([x, y, z][k], 10.0," "difference([x, y, z][k], 1.0,"
+try Correction $m "((x - (start + step)) + (x - start)) *" "((x - start) + (x - start)) *"
 try Correction $m "ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) })" "ellipsoid.geodetic(origin)"
-try Correction $m "let observer = &self.observer.at_date(self.earth, date);" "let observer = self.observer;"
-try Correction $m "if there.moves.is_none() { back }" "if true { back }"
+try Correction $m "let observer = &self.observer.known_at(self.earth, date)?;" "let observer = self.observer;"
+try Correction $m "if there.moves.is_none() { return back" "if true { return back"
 try Correction src/measurements/correction.rs "rows[0].v = value; return Some(());" ""
 try Correction src/measurements/correction.rs "Kind::ArrivalTime { .. } | Kind::TurnAroundRange { .. }" "Kind::ArrivalTime { .. }"
 try Correction $m "zenith(spans, others, there.date)?" "zenith(spans, others, satellite.date)?"
@@ -276,7 +280,7 @@ try Correction $m "(satellite.after(dt)?, motion.shifted(dt))" "(satellite.after
 try Correction $m "if case.passage.with_derivatives && i != 0" "if case.passage.with_derivatives"
 m=src/measurements/correction/angles.rs
 try Correction $m "let turned = case.earth.gcrf_to_itrf(case.date, None).rotation;" "let turned = case.earth.gcrf_to_itrf(state.date, None).rotation;"
-try Correction $m "case.observer.at_date(case.earth, s.date).station" "case.observer.at_date(case.earth, case.date).station"
+try Correction $m "case.observer.known_at(case.earth, s.date)?.station" "case.observer.known_at(case.earth, case.date)?.station"
 try Correction $m "observer.at_date(case.earth, case.date).station.after" "observer.station.after"
 try Correction $m "itrf(observer.clock.correct(case.date))" "itrf(case.date)"
 try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotient(direction.dot(v), slower + slower) + T::ONE"
@@ -329,7 +333,7 @@ try Estimation $m "if value < least { least } else" ""
 try Estimation $m "if value > most { most } else" ""
 try Estimation $m "self.numbers.iter().find(|n| n.0 == other)" "self.numbers.first()"
 m=src/measurements.rs
-try Estimation $m "{ emitter: emitter.changed(9, now) },
+try Estimation $m "{ emitter: emitter.changed(9, 22, now) },
         Kind::BistaticRangeRate" "{ emitter },
         Kind::BistaticRangeRate"
 try Estimation $m "if offset == self.offset { other } else { other.with_offset(offset) }" "other"
@@ -423,7 +427,6 @@ m=src/measurements/generation.rs
 try Generation src/measurements/generation.rs "to.abs().next_up() - to.abs()" "-1.0"
 try Generation src/measurements/generation.rs ".filter(|v| !v.is_nan())" ""
 try Generation src/measurements/generation.rs "if short[one] { over[one] = ends.len() - 1; }" ""
-try Generation src/measurements/generation.rs "if step >= over[i]" "if step > over[i]"
 try Generation src/measurements/generation.rs "over.clone()" "vec![usize::MAX; over.len()]"
 try Generation src/measurements/generation.rs "last[next] = steps.len();" "last[next] = steps.len() + 1;"
 try Generation src/measurements/generation.rs "first.iter().zip(second)" "a.values.iter().zip(&b.values)"
@@ -1703,6 +1706,50 @@ try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dat
 try Effects src/events/flying.rs "facing: None, at: Place" "at: Place"
 try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
 try Effects src/orbits/orbit.rs "&& Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan()" "&& false"
+s=src/frames/shift.rs
+try Measurement $s "-y.at(date), -y.rate" "-Drift { since: x.since, ..y }.at(date), -y.rate"
+try Measurement $s "about(Vector3::PLUS_K, self.meridian.at(date)" "about(Vector3::PLUS_K, -self.meridian.at(date)"
+try Measurement $s "-x.at(date), -x.rate" "-x.at(date), x.rate"
+try Measurement $s "-x.rate).then(&about(Vector3::PLUS_I, -y.at(date), -y.rate)))" "-x.rate)).then(&about(Vector3::PLUS_I, -y.at(date), -y.rate))"
+try Measurement $s "rate: axis.scale(rate)" "rate: axis.scale(0.0 * rate)"
+try Measurement $s "7.292115146706979e-5" "7.292115e-5"
+try Measurement $s "ut1_utc) + TimeOffset::from_f64(self.meridian.at(date) / RATE)" "ut1_utc + self.meridian.at(date) / RATE)"
+try Measurement $s "self.meridian.at(date) / RATE" "self.meridian.offset / RATE"
+m=src/displacement/mod.rs
+try Measurement src/frames/shift.rs "|s| known.then(&s.spin(date))" "|_| known"
+try Measurement $m "shift.map_or(p, |s| s.spin(date).rotation.revert().apply(p))" "p"
+try Measurement $m "|s| s.ut1_tai(earth, date).to_f64()" "|_| earth.ut1_tai(date, &earth.eop.at(date))"
+m=src/measurements.rs
+try Measurement $m "s.spin(date).inverse().then(&known)" "s.spin(date).then(&known)"
+try Measurement $m "s.spin(date).inverse().then(&known)" "Spin { rate: Vector3::ZERO, ..s.spin(date).inverse() }.then(&known)"
+try Measurement $m "displacement(m, earth, self.shift()," "displacement(m, earth, None,"
+try Estimation $m "self.with_clock(self.clock.changed(first, now)).on_shifted_earth(shift)" "self.with_clock(self.clock.changed(first, now))"
+try Estimation $m "{ emitter: emitter.changed(9, 22, now) },
+        Kind::BistaticRangeRate" "{ emitter: emitter.changed(9, 16, now) },
+        Kind::BistaticRangeRate"
+m=src/measurements/partials.rs
+try Measurement $m "(angle * 0.5).sin_cos()" "(angle * -0.5).sin_cos()"
+try Measurement $m "next.rate + Triple(apply(next.rotation, self.rate.0))" "next.rate + self.rate"
+try Measurement $m "rate: Triple([Gradient::ZERO; 3]) - Triple(apply(back, self.rate.0)) }" "rate: Triple([Gradient::ZERO; 3]) - self.rate }"
+try Measurement $m "date.since(Moment::still(self.dates[k])) *" "number(date.date.since(self.dates[k])) *"
+try Measurement $m "-self.values[3]).then(Turn::about(0, -angle(2), -self.values[5])))" "-self.values[3])).then(Turn::about(0, -angle(2), -self.values[5]))"
+try Measurement $m "shift[(i - WITHOUT_SHIFT) % EarthShift::COUNT]" "place(i)"
+try Measurement $m "let again = Moment { date: handed_on(date.date, measured.date), ..date };" "let again = date;"
+try Measurement $m "if chosen >> (j - 6) & 1 == 0 { 0.0 } else { row.d" "if j < 22 && chosen >> (j - 6) & 1 == 0 { 0.0 } else { row.d"
+try Measurement $m "let second = place(&second, other);
+            let [down, up, out, start]" "let second = Place::new(&second, earth, unknowns, other, None);
+            let [down, up, out, start]"
+try Measurement $m "self.known_from(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation" "revert(to_itrf(self.earth, date))"
+try Measurement $m "ambiguity: 27 }" "ambiguity: 15 }"
+m=src/measurements/correction/atmosphere.rs
+try Correction $m "there.shift().map_or(back.rotation, |s| back.rotation.compose(s.spin(date).inverse().rotation, Convention::FrameTransform))" "back.rotation"
+try Correction $m "difference(shift[k], 10.0 * EarthShift::SCALE," "difference(shift[k], EarthShift::SCALE,"
+try Correction $m "if k % 2 == 0 { at.clamp(-PI, PI) } else { at }" "at"
+try Correction $m "WITHOUT_SHIFT + first - 6)" "WITHOUT_SHIFT)"
+try Correction src/measurements/correction/angles.rs "Some(std::array::from_fn(|k| WITHOUT_SHIFT + k))" "None"
+try Estimation src/estimation.rs "o.found.iter().rposition(" "o.found.iter().position("
+try Measurement src/ffi/measurements.rs "self.moves[1], self.shifts[1]" "self.moves[1], self.shifts[0]"
+try Generation src/ffi/measurements.rs "self.moves[0], self.shifts[0]" "self.moves[0], EarthShift::NONE"
 # older parts of the library, which had few errors here; CASES is empty where a comparison takes no number of cases or its own one
 CASES=300000
 m=src/math/fast.rs

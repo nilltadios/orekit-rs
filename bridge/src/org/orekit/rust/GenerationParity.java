@@ -69,9 +69,13 @@ public final class GenerationParity {
         final List<ObservableSatellite> satellites = new ArrayList<>();
         final List<GroundStation> stations = new ArrayList<>();
         final List<List<Moving>> moves = new ArrayList<>();
+        /** How the Earth is turned for each station. */
+        final List<EarthShift> shifts = new ArrayList<>();
         final List<RustMeasurements.Clock> clocks = new ArrayList<>(), ground = new ArrayList<>();
         final AmbiguityCache ambiguities = new AmbiguityCache();
         final boolean real;
+        /** Whether each station has an Earth of its own. Then there are no measurements of several parts, for which Orekit gives that of one station to all (F282 in docs/UPSTREAM-FINDINGS.md). */
+        boolean apart;
         /** One for all, as measurements with the same ends and wavelength share it. */
         final double ambiguity;
         final AbsoluteDate from;
@@ -84,14 +88,14 @@ public final class GenerationParity {
 
         RustMeasurements.Clock clock(MeasurementParticipant x) { return real ? MeasurementParity.clock(r, x, from.shiftedBy(length * r.nextDouble()), 0, new ArrayList<>()) : null; }
 
-        Details details(RustMeasurements.Clock second, RustMeasurements.Clock third, List<Vector3D> offsets, List<List<Moving>> moves, ObservedMeasurement<?> m, int satellite) {
+        Details details(RustMeasurements.Clock second, RustMeasurements.Clock third, List<Vector3D> offsets, List<List<Moving>> moves, List<EarthShift> shifts, ObservedMeasurement<?> m, int satellite) {
             List<CorrectionParity.Sort> sorts = new ArrayList<>();
             for (var s : CorrectionParity.Sort.values()) if (s != CorrectionParity.Sort.ABERRATION && r.nextInt(8) == 0) sorts.add(s);
             // a propagator points the axes of the satellite along those of GCRF
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
             var other = m.getSatellites().size() > 1 ? new Antenna(own.center().negate(), null, Rotation.IDENTITY) : CorrectionParity.antenna(r, r.nextInt(6));
             List<Effect> effects = sorts.isEmpty() ? null : CorrectionParity.correct(r, m, sorts, EventParity.earth, own, other, CorrectionParity.known(r));
-            return new Details(Arrays.asList(clocks.get(satellite), second, third), offsets, effects == null ? List.of() : effects, moves.stream().map(Moving::rust).toList());
+            return new Details(Arrays.asList(clocks.get(satellite), second, third), offsets, effects == null ? List.of() : effects, moves.stream().map(Moving::rust).toList(), shifts);
         }
 
         Made position(int s) {
@@ -109,7 +113,7 @@ public final class GenerationParity {
                 case PHASE -> new org.orekit.estimation.measurements.gnss.InterSatellitesPhase(local, remote, from, 0, WAVELENGTH, 1, 1, ambiguities);
             };
             MeasurementParity.setAmbiguity(m, ambiguity);
-            Details d = details(clocks.get(b), null, List.of(), List.of(), m, a);
+            Details d = details(clocks.get(b), null, List.of(), List.of(), List.of(), m, a);
             var none = new TimeStampedPVCoordinates(from, PVCoordinates.ZERO);
             return new Made(builder(switch (kind) {
                 case RANGE -> new InterSatellitesRangeBuilder(local, remote, two, 1, 1);
@@ -130,7 +134,7 @@ public final class GenerationParity {
             Link kind = Link.values()[r.nextInt(3)];
             var m = MeasurementParity.received(kind, known, satellites.get(s), from, 0, 1, 1, WAVELENGTH, ambiguities);
             MeasurementParity.setAmbiguity(m, ambiguity);
-            Details d = details(knownClock, null, List.of(), List.of(), m, s);
+            Details d = details(knownClock, null, List.of(), List.of(), List.of(), m, s);
             var state = MeasurementParity.given(1, knownOrbit);
             return new Made(builder(received(kind, known, satellites.get(s)), m), Part.known(s, new Between(kind, Way.KNOWN, from, List.of(state, state), WAVELENGTH, ambiguity, d)));
         }
@@ -158,7 +162,8 @@ public final class GenerationParity {
                 case PHASE -> new org.orekit.estimation.measurements.gnss.PhaseBuilder(station, WAVELENGTH, 1, 1, satellite, ambiguities);
                 default -> received(Link.values()[kind.ordinal() - Kind.ONE_WAY_RANGE.ordinal()], station, satellite);
             };
-            Details d = details(ground.get(a), pair ? ground.get(b) : null, Stream.of(station, second).map(MeasurementParity::offset).toList(), pair ? Arrays.asList(moves.get(a), moves.get(b)) : Collections.singletonList(moves.get(a)), m, s);
+            Details d = details(ground.get(a), pair ? ground.get(b) : null, Stream.of(station, second).map(MeasurementParity::offset).toList(), pair ? Arrays.asList(moves.get(a), moves.get(b)) : Collections.singletonList(moves.get(a)),
+                pair ? Arrays.asList(shifts.get(a), shifts.get(b)) : Collections.singletonList(shifts.get(a)), m, s);
             return new Made(builder(java, m), Part.station(s, new Measurement(kind, twoWay, from, from, PVCoordinates.ZERO, station.getBaseFrame().getPoint(), 0, GCRF.getStaticTransformTo(axes, from).getRotation(),
                 pair ? second.getBaseFrame().getPoint() : null, pair ? new double[] {FREQUENCY} : new double[] {WAVELENGTH, ambiguity}, d)));
         }
@@ -167,6 +172,7 @@ public final class GenerationParity {
         List<Made> parts() {
             int s = r.nextInt(satellites.size()), n = r.nextInt(3) > 0 ? 1 : 2 + r.nextInt(2);
             boolean mixed = r.nextInt(6) == 0;
+            if (apart) n = 1;
             List<Made> all = new ArrayList<>();
             for (int k = 0; k < n; k++) {
                 int own = mixed ? r.nextInt(satellites.size()) : s;
@@ -221,6 +227,8 @@ public final class GenerationParity {
         boolean forces = i % 8 == 7;
         ForceModel[] more = forces ? PropagationParity.extra(mu) : new ForceModel[0];
         var w = new World(r, r.nextBoolean(), from, length);
+        boolean turned = i % 4 == 3;
+        w.apart = turned && i % 3 == 0;
         var generator = new Generator();
         List<CartesianOrbit> orbits = new ArrayList<>();
         List<RustPropagation.Job> jobs = new ArrayList<>();
@@ -245,6 +253,16 @@ public final class GenerationParity {
             w.moves.add(Moving.some(r, point, from));
             w.stations.add(Moving.station(EventParity.earth, point, "station" + k, w.moves.get(k)));
             w.ground.add(w.clock(w.stations.get(k)));
+            // these have random numbers of their own
+            w.shifts.add(turned ? Moving.shift(new SplittableRandom(below.hashCode()), w.stations.get(k), from, 0, new ArrayList<>(), new HashSet<>()) : null);
+        }
+        if (turned && !w.apart && w.shifts.getFirst() != null && w.shifts.getLast() != null) {
+            var all = w.stations.getFirst().getParametersDrivers();
+            for (int k = 6; k < 12; k++) {
+                w.stations.getLast().getParametersDrivers().get(k).setReferenceDate(all.get(k).getReferenceDate());
+                w.stations.getLast().getParametersDrivers().get(k).setValue(all.get(k).getValue());
+            }
+            w.shifts.set(1, w.shifts.getFirst());
         }
         w.knownOrbit = new CartesianOrbit(new KeplerianOrbit(26.56e6, 0.01, 0.96, 1, 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN, GCRF, from.shiftedBy(100 * r.nextDouble()), mu));
         w.known = new ObserverSatellite("known", w.knownOrbit);
