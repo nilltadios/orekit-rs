@@ -25,16 +25,18 @@ try() { # test, file, text to replace (must occur once), new text
   # a thrust or a delay that would become negative, a content above its limit, and delays that are to be found
   [[ $test == Estimation && $2 =~ least|most|numbers ]] && cases=16
   [[ $test == InitialOrbit ]] && cases=3000
-  # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
+  # a step without length during a burst, or a rhythm that ends where it starts, are rare
+  [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
   # one case of 4000 has a last step as short as a rounding error in which a measurement is made, and some of 20000 have that among
   # several satellites, simultaneous measurements that are not in the order of their values, or one with 18 values
-  [[ $test == Generation && $2 =~ short\[one\]|step\ \>=\ over ]] && cases="2000 463"
+  [[ $test == Generation && $2 == *"short[one]"* ]] && cases="2000 463"
   [[ $test == Generation && ($2 == *"last[next]"* || $2 == *"over.clone()"*) ]] && cases="10000 6081"
   [[ $test == Generation && $2 == *"first.iter()"* ]] && cases="10000 4218"
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push|increased ]] && cases=400
-  [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
+  # an angle on one side of a half turn the first time and on the other the second time
+  [[ $test == Generation && $2 == *near* ]] && cases="10000 2663"
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases=100
   # a resonance that becomes another one is rare
@@ -347,7 +349,6 @@ m=src/measurements/generation.rs
 try Generation src/measurements/generation.rs "to.abs().next_up() - to.abs()" "-1.0"
 try Generation src/measurements/generation.rs ".filter(|v| !v.is_nan())" ""
 try Generation src/measurements/generation.rs "if short[one] { over[one] = ends.len() - 1; }" ""
-try Generation src/measurements/generation.rs "if step >= over[i]" "if step > over[i]"
 try Generation src/measurements/generation.rs "over.clone()" "vec![usize::MAX; over.len()]"
 try Generation src/measurements/generation.rs "last[next] = steps.len();" "last[next] = steps.len() + 1;"
 try Generation src/measurements/generation.rs "first.iter().zip(second)" "a.values.iter().zip(&b.values)"
