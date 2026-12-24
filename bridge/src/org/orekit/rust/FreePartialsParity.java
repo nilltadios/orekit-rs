@@ -49,10 +49,10 @@ public final class FreePartialsParity {
             && c.maneuvers().stream().anyMatch(m -> m.burn() != null && m.rust().own() && m.rust().duration() > 1);
     }
 
-    /** With such an engine that burns for long, also where shadows of any form end, at which matrices need the acceleration on both sides. */
+    /** With such an engine that is strong and burns for long, since only the last digits of its thrust can differ, also where shadows of any form end, at which matrices need the acceleration on both sides. */
     static boolean lit(Craft c) {
         return !unknown(c, Partials.PARAMETERS) && (c.attitude() instanceof BodyCenterPointing || !c.laws().rust().equals(c.trip().frame().rust())) && c.kinds().stream().anyMatch(k -> k.startsWith("sunlight"))
-            && c.maneuvers().stream().anyMatch(m -> m.burn() != null && m.rust().own() && m.rust().duration() > 2000);
+            && c.maneuvers().stream().anyMatch(m -> m.burn() != null && m.rust().own() && m.rust().duration() > 2000 && m.rust().thrust() > 30);
     }
 
     static int thrust(int burn) { return -1000 - burn; }

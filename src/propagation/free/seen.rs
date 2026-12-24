@@ -49,7 +49,7 @@ impl Seen<'_> {
     fn whole(&self, at: Moment) -> Transform { self.ephemeris.full_transform(self.frame, self.laws, at).into() }
 
     /// To the frame of the laws, and the rotation there as it comes with its rate or alone.
-    pub(super) fn to_laws(&self, date: Epoch, with_rate: bool) -> (Transform, Rotation) {
+    pub(super) fn to_laws(self, date: Epoch, with_rate: bool) -> (Transform, Rotation) {
         let whole = self.whole(Moment::new(date));
         (whole, if with_rate { whole.spin.rotation } else { self.ephemeris.static_transform(self.frame, self.laws, Moment::new(date)).rotation })
     }
