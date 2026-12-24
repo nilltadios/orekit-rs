@@ -849,7 +849,7 @@ public final class CcsdsParity {
     /** Other words for the values of some keys; those of the other keys with a fixed choice are in the examples. */
     private static final Map<Pattern, List<String>> WORDS = new LinkedHashMap<>();
     static {
-        BiConsumer<String, Object[]> words = (key, values) -> WORDS.put(Pattern.compile("(?<=^\\s{0,20}(?:" + key + ")\\s{0,20}=\\s{0,20})[^\\s\\[].*|(?<=<(?:" + key + ")>)[^<]*"), Arrays.stream(values).map(String::valueOf).toList());
+        BiConsumer<String, Object[]> words = (key, values) -> WORDS.put(Pattern.compile("(?<=^\\s{0,20}(?:" + key + ")\\s{0,20}=\\s{0,20})[^\\s\\[].*|(?<=<(?:" + key + ")>)[^<]*"), Arrays.stream(values).flatMap(v -> v instanceof Enum<?> e ? Stream.of(e.name(), e.toString()) : Stream.of(v.toString())).distinct().toList());
         words.accept("OPS_STATUS", org.orekit.files.ccsds.ndm.odm.ocm.OpsStatus.values());
         words.accept("ORBIT_CATEGORY", org.orekit.files.ccsds.ndm.odm.ocm.OrbitCategory.values());
         words.accept("OBJECT_TYPE", org.orekit.files.ccsds.ndm.odm.ocm.ObjectType.values());
@@ -890,7 +890,7 @@ public final class CcsdsParity {
             List.of("DC_TYPE", "DC_TYPE = TIME", "DC_REF_DIR = 1.0 0.5 0.0", "DC_PA_START_ANGLE = 25.0"), List.of("OD_METHOD", "SEDR = 0.375"),
             List.of("COV_REF_FRAME", "COV_REF_FRAME = SC_BODY_1", "COV_FRAME_EPOCH = 1998-12-18T14:28:15.1172"), List.of("OEB_PARENT_FRAME", "OEB_PARENT_FRAME = RTN", "OEB_PARENT_FRAME_EPOCH = 1998-12-18T14:28:15.1172"),
             List.of("OEB_PARENT_FRAME", "OEB_PARENT_FRAME = SC_BODY_1", "OEB_PARENT_FRAME_EPOCH = 1998-12-18T14:28:15.1172")),
-        Kind.OMM, List.of(List.of("MEAN_ELEMENT_THEORY", "MEAN_ELEMENT_THEORY = SDP4"), List.of("MEAN_ELEMENT_THEORY", "MEAN_ELEMENT_THEORY = DSST"), List.of("ECCENTRICITY", "MEAN_MOTION = 13.5"), List.of("ECCENTRICITY", "SEMI_MAJOR_AXIS = 7000.5"),
+        Kind.OMM, List.of(List.of("MEAN_ELEMENT_THEORY", "MEAN_ELEMENT_THEORY = SDP4"), List.of("MEAN_ELEMENT_THEORY", "MEAN_ELEMENT_THEORY = DSST"), List.of("ECCENTRICITY", "TRUE_ANOMALY = 41.5"), List.of("ECCENTRICITY", "MEAN_MOTION = 13.5"), List.of("ECCENTRICITY", "SEMI_MAJOR_AXIS = 7000.5"),
             List.of("EPHEMERIS_TYPE", "EPHEMERIS_TYPE = 3"), List.of("EPHEMERIS_TYPE", "EPHEMERIS_TYPE = 2"), List.of("EPHEMERIS_TYPE", "EPHEMERIS_TYPE = 4", "BTERM = 0.01", "AGOM = 0.02"), List.of("BSTAR", "MEAN_MOTION_DDOT = 0.123456789"),
             List.of("BSTAR", "MEAN_MOTION_DDOT = 3.1E-7"),
             List.of("BSTAR", "MEAN_MOTION_DDOT = 2.5E-9"), List.of("BSTAR", "MEAN_MOTION_DDOT = 0.7"), List.of("BSTAR", "MEAN_MOTION_DDOT = 0.0123"), List.of("BSTAR", "MEAN_MOTION_DDOT = 1.7E-5"), List.of("NORAD_CAT_ID", "NORAD_CAT_ID = 0", "ELEMENT_SET_NO = 0", "REV_AT_EPOCH = 0"), List.of("NORAD_CAT_ID", "ELEMENT_SET_NO = -1")),
@@ -1149,7 +1149,7 @@ public final class CcsdsParity {
     }
 
     /**
-     * Examples with a change at one entry, for each key that there is: without it, without its value, with a comment behind it, that where it is the first of its block, and with each
+     * Examples with a change at one entry, for each key that there is: without it, without its value, with a comment behind it, that where it is the first of its block, without the others or before them, and with each
      * other word that it can have. Then those with entries that belong together.
      */
     static int singly(List<Input> files) {
@@ -1186,11 +1186,16 @@ public final class CcsdsParity {
                     x.set(at, l.replaceFirst("(=\\s*\\d\\S+)\\s+(\\S+)\\s*$", "$1" + between + "$2"));
                     if (!x.get(at).equals(l)) changed.add(new Input(f.kind, f.name, String.join("\n", x).getBytes(StandardCharsets.UTF_8)));
                 }
-                for (int change = 0; change < 4; change++) {
+                for (int change = 0; change < 5; change++) {
                     List<String> x = new ArrayList<>(lines);
                     if (change == 0) x.remove(at);
                     else if (change == 1) x.set(at, l.trim().startsWith("<") ? l.replaceFirst(">[^<]*<", "><") : l.replaceFirst("=.*", "= "));
                     else x.add(at + 1, lines.getFirst().startsWith("<?xml") ? "<COMMENT>here</COMMENT>" : "COMMENT here");
+                    if (change == 4) {
+                        int start = at;
+                        while (start > 0 && block.equals(blocks.get(start - 1))) start--;
+                        Collections.rotate(x.subList(start, at + 2), 2);
+                    }
                     if (change == 3) for (int i = at - 1; i >= 0 && block.equals(blocks.get(i)); i--) x.remove(i);
                     changed.add(new Input(f.kind, f.name, String.join("\n", x).getBytes(StandardCharsets.UTF_8)));
                 }

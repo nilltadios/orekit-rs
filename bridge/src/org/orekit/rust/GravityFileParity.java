@@ -146,21 +146,26 @@ public final class GravityFileParity {
             // the same years for all, as far as they go
             String[] dates = new String[2 + r.nextInt(4)];
             for (int k = 0; k < dates.length; k++) dates[k] = String.format("%d%02d%02d%s", 1980 + 9 * k + r.nextInt(9), 1 + r.nextInt(12), 1 + r.nextInt(28),
-                !spans && r.nextBoolean() ? "" : r.nextInt(3) == 0 ? ".0000" : String.format(".%02d%02d", r.nextInt(24), r.nextInt(61)));
+                !spans && r.nextBoolean() ? "" : r.nextInt(3) == 0 ? ".0000" : String.format(".%02d%02d", r.nextInt(60) == 0 ? 24 : r.nextInt(24), r.nextInt(4) == 0 ? 0 : r.nextInt(61)));
             String[] periods = {"1.0", "0.5", "1.0000000000000002", "1.0000000000000004", "0.9999999999999999", "18.6", "0.5000000000000002"};
             for (int l = 0; l <= degree; l++) for (int m = 0; m <= l; m++) {
                 String at = " " + l + " " + m;
                 if (l < 2 && r.nextInt(3) == 0) continue;
                 if (r.nextInt(3) == 0) { s.append("gfc" + at + two.get() + "\n"); continue; }
                 for (int k = 0; k < (spans ? dates.length - 1 : 1); k++) {
-                    String when = spans ? " " + dates[k] + " " + dates[k + 1] : " " + dates[0];
+                    // a second date of reference is refused
+                    String when = spans ? " " + dates[k] + " " + dates[k + 1] : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
                     s.append("gfct" + at + two.get() + when + "\n");
-                    for (int j = r.nextInt(3); j > 0; j--) s.append((spans || r.nextBoolean() ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
+                    for (int j = r.nextInt(3); j > 0; j--) s.append(((spans ? r.nextInt(900) > 0 : r.nextBoolean()) ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
                     for (int j = r.nextInt(6); j > 0; j--) s.append((r.nextBoolean() ? "asin" : "acos") + at + two.get() + (spans ? when : "") + " " + periods[r.nextInt(periods.length)] + "\n");
                 }
                 // a constant part besides
                 if (r.nextInt(4) == 0) s.append("gfc" + at + two.get() + "\n");
             }
+            // Orekit skips a coefficient whose order is above the degree
+            if (r.nextInt(20) == 0) s.append("gfc " + r.nextInt(degree) + " " + (degree + r.nextInt(2)) + two.get() + "\n");
+            // no coefficients at all
+            if (i % 60 == 59) { s.setLength(s.indexOf("end_of_head") + 12); s.replace(0, s.length(), s.toString().replaceFirst("max_degree \\d", "max_degree 1")); }
             byte[] file = s.toString().getBytes(StandardCharsets.UTF_8);
             for (int k = 0; k < 6; k++) {
                 String start = dates[r.nextInt(dates.length)];
@@ -173,7 +178,7 @@ public final class GravityFileParity {
                 String why = "";
                 try { got = RustGravity.read(RustGravity.Format.ICGEM, file, most, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                 outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                if (want == null && got == null) continue;
+                if (want == null && got == null || got == null && stricter(why, s.toString())) continue;
                 if (want != null) values += want.cs().length;
                 if (want == null || got == null || want.degree() != got.degree() || want.order() != got.order() || !Arrays.equals(want.cs(), Arrays.copyOf(got.cs(), want.cs().length))) if (bad++ < 3) System.out.printf("  made up %d at %s: Orekit %s, Rust %s %s%n%s", i, date, want == null ? refusal : describe(want), describe(got), why, s);
             }
