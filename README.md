@@ -107,8 +107,7 @@ shifted in time, and derivatives with an attitude towards the ground in another 
 formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of view that are not regular as events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
-differ from Orekit's in the last digits. From navigation files, the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
-it up with defaults; orbit fitting from broadcast elements is not there either. GLONASS almanacs and
+differ from Orekit's in the last digits. Orbit fitting from broadcast elements is not there either. GLONASS almanacs and
 Intelsat's elements give positions without attitude and mass, in GCRF or ITRF.
 Orbit models are fitted without parameters of forces, impulses or a free attraction in DSST and numerical propagation; integrated derivatives need Cartesian
 coordinates and DSST the mean longitude argument. Mean elements by least squares with DSST take drag only in the Harris-Priester atmosphere.
@@ -149,7 +148,7 @@ effect, neither in Orekit nor here, and they are not written. Orekit gives nothi
 A navigation file that ends within a message gives that message with values that Orekit makes up (F32); `Messages::unfinished` tells.
 Other files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
-Integer ambiguities are fixed at values, not in the parameters of an estimation, which has none; other orders of candidates than by distance and phase wind-up are missing. Navigation messages L1OC and L3OC of GLONASS are recognized but skipped, as Orekit drops what they say. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
+Integer ambiguities are fixed at values, not in the parameters of an estimation, which has none; other orders of candidates than by distance and phase wind-up are missing. The client of casters (NTRIP) and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
 Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (F101 to F103 and F106 to F109).
 
 Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (F139 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B

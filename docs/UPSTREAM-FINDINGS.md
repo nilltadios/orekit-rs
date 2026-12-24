@@ -5,7 +5,7 @@ without any Rust code. Nothing has been reported upstream. The port copies the b
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
-F30 to F38 are about satellite navigation: the port copies F30, F31 and F34 to F37 and avoids F32 and F38; F33 concerns a code
+F30 to F38 are about satellite navigation: the port copies F30 to F32 (and marks such a file as unfinished) and F34 to F37 and avoids F38; F33 concerns a code
 path it does not have.
 F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is not a number) and F44; F39 and F42 do not
 arise in it.

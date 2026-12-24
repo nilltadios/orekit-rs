@@ -4152,4 +4152,19 @@ try GnssFiles $m "if a.signal == b.signal && a.signal != NO_SIGNAL { f(phase" "i
 try GnssFiles src/gnss/header.rs "if system == b'B' { return None; }" ""
 unset CASES
 try GnssProcessing src/gnss/smoothing.rs "file.measured(o.kind) != Some(Measured::Range)" "o.kind.measured() != Some(Measured::Range)"
+# files that end within a message
+m=src/gnss/rinex.rs
+try RinexWriter $m "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168246, 0.0, 0.0, 0.0];" "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168245, 0.0, 0.0, 0.0];"
+try RinexWriter $m "if n < 4 { b.elements = limited_elements(b.elements)" "if n < 3 { b.elements = limited_elements(b.elements)"
+try RinexWriter $m "if n < 6 && !civil { b.accuracy = 0.0; }" "if n < 6 { b.accuracy = 0.0; }"
+try RinexWriter $m "if n < 6 && !civil { b.accuracy = 0.0; }" "if n < 7 && !civil { b.accuracy = 0.0; }"
+try RinexWriter $m "if n < 5 && civil && b.system == System::Beidou { d.orbit = 1; }" ""
+try RinexWriter $m "if n < 5 && civil && b.system == System::Beidou { d.orbit = 1; }" "if n < 6 && civil && b.system == System::Beidou { d.orbit = 1; }"
+try RinexWriter $m "notice.values.resize(all, 0.0);" "notice.values.resize(all.max(1) - 1, 0.0);"
+try RinexWriter $m "date: GnssDate::NONE.date, values: Vec::new() });" "date: Epoch(crate::time::TimeOffset::ZERO), values: Vec::new() });"
+try RinexWriter $m "State::First(Kind::Notice) => (Record::Notice, 0)," "State::First(Kind::Notice) => return Err(String::new()),"
+try RinexWriter $m "Record::Glonass(nothing(-0.0)" "Record::Glonass(nothing(0.0)"
+m=src/gnss/navigation_writer.rs
+try RinexWriter $m "if b.sent.seconds.is_nan() && b.sent.week == 0 {" "if false {"
+try RinexWriter $m ".any(|d| d.0.is_nan())" ".any(|_| false)"
 exit $missed

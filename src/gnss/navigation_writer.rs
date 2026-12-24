@@ -21,6 +21,8 @@ impl NavigationFile {
     pub fn write(&self, utc: &Utc, rollover: Option<i32>) -> Result<String, String> {
         let messages = &self.messages;
         let count = messages.broadcasts.len() + messages.glonass.len() + messages.sbas.len() + self.notices.len();
+        // only in a file that ends before the first line of a message
+        if messages.glonass.iter().chain(&messages.sbas).map(|m| m.date).chain(self.notices.iter().map(|n| n.date)).any(|d| d.0.is_nan()) { return Err("a message without a date".into()); }
         let mut out = Navigation { w: Writer::new(3000 + 700 * count, 60, &self.comments), h: &self.header, utc };
         out.header(rollover);
         // satellites with civil messages after the same with others
@@ -201,6 +203,8 @@ impl Navigation<'_> {
 
     fn kepler(&mut self, name: &str, b: &Broadcast, d: &Details) {
         use Message::*;
+        // only of a file that ends within a message
+        if b.sent.seconds.is_nan() && b.sent.week == 0 { return self.w.fail("a message without its time of transmission"); }
         self.kind("> EPH", name, match b.message { Unnamed => None, Lnav => Some("LNAV"), Cnav => Some("CNAV"), Cnv1 => Some("CNV1"), Cnv2 => Some("CNV2"), Cnv3 => Some("CNV3"),
             Inav => Some("INAV"), Fnav => Some("FNAV"), D1 => Some("D1"), D2 => Some("D2"), L1nv => Some("L1NV") });
         let beidou = b.system == System::Beidou;

@@ -69,7 +69,9 @@ public final class GnssParity {
 
     static long[] state(AbstractEphemerisMessage m, int channel, double time, double clock, double rate) {
         double[] v = {time, m.getX(), m.getY(), m.getZ(), m.getXDot(), m.getYDot(), m.getZDot(), m.getXDotDot(), m.getYDotDot(), m.getZDotDot(), clock, rate, m.getHealth()};
-        return LongStream.concat(LongStream.of(m.getPRN() & 0xFFFFFFFFL | (long) channel << 32, m.getDate().getSeconds(), m.getDate().getAttoSeconds()),
+        // a file that ends right after the name of a message says nothing about its date
+        AbsoluteDate date = m.getDate();
+        return LongStream.concat(LongStream.of(m.getPRN() & 0xFFFFFFFFL | (long) channel << 32, date == null ? 0 : date.getSeconds(), date == null ? -0xFF : date.getAttoSeconds()),
             DoubleStream.of(v).mapToLong(Double::doubleToLongBits)).toArray();
     }
 
@@ -237,7 +239,7 @@ public final class GnssParity {
 
     /** Whether a message has an eccentricity of 1, no date, or a week number or time in the week beyond all reason, which only Orekit accepts. */
     static boolean absurd(Messages messages) {
-        return messages.broadcasts.stream().anyMatch(m -> m.getOrbit().getE() == 1) || messages.glonass.stream().anyMatch(m -> m.getDate().getAttoSeconds() == 1_000_000_000_000_000_000L - 255 || m.getDate().getAttoSeconds() < 0) || messages.broadcasts.stream().map(RustGnss::fields).anyMatch(w -> Double.isNaN(Double.longBitsToDouble(w[7])) || IntStream.of(2, 6, 10).anyMatch(k -> Math.abs(w[k]) > 900_000 || Math.abs(Double.longBitsToDouble(w[k + 1])) > 1e12));
+        return messages.broadcasts.stream().anyMatch(m -> m.getOrbit().getE() == 1) || messages.glonass.stream().anyMatch(m -> m.getDate() != null && (m.getDate().getAttoSeconds() == 1_000_000_000_000_000_000L - 255 || m.getDate().getAttoSeconds() < 0)) || messages.broadcasts.stream().map(RustGnss::fields).anyMatch(w -> Double.isNaN(Double.longBitsToDouble(w[7])) || IntStream.of(2, 6, 10).anyMatch(k -> Math.abs(w[k]) > 900_000 || Math.abs(Double.longBitsToDouble(w[k + 1])) > 1e12));
     }
 
     /** Damages files at random places: both sides must refuse the same ones, and read the same from the others. */
@@ -277,7 +279,7 @@ public final class GnssParity {
                     compared++;
                     if (java == null) refused++;
                     // deliberate differences
-                    else if (!e.getMessage().endsWith("within a message") && !absurd(java)) { only.merge("Orekit only: " + file.getFileName() + " " + e.getMessage(), 1, Integer::sum); differ++; }
+                    else if (!absurd(java)) { only.merge("Orekit only: " + file.getFileName() + " " + e.getMessage(), 1, Integer::sum); differ++; }
                 }
             }
         }
@@ -327,22 +329,23 @@ public final class GnssParity {
         report("files with other small numbers, " + read + " read and " + refused + " refused by both");
     }
 
-    /** Files that stop early: only whole messages may be taken. */
+    /** Files that stop early, after a line or within one: their last message has the values where Orekit starts from for what is missing. */
     static void truncated(List<Path> files) throws IOException {
-        int refused = 0, zeros = 0;
+        int read = 0, refused = 0;
         for (Path file : files) {
             List<String> lines = Files.readAllLines(file);
-            for (int n = 0; n < Math.min(lines.size(), 120); n++) {
-                String text = String.join("\n", lines.subList(0, n)) + "\n";
+            for (int n = 0; n < Math.min(lines.size(), 120); n++) for (boolean within : new boolean[] {false, true}) {
+                String text = String.join("\n", lines.subList(0, n)) + "\n" + (within ? lines.get(n).substring(0, R.nextInt(lines.get(n).length() + 1)) : "");
                 Messages java = null;
                 try { java = java(text); } catch (RuntimeException e) { }
                 try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
                     compare(java == null ? new Messages(List.of(), List.of(), List.of()) : java, rust);
                     if (java == null) differ++;
-                } catch (IOException e) { refused++; if (java != null) zeros++; }
+                    read++;
+                } catch (IOException e) { refused++; compared++; if (java != null && !absurd(java)) { differ++; System.out.println("     Orekit only: " + file.getFileName() + " cut after line " + n + ": " + e.getMessage()); } }
             }
         }
-        report("files cut after any line, " + refused + " refused, of which Orekit takes " + zeros);
+        report("files cut after any line or within it, " + read + " read and " + refused + " refused by both");
     }
 
     /** Same files with another idea of which weeks the numbers mean. */
