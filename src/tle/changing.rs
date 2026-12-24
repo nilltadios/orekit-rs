@@ -13,8 +13,8 @@ use std::f64::consts::{PI, TAU};
 /// Elements without the terms of short period, and sine and cosine of the inclination.
 struct Slow<const N: usize> { a: Gradient<N>, e: Gradient<N>, i: Gradient<N>, turn: (Gradient<N>, Gradient<N>), perigee: Gradient<N>, node: Gradient<N>, longitude: Gradient<N> }
 
-/// Osculating position and velocity in TEME for mean Keplerian elements with the mean anomaly. `None` if the eccentricity is too large.
-pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradient<N>; 6], bstar: f64, epoch: &DateTime) -> Option<[Triple<Gradient<N>>; 2]> {
+/// Osculating position and velocity in TEME for mean Keplerian elements with the mean anomaly. Drag changes nothing at the epoch. `None` if the eccentricity is too large.
+pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradient<N>; 6], epoch: &DateTime) -> Option<[Triple<Gradient<N>>; 2]> {
     let [perigee, node, anomaly] = [perigee, node, anomaly].map(|x| normalized(x, PI));
     let n = (a.inverse() * MU).sqrt() / a * 60.0;
     let a1 = semi_major_axis(n);
@@ -29,26 +29,8 @@ pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradi
     let (n, a) = (n / delta.plus(1.0), a0 / (-delta).plus(1.0));
 
     if TAU / (n.v * 1440.0) >= 1.0 / 6.4 { return deep(Slow { a, e, i, turn, perigee, node, longitude: anomaly }, [n, e2, beta2, beta], &sky(epoch)).osculating(); }
-    let mut slow = Slow { a, e, i, turn, perigee, node, longitude: anomaly };
-    let height = ((a * (-e).plus(1.0)).plus(-1.0) * EARTH_RADIUS).v;
-    if bstar != 0.0 && height >= 220.0 {
-        // terms that cancel, but for rounding of the derivatives
-        let near = (a.plus(-(1.0 + 78.0 / EARTH_RADIUS))).inverse();
-        let eta = a * e * near;
-        let (eta2, eeta) = (eta.square(), e * eta);
-        let coefficient = (near * near).square() * 1.880279159015270643865e-9;
-        let (s, c) = anomaly.sin_cos();
-        let open = (eta * c).plus(1.0);
-        let factor = if e.v <= 1e-4 { Gradient::ZERO } else { coefficient * bstar / eeta * -(2.0 / 3.0) };
-        let change = factor * (open.square() * open - open * open * open);
-        let c5 = coefficient / Real::abs((-eta2).plus(1.0)).pow(3.5) * 2.0 * a * beta2 * ((eta2 + eeta) * 2.75 + eeta * eta2).plus(1.0);
-        slow.longitude = anomaly + change;
-        slow.perigee = perigee - change;
-        slow.e = e - c5 * bstar * (slow.longitude.sin_cos().0 - s);
-    }
-    if slow.e.v < 1e-6 { slow.e = <Gradient<N> as Real>::constant(1e-6); }
-    slow.longitude = slow.longitude + slow.perigee + node;
-    slow.osculating()
+    let e = if e.v < 1e-6 { <Gradient<N> as Real>::constant(1e-6) } else { e };
+    Slow { a, e, i, turn, perigee, node, longitude: anomaly + perigee + node }.osculating()
 }
 
 fn normalized<const N: usize>(x: Gradient<N>, center: f64) -> Gradient<N> { Gradient { v: normalize_angle(x.v, center), ..x } }

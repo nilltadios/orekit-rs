@@ -77,7 +77,6 @@ public final class LeastSquaresMeanParity {
     static void tles(RustContext ctx, int n, int kind, UTCScale utc) {
         SplittableRandom r = new SplittableRandom(60 + kind);
         Orbit[] orbits = new Orbit[n];
-        double[] bStar = new double[n];
         TLE[] templates = new TLE[n];
         SplittableRandom[] randoms = new SplittableRandom[n];
         for (int i = 0; i < n; i++) {
@@ -92,13 +91,12 @@ public final class LeastSquaresMeanParity {
             orbits[i] = as(r, o);
             // Orekit's own template has no drag
             templates[i] = r.nextInt(3) == 0 ? new TLE(TLETheory.TMP_L1, TLETheory.TMP_L2, utc) : Satellites.random(kind, r, utc);
-            // so much drag that what cancels leaves more than the last digits
+            // even much drag changes nothing
             if (r.nextInt(3) == 0) templates[i] = new TLE(1, 'U', 2000, 1, "A", 0, 1, t.getDate(), t.getMeanMotion(), 0, 0, t.getE(), t.getI(), 0, 0, 0, 1, (r.nextBoolean() ? 1 : -1) * Math.pow(10, 2 * r.nextDouble()), utc);
-            bStar[i] = templates[i].getBStar();
             randoms[i] = r.split();
         }
-        compare("two-line elements, " + Satellites.KINDS[kind], IntStream.range(0, n).mapToObj(i -> orbits[i] + ", B* " + bStar[i]).toList(), IntStream.range(0, n), i ->
-            both(randoms[i], orbits[i], () -> new Steady(templates[i]), (p, threshold, most) -> RustConversion.mean(ctx, bStar[i], p, threshold, most)));
+        compare("two-line elements, " + Satellites.KINDS[kind], IntStream.range(0, n).mapToObj(i -> orbits[i] + ", B* " + templates[i].getBStar()).toList(), IntStream.range(0, n), i ->
+            both(randoms[i], orbits[i], () -> new Steady(templates[i]), (p, threshold, most) -> RustConversion.mean(ctx, p, threshold, most)));
     }
 
     static void dsst(RustContext ctx, int n, String name, MeanElementsParity.World world) {

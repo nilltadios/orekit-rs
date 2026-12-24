@@ -21,8 +21,8 @@ pub enum Theory<'a> {
     /// With the drag coefficient M2, which changes nothing at the date of the elements.
     BrouwerLyddane(Zonal),
     EcksteinHechler(Zonal),
-    /// SGP4 or SDP4, in TEME and always with their attraction; with a drag term, which changes nothing but roundings at the date of the elements.
-    Sgp4 { utc: &'a Utc, bstar: f64 },
+    /// SGP4 or SDP4, in TEME and always with their attraction. A drag term would change nothing at the date of the elements.
+    Sgp4(&'a Utc),
     /// With the attraction of the forces, for a satellite of this mass (kg). Drag is possible only in the Harris-Priester atmosphere. Orekit begins at the place that belongs to the equinoctial elements of the orbit.
     Dsst(dsst::Forces<'a>, f64),
 }
@@ -38,7 +38,7 @@ pub struct Mean {
 /// Looks for the mean orbit, as position and velocity, whose osculating one is given, until no residual changes by more than `threshold`.
 pub fn mean_elements(theory: &Theory, osculating: &Place, threshold: f64, iterations: usize) -> Result<Mean, Unfit> {
     let (p, v) = (osculating.position, osculating.velocity);
-    let osculating = &Place { mu: match theory { Theory::Sgp4 { .. } => MU, Theory::Dsst(f, _) => f.mu, _ => osculating.mu }, ..*osculating };
+    let osculating = &Place { mu: match theory { Theory::Sgp4(_) => MU, Theory::Dsst(f, _) => f.mu, _ => osculating.mu }, ..*osculating };
     if let Theory::Dsst(f, _) = theory && !f.have_derivatives(&[]) { return Err(Unfit::NoOrbit); }
     let mut averaged = None;
     let request = Request { threshold, iterations, only_positions: false };
@@ -63,9 +63,9 @@ impl<'a> Theory<'a> {
         match self {
             Self::BrouwerLyddane(field) => brouwer_lyddane(&mean, field)?.state(field.mu),
             Self::EcksteinHechler(field) => eckstein_hechler(Circular::from_keplerian(&mean)?, field)?.state(field.mu),
-            Self::Sgp4 { utc, bstar } => {
+            Self::Sgp4(utc) => {
                 let Keplerian { a, e, i, perigee, node, .. } = mean;
-                at_epoch([a, e, i, perigee, node, mean.angle(Anomaly::Mean)], *bstar, &Scale::Utc(utc).to_date_time(date))
+                at_epoch([a, e, i, perigee, node, mean.angle(Anomaly::Mean)], &Scale::Utc(utc).to_date_time(date))
             }
             Self::Dsst(forces, mass) => {
                 let Keplerian { a, e, i, perigee, node, .. } = mean;
@@ -404,10 +404,10 @@ mod tests {
         let harmonics = dsst::Harmonics { mu: field.mu, radius: field.radius, degree: 2, order: 0, c: vec![vec![1.0], vec![0.0; 2], vec![field.c[0], 0.0, 0.0]], s: vec![vec![0.0; 3]; 3] };
         let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
-        for theory in [Theory::BrouwerLyddane(field), Theory::EcksteinHechler(field), Theory::Sgp4 { utc: &utc, bstar: 1e-4 }, Theory::Dsst(forces, 1000.0)] {
+        for theory in [Theory::BrouwerLyddane(field), Theory::EcksteinHechler(field), Theory::Sgp4(&utc), Theory::Dsst(forces, 1000.0)] {
             let mean = mean_elements(&theory, &place, 1e-6, 100).unwrap();
             assert!(mean.rms < 1e-5 && (100.0..2e4).contains(&(mean.position - o.position).norm()));
-            let [p, _] = theory.osculating([mean.position, mean.velocity].map(Triple::from), if let Theory::Sgp4 { .. } = theory { MU } else { field.mu }, place.date, &mut None).unwrap();
+            let [p, _] = theory.osculating([mean.position, mean.velocity].map(Triple::from), if let Theory::Sgp4(_) = theory { MU } else { field.mu }, place.date, &mut None).unwrap();
             assert!((Vector3::new(p.0[0].v, p.0[1].v, p.0[2].v) - o.position).norm() < 1e-4);
         }
         let low = Place { position: o.position.scale(0.1), ..place };

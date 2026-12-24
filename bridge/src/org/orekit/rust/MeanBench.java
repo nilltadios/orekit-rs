@@ -65,7 +65,7 @@ public final class MeanBench {
         var given = new RustConversion.Place(orbit.getDate(), place.getPVCoordinates(), place.getMu());
         Settings set = tle ? null : world.settings(name);
         print("mean orbit by least squares, " + name, time(200, i -> new LeastSquaresConverter(theories.get(), new LevenbergMarquardtOptimizer(), 1e-4, 100).convertToMean(orbit)),
-            time(200, i -> { if (tle) RustConversion.mean(ctx, 0, given, 1e-4, 100); else RustConversion.mean(ctx, set, job, given, 1e-4, 100); }));
+            time(200, i -> { if (tle) RustConversion.mean(ctx, given, 1e-4, 100); else RustConversion.mean(ctx, set, job, given, 1e-4, 100); }));
     }
 
     public static void main(String[] args) throws Throwable {

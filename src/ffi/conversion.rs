@@ -103,7 +103,7 @@ pub unsafe extern "C" fn orekit_rs_fit_tle(ctx: &Context, lines: &[u8; 138], bst
 }
 
 /// Mean position and velocity by least squares, the root mean square of the residuals and the number of iterations, with Brouwer-Lyddane
-/// if `kind` is 1, Eckstein-Hechler if it is 2, DSST if it is 3, else SGP4; result as above. `numbers` has the reference radius, the attraction and the coefficients of degree 2 to 6, or for SGP4 the drag term.
+/// if `kind` is 1, Eckstein-Hechler if it is 2, DSST if it is 3, else SGP4; result as above. `numbers` has, for the first two, the reference radius, the attraction and the coefficients of degree 2 to 6.
 /// `set` and `job` are for DSST, of the job only the mass and the areas and coefficients count.
 /// # Safety
 /// `set` must have fields as for `orekit_rs_propagate_mean`.
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn orekit_rs_mean_by_least_squares(ctx: &Context, kind: i3
         (2, ..) => Theory::EcksteinHechler(field),
         (3, Some(shared), Some(job)) => Theory::Dsst(shared.forces(job), job.state[6]),
         (3, ..) => return -1,
-        _ => Theory::Sgp4 { utc: &ctx.earth.utc, bstar: radius },
+        _ => Theory::Sgp4(&ctx.earth.utc),
     };
     *out = [f64::NAN; 8];
     match mean_elements(&theory, osculating, threshold, iterations.max(0) as usize) {

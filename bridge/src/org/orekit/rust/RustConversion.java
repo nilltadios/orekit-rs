@@ -92,8 +92,8 @@ public final class RustConversion {
     /** Mean elements by least squares with Brouwer-Lyddane or Eckstein-Hechler, or null; {@code field} as for {@link #analytical}. */
     public static Mean mean(RustContext c, Model theory, double[] field, Place osculating, double threshold, int iterations) { return mean(c, theory.ordinal(), field, null, null, osculating, threshold, iterations); }
 
-    /** The same with SGP4 or SDP4, for a place in TEME, and the drag term of Orekit's template. */
-    public static Mean mean(RustContext c, double bStar, Place osculating, double threshold, int iterations) { return mean(c, 0, new double[] {bStar, 0, 0, 0, 0, 0, 0}, null, null, osculating, threshold, iterations); }
+    /** The same with SGP4 or SDP4, for a place in TEME. Orekit's template changes nothing. */
+    public static Mean mean(RustContext c, Place osculating, double threshold, int iterations) { return mean(c, 0, new double[7], null, null, osculating, threshold, iterations); }
 
     /** The same with DSST, for the place that belongs to the equinoctial elements of the orbit. Of the job only the mass, the areas and the coefficients count, of the settings the forces. */
     public static Mean mean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job job, Place osculating, double threshold, int iterations) { return mean(c, 3, new double[7], set, job, osculating, threshold, iterations); }
