@@ -365,10 +365,7 @@ impl Orbit {
             if let (Variables::Cartesian, Some(a)) = (self.variables, self.acceleration) { return Self::from_motion(self.variables, self.position, self.velocity, a, mu); }
             return Some(Self::accept(self.variables, self.values, self.rates, mu));
         }
-        let ahead = if self.variables == Variables::Cartesian {
-            let (p, v) = cartesian::shifted(self.position, self.velocity, mu, dt)?;
-            Self::from_motion(self.variables, p, v, Vector3::ZERO, mu)?
-        } else { self.kepler_shifted(dt)? };
+        let ahead = self.kepler_shifted(dt)?;
         if !self.forced { return Some(ahead); }
         if !ahead.has_place() { return None; }
         let extra = self.extra_acceleration()?;
@@ -378,7 +375,18 @@ impl Orbit {
         Self::from_motion(self.variables, p, v, extra + ahead.position.scale(-mu / (r2 * r2.sqrt())), mu)
     }
 
+    /// The position `dt` seconds later. As in Orekit it exists even where there is no orbit like this one through it.
+    pub(crate) fn position_after(&self, dt: f64) -> Option<Vector3> {
+        if dt == 0.0 { return Some(self.position); }
+        let ahead = self.kepler_shifted(dt)?.position;
+        Some(if self.forced { self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead } else { ahead })
+    }
+
     fn kepler_shifted(&self, dt: f64) -> Option<Self> {
+        if self.variables == Variables::Cartesian {
+            let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
+            return Self::from_motion(self.variables, p, v, Vector3::ZERO, self.mu);
+        }
         let n = mean_motion(self.values[0], self.mu);
         let mut values = self.values;
         values[5] = self.angle(Anomaly::Mean)?.0 + n * dt;

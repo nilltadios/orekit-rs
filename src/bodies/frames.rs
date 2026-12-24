@@ -240,12 +240,16 @@ impl Detail for FullTransform { fn step(e: &Ephemeris, frame: BodyFrame, at: Mom
 /// positions. The hours start at the first date that is asked for.
 pub struct LagrangeFrame { frame: BodyFrame, shifting: Shifting }
 
+/// How Orekit follows the points of two bodies.
+pub(crate) fn hourly() -> Shifting {
+    let grid = Grid { step: JULIAN_DAY / 24.0, series: 100, span: JULIAN_YEAR, gap: 30.0 * JULIAN_DAY };
+    Shifting::new(Interpolating::new(5, Conditions::VALUES, grid).expect("the grid can hold these points"))
+}
+
 impl LagrangeFrame {
     /// `None` for a frame that is not at a Lagrange point.
     pub fn new(frame: BodyFrame) -> Option<Self> {
-        let grid = Grid { step: JULIAN_DAY / 24.0, series: 100, span: JULIAN_YEAR, gap: 30.0 * JULIAN_DAY };
-        let interpolating = Interpolating::new(5, Conditions::VALUES, grid)?;
-        matches!(frame.axes, BodyAxes::L1(_) | BodyAxes::L2(_)).then(|| Self { frame, shifting: Shifting::new(interpolating) })
+        matches!(frame.axes, BodyAxes::L1(_) | BodyAxes::L2(_)).then(|| Self { frame, shifting: hourly() })
     }
 
     /// The change from the frame along the equator of the center.

@@ -4,10 +4,12 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.orekit.bodies.GeodeticPoint;
 import org.orekit.frames.*;
+import org.orekit.orbits.Orbit;
 import org.orekit.rust.RustBodyFrames.*;
 import org.orekit.time.AbsoluteDate;
-import org.orekit.utils.IERSConventions;
+import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -42,6 +44,14 @@ public final class RustFrameTree implements AutoCloseable {
     private static final MethodHandle ORPHAN = Native.bind("orekit_rs_tree_orphan", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle ADOPT = Native.bind("orekit_rs_tree_adopt", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle FRAME_OF = Native.bind("orekit_rs_tree_frame_of", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+    private static final MethodHandle STATION = Native.bind("orekit_rs_tree_station", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle LOOKS = Native.bind("orekit_rs_tree_looks", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle MOVER = Native.bind("orekit_rs_tree_mover", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT));
+    private static final MethodHandle LIKE = Native.bind("orekit_rs_tree_like", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT));
+    private static final MethodHandle LAGRANGE = Native.bind("orekit_rs_tree_lagrange", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle BARYCENTER = Native.bind("orekit_rs_tree_barycenter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT));
+    private static final MethodHandle STATES = Native.bind("orekit_rs_tree_states", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle ORBIT = Native.bind("orekit_rs_tree_orbit", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
 
     final MemorySegment handle;
 
@@ -122,6 +132,94 @@ public final class RustFrameTree implements AutoCloseable {
 
     /** As {@code OrphanFrame.getFrame}. */
     public int frameOf(int orphan) { return checked(call(arena -> (int) FRAME_OF.invokeExact(handle, orphan))); }
+
+    /** The counterpart of {@code TopocentricFrame}. */
+    public int station(int parent, double radius, double flattening, GeodeticPoint point, String name) {
+        return call(arena -> {
+            MemorySegment text = arena.allocateFrom(name);
+            return (int) STATION.invokeExact(handle, parent, arena.allocateFrom(JAVA_DOUBLE, radius, flattening), arena.allocateFrom(JAVA_DOUBLE, point.getLatitude(), point.getLongitude(), point.getAltitude()), text, text.byteSize() - 1);
+        });
+    }
+
+    /** Azimuth, elevation, distance and its rate as seen from a station. */
+    public double[][] looks(int station, int from, List<TimeStampedPVCoordinates> states) {
+        return call(arena -> {
+            int n = states.size();
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 4L * n), in = arena.allocate(JAVA_DOUBLE, 6L * n);
+            for (int i = 0; i < n; i++) MemorySegment.copy(BodyFramesParity.join(states.get(i).getPosition(), states.get(i).getVelocity()), 0, in, JAVA_DOUBLE, 48L * i, 6);
+            LOOKS.invokeExact(handle, station, from, (long) n, RustTles.epochs(arena, states.stream().map(TimeStampedPVCoordinates::getDate).toList()), in, out);
+            return rows(out, n, 4);
+        });
+    }
+
+    private static double[][] rows(MemorySegment out, int n, int size) {
+        double[][] rows = new double[n][];
+        for (int i = 0; i < n; i++) rows[i] = out.asSlice(8L * size * i, 8L * size).toArray(JAVA_DOUBLE);
+        return rows;
+    }
+
+    private int mover(int parent, int what, String axes, int source, RustInterpolation.Row orbit, MemorySegment tle, AbsoluteDate date, String name, boolean inertial) {
+        return known(call(arena -> {
+            MemorySegment text = arena.allocateFrom(name), lof = arena.allocateFrom(axes), row = orbit == null ? MemorySegment.NULL : RustInterpolation.write(arena, List.of(orbit));
+            return (int) MOVER.invokeExact(handle, parent, what, lof, lof.byteSize() - 1, source, row, tle, RustTles.epochs(arena, List.of(date)), text, text.byteSize() - 1, inertial ? 1 : 0);
+        }));
+    }
+
+    /** A local orbital frame, the counterpart of {@code LocalOrbitalFrame}, of an orbit that is given in the frame {@code source}; without axes, a frame along the parent. */
+    public int atOrbit(int parent, LOFType axes, int source, Orbit orbit, String name) {
+        return mover(parent, axes == null ? 1 : 0, axes == null ? "" : axes.name(), source, RustInterpolation.Row.of(orbit), MemorySegment.NULL, orbit.getDate(), name, false);
+    }
+    /** The same for two-line elements, which must stay open as long as the tree; {@code teme} is that frame. */
+    public int atTle(int parent, LOFType axes, int teme, RustTles tle, String name) {
+        return mover(parent, axes == null ? 1 : 0, axes == null ? "" : axes.name(), teme, null, tle.handle, AbsoluteDate.J2000_EPOCH, name, false);
+    }
+    /** The same for the origin of another frame, the counterpart of {@code FrameAdapter}. */
+    public int atOrigin(int parent, LOFType axes, int source, String name) {
+        return mover(parent, axes == null ? 1 : 0, axes == null ? "" : axes.name(), source, null, MemorySegment.NULL, AbsoluteDate.J2000_EPOCH, name, false);
+    }
+    /** The counterpart of {@code AngularTransformProvider}. */
+    public int turned(int parent, int orientation, String name, boolean inertial) { return mover(parent, 2, "", orientation, null, MemorySegment.NULL, AbsoluteDate.J2000_EPOCH, name, inertial); }
+
+    /** A frame that hangs as another one does. */
+    public int like(int parent, int of, String name, boolean inertial) { return interpolated(parent, of, false, 0, new int[2], new double[4], name, inertial); }
+
+    /** The same through an {@code InterpolatingTransformProvider} or a {@code ShiftingTransformProvider}; see {@link RustBodyFrames#interpolated}. */
+    public int interpolated(int parent, int of, boolean shifting, int points, int[] conditions, double[] grid, String name, boolean inertial) {
+        return known(call(arena -> {
+            MemorySegment text = arena.allocateFrom(name);
+            return (int) LIKE.invokeExact(handle, parent, of, shifting ? 1 : 0, (long) points, arena.allocateFrom(JAVA_INT, conditions), arena.allocateFrom(JAVA_DOUBLE, grid), text, text.byteSize() - 1, inertial ? 1 : 0);
+        }));
+    }
+
+    /** The counterpart of {@code L1Frame} and {@code L2Frame}. */
+    public int lagrange(RustEphemeris ephemeris, BodyFrame frame) { return known(call(arena -> (int) LAGRANGE.invokeExact(handle, ephemeris.handle, frame.write(arena)))); }
+
+    /** The counterpart of {@code TwoBodiesBaryFrame}. */
+    public int barycenter(RustEphemeris ephemeris, Center primary, Center secondary) { return known(call(arena -> (int) BARYCENTER.invokeExact(handle, ephemeris.handle, primary.ordinal(), secondary.ordinal()))); }
+
+    /** What is brought from one frame to another. */
+    public enum Given { POSITION, VELOCITY, ACCELERATION, ATTITUDE }
+
+    /** Positions, these with velocities, with accelerations too, or attitudes (quaternion, angular velocity and acceleration), ten numbers each. */
+    public double[][] states(Given what, int from, int to, List<AbsoluteDate> dates, double[][] given) {
+        return call(arena -> {
+            int n = given.length;
+            MemorySegment in = arena.allocate(JAVA_DOUBLE, 10L * n), out = arena.allocate(JAVA_DOUBLE, 10L * n);
+            for (int i = 0; i < n; i++) MemorySegment.copy(given[i], 0, in, JAVA_DOUBLE, 80L * i, given[i].length);
+            STATES.invokeExact(handle, what.ordinal(), from, to, (long) n, RustTles.epochs(arena, dates), in, out);
+            return rows(out, n, 10);
+        });
+    }
+
+    /** As {@code Orbit.inFrame}. */
+    public RustInterpolation.Row orbit(int from, int to, Orbit orbit) {
+        return call(arena -> {
+            List<RustInterpolation.Row> rows = List.of(RustInterpolation.Row.of(orbit));
+            MemorySegment in = RustInterpolation.write(arena, rows), out = RustInterpolation.write(arena, rows);
+            checked((int) ORBIT.invokeExact(handle, from, to, RustTles.epochs(arena, List.of(orbit.getDate())), in, out));
+            return RustInterpolation.read(out, 1)[0];
+        });
+    }
 
     static MemorySegment flat(Arena arena, Transform... changes) {
         MemorySegment out = arena.allocate(JAVA_DOUBLE, (long) SIZE * changes.length);

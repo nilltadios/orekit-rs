@@ -17,8 +17,11 @@
 //! [`FullTransform`], can differ in the last bits of what they share.
 mod change;
 mod known;
+mod moving;
+mod states;
 mod steps;
 pub use change::{Hanging, Orphan};
+pub use moving::{on_orbit, Mover};
 pub use steps::{Level, Provider};
 use super::{between, Chain, Conventions, Earth, EarthFrame, Eop, FullTransform, StaticTransform, Transform};
 use crate::bodies::{BodyFrame, Ephemeris};
@@ -78,6 +81,10 @@ pub enum FrameError {
     AncestorOfNeither(String, [String; 2]),
     /// Name of a frame that cannot be updated; Orekit has another class for those that can.
     NotFixed(String),
+    /// Name of a frame in which no orbit may be given.
+    NotInertial(String),
+    /// Orekit makes no orbit of this kind from the position and velocity.
+    NoOrbit,
 }
 
 impl fmt::Display for FrameError {
@@ -89,6 +96,8 @@ impl fmt::Display for FrameError {
             Self::AncestorOfBoth(frame, [a, b]) => write!(f, "frame {frame} is an ancestor of both frames {a} and {b}"),
             Self::AncestorOfNeither(frame, [a, b]) => write!(f, "frame {frame} is an ancestor of neither frame {a} nor {b}"),
             Self::NotFixed(frame) => write!(f, "frame {frame} does not hang by a fixed transform"),
+            Self::NotInertial(frame) => write!(f, "non pseudo-inertial frame \"{frame}\""),
+            Self::NoOrbit => write!(f, "no orbit of this kind through the position and velocity"),
         }
     }
 }

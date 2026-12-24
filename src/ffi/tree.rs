@@ -1,12 +1,19 @@
 //! The tree of frames for the C interface. Frames are numbers, 0 for GCRF. A change of frame has [`SIZE`] numbers: quaternion, angular
 //! velocity and acceleration, translation, its velocity and its acceleration; what the wanted detail leaves out is zero.
-use super::bodies::{frame, read, write, FrameOf, SIZE};
+use super::bodies::{center, frame, read, write, FrameOf, SIZE};
+use super::interpolation::{Row, NO_ROW};
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
-use crate::frames::{Conventions, EarthFrame, Frame, FrameError, FullTransform, Hanging, Orphan, Provider, StaticTransform, Transform, Tree};
+use crate::ellipsoid::Ellipsoid;
+use crate::frames::{on_orbit, Conditions, Conventions, EarthFrame, Frame, FrameError, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Provider, Shifting, StaticTransform, Transform, Tree};
+use crate::ground::{Station, Tracking};
+use crate::lof::Lof;
 use crate::math::Vector3;
+use crate::orbits::Orbit;
+use crate::propagation::Variables;
 use crate::time::Epoch;
+use crate::tle::Sgp4;
 use std::slice;
 
 /// The data of the frames are borrowed, so they must outlive the tree.
@@ -193,4 +200,119 @@ fn at_detail(tree: &Tree<'_>, detail: i32, from: Frame, to: Frame, date: Epoch) 
         }
         _ => tree.transform(from, to, date),
     }
+}
+
+/// A frame at a station on an ellipsoid; `place` is latitude, longitude and altitude.
+/// # Safety
+/// `name` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tree_station(tree: &mut Growing, parent: i32, shape: &Ellipsoid, place: &[f64; 3], name: *const u8, len: usize) -> i32 {
+    let station = Station::new(shape, place[0], place[1], place[2]);
+    let frame = tree.tree.station(tree.frames[parent as usize], &station, unsafe { text(name, len) });
+    tree.give(frame)
+}
+
+/// Azimuth, elevation, distance and its rate of states given in some frame, seen from a station at `n` dates.
+/// # Safety
+/// `epochs` must point to `n` dates, `states` to `n` positions and velocities and `out` to `n` results.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tree_looks(tree: &Growing, station: i32, from: i32, n: usize, epochs: *const Epoch, states: *const [Vector3; 2], out: *mut [f64; 4]) {
+    let (e, s, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n)) };
+    let ([station, from], tree) = ([station, from].map(|i| tree.frames[i as usize]), &tree.tree);
+    for ((&date, &[p, v]), o) in e.iter().zip(s).zip(o) {
+        let Tracking { azimuth, elevation, range } = tree.tracking(station, from, date, p);
+        *o = [azimuth, elevation, range, tree.range_rate(station, from, date, p, v)];
+    }
+}
+
+/// A frame at something that moves in the frame `source`: the satellite of `tle`, one on an orbit that starts at `date`, or else the origin of `source`.
+/// `what` is 0 for the local orbital frame with these axes, 1 for one with the axes of the parent. 2 is a frame with the origin of the
+/// parent and the axes of `source`. Returns -1 for something unknown.
+/// # Safety
+/// `axes` and `name` must point to `axes_len` and `len` bytes; `tle` must outlive the tree.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tree_mover(tree: &mut Growing, parent: i32, what: i32, axes: *const u8, axes_len: usize, source: i32, orbit: *const Row, tle: *const Vec<Sgp4>,
+        date: &Epoch, name: *const u8, len: usize, inertial: i32) -> i32 {
+    let ([parent, source], name, inertial) = ([parent, source].map(|i| tree.frames[i as usize]), unsafe { text(name, len) }, inertial != 0);
+    let Growing { tree: t, .. } = tree;
+    let axes = Lof::from_name(unsafe { text(axes, axes_len) });
+    let mut hang = |mover: Mover<Box<dyn Fn(Epoch) -> [Vector3; 3] + Send + Sync>>| {
+        Some(if what == 0 { t.orbital(parent, axes?, mover, name) } else { t.centered(parent, mover, name, inertial) })
+    };
+    let frame = match (unsafe { orbit.as_ref() }, unsafe { tle.as_ref() }) {
+        _ if what == 2 => Some(t.turned(parent, source, name, inertial)),
+        (Some(row), _) => row.orbit().and_then(|orbit| { let Mover { frame, motion } = on_orbit(source, orbit, *date); hang(Mover { frame, motion: Box::new(motion) }) }),
+        (_, Some(tles)) => {
+            let motion = |date| {
+                let state = tles[0].at(date).ok().and_then(|(p, v)| {
+                    let orbit = Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, crate::tle::MU)?;
+                    Some([p, v, orbit.acceleration()?])
+                });
+                state.unwrap_or([super::interpolation::NOTHING; 3])
+            };
+            hang(Mover { frame: source, motion: Box::new(motion) })
+        }
+        _ => { let Mover { frame, motion } = Mover::origin(source); hang(Mover { frame, motion: Box::new(motion) }) }
+    };
+    frame.map_or(-1, |f| tree.give(f))
+}
+
+/// A frame that hangs as another one does, through interpolation if `points` is not 0, and continued from fewer dates if `shifting` is not 0; for `conditions` and
+/// `grid` see `orekit_rs_interpolated_transforms`. Returns -1 if this cannot be done.
+/// # Safety
+/// `name` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tree_like(tree: &mut Growing, parent: i32, of: i32, shifting: i32, points: usize, conditions: &[i32; 2], grid: &[f64; 4], name: *const u8, len: usize, inertial: i32) -> i32 {
+    let [parent, of] = [parent, of].map(|i| tree.frames[i as usize]);
+    let hanging = if points == 0 { Hanging::by(of) } else {
+        let ([step, series, span, gap], [translation, rotation]) = (*grid, conditions.map(|c| c.max(0) as usize));
+        let Some(between) = Interpolating::new(points, Conditions { translation, rotation }, Grid { step, series: series as usize, span, gap }) else { return -1 };
+        if shifting != 0 { Hanging::shifted(of, Shifting::new(between)) } else { Hanging::interpolated(of, between) }
+    };
+    let frame = tree.tree.hang(parent, hanging, unsafe { text(name, len) }, inertial != 0);
+    tree.give(frame)
+}
+
+/// A frame at a Lagrange point with its motion. Returns -1 for other frames.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_tree_lagrange(tree: &mut Growing, ephemeris: &'static Ephemeris, of: &FrameOf) -> i32 {
+    let frame = frame(ephemeris, *of).and_then(|f| tree.tree.lagrange(ephemeris, f));
+    frame.map_or(-1, |f| tree.give(f))
+}
+
+/// The center of mass of two bodies. Returns -1 for unknown ones.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_tree_barycenter(tree: &mut Growing, ephemeris: &'static Ephemeris, primary: i32, secondary: i32) -> i32 {
+    let (Some(primary), Some(secondary)) = (center(primary), center(secondary)) else { return -1 };
+    let frame = tree.tree.barycenter(ephemeris, primary, secondary);
+    tree.give(frame)
+}
+
+/// Brings `n` things from one frame to another. `what` is 0 for positions, 1 for these with velocities, 2 with accelerations too, 3 for attitudes: a quaternion, the
+/// angular velocity and the angular acceleration.
+/// # Safety
+/// `epochs` must point to `n` dates, `given` and `out` to `n` times ten doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tree_states(tree: &Growing, what: i32, from: i32, to: i32, n: usize, epochs: *const Epoch, given: *const [f64; 10], out: *mut [f64; 10]) {
+    let (e, g, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(given, n), slice::from_raw_parts_mut(out, n)) };
+    let ([from, to], tree) = ([from, to].map(|i| tree.frames[i as usize]), &tree.tree);
+    for ((&date, g), o) in e.iter().zip(g).zip(o) {
+        let [p, v, a] = [0, 3, 6].map(|i| Vector3::new(g[i], g[i + 1], g[i + 2]));
+        let mut put = |vectors: &[Vector3]| for (o, v) in o.chunks_exact_mut(3).zip(vectors) { o.copy_from_slice(&[v.x, v.y, v.z]); };
+        match what {
+            0 => put(&[tree.position(from, to, date, p)]),
+            1 => { let (p, v) = tree.position_velocity(from, to, date, p, v); put(&[p, v]) }
+            2 => put(&tree.state(from, to, date, [p, v, a])),
+            _ => *o = tree.attitude(Motion::from_slice(g), from, to, date).to_array(),
+        }
+    }
+}
+
+/// Brings an orbit from one frame to another. Returns -1 after an error.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_tree_orbit(tree: &mut Growing, from: i32, to: i32, date: &Epoch, row: &Row, out: &mut Row) -> i32 {
+    *out = NO_ROW;
+    let [from, to] = [from, to].map(|i| tree.frames[i as usize]);
+    let result = row.orbit().ok_or(FrameError::NoOrbit).and_then(|orbit| tree.tree.orbit(&orbit, from, to, *date)).map(|orbit| *out = Row::of(&orbit));
+    tree.done(result)
 }
