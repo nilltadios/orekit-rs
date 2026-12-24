@@ -1235,7 +1235,7 @@ measurements that do not belong to it: the range of the first is then 2 mm short
 and 0 with this constructor. The port copies this.
 
 **NEW-3. `new DateTimeComponents(reference, offset)` fails one attosecond before midnight.** For 23:59:59.999999999999999999 and an offset of 0 it ends in an exception, "out of range seconds number: -0 is not in [0, 86,401]". The day is found
-from the seconds as a `double`, which rounds up to 86400, but the time in the day from the exact ones. The constructor of NEW-2 uses it, and the dates of GLONASS too. An offset of -1e-9 s or 1 s works.
+from the seconds as a `double`, which rounds up to 86400, but the time in the day from the exact ones. The constructor of NEW-2 uses it. An offset of -1e-9 s or 1 s works.
 
 **NEW-4. Offsets of UTC and UT1 from TAI before 1972 have no derivative by the date.** UTC then drifted against TAI: on 1967-07-01 its offset changes by -3e-8 s per second, but `UTCScale.offsetFromTAI(FieldAbsoluteDate)` gives a derivative of 0, and so
 that of UT1 is wrong by the same amount: 0 instead of -3e-8. In 1980 the two agree. The port copies this.
