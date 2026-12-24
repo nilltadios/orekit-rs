@@ -87,19 +87,18 @@ impl Correction {
 /// How much faster the clock of a satellite is than on average.
 fn clock_rate(mu: f64, s: &Satellite) -> f64 {
     let r = s.by_elements().0.norm();
-    clock_rate_at(mu, s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |[given, _]| given.orbit.a), r)
+    clock_rate_at(mu, s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |e| e.orbit.a), r)
 }
 
 fn clock_rate_at(mu: f64, a: f64, r: f64) -> f64 { -mu * (-2.0 / (C * C)) * (1.0 / a - 1.0 / r) }
 
 /// The axes of a satellite, `steps` after a given state, one after the other. They turn on with the rate and acceleration that they had there.
-/// `moved` puts them where the satellite was moved to, otherwise they are where its elements tell.
-pub(crate) fn mount(given: &Satellite, antenna: &Antenna, moved: bool, steps: impl IntoIterator<Item = f64>) -> Option<Station> {
+pub(crate) fn mount(given: &Satellite, antenna: &Antenna, steps: impl IntoIterator<Item = f64>) -> Option<Station> {
     let mut satellite = Satellite { acceleration: given.whole_acceleration(), ..*given };
     let mut motion = Motion::still(antenna.turn);
     if let Some(local) = antenna.local { motion = motion.after(local.motion(satellite.position, satellite.velocity, satellite.acceleration)); }
     for dt in steps { (satellite, motion) = (satellite.after(dt)?, motion.shifted(dt)); }
-    Some(Station { offset: -if moved { satellite.position } else { satellite.by_elements().0 }, rotation: motion.rotation }.inverse())
+    Some(Station { offset: -satellite.by_elements().0, rotation: motion.rotation }.inverse())
 }
 
 /// How much longer the way is between two antennas than between the origins of the axes, given how these lead to GCRF.
@@ -115,7 +114,7 @@ pub(super) fn antennas(case: &Case, sort: Sort, own: &Antenna, other: &Antenna) 
     let [first, second] = passage.steps;
     let after = |date: Epoch| {
         let steps = [first, second, date.since(state.date)];
-        mount(satellite, own, sort != Sort::TurnAround, steps.into_iter().enumerate().filter(|&(i, _)| i != 1 || second != 0.0).map(|s| s.1))
+        mount(satellite, own, steps.into_iter().enumerate().filter(|&(i, _)| i != 1 || second != 0.0).map(|s| s.1))
     };
     if sort == Sort::TurnAround { return turn_around(case, own, after); }
     let station = |o: &Observer, date: Epoch| o.station.after(case.earth.gcrf_to_itrf(date, None).rotation).inverse();

@@ -30,6 +30,19 @@ public final class MeanBatchParity {
     /** The first guess has elements of the type {@code given}; those of {@code kind} are compared with the measurements. */
     record Case(Job guess, PropagationType given, PropagationType kind, double scale, List<String> parameters, Supplier<List<ObservedMeasurement<?>>> java, List<Observation> rust, double[][] others, Method method, double threshold) { }
 
+    /** The measurement at the next date before {@code last} at which its value is about zero, or else as given, with the correction for the clock only. */
+    static Plan closest(Plan plan, AbsoluteDate last, ToDoubleFunction<Plan> value) {
+        DoubleFunction<Plan> later = dt -> new Plan(plan.kind(), plan.twoWay(), plan.link(), plan.date().shiftedBy(dt), plan.from(), plan.second(), List.of(CorrectionParity.Sort.CLOCK), plan.seed(), plan.value(), plan.sigma(), plan.weight(), plan.biases(), plan.outlier());
+        double sign = value.applyAsDouble(later.apply(0)), low = 0, high = 0;
+        while (value.applyAsDouble(later.apply(high)) * sign > 0) {
+            low = high;
+            high += 120;
+            if (high > 10000 || high > last.durationFrom(plan.date())) return later.apply(0);
+        }
+        for (int j = 0; j < 40; j++) if (value.applyAsDouble(later.apply((low + high) / 2)) * sign > 0) low = (low + high) / 2; else high = (low + high) / 2;
+        return later.apply(high);
+    }
+
     static Case make(SplittableRandom r, int i, String name, boolean named, MeanElementsParity.World world, Settings set) {
         Mean truth = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
         PropagationType given = i % 2 == 0 ? PropagationType.MEAN : PropagationType.OSCULATING, kind = i % 4 < 2 ? PropagationType.OSCULATING : PropagationType.MEAN;
@@ -69,8 +82,10 @@ public final class MeanBatchParity {
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
             AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date() : truth.date().shiftedBy(span * (side + when[k]));
-            Plan plan = EstimationParity.plan(r, i, k, date, positions);
-            double[] value = plan.whole(truly, world.earth(), number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
+            Plan any = EstimationParity.plan(r, i, k, date, positions);
+            // where a satellite is closest its range hardly changes, and the last digits of the correction for its clock show
+            Plan plan = i % 9 == 7 && any.kind() == RustMeasurements.Kind.RANGE_RATE ? closest(any, last.shiftedBy(-10), x -> x.whole(truly, world.earth(), number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(x.date())}).getEstimatedValue()[0]) : any;
+            double[] value = plan.whole(truly, world.earth(), number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(plan.date())}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) plan.value()[j] = value[j] + plan.sigma()[j] * (r.nextDouble() + r.nextDouble() - 1);
             plans.add(plan);
         }
