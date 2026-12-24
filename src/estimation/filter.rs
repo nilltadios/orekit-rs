@@ -34,7 +34,7 @@ pub struct Errors<'a> { pub covariance: &'a [Vec<f64>], pub noise: Noise<'a> }
 /// What a filter makes of a measurement.
 #[derive(Clone, Copy, Debug)]
 pub struct Filtered {
-    /// What the measurement should have been, by the orbit before and after the correction.
+    /// What the measurement should have been, by the orbit before and after the correction. The latter is not a number if it cannot be measured any more, where Orekit ends with an exception.
     pub predicted: [f64; 6], pub corrected: [f64; 6],
     /// Whether it was left out as an outlier.
     pub left_out: bool,

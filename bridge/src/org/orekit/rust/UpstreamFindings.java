@@ -1374,6 +1374,29 @@ public final class UpstreamFindings {
             System.out.printf("NEW-4 derivative of the two-way range from satellite %d to %d by the attraction that both have: %.4e, of the distance: %.4e%n", first, 1 - first, slopes[0].getEntry(0, 12), (range[1] - range[0]) / 2e8);
         }
 
+        // the attraction is looked for with the first satellite, and known or looked for with the second one
+        for (boolean known : new boolean[] {false, true}) {
+            var filter = new KalmanEstimatorBuilder();
+            for (int k = 0; k < 2; k++) {
+                var b = builders.get()[k];
+                boolean wanted = k == 0 || !known;
+                b.getPropagationParametersDrivers().getDrivers().getFirst().setSelected(wanted);
+                filter.addPropagationConfiguration(b, new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(wanted ? 7 : 6)));
+            }
+            String result;
+            try {
+                result = filter.build().getPhysicalEstimatedCovarianceMatrix().getRowDimension() + " numbers to find";
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("NEW-9 filter that looks for the attraction with the first of two satellites, and with the second one " + (known ? "not: " : "too: ") + result);
+        }
+        {
+            var both = builders.get();
+            for (int k = 0; k < 2; k++) both[k].getPropagationParametersDrivers().getDrivers().getFirst().setSelected(k == 0);
+            var fit = new BatchLSEstimator(new GaussNewtonOptimizer(), both);
+            fit.getPropagationParametersDrivers(false);
+            System.out.println("NEW-9 the same with a fit: the attraction of the second satellite is " + (both[1].getPropagationParametersDrivers().getDrivers().getFirst().isSelected() ? "looked for too" : "known"));
+        }
+
         for (boolean together : new boolean[] {false, true}) {
             var satellite = satellites.get();
             var clock = satellite[0].getParametersDrivers().getFirst();
@@ -3814,6 +3837,20 @@ public final class UpstreamFindings {
             } catch (RuntimeException e) { result = e.toString(); }
             System.out.println((m instanceof TurnAroundRange ? "F279 " : "F278 ") + kind + " with two stations whose prime meridian is to be found: " + result);
         }
+        var different = new TreeSet<Double>();
+        for (int k = 0; k < 1000; k++) {
+            var s = stations.get();
+            var satellite = new ObservableSatellite(0);
+            for (var d : satellite.getParametersDrivers()) d.setReferenceDate(date);
+            for (var x : s) x.getPrimeMeridianOffsetDriver().setSelected(true);
+            var t = new TurnAroundRange(s.getFirst(), s.getLast(), date, 0, 1, 1, satellite);
+            t.addModifier(new org.orekit.estimation.measurements.modifiers.TurnAroundRangeIonosphericDelayModifier(
+                new org.orekit.models.earth.ionosphere.KlobucharIonoModel(earth, new double[] {1e-7, 0, 0, 0}, new double[] {1e5, 0, 0, 0}), 1e6));
+            var m = new MultiplexedMeasurement(List.of(t));
+            var driver = m.getParametersDrivers().stream().filter(d -> d.getName().equals(s.getFirst().getPrimeMeridianOffsetDriver().getName())).findFirst().get();
+            different.add(m.estimate(0, 0, state).getParameterDerivatives(driver)[0]);
+        }
+        System.out.println("NEW-10 the same as the only part of a MultiplexedMeasurement, made 1000 times: derivatives by the prime meridian offset " + different);
         var provider = new EstimatedEarthFrameProvider(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true));
         for (var d : List.of(provider.getPrimeMeridianOffsetDriver(), provider.getPolarOffsetXDriver(), provider.getPolarOffsetYDriver())) d.setReferenceDate(date);
         provider.getPrimeMeridianDriftDriver().setValue(1e-3);

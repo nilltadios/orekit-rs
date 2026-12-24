@@ -65,22 +65,28 @@ public final class SeveralEstimationParity {
             return all;
         }
 
+        /** The same where also parameters are looked for that others look for under the same name, as Orekit's fit does (NEW-9 in docs/UPSTREAM-FINDINGS.md). */
+        Craft with(Set<String> all) {
+            return new Craft(scene, area, coefficient, name, wanted || scene.usual() > 0 && all.contains(name), guess, mass, scale, tolerance, fixed, burns, thrusts, IntStream.range(0, found.size()).mapToObj(k -> found.get(k) || all.contains(thrusts.get(k))).toList());
+        }
+
         int own() { return 6 - fixed.length + parameters().size(); }
 
-        List<ForceModel> forces(double coefficient, List<Maneuver> burns) {
+        /** @param known what comes before the names of parameters that are not looked for */
+        List<ForceModel> forces(double coefficient, List<Maneuver> burns, String known) {
             List<ForceModel> all = scene.forces(area, coefficient);
-            for (ForceModel f : all) for (ParameterDriver d : f.getParametersDrivers()) if (d.getName().matches("(drag|reflection) coefficient")) d.setName(name);
+            for (ForceModel f : all) for (ParameterDriver d : f.getParametersDrivers()) if (d.getName().matches("(drag|reflection) coefficient")) d.setName(wanted ? name : known + name);
             for (int k = 0; k < burns.size(); k++) {
                 var m = burns.get(k);
-                all.add(new ConstantThrustManeuver(m.date(), m.duration(), m.thrust(), m.isp(), new org.orekit.attitudes.LofOffset(GCRF, LOFType.TNW), m.vector(), thrusts.get(k).replace("thrust", "")));
+                all.add(new ConstantThrustManeuver(m.date(), m.duration(), m.thrust(), m.isp(), new org.orekit.attitudes.LofOffset(GCRF, LOFType.TNW), m.vector(), (found.get(k) ? "" : known) + thrusts.get(k).replace("thrust", "")));
             }
             return all;
         }
 
-        NumericalPropagatorBuilder builder() {
+        NumericalPropagatorBuilder builder(String known) {
             var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
             builder.setMass(mass);
-            for (ForceModel f : forces(coefficient, burns)) builder.addForceModel(f);
+            for (ForceModel f : forces(coefficient, burns, known)) builder.addForceModel(f);
             var wanted = parameters().keySet();
             for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(wanted.contains(d.getName()));
             var orbit = builder.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers();
@@ -212,6 +218,11 @@ public final class SeveralEstimationParity {
     /** @param others errors of the numbers of the observations on their own, or null if those of the satellites are also about them */
     record Case(List<Craft> crafts, List<Group> groups, Function<Boolean, List<ObservedMeasurement<?>>> java, List<Observation> rust, double[][] others, List<Errors> errors, Errors separate, Method method, double threshold, Spread spread) {
         List<RustEstimation.Satellite> satellites() { return crafts.stream().map(c -> c.rust(others)).toList(); }
+        /** With what Orekit's fit looks for. */
+        List<RustEstimation.Satellite> fitted() {
+            Set<String> all = crafts.stream().flatMap(c -> c.parameters().keySet().stream()).collect(Collectors.toSet());
+            return crafts.stream().map(c -> c.with(all).rust(others)).toList();
+        }
         List<Together> together(int count) {
             List<Together> all = new ArrayList<>();
             int first = 0;
@@ -289,7 +300,7 @@ public final class SeveralEstimationParity {
             var craft = new Craft(scene, scene.light() ? 15 : scene.drag() ? 4 : 0, wanted ? coefficient + 0.2 * (r.nextDouble() - 0.5) : coefficient, shared ? what : own + what, wanted, guess, 100 + 1000 * r.nextDouble(),
                 Math.pow(10, 2 * r.nextDouble()), r.nextBoolean() ? 0.01 : 1, fixed, planned, thrusts, found);
             crafts.add(craft);
-            var flown = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), null, null, craft.forces(coefficient, burns).toArray(ForceModel[]::new));
+            var flown = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), null, null, craft.forces(coefficient, burns, "").toArray(ForceModel[]::new));
             flown.setInitialState(new SpacecraftState(truth).withMass(craft.mass));
             var generator = flown.getEphemerisGenerator();
             flown.propagate(middle.shiftedBy(span * side - 100), middle.shiftedBy(span * (side + 1) + 100));
@@ -339,7 +350,8 @@ public final class SeveralEstimationParity {
                     Plan plan = EstimationParity.plan(r, i % 2, 1, date, positions);
                     while ((many || sure) && positions && plan.sigma().length < 6) plan = EstimationParity.plan(r, i % 2, 1, date, true);
                     // Orekit fails if two stations of a measurement look for the same one, except for this kind (F278 in docs/UPSTREAM-FINDINGS.md)
-                    if (seeksEarth && plan.kind() != RustMeasurements.Kind.TURN_AROUND_RANGE && plan.turned(moves)) continue;
+                    // and as a part of several, what it takes for this kind changes from run to run (NEW-10)
+                    if (seeksEarth && (together || plan.kind() != RustMeasurements.Kind.TURN_AROUND_RANGE) && plan.turned(moves)) continue;
                     part = new Part(of, plan, null, outlier(r, i));
                 }
                 var m = part.whole(real, earth);
@@ -445,7 +457,7 @@ public final class SeveralEstimationParity {
     /** Iterations, states, root mean square, parameters, covariance, then for each observation the estimate and residuals; not a number if there is no result. */
     static double[] orekit(Case c, List<String> names) {
         List<ObservedMeasurement<?>> all = c.java.apply(false);
-        var estimator = new BatchLSEstimator(c.method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), c.crafts.stream().map(Craft::builder).toArray(PropagatorBuilder[]::new));
+        var estimator = new BatchLSEstimator(c.method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), c.crafts.stream().map(x -> x.builder("")).toArray(PropagatorBuilder[]::new));
         estimator.setParametersConvergenceThreshold(c.threshold);
         estimator.setMaxIterations(30);
         estimator.setMaxEvaluations(50);
@@ -486,6 +498,9 @@ public final class SeveralEstimationParity {
         } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
     }
 
+    /** What a filter ends with that cannot say what the measurement is after the correction. */
+    static final double[] UNSEEN = { };
+
     /** For each measurement: states, parameters, covariance, and then the values as predicted and as corrected by the parts; null where Orekit throws. */
     static Smoothed orekitFilter(Case c, boolean unscented) {
         List<ObservedMeasurement<?>> given = c.java.apply(unscented), all = given.subList(0, c.filtered(unscented));
@@ -496,15 +511,16 @@ public final class SeveralEstimationParity {
         AbstractKalmanEstimator estimator;
         Function<ObservedMeasurement<?>, Propagator[]> step;
         var separate = c.separate == null ? null : provider(c.separate, 0);
+        // Orekit's filters cannot be made if one satellite knows a parameter of the same name that another one looks for, so it has another name there (NEW-9 in docs/UPSTREAM-FINDINGS.md)
         if (unscented) {
             var builder = new UnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, separate);
-            for (int k = 0; k < c.crafts.size(); k++) builder.addPropagationConfiguration(c.crafts.get(k).builder(), provider(c.errors.get(k), c.crafts.get(k).own()));
+            for (int k = 0; k < c.crafts.size(); k++) builder.addPropagationConfiguration(c.crafts.get(k).builder("known " + k + " "), provider(c.errors.get(k), c.crafts.get(k).own()));
             var filter = builder.unscentedTransformProvider(c.spread.alpha() == 0 ? new JulierUnscentedTransform(n, c.spread.kappa()) : new MerweUnscentedTransform(n, c.spread.alpha(), c.spread.beta(), c.spread.kappa())).build();
             estimator = filter;
             step = filter::estimationStep;
         } else {
             var builder = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, separate);
-            for (int k = 0; k < c.crafts.size(); k++) builder.addPropagationConfiguration(c.crafts.get(k).builder(), provider(c.errors.get(k), c.crafts.get(k).own()));
+            for (int k = 0; k < c.crafts.size(); k++) builder.addPropagationConfiguration(c.crafts.get(k).builder("known " + k + " "), provider(c.errors.get(k), c.crafts.get(k).own()));
             var filter = builder.build();
             estimator = filter;
             step = filter::estimationStep;
@@ -527,6 +543,8 @@ public final class SeveralEstimationParity {
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> EstimationParity.join(x.getState().toArray(), EstimationParity.join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
         } catch (OrekitException | MathRuntimeException e) {
+            Set<String> where = Arrays.stream(e.getStackTrace()).map(StackTraceElement::getMethodName).collect(Collectors.toSet());
+            if (where.contains("finalizeEstimation") && where.stream().anyMatch(x -> x.startsWith("estimate") && !x.equals("estimationStep"))) out[(int) Arrays.stream(out).filter(Objects::nonNull).count()] = UNSEEN;
             if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = EstimationParity.LOST;
             return new Smoothed(out, null);
         }
@@ -543,10 +561,17 @@ public final class SeveralEstimationParity {
             Smoothed java = orekitFilter(c, way == 1);
             Filtered rust = RustEstimation.filter(ctx, satellites, c.rust.subList(0, c.observations(size)), c.together(size), way == 1 ? c.spread : null, c.errors, c.separate, true);
             double[][] steps = java.after(), smooth = java.smoothed();
+            boolean unseen = false;
             for (int k = 0, first = 0; k < size && steps[k] != EstimationParity.LOST; first += c.groups.get(k++).parts.size()) {
                 double[][] parts = Arrays.copyOfRange(rust.estimates(), first, first + c.groups.get(k).parts.size());
                 double[] same = EstimationParity.join(rust.after()[k], EstimationParity.join(Arrays.stream(parts).map(p -> Arrays.copyOf(p, 6)).toArray(double[][]::new)), EstimationParity.join(Arrays.stream(parts).map(p -> Arrays.copyOfRange(p, 6, 12)).toArray(double[][]::new)));
                 int m = k;
+                // the port goes on then, but without these values
+                if (steps[k] == UNSEEN) {
+                    EstimationParity.check(counts, way, Double.NaN, Arrays.stream(parts).mapToDouble(p -> p[6]).max().getAsDouble(), text, () -> WAYS[f] + " %d, measurement %d after the correction".formatted(i, m));
+                    unseen = true;
+                    break;
+                }
                 if (steps[k] != null && steps[k].length != same.length) throw new IllegalStateException("case " + i + ": " + steps[k].length + " values, but " + same.length);
                 for (int j = 0; j < same.length; j++) {
                     int value = j;
@@ -555,13 +580,14 @@ public final class SeveralEstimationParity {
             }
             if (steps[size - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;
-            if (steps[size - 1] != EstimationParity.LOST) for (int k = 0; k < rust.smoothed().length; k++) for (int j = 0; j < rust.smoothed()[k].length; j++) {
+            if (steps[size - 1] != EstimationParity.LOST && !unseen) for (int k = 0; k < rust.smoothed().length; k++) for (int j = 0; j < rust.smoothed()[k].length; j++) {
                 int m = k, value = j;
                 EstimationParity.check(counts, 2, smooth == null ? 0 : smooth[k][j], rust.smoothed()[k][j], text, () -> WAYS[f] + " %d, smoothed %d, value %d".formatted(i, m, value));
             }
         }
         List<String> names = new ArrayList<>();
         double[] x = orekit(c, names);
+        satellites = c.fitted();
         Fits fits = RustEstimation.fit(ctx, satellites, c.rust, c.together(c.groups.size()), c.method, c.threshold, 30, 50);
         double[] y = fits.iterations() < 0 ? new double[] {Double.NaN} : EstimationParity.join(new double[] {fits.iterations()}, EstimationParity.join(fits.states()), new double[] {fits.rms()}, fits.parameters(), fits.covariance(), EstimationParity.join(fits.estimates()));
         if (!Double.isNaN(x[0]) && !names.equals(RustEstimation.names(satellites))) { counts[3][1]++; text.append("  fit %d: Orekit names %s, Rust %s%n".formatted(i, names, RustEstimation.names(satellites))); }
