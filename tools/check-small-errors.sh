@@ -632,7 +632,7 @@ try ForceEstimation $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen + x.w
 try ForcePartials $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen + x.with_mass as usize > 9"
 try ForcePartials $m "Triple::<Gradient<3>>::variables(0, x.at.p).0" "Triple::<Gradient<3>>::variables(0, x.at.p + Vector3::PLUS_I.scale(1.0e-9)).0"
 try ForcePartials src/propagation/partials/air.rs "Gradient { v: rho.v, d: from_fn(|i| if i < 3 { rho.d[i] } else { 0.0 }) }" "Gradient { v: rho.v, d: from_fn(|i| if i < 2 { rho.d[i] } else { 0.0 }) }"
-try ForcePartials src/forces/partials/craft.rs "if matches!(self, Self::Sphere { .. }) { 2 } else { 1 }" "2"
+try ForceEstimation src/forces/partials/craft.rs "if matches!(self, Self::Sphere { .. }) { 2 } else { 1 }" "2"
 try ForceEstimation src/propagation/partials/mod.rs "variation.partials.with_mass = true;" ""
 try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
 try ForceEstimation $m "self.vector(x).norm() * flow" "Gradient::constant(self.flow(x.at.date) * flow.signum().abs())"

@@ -127,7 +127,10 @@ public final class ForceEstimationParity {
             // drag and light also depend on the mass, which the propellant of an engine changes
             boolean burns = edged || i % 4 == 3;
             if (burns) kinds = List.of(List.of("drag on a sphere", "drag on panels", "sunlight with other bodies").get(i / 4 % 3), "engine by dates");
-            boolean light = r.nextInt(3) == 0, air = r.nextInt(3) == 0;
+            // two forces that share parameters, of which only one has a drag coefficient: Orekit differentiates the formulas of the air for that one only
+            boolean drags = !edged && i % 12 == 5;
+            if (drags) kinds = List.of("drag on a sphere", "drag on panels");
+            boolean light = r.nextInt(3) == 0, air = r.nextInt(3) == 0 && !drags;
             var burn = r.nextInt(3) > 0 ? null : RustManeuvers.Maneuver.burn(start.shiftedBy(length * uniform(r, 0.1, 0.8)), uniform(r, 60, 600), uniform(r, 1, 10), 300, ManeuverParity.vector(r),
                 RustManeuvers.Law.of(new LofOffset(GCRF, LOFType.TNW)), Control3DVectorCostType.TWO_NORM);
             long seed = r.nextLong(), turned = r.nextLong();
@@ -137,6 +140,7 @@ public final class ForceEstimationParity {
             // Rust does not look for the attraction, nor for factors of the usual sunlight and drag, which their coefficients replace
             List<String> chosen = w.names.choose(r, 6).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR)) && !(air && n.equals(DragSensitive.GLOBAL_DRAG_FACTOR))).limit(1 + r.nextInt(5)).sorted().collect(Collectors.toCollection(ArrayList::new));
             if (burns) w.names.ids.keySet().stream().filter(n -> n.endsWith("flow rate") && !chosen.contains(n)).findFirst().ifPresent(chosen::add);
+            if (drags) Stream.of(DragSensitive.DRAG_COEFFICIENT, DragSensitive.GLOBAL_DRAG_FACTOR).filter(n -> w.names.ids.containsKey(n) && !chosen.contains(n)).forEach(chosen::add);
             chosen.sort(null);
             if (chosen.isEmpty()) { synchronized (bad) { parameters[1]++; } return; }
 
