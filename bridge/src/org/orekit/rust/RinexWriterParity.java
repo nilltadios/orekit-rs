@@ -663,7 +663,8 @@ public final class RinexWriterParity {
             Function<Double, String> f = x -> String.format("%19.12e", x);
             List<String> later = LATER.getOrDefault(c + " " + type, LATER.get(type.equals("FNAV") ? "INAV" : type.equals("D2") ? "D1" : type));
             s.append(indent).append(field(later.getFirst().startsWith("dd") ? 'd' : 'i', 0, 0)).append(fields("dd", 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append('\n');
-            s.append(indent).append(field('d', 0, 0)).append(f.apply(R.nextDouble(0, 0.1))).append(field('d', 0, 0)).append(f.apply(R.nextDouble(5000, 6500))).append('\n');
+            // now and then an orbit outside of the limits of Orekit, which moves it to them after the fourth line, or where the file ends
+            s.append(indent).append(field('d', 0, 0)).append(f.apply(chance(50) ? -0.01 : R.nextDouble(0, 0.1))).append(field('d', 0, 0)).append(f.apply(chance(50) ? 2000 : R.nextDouble(5000, 6500))).append('\n');
             s.append(indent).append(f.apply(seconds)).append(field('d', 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append(field('d', 0, 0)).append('\n');
             s.append(indent).append(f.apply(R.nextDouble(0, 3))).append(field('d', 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append(field('d', 0, 0)).append('\n');
             for (String kinds : later) s.append(indent).append(fields(kinds, week, seconds)).append('\n');
