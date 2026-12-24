@@ -2,6 +2,7 @@
 use super::seen::Seen;
 use crate::attitude::Attitude;
 use crate::frames::Transform;
+use crate::lof::Axes;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::propagation::partials::pointing;
@@ -11,6 +12,11 @@ use std::array::from_fn;
 impl Seen<'_> {
     /// Whether Orekit's derivatives are known here. It goes by a position in the wrong frame for laws that point to the ground from another one (F233).
     pub(crate) fn differentiable(&self, law: &Attitude) -> bool { self.same() || !matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
+
+    /// Whether Orekit cannot differentiate a law there, though it finds the attitude: axes towards the east exactly above a pole.
+    pub(crate) fn over_pole(&self, law: &Attitude, p: Vector3) -> bool {
+        p.x == 0.0 && p.y == 0.0 && self.same() && matches!(law, Attitude::Local(l, _) if matches!(l.axes, Axes::Enu | Axes::Ned))
+    }
 
     /// See [`pointing::turning`].
     pub(crate) fn varied<const N: usize>(&self, law: &Attitude, date: Epoch, p: Vector3, v: Vector3, to_earth: Rotation, moving: bool) -> [Gradient<N>; 4] {
@@ -23,7 +29,9 @@ impl Seen<'_> {
                 pointing::quaternion_of(axes.quaternion(p.0, v.0), |q| first.compose(q, Convention::FrameTransform).compose(*offset, Convention::FrameTransform))
             }
             _ => {
-                let q = self.rotation(law, date, p, v, || to_earth);
+                let turn = || to_earth;
+                // the last digits differ along the equators of bodies
+                let q = if moving { self.rotation_with_rate(law, date, p, v, [&turn; 2]) } else { self.rotation(law, date, p, v, turn) };
                 [q.q0, q.q1, q.q2, q.q3].map(Gradient::constant)
             }
         }

@@ -43,10 +43,16 @@ public final class FreePartialsParity {
     /** All that is compared, if not empty. */
     static String only = "";
 
-    /** With an engine in the attitude of the satellite, which changes with its state, and derivatives by the epoch that Rust knows. */
+    /** With an engine in the attitude of the satellite, which changes with its state or comes from another frame, and derivatives by the epoch that Rust knows. */
     static boolean turned(Craft c) {
-        return !unknown(c, Partials.EPOCH) && !(c.attitude() instanceof org.orekit.attitudes.FrameAlignedProvider)
+        return !unknown(c, Partials.EPOCH) && (!(c.attitude() instanceof org.orekit.attitudes.FrameAlignedProvider) || !c.laws().rust().equals(c.trip().frame().rust()))
             && c.maneuvers().stream().anyMatch(m -> m.burn() != null && m.rust().own() && m.rust().duration() > 1);
+    }
+
+    /** With such an engine that burns for long, also where shadows of any form end, at which matrices need the acceleration on both sides. */
+    static boolean lit(Craft c) {
+        return !unknown(c, Partials.PARAMETERS) && (c.attitude() instanceof BodyCenterPointing || !c.laws().rust().equals(c.trip().frame().rust())) && c.kinds().stream().anyMatch(k -> k.startsWith("sunlight"))
+            && c.maneuvers().stream().anyMatch(m -> m.burn() != null && m.rust().own() && m.rust().duration() > 2000);
     }
 
     static int thrust(int burn) { return -1000 - burn; }
@@ -82,7 +88,10 @@ public final class FreePartialsParity {
     }
 
     static Wanted draw(SplittableRandom r, Craft c) {
-        if (r.nextInt(4) == 0) return new Wanted(Partials.EPOCH, List.of(), new int[0], new AtomicBoolean());
+        return r.nextInt(4) == 0 ? new Wanted(Partials.EPOCH, List.of(), new int[0], new AtomicBoolean()) : columns(r, c);
+    }
+
+    static Wanted columns(SplittableRandom r, Craft c) {
         Names names = names(c);
         List<String> chosen = names.choose(r, r.nextInt(7), c.trip().others());
         return new Wanted(Partials.PARAMETERS, chosen, chosen.stream().mapToInt(n -> names.ids.get(n).id()).toArray(), new AtomicBoolean());
@@ -119,15 +128,15 @@ public final class FreePartialsParity {
         }
         boolean alone = i / 4 % 4 == 2;
         Craft c;
-        boolean engines = ONLY_ENGINES.equals(only);
+        boolean engines = ONLY_ENGINES.equals(only), edges = engines && i / 4 % 2 == 1;
         int k = i / 16 * 4 + i % 4;
         do {
             c = FreeForceParity.craft(w, r, k, alone && !engines);
             // another kind of force at the same place
             if (engines) k += 4;
-        } while (!fits(c) || engines && !turned(c));
+        } while (!fits(c) || engines && !(edges ? lit(c) : turned(c)));
         Craft one = c;
-        Wanted wanted = engines ? new Wanted(Partials.EPOCH, List.of(), new int[0], new AtomicBoolean()) : draw(r, c);
+        Wanted wanted = edges ? columns(r, c) : engines ? new Wanted(Partials.EPOCH, List.of(), new int[0], new AtomicBoolean()) : draw(r, c);
         var job = c.trip().job();
         List<AbsoluteDate> dates = FreeMotionParity.dates(r, job.start(), job.end().durationFrom(job.start()), 4);
         Case done = FreeForceParity.follow(w, c, i, endless, () -> FreeMotionParity.follow(one.trip(), one::prepare,

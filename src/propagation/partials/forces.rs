@@ -60,7 +60,7 @@ pub(super) struct Partials<'a> {
     pub unturned: bool,
     /// Whether attitudes are found with their rates, as Orekit does for derivatives by the date of the start.
     pub whole: bool,
-    /// Whether a satellite was found inside a body that hides the Sun, which ends a propagation in Orekit.
+    /// Whether a satellite was found inside a body that hides the Sun, or an engine's attitude has no derivatives there, which ends a propagation in Orekit.
     pub inside: bool,
     work: HessianWork,
 }
@@ -94,7 +94,7 @@ impl<'a> Partials<'a> {
         let attitude = if model.oriented() { pointing::turning(law, s, ground.spin.rotation, self.whole) } else { [Gradient::ZERO; 4] };
         let x = Varied::<N> { at: s, p: Triple::variables(0, s.p), v: Triple::variables(3, s.v), attitude, parameters: self.parameters, force };
         let Some(Triple(a)) = model.varied(&x, ground, seasons) else { return };
-        self.inside |= s.seen.is_some() && a[0].v.is_nan() && model.ends_inside();
+        self.inside |= s.seen.is_some_and(|seen| a[0].v.is_nan() && model.ends_inside() || model.law().is_some_and(|law| seen.over_pole(law, s.p)));
         for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
         for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }
         if let Force::Engine(e) = model {
@@ -200,6 +200,7 @@ impl Along for Partials<'_> {
     }
 
     fn thrust(&mut self, i: usize, burn: &Burn, s: &Satellite, to_earth: Rotation) {
+        self.inside |= s.seen.is_some_and(|seen| seen.over_pole(&burn.attitude, s.p));
         let mass = s.mass;
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();

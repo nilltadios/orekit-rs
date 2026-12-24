@@ -70,7 +70,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreeEvent && $2 =~ frozen ]] && cases="1600 0 field-of-view,footprint"
   [[ $test == FreePartials ]] && cases=480
   # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
-  [[ $test == FreePartials && $2 =~ burn\.own ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && ($2 =~ burn\.own|if\ moving || $2 =~ p\.y\ == || $2 =~ \+\ plane) ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
   [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == OtherTides ]] && cases=100
@@ -939,11 +939,14 @@ try FreePartials $m "Attitude::Centre(earth) if self.same() && !moving" "Attitud
 try FreePartials $m "|u| q.apply(u + t.translation)" "|u| q.apply(u)"
 try FreePartials $m "(p, v - Triple([" "(p, v + Triple(["
 try FreePartials $m "first.compose(q, Convention::FrameTransform).compose(*offset, Convention::FrameTransform)" "first.compose(q.compose(*offset, Convention::FrameTransform), Convention::FrameTransform)"
+try FreePartials $m "let q = if moving {" "let q = if false {"
+try FreePartials $m "p.x == 0.0 && p.y == 0.0 && self.same()" "false"
 m=src/propagation/partials/forces.rs
 try FreePartials $m "self.whole && burn.own" "self.whole"
 try FreePartials $m "to_earth, self.whole && burn.own)" "to_earth, false)"
-try FreePartials $m "s.seen.is_some() && a[0].v.is_nan() && model.ends_inside()" "false"
+try FreePartials $m "a[0].v.is_nan() && model.ends_inside() ||" ""
 m=src/propagation/partials/mod.rs
+try FreePartials $m "+ watching + plane;" "+ watching;"
 try FreePartials $m "v: if free { v } else {" "v: if false { v } else {"
 try FreePartials $m "Source::Sunlight(_) if free => None," ""
 try FreePartials $m "Some(f) => f.derivative_along(date, &y" "Some(_) => forces.derivative_along(date, &y"

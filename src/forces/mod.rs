@@ -154,6 +154,9 @@ impl Force<'_> {
     /// Whether Orekit refuses positions inside the bodies whose shadows it has.
     pub(crate) fn ends_inside(&self) -> bool { matches!(self, Self::Light(light) if !light.shadow.is_round()) }
 
+    /// Whether it depends on nothing but the position for Orekit (`ForceModel.dependsOnPositionOnly`).
+    pub(crate) fn by_position(&self) -> bool { matches!(self, Self::OnlyJ2 { .. } | Self::Empirical(Empirical { direction: Direction::Inertial(_), .. })) }
+
     /// The attitude laws that it has besides that of the satellite.
     pub(crate) fn law(&self) -> Option<&Attitude> {
         match self {

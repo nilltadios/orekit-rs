@@ -61,6 +61,16 @@ public final class FreeMotionParity {
         return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException e) { return new double[] {1}; } });
     }
 
+    /** Nanoseconds that Orekit and the port have taken since the last output. */
+    private static final java.util.concurrent.atomic.LongAdder[] SPENT = {new java.util.concurrent.atomic.LongAdder(), new java.util.concurrent.atomic.LongAdder()};
+
+    private static double[] timed(int side, Callable<double[]> call) {
+        long from = System.nanoTime();
+        double[] result = orRefusal(call);
+        SPENT[side].add(System.nanoTime() - from);
+        return result;
+    }
+
     static ForceModel model(Trip t, Pull p) {
         return switch (p.kind()) {
             case RESTRICTED -> new CR3BPForceModel(t.system);
@@ -154,7 +164,7 @@ public final class FreeMotionParity {
             // Orekit gives a date, which has fewer digits
             return ThreeBodyParity.flat(job.start().shiftedBy(r.time()).durationFrom(job.start()), Arrays.copyOfRange(r.slope(), 3, 6), r.last(), ThreeBodyParity.flat((Object[]) r.sampled()), same.apply(r));
         };
-        return new Case(job.start() + " for " + job.end().durationFrom(job.start()) + " s in " + t.frame.rust() + " with " + t.motion.pulls(), orRefusal(orekit), orRefusal(rust));
+        return new Case(job.start() + " for " + job.end().durationFrom(job.start()) + " s in " + t.frame.rust() + " with " + t.motion.pulls(), timed(0, orekit), timed(1, rust));
     }
 
     /** Where to stop, or null for a motion within the plane: Orekit looks for its start for ever, and the port refuses it after a while. */
@@ -210,7 +220,10 @@ public final class FreeMotionParity {
     }
 
     static List<Case> run(List<Callable<Case>> cases) {
-        return cases.parallelStream().map(c -> { try { return c.call(); } catch (Exception e) { throw new IllegalStateException(e); } }).toList();
+        List<Case> done = cases.parallelStream().map(c -> { try { return c.call(); } catch (Exception e) { throw new IllegalStateException(e); } }).toList();
+        double orekit = SPENT[0].sumThenReset() * 1e-9, port = SPENT[1].sumThenReset() * 1e-9;
+        System.out.printf("     time of all threads: Orekit %.2f s, the port %.3f s (%.0fx)%n", orekit, port, orekit / port);
+        return done;
     }
 
     static Case shooting(RustContext ctx, SplittableRandom r, Trip t, int arcs, int i) { return shooting(ctx, r, t, p -> { }, arcs, i); }
@@ -258,7 +271,7 @@ public final class FreeMotionParity {
                 throw e;
             }
         };
-        return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), orRefusal(orekit), orRefusal(rust));
+        return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), timed(0, orekit), timed(1, rust));
     }
 
     static double[] result(List<Patch> patches, AbsoluteDate from) {

@@ -97,6 +97,16 @@ impl<'a> Free<'a> {
             })
     }
 
+    /// Whether Orekit cannot differentiate the attitude of the satellite at a position, which it does for all forces but those that go by the position
+    /// alone, and always for derivatives by the date of the start (`whole`).
+    pub(super) fn undifferentiable(&self, p: Vector3, whole: bool) -> bool {
+        let Some(seen) = self.others.seen else { return false };
+        let burns = || self.others.maneuvers.iter().flat_map(|m| &m.burns);
+        let law = self.others.more.map(|m| &m.scene.attitude).or_else(|| burns().find(|b| b.own).map(|b| &b.attitude));
+        law.is_some_and(|law| seen.over_pole(law, p)) && (whole || burns().next().is_some() || self.others.drag.is_some() || self.others.sunlight.is_some() || self.others.relativity
+            || self.pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) || self.others.more.is_some_and(|m| !m.forces.iter().all(Force::by_position)))
+    }
+
     /// Whether detectors can watch this motion.
     pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen)) }
 

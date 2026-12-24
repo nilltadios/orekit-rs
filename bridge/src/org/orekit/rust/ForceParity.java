@@ -203,7 +203,8 @@ public final class ForceParity {
                     all.add(Hiding.moon(size, 0.0012));
                 } else for (int n = r.nextInt(3); n > 0; n--) {
                     boolean near = r.nextInt(4) > 0;
-                    double size = near ? uniform(r, 1.7e6, 1e8) : uniform(r, 6e6, 1e10);
+                    // a satellite of the Moon would mostly be inside a larger one
+                    double size = near ? w.in != null && r.nextInt(3) > 0 ? 1.7374e6 : uniform(r, 1.7e6, 1e8) : uniform(r, 6e6, 1e10);
                     java.addOccultingBody(near ? moon : CelestialBodyFactory.getVenus(), size);
                     all.add(Hiding.sphere(near ? RustEphemeris.Body.MOON : RustEphemeris.Body.VENUS, size));
                 }

@@ -85,7 +85,7 @@ impl<const N: usize> Problem<N> for Variation<'_, '_> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
-        self.motion.left_range |= self.partials.inside;
+        self.motion.left_range |= self.partials.inside || self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole));
         let mut slope = [0.0; N];
         slope[..7].copy_from_slice(&motion);
         let factor = &self.partials.factor;
@@ -156,7 +156,9 @@ impl Motion<'_, '_> {
     /// as in Orekit. The function comes with its derivatives with respect to the position and to time.
     fn crossed(&mut self, event: usize, t: f64, y: &State) -> Option<(f64, Gradient<4>)> {
         let watching = self.watching.as_ref().map_or(0, |w| w.len());
-        let first = self.forces.maneuvers.map_or(0, |m| m.impulses.len()) + watching;
+        // the plane where a motion without a central body ends is none of them
+        let plane = self.free.is_some_and(|f| f.stop.is_some()) as usize;
+        let first = self.forces.maneuvers.map_or(0, |m| m.impulses.len()) + watching + plane;
         let events = Problem::events(self);
         let all: Vec<usize> = (first..events.len()).filter(|&i| match self.source(i - watching) {
             Source::Sunlight(_) => true,
@@ -268,7 +270,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
     fn slope(&mut self, t: f64, y: &[f64; 49]) -> [f64; 49] {
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
-        self.motion.left_range |= self.partials.inside;
+        self.motion.left_range |= self.partials.inside || self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole));
         let mut slope = [0.0; 49];
         slope[..7].copy_from_slice(&motion);
         multiply::<6>(&self.partials.factor, &y[7..], &mut slope[7..]);
