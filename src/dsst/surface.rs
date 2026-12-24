@@ -53,6 +53,8 @@ impl<'a> Surface<'a> {
         if let Some((light, ..)) = &mut self.force.sunlight { (light.area, light.reflection) = (factor * area, coefficient); }
     }
 
+    pub fn undecided(&self) -> bool { self.rule.is_none() }
+
     pub fn rates<T: Pushed>(&mut self, at: &Place<T>) -> [T; 6] {
         let x = at.x;
         let [low, high] = self.limits(at, T::true_longitude(at.longitude, x.k, x.h));
