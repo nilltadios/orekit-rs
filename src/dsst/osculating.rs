@@ -89,15 +89,21 @@ impl<'a> Averaged<'a> {
         let mut points = points.to_vec();
         points.sort_by_key(|p| p.0);
         let mut terms: Vec<(Angle, Vec<Vec<Elements>>)> = Vec::new();
+        let mut dates: Vec<Epoch> = Vec::new();
         for (date, orbit, mass) in &points {
             let state = orbit.state(*mass);
             let x = Auxiliary::of(&state);
             let mut here = self.attraction_terms(*date, &x);
             here.extend(self.surface.iter_mut().map(|s| (Angle::True(3), s.short_period(&x, *date, &state, orbit.longitude(Anomaly::True)))));
             if terms.is_empty() { terms = here.into_iter().map(|(angle, t)| (angle, vec![t])).collect(); }
-                else { for ((_, all), (_, t)) in terms.iter_mut().zip(here) { all.push(t); } }
+                else {
+                    // a step as short as a rounding error has points at the same date, of which the last one counts
+                    let again = dates.pop_if(|d| d == date).is_some();
+                    for ((_, all), (_, t)) in terms.iter_mut().zip(here) { if again { all.pop(); } all.push(t); }
+                }
+            dates.push(*date);
         }
-        ShortPeriods { earth: self.forces.earth, dates: points.iter().map(|p| p.0).collect(), terms }
+        ShortPeriods { earth: self.forces.earth, dates, terms }
     }
 
     /// The terms by the attraction of the bodies, for one force after the other.

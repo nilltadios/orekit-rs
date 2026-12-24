@@ -343,6 +343,7 @@ try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
 try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
 m=src/dsst/zonal.rs
 try MeanElements $m "const TOLERANCE: f64 = 1e-4;" "const TOLERANCE: f64 = 1e-3;"
+try MeanElements src/dsst/osculating.rs "let again = dates.pop_if(|d| d == date).is_some();" "let again = false;"
 try MeanElements $m "u.a + whole * (n + 1) as f64" "u.a + whole * ((n + 1) as f64 * (1.0 + f64::EPSILON))"
 try MeanElements $m "-c1 / 2.0]);
         }

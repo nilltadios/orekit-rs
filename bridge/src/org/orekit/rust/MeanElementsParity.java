@@ -12,6 +12,7 @@ import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.*;
 import org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData;
 import org.orekit.orbits.*;
+import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.propagation.*;
 import org.orekit.propagation.semianalytical.dsst.DSSTPropagator;
 import org.orekit.propagation.semianalytical.dsst.forces.*;
@@ -168,6 +169,43 @@ public final class MeanElementsParity {
         return bad;
     }
 
+    /** Up to an end so close after a step that the last one is as short as a rounding error. */
+    static long shortEnds(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, SplittableRandom r, AbsoluteDate date) {
+        long bad = 0, tiny = 0;
+        for (int i = 0; i < n; i++) {
+            Settings s = set.elements(i % 2 == 0 ? PropagationType.MEAN : PropagationType.OSCULATING, i % 5 == 4 ? PropagationType.MEAN : PropagationType.OSCULATING);
+            Mean m = random(r, date.shiftedBy(1e6 * r.nextDouble()));
+            double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(0.1).getTolerances(orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
+            double span = (i % 3 == 0 ? -1 : 1) * 20 * 86400;
+            Job job = job(r, m, span, tolerances, name);
+            List<Double> steps = new ArrayList<>();
+            double[] want;
+            try {
+                orekit(s, models, job, steps);
+                double end = steps.get(r.nextInt(Math.max(1, steps.size() - 1)));
+                job = new Job(m, m.date().shiftedBy(end + r.nextInt(1, 4) * Math.copySign(Math.ulp(end), span)), tolerances, job.area(), job.reflection(), job.dragArea(), job.dragCoefficient());
+                steps.clear();
+                want = elements(orekit(s, models, job, steps));
+                if (steps.size() > 1 && Math.abs(steps.getLast() - steps.get(steps.size() - 2)) < 1e-6) tiny++;
+            } catch (RuntimeException e) { Arrays.fill(want = new double[6], Double.NaN); }
+            double[] got = RustMeanElements.propagate(ctx, s, List.of(job), List.of()).last()[0];
+            boolean same = true;
+            for (int k = 0; k < 6; k++) if (!MathParity.same(want[k], got[k])) { bad++; same = false; }
+            if (!same) System.out.println("  " + Arrays.toString(m.elements()) + "\n  java " + Arrays.toString(want) + "\n  rust " + Arrays.toString(got));
+        }
+        System.out.printf("%-4s ends just after a step with %s: %,d orbits, %,d with a last step below 1e-6 s, %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, tiny, bad);
+        return bad;
+    }
+
+    /** The orbit at the end, and the ends of the steps in seconds after the start. */
+    static Orbit orekit(Settings s, Function<Job, List<DSSTForceModel>> models, Job j, List<Double> steps) {
+        var p = new DSSTPropagator(new DormandPrince853Integrator(s.minStep(), s.maxStep(), j.tolerances()[0], j.tolerances()[1]), s.wanted());
+        for (var m : models.apply(j)) p.addForceModel(m);
+        p.setInitialState(new SpacecraftState(orbit(j.start())).withMass(j.start().mass()), s.given());
+        p.setStepHandler((OrekitStepInterpolator step) -> steps.add(step.getCurrentState().getDate().durationFrom(j.start().date())));
+        return p.propagate(j.end()).getOrbit();
+    }
+
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 300;
         var data = Setup.orekitData();
@@ -214,6 +252,7 @@ public final class MeanElementsParity {
                 System.out.printf("%-4s rates by %s: %,d orbits (%,d refused, %,d without effect), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, none, zero, bad);
                 failures += conversions(ctx, set, name, models, jobs.subList(0, n / 4));
                 failures += propagations(ctx, set, name, models, Math.max(3, n / 50), r, date);
+                if (Set.of("zonal 6", "tesseral 4x4", "all 8x8").contains(name)) failures += shortEnds(ctx, set, name, models, Math.max(10, n / 15), Seeds.random(5 + name.hashCode()), date);
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
