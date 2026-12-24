@@ -4167,4 +4167,13 @@ try RinexWriter $m "Record::Glonass(nothing(-0.0)" "Record::Glonass(nothing(0.0)
 m=src/gnss/navigation_writer.rs
 try RinexWriter $m "if b.sent.seconds.is_nan() && b.sent.week == 0 {" "if false {"
 try RinexWriter $m ".any(|d| d.0.is_nan())" ".any(|_| false)"
+m=src/gnss/frames.rs
+try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize) << 8"
+try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize & 0x01) << 8"
+try GnssMessage $m "if checksum(frame) == 0 { self.used" "{ self.used"
+try GnssMessage $m "            self.used += 1;" "            self.used += rest.len().min(3);"
+try GnssMessage $m "if first == PREAMBLE {" "if first | 1 == PREAMBLE {"
+try GnssMessage $m "let frame = rest.get(..end + TAIL)?;" "let Some(frame) = rest.get(..end + TAIL) else { self.used += 1; continue };"
+try GnssMessage $m "Some(&frame[HEAD..end])" "Some(&frame[HEAD..end + (end == HEAD) as usize])"
+try GnssMessage src/ffi/gnss_messages.rs "while n < room" "while n + 1 < room"
 exit $missed

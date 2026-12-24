@@ -2393,12 +2393,16 @@ public final class UpstreamFindings {
     }
 
     /** RTCM message of bits, a number for each width. */
-    static org.orekit.gnss.metric.messages.ParsedMessage rtcm(long... widthsAndValues) {
+    static byte[] bits(long... widthsAndValues) {
         StringBuilder bits = new StringBuilder();
         for (int i = 0; i < widthsAndValues.length; i += 2)
             for (int k = (int) widthsAndValues[i] - 1; k >= 0; k--) bits.append(widthsAndValues[i + 1] >>> k & 1);
         byte[] bytes = new byte[bits.length() / 8 + 1];
         for (int i = 0; i < bits.length(); i++) if (bits.charAt(i) == '1') bytes[i / 8] |= (byte) (0x80 >> i % 8);
+        return bytes;
+    }
+
+    static org.orekit.gnss.metric.messages.ParsedMessage rtcm(byte[] bytes) {
         var message = new org.orekit.gnss.metric.parser.ByteArrayEncodedMessage(bytes);
         message.start();
         return new org.orekit.gnss.metric.parser.RtcmMessagesParser(List.of(0), DataContext.getDefault().getTimeScales(), FramesFactory.getGCRF(), FramesFactory.getGCRF()).parse(message, false);
@@ -2406,10 +2410,32 @@ public final class UpstreamFindings {
 
     /** Observations of two satellites on one signal, with rough ranges of 70 and 80 ms. */
     static List<org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmCellData> two(int number, int first, int second, long fineRate) {
+        return ((org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmMessage<?>) rtcm(encoded(number, first, second, fineRate))).getData();
+    }
+
+    static byte[] encoded(int number, int first, int second, long fineRate) {
         // the header, masks, whole milliseconds, the rest of the satellites' fields, and those of the signals
-        var message = rtcm(12, number, 12, 1, 30, 0, 1, 0, 3, 0, 7, 0, 2, 0, 2, 0, 1, 0, 3, 0, 64, 1L << 64 - first | 1L << 64 - second, 32, 1L << 30, 2, 3,
+        return bits(12, number, 12, 1, 30, 0, 1, 0, 3, 0, 7, 0, 2, 0, 2, 0, 1, 0, 3, 0, 64, 1L << 64 - first | 1L << 64 - second, 32, 1L << 30, 2, 3,
             8, 70, 8, 80, 8, 0, 20, 0, 28, 0, 40, 0, 48, 0, 20, 0, 2, 0, 20, 0, 15, fineRate, 15, 0);
-        return ((org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmMessage<?>) message).getData();
+    }
+
+    /** Three frames for Orekit's reader of streams, the second one a frame without a message or with a field without data. The bytes come from this program, not from a caster. */
+    static void streams() {
+        byte[] whole = GnssMessageParity.frame(encoded(1077, 1, 2, 0));
+        Map<String, byte[]> middle = new LinkedHashMap<>();
+        middle.put("a third one like them", whole);
+        middle.put("a frame of length 0 (D3 00 00 47 EA 4B)", GnssMessageParity.frame(new byte[0]));
+        middle.put("one without a fine rate (DF404 = 100000000000000)", GnssMessageParity.frame(encoded(1077, 1, 2, 1 << 14)));
+        middle.forEach((what, frame) -> {
+            var all = new java.io.ByteArrayOutputStream();
+            for (byte[] f : List.of(whole, frame, whole)) all.writeBytes(f);
+            int[] n = {0};
+            var monitor = CannedStream.monitor(all.toByteArray(), most -> most, org.orekit.gnss.metric.ntrip.Type.RTCM, true);
+            monitor.addObserver(0, (mountPoint, message) -> n[0]++);
+            String end = "ends without an exception";
+            try { monitor.run(); } catch (RuntimeException e) { end = "ends with a " + e.getClass().getSimpleName() + " of its thread"; }
+            System.out.println("NEW-1 stream with two RTCM frames and between them " + what + ": " + n[0] + " messages, StreamMonitor.run " + end + ", getException: " + (monitor.getException() == null ? null : monitor.getException().getMessage()));
+        });
     }
 
     static void messages() {
@@ -3988,6 +4014,7 @@ public final class UpstreamFindings {
         processing();
         turns();
         messages();
+        streams();
         subFrames();
         writers();
         earthModels();

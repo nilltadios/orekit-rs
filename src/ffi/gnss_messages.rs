@@ -1,5 +1,6 @@
 //! Messages of receivers and correction services.
 use super::Context;
+use crate::gnss::frames::Frames;
 use crate::gnss::rtcm::{Content, Failure, Header};
 use crate::gnss::{Broadcast, StateMessage};
 use crate::time::{Date, Scale};
@@ -82,6 +83,24 @@ pub unsafe extern "C" fn orekit_rs_gnss_message(ctx: &Context, igs: i32, data: *
     let values = values(number, &content);
     unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len().min(room)); }
     values.len() as i64
+}
+
+/// Finds the frames of RTCM 3 in some bytes, see [`Frames`]. For each, at most `room`, writes where its message starts and how long it is to `places`, and
+/// returns how many there are. `used` says how many bytes are done with; those after them are to be given again, followed by the next ones of the stream.
+/// # Safety
+/// `bytes` must point to `len` bytes, `places` have space for two numbers for each frame, and `used` for one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gnss_frames(bytes: *const u8, len: usize, places: *mut i64, room: usize, used: *mut i64) -> i64 {
+    let mut frames = Frames::new(unsafe { slice::from_raw_parts(bytes, len) });
+    let mut n = 0;
+    while n < room && let Some(message) = frames.next() {
+        // the checksum has 3 bytes
+        let start = frames.used() - 3 - message.len();
+        unsafe { places.add(2 * n).cast::<[i64; 2]>().write([start as i64, message.len() as i64]); }
+        n += 1;
+    }
+    unsafe { *used = frames.used() as i64; }
+    n as i64
 }
 
 /// Reads a subframe of GPS, of 300 bits. Writes all values in the order of `gnss::subframe`, at most 53, and returns how many there are. Returns -1 if
