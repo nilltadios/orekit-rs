@@ -21,10 +21,12 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Estimation ]] && cases=5
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
-  # a thrust that would become negative
-  [[ $test == Estimation && $2 =~ least ]] && cases=12
+  # a thrust or a delay that would become negative, a content above its limit, and delays that are to be found
+  [[ $test == Estimation && $2 =~ least|most|numbers ]] && cases=16
   [[ $test == InitialOrbit ]] && cases=3000
   # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
+  # each in one case of 800
+  [[ $test == Generation && $2 =~ is_nan|next_up|ends.push|increased ]] && cases=400
   [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases=100
@@ -34,8 +36,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == Correction ]] && cases=100
-  # each of the many models is drawn rarely, and a delay by a station below the horizon, which is no number, needs parameters of a clock that are to be found
-  [[ $test == Correction && $2 =~ constant|spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||let\ axes|0\.11 ]] && cases=1000
+  # each of the many models is drawn rarely
+  [[ $test == Correction && $2 =~ spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||0\.11 ]] && cases=1000
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000
@@ -171,12 +173,11 @@ try Correction $m "[(first, (one(now.v, a) / unit).d[0])" "[(first, a)"
 try Correction $m "if medium.has_unknowns() { orbit.by_attraction() } else { orbit }" "orbit"
 try Correction $m "spans.iter().any(|s| s.found.is_some())" "spans.iter().all(|s| s.found.is_some())"
 try Correction $m "day_of_year(&self.earth.utc, date)" "day_of_year(&self.earth.utc, date.shifted(43200.0))"
-try Correction $m "constant(&mut rows[0], 3 + first, chosen >> (first - 3), slope.v);" ""
 try Correction src/measurements/correction/links.rs "chosen >> 3 & 1" "chosen >> 3"
 try Correction $m ".or(spans.first())" ""
 try Correction src/measurements/passage.rs "given.after(self.steps[0])?.after(self.steps[1])" "given.after(self.steps[0] + self.steps[1])"
 try Correction src/ellipsoid/lines.rs "solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at)" "Some(at(0.5))"
-try Correction src/ionosphere/mod.rs "let axes = ToEarth::new(earth, &base).0.inverse();" "let axes = Station::new(earth, base.latitude, base.longitude, base.altitude);"
+try DelayPartials src/ionosphere/mod.rs "let axes = ToEarth::new(earth, &base).0.inverse();" "let axes = Station::new(earth, base.latitude, base.longitude, base.altitude);"
 m=src/ionosphere/klobuchar.rs
 try Correction $m "((turns + number(0.11)) / 0.0137).inverse()" "number(0.0137) / (turns + number(0.11))"
 try Correction $m "number(50400.0)" "number(50400.1)"
@@ -323,6 +324,12 @@ try Tle $m "Anomaly::True).ok_or" "Anomaly::Mean).ok_or"
 try Tle $m "size < 1.0e-9 { -9 }" "size < 1.0e-6 { -6 }"
 try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"
 m=src/measurements/generation.rs
+try Generation src/measurements/generation.rs "to.abs().next_up() - to.abs()" "-1.0"
+try Generation src/measurements/generation.rs ".filter(|v| !v.is_nan())" ""
+try Generation src/propagation/mod.rs "ends.push(o.t);" "ends.push(o.t); ends.sort_by(|a, b| if forward { a.total_cmp(b) } else { b.total_cmp(a) });"
+try Generation src/events/watching.rs "        self.increased.push(increasing);
+        let (date, increasing) = self.live[k].told(self.start.shifted(t), increasing);" "        let (date, increasing) = self.live[k].told(self.start.shifted(t), increasing);
+        self.increased.push(increasing);"
 try Generation $m "period * if n - down < 0.5 { down } else { down + 1.0 } - t" "period * n.round_ties_even() - t"
 try Generation $m "if sign * start.since(last) <= step =>" "if sign * start.since(last) < 0.5 * step =>"
 try Generation $m "let way = if end.since(start) > 0.0 { 1 } else { -1 };" "let way = if end.since(start) >= 0.0 { 1 } else { -1 };"

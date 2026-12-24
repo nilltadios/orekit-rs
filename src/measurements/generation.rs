@@ -224,15 +224,16 @@ fn course(scene: &Scene, mover: &Mover, number: usize, all: &[Series], end: Epoc
     }).collect();
     let (mut watching, mut ends) = (watch()?, Vec::new());
     propagate_in_steps(forces, Variables::Cartesian, *start, state, end, steps, &[], |_, _, _| (), Some(&mut watching), Some(&mut ends)).map_err(|e| Unmade::Propagation(number, e))?;
-    for &(i, date, change) in &watching.found {
-        if change == Change::Stopped { return Err(Unmade::Detector); }
+    if watching.found.iter().any(|f| f.2 == Change::Stopped) { return Err(Unmade::Detector); }
+    for (&(i, date, _), &increasing) in watching.found.iter().zip(&watching.increased) {
         // what holds on the far side of the event
-        feasible[i].1.changes.push((date, (change == Change::Increasing) == (own[i].1 == forward)));
+        feasible[i].1.changes.push((date, increasing == (own[i].1 == forward)));
     }
     Ok(Course { ends: ends.into_iter().map(|t| start.shifted(t)).collect(), feasible })
 }
 
 /// The steps in which `PropagatorsParallelizer` goes through several propagations: each ends where the first of them ends its step, and there is one without length for each of the others that end there too.
+/// The dates are those of the first satellite: where its own step is no longer than a rounding error, Hipparchus takes the end of that for both.
 fn common_steps(ends: &[&[Epoch]], start: Epoch, forward: bool) -> Vec<(Epoch, Epoch)> {
     let (mut at, mut done) = (vec![0; ends.len()], vec![false; ends.len()]);
     let (mut steps, mut previous) = (Vec::new(), start);
@@ -241,7 +242,9 @@ fn common_steps(ends: &[&[Epoch]], start: Epoch, forward: bool) -> Vec<(Epoch, E
         let mut next = 0;
         for i in 1..ends.len() { let (a, b) = (ends[next][at[next]], ends[i][at[i]]); if if forward { b < a } else { b > a } { next = i; } }
         let end = ends[next][at[next]];
-        steps.push((previous, end));
+        let (own, seconds) = (ends[0][at[0]], |d: Epoch| d.since(start));
+        let (from, to) = (seconds(if at[0] == 0 { start } else { ends[0][at[0] - 1] }), seconds(own));
+        steps.push(if (to - from).abs() <= to.abs().next_up() - to.abs() { (own, own) } else { (previous, end) });
         if done[next] { return steps; }
         if at[next] + 1 < ends[next].len() { at[next] += 1; } else { done[next] = true; }
         previous = end;
@@ -281,7 +284,8 @@ fn left(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite, date: Epo
 fn value(earth: &Earth, (sight, corrections): &(Sight, &[Correction]), at: impl Fn(usize) -> Option<Satellite>, date: Epoch) -> Option<Vec<f64>> {
     Some(match sight {
         Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
-        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections)?],
+        // satellites that Orekit confuses can be at one place, and there is no direction to itself
+        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).filter(|v| !v.is_nan())?],
     })
 }
 

@@ -81,6 +81,8 @@ public final class EstimationParity {
             int k = name.charAt(name.length() - 1) - '0';
             scale = delay ? 0.1 : 8;
             truth = delay ? k == 3 ? 0.01 : 2.4 + 0.4 * x : k == 3 ? 999 : k == 2 ? 1 : 50 + 90 * x;
+            // fewer measurements show these
+            often *= 2.5;
         } else if (name.startsWith("ambiguity")) { scale = 10; truth = Math.rint(1e6 * x); often *= 2; }
         else if (name.contains("offset")) { scale = 1; truth = 50 * x; }
         else if (name.endsWith("bias")) { scale = 1e-7; truth = 1e-3 * x; }
