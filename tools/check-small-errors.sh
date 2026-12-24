@@ -26,6 +26,8 @@ try() { # test, file, text to replace (must occur once), new text
   # only an attitude of the impulse itself on an orbit made from a position and velocity shows it
   [[ $test == Impulse && $2 =~ shifted\(0.0\)|facing|"if to =="|angle\(kind\) ]] && cases=1500
   [[ $test == Effects ]] && cases=300
+  # the last digit of a product shows only after a large change
+  [[ $test == Effects && $2 =~ "sin * cos" ]] && cases=1200
   [[ $test == FlightMatrices ]] && cases=150
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return

@@ -39,7 +39,7 @@ public final class EffectsParity {
 
     static SmallImpulse impulse(SplittableRandom r, SpacecraftState s, boolean calm) {
         OrbitParamsType type = r.nextBoolean() ? null : List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL, OrbitParamsType.CARTESIAN).get(r.nextInt(4));
-        return new SmallImpulse(s, type, r.nextInt(20) == 0 ? Vector3D.ZERO : StateChangeParity.kick(r, Math.pow(10, -6 + (calm ? 5 : 7) * r.nextDouble())), 50 + 400 * r.nextDouble());
+        return new SmallImpulse(s, type, r.nextInt(20) == 0 ? Vector3D.ZERO : StateChangeParity.kick(r, Math.pow(10, -6 + (calm ? 5 : 9) * r.nextDouble())), 50 + 400 * r.nextDouble());
     }
 
     static SmallManeuverAnalyticalModel java(SmallImpulse e) {
@@ -55,7 +55,9 @@ public final class EffectsParity {
         SmallImpulse impulse = impulse(r, at, calm);
         int how = r.nextInt(4);
         boolean before = r.nextInt(3) == 0;
-        double mu = r.nextBoolean() ? StateChangeParity.MU : Constants.WGS84_EARTH_MU, j2 = r.nextInt(4) == 0 ? -Math.pow(10, -4 + 4 * r.nextDouble()) : -StateChangeParity.C[0];
+        // a strong flattening turns the orbit by whole radians, which shows the last digit of its rates
+        double mu = r.nextBoolean() ? StateChangeParity.MU : Constants.WGS84_EARTH_MU,
+            j2 = r.nextInt(how == 2 ? 2 : 4) == 0 ? -Math.pow(10, (how == 2 ? -1 : -4) + (how == 2 ? 1 : 4) * r.nextDouble()) : -StateChangeParity.C[0];
         Orbit with = how == 2 ? orbit(r, at) : null;
         SmallEffect rust = how < 2 ? impulse : new Drift(at, how == 2 ? null : impulse, with, before, StateChangeParity.RADIUS, mu, j2);
         AdapterPropagator.DifferentialEffect java = null;
