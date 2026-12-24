@@ -3258,6 +3258,7 @@ public final class UpstreamFindings {
         frames();
         estimation();
         filterWithFixedCoordinates();
+        meanFilters();
         gooding();
         collision();
         resonance();
