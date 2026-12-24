@@ -6,22 +6,34 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
-trap 'git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 checked= only=${1:-} part=${2:-}
+trap 'rm -f "$output"; git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
+missed=0 checked= whole= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then; where Rust panics, it ends with 134, and
 # with something else after an exception
+output=$(mktemp)
 run() {
-  result=$(JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]})
-  case $? in 0) ;; 137) result="DOES NOT END, FAILED" ;; 134) result="CRASHES, FAILED" ;; *) [[ $result =~ (DIFFER|FAILED)$ ]] || result="STOPS WITH AN EXCEPTION, FAILED" ;; esac
+  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" >"$output" 2>&1 &
+  local java=$!
+  # the first part that differs is enough
+  while sleep 0.2 && kill -0 $java 2>/dev/null; do
+    if grep -q '^FAIL.' "$output"; then { kill -9 $java; wait $java; } 2>/dev/null; result="$(grep -m1 '^FAIL' "$output" | cut -c1-160), VALUES DIFFER"; return; fi
+  done
+  wait $java 2>/dev/null
+  local status=$?
+  result=$(tail -1 "$output")
+  case $status in 0) ;; 137) result="DOES NOT END, FAILED" ;; 134) result="CRASHES, FAILED" ;; *) [[ $result =~ (DIFFER|FAILED)$ ]] || result="STOPS WITH AN EXCEPTION, FAILED" ;; esac
 }
 compare() { # test, cases and perhaps the only one of them to run; true if something differs
   # orbit determination takes long: with all forces only if two-body motion shows nothing, and many cases only if few show nothing
   if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
   if [[ $1 == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
   local test=$1; shift
+  if few_first $test "$*"; then run ${test}Parity $sixth; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
   run ${test}Parity "$@"
   [[ $result =~ (DIFFER|FAILED)$ ]]
 }
+# a sixth of the cases shows most errors; not where it fails without an error too, or where one case is chosen
+few_first() { [[ $1 != Generation && $whole != *" $1:$2 "* && $2 =~ ^([0-9]+)(\ .*)?$ ]] && ((BASH_REMATCH[1] >= 30)) && sixth=$((BASH_REMATCH[1] / 6))${BASH_REMATCH[2]}; }
 try() { # test, file, text to replace (must occur once), new text
   local test=$1 cases=200; shift
   [[ $test == Estimation ]] && cases=5
@@ -142,6 +154,7 @@ try() { # test, file, text to replace (must occur once), new text
     run ${test}Parity $cases
     [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
     if [[ $test == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }; fi
+    if few_first $test "$cases"; then run ${test}Parity $sixth; [[ $result == *IDENTICAL* ]] || whole+=" $test:$cases "; fi
   fi
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
@@ -151,7 +164,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif compare $test "$cases"; then echo "CAUGHT $test, $result | $1: $3"
+  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
