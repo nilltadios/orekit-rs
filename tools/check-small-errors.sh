@@ -584,8 +584,7 @@ try MeanBatch src/measurements.rs "(extra.scale(dt * dt / 2.0) + p, extra.scale(
 m=src/estimation/mean_batch.rs
 try MeanBatch $m ".filter(|&&dt| dt != 0.0)" ""
 try MeanBatch src/estimation/batch.rs "{ 0.0 - r }" "{ -r }"
-few="62 sunlight with parameters"
-try MeanBatch src/estimation/batch.rs "(sum / self.used as f64)" "(sum / rows.iter().filter(|r| !left_out[r.0]).count() as f64)"
+try Estimation src/estimation/batch.rs "(sum / self.used as f64)" "(sum / rows.iter().filter(|r| !left_out[r.0]).count() as f64)"
 few="40 sunlight,all 6x6"
 try MeanBatch $m "self.averaged.take()" "None"
 try MeanBatch src/dsst/follow.rs "given = kind;" ""
