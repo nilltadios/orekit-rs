@@ -11,8 +11,9 @@ missed=0 checked= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then
 run() { result=$(JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" 2>&1 | tail -1; exit ${PIPESTATUS[0]}); [ $? = 137 ] && result="DOES NOT END, FAILED"; }
 compare() { # test, cases; true if something differs
-  # orbit determination takes long: with all forces only if two-body motion shows nothing
+  # orbit determination takes long: with all forces only if two-body motion shows nothing, and many cases only if few show nothing
   if [[ $1 == Estimation ]]; then run EstimationParity $2 1; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
+  if [[ $1 == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result =~ (DIFFER|FAILED)$ ]] && return; fi
   run ${1}Parity $2
   [[ $result =~ (DIFFER|FAILED)$ ]]
 }
@@ -65,6 +66,7 @@ try() { # test, file, text to replace (must occur once), new text
     SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1
     run ${test}Parity $cases
     [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
+    if [[ $test == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }; fi
   fi
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
