@@ -316,7 +316,7 @@ m=src/dsst/hansen.rs
 try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs
 try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
-try MeanElements src/math/polynomial.rs "slope * x + value" "linear_combination([slope, value], [x, 1.0])"
+try MeanElements src/math/polynomial.rs "slope * x + value" "T::combine([slope, value], [x, T::constant(1.0)])"
 try MeanElements src/dsst.rs "(x.q * x.q + x.p * x.p).sqrt().atan()" "((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON)).atan()"
 m=src/tle/generation.rs
 try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
