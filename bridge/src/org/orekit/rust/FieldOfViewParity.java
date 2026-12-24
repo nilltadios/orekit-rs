@@ -185,7 +185,8 @@ public final class FieldOfViewParity {
         compare("regular polygons", n, r.split(), FieldOfViewParity::regular);
         compare("double dihedra", n, r.split(), FieldOfViewParity::dihedra);
         compare("any region", n, r.split(), FieldOfViewParity::region);
-        speed(r);
+        // the footprints have different lengths otherwise
+        if (BodyFramesParity.failures == 0) speed(r);
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
     }
 }
