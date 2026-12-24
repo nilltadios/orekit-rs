@@ -466,6 +466,9 @@ public final class SeveralEstimationParity {
         estimator.setMaxIterations(30);
         estimator.setMaxEvaluations(50);
         for (var m : all) estimator.addMeasurement(m);
+        // Orekit keeps the estimates of the last orbits it tried only, which a method may have rejected
+        List<Map.Entry<double[], Map<ObservedMeasurement<?>, EstimatedMeasurement<?>>>> tried = new ArrayList<>();
+        estimator.setObserver((iterations, evaluations, orbits, orbital, propagation, measurement, provider, evaluation) -> tried.add(Map.entry(evaluation.getPoint().toArray(), new IdentityHashMap<>(estimator.getLastEstimations()))));
         try {
             double[] states = states(estimator.estimate());
             var drivers = List.of(estimator.getOrbitalParametersDrivers(true), estimator.getPropagationParametersDrivers(true), estimator.getMeasurementsParametersDrivers(true));
@@ -480,25 +483,17 @@ public final class SeveralEstimationParity {
             try { covariance = EstimationParity.join(estimator.getPhysicalCovariances(1e-11).getData()); } catch (OrekitException e) { }
             double[] out = EstimationParity.join(new double[] {estimator.getIterationsCount()}, states, new double[] {estimator.getOptimum().getRMS()}, parameters.stream().mapToDouble(x -> x).toArray(), covariance);
 
-            // Orekit keeps the estimates of the last orbits it tried, which a method may have rejected; only those of the result are compared
-            double[] residuals = estimator.getOptimum().getResiduals().toArray();
-            var estimated = estimator.getLastEstimations();
+            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), point)).findFirst().orElseThrow().getValue();
             List<double[]> rows = new ArrayList<>();
-            List<Double> tried = new ArrayList<>();
             for (int g = 0; g < all.size(); g++) {
                 var m = all.get(g);
                 boolean out0 = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED;
                 double[] value = estimated.get(m).getEstimatedValue(), rest = new double[value.length];
-                for (int j = 0; j < value.length; j++) {
-                    rest[j] = out0 ? Double.NaN : m.getBaseWeight()[j] * (value[j] - m.getObservedValue()[j]) / m.getTheoreticalStandardDeviation()[j];
-                    tried.add(out0 ? 0 : 0 - rest[j]);
-                }
+                for (int j = 0; j < value.length; j++) rest[j] = out0 ? Double.NaN : m.getBaseWeight()[j] * (value[j] - m.getObservedValue()[j]) / m.getTheoreticalStandardDeviation()[j];
                 double[] a = parts(c.groups.get(g), value), b = parts(c.groups.get(g), rest);
                 for (int p = 0; p < a.length; p += 6) { rows.add(Arrays.copyOfRange(a, p, p + 6)); rows.add(Arrays.copyOfRange(b, p, p + 6)); }
             }
-            double[] same = tried.stream().mapToDouble(x -> x).sorted().toArray();
-            Arrays.sort(residuals);
-            return Arrays.equals(residuals, same) ? EstimationParity.join(out, EstimationParity.join(rows.toArray(double[][]::new))) : out;
+            return EstimationParity.join(out, EstimationParity.join(rows.toArray(double[][]::new)));
         } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
     }
 
