@@ -85,8 +85,9 @@ public final class MeanBatchParity {
         List<Plan> plans = new ArrayList<>();
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
-            // and in some cases the first one second after the date of the orbit, where Orekit then begins
+            // and in some cases the first one second after the date of the orbit, where Orekit then begins, or an attosecond later, which leaves a step whose points have the same dates
             AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date() : truth.date().shiftedBy(equal ? (2 * side + 1) * (four * (k == 0 ? 1 : 1 + when[k]) + 1) : k == 0 && i % 9 == 3 ? 1 : span * (side + when[k]));
+            if (k == 0 && i % 18 == 12 && !equal) date = date.shiftedBy(TimeOffset.ATTOSECOND);
             Plan any = EstimationParity.plan(r, i, k, date, positions);
             // where a satellite is closest its range hardly changes, and the last digits of the correction for its clock show
             Plan plan = i % 9 == 7 && any.kind() == RustMeasurements.Kind.RANGE_RATE ? closest(any, last.shiftedBy(-10), x -> x.whole(truly, world.earth(), number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(x.date())}).getEstimatedValue()[0]) : any;
