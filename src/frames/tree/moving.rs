@@ -86,7 +86,7 @@ impl<P: Path> Provider for Centered<P> {
         let [p, v, a] = self.mover.state(tree, self.parent, date);
         // Orekit stops where there is no motion, even if only the axes are wanted
         let turn = if v.x.is_nan() { Motion::uniform(Rotation::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN), UNKNOWN) } else { FullTransform::IDENTITY.turn };
-        FullTransform { turn, translation: -p, velocity: -v, acceleration: -a, ..FullTransform::IDENTITY }
+        FullTransform { turn, translation: -p, velocity: -v, acceleration: -a }
     }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
         StaticTransform { translation: -tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date)), rotation: Rotation::IDENTITY }

@@ -4185,7 +4185,7 @@ try FrameTree $m "Provider for Between<P> {
 try FrameTree $m "Provider for Continued<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {" "Provider for Continued<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { if true { return self.raw.full(tree, date); }"
-try FrameTree $m "translation: -p, velocity: -v, acceleration: -a, ..FullTransform" "translation: -p, velocity: -v, ..FullTransform"
+try FrameTree $m "FullTransform { turn, translation: -p, velocity: -v, acceleration: -a }" "FullTransform { turn, translation: -p, velocity: -v, acceleration: Vector3::ZERO }"
 try FrameTree $m "tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date))" "self.mover.state(tree, self.parent, date)[0]"
 try FrameTree $m "if self.axes.inertial { still } else" ""
 try FrameTree $m "tree.transform::<Transform>(self.parent, self.axes, date).spin.into()" "Transform::from(tree.transform::<FullTransform>(self.parent, self.axes, date)).spin.into()"
