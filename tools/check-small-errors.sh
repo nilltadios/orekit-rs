@@ -4200,7 +4200,7 @@ m=src/frames/tree/states.rs
 try FrameTree $m "if from == to { p } else" ""
 try FrameTree $m "if from == to { (p, v) } else" ""
 try FrameTree $m "if from == to { state } else" ""
-try FrameTree $m "!self.is_inertial(to)" "!self.is_inertial(from)"
+try FrameTree $m "[from, to].into_iter()" "[from].into_iter()"
 try FrameTree $m "if orbit.forced { self.state" "if true { self.state"
 try FrameTree $m "[p, v, Vector3::ZERO]" "[p, v, a]"
 try FrameTree $m ".filter(|_| new.variables != orbit.variables)" ""

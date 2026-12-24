@@ -1,5 +1,11 @@
 use super::*;
+use crate::ellipsoid::Ellipsoid;
+use crate::frames::{Conditions, Grid, Interpolating};
+use crate::ground::Station;
+use crate::lof::Lof;
 use crate::math::Vector3;
+use crate::orbits::Orbit;
+use crate::propagation::Variables;
 
 fn utc() -> Utc { Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap() }
 
@@ -29,4 +35,34 @@ fn a_transform_and_the_one_back_cancel() {
     let p = Vector3::new(7e6, -1e6, 2e6);
     assert!((back.position(there.position(p)) - p).norm() < 1e-8);
     assert_eq!(tree.transform::<Transform>(camera, camera, Epoch::J2000), Transform::IDENTITY);
+}
+
+#[test]
+fn what_hangs_on_moving_things() {
+    let mut tree = Tree::new(&utc());
+    let itrf = tree.uncorrected(Conventions::Iers2010, EarthFrame::Itrf);
+    let station = tree.station(itrf, &Station::new(&Ellipsoid::WGS84, 0.7, 0.3, 100.0), "station");
+    let orbit = Orbit::from_motion(Variables::Cartesian, Vector3::new(7e6, 0.0, 0.0), Vector3::new(0.0, 5300.0, 5300.0), Vector3::ZERO, 3.986004415e14).unwrap();
+    let ship = tree.orbital(Tree::GCRF, Lof::from_name("LVLH_CCSDS").unwrap(), on_orbit(Tree::GCRF, orbit, Epoch::J2000), "ship");
+    let date = Epoch::J2000.shifted(1000.0);
+    // the center of the Earth is straight below both
+    let seen = tree.tracking(station, itrf, date, Vector3::ZERO);
+    assert!(seen.elevation < -1.56 && (seen.range - 6.37e6).abs() < 1e4);
+    let center = tree.position(Tree::GCRF, ship, date, Vector3::ZERO);
+    assert!((center - Vector3::new(0.0, 0.0, orbit.shifted(1000.0).unwrap().position.norm())).norm() < 1e-6);
+    assert_eq!(tree.orbit(&orbit, itrf, Tree::GCRF, date).unwrap_err().to_string(), tree.orbit(&orbit, Tree::GCRF, itrf, date).unwrap_err().to_string());
+    let teme = tree.teme();
+    let back = tree.orbit(&tree.orbit(&orbit, Tree::GCRF, teme, date).unwrap(), teme, Tree::GCRF, date).unwrap();
+    assert!((back.position - orbit.position).norm() < 1e-7);
+}
+
+#[test]
+fn a_frame_that_does_not_move_can_be_interpolated() {
+    let mut tree = Tree::new(&utc());
+    let shift = FullTransform { translation: Vector3::new(1.0, 2.0, 3.0), ..FullTransform::IDENTITY };
+    let fixed = tree.fixed(Tree::GCRF, shift, "fixed", true);
+    let grid = Grid { step: 60.0, series: 1, span: 1e5, gap: 1e4 };
+    let between = tree.hang(Tree::GCRF, Hanging::interpolated(fixed, Interpolating::new(4, Conditions::VALUES, grid).unwrap()), "between", true);
+    let p = tree.position(Tree::GCRF, between, Epoch::J2000.shifted(1234.5), Vector3::ZERO);
+    assert!((p - shift.translation).norm() < 1e-12);
 }

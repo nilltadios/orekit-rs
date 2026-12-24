@@ -24,8 +24,9 @@ impl Tree<'_> {
 
     /// An orbit with the same kind of elements in another inertial frame: the counterpart of `Orbit.inFrame`. As in Orekit the new one is made from
     /// position and velocity, even in the same frame, and has an acceleration of its own only if other forces than the central attraction act.
+    /// Both frames must be inertial.
     pub fn orbit(&self, orbit: &Orbit, from: Frame, to: Frame, date: Epoch) -> Result<Orbit, FrameError> {
-        if !self.is_inertial(to) { return Err(FrameError::NotInertial(self.name(to).into())); }
+        if let Some(turning) = [from, to].into_iter().find(|&f| !self.is_inertial(f)) { return Err(FrameError::NotInertial(self.name(turning).into())); }
         let moved = || {
             let (p, v, a) = (orbit.position, orbit.velocity, orbit.acceleration()?);
             let [p, v, a] = if orbit.forced { self.state(from, to, date, [p, v, a]) } else {
