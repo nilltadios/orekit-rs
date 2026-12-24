@@ -24,6 +24,8 @@ pub(crate) struct Varied<'a, const N: usize> {
     pub parameters: &'a [Parameter],
     /// The number of the force.
     pub force: usize,
+    /// Whether Orekit has derivatives by the mass too, as in orbit determination.
+    pub with_mass: bool,
 }
 
 impl<const N: usize> Varied<'_, N> {
@@ -95,7 +97,14 @@ impl Force<'_> {
             Self::Engine(e) => e.varied(x, earth),
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let fixed = ground.spin.position(x.at.p);
-                let rho = air::density(|p| atmosphere.density(ground.earth, ellipsoid, x.at.date, p, &ground.spin, seasons), fixed, &ground.spin);
+                // Orekit takes the state for the variables only if there are at most 8, and differentiates the formulas of the air otherwise (F226 in docs/UPSTREAM-FINDINGS.md)
+                let chosen: usize = hull.values().enumerate().map(|(span, h)| h.chosen(x, span)).sum();
+                let rho = if 6 + chosen + x.with_mass as usize > 8 {
+                    let place = Triple::<Gradient<3>>::variables(0, x.at.p).0;
+                    air::widened(atmosphere.density_with_derivatives_in_gcrf(ground.earth, ellipsoid, x.at.date.into(), place, &ground.spin, seasons))
+                } else {
+                    air::density(|p| atmosphere.density(ground.earth, ellipsoid, x.at.date, p, &ground.spin, seasons), fixed, &ground.spin)
+                };
                 hull.at(x.at.date).varied(x, hull.number(x.at.date), rho, air::wind(fixed, x.at.v, &ground.spin))
             }
         })
@@ -119,13 +128,11 @@ impl Force<'_> {
     }
 
     /// Whether Orekit's derivatives of this force are known here. Not where its shadows turn with the Moon, nor for engines started by something
-    /// else than dates, nor for more than two parameters of the drag: Orekit takes the change of the density from another formula then (F226 in
-    /// docs/UPSTREAM-FINDINGS.md). If it has derivatives by the `mass` too, as in orbit determination, it does so for more than one.
-    pub(crate) fn differentiable(&self, number: usize, parameters: &[Parameter], mass: bool) -> bool {
+    /// else than dates.
+    pub(crate) fn differentiable(&self) -> bool {
         match self {
             Self::Light(Light { shadow: Shadow::Limbs(all), .. }) => all.iter().all(|h| h.place != Place::Moon),
             Self::Engine(e) => e.detectors.iter().all(|d| of_dates(&d.measure)),
-            Self::Air { .. } => self.adjustable(number).iter().filter(|a| parameters.contains(&a.parameter)).count() + (mass as usize) < 3,
             _ => true,
         }
     }

@@ -116,8 +116,7 @@ public final class RustPropagation {
     }
 
     /** Rust gives no derivatives that differ from Orekit's. */
-    static final String NO_DERIVATIVES = "Orekit's derivatives of these forces are not known here: they have shadows that turn with the Moon, engines that events start, or more than two parameters "
-        + "of the drag of one force (one in a fit or an extended filter), for which Orekit computes the density in another way";
+    static final String NO_DERIVATIVES = "Orekit's derivatives of these forces are not known here: they have shadows that turn with the Moon, or engines that events start";
 
     /** What runs the propagations. Its result is negative if it refuses the settings (-1), the manoeuvres (-2), the parameters (-3), the forces (-4) or their derivatives (-5). */
     interface Call { long run(MemorySegment settings, long n, MemorySegment jobs, long m, MemorySegment epochs, MemorySegment out, MemorySegment calls) throws Throwable; }

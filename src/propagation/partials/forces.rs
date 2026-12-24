@@ -58,11 +58,13 @@ pub(super) struct Partials<'a> {
     /// Whether the shadow of the Earth is taken as if the inertial position of the satellite were Earth-fixed, which Orekit does for derivatives
     /// of an `AbsolutePVCoordinates` (F233).
     pub unturned: bool,
+    /// Whether Orekit has derivatives by the mass too, as in orbit determination.
+    pub with_mass: bool,
     work: HessianWork,
 }
 
 impl<'a> Partials<'a> {
-    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], epoch: [0.0; 3], unturned, work: HessianWork::default() } }
+    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], epoch: [0.0; 3], unturned, with_mass: false, work: HessianWork::default() } }
 
     pub fn reset(&mut self) {
         self.factor = [[0.0; 6]; 3];
@@ -86,7 +88,7 @@ impl<'a> Partials<'a> {
     fn add_varied<const N: usize>(&mut self, force: usize, model: &Force, s: &Satellite, law: &Attitude, ground: &Ground, seasons: &mut Seasons) {
         let whole = self.parameters.contains(&Parameter::Epoch);
         let attitude = if model.oriented() { pointing::attitude(law, s.p, s.v, ground.spin.rotation, whole) } else { [Gradient::ZERO; 4] };
-        let x = Varied::<N> { at: s, p: Triple::variables(0, s.p), v: Triple::variables(3, s.v), attitude, parameters: self.parameters, force };
+        let x = Varied::<N> { at: s, p: Triple::variables(0, s.p), v: Triple::variables(3, s.v), attitude, parameters: self.parameters, force, with_mass: self.with_mass };
         let Some(Triple(a)) = model.varied(&x, ground, seasons) else { return };
         for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
         for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }

@@ -11,7 +11,7 @@ use forces::Partials;
 use super::{integrate, Action, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
 use crate::events::Watching;
-use crate::forces::{Force, Ground, Satellite};
+use crate::forces::{Force, Ground, More, Satellite};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
@@ -251,10 +251,8 @@ impl Forces<'_> {
         Some(Sunlight::switch(k, &light.angles_of(satellite.seen_in(&spin), Triple::moving(sun, [Vector3::ZERO; 3], moving).seen_in(&spin))))
     }
 
-    /// Whether Orekit's derivatives with respect to these parameters, and to the mass if it has them, are known here.
-    fn differentiable(&self, parameters: &[Parameter], mass: bool) -> bool {
-        self.more.is_none_or(|more| more.differentiable(parameters, mass))
-    }
+    /// Whether Orekit's derivatives are known here.
+    fn differentiable(&self) -> bool { self.more.is_none_or(More::differentiable) }
 }
 
 /// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.
@@ -306,7 +304,7 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &'a [Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
-    if !forces.differentiable(parameters, false) { return Err(Failure::NoDerivatives); }
+    if !forces.differentiable() { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
@@ -373,12 +371,13 @@ impl<'a, const N: usize> Course<'a, N> {
     fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
         let start = self.date;
         if start == end { return Ok(()); }
-        if !self.forces.differentiable(self.parameters, true) { return Err(Failure::NoDerivatives); }
+        if !self.forces.differentiable() { return Err(Failure::NoDerivatives); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let mut motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
         motion.begin(orbit(&self.y));
         let mut variation = Variation::new(motion, self.parameters);
+        variation.partials.with_mass = true;
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
             let slope = slope();

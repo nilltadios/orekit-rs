@@ -15,6 +15,9 @@ pub(crate) fn density<const N: usize>(mut at: impl FnMut(Vector3) -> f64, fixed:
     rho
 }
 
+/// Density that depends on the position only, for more variables of which the position is the first.
+pub(crate) fn widened<const N: usize>(rho: Gradient<3>) -> Gradient<N> { Gradient { v: rho.v, d: from_fn(|i| if i < 3 { rho.d[i] } else { 0.0 }) } }
+
 /// Velocity of the air past a satellite, see [`crate::atmosphere::wind`]. It is linear in the position, since the air turns with the Earth.
 pub(crate) fn wind<const N: usize>(fixed: Vector3, v: Vector3, spin: &Spin) -> Triple<Gradient<N>> {
     let back = spin.inverse();

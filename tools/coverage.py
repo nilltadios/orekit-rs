@@ -93,7 +93,7 @@ forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 Thir
   OceanTides OceanTidesField SingleBodyAbsoluteAttraction=.7 SingleBodyRelativeAttraction=.7
 forces/gravity/potential: ICGEMFormatReader SHMFormatReader Normalizer Unnormalizer GRGSFormatReader EGMFormatReader SHAFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
-forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.3 TimeSpanDragForce=.4
+forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.5 TimeSpanDragForce=.4
 forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.5 ConicallyShadowedLightFluxModel=.5 CylindricallyShadowedLightFluxModel=.5 AbstractSolarLightFluxModel=.5
   AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.5 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
 forces/inertia: InertialForces=.7

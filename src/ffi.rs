@@ -440,7 +440,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
     let Some(more) = (unsafe { forces::read(ctx, set, n) }) else { return -4 };
-    if derivatives.as_ref().is_some_and(|d| more.iter().any(|m| !m.differentiable(d.parameters(), false))) { return -5; }
+    if derivatives.is_some() && more.iter().any(|m| !m.differentiable()) { return -5; }
     let Some(shared) = Shared::new(ctx, set, jobs, &more) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }

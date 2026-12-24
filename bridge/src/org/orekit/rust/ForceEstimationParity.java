@@ -105,7 +105,7 @@ public final class ForceEstimationParity {
         // one more for every 20 meets a shadow while an engine starts or stops
         int total = cases + (cases + 19) / 20;
         long[] seeds = new SplittableRandom(77).longs(total).toArray();
-        long[] bad = new long[WAYS.length], all = new long[WAYS.length], none = new long[WAYS.length], lost = new long[WAYS.length], parameters = new long[2];
+        long[] bad = new long[WAYS.length], all = new long[WAYS.length], none = new long[WAYS.length], lost = new long[WAYS.length], parameters = new long[3];
         List<String> known = ForcePartialsParity.KNOWN;
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
@@ -135,7 +135,7 @@ public final class ForceEstimationParity {
             final List<String> drawn = kinds;
             World w = World.draw(drawn, seed, around, light, air, burn, edge);
             // Rust does not look for the attraction, nor for factors of the usual sunlight and drag, which their coefficients replace
-            List<String> chosen = w.names.choose(r, 6, w.all, 1).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR)) && !(air && n.equals(DragSensitive.GLOBAL_DRAG_FACTOR))).limit(1 + r.nextInt(5)).sorted().collect(Collectors.toCollection(ArrayList::new));
+            List<String> chosen = w.names.choose(r, 6).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR)) && !(air && n.equals(DragSensitive.GLOBAL_DRAG_FACTOR))).limit(1 + r.nextInt(5)).sorted().collect(Collectors.toCollection(ArrayList::new));
             if (burns) w.names.ids.keySet().stream().filter(n -> n.endsWith("flow rate") && !chosen.contains(n)).findFirst().ifPresent(chosen::add);
             chosen.sort(null);
             if (chosen.isEmpty()) { synchronized (bad) { parameters[1]++; } return; }
@@ -207,6 +207,7 @@ public final class ForceEstimationParity {
             }
             synchronized (bad) {
                 parameters[0] += chosen.size();
+                if (Names.byFormulas(w.all, chosen, true)) parameters[2]++;
                 String first = "";
                 for (int way = 0; way < WAYS.length; way++) {
                     if (Arrays.asList(want[way < 3 ? way : way - 2]).contains(EstimationParity.LOST)) lost[way]++;
@@ -230,7 +231,7 @@ public final class ForceEstimationParity {
                 if (!first.isEmpty() && Arrays.stream(bad).sum() < 100000) System.out.printf("     case %d, %s %s, parameters %s: %s%n", i, w.forces.stream().map(Both::name).toList(), (light ? "and usual sunlight" : "") + (air ? " and usual drag" : "") + (burn == null ? "" : " and a usual burn"), chosen, first);
             }
         });
-        for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (total - parameters[1]) + " cases", bad[way], all[way], String.format(" (Orekit throws in %d, and stops for the turning of the satellite in %d)", none[way], lost[way]));
+        for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (total - parameters[1]) + " cases, " + parameters[2] + " with the change of the density by formulas", bad[way], all[way], String.format(" (Orekit throws in %d, and stops for the turning of the satellite in %d)", none[way], lost[way]));
     }
 
     /** Rust says so where it cannot give Orekit's derivatives, and in no other case. */
@@ -245,11 +246,10 @@ public final class ForceEstimationParity {
             Both b = draw(ForceParity.KINDS.get(i % ForceParity.KINDS.size()), r, new Around(o, start, 6000));
             Names names = new Names();
             names.add(0, b.java());
-            List<String> chosen = names.choose(r, 6, List.of(b.java()), 6).stream().filter(n -> !n.endsWith("attraction coefficient")).sorted().toList();
+            List<String> chosen = names.choose(r, 6).stream().filter(n -> !n.endsWith("attraction coefficient")).sorted().toList();
             List<Parameter> parameters = chosen.stream().map(names.ids::get).toList();
             boolean never = b.java() instanceof SolarRadiationPressure && b.name().isEmpty() && ForceParity.KINDS.get(i % ForceParity.KINDS.size()).endsWith("ellipsoid")
                 || b.java() instanceof Maneuver m && !ForcePartialsParity.byDates(m);
-            int air = b.java() instanceof AbstractDragForceModel ? chosen.size() : 0;
             var law = RustManeuvers.Law.of(law(r));
             var more = More.of(law, List.of(b.rust()));
             var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
@@ -263,7 +263,7 @@ public final class ForceEstimationParity {
             var all = settings.with(List.of(more));
             var date = new RustEvents.Detector(RustEvents.Measure.date(end));
             for (int way = 0; way < ways.length; way++) {
-                boolean expected = way < 5 && (never || air > (way < 3 ? 2 : 1)), refused = false;
+                boolean expected = way < 5 && never, refused = false;
                 String reason = "";
                 try {
                     switch (way) {

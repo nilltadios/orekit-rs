@@ -61,7 +61,7 @@ impl Observations {
             let (bias, found) = (o.bias.map(|b| usize::try_from(b).ok()), o.found.map(|f| usize::try_from(f).ok()));
             let corrections = some(&all.corrections, m.effects);
             if bias.iter().chain(&found).flatten().any(|&i| i >= others) || !corrections.iter().all(|c| c.fits(others)) { return None; }
-            let outlier = (o.deviations > 0.0).then(|| Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
+            let outlier = (o.deviations > 0.0).then_some(Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
             Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, clock: m.clocks[0], bias, found, corrections: Corrections { all: corrections, others: &[] }, outlier })
         }).collect()
     }
@@ -79,7 +79,7 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
     let observations = unsafe { given.read(&around, others.len(), ellipsoid, set.mu) };
     let Some(observations) = observations else { return -5 };
     let (Some(more), Some(parameters)) = (unsafe { forces::read(ctx, set, 1) }, unsafe { partials::read(wanted.known, wanted.parameters) }) else { return -5 };
-    if derivatives && more.iter().any(|m| !m.differentiable(&parameters, true)) { return -8; }
+    if derivatives && more.iter().any(|m| !m.differentiable()) { return -8; }
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
     let plan = if wanted.maneuvers == 0 { &[] } else { unsafe { slice::from_raw_parts(wanted.plan, wanted.maneuvers) } };
     let Some(all) = collect(ctx, set, 1, plan) else { return -5 };

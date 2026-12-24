@@ -87,6 +87,12 @@ impl Hull<'_> {
         }
     }
 
+    /// How many of its parameters derivatives are wanted for. Panels have no common drag coefficient.
+    pub(super) fn chosen<const N: usize>(&self, x: &Varied<N>, span: usize) -> usize {
+        let count = if matches!(self, Self::Sphere { .. }) { 2 } else { 1 };
+        Self::parameters(x.force, span)[..count].iter().filter(|p| x.parameters.contains(p)).count()
+    }
+
     /// The factor and the drag coefficient of hull number `span` of force `force`.
     pub(super) fn parameters(force: usize, span: usize) -> [Parameter; 2] {
         if span == 0 { [DragFactor, DragCoefficient] } else { [0, 1].map(|i| Parameter::Own { force, k: 2 * span + i }) }

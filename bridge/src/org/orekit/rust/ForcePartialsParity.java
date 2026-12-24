@@ -96,18 +96,16 @@ public final class ForcePartialsParity {
             };
         }
 
-        /** Some of the names in any order, at most two for the drag of one force: with more, Orekit takes the density from another formula (F226). */
-        List<String> choose(SplittableRandom r, int most, Collection<ForceModel> forces) { return choose(r, most, forces, 2); }
-
-        /** The same with another limit for the drag, which is 1 in orbit determination. */
-        List<String> choose(SplittableRandom r, int most, Collection<ForceModel> forces, int drag) {
+        /** Some of the names in any order. */
+        List<String> choose(SplittableRandom r, int most) {
             List<String> all = new ArrayList<>(ids.keySet().stream().filter(n -> !unlike.contains(n)).toList()), chosen = new ArrayList<>();
-            while (!all.isEmpty() && chosen.size() < most) {
-                String next = all.remove(r.nextInt(all.size()));
-                chosen.add(next);
-                if (forces.stream().anyMatch(f -> f instanceof AbstractDragForceModel && f.getParametersDrivers().stream().filter(d -> chosen.contains(d.getName())).count() > drag)) chosen.remove(next);
-            }
+            while (!all.isEmpty() && chosen.size() < most) chosen.add(all.remove(r.nextInt(all.size())));
             return chosen;
+        }
+
+        /** Whether Orekit takes the change of the density with the position from formulas instead of differences for one of the forces: with more than 8 derivatives (F226). */
+        static boolean byFormulas(Collection<? extends ForceModel> forces, List<String> chosen, boolean mass) {
+            return forces.stream().anyMatch(f -> f instanceof AbstractDragForceModel && 6 + (mass ? 1 : 0) + f.getParametersDrivers().stream().filter(d -> chosen.contains(d.getName())).count() > 8);
         }
     }
 
@@ -163,7 +161,7 @@ public final class ForcePartialsParity {
                 AttitudeProvider law = posed.law;
                 Names names = new Names();
                 names.add(0, both.java());
-                List<String> chosen = names.choose(r, r.nextInt(9), List.of(both.java()));
+                List<String> chosen = names.choose(r, r.nextInt(9));
                 select(List.of(both.java()), chosen);
                 // the attitude is computed in another way for derivatives by the date of the start
                 boolean epoch = r.nextInt(3) == 0;
@@ -230,7 +228,7 @@ public final class ForcePartialsParity {
         // one more for every 10 meets a shadow while an engine starts or stops that is aimed by an attitude towards the Earth, whose last bits count then
         int total = cases + (cases + 9) / 10;
         long[] seeds = new SplittableRandom(20 + set.ordinal()).longs(total).toArray();
-        long[] bad = new long[3], all = new long[3], how = new long[5];
+        long[] bad = new long[3], all = new long[3], how = new long[6];
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
@@ -267,7 +265,10 @@ public final class ForcePartialsParity {
                 p.addForceModel(drawn.get(k).java());
                 forces.add(drawn.get(k));
             }
-            List<String> chosen = names.choose(r, r.nextInt(7), p.getAllForceModels());
+            List<String> chosen = names.choose(r, r.nextInt(7));
+            // rarely drawn otherwise: more parameters of one drag than Orekit has finite differences for
+            if (i % 4 == 0) p.getAllForceModels().stream().filter(AbstractDragForceModel.class::isInstance).flatMap(f -> f.getParametersDrivers().stream()).map(ParameterDriver::getName)
+                .filter(n -> names.ids.containsKey(n) && !names.unlike.contains(n) && !chosen.contains(n)).limit(4).forEach(chosen::add);
             if (epoch) { names.ids.put("epoch", Parameter.EPOCH); chosen.add(r.nextInt(chosen.size() + 1), "epoch"); }
             List<EventParity.Asked> asked = new ArrayList<>();
             if (watched) for (int n = 1 + r.nextInt(3); n > 0; n--) asked.add(detector(r, around));
@@ -326,13 +327,14 @@ public final class ForcePartialsParity {
                 if (watched) how[1]++;
                 if (stopped[0]) how[2]++;
                 if (matrices) how[3]++;
+                if (matrices && Names.byFormulas(p.getAllForceModels(), chosen, false)) how[5]++;
                 if ((first >= 0 || differ) && how[4]++ < 3) System.out.printf("     case %d, %s %s: %.3f s%s%s, parameters %s, %s, %s differ, first %d%s%n", i, forces.size() == kinds.size() ? kinds : "part of " + kinds, forces.stream().map(Both::name).toList(), length, usual ? ", usual forces" : "",
                     matrices ? "" : ", no matrices", chosen, asked.stream().map(EventParity.Asked::kind).toList(), Arrays.toString(wrong) + " got " + Arrays.toString(Arrays.copyOf(states.last()[0], 2)) + " " + Arrays.toString(Arrays.copyOf(states.sampled()[0][0], 2)) + " want " + Arrays.toString(Arrays.copyOf(want[0], 2)), first, reason + (differ ? EventParity.describe(EventParity.settle(log), EventParity.settle(events)) : ""));
             }
         });
         String[] what = {"states", "matrices", "parameters"};
         for (int k = 0; k < 3; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, total), bad[k], all[k],
-            k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices)", how[0], how[1], how[2], how[3]));
+            k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices, %d with the change of the density by formulas)", how[0], how[1], how[2], how[3], how[5]));
     }
 
     /** After the end of a propagation that a detector stopped. */

@@ -17,8 +17,6 @@ const MOST: usize = 16;
 pub(super) struct Derivatives<'a> { parameters: &'a [Parameter], out: &'a mut [f64] }
 
 impl<'a> Derivatives<'a> {
-    pub(super) fn parameters(&self) -> &'a [Parameter] { self.parameters }
-
     /// # Safety
     /// `tangents` must point to `n * (dates + 1) * (36 + 6 * parameters.len())` doubles.
     pub(super) unsafe fn new(parameters: &'a [Parameter], n: usize, dates: usize, tangents: *mut f64) -> Self {
