@@ -55,7 +55,13 @@ public final class MeanBatchParity {
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, reference, set.mu()))).limit(3).toList();
         double[] when = r.doubles(n).toArray();
         Map<String, Given> numbers = new TreeMap<>();
-        Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> EstimationParity.given(r, i, y));
+        Set<String> own = new EstimationParity.World(world.earth(), points, others).satellite().getParametersDrivers().stream().map(ParameterDriver::getName).collect(Collectors.toSet());
+        Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> {
+            Given g = EstimationParity.given(r, i, y);
+            // some clocks of satellites are minutes off, and then the satellite moves on that long by what its elements say
+            double far = i % 9 == 4 && own.contains(y) && y.endsWith("bias") ? 2e5 : 1;
+            return new Given(far * g.truth(), far * g.truth() + (g.guess() - g.truth()), g.scale());
+        });
         EstimationParity.World truly = new EstimationParity.World(world.earth(), points, others), guessed = new EstimationParity.World(world.earth(), points, others);
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = truly.satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
