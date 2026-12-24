@@ -733,6 +733,22 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Satellites straight above a receiver at a pole and next to it. */
+    static void nequickAtPoles() {
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate date = new AbsoluteDate(2019, 1, 15, utc);
+        for (var model : new org.orekit.models.earth.ionosphere.nequick.NeQuickModel[] {
+                new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc), new org.orekit.models.earth.ionosphere.nequick.NeQuickGalileo(null, new double[] {80, 0, 0}, utc)})
+            for (double pole : new double[] {90, -90}) {
+                StringBuilder s = new StringBuilder();
+                for (double latitude : new double[] {pole, pole * (1 - 1e-9), pole * (1 - 1e-3), 0}) {
+                    double angle = FastMath.toRadians(latitude);
+                    s.append(String.format(Locale.US, " %.7f: %.4f TECU;", latitude, model.stec(date, new GeodeticPoint(angle, 0.5, 100), new GeodeticPoint(angle, 0.5, 2e7))));
+                }
+                System.out.println("NEW-4 " + model.getClass().getSimpleName() + ", satellite straight above a receiver at the latitude" + s);
+            }
+    }
+
     /** Troposphere, ionosphere, geoid, activity indices, air density and ocean loading. */
     static void environment() throws Exception {
         var resources = java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources");
@@ -3963,6 +3979,7 @@ public final class UpstreamFindings {
         ephemerisFiles();
         environment();
         nequickDerivatives();
+        nequickAtPoles();
         spaceWeather();
         analytical();
         events();

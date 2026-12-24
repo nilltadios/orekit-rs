@@ -815,6 +815,9 @@ the last day in a line of `UTC-TAI.history` may be missing or be several numbers
 direction of the point closest to the centre, which is about a quarter turn away, and `Segment` then has all points along the ray at the latitude and longitude of that point. A satellite 0.01 arc seconds (5e-8 rad) north of the zenith, at an
 altitude of 20000 km, has 73.7 TECU with `NeQuickItu` instead of 10.7, and 48.1 with `NeQuickGalileo` instead of 9.6. `FieldSegment` has another limit, 1 mm, so the same content with derivatives is right. The port copies both.
 
+**NEW-4. NeQuick takes the ionosphere above the equator for a satellite straight above a receiver exactly at a pole.** `Ray` and `FieldRay` then use the zenith angle, 0, as the latitude of the point closest to the centre of the Earth, and `Segment` has all
+points of the ray there. At latitude 90 degrees, `NeQuickItu` gives 44.6 TECU and `NeQuickGalileo` 18.5; at 89.9999999 degrees these are 8.6 and 6.6 (at the south pole 44.6 and 18.5 instead of 12.7 and 5.0). The port copies this.
+
 ## Small or internal
 
 **NEW-1. NeQuick has no derivatives for satellites right above the receiver.** The content is right, but its derivatives with respect to the place of the satellite are all NaN, with `NeQuickItu` and `NeQuickGalileo`: `FieldRay` takes the square root of
