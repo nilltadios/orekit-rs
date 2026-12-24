@@ -72,7 +72,12 @@ impl<'a> Reader<'a> {
         })
     }
     fn air(&mut self) -> Option<Option<Refraction>> {
-        Some(if self.flag()? { Some(Refraction::new(self.double()?, self.double()?)) } else { None })
+        Some(match self.int()? {
+            0 => None,
+            1 => Some(Refraction::new(self.double()?, self.double()?)),
+            2 => Some(Refraction::itu_p834(self.double()?)),
+            _ => return None,
+        })
     }
     pub fn field(&mut self) -> Option<Field> {
         Some(match self.int()? {

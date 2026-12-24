@@ -16,6 +16,7 @@ import org.orekit.data.*;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.geometry.fov.*;
+import org.orekit.models.earth.ITURP834AtmosphericRefraction;
 import org.orekit.models.earth.EarthStandardAtmosphereRefraction;
 import org.orekit.models.earth.GeoMagneticFieldFactory.FieldModel;
 import org.orekit.orbits.*;
@@ -336,6 +337,22 @@ public final class EventParity {
         KINDS.put("ground at night", w -> {
             GeodeticPoint p = w.station(); Bending air = air(w); TopocentricFrame topo = w.topo(p);
             return Both.of(w.between(-0.35, 0.8), -1, x -> new Both(h -> new GroundAtNightDetector(topo, sun, x, air.java).withDetectionSettings(w.s).withHandler(h), Measure.night(p, Target.SUN, x, air.rust)));
+        });
+        KINDS.put("radio refraction", w -> {
+            GeodeticPoint p = w.station();
+            TopocentricFrame topo = w.topo(p);
+            double altitude = w.r.nextBoolean() ? p.getAltitude() : w.between(-400, 9000);
+            var model = new ITURP834AtmosphericRefraction(altitude);
+            Air air = Air.ituP834(altitude);
+            switch (w.r.nextInt(3)) {
+                case 0:
+                    return Both.of(w.between(-0.35, 0.8), -1, x -> new Both(h -> new GroundAtNightDetector(topo, sun, x, model).withDetectionSettings(w.s).withHandler(h), Measure.night(p, Target.SUN, x, air)));
+                case 1:
+                    double[][] mask = Stream.generate(() -> new double[] {w.between(-7, 7), w.between(-0.3, 0.6)}).limit(1 + w.r.nextInt(8)).toArray(double[][]::new);
+                    return new Both(h -> new ElevationDetector(topo).withElevationMask(new ElevationMask(Stream.of(mask).map(double[]::clone).toArray(double[][]::new))).withRefraction(model).withDetectionSettings(w.s).withHandler(h), Measure.elevation(p, mask, air));
+                default:
+                    return Both.of(w.between(-0.3, 0.8), 1, x -> new Both(h -> new ElevationDetector(topo).withConstantElevation(x).withRefraction(model).withDetectionSettings(w.s).withHandler(h), Measure.elevation(p, x, air)));
+            }
         });
         KINDS.put("eclipse", w -> {
             boolean umbra = w.r.nextBoolean();

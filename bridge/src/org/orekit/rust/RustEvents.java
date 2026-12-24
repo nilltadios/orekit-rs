@@ -65,9 +65,11 @@ public final class RustEvents {
         public static Target other(int satellite) { return new Target(RustEvents.code(2, satellite)); }
     }
 
-    /** Bending of light by the air as in EarthStandardAtmosphereRefraction. */
+    /** Bending of light or radio waves by the air. */
     public record Air(long[] code) implements Part {
         public static final Air NONE = new Air(RustEvents.code(0)), STANDARD = of(101000, 283);
+        /** ITU-R P.834, altitude in metres. */
+        public static Air ituP834(double altitude) { return new Air(RustEvents.code(2, altitude)); }
         public static Air of(double pressure, double temperature) { return new Air(RustEvents.code(1, pressure, temperature)); }
     }
 

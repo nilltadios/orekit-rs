@@ -8,31 +8,22 @@ use super::polygon::Polygon;
 use super::scene::{Frame, Object, View};
 use super::Measure;
 use crate::ground::Station;
-use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, tan, to_degrees, to_radians, TWO_PI};
+use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, to_radians, TWO_PI};
 use crate::math::Vector3;
 use crate::propagation::sunlight::{Angles, Sunlight};
 use std::f64::consts::{FRAC_PI_2, PI};
 
-/// Bending of light by the air at sea level (`EarthStandardAtmosphereRefraction`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Refraction { factor: f64 }
+pub use crate::refraction::Refraction;
 
 impl Refraction {
     /// Air of 101000 Pa and 283 K.
-    pub const STANDARD: Self = Self { factor: 1.0 };
+    pub const STANDARD: Self = Self::Standard { factor: 1.0 };
     /// Pressure in Pa, temperature in K.
-    pub fn new(pressure: f64, temperature: f64) -> Self { Self { factor: (pressure / 101000.0) * (283.0 / temperature) } }
-
-    fn angle(&self, elevation: f64) -> f64 {
-        let degrees = to_degrees(elevation);
-        if !(degrees > -2.0 && degrees < 89.89) { return 0.0; }
-        let x = degrees + 10.3 / (degrees + 5.11);
-        to_radians(self.factor * (1.02 / tan(to_radians(x)) / 60.0))
-    }
+    pub fn new(pressure: f64, temperature: f64) -> Self { Self::standard(pressure, temperature) }
 }
 
 /// Elevation as seen through the air, if any.
-fn seen(elevation: f64, air: &Option<Refraction>) -> f64 { air.as_ref().map_or(elevation, |a| elevation + a.angle(elevation)) }
+fn seen(elevation: f64, air: &Option<Refraction>) -> f64 { air.as_ref().map_or(elevation, |a| elevation + a.at(elevation)) }
 
 /// Lowest visible elevation in each direction, interpolated between given ones (`ElevationMask`).
 #[derive(Clone, Debug, PartialEq)]
