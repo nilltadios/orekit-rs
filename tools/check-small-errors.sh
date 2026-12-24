@@ -34,7 +34,8 @@ try() { # test, file, text to replace (must occur once), new text
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases="2000 tesseral"
   # these show only in one of some hundred filters
-  [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$ ]] && cases="200 zonal 6,tesseral 4x4,J2 squared,Moon"
+  [[ $test == MeanEstimation && $3 =~ \ s\.mu\)$ ]] && cases="200 zonal 6,tesseral 4x4,J2 squared,Moon"
+  [[ $test == MeanEstimation && $3 =~ state\),\ true ]] && cases="300 tesseral 4x4,all 6x6"
   # a tiny step after the last measurement
   [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|=\>\ nominal ]] && cases="1000 zonal 6"
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
@@ -424,9 +425,9 @@ try MeanBatch $m "Rates { of: Some(of), place: None }" "Rates { of: Some(of), pl
 try MeanBatch $m "orbit.mean_motion() + x * ax + y * ay + z * az" "x * ax + y * ay + z * az + orbit.mean_motion()"
 try MeanBatch $m "let of = [axis.d, ex, ey, " "let of = [whole.rates?.of?[0], ex, ey, "
 try MeanBatch $m "(-wy).by(above).d, wx.by(above).d" "whole.rates?.of?[3], whole.rates?.of?[4]"
-try MeanBatch $m "p.scale(number(-self.mu) / (r2.sqrt() * r2))" "p.scale((r2.sqrt() * r2).inverse() * -self.mu)"
-try MeanBatch $m "/ rows[col][col]; }" "* rows[col][col].inverse(); }"
-try MeanBatch $m "let l = -ratio / sqrt_mu_a;" "let l = -(ratio * sqrt_mu_a.inverse());"
+try MeanBatch $m "p.scale(number(-self.mu) / (r2.sqrt() * r2))" "p.scale(number(-self.mu * (1.0 + 1e-9)) / (r2.sqrt() * r2))"
+try MeanBatch $m "/ rows[col][col]; }" "/ rows[col][col] * (1.0 + 1e-6); }"
+try MeanBatch $m "let l = -ratio / sqrt_mu_a;" "let l = -ratio / sqrt_mu_a * (1.0 + 1e-6);"
 try MeanBatch $m "longitude - self.mean_motion()" "longitude"
 try MeanBatch src/measurements/partials.rs "{ e.anew() }" "{ e }"
 try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { self.extra } else { e.extra()? }" "self.extra"
