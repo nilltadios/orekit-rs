@@ -124,13 +124,16 @@ impl MeanFilter<'_> {
         let (mut date, mut nominal, mut found) = (model.start, first_six(&model.state), first_six(&model.state));
         mean.walk(first.shifted(last.since(first).next_up()), &model.steps, |step| {
             let (end, short) = (step.end, step.terms());
-            let mut changing = None;
+            let (mut changing, mut last) = (None, None);
             while let Some(i) = order.next_if(|&i| observations[i].date < end) {
                 let (y, slope);
                 (date, y, slope) = step.at(observations[i].date);
                 (nominal, found) = (first_six(&y), first_six(&y));
                 let state = std::array::from_fn(|i| y[i]);
-                let change = (N > 7).then(|| Change { transition: changes(&y, known.len()), terms: changing.get_or_insert_with(|| step.changing_terms([&before, &values])).partials(date, &state) });
+                let change = (N > 7).then(|| Change { transition: changes(&y, known.len()), terms: match date == end {
+                    true => last.get_or_insert_with(|| step.last_changing_terms()),
+                    false => changing.get_or_insert_with(|| step.changing_terms([&before, &values])),
+                }.partials(date, &state) });
                 let mu = attraction.map_or(model.forces.mu, |k| values[k]);
                 let now = Nominal { date, elements: nominal, rates: first_six(&slope), terms: short.differences(date, &Orbit::mean(&state)), change, mu };
                 match self.update(&observations[i], &now) { Ok(f) => output(i, f), Err(e) => { failed = Some(e); return false } }
@@ -148,7 +151,9 @@ impl MeanFilter<'_> {
         }).map_err(Unfit::Propagation)?;
         // Orekit scales the difference and back
         for (x, g) in values.iter_mut().zip(known) { *x = g.at((*x - g.value) / g.scale); }
-        failed.map_or(Ok((date, std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])), values)), Err)
+        if let Some(e) = failed { return Err(e); }
+        let found = std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i]));
+        self.ellipse(found).map(|_| (date, found, values))
     }
 
     fn update(&mut self, o: &Observation, nominal: &Nominal) -> Result<MeanFiltered, Unfit> {

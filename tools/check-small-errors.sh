@@ -37,8 +37,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $3 =~ \ s\.mu\)$ ]] && cases="200 zonal 6,tesseral 4x4,J2 squared,Moon"
   [[ $test == MeanEstimation && $3 =~ state\),\ true ]] && cases="300 tesseral 4x4,all 6x6"
   # a tiny step after the last measurement
-  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|=\>\ nominal ]] && cases="1000 zonal 6"
-  [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
+  [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+|=\>\ nominal ]] && cases="100 zonal 6,extended: zonal 6"
+  [[ $test == MeanEstimation && $2 == *by_position* ]] && cases=100
+  [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
@@ -46,7 +47,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcedShift ]] && cases=20000
   [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
   [[ $test == LeastSquaresMean && $2 =~ MU,$ ]] && cases="300 SGP4"
-  [[ $test == LeastSquaresMean && $2 =~ node\ \*\ si ]] && cases="3000 SGP4"
+  # what the search for the mean orbit smooths away, seen in the derivatives alone
+  [[ $test == LeastSquaresMean && $2 =~ node\ \*\ si ]] && cases="150 near-equatorial,deep random"
   [[ $test == LeastSquaresMean && $2 =~ get_or_insert|Auxiliary|longitude: ]] && cases="300 zonal 2,J2 squared,Harris-Priester drag,all 6x6"
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
@@ -389,6 +391,8 @@ try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satelli
 try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
 try MeanEstimation $m "/ scales[i] + self.point[i])" "* 0.0 + self.point[i])"
 try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0), " "changing_terms(self.end, &first(&self.step.y1), "
+try MeanEstimation $m "match date == end {" "match false {"
+try MeanEstimation $m "self.ellipse(found).map(|_| (date, found, values))" "Ok((date, found, values))"
 few="40 zonal 6 with parameters,zonal 6 of other"
 try MeanEstimation $m "before.copy_from_slice(&values);" ""
 try MeanEstimation $m "*x = g.at((*x - g.value) / g.scale + change);" "*x = g.at(g.start + change);"

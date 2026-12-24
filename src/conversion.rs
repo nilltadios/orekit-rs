@@ -1,6 +1,7 @@
 //! Fits an orbit model to states that another one gives, as Orekit's package `propagation.conversion`.
 mod least_squares;
 pub use least_squares::{mean_elements, Mean, Theory};
+pub(crate) use least_squares::with_derivatives;
 
 use crate::analytical::{BrouwerLyddane, Circular, EcksteinHechler, Zonal};
 use crate::dsst::{self, Kind};

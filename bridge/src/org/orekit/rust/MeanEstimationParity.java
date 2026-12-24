@@ -72,7 +72,6 @@ public final class MeanEstimationParity {
             for (int j = 0; j < value.length; j++) plan.value()[j] = value[j] + plan.sigma()[j] * (r.nextDouble() + r.nextDouble() - 1);
             plans.add(plan);
         }
-        List<Observation> seen = plans.stream().map(x -> x.rust(x.whole(w, world.earth(), number, start, false), w, world.earth(), start, List.of())).toList();
 
         double error = Math.pow(10, -7 + 3 * r.nextDouble());
         double[] e = truth.elements().clone(), sigma = new double[6];
@@ -98,16 +97,42 @@ public final class MeanEstimationParity {
         double[] local = sigma.clone();
         for (int j = 0; j < 6; j++) local[j] = error * (j < 3 ? e[0] : Math.sqrt(set.mu() / e[0]));
         var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag);
-        return new Case(guess, parameters, Math.pow(10, 2 * r.nextDouble()), i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
+        double scale = Math.pow(10, 2 * r.nextDouble());
+        PropagationType kind = i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN;
+        if (i % 8 == 3) {
+            // the last measurement hardly before the end of a step, after which there is one more without measurements
+            var first = plans.stream().map(Plan::date).min(Comparator.naturalOrder()).get();
+            var last = plans.stream().map(Plan::date).max(Comparator.naturalOrder()).get();
+            var way = builder(guess, scale, kind, set, world.models(name, guess)).buildPropagator();
+            way.propagate(first);
+            List<AbsoluteDate> ends = new ArrayList<>();
+            way.setStepHandler(s -> ends.add(s.getCurrentState().getDate()));
+            way.propagate(first, last.shiftedBy(1e6));
+            ends.removeIf(d -> d.isAfter(last));
+            if (!ends.isEmpty()) {
+                AbsoluteDate end = ends.getLast().shiftedBy(TimeOffset.ATTOSECOND.negate());
+                plans.removeIf(x -> x.date().isAfter(end));
+                Plan plan = EstimationParity.plan(r, i, 0, end, true);
+                double[] value = plan.whole(w, world.earth(), number, start, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(end)}).getEstimatedValue();
+                System.arraycopy(value, 0, plan.value(), 0, value.length);
+                plans.add(plan);
+            }
+        }
+        List<Observation> seen = plans.stream().map(x -> x.rust(x.whole(w, world.earth(), number, start, false), w, world.earth(), start, List.of())).toList();
+        return new Case(guess, parameters, scale, kind, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
             i % 3 == 2 ? EstimationParity.growing(r, local) : null, extended ? null : r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()));
+    }
+
+    static DSSTPropagatorBuilder builder(Job guess, double scale, PropagationType kind, Settings set, List<DSSTForceModel> models) {
+        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(MeanElementsParity.orbit(guess.start()), scale, PositionAngleType.MEAN), new Steps(set, guess), PropagationType.MEAN, kind);
+        builder.setMass(guess.start().mass());
+        for (var f : models) builder.addForceModel(f);
+        return builder;
     }
 
     /** As {@link MeanFiltered}, with the code 1 if Orekit throws. */
     static MeanFiltered orekit(Case c, Settings set, List<DSSTForceModel> models) {
-        Mean m = c.guess.start();
-        var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(MeanElementsParity.orbit(m), c.scale, PositionAngleType.MEAN), new Steps(set, c.guess), PropagationType.MEAN, c.kind);
-        builder.setMass(m.mass());
-        for (var f : models) builder.addForceModel(f);
+        var builder = builder(c.guess, c.scale, c.kind, set, models);
         for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(c.parameters.contains(d.getName()));
         var provider = EstimationParity.provider(c.covariance, c.noise, c.growing, 6 + c.parameters.size());
         List<ObservedMeasurement<?>> all = new ArrayList<>(c.plans.stream().<ObservedMeasurement<?>>map(c.java).toList()), given = List.copyOf(all);

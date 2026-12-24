@@ -6,8 +6,13 @@ import java.util.List;
 import java.util.SplittableRandom;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
+import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import org.hipparchus.analysis.differentiation.Gradient;
+import org.hipparchus.analysis.differentiation.GradientField;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
+import org.hipparchus.geometry.euclidean.threed.FieldVector3D;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.bodies.CelestialBodyFactory;
@@ -16,7 +21,10 @@ import org.orekit.frames.Frame;
 import org.orekit.frames.FramesFactory;
 import org.orekit.models.earth.atmosphere.HarrisPriester;
 import org.orekit.orbits.CartesianOrbit;
+import org.orekit.orbits.FieldKeplerianOrbit;
+import org.orekit.orbits.KeplerianOrbit;
 import org.orekit.orbits.Orbit;
+import org.orekit.orbits.PositionAngleType;
 import org.orekit.propagation.analytical.tle.TLE;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
 import org.orekit.propagation.conversion.osc2mean.DSSTTheory;
@@ -26,9 +34,11 @@ import org.orekit.propagation.conversion.osc2mean.TLETheory;
 import org.orekit.rust.RustConversion.Mean;
 import org.orekit.rust.RustConversion.Place;
 import org.orekit.time.AbsoluteDate;
+import org.orekit.time.FieldAbsoluteDate;
 import org.orekit.time.TimeScalesFactory;
 import org.orekit.time.UTCScale;
 import org.orekit.utils.Constants;
+import org.orekit.utils.FieldPVCoordinates;
 import org.orekit.utils.PVCoordinates;
 
 /** Checks mean elements by least squares with SGP4 and DSST; {@code ConversionParity} has the other theories. Arguments: number of orbits, titles. */
@@ -74,6 +84,35 @@ public final class LeastSquaresMeanParity {
         count.report("mean elements by least squares, " + title);
     }
 
+    /** Derivatives of one theory for mean orbits: their last digits are lost when a search has ended. */
+    static void derivatives(String title, List<Orbit> means, IntFunction<MeanTheory> theories, IntFunction<double[]> ours) {
+        compared = true;
+        var count = new InterpolationParity.Count();
+        double[][][] all = IntStream.range(0, means.size()).parallel().mapToObj(i -> {
+            Orbit o = means.get(i);
+            double[] x = ConversionParity.array(o, 0, 0);
+            var date = new FieldAbsoluteDate<>(GradientField.getField(6), o.getDate());
+            return new double[][] {InterpolationParity.tried(42, () -> {
+                var p = new FieldVector3D<>(Gradient.variable(6, 0, x[0]), Gradient.variable(6, 1, x[1]), Gradient.variable(6, 2, x[2]));
+                var v = new FieldVector3D<>(Gradient.variable(6, 3, x[3]), Gradient.variable(6, 4, x[4]), Gradient.variable(6, 5, x[5]));
+                var there = theories.apply(i).meanToOsculating(new FieldKeplerianOrbit<>(new FieldPVCoordinates<>(p, v), o.getFrame(), date, Gradient.constant(6, o.getMu()))).getPVCoordinates();
+                return Stream.of(there.getPosition(), there.getVelocity()).flatMap(w -> Arrays.stream(w.toArray())).flatMapToDouble(g -> DoubleStream.concat(DoubleStream.of(g.getValue()), Arrays.stream(g.getGradient()))).toArray();
+            }), ours.apply(i)};
+        }).toArray(double[][][]::new);
+        for (int i = 0; i < all.length; i++) count.compare(i + " " + means.get(i), all[i][0], all[i][1]);
+        count.report("derivatives of osculating orbits, " + title);
+    }
+
+    static Orbit cartesian(Orbit o) { return new CartesianOrbit(o.getPVCoordinates(), o.getFrame(), o.getDate(), o.getMu()); }
+
+    static void tleDerivatives(RustContext ctx, int n, int kind, UTCScale utc) {
+        SplittableRandom r = new SplittableRandom(80 + kind);
+        TLE[] tles = Stream.generate(() -> Satellites.random(kind, r, utc)).limit(n).toArray(TLE[]::new);
+        List<Orbit> means = Arrays.stream(tles).map(t -> cartesian(new KeplerianOrbit(Math.cbrt(TLEPropagator.getMU() / (t.getMeanMotion() * t.getMeanMotion())), t.getE(), t.getI(), t.getPerigeeArgument(), t.getRaan(), t.getMeanAnomaly(), PositionAngleType.MEAN,
+            TEME, t.getDate(), TLEPropagator.getMU()))).toList();
+        derivatives("two-line elements, " + Satellites.KINDS[kind], means, i -> new TLETheory(tles[i], TEME), i -> RustConversion.osculating(ctx, null, null, new Place(means.get(i).getDate(), means.get(i).getPVCoordinates(), means.get(i).getMu())));
+    }
+
     static void tles(RustContext ctx, int n, int kind, UTCScale utc) {
         SplittableRandom r = new SplittableRandom(60 + kind);
         Orbit[] orbits = new Orbit[n];
@@ -108,6 +147,9 @@ public final class LeastSquaresMeanParity {
         }).toList();
         List<Orbit> orbits = jobs.stream().map(j -> as(r, new CartesianOrbit(ConversionParity.moved(r, MeanElementsParity.orbit(j.start()), r.nextInt(3) == 0 ? 1e4 : 0).getOrbit()))).toList();
         SplittableRandom[] randoms = IntStream.range(0, n).mapToObj(i -> r.split()).toArray(SplittableRandom[]::new);
+        List<Orbit> means = jobs.stream().map(j -> cartesian(MeanElementsParity.orbit(j.start()))).toList();
+        derivatives("DSST, " + name, means, i -> new DSSTTheory(world.models(name, jobs.get(i)), new FrameAlignedProvider(GCRF), jobs.get(i).start().mass()),
+            i -> RustConversion.osculating(ctx, set, jobs.get(i), new Place(means.get(i).getDate(), means.get(i).getPVCoordinates(), means.get(i).getMu())));
         compare("DSST, " + name, orbits.stream().map(Object::toString).toList(), IntStream.range(0, n), i ->
             both(randoms[i], orbits.get(i), () -> new DSSTTheory(world.models(name, jobs.get(i)), new FrameAlignedProvider(GCRF), jobs.get(i).start().mass()),
                 (p, threshold, most) -> RustConversion.mean(ctx, set, jobs.get(i), p, threshold, most)));
@@ -125,6 +167,7 @@ public final class LeastSquaresMeanParity {
             Frame body = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, body);
             for (int kind = 1; kind < Satellites.KINDS.length; kind++) if (titles.isEmpty() || titles.contains("SGP4")) tles(ctx, n, kind, TimeScalesFactory.getUTC());
+            for (int kind = 1; kind < Satellites.KINDS.length; kind++) if (titles.isEmpty() || titles.contains("SGP4") || titles.contains(Satellites.KINDS[kind])) tleDerivatives(ctx, titles.contains("SGP4") ? n : 20 * n, kind, TimeScalesFactory.getUTC());
             var world = new MeanElementsParity.World(date, body, earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
             for (String name : List.of("zonal 2", "zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "all 6x6"))
                 if (titles.isEmpty() || Arrays.asList(titles.split(",")).contains(name)) dsst(ctx, name.equals("all 6x6") || name.contains("light") || name.contains("drag") ? Math.max(1, n / 4) : n, name, world);

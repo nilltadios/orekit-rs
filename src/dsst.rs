@@ -278,7 +278,10 @@ impl<'a, const N: usize> Seen<'_, 'a, N> {
         self.motion.averaged.short_periods(&[(self.end, Orbit::mean(&state), state[6])])
     }
 
-    /// Those with derivatives at the beginning, from where Orekit takes them (F219 in docs/UPSTREAM-FINDINGS.md), when the parameters had other values than now.
+    /// Those with derivatives at the end.
+    pub fn last_changing_terms(&mut self) -> ChangingTerms<'a> { self.motion.averaged.changing_terms(self.end, &first(&self.step.y1), self.motion.parameters) }
+
+    /// Those at the beginning, from where Orekit takes them for all dates but the end (F219 in docs/UPSTREAM-FINDINGS.md), when the parameters had other values than now.
     pub fn changing_terms(&mut self, [then, now]: [&[f64]; 2]) -> ChangingTerms<'a> {
         self.set(then);
         let terms = self.motion.averaged.changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0), self.motion.parameters);

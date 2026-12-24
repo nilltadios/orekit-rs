@@ -3,7 +3,7 @@ use super::dsst;
 use super::interpolation::{list, Row};
 use super::{Context, Job, Settings, Shared};
 use crate::analytical::Zonal;
-use crate::conversion::{fit_tle, mean_elements, Fit, Integrator, Model, Place, Request, Theory, Unfit, Unknowns};
+use crate::conversion::{fit_tle, mean_elements, with_derivatives, Fit, Integrator, Model, Place, Request, Theory, Unfit, Unknowns};
 use crate::dsst::Kind;
 use crate::time::Epoch;
 use crate::tle::Tle;
@@ -109,20 +109,35 @@ pub unsafe extern "C" fn orekit_rs_fit_tle(ctx: &Context, lines: &[u8; 138], bst
 /// `set` must have fields as for `orekit_rs_propagate_mean`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_mean_by_least_squares(ctx: &Context, kind: i32, &[radius, mu, c @ ..]: &[f64; 7], set: Option<&dsst::Settings>, job: Option<&dsst::Job>, osculating: &Place, threshold: f64, iterations: i32,
+pub unsafe extern "C" fn orekit_rs_mean_by_least_squares(ctx: &Context, kind: i32, numbers: &[f64; 7], set: Option<&dsst::Settings>, job: Option<&dsst::Job>, osculating: &Place, threshold: f64, iterations: i32,
     out: &mut [f64; 8]) -> i32 {
-    let field = Zonal { radius, mu, c };
-    let shared = set.map(|s| unsafe { dsst::Shared::new(ctx, s) });
-    let theory = match (kind, &shared, job) {
-        (1, ..) => Theory::BrouwerLyddane(field),
-        (2, ..) => Theory::EcksteinHechler(field),
-        (3, Some(shared), Some(job)) => Theory::Dsst(shared.forces(job), job.state[6]),
-        (3, ..) => return -1,
-        _ => Theory::Sgp4(&ctx.earth.utc),
-    };
     *out = [f64::NAN; 8];
+    let shared = set.map(|s| unsafe { dsst::Shared::new(ctx, s) });
+    let Some(theory) = theory(ctx, kind, numbers, &shared, job) else { return -1 };
     match mean_elements(&theory, osculating, threshold, iterations.max(0) as usize) {
         Ok(m) => { *out = [m.position.x, m.position.y, m.position.z, m.velocity.x, m.velocity.y, m.velocity.z, m.rms, m.iterations as f64]; 0 }
         Err(e) => if e == Unfit::NoOrbit { 1 } else { 2 },
     }
+}
+
+/// Osculating position and velocity by one of these theories, each number with its derivatives with respect to the mean position and velocity after it, or not numbers.
+/// # Safety
+/// `set` must have fields as for `orekit_rs_propagate_mean`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_osculating_with_derivatives(ctx: &Context, kind: i32, numbers: &[f64; 7], set: Option<&dsst::Settings>, job: Option<&dsst::Job>, mean: &Place, out: &mut [[f64; 7]; 6]) -> i32 {
+    let shared = set.map(|s| unsafe { dsst::Shared::new(ctx, s) });
+    let Some(theory) = theory(ctx, kind, numbers, &shared, job) else { return -1 };
+    *out = with_derivatives(&theory, mean).unwrap_or([[f64::NAN; 7]; 6]);
+    0
+}
+
+fn theory<'a>(ctx: &'a Context, kind: i32, &[radius, mu, c @ ..]: &[f64; 7], shared: &'a Option<dsst::Shared<'a>>, job: Option<&'a dsst::Job>) -> Option<Theory<'a>> {
+    let field = Zonal { radius, mu, c };
+    Some(match (kind, shared, job) {
+        (1, ..) => Theory::BrouwerLyddane(field),
+        (2, ..) => Theory::EcksteinHechler(field),
+        (3, Some(shared), Some(job)) => Theory::Dsst(shared.forces(job), job.state[6]),
+        (3, ..) => return None,
+        _ => Theory::Sgp4(&ctx.earth.utc),
+    })
 }

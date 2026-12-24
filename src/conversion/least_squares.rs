@@ -52,6 +52,13 @@ pub fn mean_elements(theory: &Theory, osculating: &Place, threshold: f64, iterat
     Ok(Mean { position: Vector3::new(x[0], x[1], x[2]), velocity: Vector3::new(x[3], x[4], x[5]), rms: super::rms(&residuals), iterations })
 }
 
+/// Osculating position and velocity of a mean orbit, each number with its derivatives with respect to the mean position and velocity after it. `None` where the theory does not hold.
+pub(crate) fn with_derivatives(theory: &Theory, mean: &Place) -> Option<[[f64; 7]; 6]> {
+    let [p, v] = theory.osculating([Triple::variables(0, mean.position), Triple::variables(3, mean.velocity)], mean.mu, mean.date, &mut None)?;
+    let row = |g: G| std::array::from_fn(|i| if i == 0 { g.v } else { g.d[i - 1] });
+    Some([p.0[0], p.0[1], p.0[2], v.0[0], v.0[1], v.0[2]].map(row))
+}
+
 type G = Gradient<6>;
 /// Position and velocity.
 type State = [Triple<G>; 2];
