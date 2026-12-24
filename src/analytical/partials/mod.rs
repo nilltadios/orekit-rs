@@ -27,7 +27,8 @@ pub type Rows<const N: usize> = [[f64; N]; 6];
 
 /// Two-body motion. All these functions write the derivatives at every date by position and velocity at the start, and NaN for a date
 /// without a state. They answer like a harvester in Orekit that is asked for these dates one after the other: it keeps the
-/// matrix of the last date it could compute, at first the identity for the start, and clears it when a later date fails.
+/// matrix of the last date it could compute, at first the identity for the start, and clears it when a later date fails. An
+/// Orekit propagation does not ask it for dates at which the model for plain numbers fails already.
 pub fn kepler(start: &Start, dates: &[Epoch], out: &mut [Rows<6>]) {
     let state = start.state();
     rows(start, dates, out, |dt| {

@@ -1709,7 +1709,7 @@ try Matrices $m "Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b
 try Matrices $m "d: self.d.over(s * 2.0)" "d: self.d.over(s)"
 m=src/tle/partials/mod.rs
 try TleMatrices $m "let ratio = (n * 60.0).inverse() * XKE;" "let ratio = number(XKE) / (n * 60.0);"
-try TleMatrices $m "Gradient::variable(6, bstar)" "number(tle.bstar)"
+try TleMatrices $m "Gradient::variable(6, bstar)" "number(bstar)"
 try TleMatrices $m "((a.inverse() * number(MU)).sqrt() / a" "((number(MU) / a).sqrt() / a"
 try TleMatrices $m "perigee.v <= 98.0 { number(20.0) }" "perigee.v <= 98.0 { perigee.plus(-78.0) }"
 try TleMatrices $m "perigee.v < 220.0" "perigee.v < 219.5"
