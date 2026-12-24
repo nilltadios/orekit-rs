@@ -8,6 +8,7 @@ use crate::analytical::Search;
 use crate::bodies::Moment;
 use crate::frames::Earth;
 use crate::math::fast::{hypot, normalize_angle};
+use crate::math::gradient::Gradient;
 use crate::math::hermite::Hermite;
 use crate::math::Vector3;
 use crate::orbits::smooth::{self, Origin};
@@ -145,6 +146,21 @@ impl<'a> Averaged<'a> {
             for (angle, terms) in &terms { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i])); }
             sum
         })
+    }
+
+    /// Osculating equinoctial elements with derivatives for a mean orbit, for which the eccentricity and the mean, eccentric and true longitude argument are given too,
+    /// as Orekit takes them from the Keplerian elements. `None` if it is not an ellipse.
+    pub(crate) fn osculating<const N: usize>(&mut self, date: Epoch, mean: [Gradient<N>; 5], e: Gradient<N>, longitudes: [Gradient<N>; 3], mass: f64) -> Option<[Gradient<N>; 6]> {
+        let ([a, ex, ey, hx, hy], [l, _, true_]) = (mean, longitudes);
+        let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean)?];
+        if !self.restart(date, &[a.v, ex.v, ey.v, hx.v, hy.v, l.v, mass], true) { return None; }
+        let x = Auxiliary { e, ..Auxiliary::new([a, ex, ey, hx, hy, l]) };
+        let theta = turn(&x, to_inertial(self.forces.earth, date));
+        for (angle, terms) in self.terms(&Place { x: &x, longitude: all[5], date, mass, parameters: &[] }, true_) {
+            let sum = angle.total(longitudes, || theta, terms.len(), |i| terms[i]);
+            for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
+        }
+        Some(all)
     }
 }
 

@@ -180,7 +180,7 @@ public final class ConversionParity {
                 var c = new LeastSquaresConverter(theory, new LevenbergMarquardtOptimizer(), threshold, most);
                 return array(c.convertToMean(orbit), c.getRMS(), c.getIterationsNb());
             });
-            Mean m = RustConversion.mean(model, field, new Place(start, orbit.getPVCoordinates(), mu), threshold, most);
+            Mean m = RustConversion.mean(w.ctx, model, field, new Place(start, orbit.getPVCoordinates(), mu), threshold, most);
             double[] got = InterpolationParity.tried(8, () -> array(theory.postprocessing(orbit, new CartesianOrbit(m.state(), GCRF, start, mu)), m.rms(), m.iterations()));
             count.compare(i + " " + orbit + ", threshold " + threshold + ", iterations " + most, want, got);
         }

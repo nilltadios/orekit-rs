@@ -2,6 +2,7 @@
 //! elements alone, and Orekit rounds that differently from its theories for plain numbers.
 use super::{Place, Request, Unfit};
 use crate::analytical::Zonal;
+use crate::dsst::{self, position_velocity, Averaged};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
@@ -9,15 +10,21 @@ use crate::math::levenberg_marquardt::Sample;
 use crate::math::Vector3;
 use crate::orbits::smooth::{anomaly, argument, Origin, Settling, Smooth};
 use crate::orbits::Anomaly;
+use crate::time::{Epoch, Scale, Utc};
+use crate::tle::{at_epoch, MU};
 use std::f64::consts::{PI, TAU};
 use std::ops::{Add, Mul, Neg, Sub};
 
 /// How mean elements become osculating ones.
-#[derive(Clone, Copy, Debug)]
-pub enum Theory {
+#[derive(Clone, Copy)]
+pub enum Theory<'a> {
     /// With the drag coefficient M2, which changes nothing at the date of the elements.
     BrouwerLyddane(Zonal),
     EcksteinHechler(Zonal),
+    /// SGP4 or SDP4, in TEME and always with their attraction; with a drag term, which changes nothing but roundings at the date of the elements.
+    Sgp4 { utc: &'a Utc, bstar: f64 },
+    /// With the attraction of the forces, for a satellite of this mass (kg). Drag is possible only in the Harris-Priester atmosphere. Orekit begins at the place that belongs to the equinoctial elements of the orbit.
+    Dsst(dsst::Forces<'a>, f64),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -31,9 +38,13 @@ pub struct Mean {
 /// Looks for the mean orbit, as position and velocity, whose osculating one is given, until no residual changes by more than `threshold`.
 pub fn mean_elements(theory: &Theory, osculating: &Place, threshold: f64, iterations: usize) -> Result<Mean, Unfit> {
     let (p, v) = (osculating.position, osculating.velocity);
+    let osculating = &Place { mu: match theory { Theory::Sgp4 { .. } => MU, Theory::Dsst(f, _) => f.mu, _ => osculating.mu }, ..*osculating };
+    if let Theory::Dsst(f, _) = theory && !f.have_derivatives(&[]) { return Err(Unfit::NoOrbit); }
+    let mut averaged = None;
     let request = Request { threshold, iterations, only_positions: false };
     let model = |x: &[f64], _: &[Place]| {
-        let [p, v] = theory.osculating([0, 3].map(|i| Triple::variables(i, Vector3::new(x[i], x[i + 1], x[i + 2]))), osculating.mu)?;
+        let mean = [0, 3].map(|i| Triple::variables(i, Vector3::new(x[i], x[i + 1], x[i + 2])));
+        let [p, v] = theory.osculating(mean, osculating.mu, osculating.date, &mut averaged)?;
         let all = [p.0, v.0].concat();
         Some((all.iter().map(|g| g.v).collect(), (0..6).map(|j| all.iter().map(|g| g.d[j]).collect()).collect()))
     };
@@ -45,12 +56,28 @@ type G = Gradient<6>;
 /// Position and velocity.
 type State = [Triple<G>; 2];
 
-impl Theory {
-    fn osculating(&self, mean: State, mu: f64) -> Option<State> {
+impl<'a> Theory<'a> {
+    /// What DSST decides once for all evaluations is kept in `averaged`.
+    fn osculating(&self, mean: State, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Option<State> {
         let mean = Keplerian::from_state(mean, mu)?;
         match self {
             Self::BrouwerLyddane(field) => brouwer_lyddane(&mean, field)?.state(field.mu),
             Self::EcksteinHechler(field) => eckstein_hechler(Circular::from_keplerian(&mean)?, field)?.state(field.mu),
+            Self::Sgp4 { utc, bstar } => {
+                let Keplerian { a, e, i, perigee, node, .. } = mean;
+                at_epoch([a, e, i, perigee, node, mean.angle(Anomaly::Mean)], *bstar, &Scale::Utc(utc).to_date_time(date))
+            }
+            Self::Dsst(forces, mass) => {
+                let Keplerian { a, e, i, perigee, node, .. } = mean;
+                let [hx, hy] = inclination_vector(i, node)?;
+                let (s, c) = (perigee + node).sin_cos();
+                let longitudes = [Anomaly::Mean, Anomaly::Eccentric, Anomaly::True].map(|kind| perigee + node + mean.angle(kind));
+                let elements = [a, e * c, e * s, hx, hy];
+                let first = || Averaged::with(*forces, None, date, &std::array::from_fn(|i| if i < 5 { elements[i].v } else if i == 5 { longitudes[0].v } else { *mass }));
+                let osculating = averaged.get_or_insert_with(first).osculating(date, elements, e, longitudes, *mass)?;
+                let shape = osculating[1].v * osculating[1].v + osculating[2].v * osculating[2].v;
+                (shape < 1.0).then(|| position_velocity(osculating, number(forces.mu)).into())
+            }
         }
     }
 }
@@ -373,11 +400,14 @@ mod tests {
     fn mean_orbits_lead_back_to_the_osculating_one() {
         let field = Zonal { radius: 6378136.3, mu: 3.986004415e14, c: [-1.0826e-3, 2.532e-6, 1.6199e-6, 2.277e-7, -5.4e-7] };
         let o = Orbit::new(Variables::Keplerian(Anomaly::Mean), [7.4e6, 0.02, 1.2, 0.5, 2.0, 3.0], field.mu).unwrap();
-        let place = Place { date: crate::time::Epoch::J2000, position: o.position, velocity: o.velocity, mu: field.mu };
-        for theory in [Theory::BrouwerLyddane(field), Theory::EcksteinHechler(field)] {
+        let place = Place { date: Epoch::J2000, position: o.position, velocity: o.velocity, mu: field.mu };
+        let harmonics = dsst::Harmonics { mu: field.mu, radius: field.radius, degree: 2, order: 0, c: vec![vec![1.0], vec![0.0; 2], vec![field.c[0], 0.0, 0.0]], s: vec![vec![0.0; 3]; 3] };
+        let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        for theory in [Theory::BrouwerLyddane(field), Theory::EcksteinHechler(field), Theory::Sgp4 { utc: &utc, bstar: 1e-4 }, Theory::Dsst(forces, 1000.0)] {
             let mean = mean_elements(&theory, &place, 1e-6, 100).unwrap();
             assert!(mean.rms < 1e-5 && (100.0..2e4).contains(&(mean.position - o.position).norm()));
-            let [p, _] = theory.osculating([mean.position, mean.velocity].map(Triple::from), field.mu).unwrap();
+            let [p, _] = theory.osculating([mean.position, mean.velocity].map(Triple::from), if let Theory::Sgp4 { .. } = theory { MU } else { field.mu }, place.date, &mut None).unwrap();
             assert!((Vector3::new(p.0[0].v, p.0[1].v, p.0[2].v) - o.position).norm() < 1e-4);
         }
         let low = Place { position: o.position.scale(0.1), ..place };

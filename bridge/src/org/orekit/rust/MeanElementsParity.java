@@ -204,6 +204,8 @@ public final class MeanElementsParity {
                 List<Mean> at = new ArrayList<>();
                 for (int i = 0; i < n; i++) {
                     Mean f = random(r, date.shiftedBy(1e6 * r.nextDouble()));
+                    // a circle, for which roots of the equations for the Earth's shadow are equal
+                    if (i % 10 == 7) f.elements()[1] = f.elements()[2] = 0;
                     double[] e = f.elements().clone();
                     // so far away that a resonance becomes another one, now and then
                     double far = i % 20 == 0 ? 0.4 : 1e-3;

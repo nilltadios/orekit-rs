@@ -22,7 +22,7 @@ public final class RustConversion {
     private static final MethodHandle TLES = Native.bind("orekit_rs_fit_tle",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle LEAST_SQUARES = Native.bind("orekit_rs_mean_by_least_squares",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT, ADDRESS));
     private static final long PLACE = 72;
 
     private RustConversion() { }
@@ -90,10 +90,18 @@ public final class RustConversion {
     public record Mean(PVCoordinates state, double rms, int iterations) { }
 
     /** Mean elements by least squares with Brouwer-Lyddane or Eckstein-Hechler, or null; {@code field} as for {@link #analytical}. */
-    public static Mean mean(Model theory, double[] field, Place osculating, double threshold, int iterations) {
+    public static Mean mean(RustContext c, Model theory, double[] field, Place osculating, double threshold, int iterations) { return mean(c, theory.ordinal(), field, null, null, osculating, threshold, iterations); }
+
+    /** The same with SGP4 or SDP4, for a place in TEME, and the drag term of Orekit's template. */
+    public static Mean mean(RustContext c, double bStar, Place osculating, double threshold, int iterations) { return mean(c, 0, new double[] {bStar, 0, 0, 0, 0, 0, 0}, null, null, osculating, threshold, iterations); }
+
+    /** The same with DSST, for the place that belongs to the equinoctial elements of the orbit. Of the job only the mass, the areas and the coefficients count, of the settings the forces. */
+    public static Mean mean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job job, Place osculating, double threshold, int iterations) { return mean(c, 3, new double[7], set, job, osculating, threshold, iterations); }
+
+    private static Mean mean(RustContext c, int theory, double[] numbers, RustMeanElements.Settings set, RustMeanElements.Job job, Place osculating, double threshold, int iterations) {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = arena.allocate(64, 8);
-            int status = (int) LEAST_SQUARES.invokeExact(theory.ordinal(), arena.allocateFrom(JAVA_DOUBLE, field), write(arena, List.of(osculating)), threshold, iterations, out);
+            MemorySegment out = arena.allocate(64, 8), forces = set == null ? MemorySegment.NULL : set.write(arena), satellite = job == null ? MemorySegment.NULL : RustMeanElements.writeJobs(arena, List.of(job));
+            int status = (int) LEAST_SQUARES.invokeExact(c.handle, theory, arena.allocateFrom(JAVA_DOUBLE, numbers), forces, satellite, write(arena, List.of(osculating)), threshold, iterations, out);
             double[] x = out.toArray(JAVA_DOUBLE);
             return status != 0 ? null : new Mean(new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])), x[6], (int) x[7]);
         } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }

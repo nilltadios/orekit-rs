@@ -103,11 +103,23 @@ pub unsafe extern "C" fn orekit_rs_fit_tle(ctx: &Context, lines: &[u8; 138], bst
 }
 
 /// Mean position and velocity by least squares, the root mean square of the residuals and the number of iterations, with Brouwer-Lyddane
-/// if `kind` is 1, else Eckstein-Hechler; result as above.
+/// if `kind` is 1, Eckstein-Hechler if it is 2, DSST if it is 3, else SGP4; result as above. `numbers` has the reference radius, the attraction and the coefficients of degree 2 to 6, or for SGP4 the drag term.
+/// `set` and `job` are for DSST, of the job only the mass and the areas and coefficients count.
+/// # Safety
+/// `set` must have fields as for `orekit_rs_propagate_mean`.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_mean_by_least_squares(kind: i32, &[radius, mu, c @ ..]: &[f64; 7], osculating: &Place, threshold: f64, iterations: i32, out: &mut [f64; 8]) -> i32 {
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_mean_by_least_squares(ctx: &Context, kind: i32, &[radius, mu, c @ ..]: &[f64; 7], set: Option<&dsst::Settings>, job: Option<&dsst::Job>, osculating: &Place, threshold: f64, iterations: i32,
+    out: &mut [f64; 8]) -> i32 {
     let field = Zonal { radius, mu, c };
-    let theory = if kind == 1 { Theory::BrouwerLyddane(field) } else { Theory::EcksteinHechler(field) };
+    let shared = set.map(|s| unsafe { dsst::Shared::new(ctx, s) });
+    let theory = match (kind, &shared, job) {
+        (1, ..) => Theory::BrouwerLyddane(field),
+        (2, ..) => Theory::EcksteinHechler(field),
+        (3, Some(shared), Some(job)) => Theory::Dsst(shared.forces(job), job.state[6]),
+        (3, ..) => return -1,
+        _ => Theory::Sgp4 { utc: &ctx.earth.utc, bstar: radius },
+    };
     *out = [f64::NAN; 8];
     match mean_elements(&theory, osculating, threshold, iterations.max(0) as usize) {
         Ok(m) => { *out = [m.position.x, m.position.y, m.position.z, m.velocity.x, m.velocity.y, m.velocity.z, m.rms, m.iterations as f64]; 0 }

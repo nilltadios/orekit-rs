@@ -14,6 +14,7 @@ mod tesseral;
 mod third_body;
 mod zonal;
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
+pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
 pub(crate) use osculating::{mean_orbit, Orbit};
 use tesseral::Tesseral;

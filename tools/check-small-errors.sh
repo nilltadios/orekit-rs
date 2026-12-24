@@ -39,6 +39,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $3 =~ \*\ 0\.0\ \+ ]] && cases=1000
   [[ $test == MeanEstimation && $2 =~ by_position|elements\[2\] ]] && cases=100
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
+  [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
+  [[ $test == LeastSquaresMean && $2 =~ EPSILON|MU,$ ]] && cases="300 SGP4"
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
@@ -489,12 +491,13 @@ try MeanPartials $f "- cc * dd * 2.0 + m4 * k2 * 4.0 - b2 * 4.0)" "+ m4 * k2 * 4
 try MeanPartials $f "self.limits(at, T::true_longitude(at.longitude, x.k, x.h))" "self.limits(at, at.longitude)"
 f=src/dsst/roots.rs
 try MeanPartials $f "first * first + second * second - p)" "first * first - p + second * second)"
-try MeanPartials $f "(z * 0.5 * (z * 0.5) - e).at_least(0.0)" "(z * 0.5 * (z * 0.5) - e)"
+# the roots are equal for a circle
+try MeanElements $f "(z * 0.5 * (z * 0.5) - e).at_least(0.0)" "(z * 0.5 * (z * 0.5) - e)"
 try MeanPartials $f "(-(b / (a * 3.0))," "(-(b / a / 3.0),"
 f=src/dsst/push.rs
 try MeanPartials $f "(density * coefficient * (area / 2.0))" "(density * (coefficient * (area / 2.0)))"
 try MeanPartials $f "* (1.0 / push.mass) * area" "* (area / push.mass)"
-try MeanPartials $f "one / (hx2 + one + hy2)" "one / (one + hx2 + hy2)"
+try MeanPartials $f "one / (hx2 + one + hy2)" "one / (hx2 + hy2 + one)"
 try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
 f=src/dsst/air.rs
@@ -1177,6 +1180,41 @@ try Conversion $m "let y = ey - eps2 + eps2;" "let y = ey;"
 try Conversion $m "s4 * 52.5" "s4 * 52.0"
 try Conversion $m "(xs4 - yc4) * fourth" "xs4 * fourth - yc4 * fourth"
 try Conversion $m "e34 * fs14 * cc * 0.3125" "e34 * fs14 * (cc * 0.3125)"
+try LeastSquaresMean $m "Theory::Sgp4 { .. } => MU," "Theory::Sgp4 { .. } => osculating.mu,"
+try LeastSquaresMean $m "perigee + node + mean.angle(kind)" "perigee + (node + mean.angle(kind))"
+try LeastSquaresMean $m "averaged.get_or_insert_with(first)" "averaged.insert(first())"
+m=src/dsst/osculating.rs
+try LeastSquaresMean $m "Auxiliary { e, ..Auxiliary::new([a, ex, ey, hx, hy, l]) }" "Auxiliary::new([a, ex, ey, hx, hy, l])"
+try LeastSquaresMean $m "smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean)?" "l"
+try LeastSquaresMean $m "longitude: all[5], date, mass, parameters: &[] }, true_)" "longitude: l, date, mass, parameters: &[] }, true_)"
+m=src/tle/changing.rs
+try LeastSquaresMean $m "134.0 / 81.0" "135.0 / 81.0"
+try LeastSquaresMean $m "* delta).plus(1.0 / 3.0)" "* (delta * (1.0 + f64::EPSILON))).plus(1.0 / 3.0)"
+try LeastSquaresMean $m ">= 1.0 / 6.4" ">= 1.0 / 5.0"
+try LeastSquaresMean $m "height >= 220.0" "height >= 0.0"
+try LeastSquaresMean $m "bstar != 0.0 && height" "false && height"
+try LeastSquaresMean $m "e.v <= 1e-4" "e.v <= 1e-5"
+try LeastSquaresMean $m "- open * open * open)" "- open.square() * open)"
+try LeastSquaresMean $m "((eta2 + eeta) * 2.75 + eeta * eta2)" "((eta2 + eeta) * 2.0 + eeta * eta2)"
+try LeastSquaresMean $m "slow.perigee = perigee - change;" ""
+try LeastSquaresMean $m "if slow.e.v < 1e-6 {" "if false {"
+try LeastSquaresMean $m "e.v >= 0.5" "e.v >= 0.6"
+try LeastSquaresMean $m "n.v < 0.0052359877" "n.v < 0.0043"
+try LeastSquaresMean $m "+ to + -perigee" "+ (to - perigee)"
+try LeastSquaresMean $m "* (2.0 * b.ze)" "* b.ze"
+try LeastSquaresMean $m "s * c * -0.5, s]" "s * c * 0.5, s]"
+try LeastSquaresMean $m "if i.v.abs() >= 0.2 {" "if i.v.abs() >= 0.02 {"
+try LeastSquaresMean $m "(-node * si * by_i - ci * change)" "(-node * (si * by_i) - ci * change)"
+try LeastSquaresMean $m "let a7 = -sh * b.cosg + ch * b.cosi * b.sing;" "let a7 = -sh * b.cosg + ch * (b.cosi * b.sing);"
+try LeastSquaresMean $m "a1 * -6.0 * a5" "a1 * a5 * -6.0"
+try LeastSquaresMean $m "z + z + beta2 * own" "z + (z + beta2 * own)"
+try LeastSquaresMean $m "plus(-21.0)" "plus(-20.0)"
+try LeastSquaresMean $m "s4 * b.ze * -18.0" "s4 * (b.ze * -18.0)"
+try LeastSquaresMean $m "round == 10" "round == 3"
+try LeastSquaresMean $m "if round == 0 && step.v > most.v { most } else" "if false { most } else"
+try LeastSquaresMean $m "(slope + e_sin * 0.5 * step)" "slope"
+try LeastSquaresMean $m "n * t1 * x1mth2 * s2" "n * (t1 * x1mth2) * s2"
+try LeastSquaresMean $m "out.scale(radius * (1000.0 * EARTH_RADIUS))" "out.scale(radius * 1000.0 * EARTH_RADIUS)"
 m=src/waypoints.rs
 try Utilities $m "Ok(i) => sorted[i].1 = p.1," "Ok(_) => {}"
 try Utilities $m "self.waits_after || date == last.0" "self.waits_after"
