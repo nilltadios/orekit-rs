@@ -28,6 +28,7 @@ mod conversion;
 mod crd;
 mod covariance;
 mod daf;
+mod data;
 mod dates;
 mod dsst;
 mod earth_models;

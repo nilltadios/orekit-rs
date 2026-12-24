@@ -50,6 +50,7 @@ F188 to F195 are about measurements and their corrections: the port copies F188,
 concern ways of calling that it does not have.
 F196 to F206 are about units, times, compressed files, SINEX and SPICE files: the port copies F198, F203, F204 and F205 and points as in F196, refuses the numbers of
 F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197 and F201.
+NEW-12 to NEW-14 are about files that are read together: the port refuses those of NEW-12 and the damaged ones of NEW-14, and, as Orekit, does not use those of NEW-13, but says so if there are no others.
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
@@ -588,6 +589,15 @@ overflow: `4294967297 m` is 1 m.
 but they are copies of the first one, as the list has grown by then. For `cod20842-small.snx`, with estimates at 0 h on four days, x of the pole is 97.432 and 95.804 mas
 on the last two, and 101.379 mas in the seconds before the end, the value of the first. 12 h before the end it is 99.406 mas.
 
+**NEW-12. Joined clock files can lack data.** `RinexClock.splice` keeps only one of two files that start at the same date, such as those of two analysis centres or of stations and satellites: they are in a `TreeSet`
+sorted by that date. `part-1.clk` without its last 30 lines, joined with the whole file, gives the former, without a message.
+
+**NEW-13. XML files with rapid data and predictions are not found.** The default names in `FramesFactory`, `^(:finals2000A|eopc04_\\d\\d_IAU2000)\\..*\\.xml$` and the one for 1980, begin with `(:` instead of `(?:`,
+so they fit `:finals2000A.daily.xml` but not `finals2000A.daily.xml`. A folder with that file and leap seconds only gives a history without any days, and no error.
+
+**NEW-14. Damaged files with Earth orientation are skipped without a message** if there is another format. `LazyLoadedEop.getEOPHistory` keeps an error only as long as there are no data. With EOP C04 files of 2003 to 2005 and a
+Bulletin B of 2006 that is cut off, the history ends with 2005. The whole bulletin is left out in the same way if one line of `itrf-versions.conf` cannot be read: then only EOP C04 files with columns are used.
+
 **F198. Calendar segmented time codes are read as binary numbers.** CCSDS 301.0-B-4 has two decimal digits in each byte. The code `20 24 12 31 23 59 58` (hexadecimal) for
 2024-12-31T23:59:58 is refused for its month, 18, and `07 E8 0C 1F 17 3B 3A` is read as that date.
 
@@ -596,7 +606,7 @@ table has been cleared, and for all files made without block mode (`compress -C`
 codes of 10 to 15 bits, and without block mode it takes the first new code for 257, not 256. The default, 16 bits in block mode, is read correctly.
 
 **F201. The stream of `UnixCompressFilter` can seem to end too early.** `read()` without arguments gives bytes from 128 as negative numbers: 233 is -23, and 255 is
--1, which means the end of the stream.
+-1, which means the end of the stream. `java.util.zip` reads that way, so a `.gz.Z` file fails with "returned value out of range -1..255".
 
 **F202. Leap seconds can be lost.** `UTCTAIHistoryFilesLoader` skips lines that it does not recognize. With `37 s` instead of `37s` in the last line of
 `UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same. Both also read some damaged lines:

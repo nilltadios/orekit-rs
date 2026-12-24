@@ -3,6 +3,7 @@
 //! A change of frame is 13 doubles: quaternion, angular velocity, translation and its velocity.
 use super::gnss_files::GnssFile;
 use super::Context;
+use crate::data::Data;
 use crate::frames::{map_dates, Conventions, Earth, EarthFrame, Eop, EopFormat, ItrfVersion, ItrfVersions, Spin, Transform};
 use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
@@ -106,7 +107,7 @@ pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: 
         let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv].get(format as usize).ok_or("unknown format")?;
         let utc = Utc::parse_tai_utc_dat(&leaps)?;
         let parts: Vec<&str> = files.split('\0').collect();
-        let eop = Eop::parse_files(parts.chunks_exact(2).map(|p| (p[0], p[1])), format, &utc, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, &ItrfVersions::parse(&versions)?)?;
+        let eop = Eop::parse_files(parts.chunks_exact(2).map(|p| (format, p[0], p[1])), &utc, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, &ItrfVersions::parse(&versions)?)?;
         Ok::<_, String>(Earth { eop, utc })
     };
     match earth() {
@@ -115,6 +116,17 @@ pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: 
     }
 }
 
+/// Like `orekit_rs_context_files`, from the files with the usual names in some places; `places` has their paths with zeros between.
+/// # Safety
+/// `places` must point to `len` bytes and `message` to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_context_data(year: i32, tides: i32, places: *const u8, len: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Context {
+    let places = unsafe { text(places, len) };
+    match Conventions::from_year(year).ok_or("unknown conventions".to_string()).and_then(|c| Data::new(places.split('\0')).earth(c, tides != 0)) {
+        Ok(earth) => Box::into_raw(Box::new(Context { earth })),
+        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+    }
+}
 /// Like `orekit_rs_context_files`, with the Earth orientation of a SINEX file that was read before, for the realization of the ITRF of the year `itrf`.
 /// # Safety
 /// `message` must point to `room` bytes.

@@ -6,6 +6,7 @@ import java.lang.invoke.MethodHandle;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.stream.Collectors;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.frames.*;
 import org.orekit.time.AbsoluteDate;
@@ -27,6 +28,7 @@ public final class RustEarthFrames {
         ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle FILES = Native.bind("orekit_rs_context_files", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT,
         ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle DATA = Native.bind("orekit_rs_context_data", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle ENTRIES = Native.bind("orekit_rs_eop_entries", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     /** Numbers for each day of Earth orientation. */
     static final int ENTRY = 13;
@@ -72,6 +74,20 @@ public final class RustEarthFrames {
             if (handle.address() == 0) throw new IOException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8));
             return new RustContext(handle);
         } catch (IOException | RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * From the files with the usual names in some folders, ZIP archives or single files, like Orekit's default loaders.
+     * @throws IOException if there are none, one of them is malformed, or more than five days are missing at once
+     */
+    public static RustContext data(List<Path> places, IERSConventions c, boolean tides) throws IOException {
+        byte[] paths = places.stream().map(Path::toString).collect(Collectors.joining("\0")).getBytes(StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment message = arena.allocate(1000), length = arena.allocate(JAVA_LONG);
+            MemorySegment handle = (MemorySegment) DATA.invokeExact(Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, arena.allocateFrom(JAVA_BYTE, paths), (long) paths.length, message, message.byteSize(), length);
+            if (handle.address() == 0) throw new IOException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8));
+            return new RustContext(handle);
+        } catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /** Days of the Earth orientation, {@value #ENTRY} numbers each: seconds and attoseconds of the date, year of the ITRF, then the bits of the values in the order of {@code EOPEntry}'s getters. */

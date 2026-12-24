@@ -705,6 +705,17 @@ public final class GnssFilesParity {
                 read += both(kind, file.getFileName() + " ends at " + end, text.replaceFirst("^(%=SNX(?: +\\S+){5} )\\S{12}", "$1" + end), false);
             }
         }
+        // the length of day and offsets of the nutation, both or only one of them, for a file with the pole and UT1-UTC on four days
+        String days = text(find("sinex/cod20842-small.snx").getFirst());
+        for (List<String> names : List.of(List.of("LOD"), List.of("LOD", "NUT_LN"), List.of("LOD", "NUT_OB"), List.of("LOD", "NUT_LN", "NUT_OB"), List.of("LOD", "NUT_X"), List.of("LOD", "NUT_X", "NUT_Y"))) {
+            java.util.regex.Matcher ut = Pattern.compile("(?m)^( +\\d+) UT    (.{12}(\\d) \\S{12}).*$").matcher(days);
+            String text = ut.replaceAll(m -> m.group() + names.stream().map(n -> String.format("%n%s %-6s%s %-4s 2 %21.14E .100000E-02", m.group(1), n, m.group(2), n.equals("LOD") ? "ms" : "mas", R.nextDouble(-2, 2))).collect(Collectors.joining()));
+            for (int k = 0; k < 7; k++) {
+                int before = Stations.histories;
+                both(kind, names + " that ends at " + k, text.replaceFirst("^(%=SNX(?: +\\S+){5} )\\S{12}", "$1" + "19:353:0000" + k), false);
+                if (Stations.histories == before) fail("no history");
+            }
+        }
         report("station files that end soon after an estimate, " + read + " read");
         if (read == 0) failures++;
     }

@@ -39,6 +39,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == GnssFiles ]] && cases=20
+  [[ $test == Data ]] && cases=300
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
   [[ $test == TimeFiles ]] && cases=40000
@@ -958,6 +959,19 @@ try GnssFiles $m "step <= SAME_DATE" "step < 0.0"
 try GnssFiles $m "step > max_gap" "step >= max_gap"
 try GnssFiles $m "header.satellites.retain(|s| everywhere(&s.to_string()));" ""
 try GnssFiles $m "filter(|s| !s.1.1.is_empty())" "filter(|_| true)"
+m=src/data.rs
+try Data $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "a.0.cmp(&b.0)"
+try Data $m "if search.found { break; }" ""
+try Data $m "[EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA, EopFormat::Csv]" "[EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA]"
+try Data $m "> 5.0 * JULIAN_DAY" "> 6.0 * JULIAN_DAY"
+try Data $m "{ \"finals2000A.\" }" "{ \"finals.\" }"
+m=src/inflate.rs
+try Data $m "(258, 0)]" "(257, 0)]"
+try Data $m "bits.held >>= bits.count % 8;" ""
+try Data $m "|| packed == u32::MAX)" ")"
+try Data $m "let n = if fits(4) { 4 } else { 8 };" "let n = 4;"
+m=src/frames/eop_files.rs
+try Data $m "Date { month: 12, day: 31, ..Date::from_mjd(mjd) }.mjd()" "mjd"
 
 m=src/troposphere/delays.rs
 try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"
