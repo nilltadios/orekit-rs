@@ -928,6 +928,7 @@ try Shapes $m "p.distance(outside) <= q" "p.distance(outside) >= q"
 m=src/ellipsoid/lines.rs
 try Shapes $m "let second = c / (a * first);" "let second = (b + s) / a;"
 try Shapes $m "r * meridian.b / meridian.a," "r * (meridian.b / meridian.a),"
+try Shapes $m "(*to_body != StaticTransform::IDENTITY).then_some(to_body)" "Some(to_body)"
 try Shapes $m "missing.abs() <= 1.0e-6" "missing.abs() <= 1.0e-5"
 try Shapes $m "0.0, 1.0, 1e-14, 1000" "0.0, 1.0, 1e-10, 1000"
 m=src/ellipsoid/loxodrome.rs
@@ -1148,6 +1149,8 @@ try Stored $m "let mut i = self.near;" "let mut i = self.pieces.len() - 1;"
 try Stored $m "let before = |x: f64, y: f64| if forward { x < y } else { x > y };" "let before = |x: f64, y: f64| x < y;"
 try Stored $m "(from, to, self.steps.len())" "(from, step.t1, self.steps.len())"
 m=src/propagation/mod.rs
+# this looks for a sign among zeros for hours
+JAVA_LIMIT=120 try NumericalEvent $m "if self.left_range { return f64::NAN; }" ""
 try Stored $m "r.event(event.t);" ""
 try Stored $m "r.cut();" ""
 m=src/orbits/orbit.rs

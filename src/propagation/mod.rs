@@ -259,6 +259,8 @@ impl Problem<7> for Motion<'_, '_> {
         m.iter().flat_map(|m| m.impulse_events()).chain(watched).chain(light).chain(more).chain(m.iter().flat_map(|m| m.burn_events())).chain(plane).collect()
     }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
+        // the propagation fails, as it does at once in Orekit: a search among zeros could take very long
+        if self.left_range { return f64::NAN; }
         let event = match self.watched(event) {
             Ok(k) => return self.seen(y).map_or(f64::NAN, |(w, y, a)| w.switch(k, t, &y, a)),
             Err(event) => event,
@@ -282,7 +284,7 @@ impl Problem<7> for Motion<'_, '_> {
         Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
     }
     fn sign(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
-        let k = self.watched(event).ok()?;
+        let k = self.watched(event).ok().filter(|_| !self.left_range)?;
         let (w, y, a) = self.seen(y)?;
         w.sign(k, t, &y, a)
     }

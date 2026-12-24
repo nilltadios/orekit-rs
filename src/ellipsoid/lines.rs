@@ -8,6 +8,9 @@ use crate::math::roots::solve;
 use crate::math::vector::linear_combination;
 use crate::math::Vector3;
 
+/// `None` in the frame of the ellipsoid itself, where a change would turn some minus zeros into zeros, and the center to the other pole.
+fn change(to_body: &StaticTransform) -> Option<&StaticTransform> { (*to_body != StaticTransform::IDENTITY).then_some(to_body) }
+
 impl Ellipsoid {
     pub fn polar_radius(&self) -> f64 { self.radius * (1.0 - self.flattening) }
 
@@ -19,7 +22,9 @@ impl Ellipsoid {
 
     /// Where a line meets the ellipsoid, in its frame: the point nearest to `close`, or `None` if it passes by.
     pub fn intersection(&self, line: &Line, close: Vector3, to_body: &StaticTransform) -> Option<Vector3> {
-        let line = Line::along(to_body.position(line.origin), to_body.rotation.apply(line.direction));
+        let change = change(to_body);
+        let (origin, direction) = change.map_or((line.origin, line.direction), |c| (c.position(line.origin), c.rotation.apply(line.direction)));
+        let line = Line::along(origin, direction);
         let (Vector3 { x, y, z }, Vector3 { x: dx, y: dy, z: dz }) = (line.origin, line.direction);
         let g = 1.0 - self.flattening;
         let (e2, g2) = (self.flattening * (2.0 - self.flattening), g * g);
@@ -32,7 +37,7 @@ impl Ellipsoid {
         let s = (b * b - ac).sqrt();
         let first = if b < 0.0 { (b - s) / a } else { c / (b + s) };
         let second = c / (a * first);
-        let wanted = line.abscissa(to_body.position(close));
+        let wanted = line.abscissa(change.map_or(close, |c| c.position(close)));
         Some(line.at(if (first - wanted).abs() < (second - wanted).abs() { first } else { second }))
     }
 
@@ -44,10 +49,12 @@ impl Ellipsoid {
 
     /// The point of the ellipsoid closest to a point, in the frame of the latter.
     pub fn project(&self, p: Vector3, to_body: &StaticTransform) -> Vector3 {
-        let p = to_body.position(p);
+        let change = change(to_body);
+        let p = change.map_or(p, |c| c.position(p));
         let r = hypot(p.x, p.y);
         let meridian = self.meridian(p, r);
-        to_body.inverse().position(meridian.to_space(meridian.project([r, p.z])))
+        let ground = meridian.to_space(meridian.project([r, p.z]));
+        change.map_or(ground, |c| c.inverse().position(ground))
     }
 
     /// The same for a moving point, given by position, velocity and acceleration. Not numbers at the center.
@@ -87,10 +94,11 @@ impl Ellipsoid {
         let delta = r * r - line.origin.norm_sq();
         if delta < 0.0 { return None; }
         let mut k = delta.sqrt().copysign(line.abscissa(close));
-        let direction = to_body.rotation.apply(line.direction);
+        let change = change(to_body);
+        let direction = change.map_or(line.direction, |c| c.rotation.apply(line.direction));
         for _ in 0..100 {
             let p = line.at(k);
-            let ground = self.geodetic(to_body.position(p));
+            let ground = self.geodetic(change.map_or(p, |c| c.position(p)));
             let missing = altitude - ground.altitude;
             if missing.abs() <= 1.0e-6 { return Some(p); }
             k += missing / ground.zenith().dot(direction);
