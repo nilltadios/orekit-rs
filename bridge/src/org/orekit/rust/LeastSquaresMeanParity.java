@@ -57,7 +57,7 @@ public final class LeastSquaresMeanParity {
             return ConversionParity.array(c.convertToMean(orbit), c.getRMS(), c.getIterationsNb());
         });
         Orbit first = theory.preprocessing(orbit);
-        Mean m = ours.find(new Place(orbit.getDate(), first.getPVCoordinates(), first.getMu()), threshold, most);
+        Mean m = ours.find(new Place(orbit.getDate(), first.getPVCoordinates(), orbit.getMu()), threshold, most);
         if (m == null) return new double[][] {want, r.doubles(8).map(x -> Double.NaN).toArray()};
         return new double[][] {want, ConversionParity.array(theory.postprocessing(orbit, new CartesianOrbit(m.state(), first.getFrame(), orbit.getDate(), first.getMu())), m.rms(), m.iterations())};
     }
