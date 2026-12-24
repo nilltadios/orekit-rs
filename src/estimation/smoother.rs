@@ -1,15 +1,11 @@
 //! Better orbits at all measurements after the last one, by the method of Rauch, Tung and Striebel, as `RtsSmoother`.
 use super::filter::{Filter, Matrix, SINGULAR};
 use super::{Guess, Unfit};
-use crate::math::matrix::{by_transposed, dot, dot_in_blocks, solve, transposed};
+use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve, transposed};
 use crate::time::Epoch;
 
-type Dot = fn(&[f64], &[f64]) -> f64;
-
 /// What a filter remembers of the start and of each measurement.
-pub(super) struct Step { date: Epoch, unknowns: Vec<Guess>, point: Vec<f64>, covariance: Matrix, before: Option<Predicted>,
-    /// How to sum up the products with this covariance: Hipparchus has two kinds of matrices.
-    dot: Dot }
+pub(super) struct Step { date: Epoch, unknowns: Vec<Guess>, point: Vec<f64>, covariance: Matrix, before: Option<Predicted>, in_blocks: bool }
 
 /// The prediction before a correction, and how what is learned later about it changes the step before.
 pub(super) struct Predicted { pub point: Vec<f64>, pub covariance: Matrix, pub gain: Matrix }
@@ -28,37 +24,37 @@ impl Predicted {
 
 impl Filter<'_> {
     /// From now on, remembers what [`Self::smoothed`] needs. A correction then also fails if the covariance of its prediction is singular.
-    pub fn remember(&mut self) { self.steps = Some(vec![self.step(None, dot)]); }
+    pub fn remember(&mut self) { self.steps = Some(vec![self.step(None)]); }
 
     /// Keeps the present state if this is wanted.
-    pub(super) fn record(&mut self, mut before: Option<Predicted>, left_out: bool, dot: Dot) {
+    pub(super) fn record(&mut self, mut before: Option<Predicted>, left_out: bool) {
         if self.steps.is_none() { return; }
         // Orekit rounds the prediction too if it stays as it is
         if let (true, Some(b)) = (left_out, &mut before) { b.point.clone_from(&self.point); }
-        let step = self.step(before, dot);
+        let step = self.step(before);
         if let Some(steps) = &mut self.steps { steps.push(step); }
     }
 
-    fn step(&self, before: Option<Predicted>, dot: Dot) -> Step {
-        Step { date: self.dates[0], unknowns: self.unknowns.clone(), point: self.point.clone(), covariance: self.covariance.clone(), before, dot }
+    fn step(&self, before: Option<Predicted>) -> Step {
+        Step { date: self.dates[0], unknowns: self.unknowns.clone(), point: self.point.clone(), covariance: self.covariance.clone(), before, in_blocks: self.in_blocks }
     }
 
     /// The states since [`Self::remember`], each by all measurements until now: first where the filter was then, and then after each measurement.
     pub fn smoothed(&self) -> Vec<Smoothed> {
         let steps = self.steps.as_deref().unwrap_or(&[]);
         let mut all: Vec<Smoothed> = Vec::with_capacity(steps.len());
-        let mut later: Option<(Vec<f64>, Matrix, &Predicted, Dot)> = None;
+        let mut later: Option<(Vec<f64>, Matrix, &Predicted, bool)> = None;
         for step in steps.iter().rev() {
             let (mut point, mut covariance) = (step.point.clone(), step.covariance.clone());
-            if let Some((x, c, predicted, dot)) = later {
+            if let Some((x, c, predicted, in_blocks)) = later {
                 let change: Vec<f64> = x.iter().zip(&predicted.point).map(|(a, b)| a - b).collect();
                 for (x, row) in point.iter_mut().zip(&predicted.gain) { *x += dot_in_blocks(row, &change); }
                 let change: Matrix = c.iter().zip(&predicted.covariance).map(|(a, b)| a.iter().zip(b).map(|(a, b)| a - b).collect()).collect();
-                let change = by_transposed(&by_transposed(&predicted.gain, &transposed(&change), dot), &predicted.gain, dot_in_blocks);
+                let change = by_transposed(&by_transposed(&predicted.gain, &transposed(&change), if in_blocks { dot_in_blocks } else { dot_in_pieces }), &predicted.gain, dot_in_blocks);
                 for (row, change) in covariance.iter_mut().zip(change) { for (c, d) in row.iter_mut().zip(change) { *c += d; } }
             }
             all.push(Smoothed { date: step.date, values: point.iter().zip(&step.unknowns).map(|(x, u)| u.at(*x)).collect(), covariance: unscaled(&covariance, &step.unknowns) });
-            later = step.before.as_ref().map(|b| (point, covariance, b, step.dot));
+            later = step.before.as_ref().map(|b| (point, covariance, b, step.in_blocks));
         }
         all.reverse();
         all

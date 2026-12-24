@@ -3,7 +3,7 @@ use super::smoother::{unscaled, Predicted, Step};
 use super::several::{about, Numbers, Picture, Places};
 use super::{rounded, Guess, Measurement, Noise, Observation, Sought, Unfit};
 use crate::covariance::Place;
-use crate::math::matrix::{by_transposed, dot, dot_in_blocks, identity, product, solve, transposed};
+use crate::math::matrix::{by_transposed, dot, dot_in_blocks, dot_in_pieces, identity, product, solve, transposed};
 use crate::math::Vector3;
 use crate::propagation::{reach, State};
 use crate::time::Epoch;
@@ -22,6 +22,8 @@ pub struct Filter<'a> {
     /// Scaled unknowns and the covariance of their errors.
     pub(super) point: Vec<f64>, pub(super) covariance: Matrix,
     pub(super) count: usize,
+    /// Hipparchus has two kinds of matrices, which sum up products differently: this is whether the covariance is a `BlockRealMatrix`.
+    pub(super) in_blocks: bool,
     pub(super) steps: Option<Vec<Step>>,
 }
 
@@ -44,7 +46,7 @@ impl<'a> Filter<'a> {
         let (places, unknowns) = Places::new(sought);
         let covariance = scaled(&places.together(|k| errors[k].covariance.to_vec(), others.map(|o| o.covariance)), &unknowns);
         Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), parameters: unknowns[places.orbits..].iter().map(|u| u.at(u.start)).collect(),
-            point: unknowns.iter().map(|u| u.start).collect(), places, unknowns, covariance, count: 0, steps: None }
+            point: unknowns.iter().map(|u| u.start).collect(), places, unknowns, covariance, count: 0, in_blocks: false, steps: None }
     }
 
     /// When each satellite is where it is: after a measurement, at the date of that.
@@ -111,7 +113,7 @@ impl<'a> Filter<'a> {
         let predicted: Vec<f64> = m.rows().map(|(p, j)| estimates[p].0.value[j]).collect();
 
         // covariances of the prediction and of its difference from the measurement
-        let cross = by_transposed(&self.covariance, &transition, dot);
+        let cross = by_transposed(&self.covariance, &transition, if self.in_blocks { dot_in_pieces } else { dot });
         let mut covariance = product(&transition, &cross);
         self.add_noise(&mut covariance, at);
         let mut before = None;
@@ -138,7 +140,8 @@ impl<'a> Filter<'a> {
         self.parameters = values.split_off(places.orbits);
         self.covariance = covariance;
         self.count += 1;
-        self.record(before, left_out, if left_out { dot } else { dot_in_blocks });
+        self.in_blocks = !left_out;
+        self.record(before, left_out);
         let places = &self.places;
         let corrected = places.estimates(m, &self.parameters[places.known - places.orbits..], |k| (self.dates[k], &self.states[k], &[0.0; 7]));
         Ok(estimates.iter().enumerate().map(|(p, e)| Filtered { predicted: e.0.value, corrected: corrected.as_ref().map_or([f64::NAN; 6], |c| c[p].0.value), left_out }).collect())
@@ -163,12 +166,12 @@ impl Numbers {
         if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
         let gain = transposed(&gain);
         let innovation: Vec<f64> = self.observed.iter().zip(predicted).zip(&self.sigma).map(|((o, p), s)| (o - p) / s).collect();
-        let mut rest = product(&gain, sight);
+        let mut rest = by_transposed(&gain, &transposed(sight), dot_in_pieces);
         for (i, row) in rest.iter_mut().enumerate() {
             for x in &mut *row { *x = -*x; }
             row[i] += 1.0;
         }
-        *covariance = by_transposed(&product(&rest, covariance), &rest, dot_in_blocks);
+        *covariance = by_transposed(&by_transposed(&rest, &transposed(covariance), dot_in_pieces), &rest, dot_in_blocks);
         let noise: Matrix = gain.iter().map(|row| row.iter().zip(&self.variance).map(|(g, v)| g * v).collect()).collect();
         add(covariance, &by_transposed(&noise, &gain, dot_in_blocks));
         Ok(Some(gain.iter().map(|row| dot_in_blocks(row, &innovation)).collect()))

@@ -2,7 +2,7 @@
 use super::filter::{Filter, Filtered, Matrix, SINGULAR};
 use super::smoother::Predicted;
 use super::{rounded, Measurement, Unfit};
-use crate::math::matrix::{by_transposed, dot, dot_in_blocks, product, solve, transposed};
+use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve, transposed};
 use crate::propagation::{propagate, State, Variables};
 
 /// How far the orbits are spread, and with which weights they count. There are two for each unknown and one in the middle.
@@ -50,7 +50,7 @@ impl Spread {
         if !solve(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
         let gain = transposed(&gain);
         for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_in_blocks(row, innovation); }
-        let known_better = by_transposed(&product(&gain, difference), &gain, dot_in_blocks);
+        let known_better = by_transposed(&by_transposed(&gain, &transposed(difference), dot_in_pieces), &gain, dot_in_blocks);
         for (row, better) in covariance.iter_mut().zip(known_better) { for (c, b) in row.iter_mut().zip(better) { *c -= b; } }
         Ok(())
     }
@@ -141,7 +141,7 @@ impl Filter<'_> {
         (self.point, self.covariance, self.parameters) = (mean, covariance, values.split_off(orbits));
         self.dates.fill(m.date());
         self.count += 1;
-        self.record(before, left_out, dot);
+        self.record(before, left_out);
         let mut parts = vec![Filtered { predicted: [f64::NAN; 6], corrected: [f64::NAN; 6], left_out }; m.parts().len()];
         for ((p, j), x) in m.rows().zip(predicted) { parts[p].predicted[j] = x; }
         if let Some(corrected) = corrected { for (part, c) in parts.iter_mut().zip(corrected) { part.corrected = c; } }

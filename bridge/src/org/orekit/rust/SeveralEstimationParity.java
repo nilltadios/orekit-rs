@@ -242,6 +242,8 @@ public final class SeveralEstimationParity {
         // what several satellites have in common
         var truths = Map.of(true, 1.3 + r.nextDouble() - 0.5, false, 2.2 + r.nextDouble() - 0.5);
         double thrust = 1 + 10 * r.nextDouble();
+        // sometimes one of them has no measurement, and then its orbit is not always looked for
+        int lonely = n > 1 && i % 7 == 3 ? r.nextInt(n) : -1;
         List<Craft> crafts = new ArrayList<>();
         List<BoundedPropagator> ephemerides = new ArrayList<>();
         List<CartesianOrbit> orbits = new ArrayList<>();
@@ -258,14 +260,14 @@ public final class SeveralEstimationParity {
             if (i % 4 > 1) truth = (CartesianOrbit) truth.shiftedBy(1000 * r.nextDouble());
             Scene scene = scenes.get(i % 5 == 0 ? (i / 5) % scenes.size() : r.nextInt(scenes.size()));
             // names that others may have too, or that come before or after those of others
-            boolean shared = r.nextBoolean(), wanted = scene.usual() > 0 && (shared || r.nextBoolean());
+            boolean shared = r.nextBoolean(), lost = k == lonely && i % 4 == 2, wanted = scene.usual() > 0 && !lost && (shared || r.nextBoolean());
             String what = scene.light() ? "reflection coefficient" : "drag coefficient", own = (char) ('a' + r.nextInt(26)) + " " + k + " ";
             double coefficient = scene.usual() == 0 ? 0 : shared ? truths.get(scene.light()) : scene.usual() + r.nextDouble() - 0.5;
             List<Maneuver> burns = new ArrayList<>(), planned = new ArrayList<>();
             List<String> thrusts = new ArrayList<>();
             List<Boolean> found = new ArrayList<>();
             for (int b = 0; b < (r.nextInt(3) > 0 ? 0 : 1 + r.nextInt(2)); b++) {
-                boolean common = b == 0 && r.nextBoolean(), find = common || r.nextBoolean();
+                boolean common = b == 0 && r.nextBoolean(), find = !lost && (common || r.nextBoolean());
                 double real = common ? thrust : 1 + 10 * r.nextDouble();
                 var m = Maneuver.burn(middle.shiftedBy(span * (side + 0.2 + 0.6 * r.nextDouble())), 60 + 300 * r.nextDouble(), real, 300, ManeuverParity.vector(r), Law.of(new org.orekit.attitudes.LofOffset(GCRF, LOFType.TNW)), Control3DVectorCostType.TWO_NORM);
                 burns.add(m);
@@ -273,7 +275,7 @@ public final class SeveralEstimationParity {
                 thrusts.add((common ? "m engine " : own + "engine " + b + " ") + "thrust");
                 found.add(find);
             }
-            int[] fixed = r.nextInt(6) > 0 ? new int[0] : r.nextBoolean() ? IntStream.range(0, 6).toArray() : IntStream.range(0, 6).filter(c -> r.nextInt(3) == 0).toArray();
+            int[] fixed = !lost && r.nextInt(6) > 0 ? new int[0] : lost || r.nextBoolean() ? IntStream.range(0, 6).toArray() : IntStream.range(0, 6).filter(c -> r.nextInt(3) == 0).toArray();
             PVCoordinates pv = truth.getPVCoordinates();
             double[] p = pv.getPosition().toArray(), v = pv.getVelocity().toArray();
             for (int c = 0; c < 6; c++) {
@@ -303,23 +305,24 @@ public final class SeveralEstimationParity {
         Function<String, Given> number = name -> numbers.computeIfAbsent(name, x -> EstimationParity.given(r, i % 4, x));
         List<World> real = worlds(n, earth, points, moves, others), guessed = worlds(n, earth, points, moves, others);
 
-        // sometimes one of the satellites has no measurement, or there are too few of them
-        int lonely = n > 1 && i % 7 == 3 ? r.nextInt(n) : -1, count = i % 10 == 9 ? 3 : 8 + r.nextInt(12 * n);
+        // sometimes there are too few of them
+        int count = i % 10 == 9 ? 3 : 15 * n + r.nextInt(20 * n);
         List<Group> groups = new ArrayList<>();
         double[] when = r.doubles(count).toArray();
         if (i % 5 != 1) Arrays.sort(when);
         AbsoluteDate before = null;
         for (int g = 0; g < count; g++) {
-            boolean together = i % 3 > 0 && r.nextInt(3) == 0;
+            // now and then so many that Hipparchus cuts the rows of its matrices into pieces
+            boolean many = i % 10 == 7 && g == 2, together = many || i % 3 > 0 && r.nextInt(3) == 0;
             AbsoluteDate first = before != null && r.nextInt(5) == 0 ? before : middle.shiftedBy(span * (side + when[g]));
             before = first;
             List<Part> parts = new ArrayList<>();
-            for (int size = together ? 1 + r.nextInt(4) : 1; parts.size() < size; ) {
+            for (int size = many ? 10 : together ? 1 + r.nextInt(4) : 1; parts.size() < size; ) {
                 int of = r.nextInt(n), second = r.nextInt(n);
                 AbsoluteDate date = parts.isEmpty() || r.nextBoolean() ? first : first.shiftedBy(20 * (r.nextDouble() - 0.5));
                 if (of == lonely) continue;
                 Part part;
-                if (of != second && second != lonely && r.nextInt(3) > 0) {
+                if (!many && of != second && second != lonely && r.nextInt(3) > 0) {
                     Link link = Link.values()[r.nextInt(3)];
                     double noise = Math.pow(10, -2 * r.nextDouble()), sigma = link == Link.RANGE ? 20 * noise : link == Link.RANGE_RATE ? 0.02 * noise : 20 * noise / EstimationParity.WAVELENGTH;
                     List<CorrectionParity.Sort> sorts = new ArrayList<>(List.of(CorrectionParity.Sort.values()));
@@ -328,7 +331,9 @@ public final class SeveralEstimationParity {
                         i % 2 == 1 && link == Link.RANGE && r.nextBoolean() ? new String[] {"bias 03"} : null), outlier(r));
                 } else {
                     boolean positions = real.get(of).satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
-                    part = new Part(of, EstimationParity.plan(r, i % 2, 1, date, positions), null, outlier(r));
+                    Plan plan = EstimationParity.plan(r, i % 2, 1, date, positions);
+                    while (many && positions && plan.sigma().length < 6) plan = EstimationParity.plan(r, i % 2, 1, date, true);
+                    part = new Part(of, plan, null, outlier(r));
                 }
                 var m = part.whole(real, earth);
                 set(m, number, reference, true);
