@@ -35,7 +35,7 @@ import static org.orekit.rust.ForceParity.uniform;
 public final class GuidanceParity {
     private static final Frame GCRF = FramesFactory.getGCRF();
     private static final int SAMPLES = 6;
-    /** Steps after which a propagation is left out: a few are at the smallest step all the time. */
+    /** Steps after which a propagation is left out: one of some thousand is at the smallest step all the time. */
     private static final int MOST = Integer.getInteger("most", 20_000);
     static final String[] MODES = {"laws after transitions", "laws at once", "laws after transitions of one's own", "a table or a free body"};
 
@@ -350,7 +350,7 @@ public final class GuidanceParity {
             for (int m = 0; m < MODES.length; m++) {
                 Count n = counts[m];
                 ForceParity.failures += n.bad;
-                System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d without motion of the nadir and %,d with too many steps left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", MODES[m],
+                System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d without motion of the nadir and %,d with too many steps or impulses left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", MODES[m],
                     n.cases, n.backward, n.failed, n.refused, n.long_, n.changes, n.maneuvers, n.events, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
         });
