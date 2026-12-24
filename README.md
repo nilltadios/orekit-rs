@@ -154,7 +154,7 @@ clock files that start at the same date or overlap are not joined (F220 in the p
 Units with numbers of more than 31 bits are refused, and so are files with leap seconds that have a line which cannot be read; Orekit takes other numbers, and skips the line. A point
 in a unit is a multiplication, as in Orekit: `2.5m` is 10 m. `.Z` files made with `compress -C`, or with `-b` below 16 and a cleared table, cannot be read by either.
 
-Limits of the delays with derivatives: NeQuick, the models of ITU-R P.834 and tables of delays have values only, the Vienna functions come without horizontal gradients, and the hydrostatic part of a delay at zenith comes from the modified Saastamoinen model. Orbit determination does not use the new ones yet.
+Limits of the delays with derivatives: NeQuick, the models of ITU-R P.834 and tables of delays have values only, the Vienna functions come without horizontal gradients, and the hydrostatic part of a delay at zenith comes from the modified Saastamoinen model.
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
