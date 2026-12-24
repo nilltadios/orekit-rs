@@ -811,7 +811,17 @@ codes of 10 to 15 bits, and without block mode it takes the first new code for 2
 `UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same. Both also read some damaged lines:
 the last day in a line of `UTC-TAI.history` may be missing or be several numbers, and `20.0 46137.1` in `LeapSecond.dat` is taken for three numbers.
 
+**NEW-3. NeQuick gives wrong contents for satellites almost right above the receiver.** If the line of sight passes the centre of the Earth at less than 1 m, but by more than 1e-10 of the distance of the receiver (0.6 mm), `Ray` takes the
+direction of the point closest to the centre, which is about a quarter turn away, and `Segment` then has all points along the ray at the latitude and longitude of that point. A satellite 0.01 arc seconds (5e-8 rad) north of the zenith, at an
+altitude of 20000 km, has 73.7 TECU with `NeQuickItu` instead of 10.7, and 48.1 with `NeQuickGalileo` instead of 9.6. `FieldSegment` has another limit, 1 mm, so the same content with derivatives is right. The port copies both.
+
 ## Small or internal
+
+**NEW-1. NeQuick has no derivatives for satellites right above the receiver.** The content is right, but its derivatives with respect to the place of the satellite are all NaN, with `NeQuickItu` and `NeQuickGalileo`: `FieldRay` takes the square root of
+zero. An orbit determination with such a ranging measurement and an ionospheric correction gets NaN. The port copies this.
+
+**NEW-2. `FieldRay` fails where `Ray` does not.** `Ray` has a case of its own for a satellite that is itself the point of the ray closest to the centre of the Earth, `FieldRay` has not. Of 500 such satellites, `NeQuickItu.stec` gives a content for 465, and for
+none of them with derivatives: they all end in an `ArrayIndexOutOfBoundsException`. The port gives NaN there.
 
 **F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
 is the same inside and outside: 1.00e-7 m/s2 in the middle of the shadow with D0 = -1e-7 m/s2. The port copies this.
