@@ -23,6 +23,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Numerical propagation without a central body (`AbsolutePVCoordinates`) in the frame of any body or two bodies: attraction of any bodies, the restricted three-body problem, inertial forces, near the Earth also gravity field, sunlight, drag and tides; derivatives by the start, its date and parameters, a plane to stop at; multiple shooting as in `MultipleShooter` | `src/propagation/free.rs`, `src/propagation/free` | `FreeMotionParity` |
 | Tiles and points that cover zones on the ground, along an azimuth, the track of a satellite, around a pole or in the user's directions; regions on the sphere with their union, intersection, difference and complement | `src/tessellation.rs`, `src/math/sphere.rs` | `TessellationParity` |
 | Circular and elliptical fields of view: angle from the boundary, closest point of it, footprint on an ellipsoid; the smallest cap around a region on the sphere; normal gravity and zonal coefficients of reference ellipsoids | `src/events/ellipse.rs`, `src/math/sphere/cap.rs`, `src/geoid.rs` | `GeometryParity` |
+| Fields of view of any shape bounded by great circles, with holes and separate parts, and those by angles from two planes (`DoubleDihedraFieldOfView`): angle from the boundary, closest point of it, footprint on an ellipsoid | `src/events/zone.rs` | `FieldOfViewParity` |
 | Walker constellations (delta and star) from a reference orbit, with spares in between | `src/orbits/walker.rs` | `WalkerParity` |
 | Ellipsoids: lines of sight, ground points of moving satellites, points at an altitude, plane sections and limb (also with three axes), lines of constant azimuth; points seen from a station and the farthest one | `src/ellipsoid`, `src/ground.rs` | `ShapesParity` |
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
@@ -78,8 +79,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations, derivatives and
 resets on the way in the analytical models, frames by their
 CCSDS names, poles that are not a polynomial with waves, manoeuvres, less common forces and detectors other than a plane for motion without a central body, frames for dates with derivatives, semi-analytical Kalman filters, most file
-formats (Orekit itself cannot write STK and ORBEX files), geographic zones and footprints as events, footprints of polygonal fields of view, magnetic field
-events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped and irregular fields of view, bodies other
+formats (Orekit itself cannot write STK and ORBEX files), geographic zones and footprints as events, polygonal fields of view that are not regular as events, magnetic field
+events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
 differ from Orekit's in the last digits. From navigation files, the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills

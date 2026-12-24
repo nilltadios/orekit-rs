@@ -17,6 +17,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
+  [[ $test == FieldOfView ]] && cases=2000
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
@@ -359,6 +360,22 @@ try MessageStream $m "if kind == \"KEPLERIAN\" {" "if kind != \"KEPLERIAN\" {"
 try MessageStream $m "k.a * (1.0 - (k.ex * k.ex + k.ey * k.ey))" "k.a * (1.0 - k.ex * k.ex - k.ey * k.ey)"
 try MessageStream $m "k.hy, k.hx" "k.hx, k.hy"
 try MessageStream $m "FRAC_PI_2 - v.angle(g.zenith())" "(v.dot(g.zenith()) / v.norm()).asin()"
+m=src/math/sphere/boundary.rs
+try FieldOfView $m "Point::along(circle.at(phase))" "Point::along(circle.at(normalize_angle(phase, PI)))"
+try FieldOfView $m "let delta = length / f64::from(n);" "let delta = length * (1.0 / f64::from(n));"
+try FieldOfView $m "(length / step).ceil()" "(length / step).round()"
+m=src/math/sphere.rs
+try FieldOfView $m "x: self.x, y: -self.y }" "x: self.x, y: self.y }"
+m=src/events/zone.rs
+try FieldOfView $m "line.points(step).into_iter().rev()" "line.points(step).into_iter()"
+try FieldOfView $m "if met || matches!(kind, Footprint::Space(_)) { lines.push(line); }" "lines.push(line);"
+try FieldOfView $m "{ let s = body.radius / r; s * s }" "body.radius * body.radius / (r * r)"
+try FieldOfView $m "center.cross(x).normalize()" "center.cross(x)"
+try FieldOfView $m "half > FRAC_PI_2" "half >= FRAC_PI_2"
+try FieldOfView $m "half1.max(half2)" "half1.min(half2)"
+try FieldOfView $m "self.margin + radius.abs() + 0.01" "self.margin + radius + 0.01"
+try FieldOfView $m "radius: center.angle(vertex)" "radius: cone"
+try FieldOfView $m "Point { vector, ..Point::along(vector) }" "Point::along(vector)"
 m=src/ephemeris/cpf.rs
 try EphemerisFile $m ".rounded_up(60, 6)" ""
 try EphemerisFile $m "if h.version != 1" "if h.version == 1"
@@ -645,7 +662,7 @@ try Geometry $m "if dx.abs() < 1.0e-12 { break; }" "if dx.abs() < 1.0e-6 { break
 try Geometry $m "body.crossing(line.origin, line.direction, from)" "body.crossing(from, towards - from, from)"
 try Geometry $m "met || matches!" "matches!"
 try Geometry $m "f64::from(-i) * step" "f64::from(n - i) * step"
-try Geometry $m "if limb.is_inside(from) { return None; }" ""
+try Geometry $m "(!limb.is_inside(from)).then_some(Self { to_body, body, limb, from, kind })" "Some(Self { to_body, body, limb, from, kind })"
 try Geometry src/math/third.rs "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
 m=src/math/sphere/cap.rs
 try Geometry $m "p.distance(self.center) <= self.radius + tolerance" "p.distance(self.center) <= self.radius"

@@ -13,9 +13,9 @@ use crate::tessellation::{Aiming, Error, Size, Tessellator, Tile};
 use crate::time::Epoch;
 use std::slice;
 
-type Numbers = Vec<f64>;
+pub(super) type Numbers = Vec<f64>;
 
-fn keep(numbers: Option<Numbers>, length: &mut i64) -> *mut Numbers {
+pub(super) fn keep(numbers: Option<Numbers>, length: &mut i64) -> *mut Numbers {
     *length = numbers.as_ref().map_or(0, |n| n.len() as i64);
     numbers.map_or(std::ptr::null_mut(), |n| Box::into_raw(Box::new(n)))
 }

@@ -145,28 +145,45 @@ impl Field {
     /// count. `None` for polygons and from inside the body, an empty list if nothing is seen.
     pub fn footprint(&self, to_body: &StaticTransform, body: &Ellipsoid, step: f64, kind: Footprint) -> Option<Vec<Geodetic>> {
         let boundary = self.boundary()?;
-        let from = to_body.position(Vector3::ZERO);
-        let limb = Triaxial::from(*body);
-        if limb.is_inside(from) { return None; }
-        let r = from.norm();
+        let view = View::new(to_body, body, kind)?;
         let n = (TWO_PI / step).ceil() as i32;
         let step = TWO_PI / f64::from(n);
         let mut met = false;
-        let points = (0..n).map(|i| {
-            let away = boundary(f64::from(-i) * step).scale(r);
-            let towards = to_body.position(away);
-            // Orekit normalizes the direction twice
-            let line = Line::through(from, towards);
-            let hit = body.crossing(line.origin, line.direction, from).map(|p| body.on_surface(p));
-            // not behind
-            if let Some(g) = hit.filter(|g| !((towards - from).dot(body.position(g) - from) < 0.0)) { met = true; return Some(g); }
-            Some(body.geodetic(match kind {
-                Footprint::Limb => limb.limb(from, towards)?,
-                Footprint::Space(distance) => to_body.position(away.scale(1.0 / away.norm()).scale(distance)),
-            }))
-        }).collect::<Option<Vec<_>>>()?;
-        let seen = met || matches!(kind, Footprint::Space(_)) || self.offset(to_body.inverse().position(Vector3::ZERO), 0.0) < 0.0;
+        let points = (0..n).map(|i| view.ground(boundary(f64::from(-i) * step), &mut met)).collect::<Option<Vec<_>>>()?;
+        let seen = met || matches!(kind, Footprint::Space(_)) || self.offset(view.center(), 0.0) < 0.0;
         Some(if seen { points } else { Vec::new() })
+    }
+}
+
+/// A body as seen from the origin of a field of view.
+pub(super) struct View<'a> { to_body: &'a StaticTransform, body: &'a Ellipsoid, pub limb: Triaxial, /// In the axes of the body.
+    pub from: Vector3, kind: Footprint }
+
+impl<'a> View<'a> {
+    /// `None` from inside the body.
+    pub fn new(to_body: &'a StaticTransform, body: &'a Ellipsoid, kind: Footprint) -> Option<Self> {
+        let from = to_body.position(Vector3::ZERO);
+        let limb = Triaxial::from(*body);
+        (!limb.is_inside(from)).then_some(Self { to_body, body, limb, from, kind })
+    }
+
+    /// The center of the body in the axes of the field of view.
+    pub fn center(&self) -> Vector3 { self.to_body.inverse().position(Vector3::ZERO) }
+
+    /// What is seen in a direction; `met` becomes true if that is the body itself.
+    pub fn ground(&self, direction: Vector3, met: &mut bool) -> Option<Geodetic> {
+        let Self { to_body, body, from, .. } = *self;
+        let away = direction.scale(from.norm());
+        let towards = to_body.position(away);
+        // Orekit normalizes the direction twice
+        let line = Line::through(from, towards);
+        let hit = body.crossing(line.origin, line.direction, from).map(|p| body.on_surface(p));
+        // not behind
+        if let Some(g) = hit.filter(|g| !((towards - from).dot(body.position(g) - from) < 0.0)) { *met = true; return Some(g); }
+        Some(body.geodetic(match self.kind {
+            Footprint::Limb => self.limb.limb(from, towards)?,
+            Footprint::Space(distance) => to_body.position(away.scale(1.0 / away.norm()).scale(distance)),
+        }))
     }
 }
 

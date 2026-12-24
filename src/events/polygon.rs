@@ -33,16 +33,13 @@ impl Edge {
     }
 }
 
-impl Polygon {
-    /// With `n` sides around `centre` and a vertex in the direction of `meridian` from it, or the middle of a side if the cone of
-    /// half aperture `radius` is to touch the sides (`inside`) instead of the vertices. `None` for a polygon that is too
-    /// small for Hipparchus or not smaller than a hemisphere, or with more than 10,000 sides.
-    pub fn regular(centre: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool) -> Option<Self> {
-        if !(3..=10_000).contains(&n) || !(radius > 0.0 && radius < FRAC_PI_2) { return None; }
+/// The vertices of a regular polygon, the first one as Orekit gives it to Hipparchus, and the half aperture of the cone through them.
+pub(super) struct Corners { pub vertices: Vec<Vector3>, pub vertex: Vector3, pub cone: f64 }
+
+impl Corners {
+    pub fn regular(centre: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool) -> Self {
         let turn = PI / n as f64;
         let cone = if inside { atan(tan(radius) / cos(turn)) } else { radius };
-        let tolerance = 1.0e-12 * cone;
-        if tolerance < SMALLEST_TOLERANCE { return None; }
         let (sin, cos) = sin_cos(cone);
         let z = centre.normalize();
         let y = centre.cross(meridian).normalize();
@@ -53,7 +50,19 @@ impl Polygon {
         } else { Vector3::combine([sin, cos], [x, z]) };
         let next = Rotation::from_axis_angle(centre, TWO_PI / n as f64, Convention::VectorOperator);
         let first = Rotation::from_axis_angle(centre.cross(vertex), cone, Convention::VectorOperator).apply(centre).normalize();
-        let vertices: Vec<Vector3> = std::iter::successors(Some(first), |v| Some(next.apply(*v).normalize())).take(n).collect();
+        Self { vertices: std::iter::successors(Some(first), |v| Some(next.apply(*v).normalize())).take(n).collect(), vertex, cone }
+    }
+}
+
+impl Polygon {
+    /// With `n` sides around `centre` and a vertex in the direction of `meridian` from it, or the middle of a side if the cone of
+    /// half aperture `radius` is to touch the sides (`inside`) instead of the vertices. `None` for a polygon that is too
+    /// small for Hipparchus or not smaller than a hemisphere, or with more than 10,000 sides.
+    pub fn regular(centre: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool) -> Option<Self> {
+        if !(3..=10_000).contains(&n) || !(radius > 0.0 && radius < FRAC_PI_2) { return None; }
+        let Corners { vertices, vertex, cone } = Corners::regular(centre, meridian, radius, n, inside);
+        let tolerance = 1.0e-12 * cone;
+        if tolerance < SMALLEST_TOLERANCE { return None; }
         let circles: Vec<Circle> = (0..n).map(|i| Circle::through(vertices[(i + n - 1) % n], vertices[i])).collect::<Result<_, _>>().ok()?;
         // Hipparchus would cut an edge that is not on the inner side of all others
         let straight = |c: &Circle| vertices.iter().all(|&v| c.offset(v) < tolerance);
@@ -66,7 +75,7 @@ impl Polygon {
             let [[from, to]] = arcs[..] else { return None };
             Some(Edge { circle: *own, from, to })
         }).collect::<Option<_>>()?;
-        Some(Self { edges, tolerance, centre: z, radius: centre.angle(vertex) })
+        Some(Self { edges, tolerance, centre: centre.normalize(), radius: centre.angle(vertex) })
     }
 
     /// Angle from the boundary, negative inside; far outside, at least `far` more than the cone through the vertices, from that cone.

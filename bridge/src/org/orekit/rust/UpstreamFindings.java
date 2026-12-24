@@ -2421,6 +2421,37 @@ public final class UpstreamFindings {
         for (String id : List.of("t1", "orbit", "20240101001")) System.out.println("NEW-25 StreamingOcmWriter with TRAJ_ID = " + id + ": " + outcome(() -> { streamed.write(ocm.replace("= t1", "= " + id), false); return "written"; }));
     }
 
+    static void polygonalFootprints() {
+        Frame gcrf = FramesFactory.getGCRF();
+        var body = org.orekit.models.earth.ReferenceEllipsoid.getWgs84(gcrf);
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        var type = org.orekit.geometry.fov.PolygonalFieldOfView.DefiningConeType.OUTSIDE_CONE_TOUCHING_POLYGON_AT_VERTICES;
+        Vector3D x = Vector3D.PLUS_I, y = Vector3D.PLUS_J, z = Vector3D.PLUS_K, position = new Vector3D(3e7, x);
+        // all look from the same place towards the center of the Earth, which is in different directions in the axes of the satellite
+        for (Vector3D center : List.of(x.negate(), y, new Vector3D(-0.1, x, 1, y), new Vector3D(-1, x, 1, y))) {
+            Rotation turn = new Rotation(center, center.orthogonal(), position.negate(), z);
+            var toBody = new org.orekit.frames.Transform(date, new org.orekit.frames.Transform(date, turn), new org.orekit.frames.Transform(date, position));
+            for (var fov : List.of(new org.orekit.geometry.fov.PolygonalFieldOfView(center, type, center.orthogonal(), 1.0, 4, 0), new org.orekit.geometry.fov.CircularFieldOfView(center, 1.0, 0))) {
+                String found;
+                try {
+                    var loops = fov.getFootprint(toBody, body, 0.02);
+                    double[] around = loops.getFirst().stream().map(body::transform).mapToDouble(p -> FastMath.atan2(p.getZ(), p.getY())).sorted().toArray();
+                    double gap = IntStream.range(0, around.length).mapToDouble(i -> i == 0 ? around[0] + 2 * FastMath.PI - around[around.length - 1] : around[i] - around[i - 1]).max().orElse(Double.NaN);
+                    found = around.length + " points, the largest gap between them around the limb is " + String.format("%.1f", FastMath.toDegrees(gap)) + " degrees";
+                } catch (RuntimeException e) { found = e.toString(); }
+                System.out.println("NEW-26 " + fov.getClass().getSimpleName() + " around the whole Earth, whose center is towards " + center + ": " + found);
+            }
+        }
+        var identity = new org.orekit.frames.Transform(date, position);
+        for (double step : new double[] {0.4, 0.5}) System.out.println("NEW-27 the Earth takes 0.43 rad, footprint for steps of " + step + " rad: "
+            + new org.orekit.geometry.fov.PolygonalFieldOfView(x.negate(), type, z, 1.0, 4, 0).getFootprint(identity, body, step).stream().map(l -> l.size() + " points").toList());
+        for (double half : new double[] {0.5, FastMath.PI / 2}) {
+            String made;
+            try { new org.orekit.geometry.fov.DoubleDihedraFieldOfView(z, x, half, y, 0.1, 0); made = "works"; } catch (RuntimeException e) { made = e.toString().lines().findFirst().orElse(""); }
+            System.out.println("NEW-28 DoubleDihedraFieldOfView with half apertures of " + half + " and 0.1: " + made);
+        }
+    }
+
     static void densityDerivatives() {
         var utc = TimeScalesFactory.getUTC();
         Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
@@ -2783,6 +2814,7 @@ public final class UpstreamFindings {
         clockWithoutTerms();
         splicedOrbits();
         messageStreams();
+        polygonalFootprints();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

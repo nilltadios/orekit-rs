@@ -7,6 +7,7 @@ mod cells;
 mod outline;
 mod polygon;
 mod tree;
+pub use boundary::{Boundary, Line};
 pub use cap::Cap;
 pub use tree::Region;
 
@@ -58,6 +59,7 @@ impl Circle {
     pub fn with_axes([pole, x, y]: [Vector3; 3]) -> Self { Self { pole, x, y } }
     pub fn axes(&self) -> [Vector3; 3] { [self.pole, self.x, self.y] }
     pub fn through(a: Vector3, b: Vector3) -> Result<Self, Unresolved> { Self::around(a.cross(b)) }
+    pub fn reverse(&self) -> Self { Self { pole: -self.pole, x: self.x, y: -self.y } }
     pub fn phase(&self, direction: Vector3) -> f64 { PI + atan2(-direction.dot(self.y), -direction.dot(self.x)) }
     pub fn at(&self, phase: f64) -> Vector3 { let (s, c) = sin_cos(phase); Vector3::combine([c, s], [self.x, self.y]) }
     /// Angle from the circle, negative on the side of the interior.

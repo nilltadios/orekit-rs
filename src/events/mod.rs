@@ -16,12 +16,14 @@ mod search;
 #[cfg(test)]
 mod tests;
 mod watching;
+mod zone;
 pub use ellipse::{Ellipse, Footprint};
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Scene};
 pub use search::{Failed, Found, Search};
 pub use watching::Watching;
+pub use zone::Zone;
 
 use crate::ellipsoid::Ellipsoid;
 use crate::ground::Station;

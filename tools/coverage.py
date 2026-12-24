@@ -71,7 +71,7 @@ propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeode
   PenumbraEventFunction=.5 PlaneCrossingFunction=.5 ShiftedEventFunction=.5 SingleDateEventFunction=.5 TimeIntervalEventFunction=.5 UmbraEventFunction=.5
 propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdaptableIntervalFactory=.3
 propagation/events/handlers: ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
-geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 EllipticalFieldOfView=.9 PolygonalFieldOfView=.4 SmoothFieldOfView=.9
+geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 EllipticalFieldOfView=.9 PolygonalFieldOfView SmoothFieldOfView=.9 DoubleDihedraFieldOfView
 forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
 forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 ThirdBodyAttractionEpoch=.8 SingleBodyAbsoluteAttraction=.7 SingleBodyRelativeAttraction=.7 AbstractBodyAttraction=.6 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
   OceanTides OceanTidesField

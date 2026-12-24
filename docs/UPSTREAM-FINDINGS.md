@@ -48,6 +48,7 @@ NEW-12 to NEW-14 are about air density with derivatives: the port copies all thr
 NEW-15 is about clock models: a polynomial without terms is zero at any date in the port, also with derivatives.
 NEW-16 to NEW-19 are about joining SP3 files: the port copies NEW-16 and NEW-17, and refuses files where NEW-18 gives a date twice or NEW-19 ends in an exception.
 NEW-20 to NEW-25 are about messages written while orbits are computed, or from whole ephemerides: the port copies NEW-20 to NEW-23 and writes what fails in NEW-24 and, unless the number is too large, in NEW-25.
+NEW-26 to NEW-28 are about polygonal fields of view: the port copies NEW-26 and NEW-27, and has a field of view where NEW-28 ends in an exception.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -179,6 +180,16 @@ identifiers and dates of the messages before and after, which `OcmMetadata.copy`
 
 **NEW-25. `StreamingOcmWriter` fails for a `TRAJ_ID` without a number at its end,** such as `orbit`, with `DuplicateFormatFlagsException`, and for a number that does not fit into 32 bits, such as
 `20240101001`, with `NumberFormatException`. Both are valid identifiers.
+
+**NEW-26. The footprint of a `PolygonalFieldOfView` that contains the whole Earth does not go around it.** The points on the limb are found with directions in the axes of the satellite that are taken for
+directions in those of the Earth. From 30,000 km, the largest gap between the 67 points around the limb is 5.4 degrees if the axes are parallel, but 48.6 degrees for another orientation, and with the center of the
+Earth on the y axis of the satellite all points are in two places. `CircularFieldOfView` gives an even line for all of them, with gaps of 1.1 degrees.
+
+**NEW-27. The same footprint is a line without points if the step is larger than the angle that the Earth takes.** With the Earth 0.43 rad wide, a step of 0.4 rad gives one line of 3 points, and 0.5 rad one line
+of 0 points, because the angle around the limb is the arc cosine of a number below -1.
+
+**NEW-28. `DoubleDihedraFieldOfView` can throw `NullPointerException` for a half aperture of 90 degrees,** which it accepts otherwise: with 90 degrees around the x axis and 0.1 rad around the y axis, but not with
+0.5 rad. The exception comes from Hipparchus, which looks for the smallest cap around the region, as in NEW-11.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles

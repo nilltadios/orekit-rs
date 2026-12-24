@@ -7,8 +7,8 @@ use std::f64::consts::PI;
 /// The end of an edge, or the start of the next one, with the edges joined there.
 pub(super) struct Vertex { pub location: Vector3, incoming: bool, outgoing: Option<usize> }
 
-/// A part of the boundary on the circle `side`, with the circles that cut it off at both ends.
-pub(super) struct Edge { pub start: usize, pub end: usize, pub pole: Vector3, pub length: f64, side: usize, before: Option<usize>, after: Option<usize> }
+/// A part of the boundary on the circle with number `side`, whose interior is that of the region, with the circles that cut it off at both ends.
+pub(super) struct Edge { pub start: usize, pub end: usize, pub circle: Circle, pub length: f64, side: usize, before: Option<usize>, after: Option<usize> }
 
 #[derive(Default)]
 pub(super) struct Outline { pub edges: Vec<Edge>, pub vertices: Vec<Vertex> }
@@ -26,8 +26,8 @@ impl Outline {
             let start = self.vertices.len();
             self.vertices.push(Vertex { location: a, incoming: false, outgoing: Some(self.edges.len()) });
             self.vertices.push(Vertex { location: b, incoming: true, outgoing: None });
-            let pole = if reversed { -circle.pole } else { circle.pole };
-            self.edges.push(Edge { start, end: start + 1, pole, length: to - from, side, before: nearest(a), after: nearest(b) });
+            let circle = if reversed { circle.reverse() } else { *circle };
+            self.edges.push(Edge { start, end: start + 1, circle, length: to - from, side, before: nearest(a), after: nearest(b) });
         }
     }
 
@@ -63,7 +63,7 @@ impl Outline {
         let (mut previous, mut next) = (first, self.after(first)?);
         while next != first {
             visit(next);
-            if self.edges[previous].pole.angle(self.edges[next].pole) <= SAME {
+            if self.edges[previous].circle.pole.angle(self.edges[next].circle.pole) <= SAME {
                 self.edges[previous].end = self.edges[self.after(next)?].start;
                 self.edges[previous].length += self.edges[next].length;
             }
