@@ -152,7 +152,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif compare $test "$cases"; then echo "CAUGHT $test, $result | $1: $3"
+  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
@@ -3761,6 +3761,7 @@ try Ccsds $m "let (row, column) = (i.max(j), i.min(j));" "let (row, column) = (i
 try Ccsds $m "c.is_ascii_alphanumeric() || c == b'-' || c == b'_');" "c.is_ascii_alphanumeric() || c == b'-');"
 try Ccsds $m "\"yes\" | \"true\" => true, \"no\" | \"false\" => false" "\"yes\" => true, \"no\" => false"
 try Ccsds $m "if parts.len() > 1 { while parts.last() == Some(&\"\") { parts.pop(); } }" "if parts.len() > 1 && parts.last() == Some(&\"\") { parts.pop(); }"
+CASES=
 m=src/estimation/several.rs
 try SeveralEstimation $m "names.iter().filter(|n| *n < name)" "names.iter().take_while(|n| *n != name)"
 try SeveralEstimation $m "Place { value: orbits + names.iter().take_while(|n| *n != name)" "Place { value: orbits + names.iter().filter(|n| *n < name)"
@@ -3792,7 +3793,7 @@ try SeveralEstimation $m "&transposed(sight), dot_in_pieces" "&transposed(sight)
 try SeveralEstimation $m "noise.after(date.since(self.dates[k])" "noise.after(date.since(self.dates[0])"
 try SeveralEstimation $m "after(&o.noise, self.dates.len() - 1)" "after(&o.noise, 0)"
 try SeveralEstimation src/estimation/noise.rs "let d = deviations[i].value(dt); d * d } else" "let d = deviations[i].value(dt); d } else"
-try SeveralEstimation src/estimation/unscented.rs "&transposed(difference), dot_in_pieces" "&transposed(difference), dot"
+try SeveralEstimation src/estimation/unscented.rs "&transposed(difference), dot_in_pieces" "&transposed(difference), crate::math::matrix::dot"
 try SeveralEstimation src/estimation/smoother.rs "if in_blocks { dot_in_blocks } else { dot_in_pieces }" "dot_in_blocks"
 m=src/estimation.rs
 try SeveralEstimation $m "if let Link::Range { .. } = kind { e.steps[0]" "{ e.steps[0]"
