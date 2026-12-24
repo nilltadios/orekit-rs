@@ -69,13 +69,25 @@ public final class MeanElementsParity {
 
         static UnnormalizedSphericalHarmonicsProvider field(String name, AbsoluteDate date) {
             int degree = name.matches("(zonal|tesseral|all) .*") ? Integer.parseInt(name.replaceAll("\\D*(\\d+).*", "$1")) : 2;
-            return GravityFieldFactory.getConstantUnnormalizedProvider(degree, has(name, "tesseral") ? degree : 0, date);
+            var field = GravityFieldFactory.getConstantUnnormalizedProvider(degree, has(name, "tesseral") ? degree : 0, date);
+            if (!name.contains("other attraction")) return field;
+            // the orbit is about a slightly heavier or lighter Earth
+            var harmonics = field.onDate(date);
+            double[][] c = new double[degree + 1][], s = new double[degree + 1][];
+            for (int n = 0; n <= degree; n++) {
+                int orders = Math.min(n, field.getMaxOrder()) + 1;
+                c[n] = new double[orders];
+                s[n] = new double[orders];
+                for (int m = 0; m < orders; m++) { c[n][m] = harmonics.getUnnormalizedCnm(n, m); s[n][m] = harmonics.getUnnormalizedSnm(n, m); }
+            }
+            return GravityFieldFactory.getUnnormalizedProvider(field.getAe(), field.getMu() * (1 - 3e-7), field.getTideSystem(), c, s);
         }
 
         static Set<RustEphemeris.Body> bodies(String name) {
             var bodies = EnumSet.noneOf(RustEphemeris.Body.class);
             if (has(name, "Moon")) bodies.add(RustEphemeris.Body.MOON);
             if (has(name, "Sun")) bodies.add(RustEphemeris.Body.SUN);
+            if (name.contains("planets")) bodies.addAll(EnumSet.of(RustEphemeris.Body.MERCURY, RustEphemeris.Body.VENUS, RustEphemeris.Body.MARS, RustEphemeris.Body.JUPITER, RustEphemeris.Body.SATURN, RustEphemeris.Body.URANUS, RustEphemeris.Body.NEPTUNE));
             return bodies;
         }
 
@@ -86,7 +98,7 @@ public final class MeanElementsParity {
             if (has(name, "zonal")) list.add(new DSSTZonal(body, field));
             if (has(name, "tesseral")) list.add(new DSSTTesseral(body, RATE, field));
             if (has(name, "J2")) list.add(new DSSTJ2SquaredClosedForm(new ZeisModel(), field));
-            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(b == RustEphemeris.Body.SUN ? CelestialBodyFactory.getSun() : CelestialBodyFactory.getMoon(), MU));
+            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(CelestialBodyFactory.getBody(b.name().charAt(0) + b.name().substring(1).toLowerCase()), MU));
             if (job.area() != 0) list.add(new DSSTSolarRadiationPressure(job.reflection(), job.area(), CelestialBodyFactory.getSun(), earth, MU));
             if (job.dragArea() != 0) list.add(new DSSTAtmosphericDrag(name.startsWith("NRL") ? msis : harris, job.dragCoefficient(), job.dragArea(), MU));
             return list;
@@ -192,6 +204,8 @@ public final class MeanElementsParity {
                 List<Mean> at = new ArrayList<>();
                 for (int i = 0; i < n; i++) {
                     Mean f = random(r, date.shiftedBy(1e6 * r.nextDouble()));
+                    // a circle, for which roots of the equations for the Earth's shadow are equal
+                    if (i % 10 == 7) f.elements()[1] = f.elements()[2] = 0;
                     double[] e = f.elements().clone();
                     // so far away that a resonance becomes another one, now and then
                     double far = i % 20 == 0 ? 0.4 : 1e-3;

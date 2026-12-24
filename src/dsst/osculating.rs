@@ -1,17 +1,19 @@
 //! From mean to osculating elements by the short-period terms, and back.
 use super::tesseral::turn;
 use super::term::Term;
-use super::{add_derivatives, to_inertial, variables, Auxiliary, Averaged, Elements, Forces, State};
+use super::push::{parameter, Pushed};
+use super::surface::Place;
+use super::{to_inertial, variables, Auxiliary, Averaged, Elements, Forces, Partials, State};
 use crate::analytical::Search;
 use crate::bodies::Moment;
 use crate::frames::Earth;
 use crate::math::fast::{hypot, normalize_angle};
-use crate::math::hermite::Hermite;
 use crate::math::gradient::Gradient;
-use crate::math::matrix::Matrix6;
+use crate::math::hermite::Hermite;
 use crate::math::Vector3;
 use crate::orbits::smooth::{self, Origin};
 use crate::orbits::{Anomaly, Equinoctial};
+use crate::propagation::Parameter;
 use crate::time::Epoch;
 use std::f64::consts::PI;
 
@@ -84,54 +86,96 @@ pub struct ShortPeriods<'a> { earth: Option<&'a Earth>, dates: Vec<Epoch>,
     terms: Vec<(Angle, Vec<Vec<Elements>>)> }
 
 impl<'a> Averaged<'a> {
-    /// The terms near some dates in order of time or against it, given with orbits and masses.
+    /// The terms near some dates in order of time or against it, given with orbits and masses. Of two at the same date, as in a very short step, the later one counts.
     pub(super) fn short_periods(&mut self, points: &[(Epoch, Orbit, f64)]) -> ShortPeriods<'a> {
         let mut points = points.to_vec();
         points.sort_by_key(|p| p.0);
         let mut terms: Vec<(Angle, Vec<Vec<Elements>>)> = Vec::new();
+        let mut dates: Vec<Epoch> = Vec::with_capacity(points.len());
         for (date, orbit, mass) in &points {
             let state = orbit.state(*mass);
             let x = Auxiliary::of(&state);
-            let mut here = self.attraction_terms(*date, &x);
-            here.extend(self.surface.iter_mut().map(|s| (Angle::True(3), s.short_period(&x, *date, &state, orbit.longitude(Anomaly::True)))));
+            let here = self.terms(&Place { x: &x, longitude: state[5], date: *date, mass: *mass, parameters: &[] }, orbit.longitude(Anomaly::True));
+            if dates.last() == Some(date) { for (_, all) in &mut terms { all.pop(); } } else { dates.push(*date); }
             if terms.is_empty() { terms = here.into_iter().map(|(angle, t)| (angle, vec![t])).collect(); }
                 else { for ((_, all), (_, t)) in terms.iter_mut().zip(here) { all.push(t); } }
         }
-        ShortPeriods { earth: self.forces.earth, dates: points.iter().map(|p| p.0).collect(), terms }
+        ShortPeriods { earth: self.forces.earth, dates, terms }
     }
 
-    /// The terms by the attraction of the bodies, for one force after the other.
-    fn attraction_terms<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>) -> Vec<(Angle, Vec<[T; 6]>)> {
-        let Forces { mu, zonal, tesseral, earth, bodies, .. } = self.forces;
+    /// The terms for one force after the other, given also the true longitude argument.
+    fn terms<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<(Angle, Vec<[T; 6]>)> {
+        let (Forces { mu, zonal, tesseral, earth, bodies, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
+        let known = self.central;
+        let central = |own| parameter(Parameter::CentralAttraction, known.unwrap_or(own), parameters);
         let pole = to_inertial(earth, date).apply(Vector3::PLUS_K);
         let mut terms = Vec::new();
-        if let (Some(z), Some(f)) = (&self.zonal, zonal) { terms.push((Angle::True(2), z.short_period(x, f.mu, pole))); }
-        if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { terms.push((Angle::Earth(t.angles()), t.short_period(x, f.mu, pole))); }
-        if let Some((e, _)) = bodies { for (b, t) in &mut self.bodies { terms.push((Angle::Eccentric, t.short_period(x, mu, e.position(*b, Moment::new(date))))); } }
+        if let (Some(z), Some(f)) = (&self.zonal, zonal) { terms.push((Angle::True(2), z.short_period(x, central(f.mu), pole))); }
+        if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { terms.push((Angle::Earth(t.angles()), t.short_period(x, central(f.mu), pole))); }
+        if let Some((e, _)) = bodies {
+            let moment = Moment::new(date);
+            for (b, gm, t) in &mut self.bodies {
+                terms.push((Angle::Eccentric, t.short_period(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), e.position(*b, moment))));
+            }
+        }
+        terms.extend(self.surface.iter_mut().map(|s| (Angle::True(3), s.short_period(at, longitude))));
         terms
     }
 
-    /// The terms by the attraction of the bodies near a mean orbit, with derivatives. The equations must be made for short-period terms.
-    pub(crate) fn changing_terms(&mut self, date: Epoch, state: &State) -> ChangingTerms<'a> {
-        ChangingTerms { earth: self.forces.earth, terms: self.attraction_terms(date, &Auxiliary::new(variables(state))) }
+    /// The terms near a mean orbit, with derivatives. The equations must be made for short-period terms.
+    pub(crate) fn changing_terms(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> ChangingTerms<'a> {
+        let mut groups = parameters.chunks(8);
+        let first = groups.next().unwrap_or(&[]);
+        ChangingTerms(std::iter::once(first).chain(groups).map(|some| match some.len() {
+            0 => self.changing::<6>(date, state, some),
+            1..=3 => self.changing::<9>(date, state, some),
+            _ => self.changing::<14>(date, state, some),
+        }).collect())
+    }
+
+    fn changing<const N: usize>(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> Changing<'a> {
+        let v = variables::<N>(state);
+        let terms = self.terms(&Place { x: &Auxiliary::new(v), longitude: v[5], date, mass: state[6], parameters }, Pushed::true_longitude(v[5], v[1], v[2]));
+        let (earth, count) = (self.forces.earth, parameters.len());
+        Box::new(move |date, state| {
+            let v = variables::<N>(state);
+            let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
+            let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return Partials::nothing(count, f64::NAN) };
+            let theta = turn(&Auxiliary::new(v), to_inertial(earth, date));
+            let mut sum = Partials::nothing(count, 0.0);
+            for (angle, terms) in &terms { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i])); }
+            sum
+        })
+    }
+
+    /// Osculating equinoctial elements with derivatives for a mean orbit, for which the eccentricity and the mean, eccentric and true longitude argument are given too,
+    /// as Orekit takes them from the Keplerian elements. `None` if it is not an ellipse.
+    pub(crate) fn osculating<const N: usize>(&mut self, date: Epoch, mean: [Gradient<N>; 5], e: Gradient<N>, longitudes: [Gradient<N>; 3], mass: f64) -> Option<[Gradient<N>; 6]> {
+        let ([a, ex, ey, hx, hy], [l, _, true_]) = (mean, longitudes);
+        let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean)?];
+        if !self.restart(date, &[a.v, ex.v, ey.v, hx.v, hy.v, l.v, mass], true) { return None; }
+        let x = Auxiliary { e, ..Auxiliary::new([a, ex, ey, hx, hy, l]) };
+        let theta = turn(&x, to_inertial(self.forces.earth, date));
+        for (angle, terms) in self.terms(&Place { x: &x, longitude: all[5], date, mass, parameters: &[] }, true_) {
+            let sum = angle.total(longitudes, || theta, terms.len(), |i| terms[i]);
+            for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
+        }
+        Some(all)
     }
 }
 
-/// The terms of each force, with derivatives.
-pub(crate) struct ChangingTerms<'a> { earth: Option<&'a Earth>, terms: Vec<(Angle, Vec<[Gradient<6>; 6]>)> }
+type Changing<'a> = Box<dyn Fn(Epoch, &State) -> Partials + 'a>;
+
+/// The terms of each force with derivatives, for some parameters after the others.
+pub(crate) struct ChangingTerms<'a>(Vec<Changing<'a>>);
 
 impl ChangingTerms<'_> {
-    /// Derivatives of the differences between osculating and mean elements at a date with respect to the mean ones: row i belongs to element i. Not numbers if the orbit is
-    /// not an ellipse.
-    pub fn partials(&self, date: Epoch, state: &State) -> Matrix6 {
-        let v = variables(state);
-        let mut sum = [[0.0; 6]; 6];
-        let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
-        let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return [[f64::NAN; 6]; 6] };
-        let x = Auxiliary::new(v);
-        let theta = turn(&x, to_inertial(self.earth, date));
-        for (angle, terms) in &self.terms { add_derivatives(&mut sum, &angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i])); }
-        sum
+    /// Derivatives of the differences between osculating and mean elements at a date with respect to the mean ones and to the parameters. Not numbers if the orbit is not an ellipse.
+    pub fn partials(&self, date: Epoch, state: &State) -> Partials {
+        let mut groups = self.0.iter().map(|of| of(date, state));
+        let mut all = groups.next().expect("there is always one");
+        for some in groups { all.parameters.extend(some.parameters); }
+        all
     }
 }
 
@@ -175,16 +219,17 @@ pub(super) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
 /// Mean elements for osculating ones, by iteration. `None` below the Earth's surface, or if it does not converge.
 pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> {
-    Some(converted(forces, date, Orbit::mean(osculating), osculating[6], SEARCH)?.0.state(osculating[6]))
+    Some(converted(Averaged::with(forces, None, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.0.state(osculating[6]))
 }
 
 /// The same for elements with any longitude and another limit.
 pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, mass: f64, search: Search) -> Option<Equinoctial> {
-    Some(converted(forces, date, Orbit(osculating), mass, search)?.0.0)
+    let given = Orbit(osculating);
+    Some(converted(Averaged::with(forces, None, date, &given.state(mass)), date, given, mass, search)?.0.0)
 }
 
 /// The same as an orbit, with the averaged equations it was made with.
-pub(super) fn converted<'a>(forces: Forces<'a>, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<(Orbit, Averaged<'a>)> {
+pub(super) fn converted<'a>(mut averaged: Averaged<'a>, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<(Orbit, Averaged<'a>)> {
     const RADIUS: f64 = 6378136.6;
     if given.0.a < RADIUS { return None; }
     let longitude = given.longitude(Anomaly::True);
@@ -193,7 +238,6 @@ pub(super) fn converted<'a>(forces: Forces<'a>, date: Epoch, given: Orbit, mass:
     let limits = [tolerance * a.abs(), for_e, for_e, for_h, for_h, tolerance * PI];
     let mut elements = [a, ex, ey, hx, hy, longitude];
     let mut mean = given;
-    let mut averaged = Averaged::new(forces, date, &given.state(mass), true)?;
     for _ in 0..limit {
         averaged = averaged.again(date, &mean.state(mass), true)?;
         let updated = averaged.short_periods(&[(date, mean, mass)]).add_to(date, &mean, mass);

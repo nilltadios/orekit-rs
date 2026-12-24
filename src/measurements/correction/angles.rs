@@ -18,7 +18,7 @@ pub(super) fn ionosphere(case: &Case, source: Source, frequency: f64, values: &m
     // how the Earth is turned at the date by the clock of the station, as in Orekit
     let turned = case.earth.gcrf_to_itrf(case.date, None).rotation;
     let angles = |s: &Satellite| {
-        let p = station(s)?.after(turned).local(s.position);
+        let p = station(s)?.after(turned).local(s.by_elements().0);
         let azimuth = atan2(p.x, p.y);
         let azimuth = if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth };
         Some([wrap(azimuth, near), p.delta()])
@@ -33,12 +33,12 @@ pub(super) fn ionosphere(case: &Case, source: Source, frequency: f64, values: &m
 pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, values: &mut [f64; 2]) -> Option<()> {
     let Kind::RaDec { near, axes } = *case.kind else { return Some(()) };
     let (state, observer) = (case.passage.satellite(case.satellite)?, case.observer);
-    let itrf = |date| case.earth.gcrf_to_itrf(date, None).rotation;
-    let altitude = observer.ellipsoid.geodetic(itrf(case.date).apply(state.position)).altitude;
+    let (itrf, position) = (|date| case.earth.gcrf_to_itrf(date, None).rotation, state.by_elements().0);
+    let altitude = observer.ellipsoid.geodetic(itrf(case.date).apply(position)).altitude;
     let station = observer.at_date(case.earth, case.date).station.after(itrf(observer.clock.correct(case.date)));
     let back = station.inverse();
     let place = back.rotation.compose(axes, Convention::FrameTransform).apply(back.offset);
-    let sight = axes.apply(state.position) - place;
+    let sight = axes.apply(position) - place;
     let to_local = axes.revert().compose(station.rotation, Convention::FrameTransform);
     let local = to_local.apply(sight);
     let elevation = local.delta();

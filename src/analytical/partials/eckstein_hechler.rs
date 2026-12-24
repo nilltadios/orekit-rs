@@ -5,7 +5,7 @@ use crate::analytical::{Rejected, Search, Zonal};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
-use crate::orbits::smooth::Smooth;
+use crate::orbits::smooth::Settling;
 use crate::orbits::Anomaly;
 use std::f64::consts::PI;
 use std::ops::Mul;

@@ -3,6 +3,7 @@
 mod correction;
 mod ellipse;
 mod filtering;
+mod forced;
 pub mod generation;
 mod links;
 mod oneway;
@@ -14,6 +15,7 @@ pub use filtering::{is_close, is_above};
 pub use links::{measure_link, measure_link_with_derivatives, measure_link_with_parameters, Link};
 pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
 pub(crate) use correction::{estimate_chosen, estimate_corrected};
+pub(crate) use partials::after_steps;
 pub use partials::{measure_with_derivatives, measure_with_parameters, PARAMETERS};
 
 use crate::displacement::{displacement, Displacement};
@@ -23,7 +25,8 @@ use crate::ground::Station;
 use crate::math::fast::{asin, atan2, normalize_angle, sin_cos};
 use crate::math::gradient::Real;
 use crate::math::{Rotation, Vector3};
-use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial};
+use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial, Orbit};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 
 /// Speed of light (m/s).
@@ -52,28 +55,60 @@ fn faster<T: Real>([_, b, c]: [T; 3], t: T) -> T { c * 2.0 * t + b }
 /// A satellite in GCRF. Its acceleration may be left at zero if there are no forces but the central attraction.
 #[derive(Clone, Copy, Debug)]
 pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64, pub clock: Clock,
-    /// If it has these elements rather than a position and velocity: as given, and as found again from position and velocity. Orekit moves it with the first ones, and signals with the second ones.
-    pub elements: Option<[Equinoctial; 2]> }
+    /// If it has elements rather than a position and velocity.
+    pub elements: Option<Moved> }
+
+/// Elements as given and as found `again` from position and velocity, the acceleration by other forces than the central attraction, if their rates tell of any, and whether they were found from the place where such an acceleration
+/// moved the satellite. Orekit moves it with the first ones, and signals with the second ones, which only satellites have whose signals are followed without derivatives.
+#[derive(Clone, Copy, Debug)]
+pub struct Moved { orbit: Equinoctial, again: Option<Equinoctial>, extra: Option<Vector3>, from_place: bool }
 
 impl Satellite {
     /// On an orbit with these elements.
     pub(crate) fn on(orbit: Equinoctial, date: Epoch, mu: f64, clock: Clock) -> Self {
         let (position, velocity) = orbit.position_velocity(mu);
         let again = Equinoctial::from_cartesian_orbit(position, velocity, mu, Anomaly::True).unwrap_or(orbit);
-        Self { date, position, velocity, acceleration: Vector3::ZERO, mu, clock, elements: Some([orbit, again]) }
+        Self { date, position, velocity, acceleration: Vector3::ZERO, mu, clock, elements: Some(Moved { orbit, again: Some(again), extra: None, from_place: false }) }
+    }
+
+    /// On an orbit whose elements also change by other forces, if its rates say so. `None` where Orekit throws.
+    pub(crate) fn moving(orbit: &Orbit, date: Epoch, clock: Clock) -> Option<Self> {
+        let Variables::Equinoctial(kind) = orbit.variables else { return None };
+        let (acceleration, extra) = if orbit.forced { (orbit.acceleration()?, Some(orbit.extra_acceleration()?)) } else { (Vector3::ZERO, None) };
+        let elements = Some(Moved { orbit: Equinoctial::new(orbit.values, kind), again: None, extra, from_place: false });
+        Some(Self { date, position: orbit.position, velocity: orbit.velocity, acceleration, mu: orbit.mu, clock, elements })
     }
 
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> {
         let dt = date.since(self.date);
-        match self.elements { Some([_, orbit]) => Some(orbit.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+        match self.elements { Some(Moved { again, .. }) => Some(again?.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+    }
+
+    /// Position and velocity as they follow from the elements, which other forces make differ in the last digits from those that it was moved to. Orekit takes these for some corrections.
+    fn by_elements(&self) -> (Vector3, Vector3) {
+        match self.elements { Some(Moved { orbit, from_place: true, .. }) => orbit.position_velocity(self.mu), _ => (self.position, self.velocity) }
     }
 
     /// All of it `dt` seconds later.
     pub fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
-        if dt == 0.0 { return Some(Self { date, ..*self }); }
-        if let Some([orbit, _]) = self.elements { return (!orbit.refused()).then(|| Self::on(orbit.shifted(self.mu, dt), date, self.mu, self.clock)); }
+        if dt == 0.0 {
+            let (position, velocity) = self.by_elements();
+            return Some(Self { date, position, velocity, ..*self });
+        }
+        if let Some(Moved { orbit, extra, .. }) = self.elements {
+            if orbit.refused() { return None; }
+            let there = orbit.shifted(self.mu, dt);
+            let Some(extra) = extra else { return Some(Self::on(there, date, self.mu, self.clock)); };
+            let (p, v) = there.position_velocity(self.mu);
+            let (position, velocity) = (extra.scale(dt * dt / 2.0) + p, extra.scale(dt) + v);
+            let r2 = position.norm_sq();
+            let whole = extra + p.scale(-self.mu / (r2 * r2.sqrt()));
+            let mut moved = Self::moving(&Orbit::from_motion(Variables::Equinoctial(Anomaly::True), position, velocity, whole, self.mu)?, date, self.clock)?;
+            if let Some(e) = &mut moved.elements { e.from_place = true; }
+            return Some(moved);
+        }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
         if !has_other_forces(self.position, self.acceleration, self.mu) { return Some(Self { date, position: p, velocity: v, acceleration: Vector3::ZERO, ..*self }); }
         let r = self.position.norm();

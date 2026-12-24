@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F282
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F288
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -22,10 +22,11 @@ leaves counting to the caller (F76), and reports the propagation as failed inste
 F78 to F86 are about the other CCSDS messages: the port copies F78 to F80 (but refuses an APM without an epoch), F84, F85 and the names of F86,
 and refuses the files of F81 and F83, messages that would lose parameters as in F82, and those that end in an exception in F82 and F86.
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
-F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
+F91, F94, F96 to F100, and of F95 the covariance only (and the root mean square, F288); it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
 F101 to F109 are about integer ambiguities and GNSS observations: the port copies F101 to F103 and F106 to F109, refuses covariances as in F104, and fixes
 all ambiguities of a covariance or none (F105).
+F283 to F288 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F288, and refuses what F284 is about.
 F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
 F115 to F118 are about subframes of GPS: the port copies them.
@@ -63,7 +64,7 @@ F220 to F222 are about files that are read together: the port refuses those of F
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
-F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it estimates only the orbit.
+F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it does not estimate parameters of measurements there.
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
 F226 and F227 are about matrices with forces that have parameters: the port copies both.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
@@ -1017,6 +1018,28 @@ is -42,169,259 m in the filter, and -42,169,313 m by finite differences. The por
 **F219. Short-period terms with derivatives come from the beginning of a step, those without from its end.** If the coefficients are made for a single state, as `SemiAnalyticalMeasurementHandler` does after each step, `createSlot` uses them for all dates,
 but `createSlot` for fields only from the date of the state on. So within a step, `DSSTZonal` still uses those of the step before (`DSSTTesseral` and `DSSTThirdBody` have the same code). In the middle of a step of a day, the term of hx by J2 is 1.04e-5 for plain numbers,
 -7.58e-6 for those of a field, and 1.40e-6 with coefficients made for that date. The extended filter over mean elements thus takes derivatives of other terms than it uses. The port copies this.
+
+**F283. The extended filter over mean elements adds corrections of force parameters again after each step.** `SemiAnalyticalKalmanModel.updateParameters` adds the whole correction to the parameters after each step of the propagator.
+The orbit is set back by the next measurement, the parameters are not, though their correction counts from the first guess. If the attraction of the Earth is 1e-6 too large, 50 perfect positions in 12 hours leave an error of 4.29e-11 with one step,
+of -7.87e-7 with steps of three hours, and of 1.13e-6 with steps of one hour. The port copies this.
+
+**F284. The unscented filter over mean elements cannot find parameters of forces.** `SemiAnalyticalUnscentedKalmanModel.computeOsculatingElements` adds six elements and a correction that also has the parameters, and ends with
+"inconsistent dimensions: 6 != 7" at the first measurement. The port stops there too.
+
+**F285. The extended filter over mean elements goes astray if a parameter changes the short-period terms.** Its measurement matrix has the derivatives of these terms with respect to the parameters (B4), but `computeOsculatingElements` leaves out what
+the correction of the parameters does to them. So the filter corrects the same difference again and again. With a perfect orbit, a perfect reflection coefficient of 1.5 and 50 perfect positions with a standard deviation of 1 m, all within one step, it finds a
+coefficient of 394.292, and of 9947.356 if the first guess is 1.2. The same filter without these derivatives in the matrix finds 1.519 and 1.366. The port copies this.
+
+**F286. `DSSTPropagatorBuilder.addForceModel` changes the attraction of the orbit without saying so.** All drivers named "central attraction coefficient" are bound together and take the value of the last one, also that of the orbit in the builder,
+which keeps its elements. An orbit about 3.986004415e14 m^3/s^2 becomes one about 3.986e14 m^3/s^2 once a `DSSTZonal` with a field of that attraction is added, and so has another period. `DSSTPropagator` itself leaves each force its own.
+The port copies this in orbit determination.
+
+**F287. Batch least squares with DSST and osculating elements uses the derivatives of the mean elements.** `DSSTBatchLSModel.configureOrbits` says that it computes the derivatives of the short-period terms, but `setReferenceState` does not, and
+nothing calls `updateFieldShortPeriodTerms`, so `DSSTHarvester.getStateTransitionMatrix` adds zeros. With J2 only, the derivatives of a position an hour later are off by up to 2.6e-3 of their size, but with mean elements by 2.2e-9.
+The estimates can still converge, and their covariance is off as much. The port copies this.
+
+**F288. After a rejected step, `BatchLSEstimator` divides by the number of measurements of the orbit that was rejected.** `OrekitOptimum` gets the number of residuals that were not outliers from `getLastEstimations()`, which are those of the orbit tried last (F95),
+but the residuals are those of the optimum. In one fit of 20 positions with limits for outliers, the 45 residuals of the optimum have a root mean square of 0.4774, but `getRMS()` gives 0.4622, for 48. The port copies this.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

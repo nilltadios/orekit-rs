@@ -20,8 +20,9 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
+    private static final MethodHandle FIT_MEAN = Native.bind("orekit_rs_fit_mean_orbit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Bytes of what Rust gets for each observation. */
     private static final long SIZE = 296;
@@ -125,6 +126,26 @@ public final class RustEstimation {
     }
 
     /**
+     * The best mean or osculating elements for all measurements: the counterpart of {@code BatchLSEstimator} with a {@code DSSTPropagatorBuilder}.
+     * @param set also says of which type the first guess is ({@code stateType}), and with which type of propagation the measurements are compared
+     * @param guess its end is not used
+     * @param scale the position scale of the orbit factory (m)
+     * @param parameters names of the drivers of the forces that are looked for too, in Orekit's order
+     * @param others see {@link Model}
+     */
+    public static Fit fitMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<String> parameters, double[][] others, List<Observation> all, Method method, double threshold, int maxIterations, int maxEvaluations) {
+        int n = all.size(), k = parameters.size() + others.length;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment wanted = write(arena, new Model(List.of(), List.of(), others, scale, 0)), out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + k + (6 + k) * (6 + k)), 8), job = RustMeanElements.writeJobs(arena, List.of(guess));
+            wanted.set(JAVA_LONG, 16, parameters.size());
+            wanted.set(ADDRESS, 24, RustMeanElements.parameters(arena, parameters));
+            int iterations = (int) FIT_MEAN.invokeExact(c.handle, set.write(arena), job, wanted, observations(arena, all), method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
+            double[] numbers = summary.toArray(JAVA_DOUBLE);
+            return new Fit(iterations, RustMeanElements.state(job), Arrays.copyOfRange(numbers, 1, 1 + k), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + k, numbers.length));
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /**
      * A Kalman filter over the measurements in the given order. Gives after each one position, velocity and mass, the parameters of the
      * forces and numbers of the observations as far as they are looked for, the covariance by rows, and the six values as predicted and as
      * corrected; not numbers from where the filter fails.
@@ -145,26 +166,29 @@ public final class RustEstimation {
      * What a filter over mean elements finds.
      * @param code 0, or why it ended: -1 no propagation, -2 a signal cannot be followed, -3 a matrix is singular, -5 no measurements, or unknown ones or effects, -7 the covariance is negative
      * @param last mean elements at the last measurement
-     * @param after for each measurement the osculating elements, the correction of the mean ones, its covariance by rows, and six values as predicted and as corrected
+     * @param after for each measurement the osculating elements, the correction of the mean ones and the parameters, its covariance by rows, and six values as predicted and as corrected
+     * @param last mean elements and then the parameters
      */
     public record MeanFiltered(int code, AbsoluteDate date, double[] last, double[][] after) { }
 
     /**
      * The counterpart of {@code SemiAnalyticalUnscentedKalmanEstimator}, or without {@code spread} of {@code SemiAnalyticalKalmanEstimator}, with a builder that propagates mean elements. Takes the measurements in the order of time.
-     * The latter works with the attraction of bodies only, and fails with forces on the surface.
+     * The latter fails with forces that have no derivatives.
      * @param guess its end is not used
      * @param scale the position scale of the orbit factory (m)
+     * @param parameters names of the drivers of the forces that are looked for too, in Orekit's order
      * @param covariance of the mean elements
      * @param noise what each measurement adds to it, unless {@code growing} is not null
      */
-    public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
+    public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<String> parameters, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
+        int n = 6 + parameters.size(), each = 18 + n + n * n;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment last = arena.allocate(64, 8), out = arena.allocate(480L * all.size(), 8), numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
+            MemorySegment last = arena.allocate(64, 8), values = arena.allocate(8L * n, 8), out = arena.allocate(8L * each * all.size(), 8), numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, java.util.stream.Stream.of(covariance, noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
             MemorySegment grows = growing == null ? MemorySegment.NULL : growing.write(arena);
-            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, observations(arena, all), numbers, first,
-                grows, last, out);
-            return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, last.asSlice(16, 48).toArray(JAVA_DOUBLE), rows(out, all.size(), 60));
+            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, (long) parameters.size(),
+                RustMeanElements.parameters(arena, parameters), observations(arena, all), numbers, first, grows, last, values, out);
+            return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, EstimationParity.join(last.asSlice(16, 48).toArray(JAVA_DOUBLE), values.asSlice(0, 8L * parameters.size()).toArray(JAVA_DOUBLE)), rows(out, all.size(), each));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 

@@ -111,13 +111,13 @@ impl Path<'_> {
 
     /// Delay (m) `dt` seconds after the date of the satellite, or none if it is below the horizon at first.
     fn delay(&self, satellite: &Satellite, dt: f64) -> Option<Option<f64>> {
-        let there = satellite.after(dt)?;
+        let there = if dt == 0.0 { *satellite } else { satellite.after(dt)? };
         let (observer, itrf) = (self.observer.known_at(self.earth, there.date)?, self.earth.gcrf_to_itrf(there.date, None).rotation);
         let Observer { station, ellipsoid, origin, .. } = observer;
         if let Medium::Ionosphere(source, frequency, _) = self.medium {
             return ionosphere(&source, frequency, &ellipsoid, itrf, &there, on_ground(&observer, there.date)).map(Some);
         }
-        let elevation = station.after(itrf).elevation(there.position);
+        let elevation = station.after(itrf).elevation(there.by_elements().0);
         if elevation <= 0.0 && dt == 0.0 { return Some(None); }
         let point = ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) });
         let [dry, wet] = match self.medium {

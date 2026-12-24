@@ -1,13 +1,13 @@
 //! Batch least squares, as `BatchLSEstimator`.
-use super::{rounded, Guess, Model, Observation, Unfit};
+use super::{rounded, Estimate, Guess, Model, Observation, Unfit};
 use crate::math::levenberg_marquardt::{minimize, Rule, Sample};
-use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve};
-use crate::propagation::{follow, State};
+use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve, Matrix6};
+use crate::propagation::{follow, Failure, Snapshot, State};
 use crate::time::Epoch;
 
 #[derive(Clone, Debug)]
 pub struct Fit {
-    /// Position, velocity and mass at the date of the first guess.
+    /// Position, velocity and mass at the date of the first guess, or elements and mass.
     pub state: State,
     /// Parameters of the forces and numbers of the observations, as far as they were looked for.
     pub parameters: Vec<f64>,
@@ -16,9 +16,9 @@ pub struct Fit {
     pub estimates: Vec<[f64; 6]>, pub residuals: Vec<[f64; 6]>,
     /// Which observations are left out as outliers.
     pub left_out: Vec<bool>,
-    /// Root mean square of the residuals of the others.
+    /// Root mean square of the residuals of the others. As in Orekit their number is that of the orbit that was tried last, even if the one before was better (F288 in docs/UPSTREAM-FINDINGS.md).
     pub rms: f64,
-    /// Covariance of the position, velocity and parameters; `None` if the measurements do not determine them all.
+    /// Covariance of the position and velocity or the elements, and of the parameters; `None` if the measurements do not determine them all.
     pub covariance: Option<Vec<Vec<f64>>>,
 }
 
@@ -37,14 +37,56 @@ const SINGULAR: f64 = 1e-11;
 
 /// Finds the orbit in GCRF that fits the observations best, starting from a first guess.
 pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
+    search(model, start, guess, observations, method, limits)
+}
+
+/// How to propagate orbits past the observations.
+pub(super) trait Way {
+    /// The orbit, the parameters of the forces and the numbers of the observations.
+    fn unknowns(&self, guess: &State) -> Vec<Guess>;
+    /// How many parameters of the forces are to be found.
+    fn coefficients(&self) -> usize;
+    /// Goes from `start` to the first of the `ends` and then to the other, and shows the satellite at each of the `dates`.
+    fn follow(&mut self, state: &State, coefficients: &[f64], start: Epoch, ends: [Epoch; 2], dates: &[Epoch], see: &mut dyn FnMut(usize, &dyn Sight)) -> Result<(), Failure>;
+}
+
+/// The satellite at some date.
+pub(super) trait Sight {
+    fn date(&self) -> Epoch;
+    /// What should be observed, with derivatives with respect to numbers whose [`Self::change`] is known. `None` if the signal cannot be followed.
+    fn estimate(&self, o: &Observation, others: &[f64]) -> Option<Estimate>;
+    /// How these numbers change with unknown `c`, a parameter of the forces after the first six, and the rate of that.
+    fn change(&self, c: usize) -> [[f64; 6]; 2];
+}
+
+struct Seen<'s> { model: &'s Model<'s>, date: Epoch, at: Snapshot<'s>, changes: [Matrix6; 2] }
+
+impl Sight for Seen<'_> {
+    fn date(&self) -> Epoch { self.date }
+    fn estimate(&self, o: &Observation, others: &[f64]) -> Option<Estimate> { self.model.estimate(o, self.date, self.at.state, self.at.slope, others) }
+    fn change(&self, c: usize) -> [[f64; 6]; 2] { if c < 6 { self.changes.map(|m| m.map(|row| row[c])) } else { [self.at.tangent.column(c - 6), self.at.tangent_slope.column(c - 6)] } }
+}
+
+impl Way for &Model<'_> {
+    fn unknowns(&self, guess: &State) -> Vec<Guess> { Model::unknowns(self, guess) }
+    fn coefficients(&self) -> usize { self.parameters.len() }
+    fn follow(&mut self, state: &State, coefficients: &[f64], start: Epoch, ends: [Epoch; 2], dates: &[Epoch], see: &mut dyn FnMut(usize, &dyn Sight)) -> Result<(), Failure> {
+        let changed = self.changed(coefficients);
+        follow(&self.forces(&changed), self.parameters, start, state, ends, &self.steps(state), dates,
+            |k, date, at| see(k, &Seen { model: self, date, changes: [at.tangent.matrix(), at.tangent_slope.matrix()], at }))
+    }
+}
+
+/// See [`fit`].
+pub(super) fn search<W: Way>(way: W, start: Epoch, guess: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
     let mut order: Vec<usize> = (0..observations.len()).collect();
     order.sort_by_key(|&i| observations[i].date);
     let (&first, &last) = order.first().zip(order.last()).ok_or(Unfit::NoMeasurements)?;
     let distance = |i: usize| start.since(observations[i].date).abs();
     let forward = distance(first) <= distance(last);
-    let unknowns = model.unknowns(guess);
+    let unknowns = way.unknowns(guess);
     let mut point: Vec<f64> = unknowns.iter().map(|u| u.start).collect();
-    let mut batch = Batch { model, start, mass: guess[6], observations, unknowns, forward, order, light: vec![0.0; observations.len()] };
+    let mut batch = Batch { way, start, mass: guess[6], observations, unknowns, forward, order, light: vec![0.0; observations.len()], used: 0 };
     let converged = |before: &[f64], now: &[f64]| now.iter().zip(before).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= limits.threshold;
     if method == Method::LevenbergMarquardt {
         let optimum = minimize(&point, Rule { iterations: limits.iterations, evaluations: limits.evaluations, one_matrix: true }, |iteration, point| batch.evaluate(iteration, point), |a, b| converged(&a.point, &b.point))?;
@@ -63,21 +105,23 @@ pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observati
     Err(Unfit::TooManyIterations)
 }
 
-struct Batch<'a> {
-    model: &'a Model<'a>, start: Epoch, mass: f64, observations: &'a [Observation<'a>],
+struct Batch<'a, W> {
+    way: W, start: Epoch, mass: f64, observations: &'a [Observation<'a>],
     unknowns: Vec<Guess>,
     forward: bool,
     /// The observations by their date.
     order: Vec<usize>,
     /// How long before each observation the signal was at the satellite (s), by the last evaluation.
     light: Vec<f64>,
+    /// How many numbers of observations the last evaluation did not leave out.
+    used: usize,
 }
 
 /// Which value of which observation each residual belongs to, in the order in which they are met; which observations are left out; and what they should be.
-struct Seen { rows: Vec<(usize, usize)>, left_out: Vec<bool>, estimates: Vec<[f64; 6]> }
-type Evaluation = Sample<Seen>;
+struct Notes { rows: Vec<(usize, usize)>, left_out: Vec<bool>, estimates: Vec<[f64; 6]> }
+type Evaluation = Sample<Notes>;
 
-impl Batch<'_> {
+impl<W: Way> Batch<'_, W> {
     fn values(&self, point: &[f64]) -> Vec<f64> { point.iter().zip(&self.unknowns).map(|(p, u)| u.at(*p)).collect() }
     fn state(&self, values: &[f64]) -> State { std::array::from_fn(|i| if i < 6 { values[i] } else { self.mass }) }
 
@@ -92,22 +136,21 @@ impl Batch<'_> {
         let ends = [next[0].0.shifted(-1.0), next[next.len() - 1].0.shifted(1.0)];
         let ends = if self.forward { ends } else { next.reverse(); [ends[1], ends[0]] };
 
-        let (state, (coefficients, others)) = (self.state(&values), values[6..].split_at(self.model.parameters.len()));
-        let changed = self.model.changed(coefficients);
-        let forces = self.model.forces(&changed);
+        let (state, (coefficients, others)) = (self.state(&values), values[6..].split_at(self.way.coefficients()));
         let count = self.observations.len();
-        let seen = Seen { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
-        let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: seen };
+        let notes = Notes { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
+        let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: notes };
         let mut lost = None;
         let dates: Vec<Epoch> = next.iter().map(|n| n.0).collect();
-        follow(&forces, self.model.parameters, self.start, &state, ends, &self.model.steps(&state), &dates, |k, date, at| {
+        let Self { way, observations, unknowns, light, .. } = self;
+        way.follow(&state, coefficients, self.start, ends, &dates, &mut |k, at| {
             let i = next[k].1;
-            let o = &self.observations[i];
-            let Some(estimate) = self.model.estimate(o, date, at.state, at.slope, others) else { lost = lost.or(Some(i)); return };
-            self.light[i] = o.date.since(estimate.when(date));
+            let o = &observations[i];
+            let Some(estimate) = at.estimate(o, others) else { lost = lost.or(Some(i)); return };
+            light[i] = o.date.since(estimate.when(at.date()));
             let out = o.is_outlier(&estimate.value, iteration, None);
             e.more.left_out[i] = out;
-            let (matrix, slope) = (at.tangent.matrix(), at.tangent_slope.matrix());
+            let changes: Vec<_> = (0..if out { 0 } else { 6 + coefficients.len() }).map(|c| at.change(c)).collect();
             for (j, value) in estimate.value.into_iter().enumerate().take(o.quantity.width()) {
                 e.more.estimates[i][j] = value;
                 e.more.rows.push((i, j));
@@ -117,28 +160,27 @@ impl Batch<'_> {
                     continue;
                 }
                 e.residuals.push(0.0 - o.weight[j] * (value - o.value[j]) / o.sigma[j]);
-                for (c, (column, unknown)) in e.columns.iter_mut().zip(&self.unknowns).enumerate() {
-                    let partial = if c < 6 { estimate.along(j, matrix.map(|row| row[c]), slope.map(|row| row[c])) }
-                        else { estimate.by_parameter(o, j, c - 6, coefficients.len(), &at) };
+                for (c, (column, unknown)) in e.columns.iter_mut().zip(&*unknowns).enumerate() {
+                    let partial = if let Some(&[change, rate]) = changes.get(c) { estimate.along(j, change, rate) } else { estimate.by_other(o, j, c - changes.len()) };
                     column.push(o.weight[j] * partial / o.sigma[j] * unknown.scale);
                 }
             }
         }).map_err(Unfit::Propagation)?;
+        self.used = e.more.rows.iter().filter(|r| !e.more.left_out[r.0]).count();
         lost.map_or(Ok(e), |i| Err(Unfit::Measurement(i)))
     }
 
     fn finish(&self, e: Evaluation, iterations: usize) -> Fit {
         let values = self.values(&e.point);
-        let Seen { rows, left_out, estimates } = e.more;
+        let Notes { rows, left_out, estimates } = e.more;
         let mut residuals = vec![[f64::NAN; 6]; self.observations.len()];
-        for (&(i, j), r) in rows.iter().zip(&e.residuals) { residuals[i][j] = if left_out[i] { f64::NAN } else { -r }; }
+        for (&(i, j), r) in rows.iter().zip(&e.residuals) { residuals[i][j] = if left_out[i] { f64::NAN } else { 0.0 - r }; }
         let sum = e.residuals.iter().fold(0.0, |sum, r| sum + r * r);
-        let used = rows.iter().filter(|r| !left_out[r.0]).count();
         let mut covariance = identity(values.len());
         let determined = solve(&mut normal(&e.columns), &mut covariance, SINGULAR);
         for (row, a) in covariance.iter_mut().zip(&self.unknowns) { for (c, b) in row.iter_mut().zip(&self.unknowns) { *c *= a.scale * b.scale; } }
         Fit { state: self.state(&values), parameters: values[6..].to_vec(), iterations, estimates, residuals,
-            rms: (sum / used as f64).sqrt(), left_out, covariance: determined.then_some(covariance) }
+            rms: (sum / self.used as f64).sqrt(), left_out, covariance: determined.then_some(covariance) }
     }
 }
 

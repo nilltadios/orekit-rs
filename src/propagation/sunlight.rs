@@ -39,7 +39,7 @@ impl Sunlight {
     }
 
     /// Pressure at a position relative to the Sun, along the light.
-    pub(super) fn flux<T: Real>(from_sun: Triple<T>, angles: &Angles<T>) -> Triple<T> {
+    pub(crate) fn flux<T: Real>(from_sun: Triple<T>, angles: &Angles<T>) -> Triple<T> {
         let r2 = from_sun.norm_sq();
         from_sun.scale(lit_fraction(angles) * REFERENCE / r2 / r2.sqrt())
     }
@@ -47,7 +47,7 @@ impl Sunlight {
     /// Both positions are Earth-fixed.
     pub fn angles(&self, satellite: Vector3, sun: Vector3) -> Angles { self.angles_of(satellite.into(), sun.into()) }
 
-    pub(super) fn angles_of<T: Real>(&self, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
+    pub(crate) fn angles_of<T: Real>(&self, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
         Self::hidden(&Ellipsoid { radius: self.radius, flattening: self.flattening }, SUN_RADIUS, satellite, sun)
     }
 

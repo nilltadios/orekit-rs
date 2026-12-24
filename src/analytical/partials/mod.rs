@@ -12,7 +12,7 @@ use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::Vector3;
-use crate::orbits::smooth::{anomaly, argument, kepler_ahead, Origin, Smooth};
+use crate::orbits::smooth::{anomaly, argument, kepler_ahead, Origin, Settling, Smooth};
 use crate::orbits::Anomaly;
 use crate::time::Epoch;
 use std::f64::consts::{PI, TAU};
@@ -112,6 +112,9 @@ impl<const N: usize> Timed for Timely<N> {
 impl<const N: usize> Smooth for Timely<N> {
     fn compose(self, v: f64, slope: f64) -> Self { Self(Smooth::compose(self.0, v, slope)) }
     fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
+}
+
+impl<const N: usize> Settling for Timely<N> {
     fn size(self) -> f64 { self.0.size() }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.0.is_small(base.0, threshold) }
 }

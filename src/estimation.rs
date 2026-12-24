@@ -4,12 +4,14 @@ mod batch;
 mod filter;
 pub mod initial;
 mod mean;
+mod mean_batch;
 mod noise;
 mod smoother;
 mod unscented;
 pub use batch::{fit, Fit, Limits, Method};
 pub use filter::{Filter, Filtered};
 pub use mean::{MeanFiltered, MeanModel};
+pub use mean_batch::{fit_mean, MeanOrbits};
 pub use noise::Noise;
 pub use smoother::Smoothed;
 pub use unscented::Spread;
@@ -312,8 +314,11 @@ impl Estimate {
 
     /// Derivative of number `j` of `o` with respect to parameter `k`, of which the first `coefficients` are of the forces.
     fn by_parameter(&self, o: &Observation, j: usize, k: usize, coefficients: usize, at: &Snapshot) -> f64 {
-        if k < coefficients { return self.along(j, at.tangent.column(k), at.tangent_slope.column(k)); }
-        let other = k - coefficients;
+        if k < coefficients { self.along(j, at.tangent.column(k), at.tangent_slope.column(k)) } else { self.by_other(o, j, k - coefficients) }
+    }
+
+    /// The same for one of the numbers of the observations.
+    fn by_other(&self, o: &Observation, j: usize, other: usize) -> f64 {
         // if only the second angle has a bias, Orekit takes it for the first (F88 in docs/UPSTREAM-FINDINGS.md)
         if o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&other) { return 1.0; }
         // the shift of the Earth is one for all stations, but may be different for two of them after corrections, and Orekit then takes the last one

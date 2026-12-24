@@ -11,7 +11,7 @@ use crate::gnss::rtcm::Ionosphere;
 use crate::gnss::sinex::PostSeismic;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
-use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
+use crate::measurements::{after_steps, is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan, PARAMETERS};
 use crate::time::{Epoch, TimeOffset};
 use crate::troposphere::{Weather, ZenithDelay};
@@ -328,4 +328,18 @@ pub unsafe extern "C" fn orekit_rs_shift_earth(ctx: &Context, n: usize, dates: *
         let (q, w, p) = (s.rotation, s.rate, EarthShift::from_gcrf(Some(shift), &ctx.earth, date).rotation);
         unsafe { (*turns.add(i), *ut1.add(i)) = ([q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z, p.q0, p.q1, p.q2, p.q3], shift.ut1_tai(&ctx.earth, date)) };
     }
+}
+
+/// Moves `n` satellites on elements that other forces change twice, see `after_steps`. Each has position, velocity, acceleration and two times with their derivatives. Not numbers where Orekit throws.
+/// # Safety
+/// `input` must point to `23n` doubles and `out` to `42n`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_after_steps(mu: f64, n: usize, input: *const [f64; 23], out: *mut [[f64; 7]; 6]) -> i32 {
+    let (input, out) = unsafe { (slice::from_raw_parts(input, n), slice::from_raw_parts_mut(out, n)) };
+    for (x, o) in input.iter().zip(out) {
+        let at = |i: usize| Vector3::new(x[i], x[i + 1], x[i + 2]);
+        let step = |i: usize| std::array::from_fn(|j| x[i + j]);
+        *o = after_steps(at(0), at(3), at(6), mu, &[step(9), step(16)]).unwrap_or([[f64::NAN; 7]; 6]);
+    }
+    0
 }

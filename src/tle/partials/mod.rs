@@ -1,7 +1,7 @@
 //! Derivatives of the states of SGP4 and SDP4: by the position and velocity at the epoch, by the drag term, and by the elements.
 //!
 //! The models are written again for numbers that carry derivatives, because Orekit rounds those differently.
-mod deep;
+pub(super) mod deep;
 
 use super::model::{A3OVK2, CK2, CK4, EARTH_RADIUS, MAX_E, XKE};
 use super::{Sgp4, Tle, MU};
@@ -11,7 +11,7 @@ use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::{pow, TWO_PI};
 use crate::math::gradient::{Gradient, Real, Triple};
-use crate::orbits::smooth::Smooth;
+use crate::orbits::smooth::{Settling, Smooth};
 use crate::orbits::Anomaly;
 use crate::time::{DateTime, Epoch};
 use deep::{Cursor, Deep};
@@ -85,8 +85,8 @@ enum Regime<const N: usize> { Near(Option<HighDrag<N>>), Deep(Box<Deep<N>>) }
 struct Model<const N: usize> { tle: Elements<N>, c: Common<N>, regime: Regime<N> }
 
 /// Elements at a date, before the short-period corrections.
-struct Now<const N: usize> {
-    a: Gradient<N>, e: Gradient<N>, i: Gradient<N>, omega: Gradient<N>, xl: Gradient<N>, xnode: Gradient<N>, cosi0: Gradient<N>, sini0: Gradient<N>,
+pub(super) struct Now<const N: usize> {
+    pub a: Gradient<N>, pub e: Gradient<N>, pub i: Gradient<N>, pub omega: Gradient<N>, pub xl: Gradient<N>, pub xnode: Gradient<N>, pub cosi0: Gradient<N>, pub sini0: Gradient<N>,
 }
 
 impl<const N: usize> Model<N> {
@@ -208,8 +208,7 @@ impl<const N: usize> Model<N> {
         s.em = s.em - tle.bstar * c.c4 * t;
         s.xll = s.xll + c.xn0dp * c.t2cof * (t * t);
         d.periodic(t, &mut s);
-        let (sini0, cosi0) = s.xinc.sin_cos();
-        Now { a, e: s.em, i: s.xinc, omega: s.omgadf, xl: s.xll + s.omgadf + s.xnode, xnode: s.xnode, cosi0, sini0 }
+        s.now(a)
     }
 }
 
@@ -226,7 +225,7 @@ impl<const N: usize> Elements<N> {
 
 impl<const N: usize> Now<N> {
     /// Long- and short-period corrections, Kepler's equation, and conversion to position and velocity.
-    fn state(&self) -> Result<State<N>, Rejected> {
+    pub fn state(&self) -> Result<State<N>, Rejected> {
         let &Self { a, e, i, omega, xl, xnode, cosi0, sini0 } = self;
         let (sin_omega, cos_omega) = omega.sin_cos();
         let axn = e * cos_omega;

@@ -5,7 +5,7 @@ use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::{exp, powi};
 use crate::math::gradient::{Gradient, Real};
-use crate::orbits::smooth::{anomaly, Smooth};
+use crate::orbits::smooth::{anomaly, Settling, Smooth};
 use crate::orbits::Anomaly;
 
 const MAX_ECCENTRICITY: f64 = 0.999999;

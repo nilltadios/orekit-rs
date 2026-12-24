@@ -1,5 +1,5 @@
 //! Where a signal was on its way, for corrections that need it.
-use super::partials::{Moment, Orbit, Place, V};
+use super::partials::{value, Moment, Orbit, Place, V};
 use super::{Kind, Observer, Satellite, Signal};
 use crate::frames::Earth;
 use crate::math::Vector3;
@@ -14,8 +14,6 @@ impl End {
     pub fn new(date: Epoch, (position, velocity): (Vector3, Vector3)) -> Self { Self { date, position, velocity } }
     pub fn values(date: Epoch, (p, v): (V<0>, V<0>)) -> Self { Self::new(date, (value(p), value(v))) }
 }
-
-fn value(v: V<0>) -> Vector3 { let [x, y, z] = v.0; Vector3::new(x.v, y.v, z.v) }
 
 /// When a signal was where, found without derivatives or with them, which is rounded differently.
 #[derive(Clone, Copy)]
@@ -40,7 +38,10 @@ impl Passage {
     }
 
     /// The satellite when it sent or returned the signal.
-    pub fn satellite(&self, given: &Satellite) -> Option<Satellite> { given.after(self.steps[0])?.after(self.steps[1]) }
+    pub fn satellite(&self, given: &Satellite) -> Option<Satellite> {
+        let there = given.after(self.steps[0])?;
+        if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }
+    }
 }
 
 /// The passage of the signal of a measurement at `date`, without derivatives.

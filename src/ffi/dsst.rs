@@ -1,10 +1,10 @@
 //! Semi-analytical propagation of mean elements.
+use super::partials::read;
 use super::{atmosphere, Context};
 use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
-use crate::dsst::{propagate, mean_elements, osculating_elements, Averaged, Elements, Forces, Harmonics, Kind, State};
+use crate::dsst::{propagate, propagate_with_partials, mean_elements, osculating_elements, Averaged, Elements, Forces, Harmonics, Kind, Partials, State};
 use crate::ellipsoid::Ellipsoid;
-use crate::math::matrix::Matrix6;
 use crate::propagation::{Steps, Sunlight};
 use crate::time::Epoch;
 use std::slice;
@@ -79,18 +79,68 @@ pub unsafe extern "C" fn orekit_rs_mean_rates(ctx: &Context, set: &Settings, n: 
     }
 }
 
-/// Derivatives of these rates with the central attraction, and of the short-period terms made at the start of the jobs, with respect to the elements at `n` dates and states `at`. Forces on the
-/// surface are left out.
+/// Writes a matrix by rows and then 6 numbers for each parameter.
+fn put(out: &mut [f64], partials: &Partials) {
+    out[..36].copy_from_slice(partials.elements.as_flattened());
+    out[36..].copy_from_slice(partials.parameters.as_flattened());
+}
+
+/// Derivatives of these rates with the central attraction, and then of the short-period terms made at the start of the jobs, at `n` dates and states `at`: for each a matrix by
+/// rows with respect to the elements, and 6 numbers for each of `count` parameters, which are given as in `partials.rs`. Not numbers for forces without derivatives.
+/// Returns -3 for an unknown parameter or too many.
 /// # Safety
-/// As for the rates.
+/// As for the rates. `parameters` must point to `count` numbers, and `out` to `2 * n * (36 + 6 * count)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_mean_partials(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, at: *const (Epoch, State), out: *mut [Matrix6; 2]) {
-    let (jobs, at, out) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(at, n), slice::from_raw_parts_mut(out, n)) };
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_mean_partials(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, at: *const (Epoch, State), count: usize, parameters: *const i32, out: *mut f64) -> i64 {
+    let Some(parameters) = (unsafe { read(count, parameters) }) else { return -3 };
+    let size = 36 + 6 * count;
+    let (jobs, at, out) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(at, n), slice::from_raw_parts_mut(out, 2 * n * size)) };
     let shared = unsafe { Shared::new(ctx, set) };
-    for ((job, (date, state)), out) in jobs.iter().zip(at).zip(out) {
-        let near = |short| Averaged::new(shared.forces(job), job.start, &job.state, short);
-        *out = near(false).zip(near(true)).map_or([[[f64::NAN; 6]; 6]; 2], |(mut mean, mut short)| [mean.partials(*date, state), short.changing_terms(job.start, &job.state).partials(*date, state)]);
+    out.fill(f64::NAN);
+    for ((job, (date, state)), out) in jobs.iter().zip(at).zip(out.chunks_exact_mut(2 * size)) {
+        let forces = shared.forces(job);
+        if !forces.have_derivatives(&parameters) { continue; }
+        let near = |short| Averaged::new(forces, job.start, &job.state, short);
+        if let Some((mut mean, mut short)) = near(false).zip(near(true)) {
+            let (rates, terms) = out.split_at_mut(size);
+            put(rates, &mean.partials(*date, state, &parameters));
+            put(terms, &short.changing_terms(job.start, &job.state, &parameters).partials(*date, state));
+        }
     }
+    0
+}
+
+/// Propagates mean elements with their derivatives with respect to the mean elements at the start and to `count` parameters, which are given and returned as above, for the end in
+/// `last` and for `m` dates in between in `partials`. Returns how many failed, or -3 as above.
+/// # Safety
+/// As for `orekit_rs_propagate_mean`. `parameters` must point to `count` numbers, `last` to `n * (36 + 6 * count)` and `partials` to `m` times as many.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_propagate_mean_partials(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, m: usize, dates: *const Epoch, out: *mut State, count: usize, parameters: *const i32,
+    last: *mut f64, partials: *mut f64) -> i64 {
+    let Some(parameters) = (unsafe { read(count, parameters) }) else { return -3 };
+    let size = 36 + 6 * count;
+    let (jobs, dates, out) = unsafe { (slice::from_raw_parts_mut(jobs, n), slice::from_raw_parts(dates, m), slice::from_raw_parts_mut(out, n * m)) };
+    let (last, partials) = unsafe { (slice::from_raw_parts_mut(last, n * size), slice::from_raw_parts_mut(partials, n * m * size)) };
+    out.fill([f64::NAN; 7]);
+    last.fill(f64::NAN);
+    partials.fill(f64::NAN);
+    let given = if set.from_osculating != 0 { Kind::Osculating } else { Kind::Mean };
+    let shared = unsafe { Shared::new(ctx, set) };
+    let mut failed = 0;
+    for (i, job) in jobs.iter_mut().enumerate() {
+        let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
+        let result = propagate_with_partials(shared.forces(job), given, job.start, &job.state, job.end, &steps, dates, &parameters, |k, y, p| {
+            out[i * m + k] = *y;
+            put(&mut partials[(i * m + k) * size..][..size], p);
+        });
+        job.state = match result {
+            Ok((state, p)) => { put(&mut last[i * size..][..size], &p); state }
+            Err(_) => { failed += 1; [f64::NAN; 7] }
+        };
+    }
+    failed
 }
 
 /// Propagates mean elements, and gives them, or osculating ones, at `m` dates between start and end too, not numbers outside. Returns how many failed.

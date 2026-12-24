@@ -16,7 +16,10 @@ pub(super) const THDT: f64 = 4.37526908801129966E-3;
 pub(super) const STEP: f64 = 720.0;
 
 /// Direction of the perturbing body's orbit, relative to the satellite's node.
-struct Body { cc: f64, ze: f64, zn: f64, sing: f64, cosg: f64, sini: f64, cosi: f64, sinh: f64, cosh: f64 }
+pub(super) struct Body { pub cc: f64, pub ze: f64, pub zn: f64, pub sing: f64, pub cosg: f64, pub sini: f64, pub cosi: f64, pub sinh: f64, pub cosh: f64 }
+
+/// Sidereal angle, and the Sun and the Moon with their mean anomalies and the directions of their orbits relative to the equinox.
+pub(super) struct Sky { pub greenwich: f64, pub anomalies: [f64; 2], pub bodies: [Body; 2] }
 
 /// Secular rates and periodic coefficients due to one body.
 #[derive(Clone, Debug, Default)]
@@ -69,26 +72,25 @@ fn theta_g(jd: f64) -> f64 {
     TWO_PI * gmst / 86400.0
 }
 
-/// Sidereal angle, mean anomalies of moon and sun, and orientation of the lunar orbit.
-pub(super) struct Sky { pub thgr: f64, pub zmol: f64, pub zmos: f64, pub sing: f64, pub cosg: f64, pub sini: f64, pub cosi: f64, pub sinh: f64, pub cosh: f64 }
-
-impl Sky {
-    pub fn at(utc: &DateTime) -> Self {
-        let jd = seconds_since_julian_epoch(utc) / 86400.0;
-        let days = jd - 2415020.0;
-        let xnodce = 4.5236020 - 9.2422029e-4 * days;
-        let (stem, ctem) = sin_cos(xnodce);
-        let c_minus_gam = 0.228027132 * days - 1.1151842;
-        let gam = 5.8351514 + 0.0019443680 * days;
-        let cosi = 0.91375164 - 0.03568096 * ctem;
-        let sini = (1.0 - cosi * cosi).sqrt();
-        let sinh = 0.089683511 * stem / sini;
-        let cosh = (1.0 - sinh * sinh).sqrt();
-        let zx = 0.39785416 * stem / sini;
-        let zy = cosh * ctem + 0.91744867 * sinh * stem;
-        let (sing, cosg) = sin_cos(atan2(zx, zy) + gam - xnodce);
-        Self { thgr: theta_g(jd), zmol: normalize_angle(c_minus_gam, PI), zmos: normalize_angle(6.2565837 + 0.017201977 * days, PI), sing, cosg, sini, cosi, sinh, cosh }
-    }
+pub(super) fn sky(epoch: &DateTime) -> Sky {
+    let jd = seconds_since_julian_epoch(epoch) / 86400.0;
+    let days = jd - 2415020.0;
+    // lunar orbit orientation
+    let xnodce = 4.5236020 - 9.2422029e-4 * days;
+    let (stem, ctem) = sin_cos(xnodce);
+    let c_minus_gam = 0.228027132 * days - 1.1151842;
+    let gam = 5.8351514 + 0.0019443680 * days;
+    let zcosil = 0.91375164 - 0.03568096 * ctem;
+    let zsinil = (1.0 - zcosil * zcosil).sqrt();
+    let zsinhl = 0.089683511 * stem / zsinil;
+    let zcoshl = (1.0 - zsinhl * zsinhl).sqrt();
+    let zx = 0.39785416 * stem / zsinil;
+    let zy = zcoshl * ctem + 0.91744867 * zsinhl * stem;
+    let (zsingl, zcosgl) = sin_cos(atan2(zx, zy) + gam - xnodce);
+    Sky { greenwich: theta_g(jd), anomalies: [normalize_angle(6.2565837 + 0.017201977 * days, PI), normalize_angle(c_minus_gam, PI)], bodies: [
+        Body { cc: 2.9864797E-6, ze: ZES, zn: ZNS, sing: -0.98088458, cosg: 0.1945905, sini: 0.39785416, cosi: 0.91744867, sinh: 0.0, cosh: 1.0 },
+        Body { cc: 4.7968065E-7, ze: ZEL, zn: ZNL, sing: zsingl, cosg: zcosgl, sini: zsinil, cosi: zcosil, sinh: zsinhl, cosh: zcoshl },
+    ] }
 }
 
 fn pull(b: &Body, tle: &Tle, c: &Common, sing: f64, cosg: f64) -> Pull {
@@ -149,12 +151,8 @@ impl Deep {
         let (cosi0, sini0) = (c.cosi0, c.sini0);
         let (sing, cosg) = sin_cos(tle.pa);
         let (sinq, cosq) = sin_cos(tle.raan);
-        let Sky { thgr, zmol, zmos, sing: zsingl, cosg: zcosgl, sini: zsinil, cosi: zcosil, sinh: zsinhl, cosh: zcoshl } = Sky::at(&tle.epoch_utc);
-
-        let sun = pull(&Body { cc: 2.9864797E-6, ze: ZES, zn: ZNS, sing: -0.98088458, cosg: 0.1945905,
-            sini: 0.39785416, cosi: 0.91744867, sinh: sinq, cosh: cosq }, tle, c, sing, cosg);
-        let moon = pull(&Body { cc: 4.7968065E-7, ze: ZEL, zn: ZNL, sing: zsingl, cosg: zcosgl, sini: zsinil, cosi: zcosil,
-            sinh: sinq * zcoshl - cosq * zsinhl, cosh: zcoshl * cosq + zsinhl * sinq }, tle, c, sing, cosg);
+        let Sky { greenwich: thgr, anomalies: [zmos, zmol], bodies } = sky(&tle.epoch_utc);
+        let [sun, moon] = bodies.map(|b| pull(&Body { sinh: sinq * b.cosh - cosq * b.sinh, cosh: b.cosh * cosq + b.sinh * sinq, ..b }, tle, c, sing, cosg));
         let flat = tle.i < PI / 60.0;
         let mut ssh = if flat { 0.0 } else { sun.sh / sini0 };
         let mut ssg = sun.sgh - cosi0 * ssh;

@@ -11,7 +11,7 @@ use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
-use crate::orbits::smooth::{anomaly, Smooth};
+use crate::orbits::smooth::{anomaly, Settling, Smooth};
 use crate::orbits::Anomaly;
 use crate::time::Epoch;
 use std::array::from_fn;
