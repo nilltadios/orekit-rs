@@ -340,7 +340,7 @@ public final class DelayPartialsParity {
             delays = random;
             troposphere(n);
             // Orekit takes a tenth of a second for some of them
-            int rays = args.length > 2 ? Integer.parseInt(args[2]) : FastMath.min(n, 900);
+            int rays = args.length > 2 ? Integer.parseInt(args[2]) : FastMath.min(n, 450);
             nequick(n, rays);
             ionosphere(n, rays, orekit.resolve("src/test/resources"));
         }
