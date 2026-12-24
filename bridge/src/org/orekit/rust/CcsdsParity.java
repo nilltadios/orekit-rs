@@ -87,7 +87,7 @@ public final class CcsdsParity {
     }
 
     static RustContext ctx;
-    static SplittableRandom random = new SplittableRandom(11);
+    static SplittableRandom random = new SplittableRandom(11), other = new SplittableRandom(12);
     static long compared, differ;
     static String first = "";
 
@@ -1108,7 +1108,8 @@ public final class CcsdsParity {
 
     /** Some of the examples in XML within one message. */
     static Input several(List<Input> files) {
-        StringBuilder s = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n");
+        StringBuilder s = new StringBuilder((other.nextInt(9) == 0 ? "\uFEFF" : "") + "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n");
+        if (other.nextInt(9) == 0) s.append("<COMMENT>some<OBJECT_NAME>x</OBJECT_NAME>more</COMMENT>\n");
         for (int i = random.nextInt(3); i > 0; i--) s.append("<COMMENT>made_up  ").append(i).append("</COMMENT>\n");
         for (int i = random.nextInt(4); i > 0; i--) {
             String text = new String(one(files).text, StandardCharsets.UTF_8);
@@ -1149,8 +1150,8 @@ public final class CcsdsParity {
     }
 
     /**
-     * Examples with a change at one entry, for each key that there is: without it, without its value, with a comment behind it, that where it is the first of its block, without the others or before them, and with each
-     * other word that it can have. Then those with entries that belong together.
+     * Examples with a change at one entry, for each key that there is: without it, without its value, with a comment behind it, that where it is the first of its block, without the others or before them, without its value
+     * in metadata that do not end, and with each other word that it can have. Then those with entries that belong together.
      */
     static int singly(List<Input> files) {
         List<Input> changed = new ArrayList<>();
@@ -1186,11 +1187,12 @@ public final class CcsdsParity {
                     x.set(at, l.replaceFirst("(=\\s*\\d\\S+)\\s+(\\S+)\\s*$", "$1" + between + "$2"));
                     if (!x.get(at).equals(l)) changed.add(new Input(f.kind, f.name, String.join("\n", x).getBytes(StandardCharsets.UTF_8)));
                 }
-                for (int change = 0; change < 5; change++) {
+                for (int change = 0; change < (block.equals("META") ? 6 : 5); change++) {
                     List<String> x = new ArrayList<>(lines);
                     if (change == 0) x.remove(at);
-                    else if (change == 1) x.set(at, l.trim().startsWith("<") ? l.replaceFirst(">[^<]*<", "><") : l.replaceFirst("=.*", "= "));
+                    else if (change == 1 || change == 5) x.set(at, l.trim().startsWith("<") ? l.replaceFirst(">[^<]*<", "><") : l.replaceFirst("=.*", "= "));
                     else x.add(at + 1, lines.getFirst().startsWith("<?xml") ? "<COMMENT>here</COMMENT>" : "COMMENT here");
+                    if (change == 5) x.remove(x.subList(at, x.size()).indexOf("META_STOP") + at);
                     if (change == 4) {
                         int start = at;
                         while (start > 0 && block.equals(blocks.get(start - 1))) start--;
