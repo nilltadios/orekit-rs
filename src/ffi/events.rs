@@ -104,6 +104,10 @@ impl<'a> Reader<'a> {
             0 => Interval::Constant(self.double()?),
             1 => Interval::Period { limit: self.double()?, share: self.double()? },
             2 => Interval::Dates { gap: self.double()?, dates: self.list(Self::date)? },
+            4 => Interval::Apside(match self.int()? {
+                0 => crate::events::Apside::Either, 1 => crate::events::Apside::Periapsis, 2 => crate::events::Apside::Apoapsis, _ => return None,
+            }),
+            5 => Interval::Elevation { station: self.station()?, lower: self.double()?, upper: self.double()?, fine: self.double()? },
             3 => Interval::Shortest(self.list(|r| r.interval(depth - 1))?),
             _ => return None,
         })

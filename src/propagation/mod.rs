@@ -304,14 +304,15 @@ impl Problem<7> for Motion<'_, '_> {
         w.sign(k, t, &y, a)
     }
     fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
+        let (variables, state) = (self.variables, y);
         let event = match self.watched(event) {
-            Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a)),
+            Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a, variables, state)),
             Err(event) => event,
         };
         if self.plane(event).is_some() { return None; }
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return Some(m.burn_check(i, self.start.shifted(t), self.forward)); }
-        self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a)))
+        self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a, variables, state)))
     }
     fn respond(&mut self, event: &Occurrence, _y: &State, action: Action) -> Action {
         if let Some(r) = &mut self.recording { r.event(event.t); }

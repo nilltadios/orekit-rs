@@ -58,9 +58,17 @@ pub enum Interval {
     Period { limit: f64, share: f64 },
     /// Just past the next of these dates, which are in order; `gap` is the shortest time between two of them.
     Dates { dates: Vec<Epoch>, gap: f64 },
+    /// Time to the next apside in the direction of propagation.
+    Apside(Apside),
+    /// Fine checks between two elevations, coarser ones away from the horizon.
+    Elevation { station: Station, lower: f64, upper: f64, fine: f64 },
     /// The shortest of several.
     Shortest(Vec<Interval>),
 }
+
+/// Which changes of the distance from the attracting body to check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Apside { Either, Periapsis, Apoapsis }
 
 /// Whether to go on after an event. A restart goes on from the orbit at the event, which changes only by rounding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

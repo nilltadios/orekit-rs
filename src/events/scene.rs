@@ -446,6 +446,28 @@ impl<'a> View<'a> {
         self.itrf().apply(geodetic::dual(p, v))
     }
 
+    /// Rate of the axes of the station, expressed in the inertial frame.
+    pub fn station_rate(&self, station: &Station) -> f64 {
+        let back = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(station)).inverse();
+        back.then(&self.sky.motion(self.scene, Frame::Gcrf, self.own)).spin.rate.norm()
+    }
+
+    /// Semi-major axis and eccentricity as given by the orbit itself.
+    pub fn shape(&self) -> (f64, f64) {
+        if let Some(whole) = self.whole {
+            return whole.shape().map_or_else(|| (self.fail(), self.fail()), |[a, e, _]| (a, e));
+        }
+        if let Some(k) = self.at.orbit { return (k.a, k.e); }
+        let (p, v, a) = (self.at.p, self.at.v, self.a());
+        let mu_a = self.mu * a;
+        let e = if a > 0.0 {
+            let es = p.dot(v) / mu_a.sqrt();
+            let ec = p.norm() * v.norm_sq() / self.mu - 1.0;
+            (ec * ec + es * es).sqrt()
+        } else { (1.0 - p.cross(v).norm_sq() / mu_a).sqrt() };
+        (a, e)
+    }
+
     /// Semi-major axis (m).
     pub fn a(&self) -> f64 {
         self.at.a.unwrap_or_else(|| { let r = self.at.p.norm(); r / (2.0 - r * self.at.v.norm_sq() / self.mu) })

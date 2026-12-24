@@ -96,7 +96,17 @@ public final class RustEvents {
         public static Interval period(double share, double limit) { return new Interval(RustEvents.code(1, limit, share)); }
         /** Up to just past the next date: DateDetectionAdaptableIntervalFactory.getDatesDetectionInterval, which gives the gap as well. */
         public static Interval dates(double gap, List<AbsoluteDate> dates) { return new Interval(RustEvents.code(2, gap, dates.stream().sorted().toList())); }
-        /** The shortest of several. */
+        /** Intervals to the next apside, or specifically to periapsis or apoapsis. */
+        public static Interval apside() { return new Interval(RustEvents.code(4, 0)); }
+        public static Interval periapsis() { return new Interval(RustEvents.code(4, 1)); }
+        public static Interval apoapsis() { return new Interval(RustEvents.code(4, 2)); }
+        public static Interval elevation(GeodeticPoint station, double lower, double upper, double fine) {
+            return new Interval(RustEvents.code(5, station, lower, upper, fine));
+        }
+        /** AdaptableInterval.of with a fixed upper bound. */
+        public static Interval of(double limit, Interval... intervals) {
+            return shortest(Stream.concat(Stream.of(constant(limit)), Arrays.stream(intervals)).toList());
+        }
         public static Interval shortest(List<Interval> all) { return new Interval(RustEvents.code(3, all)); }
     }
 

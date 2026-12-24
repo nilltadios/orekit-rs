@@ -481,6 +481,9 @@ public final class EventParity {
         });
         List<String> leaves = List.copyOf(KINDS.keySet());
         // for other years than the rest
+        for (String kind : List.of("adaptive apside", "adaptive periapsis", "adaptive apoapsis"))
+            KINDS.put(kind, w -> new Both(h -> new ApsideDetector(w.s, h), Measure.apside()));
+        KINDS.put("adaptive elevation", w -> KINDS.get("elevation").apply(w));
         KINDS.put("magnetic field", w -> {
             int model = w.r.nextInt(2);
             boolean low = w.r.nextBoolean();
@@ -520,7 +523,7 @@ public final class EventParity {
         while (true) { String name = names.get(w.r.nextInt(names.size())); if ((shifts(w.satellite.motion) || !name.equals("position angle")) && allowed(w.satellite, name)) return name; }
     }
     /** The port has the extrema of latitude and longitude in GCRF and TEME only. */
-    static boolean allowed(Satellite s, String name) { return s.in == null || s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude") && !name.equals("extreme separation"); }
+    static boolean allowed(Satellite s, String name) { return s.in == null || !name.startsWith("adaptive ") && (s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude") && !name.equals("extreme separation")); }
     /** Whether Rust can shift states of this motion, which Orekit does with the accelerations of the models. */
     static boolean shifts(Motion m) { return m == Motion.TLE || m == Motion.KEPLER; }
     /** A shifted attitude is not ported. */
@@ -676,6 +679,32 @@ public final class EventParity {
             double share = 0.02 + 0.3 * r.nextDouble();
             java = new PeriodBasedAdaptableInterval(share, maxCheck * 3);
             rust = Interval.period(share, maxCheck * 3);
+        }
+        if (kind.startsWith("adaptive ")) {
+            switch (kind) {
+                case "adaptive apside" -> {
+                    java = ApsideDetectionAdaptableIntervalFactory.getApsideDetectionAdaptableInterval();
+                    rust = Interval.apside();
+                }
+                case "adaptive periapsis" -> {
+                    java = ApsideDetectionAdaptableIntervalFactory.getPeriapsisDetectionAdaptableInterval();
+                    rust = Interval.periapsis();
+                }
+                case "adaptive apoapsis" -> {
+                    java = ApsideDetectionAdaptableIntervalFactory.getApoapsisDetectionAdaptableInterval();
+                    rust = Interval.apoapsis();
+                }
+                default -> {
+                    GeodeticPoint p = new GeodeticPoint(r.nextDouble(-1.57, 1.57), r.nextDouble(-3.14, 3.14), r.nextDouble(-100, 5000));
+                    double lower = r.nextDouble(-0.5, 0), upper = r.nextDouble(0, 1.3), fine = r.nextDouble(10, 180);
+                    java = ElevationDetectionAdaptableIntervalFactory.getAdaptableInterval(new TopocentricFrame(earth, p, "station"), lower, upper, fine);
+                    rust = Interval.elevation(p, lower, upper, fine);
+                }
+            }
+            if (r.nextBoolean()) {
+                java = AdaptableInterval.of(maxCheck, java);
+                rust = Interval.of(maxCheck, rust);
+            }
         }
         World w = new World(r, s, others, others.stream().map(o -> o.java(new FrameAlignedProvider(o.frame()))).toList(), from, to, new EventDetectionSettings(java, threshold, 100), rust);
         return new Asked(kind, w, KINDS.get(kind).apply(w), r.nextInt(3) > 0 ? Response.CONTINUE : Response.values()[1 + r.nextInt(3)]);

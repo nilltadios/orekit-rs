@@ -180,3 +180,19 @@ fn numerical_propagation_finds_the_same_events_and_stops() {
     let shifted = [Detector::new(Measure::Shifted { of: Box::new(perigee()), increasing: 1.0, decreasing: 1.0, keep_date: true })];
     assert!(Watching::new(&scene, None, &shifted).is_err());
 }
+
+#[test]
+fn checks_from_perigee_depend_on_direction() {
+    let earth = earth();
+    let orbits = [(START, orbit(0.0))];
+    let detectors = [Apside::Periapsis, Apside::Apoapsis, Apside::Either].map(|which|
+        Detector { interval: Interval::Apside(which), ..Detector::new(perigee()) });
+    let at = |dt: f64| Search { fleet: Fleet::Kepler { orbits: &orbits, mu: MU }, detectors: &detectors,
+        scene: scene(&earth), from: START, to: START.shifted(dt), together: true }.sample().unwrap();
+    let (forward, backward) = (at(1.0), at(-1.0));
+    assert_eq!(forward[0][1], 2.0 * forward[1][1]);
+    assert_eq!(forward[2][1], forward[1][1]);
+    assert_eq!(backward[0][1], 0.0);
+    assert_eq!(backward[1][1], forward[1][1]);
+    assert_eq!(backward[2][1], 0.0);
+}

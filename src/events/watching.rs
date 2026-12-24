@@ -43,6 +43,7 @@ impl<'a> Watching<'a> {
     /// Prepares for a satellite without a central body in another frame.
     pub(crate) fn within(&mut self, seen: Seen<'a>) -> Result<(), &'static str> {
         self.own = seen.own();
+        if self.detectors.iter().any(|d| d.interval.needs_orbit()) { return Err("the check interval requires an orbit"); }
         if self.own != Frame::Gcrf {
             if self.scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
             if self.detectors.iter().any(|d| d.measure.glides()) { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
@@ -99,9 +100,17 @@ impl<'a> Watching<'a> {
         (g.abs() > 0.0 && self.ignored.get().is_none()).then_some(g)
     }
 
-    pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
+    pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>, variables: crate::propagation::Variables, state: &State) -> f64 {
         let (interval, forward) = (&self.detectors[k].interval, self.forward);
-        interval.constant().unwrap_or_else(|| interval.at(&self.view(t, y, a, None).0, forward))
+        if let Some(limit) = interval.constant() { return limit; }
+        let (mut view, _) = self.view(t, y, a, None);
+        if a.is_some() && interval.needs_orbit() {
+            let values = std::array::from_fn(|i| state[i]);
+            let orbit = crate::orbits::Orbit::accept(variables, values, [0.0; 6], view.mu);
+            view.whole = Some(&orbit);
+            return interval.at(&view, forward);
+        }
+        interval.at(&view, forward)
     }
 
     pub(crate) fn respond(&mut self, k: usize, t: f64, increasing: bool) -> Action {

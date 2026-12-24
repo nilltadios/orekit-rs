@@ -110,6 +110,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Event && $2 == "Self::Region(shape) => shape.offset(sight, radius)" ]] && cases="200 polygon"
   [[ $test == Event && $2 == "with_cap(&region, cap, margin)" ]] && cases="200 polygon"
   [[ $test == Event && $2 == "return e.position_in((*b).into(), frame, Moment::new(self.date));" ]] && cases="200 planet"
+  [[ $test == Event && $2 == "(TAU - m) / n" ]] && cases="200 adaptive"
+  [[ $test == Event && $2 == "(m - PI) / n" ]] && cases="200 adaptive"
+  [[ $test == Event && $2 == "delta / (spin + vp / rp)" ]] && cases="200 adaptive"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
@@ -835,6 +838,9 @@ try Event src/ffi/events.rs "Some(Refraction::itu_p834(self.double()?))" "Some(R
 try Event src/events/measures.rs "Self::Region(shape) => shape.offset(sight, radius)" "Self::Region(shape) => shape.offset(sight, -radius)"
 try Event src/ffi/events.rs "with_cap(&region, cap, margin)" "with_cap(&region, cap, -margin)"
 try Event src/events/scene.rs "return e.position_in((*b).into(), frame, Moment::new(self.date));" "return e.position(*b, Moment::new(self.date));"
+try Event src/events/live.rs "(TAU - m) / n" "(TAU + m) / n"
+try Event src/events/live.rs "(m - PI) / n" "(m + PI) / n"
+try Event src/events/live.rs "delta / (spin + vp / rp)" "delta / (spin + vp / rp * 1.001)"
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"
 try Event $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, delta), (Duration, delta)]"
