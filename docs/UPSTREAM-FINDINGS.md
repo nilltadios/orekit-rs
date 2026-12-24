@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F264,
-NEW-1 and NEW-2 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
+NEW-1 to NEW-3 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
@@ -70,7 +70,8 @@ F228 is about regions on the ground: the port takes the cap around a region from
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it.
-NEW-1 is about two events at the same time, and the port copies it: such a search does not end in it either. NEW-2 is about tiles along a track: the port gives no track there.
+NEW-1 is about two events at the same time, and the port copies it: such a search does not end in it either. NEW-2 is about tiles along a track: the port gives no track there. NEW-3 is about a propagation without length:
+the port gives the state at the start.
 
 ## Affects results
 
@@ -256,6 +257,9 @@ take the propagation 6e-8 s further; each keeps a state in the `KeplerianPropaga
 **NEW-2. `AlongTrackAiming` fails for eccentric orbits.** It looks for the extreme latitudes of three periods with checks a quarter of a period apart, which can miss two that are close to each other. If no complete half of the track is
 left, `findHalfTrack` ends in a `NullPointerException`: for an eccentricity of 0.55, a semi-major axis of 20,000 km, an inclination of 60 and an argument of perigee of 160 degrees from 82 of 360 places of the satellite. The port says that
 there is no such track.
+
+**NEW-3. There is no ephemeris of a propagation that ends where it starts.** `NumericalPropagator.propagate` then gives the initial state, but `getGeneratedEphemeris()` of a generator taken before
+ends in a `NullPointerException`, because no step was made. With an end 1e-9 s later there is an ephemeris.
 
 **F178. Tiles near a pole can take forever.** For tiles of 1000 km towards north on a zone of 20 degrees around its center, 45 nodes are enough if the center is at 40 or 60 degrees
 of latitude; at 65 and 68 degrees the work was not finished after a million nodes and was stopped. The pole itself is outside these zones, so

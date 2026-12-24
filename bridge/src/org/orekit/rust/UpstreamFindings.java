@@ -3289,6 +3289,20 @@ public final class UpstreamFindings {
         }
     }
 
+    /** The ephemeris of a propagation that ends at once. */
+    static void ephemerisWithoutLength() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new CartesianOrbit(new KeplerianOrbit(1.4e7, 0.1, 1, 2, 3, 1, PositionAngleType.TRUE, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        for (double length : new double[] {1e-9, 0}) {
+            var p = new NumericalPropagator(new org.hipparchus.ode.nonstiff.DormandPrince853Integrator(0.001, 1000, 1e-3, 1e-9));
+            p.setInitialState(new SpacecraftState(orbit));
+            var generator = p.getEphemerisGenerator();
+            var end = p.propagate(start.shiftedBy(length));
+            System.out.println("NEW-3 ephemeris of a propagation over " + length + " s, which ends after " + end.getDate().durationFrom(start) + " s: "
+                + outcome(() -> "from " + generator.getGeneratedEphemeris().getMinDate()));
+        }
+    }
+
     /** Regions that reach over more than half of the Earth. */
     static void wideRegions() {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
@@ -3575,6 +3589,7 @@ public final class UpstreamFindings {
         wideRegions();
         sameEventTwice();
         trackOfEccentricOrbit();
+        ephemerisWithoutLength();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();
