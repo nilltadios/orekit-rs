@@ -175,6 +175,9 @@ public final class MeanEstimationParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
+        // a title has spaces
+        String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
+        boolean compared = false;
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         // these tables of Hipparchus break if several threads fill them, see F93
@@ -188,7 +191,8 @@ public final class MeanEstimationParity {
                 "extended: sunlight", "extended: Harris-Priester drag", "sunlight with parameters", "extended: zonal 6 with parameters", "extended: sunlight with parameters",
                 "extended: Harris-Priester drag with parameters", "extended: all 6x6 with parameters",
                 "zonal 6 of other attraction", "extended: zonal 6 of other attraction with parameters", "extended: tesseral 4x4 of other attraction with parameters", "extended: all 4x4 of other attraction with parameters")) {
-                if (args.length > 1 && Arrays.stream(args[1].split(",")).noneMatch(title::contains)) continue;
+                if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::contains)) continue;
+                compared = true;
                 boolean extended = title.startsWith("extended: "), named = title.endsWith(" with parameters");
                 String name = title.replace("extended: ", "").replace(" with parameters", "");
                 Settings set = world.settings(name);
@@ -206,6 +210,7 @@ public final class MeanEstimationParity {
                 failures += bad;
             }
         }
+        if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

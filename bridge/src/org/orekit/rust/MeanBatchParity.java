@@ -117,6 +117,9 @@ public final class MeanBatchParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
+        // a title has spaces
+        String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
+        boolean compared = false;
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         // these tables of Hipparchus break if several threads fill them, see F93
@@ -128,7 +131,8 @@ public final class MeanBatchParity {
             var world = new MeanElementsParity.World(date, earth.getBodyFrame(), earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
             for (String title : List.of("zonal 6", "J2 squared", "tesseral 4x4", "Moon", "sunlight", "Harris-Priester drag", "all 6x6", "zonal 6 with parameters", "tesseral 4x4 with parameters", "Moon with parameters",
                 "sunlight with parameters", "Harris-Priester drag with parameters", "all 6x6 with parameters", "zonal 6 of other attraction", "zonal 6 of other attraction with parameters", "all 4x4 of other attraction with parameters")) {
-                if (args.length > 1 && Arrays.stream(args[1].split(",")).noneMatch(title::equals)) continue;
+                if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::equals)) continue;
+                compared = true;
                 boolean named = title.endsWith(" with parameters");
                 String name = title.replace(" with parameters", "");
                 Settings set = world.settings(name);
@@ -147,6 +151,7 @@ public final class MeanBatchParity {
                 failures += bad;
             }
         }
+        if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -124,6 +124,9 @@ public final class MeanPartialsParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 150;
+        // a title has spaces
+        String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
+        boolean compared = false;
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         Frame body = new Frame(MeanElementsParity.GCRF, new ExactEarth(false), "exact ITRF");
@@ -134,7 +137,8 @@ public final class MeanPartialsParity {
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400))) {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, body);
             for (String name : List.of("two bodies", "zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20", "sunlight", "Harris-Priester drag", "all 8x8", "all 2x2 with planets")) {
-                if (args.length > 1 && Arrays.stream(args[1].split(",")).noneMatch(name::contains)) continue;
+                if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(name::contains)) continue;
+                compared = true;
                 var world = new MeanElementsParity.World(date, body, earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
                 Settings set = world.settings(name);
                 SplittableRandom r = new SplittableRandom(name.hashCode());
@@ -170,6 +174,7 @@ public final class MeanPartialsParity {
                 failures += propagations(ctx, set, name, world, Math.max(3, n / 10), r);
             }
         }
+        if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

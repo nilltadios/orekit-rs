@@ -64,7 +64,10 @@ public final class LeastSquaresMeanParity {
 
     static Orbit as(SplittableRandom r, Orbit o) { return o.getI() > 3.1 || !(o.getE() < 1) ? new CartesianOrbit(o) : InterpolationParity.TYPES[r.nextInt(4)].convertType(o); }
 
+    static boolean compared;
+
     static void compare(String title, List<String> what, IntStream cases, IntFunction<double[][]> one) {
+        compared = true;
         var count = new InterpolationParity.Count();
         double[][][] all = cases.parallel().mapToObj(one).toArray(double[][][]::new);
         for (int i = 0; i < all.length; i++) count.compare(i + " " + what.get(i), all[i][0], all[i][1]);
@@ -126,6 +129,7 @@ public final class LeastSquaresMeanParity {
             for (String name : List.of("zonal 2", "zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "all 6x6"))
                 if (titles.isEmpty() || Arrays.asList(titles.split(",")).contains(name)) dsst(ctx, name.equals("all 6x6") || name.contains("light") || name.contains("drag") ? Math.max(1, n / 4) : n, name, world);
         }
+        if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
         System.out.println(InterpolationParity.failures == 0 ? "ALL BIT-IDENTICAL" : InterpolationParity.failures + " VALUES DIFFER");
         System.exit(InterpolationParity.failures == 0 ? 0 : 1);
     }
