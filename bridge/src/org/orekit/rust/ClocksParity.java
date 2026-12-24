@@ -88,7 +88,10 @@ public final class ClocksParity {
             // all samples with the same content, or mixed
             int content = known == 4 ? c.random.nextInt(4) : known;
             Gradient bias = number(1e-4), rate = content == 0 || content == 3 ? unknown : number(1e-9), acceleration = content == 2 || content == 3 ? number(1e-13) : unknown;
-            slopes.add(slopes(1e-3 * step));
+            double[] slope = slopes(1e-3 * step);
+            // the same date with derivatives that differ by the last digit, or not at all, is the same for Orekit
+            if (!plain.isEmpty() && plain.getLast().getDate().equals(date) && c.random.nextInt(4) > 0) { slope = slopes.getLast().clone(); if (c.random.nextInt(3) > 0) slope[1] = Math.nextUp(slope[1]); }
+            slopes.add(slope);
             values.add(rows(bias, rate, acceleration));
             plain.add(new ClockOffset(date, bias.getValue(), rate.getValue(), acceleration.getValue()));
             moving.add(new FieldClockOffset<>(moving(date, slopes.getLast()), bias, rate, acceleration));
