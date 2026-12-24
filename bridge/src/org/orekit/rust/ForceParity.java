@@ -602,7 +602,13 @@ public final class ForceParity {
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), DATE.shiftedBy(-90 * 86400), DATE.shiftedBy(90 * 86400))) {
             rustWeather = w;
             rustIndices = files;
-            comparison.run(ctx, planets, field, gravity);
+            try { comparison.run(ctx, planets, field, gravity); } catch (Exception e) {
+                e.printStackTrace();
+                System.out.println("THE COMPARISON FAILED");
+                System.out.flush();
+                // other threads still use what would be closed now
+                Runtime.getRuntime().halt(1);
+            }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
