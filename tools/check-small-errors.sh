@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -144,6 +144,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
+  [[ $test == FieldTime ]] && cases="300 numbers"
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -206,7 +207,7 @@ try Attitude src/events/search.rs "self.restarts.push((date, orbit));" ""
 try Attitude src/events/search.rs "if forward { r.0 <= date } else { date < r.0 }" "if forward { r.0 <= date } else { r.0 <= date }"
 try Attitude src/events/search.rs "for l in &mut flight.live { l.restart(); }" ""
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
-try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
+try Attitude src/math/scalar.rs "dd: (self.dd - if T::VARIES { d.square() * 2.0 } else { d * 2.0 * d }) / twice" "dd: self.dd / twice - d * d / v"
 m=src/measurements.rs
 try Measurement src/geodetic.rs "(altitude + n * (g * g))" "(altitude + n * g * g)"
 try Measurement $m "count > 10 ||" "count > 1 ||"
@@ -3623,11 +3624,11 @@ try LocalFrames $m "} else if s[1] > -0.19 {" "} else if s[1] > 0.19 {"
 try LocalFrames $m "} else if s[2] > -0.19 {" "} else if s[2] > 0.5 {"
 try LocalFrames $m "Self::new(k * d2, k * s1, k * s0, q)" "Self::new(k * d2, k * s0, k * s1, q)"
 try LocalFrames $m "Self::new(k * d1, k * s2, q, k * s0)" "Self::new(k * d1, k * s0, q, k * s2)"
-m=src/math/second.rs
-try Attitude $m "dd: linear_combination([slope, bend], [self.dd, self.d * self.d])" "dd: slope * self.dd + bend * self.d * self.d"
+m=src/math/scalar.rs
+try Attitude $m "dd: T::combine([slope, bend], [self.dd, self.d.square()])" "dd: slope * self.dd + bend * self.d * self.d"
 try Attitude $m "* (inverse * square)," "* inverse * square,"
 try Attitude $m "* (v * square) }" "* v * square }"
-try GnssAttitude $m "self.compose([acos(self.v), slope, slope * self.v * inverse])" "self.compose([acos(self.v), slope, slope * inverse * self.v])"
+try GnssAttitude $m "self.compose([self.v.acos(), slope, slope * self.v * inverse])" "self.compose([self.v.acos(), slope, slope * inverse * self.v])"
 m=src/math/hermite.rs
 try Interpolation $m "b0 = from_fn(|k| inv * (b0[k] - self.bottom[p][k]));" "b0 = from_fn(|k| (b0[k] - self.bottom[p][k]) / (x - self.x[p]));"
 try Interpolation $m "if j > 0 { c[j] += j as f64 * c[j - 1]; }" "if j > 0 { c[j] += c[j - 1]; }"
@@ -3728,12 +3729,12 @@ try Math $m "if dot < (2.0e-15 - 1.0) * n" "if dot < (2.0e-12 - 1.0) * n"
 try Math $m "if sq == 0.0 { return if vector_op { Vector3::PLUS_I } else { Vector3::MINUS_I }; }" ""
 m=src/lambert.rs
 try Lambert $m "if normal.z < 0.0" "if normal.z <= 0.0"
-m=src/math/second.rs
-try Utilities $m "if x.v != 0.0 { (self / x).atan() } else { (-(x / self)).atan() }" "(self / x).atan()"
-try Utilities $m "self.compose([atan(self.v), k, -2.0 * self.v * k * k])" "self.compose([atan(self.v), k, -2.0 * self.v * (k * k)])"
+m=src/math/scalar.rs
+try Utilities $m "if x.v.is_zero() { (-(x / self)).atan() } else { (self / x).atan() }" "(self / x).atan()"
+try Utilities $m "self.compose([self.v.atan(), k, self.v * -2.0 * k * k])" "self.compose([self.v.atan(), k, self.v * -2.0 * (k * k)])"
 try Utilities $m "        let slope = inverse.sqrt();
-        self.compose([asin" "        let slope = 1.0 / (1.0 - self.v * self.v).sqrt();
-        self.compose([asin"
+        self.compose([self.v.asin" "        let slope = (-self.v.square() + 1.0).sqrt().inverse();
+        self.compose([self.v.asin"
 m=src/math/quaternion.rs
 try Utilities $m "let (s, c) = (size * dt * 0.5).sin_cos();" "let (s, c) = (size * (dt * 0.4999999999999999)).sin_cos();"
 try Utilities $m "if size.value() == 0.0 { return compose([T::ONE, T::ZERO, T::ZERO, T::ZERO], now); }" "if size.value() == 0.0 { return now; }"
@@ -4120,4 +4121,77 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
+CASES=
+m=src/math/vector.rs
+try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if n > 4 { low += sum; }"
+try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if ARRAYS { low += sum; }"
+try FieldTime $m "if n == 1 { return a * b; }
+    let (mut hi" "let (mut hi"
+try FieldTime $m "for i in 1..n { let (a, b) = pair(i); s += a * b; }" ""
+m=src/math/gradient.rs
+try FieldTime $m "if is_negative(self.value()) { -self }" "if self.value().is_sign_negative() { -self }"
+try FieldTime $m "is_negative(self.v) == is_negative(sign)" "is_negative(self.v) != is_negative(sign)"
+m=src/math/scalar.rs
+try FieldTime $m "x.is_sign_negative() && !x.is_nan()" "x < 0.0"
+try FieldTime $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
+try FieldTime $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a.to_bits().abs_diff(b.to_bits()) <= 2"
+try FieldTime $m "a.abs() + b.abs() <= f64::from_bits(1)" "false"
+try FieldTime $m "if y.is_infinite() && !x.is_infinite() { x } else { f64::NAN }" "f64::NAN"
+try FieldTime $m "if n.is_infinite() { 0.0 } else { x - y * n }" "x - y * n"
+try FieldTime $m "if r == 0.0 { r.copysign(x) } else { r }" "r"
+try FieldTime $m "if ex > ey + 27 { return Real::abs(self); }" "if ex > ey + 26 { return Real::abs(self); }"
+try FieldTime $m "if ey > ex + 27 { return Real::abs(b); }" "if ey > ex + 27 { return b; }"
+try FieldTime $m "if x.is_nan() || y.is_nan() { return Self::from(f64::NAN); }" ""
+try FieldTime $m "let middle = (ex + ey) / 2;" "let middle = 0;"
+try FieldTime $m "f64::from_bits(v.to_bits() ^ 1)" "v.next_up()"
+try FieldTime $m "if n % 2 == 0 { f64::NAN } else { -fast::pow(-self, 1.0 / f64::from(n)) }" "f64::NAN"
+try FieldTime $m "1.0 / (3.0 * c * c)" "1.0 / (c * c * 3.0)"
+try FieldTime $m "1.0 / (f64::from(n) * fast::powi(r, i64::from(n) - 1))" "r / (f64::from(n) * self.v)"
+try FieldTime $m "self.compose(v, v * fast::log(base))
+    }
+    fn remainder(self, b: Self) -> Self {
+        let v = remainder(self.v, b.v);" "Self { v, d: self.d.map(|d| v * d * fast::log(base)) }
+    }
+    fn remainder(self, b: Self) -> Self {
+        let v = remainder(self.v, b.v);"
+try FieldTime $m "d: std::array::from_fn(|i| self.d[i] - k * b.d[i])" "d: self.d"
+try FieldTime $m "self * (1.0 / b)" "Self { v: self.v / b, ..self * (1.0 / b) }"
+try FieldTime $m "let inverse = b.v.inverse();
+        Self { v: self.v * inverse, d:" "let inverse = b.v.inverse();
+        Self { v: self.v / b.v, d:"
+try FieldTime $m "(a.v, x.d), (a.d, x.v), (b.v, y.d), (b.d, y.v)]) }
+    }
+    fn square(self) -> Self { self.compose(self.v.square(), self.v * 2.0) }" "(a.d, x.v), (a.v, x.d), (b.d, y.v), (b.v, y.d)]) }
+    }
+    fn square(self) -> Self { self * self }"
+try FieldTime $m "self.compose(s, (s + s).inverse())" "Self { v: s, d: self.d / (s + s) }"
+try FieldTime $m "T::combine([x.v, -x.d], [self.d, self.v])" "(x.v * self.d - x.d * self.v)"
+try FieldTime $m "self.compose(self.v.asin(), (-self.v.square() + 1.0).sqrt().inverse())" "self.compose(self.v.asin(), (-self.v.square() + 1.0).inverse().sqrt())"
+try FieldTime $m "(self.v * fast::log(10.0)).inverse()" "self.v.inverse() / fast::log(10.0)"
+try FieldTime $m "if T::VARIES { self.sinh_cosh().0 } else { self.compose(self.v.sinh(), self.v.cosh()) }" "self.sinh_cosh().0"
+try FieldTime $m "if T::VARIES { c.square() * 3.0 } else { c * 3.0 * c }" "(c.square() * 3.0)"
+try FieldTime $m "let v = if T::VARIES { T::from(base).power(self.v) } else { self.v.exponential(base) };
+        self.compose" "let v = self.v.exponential(base);
+        self.compose"
+try FieldTime $m "Self { v, d: self.d - ((self.v - v) / b.v).rint() * b.d }" "Self { v, d: self.d - ((self.v - v) / b.v) * b.d }"
+try FieldTime $m "T::combine3([self.dd, self.d + self.d, self.v], [b.v, b.d, b.dd])" "T::combine3([self.v, self.d + self.d, self.dd], [b.dd, b.d, b.v]) + T::ZERO"
+try FieldTime $m "T::combine3([self.dd, self.d + self.d, self.v], [b.v, b.d, b.dd])" "T::combine([self.dd, self.v], [b.v, b.dd]) + (self.d + self.d) * b.d"
+try FieldTime $m "if T::VARIES { return self * self; }" ""
+try FieldTime $m "if T::VARIES { return self * self; }" "return self * self;"
+try FieldTime $m "if x.v.is_zero()" "if x.value() == 0.0"
+try FieldTime $m "self.compose([self.v.log10(), slope, -(slope * inverse)])" "self.compose([self.v.log10(), slope, -(inverse * inverse / fast::log(10.0))])"
+try FieldTime $m "self.compose([t, slope, slope * -2.0 * t])" "self.compose([t, slope, slope * (-2.0 * t.value())])"
+try FieldTime $m "-self.v * slope * inverse" "-self.v * (slope * inverse)"
+try FieldTime $m "square * -4.5 * self.v" "square * (self.v * -4.5)"
+try FieldTime $m "if T::VARIES { below.inverse() * less } else { T::from(less) / below }" "below.inverse() * less"
+try FieldTime $m "least * (p * (p - 1.0))" "least * p * (p - 1.0)"
+try FieldTime $m "slope * (self.d.square() * log + self.dd)" "(slope * self.d.square() * log + slope * self.dd)"
+try FieldTime $m "Self { v, d: self.d - k * b.d, dd: self.dd - k * b.dd }" "Self { v, d: self.d - k * b.d, dd: self.dd }"
+try FieldTime $m "1 => (a.d + a.d, b.d)" "1 => (a.d, b.d)"
+try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
+    scalar_by_parts!(v d);" "fn addendum(self) -> Self { Self { v: self.v.addendum(), ..self } }
+    scalar_by_parts!(v d);"
+try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
+    scalar_by_parts!(v d dd);" "fn addendum(self) -> Self { Self { v: self.v.addendum(), ..self } }
+    scalar_by_parts!(v d dd);"
 exit $missed
