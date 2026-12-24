@@ -104,10 +104,10 @@ pub fn wind_up(ends: [Vector3; 2], [[i, j], [k, l]]: [[Vector3; 2]; 2], previous
     normalize_angle(angle, previous)
 }
 
-impl Observer {
+impl Observer<'_> {
     /// East and north in GCRF, which are the dipoles of a receiver there.
     pub fn dipoles(&self, earth: &Earth, date: Epoch) -> [Vector3; 2] {
-        let axes = self.station.after(earth.gcrf_to_itrf(date, None).rotation).rotation;
-        [Vector3::PLUS_I, Vector3::PLUS_J].map(|v| axes.apply_inverse(v))
+        let axes = self.at_rest_in_sky(earth, date).rotation;
+        [Vector3::PLUS_I, Vector3::PLUS_J].map(|v| axes.apply(v))
     }
 }

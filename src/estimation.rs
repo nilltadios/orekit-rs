@@ -26,8 +26,8 @@ use crate::time::Epoch;
 
 /// What was measured. [`Self::width`] tells how many numbers that takes.
 #[derive(Clone, Copy, Debug)]
-pub enum Quantity {
-    FromStation(Kind, Observer),
+pub enum Quantity<'a> {
+    FromStation(Kind<'a>, Observer<'a>),
     /// Of a signal from a satellite whose orbit and clock are known. The shape of the Earth matters for a correction by the ionosphere.
     FromSatellite(OneWay, Satellite, Ellipsoid),
     /// In GCRF, as from a navigation receiver.
@@ -76,7 +76,7 @@ impl From<Stopped> for Unfit {
     fn from(s: Stopped) -> Self { match s { Stopped::TooManyIterations | Stopped::TooManyEvaluations => Self::TooManyIterations, _ => Self::Stuck } }
 }
 
-impl Quantity {
+impl Quantity<'_> {
     pub fn width(&self) -> usize {
         match self {
             Self::FromStation(Kind::AzimuthElevation { .. } | Kind::RaDec { .. }, _) => 2,
@@ -122,7 +122,7 @@ impl Quantity {
 /// A measurement that was made. Of each array, only as many numbers count as the quantity has.
 #[derive(Clone, Copy, Debug)]
 pub struct Observation<'a> {
-    pub quantity: Quantity, pub date: Epoch, pub value: [f64; 6], pub sigma: [f64; 6],
+    pub quantity: Quantity<'a>, pub date: Epoch, pub value: [f64; 6], pub sigma: [f64; 6],
     /// Only for [`fit`].
     pub weight: [f64; 6],
     /// Clock of the satellite that is looked for.

@@ -81,7 +81,7 @@ pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite:
 }
 
 /// A measurement from a station, and where its signal was.
-pub(crate) struct Case<'a> { pub kind: &'a Kind, pub earth: &'a Earth, pub observer: &'a Observer, pub satellite: &'a Satellite, pub date: Epoch, pub passage: &'a Passage,
+pub(crate) struct Case<'a> { pub kind: &'a Kind<'a>, pub earth: &'a Earth, pub observer: &'a Observer<'a>, pub satellite: &'a Satellite, pub date: Epoch, pub passage: &'a Passage,
     /// See [`super::Corrections`].
     pub others: &'a [f64] }
 

@@ -299,14 +299,14 @@ public final class CorrectionParity {
         });
     }
 
-    static Details with(Details d, List<Effect> effects) { return new Details(d.clocks(), d.offsets(), effects, d.chosen()); }
+    static Details with(Details d, List<Effect> effects) { return new Details(d.clocks(), d.offsets(), effects, d.moves(), d.chosen()); }
 
     static Case corrected(SplittableRandom r, int i, Case c, List<Sort> sorts, OneAxisEllipsoid earth) {
         Antenna own = antenna(r, i), other = antenna(r, i / 3);
         List<Effect> effects = correct(r, c.java(), sorts, earth, own, other, some(r));
         Measurement m = c.rust();
         return effects == null ? null : new Case(c.java(), new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), m.near(), m.axes(), m.second(), m.signal(), with(m.details(), effects)),
-            turned(c.state(), own), c.numbers());
+            turned(c.state(), own), c.numbers(), c.moves());
     }
 
     static Pair corrected(SplittableRandom r, int i, Pair c, List<Sort> sorts, OneAxisEllipsoid earth) {
@@ -365,8 +365,10 @@ public final class CorrectionParity {
                 }
             }
             openMaps(ctx, earth, start);
+            Moving.open(data, earth, start.shiftedBy(-86400), start.shiftedBy(120 * 86400));
             failures = inOrder(jobs);
             maps.close();
+            Moving.close();
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);

@@ -13,6 +13,7 @@ use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::apply;
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
+use crate::ground::Station;
 use crate::troposphere::{day_of_year, Model, Weather, ZenithDelay};
 
 /// A delay at zenith that counts from a date until that of the next one; the first one also before. The counterpart of the models in a `TimeSpanEstimatedModel`.
@@ -51,12 +52,12 @@ struct Slope { by_state: G, by_number: [(Option<usize>, f64); 2] }
 const LATER: f64 = 10.0;
 
 /// How a signal from the satellite gets to a station, or the other way.
-pub(super) struct Path<'a> { pub medium: Medium<'a>, pub earth: &'a Earth, pub observer: &'a Observer }
+pub(super) struct Path<'a> { pub medium: Medium<'a>, pub earth: &'a Earth, pub observer: &'a Observer<'a> }
 
 /// Stations between which and the satellite signals are delayed, the sign of what that adds, and the number of the first offset of the station among the parameters.
-type Stations<'a> = [Option<(&'a Observer, f64, usize)>; 2];
+type Stations<'a> = [Option<(&'a Observer<'a>, f64, usize)>; 2];
 
-pub(super) fn stations<'a>(kind: &'a Kind, observer: &'a Observer, medium: &Medium) -> Stations<'a> {
+pub(super) fn stations<'a>(kind: &'a Kind<'a>, observer: &'a Observer<'a>, medium: &Medium) -> Stations<'a> {
     let ionosphere = matches!(medium, Medium::Ionosphere(..));
     let (own, second) = (|sign| Some((observer, sign, 6)), |o, sign| Some((o, sign, 12)));
     match kind {
@@ -110,13 +111,14 @@ impl Path<'_> {
     /// Delay (m) `dt` seconds after the date of the satellite, or none if it is below the horizon at first.
     fn delay(&self, satellite: &Satellite, dt: f64) -> Option<Option<f64>> {
         let there = satellite.after(dt)?;
-        let (station, itrf) = (self.observer.station, self.earth.gcrf_to_itrf(there.date, None).rotation);
+        let (observer, itrf) = (self.observer.at_date(self.earth, there.date), self.earth.gcrf_to_itrf(there.date, None).rotation);
+        let Observer { station, ellipsoid, origin, .. } = observer;
         if let Medium::Ionosphere(source, frequency, _) = self.medium {
-            return ionosphere(&source, frequency, &self.observer.ellipsoid, itrf, &there, station.inverse().local(Vector3::ZERO)).map(Some);
+            return ionosphere(&source, frequency, &ellipsoid, itrf, &there, on_ground(&observer)).map(Some);
         }
         let elevation = station.after(itrf).elevation(there.position);
         if elevation <= 0.0 && dt == 0.0 { return Some(None); }
-        let point = self.observer.ellipsoid.geodetic(self.observer.origin);
+        let point = ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) });
         let [dry, wet] = match self.medium {
             Medium::Troposphere(model, weather) => model.delay(elevation, &point, weather),
             Medium::Zenith(spans, others) => zenith(spans, others, there.date)?.0.delay(elevation, &point, self.day(there.date)),
@@ -128,17 +130,19 @@ impl Path<'_> {
     /// The same with its derivatives, and that for a number with it.
     fn delay_with_derivatives(&self, orbit: Orbit<6>, dt: f64) -> Option<Option<(G, (Option<usize>, f64))>> {
         let there = orbit.shifted(number(dt))?;
-        let (date, Observer { station, ellipsoid, origin, .. }) = (there.date.date, self.observer);
+        let date = there.date.date;
+        let observer = &self.observer.at_date(self.earth, date);
+        let Observer { station, ellipsoid, origin, .. } = observer;
         let itrf = self.earth.gcrf_to_itrf(date, None).rotation;
         if let Medium::Ionosphere(source, frequency, found) = self.medium {
-            let (delay, by_content) = ionosphere_with_derivatives(&source, frequency, ellipsoid, itrf, &there, station.inverse().local(Vector3::ZERO))?;
+            let (delay, by_content) = ionosphere_with_derivatives(&source, frequency, ellipsoid, itrf, &there, on_ground(observer))?;
             return Some(Some((delay, (found, by_content))));
         }
         let station = station.after(itrf);
         let local = Triple(apply(quaternion(station.rotation), (V::from(station.offset) + there.p).0));
         let elevation = Real::asin(local.0[2] / local.norm());
         if elevation.v <= 0.0 && dt == 0.0 { return Some(None); }
-        let [latitude, longitude, altitude] = geodetic::coordinates(ellipsoid, V::from(*origin).0).map(|x: G| x.v);
+        let [latitude, longitude, altitude] = geodetic::coordinates(ellipsoid, V::from(if dt == 0.0 { *origin } else { self.origin(orbit.date.date) }).0).map(|x: G| x.v);
         let point = Geodetic { latitude, longitude, altitude };
         Some(match self.medium {
             Medium::Troposphere(model, weather) => Some((model.slant_with_derivatives(elevation, &point, weather)?, (None, 0.0))),
@@ -151,7 +155,16 @@ impl Path<'_> {
         })
     }
 
+    /// Where the station is on the Earth. Orekit takes the weather and the height for the later delay from where it was first.
+    fn origin(&self, date: Epoch) -> Vector3 { self.observer.at_date(self.earth, date).origin }
+
     fn day(&self, date: Epoch) -> f64 { day_of_year(&self.earth.utc, date) }
+}
+
+/// Where a station is in the frame of the Earth, by way of its own axes.
+fn on_ground(there: &Observer) -> Vector3 {
+    let back = there.station.inverse();
+    if there.moves.is_none() { back } else { Station { offset: there.station.rotation.apply(there.origin), ..back } }.local(Vector3::ZERO)
 }
 
 /// Delay (m) between a satellite and a point in the frame of the Earth to which `itrf` leads then.

@@ -2,6 +2,7 @@
 use super::events::Watcher;
 use super::measurements::{some, Effects, Measurement};
 use super::{Context, Job, Settings, Shared};
+use crate::displacement::Displacement;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::Quantity;
 use crate::measurements::generation::{generate, Condition, Mover, Rhythm, Selector, Series, Sight, Unmade};
@@ -29,11 +30,11 @@ const WIDEST: usize = 16;
 #[repr(C)]
 pub struct Row { plan: i64, date: Epoch, count: i64, values: [f64; WIDEST] }
 
-unsafe fn sight(p: &Part, n: usize, mu: f64, earth: Ellipsoid) -> Option<Sight> {
+unsafe fn sight<'a>(p: &Part, n: usize, mu: f64, earth: Ellipsoid, moves: &'a [Displacement<'a>]) -> Option<Sight<'a>> {
     let number = |i: usize| usize::try_from(p.satellites[i]).ok().filter(|&k| k < n);
-    let kind = || p.item.near(0.0).kind(earth);
+    let kind = || p.item.near(0.0).kind(earth, moves);
     let quantity = match p.direct {
-        0 => Quantity::FromStation(kind()?, p.item.observer(earth)),
+        0 => Quantity::FromStation(kind()?, p.item.observer(earth, moves)),
         1 => if let Kind::OneWay(kind) = kind()? { Quantity::FromSatellite(kind, p.item.sender(mu), earth) } else { return None },
         2 => {
             let Kind::OneWay(kind) = kind()? else { return None };
@@ -67,7 +68,7 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
     let orbits = unsafe { watcher.others.orbits() };
     let (detectors, scene) = unsafe { watcher.read(&ctx.earth, &None, &orbits) }.ok_or(UNKNOWN)?;
     let effects = unsafe { plans.effects.parts() }.ok_or(UNKNOWN)?;
-    let corrections = unsafe { plans.effects.all(&effects) }.ok_or(UNKNOWN)?;
+    let all = unsafe { plans.effects.all(&effects) }.ok_or(UNKNOWN)?;
     let (items, parts) = unsafe { (slice::from_raw_parts(plans.items, plans.count), slice::from_raw_parts(plans.part, plans.parts)) };
     let dut1 = |date: Epoch| ctx.earth.eop.at(date).ut1_utc;
     let series = items.iter().map(|p| {
@@ -77,7 +78,7 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
             Ok(d) => Some(Condition { satellite: usize::try_from(p.satellite).ok().filter(|&s| s < jobs.len())?, detector: detectors.get(d)?.clone(), positive: p.positive != 0 }),
             Err(_) => None,
         };
-        let parts = parts.get(p.first as usize..(p.first + p.count) as usize)?.iter().map(|part| Some((unsafe { sight(part, jobs.len(), set.mu, earth) }?, some(&corrections, part.item.effects))));
+        let parts = parts.get(p.first as usize..(p.first + p.count) as usize)?.iter().map(|part| Some((unsafe { sight(part, jobs.len(), set.mu, earth, &all.moves) }?, some(&all.corrections, part.item.effects))));
         let parts = parts.collect::<Option<Vec<(Sight, &[Correction])>>>()?;
         // the velocity in it is that at one date
         if parts.iter().flat_map(|p| p.1).any(|c| matches!(c, Correction::Aberration { .. })) { return None; }

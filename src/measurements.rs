@@ -17,7 +17,8 @@ pub(crate) use correction::estimate_corrected;
 pub use partials::{measure_with_derivatives, measure_with_parameters, PARAMETERS};
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::{Earth, Transform};
+use crate::displacement::{displacement, Displacement};
+use crate::frames::{Earth, Spin, Transform};
 use crate::ground::Station;
 use crate::math::fast::{asin, atan2, normalize_angle, sin_cos};
 use crate::math::gradient::Real;
@@ -105,24 +106,39 @@ fn has_other_forces(p: Vector3, a: Vector3, mu: f64) -> bool {
 }
 
 /// A station that measures. It stands `offset` (m) to the east, to the north and up from its `base`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Observer { base: Station, offset: Vector3, station: Station, origin: Vector3, ellipsoid: Ellipsoid, clock: Clock }
+#[derive(Clone, Copy, Debug)]
+pub struct Observer<'a> { base: Station, offset: Vector3, station: Station, origin: Vector3, ellipsoid: Ellipsoid, clock: Clock, moves: Option<&'a [Displacement<'a>]> }
 
-impl Observer {
+impl<'a> Observer<'a> {
     /// With a perfect clock.
     pub fn new(ellipsoid: Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
         let base = Station::new(&ellipsoid, latitude, longitude, altitude);
-        Self { base, offset: Vector3::ZERO, station: base, origin: Vector3::ZERO, ellipsoid, clock: Clock::PERFECT }.with_offset(Vector3::ZERO)
+        Self { base, offset: Vector3::ZERO, station: base, origin: Vector3::ZERO, ellipsoid, clock: Clock::PERFECT, moves: None }.with_offset(Vector3::ZERO)
     }
 
     pub fn with_clock(self, clock: Clock) -> Self { Self { clock, ..self } }
 
+    /// The same station, but moved by the tides or whatever else moves it. Also without any of these its places are rounded as for an `EarthBasedStation`, and no longer as for a `GroundStation`.
+    pub fn moved_by(self, moves: &'a [Displacement<'a>]) -> Self { Self { moves: Some(moves), ..self } }
+
     /// The same station so far (m) to the east, to the north and up from the place that it was made for.
     pub fn with_offset(self, offset: Vector3) -> Self {
-        let origin = self.base.rotation.apply_inverse(offset + self.center());
-        let p = self.ellipsoid.geodetic(origin);
-        Self { offset, station: Station::new(&self.ellipsoid, p.latitude, p.longitude, p.altitude), origin, ..self }
+        Self { offset, ..self }.standing_at(self.base.rotation.apply_inverse(offset + self.center()))
     }
+
+    fn standing_at(self, origin: Vector3) -> Self {
+        let p = self.ellipsoid.geodetic(origin);
+        Self { station: Station::new(&self.ellipsoid, p.latitude, p.longitude, p.altitude), origin, ..self }
+    }
+
+    /// With the station where it is moved to at a date.
+    fn at_date(&self, earth: &Earth, date: Epoch) -> Self {
+        if self.moves.is_none() { return *self; }
+        self.standing_at(self.origin + self.moved(earth, date, self.origin))
+    }
+
+    /// How far it is moved from its `origin` at a date.
+    fn moved(&self, earth: &Earth, date: Epoch, origin: Vector3) -> Vector3 { self.moves.map_or(Vector3::ZERO, |m| displacement(m, earth, &self.ellipsoid, origin, date)) }
 
     /// The same with another clock and offset, see [`Clock::changed`].
     fn changed(self, first: usize, now: &impl Fn(usize, f64) -> f64) -> Self {
@@ -136,14 +152,33 @@ impl Observer {
     fn center(&self) -> Vector3 { -self.base.rotation.apply(self.base.offset) }
 
     /// Position and velocity in GCRF.
-    fn at(&self, earth: &Earth, date: Epoch) -> (Vector3, Vector3) {
-        let s = self.station.at_rest().after(&earth.gcrf_to_itrf(date, None));
-        Transform { translation: s.offset, velocity: s.drift, spin: s.spin }.inverse().position_velocity(Vector3::ZERO, Vector3::ZERO)
+    fn at(&self, earth: &Earth, date: Epoch) -> (Vector3, Vector3) { self.to_sky(earth, date, None).position_velocity(Vector3::ZERO, Vector3::ZERO) }
+
+    /// From the axes east, north and up at the station to GCRF, or on to what `axes` leads to from there.
+    fn to_sky(&self, earth: &Earth, date: Epoch, axes: Option<Rotation>) -> Transform {
+        let to_itrf = earth.gcrf_to_itrf(date, None);
+        let on = axes.map(|rotation| Spin { rotation, rate: Vector3::ZERO });
+        if self.moves.is_some() {
+            let there = self.at_date(earth, date);
+            let (back, to_gcrf) = (there.station.rotation.revert(), to_itrf.inverse());
+            return Transform { translation: back.apply_inverse(there.origin), velocity: Vector3::ZERO, spin: Spin { rotation: back, rate: Vector3::ZERO } }
+                .then(&on.map_or(to_gcrf, |on| to_gcrf.then(&on)).into());
+        }
+        let s = self.station.at_rest().after(&to_itrf);
+        let back = Transform { translation: s.offset, velocity: s.drift, spin: s.spin }.inverse();
+        on.map_or(back, |on| back.then(&on.into()))
+    }
+
+    /// The same without its motion.
+    fn at_rest_in_sky(&self, earth: &Earth, date: Epoch) -> Station {
+        if self.moves.is_none() { return self.station.after(earth.gcrf_to_itrf(date, None).rotation).inverse(); }
+        let t = self.to_sky(earth, date, None);
+        Station { offset: t.translation, rotation: t.spin.rotation }
     }
 }
 
 /// A measurement with other values of its [`PARAMETERS`], see [`Clock::changed`].
-pub(crate) fn changed(kind: Kind, observer: Observer, now: &impl Fn(usize, f64) -> f64) -> (Kind, Observer) {
+pub(crate) fn changed<'a>(kind: Kind<'a>, observer: Observer<'a>, now: &impl Fn(usize, f64) -> f64) -> (Kind<'a>, Observer<'a>) {
     let kind = match kind {
         Kind::TurnAroundRange { second } => Kind::TurnAroundRange { second: second.changed(9, now) },
         Kind::BistaticRange { emitter } => Kind::BistaticRange { emitter: emitter.changed(9, now) },
@@ -158,8 +193,8 @@ pub(crate) fn changed(kind: Kind, observer: Observer, now: &impl Fn(usize, f64) 
 }
 
 /// What is measured; `date` is when the signal arrives at the station, by its clock.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Kind {
+#[derive(Clone, Copy, Debug)]
+pub enum Kind<'a> {
     /// Distance (m), or half the way of a signal that the satellite returns.
     Range { two_way: bool },
     /// Rate of the same (m/s).
@@ -169,15 +204,15 @@ pub enum Kind {
     /// Right ascension and declination in the frame that `axes` leads to from GCRF, the first within half a turn of `near`.
     RaDec { near: f64, axes: Rotation },
     /// Half the way of a signal from the station by the satellite to the second station and back the same way (m).
-    TurnAroundRange { second: Observer },
+    TurnAroundRange { second: Observer<'a> },
     /// Way of a signal from the emitter by the satellite to the station (m).
-    BistaticRange { emitter: Observer },
+    BistaticRange { emitter: Observer<'a> },
     /// Rate of the same (m/s).
-    BistaticRangeRate { emitter: Observer },
+    BistaticRangeRate { emitter: Observer<'a> },
     /// How much later a signal of the satellite arrives at the station than at the second one (s).
-    ArrivalTime { second: Observer },
+    ArrivalTime { second: Observer<'a> },
     /// How much higher its frequency is there (Hz), if the satellite sends at `frequency`.
-    ArrivalFrequency { second: Observer, frequency: f64 },
+    ArrivalFrequency { second: Observer<'a>, frequency: f64 },
     /// Distance in cycles, of which the first `ambiguity` are unknown to the station.
     Phase { wavelength: f64, ambiguity: f64 },
     /// What the satellite itself measures of a signal of the station.

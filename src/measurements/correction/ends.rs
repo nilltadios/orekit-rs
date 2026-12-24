@@ -117,7 +117,7 @@ pub(super) fn antennas(case: &Case, sort: Sort, own: &Antenna, other: &Antenna) 
         mount(satellite, own, steps.into_iter().enumerate().filter(|&(i, _)| i != 1 || second != 0.0).map(|s| s.1))
     };
     if sort == Sort::TurnAround { return turn_around(case, own, after); }
-    let station = |o: &Observer, date: Epoch| o.station.after(case.earth.gcrf_to_itrf(date, None).rotation).inverse();
+    let station = |o: &Observer, date: Epoch| o.at_rest_in_sky(case.earth, date);
     let (dates, two_way) = (passage.dates, matches!(case.kind, Kind::Range { two_way: true }));
     // Orekit corrects this date a second time for the clock
     let arrival = case.observer.clock.correct(dates[1 + two_way as usize]);

@@ -489,17 +489,21 @@ pub unsafe extern "C" fn orekit_rs_tectonic_displacement(since: &Epoch, velocity
 #[derive(Clone, Copy)]
 pub struct Motion { axis: i32, logarithmic: i32, date: Epoch, amplitude: f64, relaxation: f64 }
 
+/// `None` for an unknown axis.
+pub(super) fn motions(all: &[Motion]) -> Option<Vec<PostSeismic>> {
+    all.iter().map(|m| {
+        let axis = *[Axis::East, Axis::North, Axis::Up].get(usize::try_from(m.axis).ok()?)?;
+        Some(PostSeismic { axis, logarithmic: m.logarithmic != 0, date: m.date, amplitude: m.amplitude, relaxation: m.relaxation })
+    }).collect()
+}
+
 /// Displacements (m) of a station by earthquakes, or with `only_last` by the last one before each date. Returns 1 for an unknown axis.
 /// # Safety
 /// `motions` must point to `count` items, `epochs` to `n` dates and `out` to `n` triples.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_post_seismic_displacement(count: usize, motions: *const Motion, only_last: i32, station: &Geodetic, n: usize, epochs: *const Epoch, out: *mut Vector3) -> i32 {
     let (all, d) = unsafe { (slice::from_raw_parts(motions, count), slice::from_raw_parts(epochs, n)) };
-    let motion = |m: &Motion| {
-        let axis = *[Axis::East, Axis::North, Axis::Up].get(usize::try_from(m.axis).ok()?)?;
-        Some(PostSeismic { axis, logarithmic: m.logarithmic != 0, date: m.date, amplitude: m.amplitude, relaxation: m.relaxation })
-    };
-    let Some(all) = all.iter().map(motion).collect::<Option<Vec<_>>>() else { return 1 };
+    let Some(all) = self::motions(all) else { return 1 };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| post_seismic(&all, only_last != 0, station, d[i]));
     0
 }

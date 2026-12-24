@@ -72,18 +72,19 @@ public final class MeasurementParity {
             for (int j = 0; j < width; j++) observed[i][j] = values[i][j] + (r.nextInt(8) == 0 ? 0 : r.nextInt(5) == 0 ? threshold * sigma[j] : (r.nextDouble() - 0.5) * 3 * threshold * sigma[j]);
             boolean scaling = r.nextBoolean();
             for (int j = 0; j < 2; j++) limits[i][j] = scaling ? threshold * sigma[j] : threshold;
-            var station = new GroundStation(new TopocentricFrame(earth, m.station(), "station"));
+            List<List<Moving>> moves = cases.get(i).moves;
+            var station = Moving.station(earth, m.station(), "station", moves.getFirst());
             for (ParameterDriver d : station.getParametersDrivers()) d.setReferenceDate(m.stateDate());
             ObservableSatellite satellite = new ObservableSatellite(0);
             for (ParameterDriver d : satellite.getParametersDrivers()) d.setReferenceDate(m.stateDate());
-            var second = m.second() == null ? null : new GroundStation(new TopocentricFrame(earth, m.second(), "second"));
+            var second = m.second() == null ? null : Moving.station(earth, m.second(), "second", moves.getLast());
             if (second != null) for (ParameterDriver d : second.getParametersDrivers()) d.setReferenceDate(m.stateDate());
             Frame reference = same instanceof AngularRaDec a ? a.getReferenceFrame() : null;
             double[] signal = m.signal();
             ObservedMeasurement o = measured(m.kind(), m.twoWay(), station, second, satellite, m.date(), observed[i], sigma, new double[] {1, 1}, reference, signal[0], signal[0], new AmbiguityCache());
             if (second == null) setAmbiguity(o, signal[1]);
             // angles are given near the observed one
-            changed.add(new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), width == 1 ? m.near() : observed[i][0], m.axes(), m.second(), signal, null));
+            changed.add(new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), width == 1 ? m.near() : observed[i][0], m.axes(), m.second(), signal, m.details()));
             try { new org.orekit.estimation.measurements.filtering.ResidualFilter(threshold, scaling).filter(o, cases.get(i).state); wantClose[i] = o.isEnabled() ? 1 : 0; } catch (RuntimeException e) { wantClose[i] = -1; }
             o.setEnabled(true);
             // every eighth is right at the limit
@@ -137,8 +138,9 @@ public final class MeasurementParity {
         double[] terms = {(r.nextDouble() - 0.5) * 1e-2, (r.nextDouble() - 0.5) * 1e-6, (r.nextDouble() - 0.5) * 1e-10};
         AbsoluteDate reference = date.shiftedBy(1000 * r.nextDouble());
         List<ParameterDriver> all = x.getParametersDrivers();
-        for (int k = 0; k < all.size(); k++) {
-            all.get(k).setReferenceDate(reference);
+        // stations that move also have six for the frame of the Earth
+        for (ParameterDriver d : all) d.setReferenceDate(reference);
+        for (int k = 0; k < Math.min(all.size(), 6); k++) {
             all.get(k).setValue(k < 3 ? terms[k] : 200 * (r.nextDouble() - 0.5));
             all.get(k).setSelected(false);
             if (r.nextBoolean()) { all.get(k).setSelected(true); chosen.add(first + k); }
@@ -148,7 +150,7 @@ public final class MeasurementParity {
 
     static Vector3D offset(GroundStation s) { return new Vector3D(s.getEastOffsetDriver().getValue(), s.getNorthOffsetDriver().getValue(), s.getZenithOffsetDriver().getValue()); }
 
-    static Details details(List<Clock> clocks, List<Vector3D> offsets, List<Integer> chosen) { return new Details(clocks, offsets, List.of(), chosen.stream().mapToInt(i -> i).toArray()); }
+    static Details details(List<Clock> clocks, List<Vector3D> offsets, List<List<Moving>> moves, List<Integer> chosen) { return new Details(clocks, offsets, List.of(), moves.stream().map(Moving::rust).toList(), chosen.stream().mapToInt(i -> i).toArray()); }
 
     /** Derivatives of value {@code j} with respect to parameters, of which some may be chosen; those of each participant have consecutive numbers from the given ones on. */
     static void parameters(EstimatedMeasurement<?> e, int j, Map<MeasurementParticipant, Integer> first, int ambiguity, double[] row, int at) {
@@ -176,7 +178,8 @@ public final class MeasurementParity {
         ObservableSatellite local = new ObservableSatellite(0), remote = new ObservableSatellite(1);
         var known = new ObserverSatellite("known", orbit(r, 1, start));
         var point = new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble());
-        var station = new GroundStation(new TopocentricFrame(earth, point, "station"));
+        var moves = Moving.some(r, point, start);
+        var station = Moving.station(earth, point, "station", moves);
         for (MeasurementParticipant x : List.of(local, remote, known, station)) for (ParameterDriver d : x.getParametersDrivers()) d.setReferenceDate(start);
         Dipole emitter = dipole(r), receiver = dipole(r);
         Rotation sent = rotation(r);
@@ -219,7 +222,7 @@ public final class MeasurementParity {
                 }
             }
             turns.add(new Turn(new Vector3D[] {ends[0].getPosition(), ends[1].getPosition()}, turned(emitter, type % 3 == 0 ? q[0] : type % 3 == 1 ? sent : q[1]), turned(receiver, q[0]),
-                type % 3 == 0 ? point : null, ends[1].getDate()));
+                type % 3 == 0 ? point : null, ends[1].getDate(), Moving.rust(moves)));
         }
         double[] got = RustMeasurements.windUp(ctx, earth, turns);
         double most = Arrays.stream(got).map(Math::abs).max().orElse(0) / (2 * Math.PI);
@@ -259,7 +262,7 @@ public final class MeasurementParity {
         };
         setAmbiguity(m, ambiguity);
         if (real && r.nextBoolean() && choose(m)) chosen.add(6);
-        var rust = new Between(kind, way, date, List.of(given(i, two.get(0)), given(i / 2, two.get(1))), wavelength, ambiguity, real ? details(clocks, null, chosen) : null);
+        var rust = new Between(kind, way, date, List.of(given(i, two.get(0)), given(i / 2, two.get(1))), wavelength, ambiguity, real ? details(clocks, null, List.of(), chosen) : null);
         return new Pair(m, rust, both(way == Way.KNOWN ? two.subList(0, 1) : two), real ? Map.of(local, 0, other, 3) : Map.of());
     }
 
@@ -279,8 +282,8 @@ public final class MeasurementParity {
 
     static String name(Link kind, Way way) { return "BETWEEN SATELLITES " + kind + (way == Way.TWO ? ", two-way" : way == Way.KNOWN ? " on a known orbit" : ""); }
 
-    /** The same for a measurement from the ground. */
-    record Case(ObservedMeasurement<?> java, Measurement rust, SpacecraftState state, Map<MeasurementParticipant, Integer> numbers) { }
+    /** The same for a measurement from the ground, with what moves the stations. */
+    record Case(ObservedMeasurement<?> java, Measurement rust, SpacecraftState state, Map<MeasurementParticipant, Integer> numbers, List<List<Moving>> moves) { }
 
     /** What is measured with one or two stations; {@code signal} is the frequency (Hz) for {@link Kind#ARRIVAL_FREQUENCY}. */
     static ObservedMeasurement<?> measured(Kind kind, boolean twoWay, GroundStation station, GroundStation second, ObservableSatellite satellite, AbsoluteDate date, double[] value, double[] sigma, double[] weight,
@@ -311,13 +314,15 @@ public final class MeasurementParity {
             var below = earth.transform(orbit.shiftedBy(date.durationFrom(orbit.getDate())).getPosition(), GCRF, date);
             point = new GeodeticPoint(Math.clamp(below.getLatitude() + 0.6 * (r.nextDouble() - 0.5), -1.5, 1.5), below.getLongitude() + 0.6 * (r.nextDouble() - 0.5), point.getAltitude());
         }
-        var station = new GroundStation(new TopocentricFrame(earth, point, "station"));
+        var moved = Moving.some(r, point, date);
+        var station = Moving.station(earth, point, "station", moved);
         var satellite = new ObservableSatellite(0);
         boolean pair = kind.ordinal() > 3 && kind.ordinal() < 9;
         // the second station is up to some 100 km away or anywhere
         double far = i % 3 == 0 ? 3 : 0.05;
         var other = pair ? new GeodeticPoint(Math.clamp(point.getLatitude() + far * (r.nextDouble() - 0.5), -1.5, 1.5), point.getLongitude() + far * (r.nextDouble() - 0.5), 4000 * r.nextDouble()) : null;
-        var second = pair ? new GroundStation(new TopocentricFrame(earth, other, "second")) : null;
+        List<List<Moving>> moves = pair ? Arrays.asList(moved, Moving.some(r, other, date)) : Collections.singletonList(moved);
+        var second = pair ? Moving.station(earth, other, "second", moves.getLast()) : null;
         Map<MeasurementParticipant, Integer> parts = new LinkedHashMap<>(Map.of(satellite, 0, station, 3));
         if (pair) parts.put(second, 9);
         List<Integer> chosen = new ArrayList<>();
@@ -334,8 +339,8 @@ public final class MeasurementParity {
         setAmbiguity(m, ambiguity);
         if (real && r.nextBoolean() && choose(m)) chosen.add(15);
         var rust = new Measurement(kind, twoWay, date, orbit.getDate(), state, point, near, GCRF.getStaticTransformTo(reference, date).getRotation(), other,
-            pair ? new double[] {frequency} : new double[] {wavelength, ambiguity}, real ? details(clocks, offsets, chosen) : null);
-        return new Case(m, rust, new SpacecraftState(orbit), real ? parts : Map.of());
+            pair ? new double[] {frequency} : new double[] {wavelength, ambiguity}, real || moves.stream().anyMatch(Objects::nonNull) ? details(clocks, real ? offsets : List.of(), moves, chosen) : null);
+        return new Case(m, rust, new SpacecraftState(orbit), real ? parts : Map.of(), moves);
     }
 
     static long compareGround(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Case> all) {
@@ -367,6 +372,7 @@ public final class MeasurementParity {
         OneAxisEllipsoid earth = earth();
         long failures;
         try (RustContext ctx = new RustContext(data)) {
+            Moving.open(data, earth, start.shiftedBy(-86400), start.shiftedBy(120 * 86400));
             List<ToLongFunction<PrintStream>> jobs = new ArrayList<>();
             for (boolean real : new boolean[] {false, true}) for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
                 boolean twoWay = way == 1;
@@ -396,6 +402,7 @@ public final class MeasurementParity {
                 });
             }
             failures = inOrder(jobs);
+            Moving.close();
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);

@@ -89,7 +89,7 @@ public final class RustGeneration {
     private static MemorySegment write(Arena arena, List<Plan> plans) {
         List<Part> parts = plans.stream().flatMap(p -> p.parts.stream()).toList();
         List<Measurement> measurements = parts.stream().map(Part::measurement).toList();
-        MemorySegment items = arena.allocate((long) PLAN * plans.size(), 8), part = arena.allocate((long) PART * parts.size(), 8), all = arena.allocate(48, 8), written = RustMeasurements.write(arena, measurements);
+        MemorySegment items = arena.allocate((long) PLAN * plans.size(), 8), part = arena.allocate((long) PART * parts.size(), 8), all = arena.allocate(32 + RustMeasurements.EFFECTS_SIZE, 8), written = RustMeasurements.write(arena, measurements);
         for (int i = 0, first = 0, detector = 0; i < plans.size(); i++) {
             Plan p = plans.get(i);
             MemorySegment o = items.asSlice((long) PLAN * i, PLAN);
@@ -106,7 +106,7 @@ public final class RustGeneration {
         all.set(ADDRESS, 8, items);
         all.set(JAVA_LONG, 16, parts.size());
         all.set(ADDRESS, 24, part);
-        MemorySegment.copy(RustMeasurements.effects(arena, measurements.stream().map(Measurement::details).toList()), 0, all, 32, 16);
+        MemorySegment.copy(RustMeasurements.effects(arena, measurements.stream().map(Measurement::details).toList()), 0, all, 32, RustMeasurements.EFFECTS_SIZE);
         return all;
     }
 }

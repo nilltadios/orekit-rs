@@ -7,6 +7,7 @@ import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
 import org.orekit.frames.LOFType;
+import org.orekit.rust.RustDisplacement.Move;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.*;
 
@@ -21,12 +22,12 @@ public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter_measurements",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
-    private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
-    static final int SIZE = 400;
-    private static final int LINK_SIZE = 312, TURN_SIZE = 192, EFFECT_SIZE = 240, SPAN_SIZE = 96;
+    private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    static final int SIZE = 416;
+    private static final int LINK_SIZE = 312, TURN_SIZE = 200, EFFECT_SIZE = 240, SPAN_SIZE = 96;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
     static final int PARAMETERS = 16, LINK_PARAMETERS = 7;
 
@@ -105,10 +106,12 @@ public final class RustMeasurements {
         }
     }
 
-    /** All effects of some items for the Rust side; those of each one are given by the number of the first and how many there are. */
+    static final int EFFECTS_SIZE = 32;
+
+    /** All effects of some items and what moves their stations, for the Rust side; those of each one are given by the number of the first and how many there are. */
     static MemorySegment effects(Arena arena, List<Details> items) {
         List<Effect> all = items.stream().filter(d -> d != null).flatMap(d -> d.effects.stream()).toList();
-        MemorySegment data = arena.allocate((long) EFFECT_SIZE * Math.max(all.size(), 1), 8), list = arena.allocate(16, 8);
+        MemorySegment data = arena.allocate((long) EFFECT_SIZE * Math.max(all.size(), 1), 8), list = arena.allocate(EFFECTS_SIZE, 8);
         for (int i = 0; i < all.size(); i++) {
             Effect e = all.get(i);
             MemorySegment o = data.asSlice((long) EFFECT_SIZE * i, EFFECT_SIZE);
@@ -125,6 +128,11 @@ public final class RustMeasurements {
         }
         list.set(JAVA_LONG, 0, all.size());
         list.set(ADDRESS, 8, data);
+        List<Move> moves = items.stream().filter(d -> d != null).flatMap(d -> d.moves.stream()).filter(m -> m != null).flatMap(List::stream).toList();
+        MemorySegment moving = arena.allocate((long) Move.SIZE * Math.max(moves.size(), 1), 8);
+        for (int i = 0; i < moves.size(); i++) moves.get(i).write(arena, moving.asSlice((long) Move.SIZE * i, Move.SIZE));
+        list.set(JAVA_LONG, 16, moves.size());
+        list.set(ADDRESS, 24, moving);
         return list;
     }
 
@@ -133,10 +141,13 @@ public final class RustMeasurements {
      * @param clocks of the satellite, the station and the second station; between satellites, of the first and the other one
      * @param offsets of both stations to the east, to the north and up (m); null between satellites
      * @param effects modifiers, in their order
+     * @param moves what moves each station, as for an {@code EarthBasedStation}, whose places Orekit rounds in another way than those of a {@code GroundStation}, for which it is null; empty if both are such ones
      * @param chosen number of each parameter for which derivatives are wanted: 0 to 2 for the clock of the satellite, 3 to 5 for that of the station and 6 to 8 for its offset, 9 to 14 for the same of the second
      *     station, 15 for the ambiguity; between satellites 0 to 5 for the clocks and 6 for the ambiguity
      */
-    public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, int... chosen) {
+    public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, int... chosen) {
+        /** With stations that nothing moves. */
+        public Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, int... chosen) { this(clocks, offsets, effects, List.of(), chosen); }
         long bits() { return Arrays.stream(chosen).mapToLong(i -> 1L << i).sum(); }
         /** Clocks from byte {@code at} on. */
         void write(Arena arena, MemorySegment o, long at) {
@@ -169,8 +180,8 @@ public final class RustMeasurements {
     /** What the first of two satellites with states in GCRF measures; {@code date} is when the signal arrives there. The details are null for perfect clocks. */
     public record Between(Link kind, Way way, AbsoluteDate date, List<TimeStampedPVCoordinates> states, double wavelength, double ambiguity, Details details) { }
 
-    /** Two ends of a signal, and the dipoles of the emitter and the receiver, in GCRF. If the receiver is a {@code station}, its dipoles are east and north there at {@code date}. */
-    public record Turn(Vector3D[] ends, Vector3D[] emitter, Vector3D[] receiver, GeodeticPoint station, AbsoluteDate date) { }
+    /** Two ends of a signal, and the dipoles of the emitter and the receiver, in GCRF. If the receiver is a {@code station}, its dipoles are east and north there at {@code date}; see {@link Details} for {@code moves}. */
+    public record Turn(Vector3D[] ends, Vector3D[] emitter, Vector3D[] receiver, GeodeticPoint station, AbsoluteDate date, List<Move> moves) { }
 
     /** Two values for each measurement, the second one zero for ranges and their rates. */
     public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false, 0); }
@@ -200,7 +211,7 @@ public final class RustMeasurements {
     private static int[] filter(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, double elevation, double[][] observed, double[][] limits) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment keep = arena.allocate(JAVA_INT, all.size());
-            if ((int) FILTER.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) all.size(), write(arena, all), elevation, pairs(arena, observed), pairs(arena, limits), keep) != 0)
+            if ((int) FILTER.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) all.size(), write(arena, all), effects(arena, all.stream().map(Measurement::details).toList()), elevation, pairs(arena, observed), pairs(arena, limits), keep) != 0)
                 throw new IllegalArgumentException("unknown measurement");
             return keep.toArray(JAVA_INT);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
@@ -213,7 +224,7 @@ public final class RustMeasurements {
     static MemorySegment write(Arena arena, List<Measurement> all) {
         int n = all.size();
         MemorySegment in = arena.allocate((long) SIZE * n, 8);
-        int effects = 0;
+        int effects = 0, moves = 0;
         MemorySegment dates = RustTles.epochs(arena, all.stream().map(Measurement::date).toList()), states = RustTles.epochs(arena, all.stream().map(Measurement::stateDate).toList());
         for (int i = 0; i < n; i++) {
             Measurement m = all.get(i);
@@ -230,6 +241,12 @@ public final class RustMeasurements {
             if (m.second != null) System.arraycopy(new double[] {m.second.getLatitude(), m.second.getLongitude(), m.second.getAltitude()}, 0, values, 17, 3);
             MemorySegment.copy(values, 0, o, JAVA_DOUBLE, 40, values.length);
             Details d = m.details;
+            int[] moved = {0, -1, 0, -1};
+            if (d != null) for (int k = 0; k < d.moves.size(); k++) if (d.moves.get(k) != null) {
+                moved[2 * k] = moves;
+                moves += moved[2 * k + 1] = d.moves.get(k).size();
+            }
+            MemorySegment.copy(moved, 0, o, JAVA_INT, 400, 4);
             if (d == null) continue;
             d.write(arena, o, 216);
             for (int k = 0; k < d.offsets.size(); k++) if (d.offsets.get(k) != null) MemorySegment.copy(d.offsets.get(k).toArray(), 0, o, JAVA_DOUBLE, 336 + 24 * k, 3);
@@ -296,6 +313,7 @@ public final class RustMeasurements {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate((long) TURN_SIZE * n, 8), out = arena.allocate(8L * n, 8);
             MemorySegment dates = RustTles.epochs(arena, all.stream().map(Turn::date).toList());
+            int moves = 0;
             for (int i = 0; i < n; i++) {
                 Turn t = all.get(i);
                 MemorySegment o = in.asSlice((long) TURN_SIZE * i, TURN_SIZE);
@@ -304,8 +322,12 @@ public final class RustMeasurements {
                 o.set(JAVA_LONG, 144, t.station == null ? 0 : 1);
                 MemorySegment.copy(dates, 16L * i, o, 152, 16);
                 if (t.station != null) MemorySegment.copy(new double[] {t.station.getLatitude(), t.station.getLongitude(), t.station.getAltitude()}, 0, o, JAVA_DOUBLE, 168, 3);
+                o.set(JAVA_INT, 192, moves);
+                o.set(JAVA_INT, 196, t.moves == null ? -1 : t.moves.size());
+                if (t.moves != null) moves += t.moves.size();
             }
-            WIND_UP.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), (long) n, in, out);
+            var shared = all.stream().map(t -> new Details(List.of(), List.of(), List.of(), Collections.singletonList(t.moves))).toList();
+            if ((int) WIND_UP.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), (long) n, in, effects(arena, shared), out) != 0) throw new IllegalArgumentException("unknown move");
             return out.toArray(JAVA_DOUBLE);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }

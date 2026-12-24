@@ -1,6 +1,6 @@
 //! Orbit determination.
 use super::maneuvers::{collect, Maneuver};
-use super::measurements::{some, Effects, Measurement};
+use super::measurements::{some, Around, Effects, Measurement};
 use super::frames::text;
 use super::{dsst, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
@@ -10,7 +10,7 @@ use crate::estimation::{fit, Filter, Guess, Limits, MeanModel, Method, Model, No
 use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
-use crate::measurements::{Correction, Corrections, Kind, PARAMETERS};
+use crate::measurements::{Corrections, Kind, PARAMETERS};
 use crate::propagation::Steps;
 use crate::time::Epoch;
 use std::slice;
@@ -47,19 +47,19 @@ impl Growing {
 
 impl Observations {
     /// `None` for unknown measurements, or numbers beyond `others`.
-    unsafe fn read<'a>(&self, corrections: &'a [Correction<'a>], others: usize, ellipsoid: Ellipsoid, mu: f64) -> Option<Vec<Observation<'a>>> {
+    unsafe fn read<'a>(&self, all: &'a Around<'a>, others: usize, ellipsoid: Ellipsoid, mu: f64) -> Option<Vec<Observation<'a>>> {
         let (items, observed) = unsafe { (slice::from_raw_parts(self.items, self.count), slice::from_raw_parts(self.observed, self.count)) };
         items.iter().zip(observed).map(|(m, o)| {
-            let kind = || m.near(o.value[0]).kind(ellipsoid);
+            let kind = || m.near(o.value[0]).kind(ellipsoid, &all.moves);
             let quantity = match o.direct {
-                0 => Quantity::FromStation(kind()?, m.observer(ellipsoid)),
+                0 => Quantity::FromStation(kind()?, m.observer(ellipsoid, &all.moves)),
                 1 => if let Kind::OneWay(kind) = kind()? { Quantity::FromSatellite(kind, m.sender(mu), ellipsoid) } else { return None },
                 3 => Quantity::Position,
                 6 => Quantity::PositionVelocity,
                 _ => return None,
             };
             let (bias, found) = (o.bias.map(|b| usize::try_from(b).ok()), o.found.map(|f| usize::try_from(f).ok()));
-            let corrections = some(corrections, m.effects);
+            let corrections = some(&all.corrections, m.effects);
             if bias.iter().chain(&found).flatten().any(|&i| i >= others) || !corrections.iter().all(|c| c.fits(others)) { return None; }
             let outlier = (o.deviations > 0.0).then(|| Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
             Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, clock: m.clocks[0], bias, found, corrections: Corrections { all: corrections, others: &[] }, outlier })
@@ -74,8 +74,8 @@ unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, 
     let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale, least, most]| Guess { value, scale, least, most }).collect();
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let Some(parts) = (unsafe { given.effects.parts() }) else { return -5 };
-    let Some(corrections) = (unsafe { given.effects.all(&parts) }) else { return -5 };
-    let observations = unsafe { given.read(&corrections, others.len(), ellipsoid, set.mu) };
+    let Some(around) = (unsafe { given.effects.all(&parts) }) else { return -5 };
+    let observations = unsafe { given.read(&around, others.len(), ellipsoid, set.mu) };
     let Some(observations) = observations else { return -5 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
     let thrusts: Vec<usize> = wanted.thrusts.iter().filter_map(|&i| usize::try_from(i).ok()).collect();
@@ -174,8 +174,8 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
     let matrices: Vec<Vec<f64>> = matrices.chunks(6).map(<[f64]>::to_vec).collect();
     for o in &mut *out { o.fill(f64::NAN); }
     let Some(parts) = (unsafe { given.effects.parts() }) else { return -5 };
-    let Some(corrections) = (unsafe { given.effects.all(&parts) }) else { return -5 };
-    let Some(observations) = (unsafe { given.read(&corrections, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
+    let Some(around) = (unsafe { given.effects.all(&parts) }) else { return -5 };
+    let Some(observations) = (unsafe { given.read(&around, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
     let growing = match growing.map(|g| unsafe { g.read(6) }) { None => None, Some(None) => return -5, Some(g) => g };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let model = MeanModel {

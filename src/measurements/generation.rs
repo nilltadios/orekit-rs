@@ -115,14 +115,14 @@ pub struct Mover<'a> { pub forces: Forces<'a>, pub start: Epoch, pub state: Stat
 
 /// What a measurement is made of.
 #[derive(Clone, Copy, Debug)]
-pub enum Sight {
+pub enum Sight<'a> {
     /// One satellite, by its number.
-    One(usize, Quantity),
+    One(usize, Quantity<'a>),
     /// What the first satellite measures of a signal of the second one, or one that that returns.
     Two([usize; 2], Link),
 }
 
-impl Sight {
+impl Sight<'_> {
     fn satellites(&self) -> &[usize] { match self { Self::One(i, _) => std::slice::from_ref(i), Self::Two(both, _) => both } }
 }
 
@@ -131,7 +131,7 @@ impl Sight {
 pub struct Condition { pub satellite: usize, pub detector: Detector, pub positive: bool }
 
 /// A series of measurements, each of which consists of one or more that are made at the same date.
-pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<(Sight, &'a [Correction<'a>])>, pub condition: Option<Condition> }
+pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<(Sight<'a>, &'a [Correction<'a>])>, pub condition: Option<Condition> }
 
 /// The perfect values of a measurement, those of its parts one after the other.
 #[derive(Clone, Debug)]

@@ -217,7 +217,7 @@ public final class RustEstimation {
     private static MemorySegment observations(Arena arena, List<Observation> all) {
         int n = all.size();
         List<Measurement> measurements = all.stream().map(Observation::measurement).toList();
-        MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(40, 8);
+        MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(24 + RustMeasurements.EFFECTS_SIZE, 8);
         for (int i = 0; i < n; i++) {
             Observation o = all.get(i);
             MemorySegment item = observed.asSlice(SIZE * i, SIZE);
@@ -235,7 +235,7 @@ public final class RustEstimation {
         given.set(JAVA_LONG, 0, n);
         given.set(ADDRESS, 8, RustMeasurements.write(arena, measurements));
         given.set(ADDRESS, 16, observed);
-        MemorySegment.copy(RustMeasurements.effects(arena, measurements.stream().map(Measurement::details).toList()), 0, given, 24, 16);
+        MemorySegment.copy(RustMeasurements.effects(arena, measurements.stream().map(Measurement::details).toList()), 0, given, 24, RustMeasurements.EFFECTS_SIZE);
         return given;
     }
 }
