@@ -27,9 +27,9 @@ public final class ForcedShiftParity {
         double inclination = i % 10 == 1 ? 0 : 3 * r.nextDouble();
         var pv = new KeplerianOrbit(a, e, inclination, 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.TRUE, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, mu).getPVCoordinates();
         Vector3D p = pv.getPosition(), v = pv.getVelocity();
-        // other forces from too weak to count to a strong engine
+        // other forces from too weak to count to a strong engine, sometimes in the plane of the equator with the orbit
         double other = i % 10 == 2 ? 0 : Math.pow(10, 10 * r.nextDouble() - 10);
-        Vector3D f = new Vector3D(-mu / (p.getNorm2Sq() * p.getNorm()), p).add(new Vector3D(other, new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5)));
+        Vector3D f = new Vector3D(-mu / (p.getNorm2Sq() * p.getNorm()), p).add(new Vector3D(other, new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, i % 20 == 1 ? 0 : r.nextDouble() - 0.5)));
         double[] x = new double[23];
         System.arraycopy(p.toArray(), 0, x, 0, 3);
         System.arraycopy(v.toArray(), 0, x, 3, 3);
