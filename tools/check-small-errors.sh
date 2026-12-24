@@ -107,6 +107,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Event && $2 == "if dot.v >= 0.0 { rate } else { -rate }" ]] && cases="200 extreme"
   [[ $test == Event && $2 == "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" ]] && cases="200 extreme"
   [[ $test == Event && $2 == "Some(Refraction::itu_p834(self.double()?))" ]] && cases="200 radio"
+  [[ $test == Event && $2 == "Self::Region(shape) => shape.offset(sight, radius)" ]] && cases="200 polygon"
+  [[ $test == Event && $2 == "with_cap(&region, cap, margin)" ]] && cases="200 polygon"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
@@ -829,6 +831,8 @@ try Event src/events/measures.rs "dot.over(product)" "dot.over(Dual::constant(pr
 try Event src/events/measures.rs "if dot.v >= 0.0 { rate } else { -rate }" "rate"
 try Event src/bodies.rs "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" "Dual { v: x / self.duration, d: 2.0 / self.duration }"
 try Event src/ffi/events.rs "Some(Refraction::itu_p834(self.double()?))" "Some(Refraction::itu_p834(self.double()? + 0.01))"
+try Event src/events/measures.rs "Self::Region(shape) => shape.offset(sight, radius)" "Self::Region(shape) => shape.offset(sight, -radius)"
+try Event src/ffi/events.rs "with_cap(&region, cap, margin)" "with_cap(&region, cap, -margin)"
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"
 try Event $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, delta), (Duration, delta)]"

@@ -410,6 +410,30 @@ public final class EventParity {
             org.orekit.frames.Frame f = p == null ? itrf : w.topo(p);
             return new Both(h -> new GroundFieldOfViewDetector(f, see.java).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, see.rust));
         });
+        for (boolean ground : new boolean[] {false, true}) KINDS.put(ground ? "polygon from ground" : "polygon from satellite", w -> {
+            double size = w.between(0.02, 1.2), margin = w.angle(0.05);
+            SphericalPolygonsSet zone;
+            if (w.r.nextBoolean()) {
+                S2Point centre = TessellationParity.point(w.r);
+                var outer = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, centre, size, 6 + w.r.nextInt(6), 0.25));
+                var inner = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, centre, size * w.between(0.1, 0.5), 5, 0.2));
+                zone = TessellationParity.combine(RustTessellation.Operation.DIFFERENCE, outer, inner);
+            } else {
+                zone = region(w, size);
+            }
+            var view = new PolygonalFieldOfView(zone, margin);
+            Field field = Field.polygon(zone, margin);
+            if (ground) {
+                GeodeticPoint p = w.r.nextInt(4) == 0 ? null : w.station();
+                org.orekit.frames.Frame frame = p == null ? itrf : w.topo(p);
+                return new Both(h -> new GroundFieldOfViewDetector(frame, view).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, field));
+            }
+            Aim a = aim(w);
+            double radius = w.r.nextBoolean() ? 0 : w.between(0, a.java instanceof CelestialBody ? 5e6 : 1e3);
+            boolean fully = w.r.nextBoolean();
+            var trigger = fully ? VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV : VisibilityTrigger.VISIBLE_AS_SOON_AS_PARTIALLY_IN_FOV;
+            return new Both(h -> new FieldOfViewDetector(a.java, radius, trigger, view).withDetectionSettings(w.s).withHandler(h), Measure.inView(a.rust, radius, fully, field));
+        });
         KINDS.put("region below", w -> {
             SphericalPolygonsSet zone = region(w, w.between(0.02, 1.2));
             double margin = w.r.nextBoolean() ? 0 : w.angle(0.05);

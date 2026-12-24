@@ -58,6 +58,8 @@ pub enum Field {
     Circle { centre: Vector3, half: f64, margin: f64 },
     /// `PolygonalFieldOfView`.
     Polygon { shape: Polygon, margin: f64 },
+    /// A polygonal region, including holes and disconnected patches.
+    Region(Box<super::FieldOfView>),
     /// `EllipticalFieldOfView`.
     Ellipse { shape: Ellipse, margin: f64 },
 }
@@ -68,6 +70,7 @@ impl Field {
         match self {
             Self::Circle { centre, half, margin } => centre.angle(sight) - half + radius - margin,
             Self::Polygon { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
+            Self::Region(shape) => shape.offset(sight, radius),
             Self::Ellipse { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
         }
     }

@@ -81,6 +81,8 @@ public final class RustEvents {
         public static Field polygon(Vector3D center, PolygonalFieldOfView.DefiningConeType cone, Vector3D meridian, double radius, int n, double margin) {
             return new Field(RustEvents.code(1, center, meridian, radius, n, cone == PolygonalFieldOfView.DefiningConeType.INSIDE_CONE_TOUCHING_POLYGON_AT_EDGES_MIDDLE, margin));
         }
+        /** A PolygonalFieldOfView of any region, including one with a hole. */
+        public static Field polygon(SphericalPolygonsSet zone, double margin) { return new Field(RustEvents.code(3, margin, Measure.region(zone))); }
         /** As EllipticalFieldOfView. */
         public static Field ellipse(Vector3D center, Vector3D primaryMeridian, double halfApertureAlongX, double halfApertureAlongY, double margin) {
             return new Field(RustEvents.code(2, center, primaryMeridian, halfApertureAlongX, halfApertureAlongY, margin));

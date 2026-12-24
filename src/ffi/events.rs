@@ -87,6 +87,12 @@ impl<'a> Reader<'a> {
                 let (sides, inside, margin) = (usize::try_from(self.int()?).ok()?, self.flag()?, self.double()?);
                 Field::Polygon { shape: Polygon::regular(centre, meridian, radius, sides, inside)?, margin }
             }
+            3 => {
+                let margin = self.double()?;
+                let (region, cap) = self.region()?;
+                let cap = crate::math::sphere::Cap { center: cap.centre, radius: cap.radius, support: Vec::new() };
+                Field::Region(Box::new(crate::events::FieldOfView::with_cap(&region, cap, margin).ok()?))
+            }
             2 => Field::Ellipse { shape: Ellipse::new(self.vector()?, self.vector()?, [self.double()?, self.double()?])?, margin: self.double()? },
             _ => return None,
         })
