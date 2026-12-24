@@ -22,6 +22,7 @@ mod analytical;
 mod attitudes;
 mod bodies;
 mod ccsds;
+mod clocks;
 mod collision;
 mod control;
 mod conversion;
@@ -37,6 +38,7 @@ mod environment;
 mod ephemeris;
 mod estimation;
 mod events;
+mod fields_of_view;
 mod forces;
 mod frames;
 mod free;
@@ -53,6 +55,7 @@ mod partials;
 mod utilities;
 mod relative;
 mod shapes;
+mod streams;
 mod tessellation;
 mod three_body;
 mod stored;
@@ -61,7 +64,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 50;
+pub const ABI_VERSION: i32 = 51;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -648,6 +651,14 @@ pub unsafe extern "C" fn orekit_rs_sp3_new(ctx: &Context, text: *const u8, len: 
 /// `file` must come from `orekit_rs_sp3_new` and not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { drop(unsafe { Box::from_raw(file) }); }
+
+/// Joins files that follow each other; null if they do not fit.
+/// # Safety
+/// `files` must point to `n` files. Free the new one with `orekit_rs_sp3_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_splice(n: usize, files: *const &Sp3) -> *mut Sp3 {
+    Sp3::splice(unsafe { slice::from_raw_parts(files, n) }).map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f)))
+}
 
 /// The file as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
 #[unsafe(no_mangle)]

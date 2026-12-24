@@ -50,6 +50,8 @@ public final class EphemerisFileParity {
     static Frame tidalItrf;
     static SplittableRandom random = new SplittableRandom(7);
     static long compared, differ, written;
+    /** Name of the satellite of STK files, which do not have one. */
+    static String stk = "";
     static String first = "";
 
     static EphemerisFile<?, ?> java(Input f) {
@@ -68,7 +70,7 @@ public final class EphemerisFileParity {
                     case TRUE_OF_DATE -> FramesFactory.getTOD(true);
                     case MEAN_OF_DATE -> FramesFactory.getMOD(IERSConventions.IERS_2010);
                 });
-                yield new STKEphemerisFileParser("", MU, TimeScalesFactory.getUTC(), frames).parse(source);
+                yield new STKEphemerisFileParser(stk, MU, TimeScalesFactory.getUTC(), frames).parse(source);
             }
         };
     }

@@ -4,6 +4,7 @@ use crate::math::hermite::Hermite;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::ops::Range;
 
+mod splice;
 mod write;
 
 /// Values that stand for a missing clock.
@@ -12,6 +13,8 @@ const NO_CLOCK: f64 = 999999.999999;
 const CLOCK_RATE: f64 = 1.0e-10;
 /// Stands for an accuracy that is not given.
 const UNKNOWN: i16 = i16::MIN;
+/// Stands for the accuracy of a satellite that is not in a file.
+const NO_SATELLITE: i16 = i16::MAX;
 /// Most samples used for one interpolation.
 const MAX_SAMPLES: usize = 16;
 
@@ -26,6 +29,7 @@ pub struct Sp3 {
 }
 
 /// What only a writer needs of the header.
+#[derive(Clone)]
 struct Header {
     version: char,
     data_used: String,
@@ -45,6 +49,8 @@ struct Header {
     accuracies: Vec<i16>,
     /// Bases of the accuracies of positions and clocks.
     bases: [f64; 2],
+    /// Other bases of files that were joined.
+    more_bases: Vec<[f64; 2]>,
     comments: Vec<String>,
 }
 
@@ -57,13 +63,15 @@ pub struct Satellite {
 }
 
 /// Position (m) and clock offset (s), then their rates.
+#[derive(Clone)]
 struct Sample { date: Epoch, value: [f64; 4], rate: [f64; 4] }
 
-/// Accuracies of position, clock and their rates as exponents, and flags: clock event, clock predicted, manoeuvre, orbit predicted.
+/// Accuracies of position, clock and their rates as exponents, and flags: clock event, clock predicted, manoeuvre, orbit predicted. The bases are those of
+/// the header, or with a number above zero others.
 #[derive(Clone, Copy)]
-struct Quality { accuracies: [i16; 8], flags: u8 }
+struct Quality { accuracies: [i16; 8], flags: u8, bases: u8 }
 
-impl Default for Quality { fn default() -> Self { Self { accuracies: [UNKNOWN; 8], flags: 0 } } }
+impl Default for Quality { fn default() -> Self { Self { accuracies: [UNKNOWN; 8], flags: 0, bases: 0 } } }
 
 /// Interpolated Earth-fixed position (m) and clock offset (s, NaN if unknown), then their first derivatives and the
 /// acceleration.
@@ -197,7 +205,7 @@ impl Header {
     fn new() -> Self {
         let text = String::new;
         Self { version: 'd', data_used: text(), orbit_type: text(), agency: text(), week: 0, seconds_of_week: 0.0, mjd: 0, day_fraction: 0.0, epochs: 0, first: Epoch(TimeOffset::ZERO),
-            kind: '?', time_system: text(), accuracies: Vec::new(), bases: [0.0; 2], comments: Vec::new() }
+            kind: '?', time_system: text(), accuracies: Vec::new(), bases: [0.0; 2], more_bases: Vec::new(), comments: Vec::new() }
     }
 }
 

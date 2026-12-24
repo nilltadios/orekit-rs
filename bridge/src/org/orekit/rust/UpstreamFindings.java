@@ -1714,9 +1714,10 @@ public final class UpstreamFindings {
         System.out.println("F203 5 ER are " + new org.orekit.utils.units.UnitsConverter(org.orekit.utils.units.Unit.parse("ER"), org.orekit.utils.units.Unit.parse("A")).convert(5) + " A");
     }
 
-    interface Attempt { Object get() throws Exception; }
-
-    static Object outcome(Attempt a) { try { return a.get(); } catch (Exception | OutOfMemoryError e) { return e.toString(); } }
+    static String outcome(java.util.concurrent.Callable<?> what) {
+        try { return String.valueOf(what.call()); }
+        catch (Exception | OutOfMemoryError e) { return e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()).lines().findFirst().orElse(""); }
+    }
 
     /** What {@code gzip}, which also reads .Z files, makes of a file. */
     static byte[] gunzip(byte[] file) throws Exception {
@@ -2804,6 +2805,181 @@ public final class UpstreamFindings {
             System.out.println("F239 smallest cap around two such squares with corners " + size + " rad from their centers: " + cap);
         }
     }
+    static void clockWithoutTerms() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        var clock = new org.orekit.time.clocks.PolynomialClockModel(date, "clock", new double[0]);
+        System.out.println("F243 clock model without terms: bias " + clock.getOffset(date).getBias());
+        java.util.concurrent.Callable<?>[] calls = {clock::getValidityStart, () -> clock.toGradient(1, Map.of()).getOffset(new FieldAbsoluteDate<>(field, date)).getBias()};
+        String[] names = {"start of its validity", "bias with derivatives"};
+        for (int i = 0; i < calls.length; i++) {
+            Object result;
+            try { result = calls[i].call(); } catch (Exception e) { result = e; }
+            System.out.println("F243 " + names[i] + ": " + result);
+        }
+    }
+
+    /** An SP3 file with a row for each satellite every 15 minutes, but for "satellite number" in {@code lost}. */
+    private static org.orekit.files.sp3.SP3 orbits(int from, int to, List<String> satellites, java.util.function.BiPredicate<String, Integer> lost) {
+        String time = "2019  2  2 %2d %2d  0.00000000";
+        StringBuilder text = new StringBuilder("#dP" + time.formatted(from / 4, from % 4 * 15) + " %7d ORBIT IGS14 FIT  IGS%n".formatted(to - from));
+        text.append("## 2038 518400.00000000   900.00000000 58516 0.0000000000000%n".formatted());
+        for (int i = 0; i < 5; i++) text.append(i == 0 ? "+  %3d   %s%s%n".formatted(satellites.size(), String.join("", satellites), "  0".repeat(17 - satellites.size())) : "+        " + "  0".repeat(17) + "\n");
+        for (int i = 0; i < 5; i++) text.append("++       ").append("  2".repeat(i == 0 ? 17 : 0)).append("  0".repeat(i == 0 ? 0 : 17)).append("\n");
+        text.append("%c G  cc GPS ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc\n%c cc cc ccc ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc\n");
+        text.append("%f  1.2500000  1.025000000  0.00000000000  0.000000000000000\n%f  0.0000000  0.000000000  0.00000000000  0.000000000000000\n");
+        text.append("%i    0    0    0    0      0      0      0      0         0\n%i    0    0    0    0      0      0      0      0         0\n");
+        text.append("/* made for this test\n".repeat(4));
+        for (int i = from; i < to; i++) {
+            text.append("*  ").append(time.formatted(i / 4, i % 4 * 15)).append("\n");
+            for (String s : satellites) text.append(lost.test(s, i) ? "P%s      0.000000      0.000000      0.000000 999999.999999%n".formatted(s) : String.format(Locale.US, "P%s%14.6f%14.6f%14.6f%14.6f%n", s, 26000.0 - i, 100.0 * i, 7.0, 1.0));
+        }
+        return new org.orekit.files.sp3.SP3Parser().parse(new org.orekit.data.DataSource("made", () -> new java.io.ByteArrayInputStream((text + "EOF\n").getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+    }
+
+    private static String joined(org.orekit.files.sp3.SP3... files) {
+        try {
+            var all = org.orekit.files.sp3.SP3.splice(List.of(files));
+            StringBuilder s = new StringBuilder(all.getHeader().getNumberOfEpochs() + " dates in the header");
+            all.getSatellites().forEach((name, e) -> s.append(", ").append(name).append(" (accuracy ").append(all.getHeader().getAccuracy(name)).append(" m):").append(e.getSegments().stream()
+                .map(g -> g.getCoordinates().stream().map(c -> c.getDate().toString(org.orekit.time.TimeScalesFactory.getGPS()).substring(11, 16)).toList().toString()).reduce("", (a, b) -> a + " " + b)));
+            return s.toString();
+        } catch (RuntimeException e) { return e.toString(); }
+    }
+
+    static void splicedOrbits() {
+        java.util.function.BiPredicate<String, Integer> none = (s, i) -> false;
+        var three = List.of("G01", "G02", "G03");
+        System.out.println("F244 G02 and G03 missing from the second file: " + joined(orbits(0, 3, three, none), orbits(2, 5, List.of("G01"), none)));
+        System.out.println("F245 one date in both files, a gap of G01 in the first one: " + joined(orbits(0, 5, List.of("G01", "G02"), (s, i) -> s.equals("G01") && i == 2), orbits(4, 6, List.of("G01", "G02"), none)));
+        System.out.println("F246 one date in both files, G02 without data there in the second one: " + joined(orbits(0, 3, List.of("G01", "G02"), none), orbits(2, 5, List.of("G01", "G02"), (s, i) -> s.equals("G02") && i == 2)));
+        System.out.println("F246 two dates in both files: " + joined(orbits(0, 4, List.of("G01"), none), orbits(2, 5, List.of("G01"), none)));
+        System.out.println("F247 G02 without any data in the second file: " + joined(orbits(0, 3, List.of("G01", "G02"), none), orbits(2, 5, List.of("G01", "G02"), (s, i) -> s.equals("G02"))));
+    }
+
+    /** Reads a message made by hand. */
+    private static Object message(String text) {
+        var source = new org.orekit.data.DataSource("made", () -> new java.io.ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var parsers = new org.orekit.files.ccsds.ndm.ParserBuilder().withMu(Constants.EIGEN5C_EARTH_MU);
+        return text.contains("_OEM_") || text.contains("<oem") ? parsers.buildOemParser().parse(source) : text.contains("_OCM_") || text.contains("<ocm") ? parsers.buildOcmParser().parse(source) : parsers.buildAemParser().parse(source);
+    }
+
+    static void messageStreams() throws Exception {
+        String made = " = 1.0\nCREATION_DATE = 2024-01-01T00:00:00\nORIGINATOR = X\nMETA_START\n", span = "START_TIME = 2024-01-01T00:00:00\nSTOP_TIME = 2024-01-01T01:00:00\n";
+        String ocm = "CCSDS_OCM_VERS" + made.replace("1.0", "3.0") + "OBJECT_NAME = SAT\nINTERNATIONAL_DESIGNATOR = 2024-001A\nTIME_SYSTEM = TAI\nEPOCH_TZERO = 2024-01-01T00:00:00\nMETA_STOP\nTRAJ_START\nTRAJ_ID = t1\nCENTER_NAME = EARTH\n"
+            + "TRAJ_REF_FRAME = EME2000\nTRAJ_TYPE = CARTPV\n2024-01-01T00:00:00 7000 0 0 0 7.5 0\nTRAJ_STOP\n";
+        var oemTemplate = (org.orekit.files.ccsds.ndm.odm.oem.Oem) message("CCSDS_OEM_VERS" + made.replace("1.0", "2.0") + "OBJECT_NAME = SAT\nOBJECT_ID = 2024-001A\nCENTER_NAME = EARTH\nREF_FRAME = EME2000\nTIME_SYSTEM = UTC\n" + span + "META_STOP\n2024-01-01T00:00:00 7000 0 0 0 7.5 0\n");
+        var ocmTemplate = (org.orekit.files.ccsds.ndm.odm.ocm.Ocm) message(ocm);
+        var builder = new org.orekit.files.ccsds.ndm.WriterBuilder();
+        AbsoluteDate date = new AbsoluteDate(2024, 1, 1, TimeScalesFactory.getUTC());
+        var state = new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(date, new Vector3D(7e6, 0, 0), new Vector3D(0, 7500, 0)), FramesFactory.getEME2000(), Constants.EIGEN5C_EARTH_MU));
+
+        var text = new StringBuilder();
+        try (var generator = new org.orekit.files.ccsds.utils.generation.XmlGenerator(text, 2, "", 0, false, null);
+             var writer = new org.orekit.files.ccsds.ndm.odm.oem.StreamingOemWriter(generator, builder.buildOemWriter(), oemTemplate.getHeader(), oemTemplate.getSegments().getFirst().getMetadata())) {
+            var segment = writer.newSegment();
+            segment.init(state, date, 1);
+            segment.finish(state);
+        }
+        String oem = text.toString();
+        System.out.println("F248 XML by StreamingOemWriter has <segment>: " + oem.contains("<segment>") + ", by OemWriter: "
+            + outcome(() -> { var s = new StringBuilder(); builder.buildOemWriter().writeMessage(new org.orekit.files.ccsds.utils.generation.XmlGenerator(s, 2, "", 0, false, null), oemTemplate); return s.toString().contains("<segment>"); }));
+
+        interface Ocm { String write(String template, boolean xml) throws Exception; }
+        Ocm streamed = (template, xml) -> {
+            var t = (org.orekit.files.ccsds.ndm.odm.ocm.Ocm) message(template);
+            var s = new StringBuilder();
+            try (org.orekit.files.ccsds.utils.generation.Generator generator = xml ? new org.orekit.files.ccsds.utils.generation.XmlGenerator(s, 2, "", 0, false, null) : new org.orekit.files.ccsds.utils.generation.KvnGenerator(s, 24, "", 0, 0);
+                 var writer = new org.orekit.files.ccsds.ndm.odm.ocm.StreamingOcmWriter(generator, builder.buildOcmWriter(), t.getHeader(), t.getMetadata(), t.getData().getTrajectoryBlocks().getFirst().getMetadata())) {
+                var block = writer.newBlock();
+                block.init(state, date, 1);
+                block.handleStep(state);
+                block.finish(state);
+            }
+            return s.toString();
+        };
+        String xml = streamed.write(ocm, true);
+        System.out.println("F249 last lines of an OCM in XML by StreamingOcmWriter: " + xml.lines().skip(xml.lines().count() - 5).map(String::strip).toList() + "; read again: " + outcome(() -> message(xml)));
+        String kvn = streamed.write(ocm, false);
+        System.out.println("F250 state for " + date.toString(TimeScalesFactory.getTAI()) + " TAI by StreamingOcmWriter: " + kvn.lines().filter(l -> l.startsWith("TIME_SYSTEM") || l.contains(" 7000")).map(l -> l.replaceAll(" +", " ")).toList()
+            + "; the same date read again is off by " + outcome(() -> ((org.orekit.files.ccsds.ndm.odm.ocm.Ocm) message(kvn)).getData().getTrajectoryBlocks().getFirst().getTrajectoryStates().getFirst().getDate().durationFrom(date) + " s"));
+
+        var file = new org.orekit.files.general.OrekitEphemerisFile();
+        Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        List<SpacecraftState> states = List.of(state, state.shiftedBy(60));
+        file.addSatellite("2024-001A").addNewSegment(states.stream().map(s -> new SpacecraftState(new AbsolutePVCoordinates(itrf, s.getPVCoordinates(itrf)))).toList(), CelestialBodyFactory.getEarth(), 2);
+        var whole = new StringBuilder();
+        String failed = outcome(() -> { new org.orekit.files.ccsds.ndm.odm.ocm.EphemerisOcmWriter(builder.buildOcmWriter(), ocmTemplate.getHeader(), ocmTemplate.getMetadata(), ocmTemplate.getData().getTrajectoryBlocks().getFirst().getMetadata(),
+            org.orekit.files.ccsds.utils.FileFormat.KVN, "", 0, 0).write(whole, file); return "written"; });
+        System.out.println("F251 EphemerisOcmWriter, states in ITRF, template in EME2000 (" + failed + "): " + whole.toString().lines().filter(l -> l.startsWith("TRAJ_REF_FRAME") || l.startsWith("2024")).map(l -> l.replaceAll(" +", " ")).toList()
+            + "; first position " + states.getFirst().getPosition(itrf) + " in ITRF, " + state.getPosition() + " in EME2000; OBJECT_NAME written: " + whole.toString().contains("OBJECT_NAME"));
+
+        String aem = "CCSDS_AEM_VERS" + made.replace("1.0", "2.0") + "OBJECT_NAME = SAT\nOBJECT_ID = 2024-001A\nCENTER_NAME = EARTH\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nTIME_SYSTEM = UTC\n" + span + "ATTITUDE_TYPE = QUATERNION/ANGVEL\nANGVEL_FRAME = SC_BODY_1\nMETA_STOP\nDATA_START\n2024-01-01T00:00:00 0 0 0 1 0 0 0.1\nDATA_STOP\n";
+        var aemTemplate = (org.orekit.files.ccsds.ndm.adm.aem.Aem) message(aem);
+        System.out.println("F252 AEM with angular velocities by AemWriter: " + outcome(() -> { var s = new StringBuilder(); builder.buildAemWriter().writeMessage(new org.orekit.files.ccsds.utils.generation.KvnGenerator(s, 24, "", 0, 0), aemTemplate); return "written"; })
+            + "; by AttitudeWriter: " + outcome(() -> { new org.orekit.files.ccsds.ndm.adm.aem.AttitudeWriter(builder.buildAemWriter(), aemTemplate.getHeader(), aemTemplate.getSegments().getFirst().getMetadata(), org.orekit.files.ccsds.utils.FileFormat.KVN, "", 0, 0).write(new StringBuilder(), aemTemplate); return "written"; }));
+        for (String id : List.of("t1", "orbit", "20240101001")) System.out.println("F253 StreamingOcmWriter with TRAJ_ID = " + id + ": " + outcome(() -> { streamed.write(ocm.replace("= t1", "= " + id), false); return "written"; }));
+    }
+
+    static void polygonalFootprints() {
+        Frame gcrf = FramesFactory.getGCRF();
+        var body = org.orekit.models.earth.ReferenceEllipsoid.getWgs84(gcrf);
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        var type = org.orekit.geometry.fov.PolygonalFieldOfView.DefiningConeType.OUTSIDE_CONE_TOUCHING_POLYGON_AT_VERTICES;
+        Vector3D x = Vector3D.PLUS_I, y = Vector3D.PLUS_J, z = Vector3D.PLUS_K, position = new Vector3D(3e7, x);
+        // all look from the same place towards the center of the Earth, which is in different directions in the axes of the satellite
+        for (Vector3D center : List.of(x.negate(), y, new Vector3D(-0.1, x, 1, y), new Vector3D(-1, x, 1, y))) {
+            Rotation turn = new Rotation(center, center.orthogonal(), position.negate(), z);
+            var toBody = new org.orekit.frames.Transform(date, new org.orekit.frames.Transform(date, turn), new org.orekit.frames.Transform(date, position));
+            for (var fov : List.of(new org.orekit.geometry.fov.PolygonalFieldOfView(center, type, center.orthogonal(), 1.0, 4, 0), new org.orekit.geometry.fov.CircularFieldOfView(center, 1.0, 0))) {
+                String found;
+                try {
+                    var loops = fov.getFootprint(toBody, body, 0.02);
+                    double[] around = loops.getFirst().stream().map(body::transform).mapToDouble(p -> FastMath.atan2(p.getZ(), p.getY())).sorted().toArray();
+                    double gap = IntStream.range(0, around.length).mapToDouble(i -> i == 0 ? around[0] + 2 * FastMath.PI - around[around.length - 1] : around[i] - around[i - 1]).max().orElse(Double.NaN);
+                    found = around.length + " points, the largest gap between them around the limb is " + String.format("%.1f", FastMath.toDegrees(gap)) + " degrees";
+                } catch (RuntimeException e) { found = e.toString(); }
+                System.out.println("F254 " + fov.getClass().getSimpleName() + " around the whole Earth, whose center is towards " + center + ": " + found);
+            }
+        }
+        var identity = new org.orekit.frames.Transform(date, position);
+        for (double step : new double[] {0.4, 0.5}) System.out.println("F255 the Earth takes 0.43 rad, footprint for steps of " + step + " rad: "
+            + new org.orekit.geometry.fov.PolygonalFieldOfView(x.negate(), type, z, 1.0, 4, 0).getFootprint(identity, body, step).stream().map(l -> l.size() + " points").toList());
+        for (double half : new double[] {0.5, FastMath.PI / 2}) {
+            String made;
+            try { new org.orekit.geometry.fov.DoubleDihedraFieldOfView(z, x, half, y, 0.1, 0); made = "works"; } catch (RuntimeException e) { made = e.toString().lines().findFirst().orElse(""); }
+            System.out.println("F256 DoubleDihedraFieldOfView with half apertures of " + half + " and 0.1: " + made);
+        }
+    }
+
+    static void densityDerivatives() {
+        var utc = TimeScalesFactory.getUTC();
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
+        var sun = CelestialBodyFactory.getSun();
+        var activity = new org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData(org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
+        Map<String, org.orekit.models.earth.atmosphere.Atmosphere> models = new LinkedHashMap<>();
+        models.put("Harris-Priester", new org.orekit.models.earth.atmosphere.HarrisPriester(sun, earth));
+        models.put("DTM2000", new org.orekit.models.earth.atmosphere.DTM2000(activity, sun, earth, utc));
+        models.put("NRLMSISE-00", new org.orekit.models.earth.atmosphere.NRLMSISE00(activity, sun, earth));
+        models.put("JB2008", new org.orekit.models.earth.atmosphere.JB2008(new org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData(
+            org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData.DEFAULT_SUPPORTED_NAMES_SOLFSMY, org.orekit.models.earth.atmosphere.data.JB2008SpaceEnvironmentData.DEFAULT_SUPPORTED_NAMES_DTC), sun, earth, utc));
+        models.put("exponential", new org.orekit.models.earth.atmosphere.SimpleExponentialAtmosphere(earth, 0.0004, 42000, 7500));
+        AbsoluteDate date = new AbsoluteDate(2015, 4, 10, 3, 0, 0, utc);
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(4);
+        Vector3D far = new Vector3D(6778e3, new Vector3D(2.5, 0.4)), axis = new Vector3D(0, 0, 6778e3);
+        models.forEach((name, model) -> {
+            var moving = new FieldAbsoluteDate<>(field, date).shiftedBy(org.hipparchus.analysis.differentiation.Gradient.variable(4, 3, 0));
+            java.util.function.BiFunction<Vector3D, Frame, org.hipparchus.analysis.differentiation.Gradient> rho = (p, frame) -> model.getDensity(moving, new FieldVector3D<>(
+                org.hipparchus.analysis.differentiation.Gradient.variable(4, 0, p.getX()), org.hipparchus.analysis.differentiation.Gradient.variable(4, 1, p.getY()),
+                org.hipparchus.analysis.differentiation.Gradient.variable(4, 2, p.getZ())), frame);
+            java.util.function.BiFunction<Vector3D, Frame, Double> slope = (p, frame) -> (model.getDensity(date.shiftedBy(10), p, frame) - model.getDensity(date.shiftedBy(-10), p, frame)) / 20;
+            System.out.printf("F240, F241 %s, change of the density at a fixed position with time (kg/m^3/s): in GCRF %.4e, from differences %.4e; in ITRF %.4e, from differences %.4e%n", name,
+                rho.apply(far, gcrf).getPartialDerivative(3), slope.apply(far, gcrf), rho.apply(far, itrf).getPartialDerivative(3), slope.apply(far, itrf));
+            var pole = rho.apply(axis, itrf);
+            System.out.println("F242 " + name + " on the axis of the Earth: density " + pole.getValue() + ", derivatives by position and date " + Arrays.toString(pole.getGradient()));
+        });
+    }
     /** A direction whose angles from the foci (or, for circles, from the center) add up to the larger aperture, for half apertures along x and y. */
     static Vector3D edge(double alongX, double alongY, double angle) {
         double large = Math.max(alongX, alongY), small = Math.min(alongX, alongY), focus = FastMath.acos(FastMath.cos(large) / FastMath.cos(small));
@@ -3290,6 +3466,11 @@ public final class UpstreamFindings {
         multipleShooting();
         rotatingPartials();
         tiles();
+        densityDerivatives();
+        clockWithoutTerms();
+        splicedOrbits();
+        messageStreams();
+        polygonalFootprints();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

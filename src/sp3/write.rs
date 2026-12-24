@@ -98,10 +98,11 @@ impl Sp3 {
         for v in &values[..3] { push_fixed(out, v / unit, 14, 6); }
         push_clock(out, values[3] / clock_unit);
         let accuracies = &quality.accuracies[4 * first..4 * first + 4];
+        let bases = match quality.bases { 0 => self.header.bases, i => self.header.more_bases[i as usize - 1] };
         let known = accuracies[..3].iter().all(|a| *a != UNKNOWN);
-        for a in &accuracies[..3] { if known { let _ = write!(out, " {:2}", index(step(self.header.bases[0], *a, units), self.header.bases[0], units)); } else { out.push_str("   "); } }
+        for a in &accuracies[..3] { if known { let _ = write!(out, " {:2}", index(step(bases[0], *a, units), self.header.bases[0], units)); } else { out.push_str("   "); } }
         let base = self.header.bases[1];
-        if accuracies[3] == UNKNOWN { out.push_str("    "); } else { let _ = write!(out, " {:3}", index(step(base, accuracies[3], clock_accuracy), base, clock_accuracy)); }
+        if accuracies[3] == UNKNOWN { out.push_str("    "); } else { let _ = write!(out, " {:3}", index(step(bases[1], accuracies[3], clock_accuracy), base, clock_accuracy)); }
         if first == 0 {
             let flag = |bit: u8, c: char| if quality.flags & bit != 0 { c } else { ' ' };
             let _ = write!(out, " {}{}  {}{}", flag(1, 'E'), flag(2, 'P'), flag(4, 'M'), flag(8, 'P'));
@@ -112,7 +113,9 @@ impl Sp3 {
 }
 
 /// Accuracy as Orekit keeps it, in SI units.
-fn step(base: f64, exponent: i16, unit: f64) -> f64 { if exponent == UNKNOWN { 0.0 } else { fast::powi(base, exponent as i64) * unit } }
+fn step(base: f64, exponent: i16, unit: f64) -> f64 {
+    match exponent { UNKNOWN => 0.0, NO_SATELLITE => f64::NAN, _ => fast::powi(base, exponent as i64) * unit }
+}
 
 fn index(accuracy: f64, base: f64, unit: f64) -> i32 { (fast::log(accuracy / unit) / fast::log(base)).ceil() as i32 }
 

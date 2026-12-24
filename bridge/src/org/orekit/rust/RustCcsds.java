@@ -107,6 +107,8 @@ public final class RustCcsds implements AutoCloseable {
         this.part = true;
     }
 
+    MemorySegment handle() { return handle; }
+
     /** The messages in an NDM, usable until that is closed; none for other messages. */
     public List<RustCcsds> messages() {
         List<RustCcsds> messages = new ArrayList<>();

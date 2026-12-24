@@ -150,13 +150,15 @@ static DETERMINATION: Table = Table::open("orbit determination", &[
     integer("SOLVE_N"), Key::new("SOLVE_STATES", Type::FreeList), integer("CONSIDER_N"), Key::new("CONSIDER_PARAMS", Type::FreeList), number("SEDR", "W/kg"),
     integer("SENSORS_N"), Key::new("SENSORS", Type::FreeList), number("WEIGHTED_RMS", "1"), Key::new("DATA_TYPES", Type::FreeList),
 ]);
-static FORMAT: Format = Format { root: "ocm", version: "CCSDS_OCM_VERS", what: "an orbit comprehensive message", since: [3.0, 3.0], then: State::Structure };
+pub(super) static FORMAT: Format = Format { root: "ocm", version: "CCSDS_OCM_VERS", what: "an orbit comprehensive message", since: [3.0, 3.0], then: State::Structure };
 
 /// Names of the parts of a message in the text format, in small letters in XML; they are states of the reader by their places.
 const PARTS: [&str; 7] = ["TRAJ", "COV", "MAN", "PHYS", "PERT", "OD", "USER"];
 const TRAJECTORIES: usize = 0;
 const COVARIANCES: usize = 1;
 const MANEUVERS: usize = 2;
+/// Keys are padded to this width.
+pub(super) const WIDTH: usize = 24;
 /// The first parts are tables, the next ones groups of keys.
 const TABLES: usize = 3;
 const USER: usize = 6;
@@ -278,7 +280,7 @@ impl Message for Ocm {
     fn put(&self, out: &mut Writer) -> Outcome {
         let m = &self.metadata;
         let rows: usize = self.histories().map(|h| h.epochs.len()).sum();
-        out.start(&FORMAT, 24, 8000 + 150 * rows, &self.header)?;
+        out.start(&FORMAT, WIDTH, 8000 + 150 * rows, &self.header)?;
         let zero = m.date("EPOCH_TZERO").ok_or("EPOCH_TZERO is missing")?;
         out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), Some(zero));
         out.enter("segment", "");
@@ -314,7 +316,7 @@ impl Message for Ocm {
     }
 }
 
-fn write_metadata(out: &mut Writer, m: &Block) -> Outcome {
+pub(super) fn write_metadata(out: &mut Writer, m: &Block) -> Outcome {
     let near = |name, usual: f64| m.number(name).is_none_or(|v| v == usual || v.to_bits().abs_diff(usual.to_bits()) <= 1);
     let clock = !(near("SCLK_OFFSET_AT_EPOCH", 0.0) && near("SCLK_SEC_PER_SI_SEC", 1.0));
     out.comments(m.comments());
@@ -332,16 +334,15 @@ fn write_metadata(out: &mut Writer, m: &Block) -> Outcome {
     Ok(())
 }
 
-fn write_trajectory(out: &mut Writer, t: &History, zero: Epoch) -> Outcome {
-    let m = &t.metadata;
+/// `zero` is the date for which TRAJ_FRAME_EPOCH is not written.
+pub(super) fn write_trajectory_metadata(out: &mut Writer, m: &Block, zero: Option<Epoch>) {
     let usual = m.text("INTERPOLATION") == Some("HERMITE") && m.integer("INTERPOLATION_DEGREE") == Some(3);
     let kind = m.text("TRAJ_TYPE").unwrap_or_default();
-    out.enter("traj", "TRAJ");
     out.comments(m.comments());
     for k in TRAJECTORY.keys {
         match k.name {
             "INTERPOLATION" | "INTERPOLATION_DEGREE" if usual => {}
-            "TRAJ_FRAME_EPOCH" if m.date(k.name) == Some(zero) => {}
+            "TRAJ_FRAME_EPOCH" if m.date(k.name) == zero => {}
             "ORB_REVNUM_BASIS" if m.get("ORB_REVNUM").is_none() => {}
             "ORB_AVERAGING" => {}
             "TRAJ_TYPE" => {
@@ -351,16 +352,24 @@ fn write_trajectory(out: &mut Writer, t: &History, zero: Epoch) -> Outcome {
             name => out.others(m, &[name]),
         }
     }
-    let units = units(Some(kind))?;
-    for (&epoch, row) in t.epochs.iter().zip(t.values.chunks_exact(t.width.max(1))) {
-        out.row("trajLine", |out| {
-            out.push_date(epoch);
-            for (v, u) in row.iter().zip(&units) {
-                out.text.push(' ');
-                push_value(&mut out.text, v / u.scale);
-            }
-        });
-    }
+}
+
+/// A date and values in SI units.
+pub(super) fn write_line(out: &mut Writer, epoch: Epoch, row: &[f64], units: &[Unit]) {
+    out.row("trajLine", |out| {
+        out.push_date(epoch);
+        for (v, u) in row.iter().zip(units) {
+            out.text.push(' ');
+            push_value(&mut out.text, v / u.scale);
+        }
+    });
+}
+
+fn write_trajectory(out: &mut Writer, t: &History, zero: Epoch) -> Outcome {
+    out.enter("traj", "TRAJ");
+    write_trajectory_metadata(out, &t.metadata, Some(zero));
+    let units = units(t.metadata.text("TRAJ_TYPE"))?;
+    for (&epoch, row) in t.epochs.iter().zip(t.values.chunks_exact(t.width.max(1))) { write_line(out, epoch, row, &units); }
     out.exit();
     Ok(())
 }
@@ -420,8 +429,24 @@ fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool, zero: Epoch)
     Ok(())
 }
 
+/// What holds for a trajectory if the message says nothing else.
+fn usual_values(start: Value) -> Vec<(&'static str, Value)> {
+    vec![
+        ("INTERPOLATION", Value::Choice("HERMITE")), ("INTERPOLATION_DEGREE", Value::Integer(3)), ("ORB_AVERAGING", Value::Text("OSCULATING".into())),
+        ("CENTER_NAME", Value::Center(Center::new("EARTH"))), ("TRAJ_REF_FRAME", Value::Frame(FrameName { name: "ICRF".into(), kind: Celestial })),
+        ("TRAJ_FRAME_EPOCH", start), ("TRAJ_TYPE", Value::Choice("CARTPV")),
+    ]
+}
+
+/// Metadata of a trajectory of which nothing is known.
+pub(super) fn usual_trajectory(zero: Epoch) -> Block {
+    let mut block = Block::new(&TRAJECTORY);
+    for (name, value) in usual_values(Value::Date(zero)) { block.set(name, value); }
+    block
+}
+
 /// Units of a kind of elements.
-fn units(kind: Option<&str>) -> Outcome<Vec<Unit>> {
+pub(super) fn units(kind: Option<&str>) -> Outcome<Vec<Unit>> {
     let units = TYPES.iter().find(|t| Some(t.0) == kind).ok_or("no type of elements")?.1;
     units.iter().map(|u| Unit::parse(u).ok_or_else(|| format!("unknown unit {u}"))).collect()
 }
@@ -520,11 +545,7 @@ impl<'u> Reader<'u> {
         let orbital = || Value::Frame(FrameName { name: "TNW_INERTIAL".into(), kind: Orbit });
         let mut metadata = Block::new([&TRAJECTORY, &COVARIANCE, &MANEUVER][part]);
         let defaults = match part {
-            TRAJECTORIES => vec![
-                ("INTERPOLATION", Value::Choice("HERMITE")), ("INTERPOLATION_DEGREE", Value::Integer(3)), ("ORB_AVERAGING", Value::Text("OSCULATING".into())),
-                ("CENTER_NAME", Value::Center(Center::new("EARTH"))), ("TRAJ_REF_FRAME", Value::Frame(FrameName { name: "ICRF".into(), kind: Celestial })),
-                ("TRAJ_FRAME_EPOCH", start), ("TRAJ_TYPE", Value::Choice("CARTPV")),
-            ],
+            TRAJECTORIES => usual_values(start),
             COVARIANCES => vec![("COV_REF_FRAME", orbital()), ("COV_FRAME_EPOCH", start), ("COV_TYPE", Value::Choice("CARTPV")), ("COV_ORDERING", Value::Choice("LTM"))],
             _ => vec![("MAN_REF_FRAME", orbital()), ("MAN_FRAME_EPOCH", start), ("DC_TYPE", Value::Choice("CONTINUOUS"))],
         };

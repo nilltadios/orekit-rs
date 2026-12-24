@@ -2,6 +2,7 @@
 pub mod dtm2000;
 mod dtm_tables;
 mod forecast;
+pub mod gradient;
 mod harris_priester;
 pub mod jacchia_bowman;
 pub mod msis;
@@ -70,26 +71,36 @@ impl Atmosphere<'_> {
             Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
             Self::Nrlmsise00(activities) => {
                 let Some(activity) = activities.at(&earth.utc, date) else { return f64::NAN };
-                let dut1 = |d| earth.eop.at(d).ut1_utc;
-                let ut1 = Scale::Ut1(&earth.utc, &dut1);
-                let now = ut1.to_date_time(date);
-                let first = crate::time::Date::new(now.date.year, 1, 1).unwrap();
+                let day = seasons.day_of(earth, date);
                 let g = ellipsoid.geodetic(p);
                 let longitude = fast::to_degrees(g.longitude);
-                let midnight = match seasons.midnight {
-                    Some((day, midnight)) if day == now.date => midnight,
-                    _ => ut1.to_epoch(&DateTime { date: now.date, hour: 0, minute: 0, second: TimeOffset::ZERO }),
-                };
-                seasons.midnight = Some((now.date, midnight));
-                let solar_time = date.since(midnight) / 3600.0 + longitude / 15.0;
-                let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
+                let solar_time = date.since(day.midnight) / 3600.0 + longitude / 15.0;
                 msis::density(&msis::Place {
-                    day_of_year: now.date.j2000_day() - first.j2000_day() + 1, sec: in_day.to_f64(),
+                    day_of_year: day.of_year, sec: day.sec,
                     latitude: fast::to_degrees(g.latitude), longitude,
                     solar_time: solar_time - 24.0 * (solar_time / 24.0).floor(), altitude: g.altitude / 1000.0,
                 }, &activity, seasons)
             }
         }
+    }
+}
+
+/// A day of UT1: its number in the year, its start, and the time in it that a clock shows (s).
+struct Day { of_year: i32, midnight: Epoch, sec: f64 }
+
+impl msis::Seasons {
+    fn day_of(&mut self, earth: &Earth, date: Epoch) -> Day {
+        let dut1 = |d| earth.eop.at(d).ut1_utc;
+        let ut1 = Scale::Ut1(&earth.utc, &dut1);
+        let now = ut1.to_date_time(date);
+        let first = Date::new(now.date.year, 1, 1).unwrap();
+        let midnight = match self.midnight {
+            Some((day, midnight)) if day == now.date => midnight,
+            _ => ut1.to_epoch(&DateTime { date: now.date, hour: 0, minute: 0, second: TimeOffset::ZERO }),
+        };
+        self.midnight = Some((now.date, midnight));
+        let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
+        Day { of_year: now.date.j2000_day() - first.j2000_day() + 1, midnight, sec: in_day.to_f64() }
     }
 }
 
@@ -106,11 +117,17 @@ pub fn exponential(ellipsoid: &Ellipsoid, density: f64, altitude: f64, scale: f6
     density * fast::exp((altitude - ellipsoid.geodetic(p).altitude) / scale)
 }
 
-/// Density by DTM2000 at an Earth-fixed position, with that of the Sun; NaN below 120 km. `season` is kept between calls.
-pub fn dtm2000(utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: Vector3, indices: &dtm2000::Indices, season: &mut Option<dtm2000::Season>) -> f64 {
+/// What DTM2000 needs for the day of a date.
+fn season<'a>(season: &'a mut Option<dtm2000::Season>, utc: &Utc, date: Epoch) -> &'a dtm2000::Season {
     let today = Scale::Utc(utc).to_date_time(date).date;
     let day = today.j2000_day() - Date { year: today.year - 1, month: 12, day: 31 }.j2000_day();
-    let season = match season { Some(s) if s.day() == day => s, _ => season.insert(dtm2000::Season::new(day)) };
+    if season.as_ref().is_none_or(|s| s.day() != day) { *season = None; }
+    season.get_or_insert_with(|| dtm2000::Season::new(day))
+}
+
+/// Density by DTM2000 at an Earth-fixed position, with that of the Sun; NaN below 120 km. `season` is kept between calls.
+pub fn dtm2000(utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: Vector3, indices: &dtm2000::Indices, season: &mut Option<dtm2000::Season>) -> f64 {
+    let season = self::season(season, utc, date);
     let hour_angle = std::f64::consts::PI + fast::atan2(sun.x * p.y - sun.y * p.x, sun.x * p.x + sun.y * p.y);
     dtm2000::density(season, &ellipsoid.geodetic(p), hour_angle, indices)
 }

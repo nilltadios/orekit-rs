@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -46,6 +46,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
   [[ $test == TimeFiles ]] && cases=40000
+  [[ $test == FieldOfView ]] && cases=2000
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
   # an order of adding days that matters in few cases
@@ -611,6 +612,54 @@ try Sp3 $m "(date).abs() <= 0.001 * self.interval" "(date).abs() <= 0.0"
 try Sp3 $m "if after >= 1.0e6 { (before, after) = (before + 1.0, 0.0); }" ""
 try Sp3 $m "(x.abs() - before) * 1.0e6" "x.abs() * 1.0e6 - before * 1.0e6"
 try Sp3 $m "flag(4, 'M')" "flag(1, 'M')"
+try Sp3 $m "NO_SATELLITE => f64::NAN" "NO_SATELLITE => 0.0"
+m=src/sp3/splice.rs
+try Sp3 $m "if let Some(i) = common" "while let Some(i) = common"
+try Sp3 $m "sorted.dedup_by_key(|f| f.header.first);" ""
+try Sp3 $m "a.max(b)" "a.min(b)"
+try Sp3 $m "overlap = start" "overlap |= start"
+try Sp3 $m "0.001 * self.interval" "-0.001 * self.interval"
+try Sp3 $m "s.start..s.end - drop" "s.start..if s.end == from.samples.len() { s.end - drop } else { s.end }"
+try Sp3 $m "if *bases == self.header.bases { 0 }" "if true { 0 }"
+try Sp3 $m "all.header.epochs -= drop as usize;" ""
+try Sp3 $m "\"FIT\" | \"EST\" | \"BHN\" => \"FIT\"" "\"FIT\" | \"EST\" => \"FIT\", \"BHN\" => \"BHN\""
+m=src/ccsds/stream.rs
+try MessageStream $m "\"TDR\" => \"GTOD\"" "\"TDR\" => \"TDR\""
+try MessageStream $m "{:0width\$}" "{:width\$}"
+try MessageStream $m "metadata.useable = [None; 2];" ""
+try MessageStream $m "\"USEABLE_START_TIME\", \"USEABLE_STOP_TIME\"] { a." "\"USEABLE_STOP_TIME\"] { a."
+try MessageStream $m "stream.out.schema = false;" ""
+try MessageStream $m "\"NEXT_MESSAGE_EPOCH\", \"TIME_SPAN\"]" "\"NEXT_MESSAGE_EPOCH\"]"
+try MessageStream $m "Value::Choice(\"UTC\")" "Value::Choice(\"TAI\")"
+try MessageStream $m "n as i32 - 1" "n as i32"
+try MessageStream $m "self.out.end_too_early();" "self.out.exit(); self.out.exit(); self.out.end();"
+try MessageStream $m ".or(m.metadata.text(\"OBJECT_DESIGNATOR\"))" ""
+try MessageStream $m "stream.out.comments(&s.comments);" ""
+try MessageStream $m "if !orbits { None } else if" "if false { None } else if"
+try MessageStream $m "s.derivatives == 2)" "true)"
+try MessageStream $m "oem_writer::write_covariances(&mut stream.out, &m.covariances)?;" "let _ = m;"
+try MessageStream $m "(self.mu, self.crossings) = (span.mu, 0);" "self.mu = span.mu;"
+try MessageStream $m "self.z < 0.0 && z >= 0.0" "self.z < 0.0 && z > 0.0"
+try MessageStream $m "if kind == \"KEPLERIAN\" {" "if kind != \"KEPLERIAN\" {"
+try MessageStream $m "k.a * (1.0 - (k.ex * k.ex + k.ey * k.ey))" "k.a * (1.0 - k.ex * k.ex - k.ey * k.ey)"
+try MessageStream $m "k.hy, k.hx" "k.hx, k.hy"
+try MessageStream $m "FRAC_PI_2 - v.angle(g.zenith())" "(v.dot(g.zenith()) / v.norm()).asin()"
+m=src/math/sphere/boundary.rs
+try FieldOfView $m "circle.at(normalize_angle(phase, PI))" "circle.at(normalize_angle(normalize_angle(phase, PI), PI))"
+m=src/math/sphere.rs
+try FieldOfView $m "y: -self.y, ..self }" "y: self.y, ..self }"
+m=src/events/field_of_view.rs
+try FieldOfView $m "let delta = e.length / f64::from(n);" "let delta = e.length * (1.0 / f64::from(n));"
+try FieldOfView $m "(e.length / step).ceil()" "(e.length / step).round()"
+try FieldOfView $m "points(line, step).into_iter().rev()" "points(line, step).into_iter()"
+try FieldOfView $m "if met || matches!(kind, Beyond::Space(_)) { lines.push(line); }" "lines.push(line);"
+try FieldOfView $m "{ let s = body.radius / r; s * s }" "body.radius / r"
+try FieldOfView $m "center.cross(x).normalize()" "center.cross(x)"
+try FieldOfView $m "half > FRAC_PI_2" "half >= FRAC_PI_2"
+try FieldOfView $m "half1.max(half2)" "half1.min(half2)"
+try FieldOfView $m "self.margin + radius.abs() + 0.01" "self.margin + radius + 0.01"
+try FieldOfView $m "radius: center.angle(vertex)" "radius: cone"
+try FieldOfView $m "Point { vector, ..Point::along(vector) }" "Point::along(vector)"
 m=src/ephemeris/cpf.rs
 try EphemerisFile $m ".rounded_up(60, 6)" ""
 try EphemerisFile $m "if h.version != 1" "if h.version == 1"
@@ -898,7 +947,7 @@ try Geometry $m "if dx.abs() < 1.0e-12 { break; }" "if dx.abs() < 1.0e-6 { break
 try Geometry $m "body.crossing(line.origin, line.direction, from)" "body.crossing(from, towards - from, from)"
 try Geometry $m "met || matches!" "matches!"
 try Geometry $m "f64::from(-i) * step" "f64::from(n - i) * step"
-try Geometry $m "if limb.is_inside(from) { return None; }" ""
+try Geometry $m "(!limb.is_inside(from)).then_some(Self { to_body, body, limb, from, kind })" "Some(Self { to_body, body, limb, from, kind })"
 try Geometry src/math/third.rs "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
 m=src/math/sphere/cap.rs
 try Geometry $m "p.distance(self.center) <= self.radius + tolerance" "p.distance(self.center) <= self.radius"
@@ -1213,4 +1262,56 @@ try Force $m "Self::Predicted(f) => f.for_dtm2000(date)" "Self::Predicted(f) => 
 m=src/atmosphere/forecast.rs
 try EarthModels $m "self.means.get(i..i + 2)?" "self.means.get(i + 1..i + 3)?"
 try EarthModels $m "(first..=last).map" "(first..last - 41).map"
+m=src/atmosphere/gradient/mod.rs
+try DensityGradient $m "if matches!(self, Self::HarrisPriester { .. }) { Instant::from(at.date) } else { at }" "at"
+try DensityGradient $m "half2 * half.pow(exponent - 2.0)" "half.pow(exponent)"
+try DensityGradient $m "((cl2 * -e2 + 1.0).inverse() * (1.0 - e2)).sqrt()" "(Gradient::constant(1.0 - e2) / (cl2 * -e2 + 1.0)).sqrt()"
+try DensityGradient $m "((h - altitude) / -scale).exp()" "((h - altitude) * (-1.0 / scale)).exp()"
+try DensityGradient $m "normalize_angle(longitude.v, 0.0)" "longitude.v"
+try DensityGradient $m "at.seconds(date.since(day.midnight))" "at.seconds(day.sec)"
+try DensityGradient $m "at.seconds(in_day.to_f64()) / JULIAN_DAY" "at.seconds(in_day.to_f64()) * (1.0 / JULIAN_DAY)"
+try DensityGradient $m "let solar_time = solar_time - (solar_time.v / 24.0).floor() * 24.0;" ""
+try DensityGradient $m "(part * log(high[k] / low[k])).exp()" "(part * (log(high[k]) - log(low[k]))).exp()"
+m=src/atmosphere/gradient/jacchia_bowman.rs
+try DensityGradient $m "self.t = Gradient::ZERO;" ""
+try DensityGradient $m "if dz.v <= 0.0 {" "if dz.v <= 0.1 {"
+try DensityGradient $m "let to = if km.v < 105.0" "let to = if km.v <= 105.0"
+try DensityGradient $m "let below = if km.v < 500.0" "let below = if km.v <= 500.0"
+try DensityGradient $m "if t.v >= 24.0 { t - 24.0 }" "if t.v >= 48.0 { t - 24.0 }"
+try DensityGradient $m "c.square() * c.sqrt()" "c.pow(2.5)"
+try DensityGradient $m "if size.v > 1.0e-6 { wave * size }" "if true { wave * size }"
+try DensityGradient $m "km * (C[3] * f10b) + km * C[2]" "km * (C[3] * f10b + C[2])"
+try DensityGradient $m "b1(km / 100.0 * b2())" "b1(km * b2() / 100.0)"
+m=src/atmosphere/gradient/dtm2000.rs
+try DensityGradient $m "(c * 5.5 * p50 - p40 * 2.5) / 3.0" "(c * 5.5 * p50 - p40 * 2.5) * (1.0 / 3.0)"
+try DensityGradient $m "even.rows[i] * COUPLED[i] + 1.0" "even.rows[i] + 1.0"
+try DensityGradient $m "(19, p10, half_odd)" "(19, p10, year_odd)"
+try DensityGradient $m "((km + RADIUS).inverse() * (BASE + RADIUS))" "((BASE + RADIUS) * (km + RADIUS).inverse().v)"
+m=src/atmosphere/gradient/msis.rs
+try DensityGradient $m "if z[M - 1] == 0.0 { d2 * q * q } else { d2 * q.square() }" "d2 * q.square()"
+try DensityGradient $m "if alt.v > ZMIX {" "if alt.v > 62.0 {"
+try DensityGradient $m "if y.v < -10.0 { dd }" "if y.v < -9.0 { dd }"
+try DensityGradient $m "self.magnetic = ap;" "self.magnetic = apd;"
+try DensityGradient $m "if ground.v < ZN2[0] {" "if ground.v <= ZN2[0] {"
+try DensityGradient src/math/gradient.rs "(self.log() * p).exp()" "self.pow(p.v)"
+try DensityGradient src/math/gradient.rs "self.compose(less * self.v, p * less)" "self.compose(fast::pow(self.v, p), p * less)"
+m=src/clocks.rs
+try Clocks $m "self.v == b.v && self.d.iter()" "self.d.iter()"
+try Clocks $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
+try Clocks $m "(self.shift - other.shift).plus(" "(other.shift - self.shift).plus("
+try Clocks $m "dt * (dt * self.acceleration + self.rate) + self.bias" "dt * dt * self.acceleration + dt * self.rate + self.bias"
+try Clocks $m "None if terms.len() < 2 => T::ZERO" "None if terms.is_empty() => T::ZERO"
+try Clocks $m "s.0 <= at.date" "s.0 < at.date"
+try Clocks $m "|a, b| a - b" "|a, b| b - a"
+try Clocks $m "Some([a.max(c), b.min(d)])" "Some([a.max(c), b.max(d)])"
+try Clocks $m "spans.get(last + 1).map_or" "spans.get(last).map_or"
+try Clocks $m "<= threshold;" "< threshold;"
+try Clocks $m "v * (i + order - k) as f64" "v * (i + k + 1) as f64"
+try Clocks $m "while n > 1 && term(n - 1).is_zero() { n -= 1; }" ""
+try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * v.plus(0.0)"
+try Clocks $m "s.acceleration.value().is_nan()" "s.acceleration.value() == 0.0"
+try Clocks $m "[s.bias, s.rate, s.acceleration * half]" "[s.bias, s.rate, s.acceleration]"
+try Clocks $m "if x.same_time(*x0) { return None; }" ""
+try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(x - *x0).inverse() * top - (x - *x0).inverse() * *y0"
+try Clocks $m "T::constant(j as f64) * powers[j - 1]" "powers[j - 1]"
 exit $missed

@@ -42,7 +42,7 @@ pub struct Covariance {
 
 const INTERPOLATIONS: [&str; 4] = ["HERMITE", "LAGRANGE", "LINEAR", "PROPAGATE"];
 const COORDINATES: [&str; 6] = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"];
-pub(super) const FORMAT: Format = Format { root: "oem", version: "CCSDS_OEM_VERS", what: "an orbit ephemeris message", since: [3.0, 3.0], then: State::Structure };
+pub(crate) const FORMAT: Format = Format { root: "oem", version: "CCSDS_OEM_VERS", what: "an orbit ephemeris message", since: [3.0, 3.0], then: State::Structure };
 
 const LINES: u8 = 0;
 const MATRIX: u8 = 1;

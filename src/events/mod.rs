@@ -8,6 +8,7 @@
 //! Dates are those of Orekit's detectors, which are named with each measure, on its exact frames.
 mod driven;
 mod ellipse;
+mod field_of_view;
 mod live;
 mod measures;
 pub(crate) mod moon;
@@ -20,6 +21,7 @@ mod watching;
 mod zone;
 pub use driven::{Driven, Limit};
 pub use ellipse::{Beyond, Ellipse};
+pub use field_of_view::FieldOfView;
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Scene};

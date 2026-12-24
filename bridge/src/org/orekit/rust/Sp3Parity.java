@@ -7,6 +7,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.zip.*;
 import org.orekit.data.*;
+import org.orekit.errors.*;
 import org.orekit.files.sp3.*;
 import org.orekit.propagation.BoundedPropagator;
 import org.orekit.time.*;
@@ -15,7 +16,7 @@ import org.orekit.utils.*;
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Compares SP3 orbits and clocks with Orekit, bit for bit, on the files of Orekit's own tests, and files written again, also from copies with other
+ * Compares SP3 orbits and clocks with Orekit, bit for bit, on the files of Orekit's own tests, files joined from parts, and files written again, also from copies with other
  * numbers, flags, accuracies and time systems; then the speed.
  */
 public final class Sp3Parity {
@@ -93,6 +94,125 @@ public final class Sp3Parity {
         return files == 0 ? 1 : bad;
     }
 
+    /** Dates [from, to) of a file as a file of its own, changed here and there: names of satellites, missing data, bases, accuracies, and now and then a header that does not match. */
+    static String part(SplittableRandom r, List<String> head, List<List<String>> dates, int from, int to) {
+        String date = dates.get(from).getFirst().substring(1).trim(), other = r.nextInt(3) == 0 ? "X" + r.nextInt(10, 99) : null;
+        List<String> satellites = new ArrayList<>(), out = new ArrayList<>();
+        for (String line : head) if (line.startsWith("+ ")) for (int i = 9; i + 3 <= line.length(); i += 3) if (!List.of("0", "").contains(line.substring(i, i + 3).trim())) satellites.add(line.substring(i, i + 3));
+        String[] renamed = new String[r.nextInt(1, 3)];
+        for (int i = 0; i < renamed.length; i++) renamed[i] = satellites.get(r.nextInt(satellites.size()));
+        String lost = r.nextInt(6) == 0 ? satellites.get(r.nextInt(satellites.size())) : null;
+        String header = r.nextInt(15) == 0 ? List.of("ORBIT", "FIT", "IGS", "G  cc", "cc GPS").get(r.nextInt(5)) : null;
+        boolean bases = r.nextInt(4) == 0;
+        for (int i = 0; i < head.size(); i++) {
+            String line = head.get(i);
+            if (i == 0) {
+                String[] rest = line.substring(3).trim().split(" +", 7);
+                line = line.substring(0, 3) + String.format("%-28s %7d %s", date, to - from, rest[6].substring(rest[6].indexOf(' ')).trim());
+            }
+            if (line.startsWith("%f") && !line.contains("0.0000000  0.000000000 ") && bases) line = "%f  " + (r.nextBoolean() ? "2.0000000  1.100000000" : "1.3000000  1.050000000") + line.substring(26);
+            if (line.startsWith("++")) {
+                StringBuilder b = new StringBuilder(line);
+                for (int k = 9; k + 3 <= b.length(); k += 3) if (r.nextInt(4) == 0) b.replace(k, k + 3, String.format("%3d", r.nextInt(-3, 15)));
+                line = b.toString();
+            }
+            if (header != null && (i == 0 || line.startsWith("%c"))) line = line.replace(header, Map.of("ORBIT", "dd+U ", "FIT", r.nextBoolean() ? "BHN" : "EXT", "IGS", "TST", "G  cc", "M  cc", "cc GPS", "cc GAL").get(header));
+            if (other != null && line.startsWith("+ ")) for (int j = 9; j + 3 <= line.length(); j += 3) for (int k = 0; k < renamed.length; k++)
+                if (line.substring(j, j + 3).equals(renamed[k])) line = line.substring(0, j) + other.substring(0, 2) + k + line.substring(j + 3);
+            out.add(line);
+        }
+        for (List<String> rows : dates.subList(from, to)) {
+            boolean gap = r.nextInt(12) == 0;
+            for (String line : rows) {
+                boolean data = !line.startsWith("*") && line.length() > 4;
+                String id = data ? line.substring(1, 4) : "";
+                if (id.equals(lost) || gap && data && id.compareTo(satellites.get(satellites.size() / 2)) > 0) continue;
+                if (other != null && data) for (int k = 0; k < renamed.length; k++) if (id.equals(renamed[k])) line = line.charAt(0) + other.substring(0, 2) + k + line.substring(4);
+                out.add(line);
+            }
+        }
+        return String.join("\n", out) + "\nEOF\n";
+    }
+
+    /** Files cut into parts, which are joined again. */
+    static long joined(RustContext ctx, SplittableRandom r, String name, String text, int copies) throws IOException {
+        List<String> head = new ArrayList<>();
+        List<List<String>> dates = new ArrayList<>();
+        for (String line : text.lines().toList()) {
+            if (line.startsWith("EOF")) break;
+            if (line.startsWith("*")) dates.add(new ArrayList<>());
+            (dates.isEmpty() ? head : dates.getLast()).add(line);
+        }
+        if (dates.size() < 2) return 0;
+        List<String[]> sets = new ArrayList<>();
+        for (int i = 0; i < copies; i++) {
+            List<String> parts = new ArrayList<>();
+            int at = r.nextInt(dates.size() / 2);
+            for (int k = r.nextInt(1, 5); k > 0 && at < dates.size(); k--) {
+                int end = Math.min(dates.size(), at + r.nextInt(1, 7));
+                parts.add(part(r, head, dates, at, end));
+                // mostly the last date again, or the next one
+                at = Math.max(at, switch (r.nextInt(12)) { case 0 -> end - 2; case 1 -> end + 1; case 2, 3, 4, 5 -> end; default -> end - 1; });
+            }
+            if (r.nextInt(3) == 0) Collections.shuffle(parts, new Random(r.nextLong()));
+            sets.add(parts.toArray(String[]::new));
+        }
+        return joined(ctx, r, name, sets);
+    }
+
+    static long joined(RustContext ctx, SplittableRandom r, String name, List<String[]> sets) throws IOException {
+        long bad = 0, good = 0, states = 0;
+        for (String[] parts : sets) {
+            List<SP3> files = new ArrayList<>();
+            List<RustSp3> rust = new ArrayList<>();
+            try {
+                for (String part : parts) files.add(java(part.getBytes(StandardCharsets.ISO_8859_1), 3));
+                for (String part : parts) rust.add(new RustSp3(ctx, part.getBytes(StandardCharsets.ISO_8859_1)));
+            } catch (OrekitException | OrekitIllegalArgumentException | IOException e) { rust.forEach(RustSp3::close); continue; }
+            SP3 a = null;
+            // dates that come twice are only noticed when Orekit writes the file
+            try { a = SP3.splice(files); } catch (OrekitException | NullPointerException e) { }
+            String want = a == null ? "refused" : written(a), got = "refused";
+            try (RustSp3 b = RustSp3.splice(ctx, rust)) {
+                got = written(b);
+                if (a != null && got.equals(want) && !got.equals("refused")) states += states(r, a, b);
+            } catch (IOException e) { }
+            rust.forEach(RustSp3::close);
+            if (!want.equals("refused")) good++;
+            if (!want.equals(got) && bad++ < 3) System.out.println("     " + name + ": " + difference(want, got));
+        }
+        if (states < 0) bad++;
+        System.out.printf("%s %s: %,d times parts of it joined, %,d of them possible, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, sets.size(), good, bad);
+        joins += good;
+        return bad;
+    }
+
+    static long joins;
+
+    /** Compares interpolated positions and clocks of joined files; far below zero if some differ. */
+    static long states(SplittableRandom r, SP3 a, RustSp3 b) {
+        if (!b.satellites.equals(new ArrayList<>(a.getSatellites().keySet()))) return Long.MIN_VALUE / 2;
+        long good = 0;
+        try (Arena arena = Arena.ofConfined()) {
+            for (int s = 0; s < b.satellites.size(); s += 1 + r.nextInt(8)) {
+                for (SP3Segment g : a.getSatellites().get(b.satellites.get(s)).getSegments()) {
+                    if (g.getCoordinates().size() < 3) continue;
+                    AbsoluteDate date = g.getStart().shiftedBy(g.getStop().durationFrom(g.getStart()) * r.nextDouble());
+                    SP3Segment copy = new SP3Segment(g.getMu(), org.orekit.frames.FramesFactory.getGCRF(), 3, g.getAvailableDerivatives());
+                    g.getCoordinates().forEach(copy::addCoordinate);
+                    var state = copy.getPropagator().propagate(date);
+                    double[] p = state.getPosition().toArray();
+                    MemorySegment out = arena.allocate(88, 8);
+                    b.states(s, 3, 1, RustTles.epochs(arena, List.of(date)), out);
+                    double[] want = {p[0], p[1], p[2], state.getAdditionalState("clock")[0]};
+                    for (int k = 0; k < 4; k++) if (Double.doubleToLongBits(want[k]) != Double.doubleToLongBits(out.getAtIndex(JAVA_DOUBLE, k))) return Long.MIN_VALUE / 2;
+                    good++;
+                }
+            }
+        }
+        return good;
+    }
+
     static String difference(String java, String rust) {
         String[] a = java.split("\n", -1), b = rust.split("\n", -1);
         int k = 0;
@@ -149,9 +269,18 @@ public final class Sp3Parity {
                 String again = written(java);
                 try (RustSp3 rust = new RustSp3(ctx, text)) { compared++; if (!again.equals(written(rust))) { bad++; System.out.println("     written: " + difference(again, written(rust))); } } catch (IOException e) { }
                 if (text.length < 40_000 && !again.equals("refused") && rewritten(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), 100) != 0) failures++;
+                if (text.length < 400_000 && !again.equals("refused") && joined(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), 100) != 0) failures++;
                 if (bad != 0) failures++;
                 System.out.printf("%s %s: %,d values, %,d differ%n", bad == 0 ? "PASS" : "FAIL", file.getFileName(), compared, bad);
             }
+            // the pairs of Orekit's own tests
+            List<String[]> pairs = new ArrayList<>();
+            try (var all = Files.list(folder)) {
+                for (Path file : all.filter(f -> f.getFileName().toString().startsWith("gbm19500_")).sorted().toList())
+                    pairs.add(new String[] {new String(bytes(folder.resolve("gbm19500_truncated.sp3")), StandardCharsets.ISO_8859_1), new String(bytes(file), StandardCharsets.ISO_8859_1)});
+            }
+            if (joined(ctx, r, "gbm19500_truncated.sp3 with others", pairs) != 0) failures++;
+            if (joins < 200) { System.out.println("FAIL only " + joins + " files joined"); failures++; }
             byte[] text = bytes(folder.resolve("gbm18432.sp3.Z"));
             double[] best = {1e18, 1e18, 1e18, 1e18};
             double sum = 0;

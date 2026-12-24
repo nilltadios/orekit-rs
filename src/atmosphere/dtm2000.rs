@@ -9,15 +9,21 @@ use crate::math::fast::{cos, exp, log, sin_cos};
 pub struct Indices { pub flux: f64, pub mean_flux: f64, pub kp3: f64, pub kp24: f64 }
 
 /// A value for each row of the table: exospheric temperature, H, He, O, N2, O2, N, temperature and its gradient at 120 km.
-type Row = [f64; 9];
+pub(super) type Row = [f64; 9];
+
+/// Thermal diffusion, molecular mass and mass of a molecule for H, He, O, N2, O2 and N.
+pub(super) const GASES: [(f64, f64, f64); 6] = [(-0.40, 1.0, 1.6606e-24), (-0.38, 4.0, 6.6423e-24), (0.0, 16.0, 26.569e-24), (0.0, 28.0, 46.4958e-24),
+    (0.0, 32.0, 53.1381e-24), (0.0, 14.0, 23.2479e-24)];
+/// Only some rows have flux change the periodic terms.
+pub(super) const COUPLED: Row = [1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0];
 
 /// What only depends on the day of the year; kept between points of one day.
 pub struct Season {
     day: i32,
     /// Coefficients by term, with those for the season changed.
-    a: [Row; 97],
+    pub(super) a: [Row; 97],
     /// Yearly and half-yearly waves, symmetric and then antisymmetric about the equator.
-    waves: [Row; 4],
+    pub(super) waves: [Row; 4],
 }
 
 impl Season {
@@ -73,9 +79,6 @@ fn density_impl(season: &Season, at: &Geodetic, hour_angle: f64, indices: &Indic
     let ratio = 1.0 + BASE / RADIUS;
     let scale = 980.665 / (ratio * ratio) / (sigma * 831.4 * top);
     let cooling = log(t120 / t);
-    // thermal diffusion, molecular mass and mass of a molecule for H, He, O, N2, O2 and N
-    const GASES: [(f64, f64, f64); 6] = [(-0.40, 1.0, 1.6606e-24), (-0.38, 4.0, 6.6423e-24), (0.0, 16.0, 26.569e-24), (0.0, 28.0, 46.4958e-24),
-        (0.0, 32.0, 53.1381e-24), (0.0, 14.0, 23.2479e-24)];
     let mut rho = 0.0;
     for (i, (diffusion, mass, molecule)) in GASES.into_iter().enumerate() {
         let gamma = mass * scale;
@@ -132,8 +135,6 @@ fn changes(season: &Season, at: &Geodetic, hour_angle: f64, x: &Indices) -> Row 
     let (kk, ll) = (k * k, l * l);
     let mut even = [0.0; 9];
     sum!(even: 4 f, 5 f * f, 6 b, 69 b * b, 82 f * p10, 83 f * p20, 84 f * p30, 85 b * p20, 86 b * p30, 87 b * p40);
-    // only some rows have flux change the periodic terms
-    const COUPLED: Row = [1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0];
     let factor: Row = std::array::from_fn(|i| 1.0 + even[i] * COUPLED[i]);
     sum!(even: 2 p20, 3 p40, 74 p10, 77 p30, 7 k, 8 m20 * k, 60 kk, 61 m20 * kk, 68 m40 * k, 64 l, 65 m20 * l, 66 ll, 72 m40 * l, 73 m20 * ll,
         75 kk * kk, 76 ll * ll, 78 p50, 79 p60);

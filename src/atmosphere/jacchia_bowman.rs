@@ -20,10 +20,10 @@ pub struct Indices {
 pub enum Version { Jb2006, Jb2008 }
 
 /// Molecular masses of N2, O2, O, Ar, He and H.
-const MASS: [f64; 6] = [28.0134, 31.9988, 15.9994, 39.9480, 4.0026, 1.00797];
-const AVOGADRO: f64 = 6.02257e26;
-const GAS: f64 = 8.31432;
-const LN_10: f64 = std::f64::consts::LN_10;
+pub(super) const MASS: [f64; 6] = [28.0134, 31.9988, 15.9994, 39.9480, 4.0026, 1.00797];
+pub(super) const AVOGADRO: f64 = 6.02257e26;
+pub(super) const GAS: f64 = 8.31432;
+pub(super) const LN_10: f64 = std::f64::consts::LN_10;
 
 /// Density (kg/m3) at a point, with the Sun over some longitude and latitude (rad); NaN below 90 km. `mjd` is the
 /// modified Julian day in UTC with its fraction.
@@ -46,8 +46,7 @@ fn density_impl(version: Version, mjd: f64, (sun_lon, sun_lat): (f64, f64), at: 
     let km = at.altitude / 1000.0;
     let hour_angle = at.longitude - sun_lon;
     let local = local_exospheric(version.exospheric(i), sun_lat, at.latitude, hour_angle);
-    let storm = match version { Version::Jb2006 => i.storm + 100.0 * (1.0 - exp(-0.08 * i.storm)), Version::Jb2008 => i.storm };
-    let top = local + storm + warming(i.f10, solar_time(hour_angle), at.latitude, km);
+    let top = local + version.storm(i) + warming(i.f10, solar_time(hour_angle), at.latitude, km);
     let heat = Heat::new(top);
 
     // densities at the turbopause, or below it
@@ -85,8 +84,22 @@ fn density_impl(version: Version, mjd: f64, (sun_lon, sun_lat): (f64, f64), at: 
 }
 
 impl Version {
+    /// How large the change with the time of year is, and how it goes.
+    pub(super) const SIZE_2006: [f64; 6] = [0.111613, -0.159000e-02, 0.126190e-01, -0.100064e-01, -0.237509e-04, 0.260759e-04];
+    pub(super) const WAVE_2006: [f64; 23] = [-0.833646, -0.265450, 0.467603, -0.299906, -0.105451, -0.165537e-01, -0.380037e-01, -0.150991e-01,
+        -0.541280e-01, 0.119554e-01, 0.437544e-02, -0.369016e-02, 0.206763e-02, -0.142888e-02, -0.867124e-05, 0.189032e-04,
+        0.156988e-03, 0.491286e-03, -0.391484e-04, -0.126854e-04, 0.134078e-04, -0.614176e-05, 0.343423e-05];
+    pub(super) const SIZE_2008: [f64; 5] = [0.2689, -0.1176e-01, 0.2782e-01, -0.2782e-01, 0.3470e-03];
+    pub(super) const WAVE_2008: [f64; 10] = [-0.3633, 0.8506e-01, 0.2401, -0.1897, -0.2554, -0.1790e-01, 0.5650e-03, -0.6407e-03, -0.3418e-02, -0.1252e-02];
+
+    /// What magnetic storms add to the exospheric temperature.
+    #[inline(always)]
+    pub(super) fn storm(self, i: &Indices) -> f64 {
+        match self { Self::Jb2006 => i.storm + 100.0 * (1.0 - exp(-0.08 * i.storm)), Self::Jb2008 => i.storm }
+    }
+
     /// Exospheric temperature at night, without storms.
-    fn exospheric(self, i: &Indices) -> f64 {
+    pub(super) fn exospheric(self, i: &Indices) -> f64 {
         match self {
             Self::Jb2006 => 379.0 + 3.353 * i.f10b + 0.358 * (i.f10 - i.f10b) + 2.094 * (i.s10 - i.s10b) + 0.343 * (i.m10 - i.m10b),
             Self::Jb2008 => {
@@ -104,10 +117,8 @@ impl Version {
         let t = TAU * (day - 1.0) / 365.0;
         match self {
             Self::Jb2006 => {
-                const F: [f64; 6] = [0.111613, -0.159000e-02, 0.126190e-01, -0.100064e-01, -0.237509e-04, 0.260759e-04];
-                const G: [f64; 23] = [-0.833646, -0.265450, 0.467603, -0.299906, -0.105451, -0.165537e-01, -0.380037e-01, -0.150991e-01,
-                    -0.541280e-01, 0.119554e-01, 0.437544e-02, -0.369016e-02, 0.206763e-02, -0.142888e-02, -0.867124e-05, 0.189032e-04,
-                    0.156988e-03, 0.491286e-03, -0.391484e-04, -0.126854e-04, 0.134078e-04, -0.614176e-05, 0.343423e-05];
+                const F: [f64; 6] = Version::SIZE_2006;
+                const G: [f64; 23] = Version::WAVE_2006;
                 let f = i.f10b;
                 let size = F[0] + F[1] * f + F[2] * f * h + F[3] * f * h * h + F[4] * f * f * h + F[5] * f * f * h * h;
                 let waves: [f64; 8] = std::array::from_fn(|k| { let a = (k / 2 + 1) as f64 * t; if k % 2 == 0 { sin(a) } else { cos(a) } });
@@ -121,8 +132,8 @@ impl Version {
                 java_max(1.0e-6, size) * g
             }
             Self::Jb2008 => {
-                const F: [f64; 5] = [0.2689, -0.1176e-01, 0.2782e-01, -0.2782e-01, 0.3470e-03];
-                const G: [f64; 10] = [-0.3633, 0.8506e-01, 0.2401, -0.1897, -0.2554, -0.1790e-01, 0.5650e-03, -0.6407e-03, -0.3418e-02, -0.1252e-02];
+                const F: [f64; 5] = Version::SIZE_2008;
+                const G: [f64; 10] = Version::WAVE_2008;
                 let f = i.f10b - 0.70 * i.s10b - 0.04 * i.m10b;
                 let size = F[0] + f * (F[1] + h * (F[2] + F[3] * h + F[4] * f));
                 let f = i.f10b - 0.75 * i.s10b - 0.37 * i.m10b;
@@ -298,7 +309,7 @@ fn local_exospheric(night: f64, sun_lat: f64, lat: f64, hour_angle: f64) -> f64 
 }
 
 /// Day of the year with its fraction, for years from 1950.
-fn day_of_year(mjd: f64) -> f64 {
+pub(super) fn day_of_year(mjd: f64) -> f64 {
     let since = mjd - 33281.0;
     let whole = since as i32;
     let day = (whole + 364) % 1461;
@@ -324,15 +335,18 @@ fn high_correction(km: f64, f10b: f64) -> f64 {
     1.0 + z * z * (3.0 * f - slope - 3.0 + (slope - 2.0 * f + 2.0) * z)
 }
 
+/// Coefficients for the change of the exospheric temperature.
+pub(super) const WARM_B: [f64; 19] = [-0.457512297e+01, -0.512114909e+01, -0.693003609e+02, 0.203716701e+03, 0.703316291e+03, -0.194349234e+04,
+    0.110651308e+04, -0.174378996e+03, 0.188594601e+04, -0.709371517e+04, 0.922454523e+04, -0.384508073e+04, -0.645841789e+01,
+    0.409703319e+02, -0.482006560e+03, 0.181870931e+04, -0.237389204e+04, 0.996703815e+03, 0.361416936e+02];
+pub(super) const WARM_C: [f64; 23] = [-0.155986211e+02, -0.512114909e+01, -0.693003609e+02, 0.203716701e+03, 0.703316291e+03, -0.194349234e+04,
+    0.110651308e+04, -0.220835117e+03, 0.143256989e+04, -0.318481844e+04, 0.328981513e+04, -0.135332119e+04, 0.199956489e+02,
+    -0.127093998e+02, 0.212825156e+02, -0.275555432e+01, 0.110234982e+02, 0.148881951e+03, -0.751640284e+03, 0.637876542e+03,
+    0.127093998e+02, -0.212825156e+02, 0.275555432e+01];
+
 /// Change of the exospheric temperature with height, solar time and latitude.
 fn warming(f10: f64, solar_time: f64, lat: f64, km: f64) -> f64 {
-    const B: [f64; 19] = [-0.457512297e+01, -0.512114909e+01, -0.693003609e+02, 0.203716701e+03, 0.703316291e+03, -0.194349234e+04,
-        0.110651308e+04, -0.174378996e+03, 0.188594601e+04, -0.709371517e+04, 0.922454523e+04, -0.384508073e+04, -0.645841789e+01,
-        0.409703319e+02, -0.482006560e+03, 0.181870931e+04, -0.237389204e+04, 0.996703815e+03, 0.361416936e+02];
-    const C: [f64; 23] = [-0.155986211e+02, -0.512114909e+01, -0.693003609e+02, 0.203716701e+03, 0.703316291e+03, -0.194349234e+04,
-        0.110651308e+04, -0.220835117e+03, 0.143256989e+04, -0.318481844e+04, 0.328981513e+04, -0.135332119e+04, 0.199956489e+02,
-        -0.127093998e+02, 0.212825156e+02, -0.275555432e+01, 0.110234982e+02, 0.148881951e+03, -0.751640284e+03, 0.637876542e+03,
-        0.127093998e+02, -0.212825156e+02, 0.275555432e+01];
+    use {WARM_B as B, WARM_C as C};
     if !(120.0..=800.0).contains(&km) { return 0.0; }
     let t = solar_time / 24.0;
     let c = cos(lat);

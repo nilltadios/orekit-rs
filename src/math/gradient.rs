@@ -13,6 +13,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 pub struct Gradient<const N: usize> { pub v: f64, pub d: [f64; N] }
 
 impl<const N: usize> Gradient<N> {
+    /// A number that does not depend on the variables.
     pub const fn constant(v: f64) -> Self { Self { v, d: [0.0; N] } }
     /// Variable number `i`.
     pub fn variable(i: usize, v: f64) -> Self { Self { v, d: from_fn(|k| if k == i { 1.0 } else { 0.0 }) } }
@@ -54,6 +55,15 @@ impl<const N: usize> Div<f64> for Gradient<N> {
     #[inline(always)] fn div(self, b: f64) -> Self { Self { v: self.v / b, d: self.d.map(|d| d / b) } }
 }
 
+impl<const N: usize> Add<f64> for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn add(self, b: f64) -> Self { Self { v: self.v + b, ..self } }
+}
+impl<const N: usize> Sub<f64> for Gradient<N> {
+    type Output = Self;
+    #[inline(always)] fn sub(self, b: f64) -> Self { Self { v: self.v - b, ..self } }
+}
+
 impl<const N: usize> Number for Gradient<N> {
     const ZERO: Self = Self { v: 0.0, d: [0.0; N] };
     const ONE: Self = Self { v: 1.0, d: [0.0; N] };
@@ -68,7 +78,7 @@ impl<const N: usize> Number for Gradient<N> {
 }
 
 impl<const N: usize> Timed for Gradient<N> {
-    fn constant(v: f64) -> Self { Self { v, d: [0.0; N] } }
+    fn constant(v: f64) -> Self { Self::constant(v) }
     fn over(self, b: Self) -> Self { self / b }
     fn atan(self) -> Self { self.compose(fast::atan(self.v), 1.0 / (1.0 + self.v * self.v)) }
     fn atan2(self, x: Self) -> Self {
@@ -84,16 +94,25 @@ impl<const N: usize> Timed for Gradient<N> {
 }
 
 impl<const N: usize> Gradient<N> {
+    pub(crate) fn exp(self) -> Self { let e = fast::exp(self.v); self.compose(e, e) }
+    pub(crate) fn log(self) -> Self { self.compose(fast::log(self.v), 1.0 / self.v) }
+    pub(crate) fn log10(self) -> Self { self.compose(fast::log10(self.v), 1.0 / (self.v * fast::log(10.0))) }
+    pub(crate) fn sin(self) -> Self { Timed::sin_cos(self).0 }
+    pub(crate) fn cos(self) -> Self { Timed::sin_cos(self).1 }
+    /// This number to a power that is constant.
+    pub(crate) fn pow(self, p: f64) -> Self {
+        if p == 0.0 { return Self::ONE; }
+        let less = fast::pow(self.v, p - 1.0);
+        self.compose(less * self.v, p * less)
+    }
+    /// This number to a power with derivatives, by its logarithm.
+    pub(crate) fn power(self, p: Self) -> Self { (self.log() * p).exp() }
+    pub(crate) fn to_degrees(self) -> Self { Self { v: fast::to_degrees(self.v), d: self.d.map(fast::to_degrees) } }
     pub(crate) fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
     pub(crate) fn powi(self, n: i64) -> Self {
         if n == 0 { return Self::ONE; }
         let p = fast::powi(self.v, n - 1);
         self.compose(p * self.v, n as f64 * p)
-    }
-    pub(crate) fn pow(self, x: f64) -> Self {
-        if x == 0.0 { return Self::ONE; }
-        let p = fast::pow(self.v, x - 1.0);
-        self.compose(p * self.v, x * p)
     }
     pub(crate) fn sinh(self) -> Self { self.compose(fast::sinh(self.v), fast::cosh(self.v)) }
     pub(crate) fn sinh_cosh(self) -> (Self, Self) {

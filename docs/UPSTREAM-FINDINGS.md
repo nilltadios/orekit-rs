@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F239
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F256
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -12,7 +12,7 @@ arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
 gives the state after it (F47).
 F49 to F57 are about models of the Earth's environment: the port copies F49 and F51 to F54, gives NaN for F50 and refuses the files of
-F56 and F57; F55 was not compared.
+F56 and F57; F55 was compared for the density with derivatives, which copies it.
 F58 to F71 are about observation, clock, antenna and station files: the port copies F58, F63, F67, F70 and F71, refuses the files
 of F59 to F62, F64 and F65, and avoids F66, F68 and F69, where it keeps all entries with their times.
 F72 to F74 are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the two
@@ -44,6 +44,11 @@ F229 to F231 are about interpolated frames and the one along the magnetic field:
 F232 to F236 are about motion without a central body: the port copies F232, F233 and F236, gives the derivatives of F234 as Orekit does if their first
 values are already in the state, and has no parameters where F235 needs them.
 F237 to F239 are about geometry: the port copies F237 and F238, and gives the area and the cap where F239 ends in an exception.
+F240 to F242 are about air density with derivatives: the port copies all three.
+F243 is about clock models: a polynomial without terms is zero at any date in the port, also with derivatives.
+F244 to F247 are about joining SP3 files: the port copies F244 and F245, and refuses files where F246 gives a date twice or F247 ends in an exception.
+F248 to F253 are about messages written while orbits are computed, or from whole ephemerides: the port copies F248 to F251 and writes what fails in F252 and, unless the number is too large, in F253.
+F254 to F256 are about polygonal fields of view: the port copies F254 and F255, and has a field of view where F256 ends in an exception.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
@@ -148,6 +153,58 @@ of the ellipsoid (Heiskanen and Moritz) give 9.780325 and 9.832185. The series f
 
 **F239. The complement of a region fails once its boundary was needed.** For two squares on the sphere that overlap, `RegionFactory.getComplement` works, but after a call of `getSize()` it ends in a
 `NullPointerException`. The nodes whose cut is not on the boundary then have attributes without a list of splitters. `SphericalPolygonsSet.getEnclosingCap` runs into this itself for such regions if no hemisphere holds them.
+
+**F240. `HarrisPriester` leaves the rotation of the Earth out of the derivative by the date.** For a fixed position in GCRF 400 km above the Earth on 2015-04-10 the density changes by 4.9e-19 kg/m³ per second
+according to differences over 20 s, but the version with derivatives gives -1.6e-16. For a position in ITRF both are 1.2e-16. `getDensity(FieldAbsoluteDate, ...)` turns the position into the frame of the Earth with
+`date.toAbsoluteDate()`, but the Sun with the date that has derivatives. The other models turn both with the latter.
+
+**F241. The derivative of the density by the date leaves out the activity.** With `DTM2000` and `CssiSpaceWeatherData` the density at the same place and date falls by 9.9e-15 kg/m³ per second (1.6e-14 for a position in ITRF)
+because the magnetic index changes within three hours, while the version with derivatives gives -3.6e-18 (4.7e-17). With `JB2008` it rises by 6.2e-17 and the derivative is 2.3e-19. The activity is always asked for a date without derivatives.
+
+**F242. On the axis of the Earth all derivatives of the density are `NaN`** for `DTM2000`, `NRLMSISE00`, `JB2006` and `JB2008`, though the density itself is a number: `OneAxisEllipsoid.transform` takes the square root of
+x² + y² = 0, whose derivatives end up in the latitude. `HarrisPriester` and `SimpleExponentialAtmosphere` do not use that.
+
+**F243. A `PolynomialClockModel` without terms works only in part.** Its constructor takes an empty list of terms, and `getOffset` then gives zeros, but `getValidityStart` and `getValidityEnd` throw
+`NoSuchElementException`, so that it cannot be part of a sum or difference whose validity is asked for, and `getOffset` of the models from its `toField` and `toGradient` throws "empty polynomials coefficients array".
+
+**F244. `SP3.splice` leaves out only one of the satellites missing from a file.** Joining a file of G01, G02 and G03 with one of G01 only gives a file of G01 and G03, in which G03 has the
+accuracy `NaN` and ends with the first file. Only satellites in all files are meant to be kept; the search stops at the first one that is not in a file.
+
+**F245. `SP3.splice` loses points before gaps.** If the last date of a file is the first one of the next, the last point is left out not once but in every stretch without a gap: a satellite with points at
+0:00, 0:15, 0:45 and 1:00 loses those of 0:15 and 1:00, and only the second one is in the next file.
+
+**F246. `SP3.splice` can keep a date twice.** Whether the last date of a file is left out depends only on the last satellite of both files: if G02 has no data at the first date of the second file, then G01 has two points at 0:30.
+If two dates are in both files, only one of them is left out, and the earlier one is there twice. Nothing reports this.
+
+**F247. `SP3.splice` throws `NullPointerException` if a satellite has no data in one of the files,** though the satellite is in its header, as happens for one that is out of service.
+
+**F248. OEM and AEM in XML from the streaming and ephemeris writers have no `<segment>`.** `StreamingOemWriter`, `EphemerisOemWriter`, `StreamingAemWriter` and `AttitudeWriter` put `<metadata>` and `<data>` directly
+into `<body>`, while `OemWriter` and `AemWriter` put them into a `<segment>` for each pair, as the schema of the CCSDS wants it.
+
+**F249. XML by `StreamingOcmWriter` is not well-formed.** It ends with `</data></ocm></segment></body>`, and Orekit cannot read it again. Text and `EphemerisOcmWriter` are not affected.
+
+**F250. `StreamingOcmWriter` writes all dates in UTC, whatever `TIME_SYSTEM` says.** With a metadata template in TAI the message says `TIME_SYSTEM = TAI`, but a state for 00:00:37 TAI is written with
+00:00:00, so that it is 37 s off when the message is read again. `StreamingOemWriter` converts the dates.
+
+**F251. `EphemerisOcmWriter` gives states another frame without converting them.** `TRAJ_REF_FRAME` stays that of the template, and the coordinates are those of the ephemeris: with a template in EME2000 and
+an ephemeris in ITRF, coordinates in ITRF are labelled EME2000. `EphemerisOemWriter` writes the frame of the ephemeris. The message also loses `OBJECT_NAME`, `TIME_SYSTEM`, `TIME_SPAN` and the
+identifiers and dates of the messages before and after, which `OcmMetadata.copy` does not copy; the satellite is then looked up by `INTERNATIONAL_DESIGNATOR`, else by `OBJECT_DESIGNATOR`.
+
+**F252. AEM with angular velocities cannot be written by `StreamingAemWriter` and `AttitudeWriter`.** For the types `QUATERNION/ANGVEL` and `EULER_ANGLE/ANGVEL` they throw an exception about a missing
+`ANGVEL_FRAME` although the template has one: `AemMetadata.copy` does not copy it. `AemWriter` writes the same message.
+
+**F253. `StreamingOcmWriter` fails for a `TRAJ_ID` without a number at its end,** such as `orbit`, with `DuplicateFormatFlagsException`, and for a number that does not fit into 32 bits, such as
+`20240101001`, with `NumberFormatException`. Both are valid identifiers.
+
+**F254. The footprint of a `PolygonalFieldOfView` that contains the whole Earth does not go around it.** The points on the limb are found with directions in the axes of the satellite that are taken for
+directions in those of the Earth. From 30,000 km, the largest gap between the 67 points around the limb is 5.4 degrees if the axes are parallel, but 48.6 degrees for another orientation, and with the center of the
+Earth on the y axis of the satellite all points are in two places. `CircularFieldOfView` gives an even line for all of them, with gaps of 1.1 degrees.
+
+**F255. The same footprint is a line without points if the step is larger than the angle that the Earth takes.** With the Earth 0.43 rad wide, a step of 0.4 rad gives one line of 3 points, and 0.5 rad one line
+of 0 points, because the angle around the limb is the arc cosine of a number below -1.
+
+**F256. `DoubleDihedraFieldOfView` can throw `NullPointerException` for a half aperture of 90 degrees,** which it accepts otherwise: with 90 degrees around the x axis and 0.1 rad around the y axis, but not with
+0.5 rad. The exception comes from Hipparchus, which looks for the smallest cap around the region, as in F239.
 
 **F176. `EllipsoidTessellator` gives other tiles from call to call.** For a zone of three parts close to each other and tiles of 240 km, 200 equal calls in one
 program gave two different results, about equally often, whose tiles are up to 120 km from each other. For four parts far from each other the tiles

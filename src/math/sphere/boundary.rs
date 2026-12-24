@@ -11,11 +11,13 @@ use std::f64::consts::PI;
 
 /// Part of a great circle from its start, with the region on the side of the pole.
 #[derive(Clone, Copy, Debug)]
-pub struct Edge { pub start: Vector3, pub length: f64, circle: Circle }
+pub struct Edge { pub start: Vector3, pub length: f64, circle: Circle, phase: f64 }
 
 impl Edge {
+    fn new(start: Vector3, length: f64, circle: Circle) -> Self { Self { start, length, circle, phase: circle.phase(start) } }
+
     /// The point at an angle from the start.
-    pub fn at(&self, angle: f64) -> Vector3 { self.circle.at(angle + self.circle.phase(self.start)) }
+    pub fn at(&self, angle: f64) -> Vector3 { self.circle.at(angle + self.phase) }
 }
 
 /// The parts of a cut that touch cells outside or inside, and the nodes that split it on the way there.
@@ -98,6 +100,11 @@ impl Region {
 }
 
 impl Boundary {
+    pub fn region(&self) -> &Region { &self.region }
+
+    /// The direction on the boundary that is closest to another one, if there is a boundary.
+    pub fn closest(&self, p: Vector3) -> Option<Vector3> { Some(self.project(p).point?.normalize()) }
+
     /// Angle from the boundary, negative inside the region (`projectToBoundary`); infinite if there is no boundary.
     pub fn offset(&self, p: Vector3) -> f64 { self.project(p).offset }
 
@@ -136,7 +143,7 @@ impl Boundary {
         let mut outline = Outline::default();
         self.collect(self.region.root, &mut outline);
         outline.connect(self.region.tolerance())?;
-        let edge = |outline: &Outline, i: usize| { let e = &outline.edges[i]; Edge { start: outline.vertices[e.start].location, length: e.length, circle: e.circle } };
+        let edge = |outline: &Outline, i: usize| { let e = &outline.edges[i]; Edge::new(outline.vertices[e.start].location, e.length, e.circle) };
         outline.loops()?.into_iter().map(|first| Ok(outline.ring(first)?.into_iter().map(|i| edge(&outline, i)).collect())).collect()
     }
 

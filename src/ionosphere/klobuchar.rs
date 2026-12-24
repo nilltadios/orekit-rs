@@ -74,7 +74,7 @@ impl Klobuchar {
             let elevation = Real::asin(z / p.norm());
             if !path.counts(Vector3::new(x.v, y.v, z.v), elevation.v) { return Gradient::ZERO; }
             let azimuth = x.atan2(y);
-            self.with_derivatives(date, &base, if azimuth.v < 0.0 { azimuth + Real::constant(TWO_PI) } else { azimuth }, elevation, frequency)
+            self.with_derivatives(date, &base, if azimuth.v < 0.0 { azimuth + Gradient::constant(TWO_PI) } else { azimuth }, elevation, frequency)
         });
         Some(a + b)
     }
