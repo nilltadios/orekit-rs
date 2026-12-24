@@ -101,7 +101,7 @@ pub(super) fn guess(forces: &Forces, parameter: Parameter) -> Option<Guess> {
 
 fn first_six<const N: usize>(y: &[f64; N]) -> Elements { std::array::from_fn(|i| y[i]) }
 
-/// Orekit keeps the semi-major axis from becoming negative. It also keeps the eccentricity's components within 1, but refuses such orbits.
+/// Orekit keeps the semi-major axis from becoming negative (F289 in docs/UPSTREAM-FINDINGS.md). It also keeps the eccentricity's components within 1, but refuses such orbits.
 fn kept(mut elements: Elements) -> Elements {
     if elements[0] < 0.0 { elements[0] = 0.0; }
     elements

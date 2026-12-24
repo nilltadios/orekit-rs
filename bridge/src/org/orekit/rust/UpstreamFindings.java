@@ -2002,6 +2002,13 @@ public final class UpstreamFindings {
                 System.out.printf("F285 the reflection coefficient is 1.5 and guessed as %.1f, extended filter over mean elements with one step: finds %.3f%n", guess, value);
             } catch (OrekitException e) { System.out.println("F284 a reflection coefficient, unscented filter over mean elements: " + e.getMessage()); }
         }
+        var low = new EquinoctialOrbit(7e6, 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, mu);
+        for (boolean unscented : new boolean[] {false, true}) {
+            var right = new PositionMeasurement(start, low.getPosition(), 1e7, 1, satellite);
+            var wrong = new PositionMeasurement(start.shiftedBy(60), low.shiftedBy(60).getPosition().scalarMultiply(-1), 20, 1, satellite);
+            double change = meanFilter(unscented, low, new double[] {1e7, 1e-6, 1e-6, 1e-6, 1e-6, 1e-6}, List.of(right, wrong))[0];
+            System.out.printf("F289 a low orbit and a position on the other side of the Earth, %s filter over mean elements: returns an orbit with a semi-major axis of %.2g m%n", unscented ? "unscented" : "extended", low.getA() + change);
+        }
         var other = new EquinoctialOrbit(truth.getA(), 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, Constants.EGM96_EARTH_MU);
         var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(other, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(86400), PropagationType.MEAN, PropagationType.MEAN);
         double before = builder.buildPropagator().getInitialState().getOrbit().getMu();
