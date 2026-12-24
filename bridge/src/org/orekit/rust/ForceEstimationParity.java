@@ -66,14 +66,20 @@ public final class ForceEstimationParity {
             double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 3000, 2e4);
             List<String> kinds = new ArrayList<>(List.of(known.get(i % known.size())));
             if (r.nextBoolean()) kinds.add(known.get(r.nextInt(known.size())));
+            // drag and light also depend on the mass, which the propellant of an engine changes
+            boolean burns = i % 4 == 3;
+            if (burns) kinds = List.of(List.of("drag on a sphere", "drag on panels", "sunlight with other bodies").get(i / 4 % 3), "engine by dates");
             boolean light = r.nextInt(3) == 0, air = r.nextInt(3) == 0;
             var burn = r.nextInt(3) > 0 ? null : RustManeuvers.Maneuver.burn(start.shiftedBy(length * uniform(r, 0.1, 0.8)), uniform(r, 60, 600), uniform(r, 1, 10), 300, ManeuverParity.vector(r),
                 RustManeuvers.Law.of(new LofOffset(GCRF, LOFType.TNW)), Control3DVectorCostType.TWO_NORM);
             long seed = r.nextLong(), turned = r.nextLong();
             var around = new Around(truth, start, length);
-            World w = World.draw(kinds, seed, around, light, air, burn);
+            final List<String> drawn = kinds;
+            World w = World.draw(drawn, seed, around, light, air, burn);
             // Rust does not look for the attraction, nor for factors of the usual sunlight and drag, which their coefficients replace
-            List<String> chosen = w.names.choose(r, 6, w.all, 1).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR)) && !(air && n.equals(DragSensitive.GLOBAL_DRAG_FACTOR))).limit(1 + r.nextInt(5)).sorted().toList();
+            List<String> chosen = w.names.choose(r, 6, w.all, 1).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR)) && !(air && n.equals(DragSensitive.GLOBAL_DRAG_FACTOR))).limit(1 + r.nextInt(5)).sorted().collect(Collectors.toCollection(ArrayList::new));
+            if (burns) w.names.ids.keySet().stream().filter(n -> n.endsWith("flow rate") && !chosen.contains(n)).findFirst().ifPresent(chosen::add);
+            chosen.sort(null);
             if (chosen.isEmpty()) { synchronized (bad) { parameters[1]++; } return; }
 
             // positions along the true orbit
@@ -117,7 +123,7 @@ public final class ForceEstimationParity {
             double[][][] want = new double[WAYS.length][][], got = new double[WAYS.length][][];
             for (int way = 0; way < 3; way++) {
                 // forces that no estimator has touched
-                World fresh = World.draw(kinds, seed, around, light, air, burn);
+                World fresh = World.draw(drawn, seed, around, light, air, burn);
                 var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
                 builder.setMass(500);
                 builder.setAttitudeProvider(law(new SplittableRandom(turned)));
