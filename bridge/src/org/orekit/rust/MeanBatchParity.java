@@ -49,6 +49,10 @@ public final class MeanBatchParity {
         double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(truth), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         // from hours to days after the date of the orbit, before it, or on both sides, and sometimes too few measurements
         double span = 86400 * Math.pow(10, 2 * r.nextDouble() - 1), side = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
+        // four steps of this length end one digit before four times the power of two above it, one second before the first measurement or after the last one
+        double most = set.maxStep(), four = 4 * Math.ulp(most) + 4 * most;
+        boolean equal = set.minStep() == most;
+        if (equal) { span = 2 * four + 1; side = i % 3 == 1 ? -1 : 0; }
         int n = i % 11 == 5 ? 2 : i % 25 == 6 ? 500 : 6 + r.nextInt(40);
         Job real = MeanElementsParity.job(r, truth, 1, tolerances, name);
         var state = new SpacecraftState(MeanElementsParity.orbit(truth)).withMass(truth.mass());
@@ -81,7 +85,8 @@ public final class MeanBatchParity {
         List<Plan> plans = new ArrayList<>();
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
-            AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date() : truth.date().shiftedBy(span * (side + when[k]));
+            // and in some cases the first one second after the date of the orbit, where Orekit then begins
+            AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date() : truth.date().shiftedBy(equal ? (2 * side + 1) * (four * (k == 0 ? 1 : 1 + when[k]) + 1) : k == 0 && i % 9 == 3 ? 1 : span * (side + when[k]));
             Plan any = EstimationParity.plan(r, i, k, date, positions);
             // where a satellite is closest its range hardly changes, and the last digits of the correction for its clock show
             Plan plan = i % 9 == 7 && any.kind() == RustMeasurements.Kind.RANGE_RATE ? closest(any, last.shiftedBy(-10), x -> x.whole(truly, world.earth(), number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(x.date())}).getEstimatedValue()[0]) : any;
@@ -151,12 +156,12 @@ public final class MeanBatchParity {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
             var world = new MeanElementsParity.World(date, earth.getBodyFrame(), earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
             for (String title : List.of("zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "all 6x6", "zonal 6 with parameters", "tesseral 4x4 with parameters", "Moon with parameters",
-                "sunlight with parameters", "Harris-Priester drag with parameters", "all 6x6 with parameters", "zonal 6 of other attraction", "zonal 6 of other attraction with parameters", "all 4x4 of other attraction with parameters")) {
+                "sunlight with parameters", "Harris-Priester drag with parameters", "all 6x6 with parameters", "zonal 6 in equal steps", "zonal 6 of other attraction", "zonal 6 of other attraction with parameters", "all 4x4 of other attraction with parameters")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::equals)) continue;
                 compared = true;
                 boolean named = title.endsWith(" with parameters");
-                String name = title.replace(" with parameters", "");
-                Settings set = world.settings(name);
+                String name = title.replace(" with parameters", "").replace(" in equal steps", "");
+                Settings given = world.settings(name), set = title.endsWith("equal steps") ? given.equalSteps(Math.nextDown(4096.0)) : given;
                 var results = IntStream.range(0, n).parallel().mapToObj(i -> {
                     var r = new SplittableRandom(title.hashCode() + 1_000_003L * i);
                     Case c = null;
