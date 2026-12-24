@@ -175,7 +175,7 @@ public final class Sp3Parity {
             String want = a == null ? "refused" : written(a), got = "refused";
             try (RustSp3 b = RustSp3.splice(ctx, rust)) {
                 got = written(b);
-                if (a != null && !got.equals("refused")) states += states(r, a, b);
+                if (a != null && got.equals(want) && !got.equals("refused")) states += states(r, a, b);
             } catch (IOException e) { }
             rust.forEach(RustSp3::close);
             if (!want.equals("refused")) good++;

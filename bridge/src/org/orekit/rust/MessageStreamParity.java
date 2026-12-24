@@ -356,7 +356,8 @@ public final class MessageStreamParity {
         });
         for (String type : CcsdsParity.TYPES) check("AEM of made-up attitudes as AEM with " + type, type.contains("ANGVEL") ? 0 : n / 20, () -> repeat(n / 5, () -> attitudes(aem(one(List.of(CcsdsParity.TYPES))), aem(type))));
         if (System.getProperty("trace") != null) reasons.forEach((why, times) -> System.out.println(times + " " + why));
-        speed();
+        // the messages have different lengths otherwise
+        if (failed == 0) speed();
         System.out.println(failed == 0 ? "ALL BYTES IDENTICAL" : failed + " TESTS FAILED");
         System.exit(failed == 0 ? 0 : 1);
     }
