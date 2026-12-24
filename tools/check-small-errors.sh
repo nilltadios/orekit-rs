@@ -430,7 +430,7 @@ m=src/dsst/hansen.rs
 try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs
 try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
-try MeanElements src/math/polynomial.rs "slope * x + value" "T::combine([slope, value], [x, T::constant(1.0)])"
+try MeanElements src/math/polynomial.rs "slope * x + value" "x * (slope + value / x)"
 try MeanElements src/dsst.rs "(x.q * x.q + x.p * x.p).sqrt().atan()" "((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON)).atan()"
 m=src/tle/generation.rs
 try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
@@ -609,13 +609,13 @@ try MeanPartials src/dsst/term.rs "Self { v, ..self }" "Self::constant(v)"
 try MeanPartials src/dsst/osculating.rs "angle.total([v[5], eccentric, true_]" "angle.total([v[5], eccentric, eccentric]"
 f=src/dsst.rs
 try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[i] = (0..6).fold(own[i], |s, k| s + partials.elements[i][k] * y[k]);"
-try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for _ in groups { all.parameters.extend(of(parameters).parameters); }"
+try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
 try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
 try MeanPartials $f "*gm, parameters), central(mu), e.position(*b, moment))); }" "*gm, parameters), T::constant(mu), e.position(*b, moment))); }"
 f=src/dsst/surface.rs
 try MeanPartials $f "|| one - (beta2 + m2 * (h2 + one)))" "|| one - beta2 - m2 * (h2 + one))"
 try MeanPartials $f "|| (x.a * x.b / light.radius).inverse())" "|| T::constant(light.radius) / (x.a * x.b))"
-try MeanPartials $f "|| (n * n * x.a / 2.0).inverse())" "|| T::constant(2.0) / (n * n * x.a))"
+try MeanPartials $f "|| (n * n * x.a / 2.0).inverse())" "|| (n * (n * x.a) / 2.0).inverse())"
 try MeanPartials $f "|| (size.inverse() * self.mu).sqrt() / size)" "|| self.n)"
 try MeanPartials $f "|| x.h * sin + x.k * cos + one)" "|| one + x.h * sin + x.k * cos)"
 try MeanPartials $f "- cc * dd * 2.0 + m4 * k2 * 4.0 - b2 * 4.0)" "+ m4 * k2 * 4.0 - cc * dd * 2.0 - b2 * 4.0)"
@@ -3858,7 +3858,9 @@ CASES="200 distance,closest,direct,separation"
 m=src/events/scene.rs
 try Event $m "date.since(model.tle().epoch) / 60.0" "date.since(model.tle().epoch) * (1.0 / 60.0)"
 CASES="200 node,plane,elevation"
-try Event $m "if (*a, *b) == (from, to) { *t } else { compute() }" "{ let _ = (a, b); *t }"
+try Event $m "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
+                if (*a, *b) == (from, to) { *t } else { compute() }" "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
+                { let _ = (a, b); *t }"
 try Event $m "origin + t.translation" "t.translation"
 CASES="200 apside,node,altitude,extreme"
 try Event $m "if a > 0.0 { 2.0" "if a > 1.0e8 { 2.0"
