@@ -2,7 +2,7 @@
 use super::partials::Along;
 use super::{Action, Event, Forces, State, Variables, Work};
 use crate::attitude::Attitude;
-use crate::forces::Force;
+use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
 use crate::math::fast::{exp, normalize_angle};
 use crate::math::{Rotation, Vector3};
@@ -43,9 +43,14 @@ pub struct Burn {
     /// Rate of change of the mass (kg/s), not positive.
     flow: f64,
     pub(super) attitude: Attitude,
+    /// See [`Self::in_own_attitude`].
+    pub(super) own: bool,
 }
 
 impl Burn {
+    /// Whether the attitude is that of the satellite itself, which has to be the same law, and not one that replaces it: Orekit rounds the two in different ways in some derivatives.
+    pub fn in_own_attitude(self, own: bool) -> Self { Self { own, ..self } }
+
     /// Burns for `duration` seconds from `date`, or up to `date` if `duration` is negative. `thrust` is in N, the
     /// specific impulse `isp` in s and `direction` in the satellite frame.
     pub fn new(date: Epoch, duration: f64, thrust: f64, isp: f64, direction: Vector3, cost: Cost, attitude: Attitude) -> Self {
@@ -55,7 +60,7 @@ impl Burn {
         let unit = direction.normalize();
         let vector = unit.scale(thrust);
         let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
-        Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude }
+        Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude, own: false }
     }
 
     /// Thrust (N).
@@ -114,6 +119,8 @@ pub enum Trigger {
     Node(Watch),
     /// Closest or farthest point of the orbit; the distance starts to grow at the closest one.
     Apside(Watch),
+    /// Whenever the detector with this number, of those that watch the propagation, would stop it: the impulse comes instead.
+    Detector(usize),
 }
 
 /// How to look for a crossing.
@@ -135,12 +142,14 @@ pub struct Impulse {
     pub isp: f64,
     pub cost: Cost,
     pub attitude: Attitude,
+    /// Whether that is the attitude of the satellite itself, which Orekit takes as it comes with its rate; another one replaces it for the impulse.
+    pub own: bool,
 }
 
 impl Impulse {
     fn event(&self) -> Event {
         match self.trigger {
-            Trigger::Date(_) => Event { max_check: 1.0e10, threshold: THRESHOLD, max_calls: 100, action: Action::ResetDerivatives },
+            Trigger::Date(_) | Trigger::Detector(_) => Event { max_check: 1.0e10, threshold: THRESHOLD, max_calls: 100, action: Action::ResetDerivatives },
             Trigger::Node(w) | Trigger::Apside(w) => Event { max_check: w.max_check, threshold: w.threshold, max_calls: w.max_calls,
                 action: w.increasing.map_or(Action::ResetDerivatives, |increasing| Action::ResetWhen { increasing }) },
         }
@@ -166,11 +175,16 @@ impl Maneuvers<'_> {
     pub(super) fn burn_switch(&self, i: usize, date: Epoch) -> f64 { self.burns[i].inside(date) }
     pub(super) fn burn_check(&self, i: usize, date: Epoch, forward: bool) -> f64 { self.burns[i].max_check(date, forward) }
 
+    /// The impulse that takes the place of a stop by detector `k`.
+    pub(super) fn prompted(&self, k: usize) -> Option<usize> { self.impulses.iter().position(|i| i.trigger == Trigger::Detector(k)) }
+
     /// Zero when impulse `i` is due; `y` is Cartesian.
     pub(super) fn impulse_switch(&self, i: usize, date: Epoch, y: &State) -> f64 {
         match self.impulses[i].trigger {
             Trigger::Date(d) => date.since(d),
             Trigger::Node(_) => y[2],
+            // the detector finds it
+            Trigger::Detector(_) => 1.0,
             Trigger::Apside(_) => Vector3::new(y[0], y[1], y[2]).dot(Vector3::new(y[3], y[4], y[5])),
         }
     }
@@ -190,12 +204,28 @@ impl Forces<'_> {
         for (i, burn) in m.burns.iter().enumerate() {
             if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
             let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-            let mut to_earth = Rotation::IDENTITY;
-            let q = burn.attitude.rotation(p, v, || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth });
+            let (mut to_earth, whole) = (Rotation::IDENTITY, burn.own && work.with_rate);
+            let turn = || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth };
+            let q = match &self.seen {
+                _ if whole => self.attitude(&burn.attitude, true, date, [p, v], m.earth, work),
+                None => burn.attitude.rotation(p, v, turn),
+                Some(seen) => seen.rotation(&burn.attitude, date, p, v, turn),
+            };
             a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
-            along.thrust(i, burn, [p, v], y[6], to_earth);
+            along.thrust(i, burn, &Satellite { date, p, v, mass: y[6], attitude: q, seen: self.seen.as_ref() }, to_earth);
         }
         a
+    }
+
+    /// Rotation from the frame of a state to the satellite, computed together with its rate or alone.
+    pub(super) fn attitude(&self, law: &Attitude, with_rate: bool, date: Epoch, [p, v]: [Vector3; 2], earth: &Earth, work: &mut Work) -> Rotation {
+        if !with_rate {
+            let to_earth = || self.to_earth_fixed(earth, date, work).rotation;
+            return match &self.seen { None => law.rotation(p, v, to_earth), Some(seen) => seen.rotation(law, date, p, v, to_earth) };
+        }
+        let centre = if matches!(law, Attitude::Centre(_)) { self.to_earth_fixed(earth, date, work).rotation } else { Rotation::IDENTITY };
+        let ways: [&dyn Fn() -> Rotation; 2] = [&|| earth.turning_to_itrf(false, date).now(), &|| centre];
+        match &self.seen { None => law.rotation_with_rate(p, v, ways), Some(seen) => seen.rotation_with_rate(law, date, p, v, ways) }
     }
 
     /// Rate of change of the mass (kg/s).
@@ -216,7 +246,7 @@ impl Forces<'_> {
         let impulse = &m.impulses[i];
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
-        let q = impulse.attitude.rotation(p, v, || self.to_earth_fixed(m.earth, date, work).rotation);
+        let q = self.attitude(&impulse.attitude, impulse.own, date, [p, v], m.earth, work);
         let (delta_v, sign) = if forward { (impulse.delta_v, 1.0) } else { (-impulse.delta_v, -1.0) };
         let v = v + q.apply_inverse(delta_v);
         let mass = mass * exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp));

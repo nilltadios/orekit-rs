@@ -240,7 +240,7 @@ pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<
     let (Some(first), Some(last)) = (starts().min(), starts().max()) else { return hand_over(Vec::new(), count) };
     let (orbits, tables) = (unsafe { watcher.others.orbits() }, grids(fast != 0, first, last));
     let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &tables, &orbits) }) else { return std::ptr::null_mut() };
-    let mut reader = Reader::new(code, scene.ellipsoid);
+    let mut reader = Reader::new(code, scene.ellipsoid).with(scene.ephemeris);
     let (mut watches, mut owned) = (Vec::new(), Vec::with_capacity(n));
     for _ in 0..n {
         let Some(own) = reader.list(|r| Some(Watch { detector: r.detector()?, effect: r.effect(scene.ellipsoid)? })) else { return std::ptr::null_mut() };

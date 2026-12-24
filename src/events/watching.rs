@@ -3,7 +3,7 @@ use super::live::Live;
 use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector};
 use crate::math::Vector3;
-use crate::propagation::{Action, Event, State};
+use crate::propagation::{Action, Event, Seen, State};
 use crate::time::Epoch;
 use std::cell::Cell;
 
@@ -18,6 +18,8 @@ pub struct Watching<'a> {
     /// Whether the detectors themselves increased then; filters can tell their handlers otherwise.
     pub(crate) increased: Vec<bool>,
     mu: f64, start: Epoch, forward: bool,
+    /// The frame of the states, and what gives the attitude if there is no central body.
+    own: Frame, seen: Option<Seen<'a>>,
     /// Whether the latest event stops the propagation.
     stopping: bool,
     live: Vec<Live<'a>>,
@@ -34,12 +36,26 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, stopping: false, live: Vec::new(),
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, stopping: false, live: Vec::new(),
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None) })
     }
 
+    /// Prepares for a satellite without a central body in another frame.
+    pub(crate) fn within(&mut self, seen: Seen<'a>) -> Result<(), &'static str> {
+        self.own = seen.own();
+        if self.own != Frame::Gcrf {
+            if self.scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
+            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("the extrema of latitude and longitude need GCRF"); }
+            self.rough = None;
+        }
+        if !seen.fits(&self.scene.attitude) { return Err("the attitude does not fit its frame"); }
+        self.seen = Some(seen);
+        Ok(())
+    }
+
     pub(crate) fn begin(&mut self, mu: f64, start: Epoch, forward: bool) {
-        (self.mu, self.start, self.forward, self.stopping) = (mu, start, forward, false);
+        // without an orbit no interval depends on its period
+        (self.mu, self.start, self.forward, self.stopping) = (if self.seen.is_some() { f64::NAN } else { mu }, start, forward, false);
         self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
         self.found.clear();
         self.increased.clear();
@@ -65,7 +81,7 @@ impl<'a> Watching<'a> {
         });
         let at = Place { p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), a, orbit: None, paired: None };
         let (scene, broken) = rough.map_or((self.scene, &self.broken), |scene| (scene, &self.ignored));
-        (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: Frame::Gcrf, mu: self.mu, at, facing: None, whole: None, frozen: false, rough: rough.is_some(), broken }, &mut self.live)
+        (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: self.own, seen: self.seen.as_ref(), mu: self.mu, at, facing: None, whole: None, frozen: false, rough: rough.is_some(), broken }, &mut self.live)
     }
 
     pub(crate) fn switch(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
@@ -96,6 +112,9 @@ impl<'a> Watching<'a> {
         self.stopping = action == Action::Stop;
         action
     }
+
+    /// After an answer to the latest event that lets the propagation continue anyway.
+    pub(crate) fn go_on(&mut self) { self.stopping = false; }
 
     /// After a change of the forces or the state.
     pub(crate) fn restart(&mut self) { for l in &mut self.live { l.restart(); } }

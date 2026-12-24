@@ -66,8 +66,9 @@ public final class EventParity {
     /** How satellites move. */
     enum Motion { TLE, KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, NUMERICAL }
 
-    /** One satellite on both sides. */
-    record Satellite(Motion motion, TLE tle, KeplerianOrbit orbit) {
+    /** One satellite on both sides; {@code in} is the frame of a motion without a central body, or null. */
+    record Satellite(Motion motion, TLE tle, KeplerianOrbit orbit, LocalFramesParity.Pair in) {
+        Satellite(Motion motion, TLE tle, KeplerianOrbit orbit) { this(motion, tle, orbit, null); }
         AbstractAnalyticalPropagator java(AttitudeProvider law) {
             double[] c = AnalyticalParity.C;
             return switch (motion) {
@@ -78,7 +79,7 @@ public final class EventParity {
                 case NUMERICAL -> throw new IllegalStateException();
             };
         }
-        org.orekit.frames.Frame frame() { return motion == Motion.TLE ? teme : gcrf; }
+        org.orekit.frames.Frame frame() { return in != null ? in.orekit() : motion == Motion.TLE ? teme : gcrf; }
     }
 
     /** Several satellites of one kind for Rust. */
@@ -138,8 +139,20 @@ public final class EventParity {
 
     record Looked(org.orekit.frames.Frame java, RustEvents.Frame rust) { }
 
+    /** Those of other bodies, for motion without a central one. */
+    static final java.util.function.Supplier<List<LocalFramesParity.Pair>> FRAMES = new java.util.function.Supplier<>() {
+        private List<LocalFramesParity.Pair> all;
+        @Override public synchronized List<LocalFramesParity.Pair> get() {
+            try { return all == null ? all = FreeMotionParity.frames() : all; } catch (Exception e) { throw new IllegalStateException(e); }
+        }
+    };
+
     static Looked frame(World w, boolean inertial) {
         IERSConventions c = IERSConventions.IERS_2010;
+        if (w.satellite.in != null && w.r.nextInt(3) == 0) {
+            var f = FRAMES.get().get(w.r.nextInt(FRAMES.get().size()));
+            return new Looked(f.orekit(), RustEvents.Frame.of(f.rust()));
+        }
         return switch (w.r.nextInt(inertial ? 5 : 9)) {
             case 0 -> new Looked(w.satellite.frame(), RustEvents.Frame.OWN);
             case 1 -> new Looked(gcrf, RustEvents.Frame.GCRF);
@@ -412,8 +425,10 @@ public final class EventParity {
 
     /** One that the motion of the satellite allows. */
     static String pick(World w, List<String> names) {
-        while (true) { String name = names.get(w.r.nextInt(names.size())); if (shifts(w.satellite.motion) || !name.equals("position angle")) return name; }
+        while (true) { String name = names.get(w.r.nextInt(names.size())); if ((shifts(w.satellite.motion) || !name.equals("position angle")) && allowed(w.satellite, name)) return name; }
     }
+    /** The port has the extrema of latitude and longitude in GCRF and TEME only. */
+    static boolean allowed(Satellite s, String name) { return s.in == null || s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude"); }
     /** Whether Rust can shift states of this motion, which Orekit does with the accelerations of the models. */
     static boolean shifts(Motion m) { return m == Motion.TLE || m == Motion.KEPLER; }
     /** A shifted attitude is not ported. */

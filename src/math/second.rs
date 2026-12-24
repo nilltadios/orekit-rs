@@ -87,6 +87,7 @@ impl Timed for Second {
 }
 
 impl Real for Second {
+    const VARIES: bool = true;
     fn constant(v: f64) -> Self { Self { v, d: 0.0, dd: 0.0 } }
     fn combine3([a, b, c]: [Self; 3], [x, y, z]: [Self; 3]) -> Self {
         Self {

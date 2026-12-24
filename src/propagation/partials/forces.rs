@@ -31,7 +31,7 @@ pub(crate) trait Along {
     fn relativity(&mut self, _p: Vector3, _v: Vector3, _gm: f64) {}
     fn sunlight(&mut self, _light: &Sunlight, _p: Vector3, _sun: Vector3, _q: Rotation, _mass: f64) {}
     /// Thrust of burn number `i`; `to_earth` leads to the Earth-fixed frame, if its attitude depends on that.
-    fn thrust(&mut self, _i: usize, _burn: &Burn, _state: [Vector3; 2], _mass: f64, _to_earth: Rotation) {}
+    fn thrust(&mut self, _i: usize, _burn: &Burn, _s: &Satellite, _to_earth: Rotation) {}
     /// Less common force number `i` on a satellite with this attitude. An engine burns.
     fn more(&mut self, _i: usize, _force: &Force, _s: &Satellite, _attitude: &Attitude, _ground: &Ground, _seasons: &mut Seasons) {}
     /// Attraction of the central body.
@@ -60,11 +60,18 @@ pub(super) struct Partials<'a> {
     pub unturned: bool,
     /// Whether Orekit has derivatives by the mass too, as in orbit determination.
     pub with_mass: bool,
+    /// Whether attitudes are found with their rates, as Orekit does for derivatives by the date of the start.
+    pub whole: bool,
+    /// Whether a satellite was found inside a body that hides the Sun, or an engine's attitude has no derivatives there, which ends a propagation in Orekit.
+    pub inside: bool,
     work: HessianWork,
 }
 
 impl<'a> Partials<'a> {
-    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], epoch: [0.0; 3], unturned, with_mass: false, work: HessianWork::default() } }
+    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], epoch: [0.0; 3], unturned, with_mass: false, whole: parameters.contains(&Parameter::Epoch), inside: false, work: HessianWork::default() } }
+
+    /// With the rates of attitudes.
+    pub fn whole(self) -> Self { Self { whole: true, ..self } }
 
     pub fn reset(&mut self) {
         self.factor = [[0.0; 6]; 3];
@@ -86,10 +93,10 @@ impl<'a> Partials<'a> {
     }
 
     fn add_varied<const N: usize>(&mut self, force: usize, model: &Force, s: &Satellite, law: &Attitude, ground: &Ground, seasons: &mut Seasons) {
-        let whole = self.parameters.contains(&Parameter::Epoch);
-        let attitude = if model.oriented() { pointing::attitude(law, s.p, s.v, ground.spin.rotation, whole) } else { [Gradient::ZERO; 4] };
+        let attitude = if model.oriented() { pointing::turning(law, s, ground.spin.rotation, self.whole) } else { [Gradient::ZERO; 4] };
         let x = Varied::<N> { at: s, p: Triple::variables(0, s.p), v: Triple::variables(3, s.v), attitude, parameters: self.parameters, force, with_mass: self.with_mass };
         let Some(Triple(a)) = model.varied(&x, ground, seasons) else { return };
+        self.inside |= s.seen.is_some_and(|seen| a[0].v.is_nan() && model.ends_inside() || model.law().is_some_and(|law| seen.over_pole(law, s.p)));
         for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
         for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }
         if let Force::Engine(e) = model {
@@ -194,10 +201,12 @@ impl Along for Partials<'_> {
         });
     }
 
-    fn thrust(&mut self, i: usize, burn: &Burn, [p, v]: [Vector3; 2], mass: f64, to_earth: Rotation) {
+    fn thrust(&mut self, i: usize, burn: &Burn, s: &Satellite, to_earth: Rotation) {
+        self.inside |= s.seen.is_some_and(|seen| seen.over_pole(&burn.attitude, s.p));
+        let mass = s.mass;
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
-        let rotation = pointing::attitude(&burn.attitude, p, v, to_earth, false);
+        let rotation = pointing::turning(&burn.attitude, s, to_earth, self.whole && burn.own);
         if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), Parameter::Thrust(i)); }
         let direction = vector.normalize().rotate_back(rotation);
         self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), Parameter::Thrust(i));

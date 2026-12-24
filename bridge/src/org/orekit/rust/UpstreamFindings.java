@@ -2773,6 +2773,40 @@ public final class UpstreamFindings {
         return p;
     }
 
+    /** F272 and F273. */
+    static void freeMotionWithDetectorsAndForces() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        CelestialBody earth = CelestialBodyFactory.getEarth(), moon = CelestialBodyFactory.getMoon();
+        Frame around = moon.getInertiallyOrientedFrame();
+        var state = new SpacecraftState(new AbsolutePVCoordinates(around, date, new PVCoordinates(new Vector3D(3e6, 1e5, 2e5), new Vector3D(-50, 1200, 300))));
+        var flat = new SpacecraftState(new AbsolutePVCoordinates(around, date, new PVCoordinates(new Vector3D(3e6, 1e5, 0), new Vector3D(-50, 1200, 0))));
+        var detectors = new LinkedHashMap<String, EventDetector>();
+        detectors.put("an AlignmentDetector for the Earth", new org.orekit.propagation.events.AlignmentDetector(60, 1e-6, earth, 0.5).withHandler(new ContinueOnEvent()));
+        detectors.put("an AlignmentDetector for the Moon", new org.orekit.propagation.events.AlignmentDetector(60, 1e-6, moon, 0.5).withHandler(new ContinueOnEvent()));
+        detectors.put("a NodeDetector in the plane of the motion", new org.orekit.propagation.events.NodeDetector(around).withHandler(new ContinueOnEvent()));
+        for (var detector : detectors.entrySet()) {
+            var p = withoutCenter(around, new SingleBodyAbsoluteAttraction(moon));
+            p.setInitialState(detector.getKey().startsWith("a Node") ? flat : state);
+            p.addEventDetector(detector.getValue());
+            Thread run = new Thread(() -> p.propagate(date.shiftedBy(600)));
+            run.setDaemon(true);
+            run.start();
+            run.join(5000);
+            System.out.println("F272 600 s around the Moon with " + detector.getKey() + ": " + (run.isAlive() ? "still running after 5 s" : "finished"));
+        }
+
+        for (boolean own : new boolean[] {false, true}) for (boolean derivatives : new boolean[] {false, true}) {
+            var law = own ? new FrameAlignedProvider(around) : null;
+            var push = new org.orekit.forces.empirical.ParametricAcceleration(Vector3D.PLUS_I, law, new org.orekit.forces.empirical.PolynomialAccelerationModel("push", date, 0));
+            var p = withoutCenter(around, new SingleBodyAbsoluteAttraction(moon), push);
+            p.setInitialState(derivatives ? new EpochDerivativesEquations("derivatives", p).setInitialJacobians(state) : state);
+            String said = "works";
+            try { p.propagate(date.shiftedBy(600)); }
+            catch (org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalStateException e) { said = e.getMessage(); }
+            System.out.println("F273 ParametricAcceleration " + (own ? "with an attitude of its own" : "in the attitude of the spacecraft") + ", " + (derivatives ? "with" : "without") + " derivatives: " + said);
+        }
+    }
+
     static void geometry() {
         Vector3D x = Vector3D.PLUS_I, y = Vector3D.PLUS_J, z = Vector3D.PLUS_K;
         var trigger = org.orekit.propagation.events.VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV;
@@ -3758,6 +3792,7 @@ public final class UpstreamFindings {
         // last, because they can leave threads running
         movingFrames();
         freeMotion();
+        freeMotionWithDetectorsAndForces();
         geometry();
         attitudes();
         gnssFiles();

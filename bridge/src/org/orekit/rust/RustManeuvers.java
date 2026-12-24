@@ -27,15 +27,17 @@ public final class RustManeuvers {
          * The counterpart of an Orekit law: FrameAlignedProvider with a frame that does not turn, LofOffset with a LOFType,
          * NadirPointing or BodyCenterPointing. The last two take the size of the Earth from the settings of the propagation.
          */
-        public static Law of(AttitudeProvider law) {
-            Frame gcrf = FramesFactory.getGCRF();
+        public static Law of(AttitudeProvider law) { return of(law, FramesFactory.getGCRF()); }
+
+        /** The same for laws that are given in another frame, for motion without a central body. */
+        public static Law of(AttitudeProvider law, Frame frame) {
             switch (law) {
                 case FrameAlignedProvider f -> {
-                    Rotation q = f.getAttitudeRotation(null, AbsoluteDate.J2000_EPOCH, gcrf), later = f.getAttitudeRotation(null, AbsoluteDate.J2000_EPOCH.shiftedBy(1e7), gcrf);
+                    Rotation q = f.getAttitudeRotation(null, AbsoluteDate.J2000_EPOCH, frame), later = f.getAttitudeRotation(null, AbsoluteDate.J2000_EPOCH.shiftedBy(1e7), frame);
                     if (Rotation.distance(q, later) != 0) throw new IllegalArgumentException("this frame turns");
                     return new Law(0, q);
                 }
-                case LofOffset l when l.getInertialFrame() == gcrf && l.getLof() instanceof LOFType type -> {
+                case LofOffset l when l.getInertialFrame() == frame && l.getLof() instanceof LOFType type -> {
                     LOFType same = switch (type) {
                         case LVLH, LVLH_INERTIAL -> LOFType.QSW;
                         case VVLH, VVLH_INERTIAL -> LOFType.LVLH_CCSDS;
@@ -55,26 +57,34 @@ public final class RustManeuvers {
 
     /** One manoeuvre, made by the methods below. Burns act after all other forces, in the order given. */
     public record Maneuver(int kind, AbsoluteDate date, double duration, Vector3D vector, double thrust, double isp, Law law, Control3DVectorCostType cost,
-        double maxCheck, double threshold, Crossing crossing) {
+        double maxCheck, double threshold, Crossing crossing, boolean own) {
         /** Constant thrust (N) in a direction of the satellite frame. */
         public static Maneuver burn(AbsoluteDate date, double duration, double thrust, double isp, Vector3D direction, Law law, Control3DVectorCostType cost) {
             if (!(thrust >= 0 && isp > 0)) throw new IllegalArgumentException("thrust or specific impulse out of range");
-            return new Maneuver(0, date, duration, direction, thrust, isp, law, cost, 0, 0, Crossing.ALL);
+            return new Maneuver(0, date, duration, direction, thrust, isp, law, cost, 0, 0, Crossing.ALL, false);
         }
 
         /** Change of velocity (m/s) in the satellite frame at a date. */
         public static Maneuver impulse(AbsoluteDate date, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(1, date, 0, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL);
+            return new Maneuver(1, date, 0, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false);
         }
 
         /** The same at the nodes in GCRF, with the settings of the event search (s). */
         public static Maneuver atNodes(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing);
+            return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false);
         }
+
+        /** The same whenever the detector with this number, of those that watch the propagation, would stop it; the propagation then goes on. */
+        public static Maneuver atEvents(int detector, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(4, AbsoluteDate.J2000_EPOCH, detector, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false);
+        }
+
+        /** The same burn or impulse in the attitude of the satellite itself, which has to be this law, and not in one that replaces it: Orekit rounds the two in different ways. */
+        public Maneuver inOwnAttitude() { return new Maneuver(kind, date, duration, vector, thrust, isp, law, cost, maxCheck, threshold, crossing, true); }
 
         /** The same at the apsides. */
         public static Maneuver atApsides(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(3, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing);
+            return new Maneuver(3, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false);
         }
     }
 
@@ -112,7 +122,7 @@ public final class RustManeuvers {
         o.set(JAVA_LONG, 16, m.date.getAttoSeconds());
         double[] numbers = {m.duration, m.vector.getX(), m.vector.getY(), m.vector.getZ(), m.thrust, m.isp, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), m.maxCheck, m.threshold};
         MemorySegment.copy(numbers, 0, o, JAVA_DOUBLE, 24, numbers.length);
-        int[] flags = {100, m.kind, m.crossing.ordinal(), m.law.id, m.cost.ordinal()};
+        int[] flags = {100, m.kind, m.crossing.ordinal(), m.law.id, m.cost.ordinal(), m.own ? 1 : 0};
         MemorySegment.copy(flags, 0, o, JAVA_INT, 120, flags.length);
     }
 

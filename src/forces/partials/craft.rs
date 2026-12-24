@@ -1,7 +1,6 @@
 //! Derivatives of what light and air do to a satellite.
 use super::super::craft::{Craft, Facing, Hull, Panels, Surface};
 use super::{plus, Varied};
-use crate::bodies::Moment;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::propagation::Parameter::{self, Absorption, DragCoefficient, DragFactor, LightFactor, ReflectionCoefficient};
@@ -9,7 +8,7 @@ use crate::propagation::Parameter::{self, Absorption, DragCoefficient, DragFacto
 impl Facing<'_> {
     fn varied<const N: usize>(&self, x: &Varied<N>) -> Triple<Gradient<N>> {
         let Self::At { axis, body, ephemeris } = self else { return self.normal(x.at).into() };
-        let to_body = Triple::from(ephemeris.position(*body, Moment::new(x.at.date))) - x.p;
+        let to_body = Triple::from(x.at.body(ephemeris, *body)) - x.p;
         let target = to_body.normalize().rotate(x.attitude);
         let d = target.dot((*axis).into());
         let f = -plus(d * d, -1.0);

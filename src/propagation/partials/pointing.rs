@@ -2,6 +2,7 @@
 //! two differ in the last bits.
 use crate::attitude::{towards, Attitude};
 use crate::ellipsoid::Ellipsoid;
+use crate::forces::Satellite;
 use crate::math::fast::{atan, scalb, sin_cos};
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
@@ -15,12 +16,7 @@ pub(crate) fn attitude<const N: usize>(law: &Attitude, p: Vector3, v: Vector3, t
     let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));
     match law {
         Attitude::Local(axes, offset) => {
-            let local = axes.quaternion(p.0, v.0);
-            let at = |of: &dyn Fn(Gradient<N>) -> f64| { let [a, b, c, d] = local.map(of); offset.compose(Rotation::new(a, b, c, d), Convention::VectorOperator) };
-            let value = at(&|g| g.v);
-            let d: [Rotation; N] = from_fn(|i| at(&|g| g.d[i]));
-            let part = |of: fn(&Rotation) -> f64| Gradient { v: of(&value), d: from_fn(|i| of(&d[i])) };
-            [part(|q| q.q0), part(|q| q.q1), part(|q| q.q2), part(|q| q.q3)]
+            quaternion_of(axes.quaternion(p.0, v.0), |q| offset.compose(q, Convention::VectorOperator))
         }
         Attitude::Fixed(q) => [q.q0, q.q1, q.q2, q.q3].map(Gradient::constant),
         Attitude::Nadir(earth) => quaternion(earth, true, p, v, to_earth, moving),
@@ -28,13 +24,36 @@ pub(crate) fn attitude<const N: usize>(law: &Attitude, p: Vector3, v: Vector3, t
     }
 }
 
+/// The same for a satellite that may move without a central body; it leads from the frame of its state.
+pub(crate) fn turning<const N: usize>(law: &Attitude, s: &Satellite, to_earth: Rotation, moving: bool) -> [Gradient<N>; 4] {
+    match s.seen { None => attitude(law, s.p, s.v, to_earth, moving), Some(seen) => seen.varied(law, s.date, s.p, s.v, to_earth, moving) }
+}
+
+/// What a constant rotation makes of a quaternion that varies.
+pub(crate) fn quaternion_of<const N: usize>(q: [Gradient<N>; 4], turn: impl Fn(Rotation) -> Rotation) -> [Gradient<N>; 4] {
+    let at = |of: &dyn Fn(Gradient<N>) -> f64| { let [a, b, c, d] = q.map(of); turn(Rotation::new(a, b, c, d)) };
+    let value = at(&|g| g.v);
+    let d: [Rotation; N] = from_fn(|i| at(&|g| g.d[i]));
+    let part = |of: fn(&Rotation) -> f64| Gradient { v: of(&value), d: from_fn(|i| of(&d[i])) };
+    [part(|q| q.q0), part(|q| q.q1), part(|q| q.q2), part(|q| q.q3)]
+}
+
+/// Quaternion of [`Attitude::Centre`] as Orekit finds it without an orbit: it takes the position in GCRF for the Earth-fixed one (F233).
+pub(crate) fn centre_unturned<const N: usize>(earth: &Ellipsoid, p: Vector3, v: Vector3, q: Rotation) -> [Gradient<N>; 4] {
+    let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));
+    towards(Gradient::moved(central(earth, p), |u| q.apply_inverse(u), |u| q.apply_inverse(u)), p, v, false)
+}
+
+/// Point of the ellipsoid towards the centre from an Earth-fixed one.
+fn central<const N: usize>(earth: &Ellipsoid, fixed: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
+    let ([x, y, z], a) = (fixed.0, earth.radius);
+    fixed.scale(Triple([x / a, y / a, z / (a * (1.0 - earth.flattening))]).norm().inverse())
+}
+
 /// Quaternion of [`Attitude::Nadir`] or else `Centre`; `q` leads to the Earth-fixed frame.
 fn quaternion<const N: usize>(earth: &Ellipsoid, nadir: bool, p: Triple<Gradient<N>>, v: Triple<Gradient<N>>, q: Rotation, moving: bool) -> [Gradient<N>; 4] {
     let fixed = Gradient::moved(p, |u| q.apply(u), |u| q.apply(u));
-    let target = if nadir { below(earth, fixed, moving) } else {
-        let ([x, y, z], a) = (fixed.0, earth.radius);
-        fixed.scale(Triple([x / a, y / a, z / (a * (1.0 - earth.flattening))]).norm().inverse())
-    };
+    let target = if nadir { below(earth, fixed, moving) } else { central(earth, fixed) };
     towards(Gradient::moved(target, |u| q.apply_inverse(u), |u| q.apply_inverse(u)), p, v, moving)
 }
 

@@ -160,16 +160,16 @@ impl Measure {
                 let a: Angles = Sunlight::hidden(body, *radius, p.into(), s.object(light, *by).into());
                 // Orekit refuses points inside the body and those that are not numbers
                 let g = (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin;
-                if g.is_nan() || p.x.is_nan() { s.fail() } else { g }
+                if p.x.is_nan() { s.fail() } else { s.known(g) }
             }
             Self::Cylinder { sun, radius } => {
                 let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.at.p);
                 let along = p.dot(sun);
-                if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 }
+                s.known(if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 })
             }
             Self::Beta { sun, frame, limit } => {
                 let (p, v) = s.position_velocity(*frame);
-                limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v)))
+                s.known(limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v))))
             }
             Self::Alignment { with, angle } => {
                 let (p, v) = s.at.motion();
@@ -180,11 +180,12 @@ impl Measure {
                 let q = s.object(with, Frame::Own);
                 let beta = atan2(q.dot(y), q.dot(x));
                 let (low, high) = (-PI - beta, PI - beta);
-                if beta < low { low } else if beta < high { beta } else { high }
+                // a motion straight up or down has no plane
+                s.known(if beta < low { low } else if beta < high { beta } else { high })
             }
             Self::Separation { beacon, observer, angle } => {
                 let (b, o) = (s.object(beacon, Frame::Own), s.object(observer, Frame::Own));
-                (s.at.p - o).angle(b - o) - angle
+                s.known((s.at.p - o).angle(b - o) - angle)
             }
             Self::SeparationSeen { objects: [a, b], angle } =>
                 (s.object(a, Frame::Own) - s.at.p).angle(s.object(b, Frame::Own) - s.at.p) - angle,

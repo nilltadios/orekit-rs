@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -86,6 +86,30 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
+  [[ $test == FreeManeuver ]] && cases=600
+  [[ $test == FreeForce ]] && cases=120
+  # a second body in front of the first one that already hides part of the Sun, seen from another frame
+  [[ $test == FreeForce && $3 =~ \&to|body\.into ]] && cases="400 4 sunlight-with-other-bodies"
+  # or a body that is touched only between the points of a step
+  [[ $test == FreeForce && $2 =~ work\.inside ]] && cases="100 0 sunlight-with-other-bodies"
+  # a start exactly on a node that switches an engine
+  [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
+  # a first trial step that ends inside the Earth, and a point of an arc at which the satellite moves straight away from the centre
+  [[ $test == FreeForce && $2 =~ ddy ]] && cases="200 0"
+  [[ $test == FreeEvent ]] && cases=400
+  # speeds of bodies, and attitudes in other frames than that of the motion
+  [[ $test == FreeEvent && $2 =~ state_in ]] && cases="1600 0 closest-approach"
+  [[ $test == FreeEvent && $2 =~ frozen ]] && cases="1600 0 field-of-view,footprint"
+  [[ $test == FreePartials ]] && cases=480
+  # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
+  [[ $test == FreePartials && ($2 =~ burn\.own\ \&\& || $2 =~ p\.y\ ==) ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  # a plane to stop at beside the edge of a shadow
+  [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
+  # attitudes along the equator of a body
+  [[ $test == FreePartials && $2 =~ if\ moving ]] && cases="480 1"
+  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
+  [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
+  [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -105,7 +129,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
+  elif compare $test "$cases"; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
@@ -618,7 +642,7 @@ m=src/propagation/partials/forces.rs
 try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
 try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
 m=src/propagation/partials/forces.rs
-try ForcePartials $m "let whole = self.parameters.contains(&Parameter::Epoch);" "let whole = true;"
+try ForcePartials $m "whole: parameters.contains(&Parameter::Epoch)," "whole: true,"
 try ForcePartials $m "(1.0 / mass) * light.area * light.reflection" "(1.0 / mass) * (light.area * light.reflection)"
 m=src/propagation/partials/pointing.rs
 try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
@@ -658,7 +682,7 @@ try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
 try ForceEstimation $m "(x.mass() * 2.0)" "Gradient::constant(x.at.mass * 2.0)"
 try ForceEstimation $m "force.scale(x.mass().inverse())" "force.scale(Gradient::constant(1.0 / x.at.mass))"
 m=src/propagation/partials/mod.rs
-try ForcePartials $m "v: v.scale(coasting(p, v, self.forces.mu))" "v"
+try ForcePartials $m "v.scale(coasting(p, v, self.forces.mu))" "v"
 try ForcePartials $m "self.work.with_rate = true;" ""
 try ForcePartials src/math/gradient.rs "Self::from(spin.rate).0, time" "Self::from(-spin.rate).0, time"
 try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
@@ -998,7 +1022,7 @@ try FreeMotion $m "if mu > 0.0 {" "if mu >= 0.0 && p.x > 0.0 {"
 try FreeMotion $m "a.d[0] * velocity.x + a.d[1] * velocity.y + a.d[2] * velocity.z" "a.d[0] * velocity.x + (a.d[1] * velocity.y + a.d[2] * velocity.z)"
 try FreeMotion $m "{ 1.0 } else { -0.0 });" "{ 1.0 } else { 0.0 });"
 try FreeMotion src/propagation/mod.rs "dot(plane.normal.normalize())" "dot(plane.normal)"
-try FreeMotion src/propagation/partials/mod.rs "if self.free.is_some() { return None; }" ""
+try FreeMotion src/propagation/partials/mod.rs "Source::Sunlight(_) if free => None," ""
 try FreeMotion src/propagation/partials/forces.rs "if self.unturned { Rotation::IDENTITY } else { q }" "q"
 m=src/propagation/free/shooting.rs
 try FreeMotion $m "const MASS: f64 = 1000.0;" "const MASS: f64 = 1000.1;"
@@ -1007,6 +1031,91 @@ try FreeMotion $m "if dated[i + 1] { out[row][date] = 1.0; }" ""
 try FreeMotion $m "if key >= count" "if key > count"
 try FreeMotion $m "end.y[43 + k] / units[k / 3]" "end.y[43 + k] / units[0]"
 try FreeMotion $m "let units = [speed, speed / self.time];" "let units = [speed, self.length / (self.time * self.time)];"
+m=src/propagation/free/seen.rs
+try FreeManeuver $m "let (place, v) = self.whole(at).position_velocity(p, v);" "let (place, v) = self.ephemeris.transform(self.frame, self.laws, at).position_velocity(p, v);"
+try FreeManeuver $m "q.apply(change.position(p))" "q.apply(place)"
+try FreeManeuver $m "pointing(q.apply_inverse(central(earth, fixed.position(p))), place, v).compose(change.rotation" "pointing(q.apply_inverse(central(earth, q.apply(place))), place, v).compose(change.rotation"
+try FreeManeuver $m "return self.constant::<StaticTransform>(*q, at).rotation;" "return self.ephemeris.static_transform(self.frame, self.laws, at).rotation.compose(*q, Convention::FrameTransform);"
+try FreeManeuver $m "Transform::from(self.constant::<FullTransform>(*q, at)).spin.rotation" "self.constant::<StaticTransform>(*q, at).rotation"
+try FreeManeuver $m "let turn = change.spin.rotation;" "let turn = self.ephemeris.static_transform(self.frame, self.laws, at).rotation;"
+try FreeManeuver $m "fn same(&self) -> bool { self.frame == self.laws }" "fn same(&self) -> bool { true }"
+m=src/propagation/maneuvers.rs
+try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
+try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
+try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
+try FreeManeuver src/propagation/free.rs "steps, &wanted, |i, y, _| output(i, y));
+    if motion.lost() { return Err(Failure::Singular); }" "steps, &wanted, |i, y, _| output(i, y));"
+try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event.max(2) - 2 }"
+m=src/forces/light.rs
+try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
+        let from_sun" "let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
+        let from_sun"
+try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
+        let towards" "let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
+        let towards"
+try FreeForce $m "s.seen.is_some() && sun.norm() < 2.0 * SUN_RADIUS" "s.seen.is_some() && sun == Vector3::ZERO"
+try FreeForce $m "if s.seen.is_some() && sun == Vector3::ZERO" "if false"
+try FreeForce $m "seen_from(&self.frame_from::<T>(all[j].place, s, earth), p)" "seen_from(&to, p)"
+try FreeForce $m "seen.to(BodyFrame::new(Center::Moon, BodyAxes::Fixed), s.date)" "seen.to(BodyFrame::new(Center::Moon, BodyAxes::Icrf), s.date)"
+try FreeForce src/forces/empirical.rs "s.turned(law, earth)" "law.rotation(s.p, s.v, || earth)"
+try FreeForce src/forces/craft.rs "s.body(ephemeris, *body)" "ephemeris.position(*body, crate::bodies::Moment::new(s.date))"
+try FreeForce src/forces/mod.rs "|law| s.turned(law, earth)" "|law| law.rotation(s.p, s.v, || earth)"
+m=src/propagation/mod.rs
+try FreeForce $m "w.within(seen).map_err(|_| Failure::Singular)?;" ""
+try FreeForce $m "s.attitude = if self.seen.is_some() {" "s.attitude = if false {"
+try FreeForce $m "self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt]" "self.free.is_some() { Some((Vector3::combine([1.0, 0.0, 0.5 * dt * dt]"
+try FreeForce $m "self.left_range |= self.work.inside;" ""
+try FreeForce src/forces/light.rs "seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: -self.ephemeris.position(body, Moment::new(s.date)), rotation: Rotation::IDENTITY })" "seen.to(BodyFrame::new(body.into(), BodyAxes::Icrf), s.date)"
+m=src/events/scene.rs
+try FreeEvent $m "e.static_transform(a, b, Moment::new(self.date));" "{ let t = e.transform(a, b, Moment::new(self.date)); StaticTransform { translation: t.translation, rotation: t.spin.rotation } };"
+try FreeEvent $m "_ => self.place(scene, from, Frame::Gcrf).then(&self.place(scene, Frame::Gcrf, to))," "_ => self.place(scene, Frame::Gcrf, to),"
+try FreeEvent $m "e.transform(a, b, Moment::new(self.date)))," "{ let t = e.static_transform(a, b, Moment::new(self.date)); Transform { translation: t.translation, ..still(t.rotation) } }),"
+try FreeEvent $m "Frame::Moon if matches!(self.own, Frame::Of(_)) =>" "Frame::Moon if false =>"
+try FreeEvent $m "offset: t.translation + s.offset" "offset: s.offset"
+try FreeEvent $m "e.transform(frame, BodyFrame::GCRF, Moment::new(self.date)).then(&s)" "{ let t = e.static_transform(frame, BodyFrame::GCRF, Moment::new(self.date)); Transform { translation: t.translation, ..still(t.rotation) } }.then(&s)"
+try FreeEvent $m "return e.position_in((*b).into(), frame, Moment::new(self.date));" "return e.static_transform(BodyFrame::GCRF, frame, Moment::new(self.date)).position(e.position(*b, Moment::new(self.date)));"
+try FreeEvent $m "let [p, v, _] = e.state_in((*b).into(), frame, Moment::new(self.date)); return (p, v);" "let (p, v) = e.position_velocity(*b, Moment::new(self.date)); return from_gcrf().position_velocity(p, v);"
+try FreeEvent $m "Frame::Of(_) => back.compose(self.sky.place(self.scene, Frame::Gcrf, self.own).spin.rotation, Convention::FrameTransform)," "Frame::Of(_) => back,"
+try FreeEvent $m "return if self.frozen { seen" "return if false { seen"
+try FreeEvent $m "if g.is_nan() { self.fail() } else { g }" "g"
+try FreeEvent src/events/watching.rs "if self.seen.is_some() { f64::NAN } else { mu }" "3.986004415e14"
+m=src/propagation/mod.rs
+try FreeEvent $m "        w.go_on();
+" ""
+try FreeEvent $m "Some(Source::Impulse(m, m.prompted(k)?))" "Some(Source::Impulse(m, m.prompted(k)? * 0))"
+m=src/propagation/free/varied.rs
+try FreePartials $m "Attitude::Centre(earth) if self.same() && !moving" "Attitude::Centre(earth) if false"
+try FreePartials $m "|u| q.apply(u + t.translation)" "|u| q.apply(u)"
+try FreePartials $m "(p, v - Triple([" "(p, v + Triple(["
+try FreePartials $m "first.compose(q, Convention::FrameTransform).compose(*offset, Convention::FrameTransform)" "first.compose(q.compose(*offset, Convention::FrameTransform), Convention::FrameTransform)"
+try FreePartials $m "let q = if moving {" "let q = if false {"
+try FreePartials $m "p.x == 0.0 && p.y == 0.0 && self.same()" "false"
+m=src/propagation/partials/forces.rs
+try FreePartials $m "self.whole && burn.own" "self.whole"
+try FreePartials $m "to_earth, self.whole && burn.own)" "to_earth, false)"
+try FreePartials $m "a[0].v.is_nan() && model.ends_inside() ||" ""
+m=src/propagation/partials/mod.rs
+try FreePartials $m "+ watching + plane;" "+ watching;"
+try FreePartials src/propagation/free/shooting.rs "if patches.iter().enumerate().any(" "if false && patches.iter().enumerate().any("
+try FreeForce src/propagation/ode.rs "if ddy.is_nan() { return ddy; }" ""
+try FreePartials $m "v: if free { v } else {" "v: if false { v } else {"
+try FreePartials $m "Source::Sunlight(_) if free => None," ""
+try FreePartials $m "Some(f) => f.derivative_along(date, &y" "Some(_) => forces.derivative_along(date, &y"
+try FreePartials src/propagation/maneuvers.rs "burn.own && work.with_rate" "false"
+try FreePartials src/propagation/free.rs "!(rates && matches!(law, Attitude::Nadir(_)))" "(true || rates)"
+try FreePartials src/bodies/frames.rs "Transform { translation: -p, velocity: -v, ..Transform::IDENTITY } };
+        between(BodyFrame { center: center.parent()" "Transform { translation: -p, ..Transform::IDENTITY } };
+        between(BodyFrame { center: center.parent()"
+m=src/ffi/free.rs
+try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: None, more: more.first(), ..Forces::default() }"
+try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
+m=src/forces/partials/light.rs
+try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" ""
+try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""
+try FreePartials $m "if around_sun(x.at, sun) {" "if false {"
+try FreePartials src/forces/light.rs "if T::VARIES { return Transform::IDENTITY; }" ""
+try FreePartials src/forces/partials/craft.rs "x.at.body(ephemeris, *body)" "ephemeris.position(*body, crate::bodies::Moment::new(x.at.date))"
+try FreePartials src/forces/partials/mod.rs "|law| pointing::turning(law, x.at, earth, false)" "|law| pointing::attitude(law, x.at.p, x.at.v, earth, false)"
 m=src/tides/solid.rs
 try OtherTides $m "if self.conventions == Conventions::Iers1996 { &SOLID_1996 } else { &SOLID }" "&SOLID"
 try OtherTides $m "const FACTOR: f64 = -1.348e-9 / ARC_SECOND;" ""

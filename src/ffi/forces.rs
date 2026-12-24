@@ -195,7 +195,7 @@ impl<'a> Forces<'a> {
     /// The forces on each of `n` satellites.
     fn read(ctx: &'a Context, set: &Settings<'a>, code: &'a [i64], n: usize) -> Option<Vec<More<'a>>> {
         let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
-        let mut reader = Self { code: Reader::new(code, ellipsoid), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
+        let mut reader = Self { code: Reader::new(code, ellipsoid).with(set.ephemeris), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
         let all: Vec<More> = (0..n).map(|_| reader.more(ctx)).collect::<Option<_>>()?;
         reader.code.at_end().then_some(all)
     }
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
     for ((&date, y), out) in epochs.iter().zip(states).zip(out.chunks_exact_mut(forces.len())) {
         let ground = Ground { earth: &ctx.earth, spin: ctx.earth.gcrf_to_itrf(date, None) };
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation) };
+        let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation), seen: None };
         for (force, out) in forces.iter().zip(out) { *out = force.acceleration(&s, &ground, &mut seasons); }
     }
     0
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
     for ((&date, y), out) in epochs.iter().zip(states).zip(out.chunks_exact_mut(size * forces.len())) {
         let ground = Ground { earth: &ctx.earth, spin: ctx.earth.gcrf_to_itrf(date, None) };
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation) };
+        let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation), seen: None };
         for (i, (force, out)) in forces.iter().zip(out.chunks_exact_mut(size)).enumerate() {
             let (state, columns) = of_force(&parameters, i, force, &s, &scene.attitude, &ground, &mut seasons);
             for (o, d) in out.iter_mut().zip(state.as_flattened().iter().chain(columns.as_flattened())) { *o = *d; }

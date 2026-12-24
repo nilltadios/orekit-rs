@@ -50,6 +50,10 @@ public final class RustEvents {
             ITRF = new Frame(RustEvents.code(3)), MOON = new Frame(RustEvents.code(4));
         /** Any other frame of the Earth, by the ordinal of its {@link RustEarthFrames.Name}. */
         public static Frame earth(int id) { return new Frame(RustEvents.code(id + 5)); }
+        /** The frame of any body or two bodies, which needs an ephemeris. */
+        public static Frame of(RustBodyFrames.BodyFrame f) {
+            try (Arena arena = Arena.ofConfined()) { return new Frame(RustEvents.code(-1, f.write(arena).toArray(JAVA_LONG))); }
+        }
     }
 
     /** Something else than the satellite. */
