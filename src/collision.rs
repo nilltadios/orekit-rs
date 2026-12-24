@@ -89,7 +89,8 @@ impl Encounter {
         } else if a - b > 0.0 { FRAC_PI_2 } else { 0.0 };
         let (s, c) = sin_cos(angle);
         let [small, large] = eigenvalues(covariance)?;
-        Some(Self { x: c * x + s * y, y: -s * x + c * y, sigma_x: small.sqrt(), sigma_y: large.sqrt(), radius })
+        // sums that start from zero, as those of matrices
+        Some(Self { x: 0.0 + c * x + s * y, y: 0.0 - s * x + c * y, sigma_x: small.sqrt(), sigma_y: large.sqrt(), radius })
     }
 
     /// `None` where Orekit finds no probability between 0 and 1.

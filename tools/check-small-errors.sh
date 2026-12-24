@@ -3418,4 +3418,124 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
+CASES=
+m=src/geodetic.rs
+try Attitude $m "const THRESHOLD: f64 = 1.0e-4;" "const THRESHOLD: f64 = 1.1e-4;"
+try Attitude $m "let accuracy = 1.0e-14 * a;" "let accuracy = 1.0e-13 * a;"
+try Attitude $m "csncn * 1.5 * (" "csncn * 1.500001 * ("
+try Attitude $m "sn.over(cc).atan().copysign(z.value())" "sn.over(cc).atan()"
+m=src/attitude/sequence.rs
+try Attitude $m "self.later.iter().rev().find(|p| p.0 <= date)" "self.later.iter().rev().find(|p| p.0 < date)"
+try Attitude $m "if date < range[0] => law(laws[0], date)" "if date < range[0] => law(laws[1], date)"
+try Attitude $m "!forward && s.past != s.future { d.measure" "!forward && s.past > s.future { d.measure"
+try Attitude $m "if event.increasing { s.increasing } else { s.decreasing }" "if event.increasing { s.decreasing } else { s.increasing }"
+try Attitude $m "if !wanted || s.past == s.future || line.phase(date)" "if !wanted || line.phase(date)"
+try Attitude $m "line.phase(date) != Phase::Law(if forward { s.past } else { s.future })" "false"
+try Attitude $m "[(self.dates)(s.past, start), (self.dates)(s.future, end)]" "[start, end]"
+try Attitude $m "if forward { [dates[0], end] } else { [start, dates[1]] }" "dates"
+try Attitude $m "range[1].since(range[0]) < s.detector.threshold" "range[1].since(range[0]) <= 0.0"
+try Attitude $m "if s.duration == 0.0 { d.response = Response::Restart; }" "if s.duration == 0.0 { }"
+try Attitude $m "[(start, turn), (end, line.first)]" "[(start, turn), (end, Phase::Law(s.past))]"
+try Attitude $m "!(1..=3).contains(&s.conditions)" "!(1..=4).contains(&s.conditions)"
+m=src/attitude/free.rs
+try Attitude $m "if a1.cross(a2).dot(a3) > 0.0 { n3 } else { -n3 }" "n3"
+try Attitude $m "if sorted[0].0 > sorted[1].0 { sorted = swap12(sorted); }
+        if sorted[1].0" "if sorted[0].0 >= sorted[1].0 { sorted = swap12(sorted); }
+        if sorted[1].0"
+try Attitude $m "if sorted[1].0 > sorted[2].0 { sorted = swap23(sorted); }" "if sorted[1].0 >= sorted[2].0 { sorted = swap23(sorted); }"
+try Attitude $m "separatrix < sorted[1].0" "separatrix <= sorted[1].0"
+try Attitude $m "(i32 * (m2 - energy * i1) / (i1 * i2 * i3)).sqrt()" "(i32 * (m2 - energy * i1) / (i1 * (i2 * i3))).sqrt()"
+try Attitude $m "if clockwise { -rate.z } else { rate.z }" "rate.z"
+try Attitude $m "if rate.x >= 0.0 { -t / time_scale } else { t / time_scale - 0.5 * period }" "if rate.x >= 0.0 { -t / time_scale } else { t / time_scale + 0.5 * period }"
+try Attitude $m "if rate.y >= 0.0 { -t / time_scale } else { t / time_scale }" "-t / time_scale"
+try Attitude $m "min: (1.0e-6 * period).abs()" "min: 1.0e-6 * period"
+try Attitude $m "absolute: [slope * period * 1.0e-13]" "absolute: [(slope * period * 1.0e-13).abs()]"
+try Attitude $m "max: (1.0e-2 * period).abs()" "max: (2.0e-2 * period).abs()"
+try Attitude $m "if self.period > 0.0 { t > s.t1 } else { t < s.t1 }" "t > s.t1"
+try Attitude $m "s1 * t * v.cn * v.dn, s2 * t * -v.sn * v.dn" "s1 * t * -v.sn * v.dn, s2 * t * v.cn * v.dn"
+try Attitude $m "s3 * t * -self.jacobi.m * v.sn * v.cn" "s3 * t * -(self.jacobi.m * v.sn) * v.cn"
+try Attitude $m "(dt / self.period).floor() as i32 as f64" "(dt / self.period).trunc()"
+try Attitude $m "self.slope * dt + (periods * self.per_period + self.integral(dt - periods * self.period))" "self.slope * dt + periods * self.per_period + self.integral(dt - periods * self.period)"
+CASES=60
+m=src/attitude.rs
+try ForcePartials $m "if moving { line } else { sight }.cross(v)" "if moving { sight } else { line }.cross(v)"
+CASES="60 0 NDM"
+m=src/ccsds/ndm.rs
+try Ccsds $m "text.strip_prefix('\\u{feff}').unwrap_or(text)" "text"
+try Ccsds $m "Event::Start { .. } => (depth, text) = (depth + 1, None)," "Event::Start { .. } => depth += 1,"
+CASES="gravity 12"
+m=src/propagation/gravity/hessian.rs
+try Partials $m "g[1] * (yp * yp - xp * xp)" "g[1] * (xp * xp - yp * yp)"
+CASES=
+m=src/attitude/sequence.rs
+try Attitude $m "if date > range[1] => law(laws[1], date)" "if date > range[1] => law(laws[0], date)"
+m=src/frames/realizations.rs
+try EarthFrames $m "let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);" ""
+m=src/lof.rs
+try Lof $m "if m.iter().flatten().any(|c| c.value() == 0.0) {" "if false {"
+m=src/covariance.rs
+try Interpolation $m "momentum.x == 0.0 && momentum.y == 0.0" "momentum.x == 0.0 || momentum.y == 0.0"
+m=src/attitude/free.rs
+try Attitude $m "else if rate.x.abs() >= rate.y.abs() {" "else if rate.x.abs() >= 1.3 * rate.y.abs() {"
+m=src/frames/equinox.rs
+try Ground $m "Dual::constant(t / JULIAN_CENTURY)" "Dual::constant(t * inverse)"
+try Ground $m "rate: teme.apply(tod.rate)" "rate: tod.rate"
+try Ground $m "C.nutation(date, tc, true)" "C.nutation(date, tc, false)"
+m=src/lof.rs
+try Lof $m "let spin = if a == Vector3::ZERO {" "let spin = if a.x == 0.0 {"
+try Lof $m "let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+            let moving" "let at_pole = p.x == 0.0 && p.y == 0.0;
+            let moving"
+try Lof $m "let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+            let moving" "let at_pole = p == v;
+            let moving"
+m=src/refraction.rs
+try Magnetic $m "if x <= middle { tol } else { -tol }" "if x < middle { -tol } else { tol }"
+try Magnetic $m "((v, fv), (w, fw)) = ((w, fw), (u, fu)); }" "((v, fv), (w, fw)) = ((u, fu), (u, fu)); }"
+m=src/orbits/keplerian_partials.rs
+try Elements $m "let ux = 1.0 / (m * m + mu * abs_a).sqrt();" "let ux = 1.0 / (m * m + mu * abs_a).sqrt() * 1.0000000000000002;"
+try Elements $m "[1.0, -e / (1.0 + r / abs_a)]" "[1.0, -e / (r / abs_a + 1.0) * 1.0000000000000004]"
+try Elements $m "[row, row.scale(epsilon * k) - de.scale(s * k / epsilon)]" "[row, row.scale(epsilon * k) - de.scale(s * (k / epsilon))]"
+m=src/math/matrix.rs
+try Attitude $m "/ (x[k] * v[k]);
+        for i in k..y.len()" "/ x[k] / v[k];
+        for i in k..y.len()"
+m=src/frames/dual.rs
+try Attitude $m "linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse)" "linear_combination([self.d, -self.v], [b.v, b.d]) * inverse * inverse"
+m=src/math/levenberg_marquardt.rs
+try Conversion $m "norm == 0.0 { FIRST_STEP } else { FIRST_STEP * norm }" "norm == 0.0 { FIRST_STEP } else { 0.5 * FIRST_STEP * norm }"
+try Conversion $m "radius = factor * f64::min(radius, 10.0 * length);" "radius = factor * radius;"
+try Conversion $m "parameter == 0.0 || ratio >= 0.75" "ratio >= 0.75"
+try Conversion $m "if s > longest { (next, longest) = (i, s); }" "if s >= longest { (next, longest) = (i, s); }"
+try Conversion $m "let alpha = if x > 0.0 { -longest.sqrt() } else { longest.sqrt() };" "let alpha = if x >= 0.0 { -longest.sqrt() } else { longest.sqrt() };"
+try Conversion $m "if excess <= 0.1 * radius { return 0.0; }" "if excess <= 0.05 * radius { return 0.0; }"
+try Conversion $m "f64::max(low, parameter + correction)" "parameter + correction"
+try Conversion $m "if x.abs() < diagonal[k].abs() {" "if x.abs() <= 0.5 * diagonal[k].abs() {"
+m=src/math/lanes.rs
+try Math $m "-g + 13.07" "-g + 13.17"
+CASES="200 one,enabled"
+m=src/events/live.rs
+try Event $m "fast::min(-f64::MIN_POSITIVE, fast::min(-g, g))" "fast::min(-g, g)"
+try Event $m "Negative if !up && g <= 0.0 => Opposite" "Negative if !up && g <= 0.0 => Same"
+try Event $m "let up = before >= 0.0;" "let up = before > 0.0;"
+try Event $m "(false, Opposite) => if up { Negative } else { Positive }" "(false, Opposite) => if up { Positive } else { Negative }"
+try Event $m "(date, (history.current() == Shape::Same) == increasing)" "(date, increasing)"
+CASES="200 later"
+try Event $m "if up >= down { fast::max(a, b) }" "if up <= down { fast::max(a, b) }"
+try Event $m "date.shifted(if increasing { -up } else { -down })" "date.shifted(if increasing { -down } else { -up })"
+CASES="200 longitude"
+try Event $m "g.abs() < 0.5 * PI)" "g.abs() < PI)"
+CASES="200 position"
+try Event $m "while delta.abs() >= 3.5 {" "while delta.abs() >= 3.4 {"
+try Event $m "1f64.copysign((r0 - target) * sign)" "1f64.copysign(r0 - target)"
+CASES="200 magnetic"
+try Event $m "known.as_ref().is_none_or(|k| k.0 != year)" "known.is_none()"
+try Event $m "if *below { point.altitude = 0.0; }" ""
+CASES="300 icgem"
+m=src/propagation/icgem.rs
+try GravityFile $m "if m > n || slots.is_empty() { return None; }" "if slots.is_empty() { return None; }"
+try GravityFile $m "if hour * 60 + minute > 24 * 60 { return None; }" ""
+try GravityFile $m "|| tab[0] == \"dot\") { return None; }" ") { return None; }"
+try GravityFile $m "if start.is_none() && self.varying.iter().flat_map(|v| &v.1.base).any(|t| t.reference != Some(reference)) { return None; }" ""
+try GravityFile $m "if in_header || empty ||" "if in_header ||"
 exit $missed
