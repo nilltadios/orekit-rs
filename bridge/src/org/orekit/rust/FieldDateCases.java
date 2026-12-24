@@ -18,7 +18,7 @@ import static java.lang.foreign.ValueLayout.*;
 /** The part of {@link FieldTimeParity} about dates with derivatives, time scales at such dates, and the Earth orientation there. */
 final class FieldDateCases {
     /** Names of the scales by number, in the order of the Rust side. */
-    static final String[] SCALES = {"TAI", "TT", "TDB", "TCG", "TCB", "GPS", "BDT", "UTC", "UT1", "GMST", "GLONASS", "clock that counts", "clock ahead of a scale"};
+    static final String[] SCALES = {"TAI", "TT", "TDB", "TCG", "TCB", "GPS", "BDT", "UTC", "UT1", "GMST", "GLONASS", "clock that counts", "clock ahead of a scale", "GST", "QZSS", "NavIC"};
 
     private final FieldTimeParity p;
     private final EnvironmentCheck c;
@@ -52,7 +52,7 @@ final class FieldDateCases {
     /** A clock model keeps what it gives for the first type of numbers, so there is a new one for each. */
     TimeScale[] scales() {
         TimeScale[] s = {ts.getTAI(), ts.getTT(), ts.getTDB(), ts.getTCG(), ts.getTCB(), ts.getGPS(), ts.getBDT(), ts.getUTC(),
-            ts.getUT1(IERSConventions.IERS_2010, true), ts.getGMST(IERSConventions.IERS_2010, true), ts.getGLONASS(), null, null};
+            ts.getUT1(IERSConventions.IERS_2010, true), ts.getGMST(IERSConventions.IERS_2010, true), ts.getGLONASS(), null, null, ts.getGST(), ts.getQZSS(), ts.getNavIC()};
         s[11] = new SatelliteClockScale("count", epoch, s[EPOCH_SCALE], COUNT, DRIFT);
         s[12] = new ClockTimeScale("clock", s[REFERENCE_SCALE], new PolynomialClockModel(reference, "clock", TERMS));
         return s;

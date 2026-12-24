@@ -206,13 +206,14 @@ mod tests {
         assert!(!end.has_zero_field() && FieldEpoch::<Gradient<2>>::from(end.date).has_zero_field());
         // the same date with other derivatives
         assert!(end != FieldEpoch::from(end.date) && end.compare(&end.date.into()).is_eq());
-        assert_eq!(start.moving().accelerating().since_epoch(Epoch::J2000).d.v, 1.0);
+        assert_eq!(start.accelerating().since_epoch(Epoch::J2000).d.v, 1.0);
     }
 
     #[test]
     fn dates_that_are_none_come_last() {
-        let not_a_date = FieldEpoch::<f64>::from(Epoch(TimeOffset::NAN));
-        assert!(not_a_date.is_after(&FieldEpoch::FUTURE_INFINITY) && FieldEpoch::PAST_INFINITY.is_before(&FieldEpoch::from(Epoch::J2000)));
-        assert!(FieldEpoch::from(Epoch::J2000).is_between(&not_a_date, &FieldEpoch::PAST_INFINITY));
+        type Date = FieldEpoch<f64>;
+        let not_a_date = Date::from(Epoch(TimeOffset::NAN));
+        assert!(not_a_date.is_after(&Date::FUTURE_INFINITY) && Date::PAST_INFINITY.is_before(&Date::from(Epoch::J2000)));
+        assert!(Date::from(Epoch::J2000).is_between(&not_a_date, &Date::PAST_INFINITY));
     }
 }

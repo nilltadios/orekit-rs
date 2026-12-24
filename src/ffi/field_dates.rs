@@ -18,10 +18,14 @@ pub struct Clocks {
 
 fn date([seconds, attos]: [i64; 2]) -> Epoch { Epoch(TimeOffset { seconds, attos }) }
 
-/// Scales by number, where 10 is GLONASS and the last two are those of the clocks.
+/// Scales by number, where 10 is GLONASS, 11 and 12 are those of the clocks, and the last three those of Galileo, QZSS and NavIC, which run like GPS.
 fn with_scales<R>(ctx: &Context, c: &Clocks, ids: [i64; 2], f: impl FnOnce([Scale; 2], &SatelliteClock) -> R) -> R {
     let dut1 = |d| ctx.earth.eop.at(d).ut1_utc;
-    let plain = |id: i64| if id == 10 { Scale::Glonass(&ctx.earth.utc) } else { scale(ctx, id as i32, &dut1).unwrap_or(Scale::Tai) };
+    let plain = |id: i64| match id {
+        10 => Scale::Glonass(&ctx.earth.utc),
+        13..=15 => Scale::Gps,
+        _ => scale(ctx, id as i32, &dut1).unwrap_or(Scale::Tai),
+    };
     let satellite = SatelliteClock::new(date(c.epoch), plain(c.scales[0]), c.count, c.drift);
     let clock = Clock::Polynomial { reference: Some(date(c.reference).into()), terms: c.terms.to_vec() };
     let clock = ClockScale { reference: plain(c.scales[1]), clock: &clock };
