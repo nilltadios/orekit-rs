@@ -2,6 +2,7 @@
 //! orbit, can be integrated in steps of many hours.
 mod air;
 mod coefficients;
+mod follow;
 mod hansen;
 mod osculating;
 mod push;
@@ -13,6 +14,7 @@ mod tesseral;
 mod third_body;
 mod zonal;
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
+pub(crate) use follow::{times, Passing};
 pub(crate) use osculating::{mean_orbit, Orbit};
 use tesseral::Tesseral;
 use third_body::ThirdBody;
@@ -87,15 +89,15 @@ impl Forces<'_> {
 
 impl<'a> Averaged<'a> {
     /// `short` if osculating elements are wanted too. `None` if the orbit is not an ellipse.
-    pub fn new(forces: Forces<'a>, date: Epoch, first: &State, short: bool) -> Option<Self> { Self::with(forces, None, date, first, short) }
+    pub fn new(forces: Forces<'a>, date: Epoch, first: &State, short: bool) -> Option<Self> { Self::with(forces, None, date, first).again(date, first, short) }
 
-    fn with(forces: Forces<'a>, central: Option<f64>, date: Epoch, first: &State, short: bool) -> Option<Self> {
+    /// Without the gravity fields, for which [`Self::again`] is needed.
+    pub(crate) fn with(forces: Forces<'a>, central: Option<f64>, date: Epoch, first: &State) -> Self {
         let x = Auxiliary::of(first);
-        let new = Self { forces, zonal: None, tesseral: None, central,
+        Self { forces, zonal: None, tesseral: None, central,
             bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, gm, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
             surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, earth)), ..Default::default() }),
-                forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() };
-        new.again(date, first, short)
+                forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
     }
 
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
@@ -111,7 +113,7 @@ impl<'a> Averaged<'a> {
     }
 
     /// Changes the value of a parameter. That of the Earth's attraction then counts for the gravity fields too.
-    fn set(&mut self, parameter: Parameter, value: f64) {
+    pub(crate) fn set(&mut self, parameter: Parameter, value: f64) {
         if parameter == Parameter::CentralAttraction { (self.forces.mu, self.central) = (value, Some(value)); }
         for (body, gm, _) in &mut self.bodies { if parameter == Parameter::Attraction(*body) { *gm = value; } }
         for s in &mut self.surface { s.set(parameter, value); }
@@ -313,7 +315,7 @@ impl<'a, const N: usize, F: FnMut(&mut Seen<'_, 'a, N>) -> bool> Problem<N> for 
 
 impl<'a, const N: usize> Mean<'a, N> {
     pub fn new(forces: Forces<'a>, parameters: &'a [Parameter], given: Kind, date: Epoch, state: &State) -> Result<Self, Failure> {
-        let (first, averaged) = begin(forces, Some(forces.mu), given, date, state, false)?;
+        let (first, averaged) = begin(Averaged::with(forces, Some(forces.mu), date, state), given, date, state, false)?;
         // changes start from none
         let mut all = std::array::from_fn(|i| if (7..FIXED).contains(&i) && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
         all[..7].copy_from_slice(&first.state(state[6]));
@@ -345,13 +347,13 @@ fn wide<const N: usize>(steps: &Steps<7>) -> Steps<N> {
     Steps { min: steps.min, max: steps.max, absolute, relative }
 }
 
-/// The mean orbit at the start and the averaged equations, with short-period terms if they are wanted.
-fn begin<'a>(forces: Forces<'a>, central: Option<f64>, given: Kind, start: Epoch, state: &State, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
+/// The mean orbit at the start and the averaged equations for it, with short-period terms if they are wanted.
+fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, state: &State, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
     let (first, averaged) = if given == Kind::Osculating {
-        let (orbit, averaged) = osculating::converted(forces, central, start, Orbit::mean(state), state[6], osculating::SEARCH).ok_or(Failure::Singular)?;
+        let (orbit, averaged) = osculating::converted(averaged, start, Orbit::mean(state), state[6], osculating::SEARCH).ok_or(Failure::Singular)?;
         let averaged = averaged.again(start, &orbit.state(state[6]), short);
         (orbit, averaged)
-    } else { (Orbit::mean(state), Averaged::with(forces, central, start, state, short)) };
+    } else { (Orbit::mean(state), averaged.again(start, state, short)) };
     Ok((first, averaged.ok_or(Failure::Singular)?))
 }
 
@@ -360,7 +362,7 @@ fn begin<'a>(forces: Forces<'a>, central: Option<f64>, given: Kind, start: Epoch
 #[allow(clippy::too_many_arguments)]
 pub fn propagate(forces: Forces, [given, kind]: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
     let short = kind == Kind::Osculating;
-    let (first, mut averaged) = begin(forces, None, given, start, state, short)?;
+    let (first, mut averaged) = begin(Averaged::with(forces, None, start, state), given, start, state, short)?;
     let at_start = if short { averaged.short_periods(&[(start, first, state[6])]) } else { ShortPeriods::none(forces.earth) };
     let near = RefCell::new(at_start.clone());
     let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();

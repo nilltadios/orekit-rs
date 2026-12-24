@@ -1,4 +1,5 @@
 //! A satellite that moves by its equinoctial elements, with derivatives.
+use super::forced::Rates;
 use super::partials::{number, V};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -9,7 +10,9 @@ use std::array::from_fn;
 
 /// See [`crate::orbits::Equinoctial`].
 #[derive(Clone, Copy)]
-pub(super) struct Ellipse<const N: usize> { a: Gradient<N>, e: [Gradient<N>; 2], h: [Gradient<N>; 2], longitude: Gradient<N>, kind: Anomaly, mu: f64 }
+pub(super) struct Ellipse<const N: usize> { pub a: Gradient<N>, pub e: [Gradient<N>; 2], pub h: [Gradient<N>; 2], pub longitude: Gradient<N>, pub kind: Anomaly, pub mu: f64,
+    /// If other forces act.
+    pub rates: Option<Rates<N>> }
 
 impl<const N: usize> Ellipse<N> {
     /// Not a number for a hyperbola and for retrograde equatorial orbits.
@@ -26,16 +29,19 @@ impl<const N: usize> Ellipse<N> {
         let (e_sin, e_cos) = (p.dot(v) / (a * mu).sqrt(), energy - Gradient::ONE);
         let e2 = e_cos.square() + e_sin.square();
         let (f, g) = (e_cos - e2, (-e2 + Gradient::ONE).sqrt() * e_sin);
-        Self { a, e: [a * (f * c + g * s) / r, a * (f * s - g * c) / r], h, longitude: s.atan2(c), kind: Anomaly::True, mu }
+        Self { a, e: [a * (f * c + g * s) / r, a * (f * s - g * c) / r], h, longitude: s.atan2(c), kind: Anomaly::True, mu, rates: None }
     }
 
-    fn angle(&self, kind: Anomaly) -> Option<Gradient<N>> { argument(Origin::Longitude, self.kind, self.longitude, self.e[0], self.e[1], kind) }
+    pub fn angle(&self, kind: Anomaly) -> Option<Gradient<N>> { argument(Origin::Longitude, self.kind, self.longitude, self.e[0], self.e[1], kind) }
 
     /// Two-body motion.
     pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
+        Some(Self { longitude: self.angle(Anomaly::Mean)? + self.mean_motion() * dt, kind: Anomaly::Mean, rates: None, ..self })
+    }
+
+    pub fn mean_motion(&self) -> Gradient<N> {
         let size = self.a.abs();
-        let rate = (size.inverse() * self.mu).sqrt() / size;
-        Some(Self { longitude: self.angle(Anomaly::Mean)? + rate * dt, kind: Anomaly::Mean, ..self })
+        (size.inverse() * self.mu).sqrt() / size
     }
 
     /// Position and velocity. `None` if Kepler's equation cannot be solved.

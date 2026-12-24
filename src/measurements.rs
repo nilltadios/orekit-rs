@@ -3,6 +3,7 @@
 mod correction;
 mod ellipse;
 mod filtering;
+mod forced;
 pub mod generation;
 mod links;
 mod oneway;
@@ -22,7 +23,8 @@ use crate::ground::Station;
 use crate::math::fast::{asin, atan2, normalize_angle, sin_cos};
 use crate::math::gradient::Real;
 use crate::math::{Rotation, Vector3};
-use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial};
+use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial, Orbit};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 
 /// Speed of light (m/s).
@@ -52,27 +54,71 @@ fn faster<T: Real>([_, b, c]: [T; 3], t: T) -> T { c * 2.0 * t + b }
 #[derive(Clone, Copy, Debug)]
 pub struct Satellite { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64, pub clock: Clock,
     /// If it has these elements rather than a position and velocity: as given, and as found again from position and velocity. Orekit moves it with the first ones, and signals with the second ones.
-    pub elements: Option<[Equinoctial; 2]> }
+    pub elements: Option<[Moved; 2]> }
+
+/// Elements, the acceleration by other forces than the central attraction, if their rates tell of any, and whether they were found from the place where such an acceleration moved the satellite.
+#[derive(Clone, Copy, Debug)]
+pub struct Moved { pub orbit: Equinoctial, extra: Option<Vector3>, from_place: bool }
+
+impl Moved {
+    fn of(orbit: &Orbit) -> Option<Self> {
+        let Variables::Equinoctial(kind) = orbit.variables else { return None };
+        Some(Self { orbit: Equinoctial::new(orbit.values, kind), extra: if orbit.forced { Some(orbit.extra_acceleration()?) } else { None }, from_place: false })
+    }
+
+    /// Two-body motion, and what the other forces add if their acceleration stays the same.
+    fn place(&self, mu: f64, dt: f64) -> (Vector3, Vector3) {
+        let (p, v) = self.orbit.shifted(mu, dt).position_velocity(mu);
+        self.extra.map_or((p, v), |a| (a.scale(dt * dt / 2.0) + p, a.scale(dt) + v))
+    }
+}
 
 impl Satellite {
     /// On an orbit with these elements.
     pub(crate) fn on(orbit: Equinoctial, date: Epoch, mu: f64, clock: Clock) -> Self {
         let (position, velocity) = orbit.position_velocity(mu);
         let again = Equinoctial::from_cartesian_orbit(position, velocity, mu, Anomaly::True).unwrap_or(orbit);
-        Self { date, position, velocity, acceleration: Vector3::ZERO, mu, clock, elements: Some([orbit, again]) }
+        Self { date, position, velocity, acceleration: Vector3::ZERO, mu, clock, elements: Some([orbit, again].map(|orbit| Moved { orbit, extra: None, from_place: false })) }
+    }
+
+    /// On an orbit whose elements also change by other forces, if its rates say so. `None` where Orekit throws.
+    pub(crate) fn moving(orbit: &Orbit, date: Epoch, clock: Clock) -> Option<Self> {
+        let (position, velocity, mu) = (orbit.position, orbit.velocity, orbit.mu);
+        let acceleration = orbit.acceleration()?;
+        let again = Orbit::from_motion(Variables::Cartesian, position, velocity, acceleration, mu)?.convert(Variables::Equinoctial(Anomaly::True))?;
+        let elements = Some([Moved::of(orbit)?, Moved::of(&again)?]);
+        Some(Self { date, position, velocity, acceleration: if orbit.forced { acceleration } else { Vector3::ZERO }, mu, clock, elements })
     }
 
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> {
         let dt = date.since(self.date);
-        match self.elements { Some([_, orbit]) => Some(orbit.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+        match self.elements { Some([_, again]) => Some(again.place(self.mu, dt)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+    }
+
+    /// Position and velocity as they follow from the elements, which other forces make differ in the last digits from those that it was moved to. Orekit takes these for some corrections.
+    fn by_elements(&self) -> (Vector3, Vector3) {
+        match self.elements { Some([Moved { orbit, from_place: true, .. }, _]) => orbit.position_velocity(self.mu), _ => (self.position, self.velocity) }
     }
 
     /// All of it `dt` seconds later.
     pub fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
-        if dt == 0.0 { return Some(Self { date, ..*self }); }
-        if let Some([orbit, _]) = self.elements { return (!orbit.refused()).then(|| Self::on(orbit.shifted(self.mu, dt), date, self.mu, self.clock)); }
+        if dt == 0.0 {
+            let (position, velocity) = self.by_elements();
+            return Some(Self { date, position, velocity, ..*self });
+        }
+        if let Some([given, _]) = self.elements {
+            if given.orbit.refused() { return None; }
+            let Some(extra) = given.extra else { return Some(Self::on(given.orbit.shifted(self.mu, dt), date, self.mu, self.clock)); };
+            let (p, _) = given.orbit.shifted(self.mu, dt).position_velocity(self.mu);
+            let (position, velocity) = given.place(self.mu, dt);
+            let r2 = position.norm_sq();
+            let whole = extra + p.scale(-self.mu / (r2 * r2.sqrt()));
+            let mut moved = Self::moving(&Orbit::from_motion(Variables::Equinoctial(Anomaly::True), position, velocity, whole, self.mu)?, date, self.clock)?;
+            if let Some([given, _]) = &mut moved.elements { given.from_place = true; }
+            return Some(moved);
+        }
         let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
         if !has_other_forces(self.position, self.acceleration, self.mu) { return Some(Self { date, position: p, velocity: v, acceleration: Vector3::ZERO, ..*self }); }
         let r = self.position.norm();

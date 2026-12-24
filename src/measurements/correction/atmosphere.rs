@@ -65,11 +65,11 @@ impl Path<'_> {
 
     /// Delay (m) `dt` seconds after the date of the satellite, or none if it is below the horizon at first.
     fn delay(&self, satellite: &Satellite, dt: f64) -> Option<Option<f64>> {
-        let there = satellite.after(dt)?;
+        let there = if dt == 0.0 { *satellite } else { satellite.after(dt)? };
         let (station, itrf) = (self.observer.station, self.earth.gcrf_to_itrf(there.date, None).rotation);
         match self.medium {
             Medium::Troposphere(model, weather) => {
-                let elevation = station.after(itrf).elevation(there.position);
+                let elevation = station.after(itrf).elevation(there.by_elements().0);
                 if elevation <= 0.0 && dt == 0.0 { return Some(None); }
                 let [dry, wet] = model.delay(elevation, &self.observer.ellipsoid.geodetic(self.observer.origin), weather).slant;
                 Some(Some(dry + wet))

@@ -7,7 +7,7 @@ use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::levenberg_marquardt::Sample;
 use crate::math::Vector3;
-use crate::orbits::smooth::{anomaly, argument, Origin, Smooth};
+use crate::orbits::smooth::{anomaly, argument, Origin, Settling, Smooth};
 use crate::orbits::Anomaly;
 use std::f64::consts::{PI, TAU};
 use std::ops::{Add, Mul, Neg, Sub};
@@ -89,6 +89,9 @@ impl Timed for Timely {
 impl Smooth for Timely {
     fn compose(self, v: f64, slope: f64) -> Self { Self(Smooth::compose(self.0, v, slope)) }
     fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
+}
+
+impl Settling for Timely {
     fn size(self) -> f64 { self.0.size() }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.0.is_small(base.0, threshold) }
 }

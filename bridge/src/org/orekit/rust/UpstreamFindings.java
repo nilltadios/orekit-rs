@@ -31,6 +31,7 @@ import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.*;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
+import org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer;
 import org.hipparchus.util.*;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
@@ -85,6 +86,7 @@ import org.orekit.propagation.conversion.ClassicalRungeKuttaIntegratorBuilder;
 import org.orekit.propagation.conversion.DSSTPropagatorBuilder;
 import org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
+import org.orekit.propagation.conversion.PropagatorBuilder;
 import org.orekit.propagation.semianalytical.dsst.DSSTPropagator;
 import org.orekit.propagation.semianalytical.dsst.forces.DSSTSolarRadiationPressure;
 import org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal;
@@ -1970,6 +1972,59 @@ public final class UpstreamFindings {
             other.getMu(), before, builder.buildPropagator().getInitialState().getOrbit().getMu());
     }
 
+    /** Derivatives of a position one hour after the start, of batch least squares with mean elements. */
+    static void meanBatch() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var orbit = new EquinoctialOrbit(7e6, 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var satellite = new ObservableSatellite(0);
+        for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+        for (PropagationType type : PropagationType.values()) {
+            var builder = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory(orbit, 1, PositionAngleType.MEAN), new ClassicalRungeKuttaIntegratorBuilder(3600), type, PropagationType.MEAN);
+            builder.addForceModel(new DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(6378137, Constants.EIGEN5C_EARTH_MU, TideSystem.UNKNOWN, new double[][] {{1}, {0}, {-1.0826e-3}}, new double[][] {{0}, {0}, {0}})));
+            var model = builder.buildLeastSquaresModel(new PropagatorBuilder[] {builder}, new ArrayList<>(List.of(new PositionMeasurement(start.shiftedBy(3600), Vector3D.ZERO, 1, 1, satellite))), new ParameterDriversList(), (o, e) -> { });
+            model.setIterationsCounter(new Incrementor(1000));
+            model.setEvaluationsCounter(new Incrementor(1000));
+            RealMatrix told = model.value(new ArrayRealVector(6)).getSecond().copy();
+            double worst = 0;
+            for (int k = 0; k < 6; k++) {
+                var point = new ArrayRealVector(6);
+                point.setEntry(k, 1);
+                RealVector change = model.value(point).getFirst().copy();
+                change = change.subtract(model.value(point.mapMultiply(-1)).getFirst()).mapDivide(2);
+                worst = Math.max(worst, change.subtract(told.getColumnVector(k)).getNorm() / change.getNorm());
+            }
+            System.out.printf("NEW-5 batch least squares with DSST and %s elements: derivatives of a position after an hour differ by up to %.2g from differences%n", type, worst);
+        }
+    }
+
+    /** A fit that ends after it tried an orbit that leaves out another number of measurements than the one it returns. */
+    static void rmsOfRejected() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (int seed = 0; seed < 10_000; seed++) {
+            var r = new SplittableRandom(seed);
+            var estimator = new BatchLSEstimator(new LevenbergMarquardtOptimizer(), new KeplerianPropagatorBuilder(new CartesianOrbitFactory(truth, 1)));
+            estimator.setParametersConvergenceThreshold(1e-12);
+            estimator.setMaxIterations(1000);
+            estimator.setMaxEvaluations(1000);
+            for (int i = 0; i < 20; i++) {
+                double t = 300 * i;
+                var seen = new PositionMeasurement(start.shiftedBy(t), truth.shiftedBy(t).getPosition().add(new Vector3D(2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1)), 1, 1, new ObservableSatellite(0));
+                seen.addModifier(new org.orekit.estimation.measurements.modifiers.OutlierFilter<>(0, 0.9));
+                estimator.addMeasurement(seen);
+            }
+            try { estimator.estimate(); } catch (OrekitException e) { continue; }
+            double[] residuals = estimator.getOptimum().getResiduals().toArray();
+            double sum = Arrays.stream(residuals).map(x -> x * x).sum();
+            long used = Arrays.stream(residuals).filter(x -> x != 0).count();
+            if (Math.abs(estimator.getOptimum().getRMS() / Math.sqrt(sum / used) - 1) < 1e-6 || used < 30) continue;
+            System.out.printf("NEW-6 batch least squares, fit %d: the optimum has %d residuals of measurements that were not rejected, with a root mean square of %.4f, but getRMS() is %.4f%n", seed, used, Math.sqrt(sum / used), estimator.getOptimum().getRMS());
+            return;
+        }
+        System.out.println("NEW-6 no fit ended like this");
+    }
+
     /** What a filter over mean elements finds for a parameter with a standard deviation of {@code sigma} from 50 positions in 12 hours, given with 1 m. */
     static double found(DSSTPropagatorBuilder builder, ParameterDriver driver, java.util.function.DoubleFunction<Vector3D> position, ObservableSatellite satellite, AbsoluteDate start, double sigma, boolean unscented) {
         driver.setSelected(true);
@@ -3315,6 +3370,8 @@ public final class UpstreamFindings {
         filterWithFixedCoordinates();
         meanFilters();
         meanParameters();
+        meanBatch();
+        rmsOfRejected();
         gooding();
         collision();
         resonance();

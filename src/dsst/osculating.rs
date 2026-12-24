@@ -85,19 +85,21 @@ pub struct ShortPeriods<'a> { earth: Option<&'a Earth>, dates: Vec<Epoch>,
     terms: Vec<(Angle, Vec<Vec<Elements>>)> }
 
 impl<'a> Averaged<'a> {
-    /// The terms near some dates in order of time or against it, given with orbits and masses.
+    /// The terms near some dates in order of time or against it, given with orbits and masses. Of two at the same date, as in a very short step, the later one counts.
     pub(super) fn short_periods(&mut self, points: &[(Epoch, Orbit, f64)]) -> ShortPeriods<'a> {
         let mut points = points.to_vec();
         points.sort_by_key(|p| p.0);
         let mut terms: Vec<(Angle, Vec<Vec<Elements>>)> = Vec::new();
+        let mut dates: Vec<Epoch> = Vec::with_capacity(points.len());
         for (date, orbit, mass) in &points {
             let state = orbit.state(*mass);
             let x = Auxiliary::of(&state);
             let here = self.terms(&Place { x: &x, longitude: state[5], date: *date, mass: *mass, parameters: &[] }, orbit.longitude(Anomaly::True));
+            if dates.last() == Some(date) { for (_, all) in &mut terms { all.pop(); } } else { dates.push(*date); }
             if terms.is_empty() { terms = here.into_iter().map(|(angle, t)| (angle, vec![t])).collect(); }
                 else { for ((_, all), (_, t)) in terms.iter_mut().zip(here) { all.push(t); } }
         }
-        ShortPeriods { earth: self.forces.earth, dates: points.iter().map(|p| p.0).collect(), terms }
+        ShortPeriods { earth: self.forces.earth, dates, terms }
     }
 
     /// The terms for one force after the other, given also the true longitude argument.
@@ -201,16 +203,17 @@ pub(super) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
 /// Mean elements for osculating ones, by iteration. `None` below the Earth's surface, or if it does not converge.
 pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> {
-    Some(converted(forces, None, date, Orbit::mean(osculating), osculating[6], SEARCH)?.0.state(osculating[6]))
+    Some(converted(Averaged::with(forces, None, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.0.state(osculating[6]))
 }
 
 /// The same for elements with any longitude and another limit.
 pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, mass: f64, search: Search) -> Option<Equinoctial> {
-    Some(converted(forces, None, date, Orbit(osculating), mass, search)?.0.0)
+    let given = Orbit(osculating);
+    Some(converted(Averaged::with(forces, None, date, &given.state(mass)), date, given, mass, search)?.0.0)
 }
 
 /// The same as an orbit, with the averaged equations it was made with.
-pub(super) fn converted<'a>(forces: Forces<'a>, central: Option<f64>, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<(Orbit, Averaged<'a>)> {
+pub(super) fn converted<'a>(mut averaged: Averaged<'a>, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<(Orbit, Averaged<'a>)> {
     const RADIUS: f64 = 6378136.6;
     if given.0.a < RADIUS { return None; }
     let longitude = given.longitude(Anomaly::True);
@@ -219,7 +222,6 @@ pub(super) fn converted<'a>(forces: Forces<'a>, central: Option<f64>, date: Epoc
     let limits = [tolerance * a.abs(), for_e, for_e, for_h, for_h, tolerance * PI];
     let mut elements = [a, ex, ey, hx, hy, longitude];
     let mut mean = given;
-    let mut averaged = Averaged::with(forces, central, date, &given.state(mass), true)?;
     for _ in 0..limit {
         averaged = averaged.again(date, &mean.state(mass), true)?;
         let updated = averaged.short_periods(&[(date, mean, mass)]).add_to(date, &mean, mass);

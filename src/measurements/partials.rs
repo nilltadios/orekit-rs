@@ -61,29 +61,38 @@ impl<const N: usize> Moment<N> {
     pub fn since(self, b: Self) -> Gradient<N> { self.shift - b.shift + number(self.date.since(b.date)) }
 }
 
+pub(super) fn value<const N: usize>(v: V<N>) -> Vector3 { let [x, y, z] = v.0; Vector3::new(x.v, y.v, z.v) }
+
 /// Position, velocity and acceleration, at a date.
 #[derive(Clone, Copy)]
 pub(super) struct Orbit<const N: usize> { pub date: Moment<N>, pub p: V<N>, pub v: V<N>, a: V<N>, mu: f64,
     /// See [`Satellite::elements`].
-    elements: Option<Ellipse<N>> }
+    elements: Option<Ellipse<N>>,
+    /// The acceleration by other forces, if that is known already.
+    extra: Option<V<N>> }
 
 impl<const N: usize> Orbit<N> {
     /// The variables are position and velocity, from number `first`.
     pub fn of(s: &Satellite, first: usize) -> Self {
         let (p, v) = (V::variables(first, s.position), V::variables(first + 3, s.velocity));
-        Self { date: Moment::still(s.date), p, v, a: s.acceleration.into(), mu: s.mu, elements: s.elements.map(|_| Ellipse::new(p, v, s.mu)) }
+        let orbit = Self { date: Moment::still(s.date), p, v, a: s.acceleration.into(), mu: s.mu, elements: None, extra: None };
+        if s.elements.is_none() { return orbit; }
+        if !has_other_forces(s.position, s.acceleration, s.mu) { return Self { elements: Some(Ellipse::new(p, v, s.mu)), ..orbit }; }
+        // not a number if Kepler's equation cannot be solved, which stops all that uses it
+        let forced = Ellipse::converted(p, v, orbit.a, s.mu);
+        let extra = forced.and_then(|e| e.extra()).flatten();
+        Self { elements: Some(forced.unwrap_or(Ellipse::new(p.scale(number(f64::NAN)), v, s.mu))), extra, ..orbit }
     }
     /// With the central attraction in the acceleration, also if none is given.
     pub fn whole(s: &Satellite, first: usize) -> Self { Self::of(&Satellite { acceleration: s.whole_acceleration(), ..*s }, first) }
     pub fn fixed(s: &Satellite) -> Self { Self { p: s.position.into(), v: s.velocity.into(), ..Self::whole(s, 0) } }
     pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
         let date = self.date.later(dt);
-        if let Some(e) = self.elements { return self.on(if dt == Gradient::ZERO { e } else { e.shifted(dt)? }, date); }
+        if let Some(e) = self.elements { return self.on(if dt == Gradient::ZERO { e.anew() } else { self.moved(e, dt)? }, date); }
         if dt == Gradient::ZERO { return Some(Self { date, ..self }); }
         let mu = number(self.mu);
         let (p, v) = two_body(self.p, self.v, mu, dt)?;
-        let now = |v: V<N>| { let [x, y, z] = v.0; Vector3::new(x.v, y.v, z.v) };
-        if !has_other_forces(now(self.p), now(self.a), self.mu) { return Some(Self { date, p, v, a: Triple([Gradient::ZERO; 3]), ..self }); }
+        if !has_other_forces(value(self.p), value(self.a), self.mu) { return Some(Self { date, p, v, a: Triple([Gradient::ZERO; 3]), ..self }); }
         let r = self.p.norm();
         let other = self.a + self.p.scale(mu / (r.square() * r));
         let (q, w) = (other.scale(dt.square() / 2.0) + p, other.scale(dt) + v);
@@ -92,9 +101,13 @@ impl<const N: usize> Orbit<N> {
     }
     /// The same, but moved by its position and velocity whatever the state is given by.
     pub fn by_position(self) -> Self { Self { elements: None, ..self } }
+    fn moved(self, e: Ellipse<N>, dt: Gradient<N>) -> Option<Ellipse<N>> {
+        let extra = if self.extra.is_some() { self.extra } else { e.extra()? };
+        extra.map_or_else(|| e.shifted(dt), |a| e.pushed(a, dt))
+    }
     fn on(self, e: Ellipse<N>, date: Moment<N>) -> Option<Self> {
-        let (p, v) = e.place()?;
-        Some(Self { date, p, v, elements: Some(e), ..self })
+        let (p, v) = e.given()?;
+        Some(Self { date, p, v, elements: Some(e), extra: None, ..self })
     }
     pub fn position(self, at: Moment<N>) -> Option<V<N>> { Some(self.shifted(at.since(self.date))?.p) }
     /// Later with the same acceleration all the way, instead of on an orbit.
@@ -108,7 +121,7 @@ impl<const N: usize> Orbit<N> {
         let rest = date.since(self.date) - number(whole.to_f64());
         let (first, date) = (number(whole.to_f64()), Moment { date: self.date.date.shifted_exact(whole), ..self.date });
         // Orekit does this even for no time at all
-        if let Some(e) = self.elements { return Self { elements: Some(e.shifted(first)?), date, ..self }.shifted(rest); }
+        if let Some(e) = self.elements { return Self { elements: Some(self.moved(e, first)?), extra: None, date, ..self }.shifted(rest); }
         Self { date, ..self.shifted(first)? }.shifted(rest)
     }
 }
@@ -429,7 +442,7 @@ mod tests {
     /// Values of signals between a satellite and a point that does not move.
     fn values(state: [f64; 6], a: Vector3, date: Epoch) -> [G; 4] {
         let (p, v) = (Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5]));
-        let orbit = Orbit { date: Moment::still(Epoch::J2000), p: V::variables(0, p), v: V::variables(3, v), a: a.into(), mu: 3.986004415e14, elements: None };
+        let orbit = Orbit { date: Moment::still(Epoch::J2000), p: V::variables(0, p), v: V::variables(3, v), a: a.into(), mu: 3.986004415e14, elements: None, extra: None };
         let receiver = V::from(Vector3::new(4e6, 4.9e6, 0.7e6));
         let signal = Signal { orbit, date: Moment::still(date), receiver };
         let [up, down] = signal.return_trip(Moment::still(date), None, |_| Some(receiver)).unwrap();

@@ -22,10 +22,11 @@ leaves counting to the caller (F76), and reports the propagation as failed inste
 F78 to F86 are about the other CCSDS messages: the port copies F78 to F80 (but refuses an APM without an epoch), F84, F85 and the names of F86,
 and refuses the files of F81 and F83, messages that would lose parameters as in F82, and those that end in an exception in F82 and F86.
 F87 to F100 are about attitudes, orbit determination, first orbits, collisions, mean elements and laser ranging: the port copies F87, F88, F90,
-F91, F94, F96 to F100, and of F95 the covariance only; it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
+F91, F94, F96 to F100, and of F95 the covariance only (and the root mean square, NEW-6); it always estimates all six coordinates (F89), refuses the orbits of F92, and has no
 table that threads share (F93).
 F101 to F109 are about integer ambiguities and GNSS observations: the port copies F101 to F103 and F106 to F109, refuses covariances as in F104, and fixes
 all ambiguities of a covariance or none (F105).
+NEW-1 to NEW-6 are about orbit determination with mean elements, NEW-6 also with others: the port copies NEW-1 and NEW-3 to NEW-6, and refuses what NEW-2 is about.
 F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
 F115 to F118 are about subframes of GPS: the port copies them.
@@ -898,6 +899,13 @@ coefficient of 394.292, and of 9947.356 if the first guess is 1.2. The same filt
 **NEW-4. `DSSTPropagatorBuilder.addForceModel` changes the attraction of the orbit without saying so.** All drivers named "central attraction coefficient" are bound together and take the value of the last one, also that of the orbit in the builder,
 which keeps its elements. An orbit about 3.986004415e14 m^3/s^2 becomes one about 3.986e14 m^3/s^2 once a `DSSTZonal` with a field of that attraction is added, and so has another period. `DSSTPropagator` itself leaves each force its own.
 The port copies this in orbit determination.
+
+**NEW-5. Batch least squares with DSST and osculating elements uses the derivatives of the mean elements.** `DSSTBatchLSModel.configureOrbits` says that it computes the derivatives of the short-period terms, but `setReferenceState` does not, and
+nothing calls `updateFieldShortPeriodTerms`, so `DSSTHarvester.getStateTransitionMatrix` adds zeros. With J2 only, the derivatives of a position an hour later are off by up to 2.6e-3 of their size, but with mean elements by 2.2e-9.
+The estimates can still converge, and their covariance is off as much. The port copies this.
+
+**NEW-6. After a rejected step, `BatchLSEstimator` divides by the number of measurements of the orbit that was rejected.** `OrekitOptimum` gets the number of residuals that were not outliers from `getLastEstimations()`, which are those of the orbit tried last (F95),
+but the residuals are those of the optimum. In one fit of 20 positions with limits for outliers, the 45 residuals of the optimum have a root mean square of 0.4774, but `getRMS()` gives 0.4622, for 48. The port copies this.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

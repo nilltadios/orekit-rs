@@ -20,6 +20,7 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
+    private static final MethodHandle FIT_MEAN = Native.bind("orekit_rs_fit_mean_orbit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
@@ -121,6 +122,26 @@ public final class RustEstimation {
             double[] numbers = summary.toArray(JAVA_DOUBLE);
             return new Fit(iterations[0], result.last()[0], Arrays.copyOfRange(numbers, 1, 1 + k), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + k, numbers.length));
         }
+    }
+
+    /**
+     * The best mean or osculating elements for all measurements: the counterpart of {@code BatchLSEstimator} with a {@code DSSTPropagatorBuilder}.
+     * @param set also says of which type the first guess is ({@code stateType}), and with which type of propagation the measurements are compared
+     * @param guess its end is not used
+     * @param scale the position scale of the orbit factory (m)
+     * @param parameters names of the drivers of the forces that are looked for too, in Orekit's order
+     * @param others see {@link Model}
+     */
+    public static Fit fitMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<String> parameters, double[][] others, List<Observation> all, Method method, double threshold, int maxIterations, int maxEvaluations) {
+        int n = all.size(), k = parameters.size() + others.length;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment wanted = write(arena, new Model(List.of(), List.of(), others, scale, 0)), out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + k + (6 + k) * (6 + k)), 8), job = RustMeanElements.writeJobs(arena, List.of(guess));
+            wanted.set(JAVA_LONG, 16, parameters.size());
+            wanted.set(ADDRESS, 24, RustMeanElements.parameters(arena, parameters));
+            int iterations = (int) FIT_MEAN.invokeExact(c.handle, set.write(arena), job, wanted, observations(arena, all), method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
+            double[] numbers = summary.toArray(JAVA_DOUBLE);
+            return new Fit(iterations, RustMeanElements.state(job), Arrays.copyOfRange(numbers, 1, 1 + k), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + k, numbers.length));
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
     /**

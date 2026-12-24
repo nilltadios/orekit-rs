@@ -6,7 +6,7 @@ use super::{dsst, forces, partials, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
-use crate::estimation::{fit, Filter, Guess, Limits, MeanModel, Method, Model, Noise, Observation, Outlier, Quantity, Spread, Unfit};
+use crate::estimation::{fit, fit_mean, Filter, Fit, Guess, Limits, MeanModel, MeanOrbits, Method, Model, Noise, Observation, Outlier, Quantity, Spread, Unfit};
 use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
@@ -118,13 +118,45 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, set: &Settings, job: &mut 
     let result = unsafe { with_model(ctx, set, job, wanted, given, true, |model, observations| {
         let f = match fit(model, job.start, &job.state, observations, method, limits) { Ok(f) => f, Err(e) => return code(e) };
         state = f.state;
-        for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
-        let k = f.parameters.len();
-        write(slice::from_raw_parts_mut(summary, 1 + k + (6 + k) * (6 + k)), [f.rms].into_iter().chain(f.parameters).chain(f.covariance.into_iter().flatten().flatten()));
-        f.iterations as i32
+        report(f, estimates, summary)
     }) };
     job.state = state;
     result
+}
+
+/// # Safety
+/// As for `orekit_rs_fit`.
+unsafe fn report(f: Fit, estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+    unsafe {
+        for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
+        let k = f.parameters.len();
+        write(slice::from_raw_parts_mut(summary, 1 + k + (6 + k) * (6 + k)), [f.rms].into_iter().chain(f.parameters).chain(f.covariance.into_iter().flatten().flatten()));
+    }
+    f.iterations as i32
+}
+
+/// The mean or osculating elements that fit measurements best, as `orekit_rs_fit`; of `wanted`, the tolerance and the manoeuvres are not used. The settings say of which kind the elements of the job are, and with which ones
+/// the measurements are compared.
+/// # Safety
+/// As for `orekit_rs_fit`; the settings must be valid.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Settings, job: &mut dsst::Job, wanted: &Wanted, given: &Observations, method: i32, threshold: f64, iterations: i32, evaluations: i32,
+    estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+    let method = if method == 0 { Method::GaussNewton } else { Method::LevenbergMarquardt };
+    let limits = Limits { threshold, iterations: iterations.max(0) as usize, evaluations: evaluations.max(0) as usize };
+    let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale]| Guess::new(value, scale)).collect();
+    let (Some(parameters), Some(corrections)) = (unsafe { partials::read(wanted.known, wanted.parameters) }, unsafe { given.effects.all() }) else { return -5 };
+    let Some(observations) = (unsafe { given.read(&corrections, others.len(), Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
+    let shared = unsafe { dsst::Shared::new(ctx, set) };
+    let [given, kind] = [set.from_osculating, set.to_osculating].map(|k| if k != 0 { Elements::Osculating } else { Elements::Mean });
+    let orbits = MeanOrbits { earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, given, kind,
+        scale: wanted.scale, parameters: &parameters, others: &others };
+    if parameters.iter().any(|&p| orbits.forces.value(p).is_none()) { return -5; }
+    match fit_mean(&orbits, job.start, &job.state, &observations, method, limits) {
+        Ok(f) => { job.state = f.state; unsafe { report(f, estimates, summary) } }
+        Err(e) => code(e),
+    }
 }
 
 /// As in `orekit_rs_filter`.

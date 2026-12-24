@@ -146,6 +146,9 @@ public final class RustMeanElements {
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
+    /** Elements and mass of the first job. */
+    static double[] state(MemorySegment jobs) { return jobs.asSlice(32, 56).toArray(JAVA_DOUBLE); }
+
     /** Osculating elements for the mean ones at the start of the jobs, or the other way round; not numbers where that fails. */
     public static double[][] convert(RustContext c, Settings set, PropagationType to, List<Job> jobs) {
         try (Arena arena = Arena.ofConfined()) {

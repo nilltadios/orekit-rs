@@ -13,6 +13,7 @@ import org.hipparchus.optim.nonlinear.vector.leastsquares.*;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
+import org.orekit.errors.OrekitIllegalArgumentException;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.*;
@@ -325,6 +326,10 @@ public final class EstimationParity {
     static double[] orekit(Case c, List<ForceModel> forces) { return orekit(c.builder(forces), c.measurements(), c.method, c.threshold); }
 
     static double[] orekit(NumericalPropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold) {
+        return orekit(builder, all, method, threshold, x -> PropagationParity.values(x.getPVCoordinates()));
+    }
+
+    static double[] orekit(PropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold, Function<SpacecraftState, double[]> values) {
         var estimator = new BatchLSEstimator(method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), builder);
         estimator.setParametersConvergenceThreshold(threshold);
         estimator.setMaxIterations(30);
@@ -334,7 +339,7 @@ public final class EstimationParity {
             var out = new ArrayList<Double>();
             var state = estimator.estimate()[0].getInitialState();
             out.add((double) estimator.getIterationsCount());
-            for (double x : PropagationParity.values(state.getPVCoordinates())) out.add(x);
+            for (double x : values.apply(state)) out.add(x);
             out.add(state.getMass());
             out.add(estimator.getOptimum().getRMS());
             // the drivers of the measurements hold what was tried last, so the point says what was found (F95)
@@ -361,7 +366,7 @@ public final class EstimationParity {
                 for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
             return out.stream().mapToDouble(x -> x).toArray();
-        } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return new double[] {Double.NaN}; }
     }
 
     /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */

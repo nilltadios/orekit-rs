@@ -6,16 +6,20 @@ use crate::math::fast::{asinh, cbrt, cosh, sinh, sinh_cosh, tanh};
 use crate::math::gradient::Gradient;
 use std::f64::consts::{PI, TAU};
 
-/// Numbers with first derivatives.
-pub(crate) trait Smooth: Timed {
-    /// A function of this number, given its value and derivative here.
-    fn compose(self, value: f64, slope: f64) -> Self;
-    /// self / b
-    fn over_plain(self, b: f64) -> Self;
+/// Numbers for which an iteration can tell when to end.
+pub(crate) trait Settling: Timed {
     /// Sum of the sizes of the value and the derivatives.
     fn size(self) -> f64;
     fn is_small(self, base: Self, threshold: f64) -> bool;
     fn plus(self, b: f64) -> Self { self + Self::constant(b) }
+}
+
+/// Numbers with first derivatives.
+pub(crate) trait Smooth: Settling {
+    /// A function of this number, given its value and derivative here.
+    fn compose(self, value: f64, slope: f64) -> Self;
+    /// self / b
+    fn over_plain(self, b: f64) -> Self;
     fn cbrt(self) -> Self { let c = cbrt(self.value()); self.compose(c, 1.0 / (3.0 * c * c)) }
     fn tanh(self) -> Self { let t = tanh(self.value()); self.compose(t, 1.0 - t * t) }
     fn sinh_cosh(self) -> (Self, Self) {
@@ -29,6 +33,9 @@ pub(crate) trait Smooth: Timed {
 impl Smooth for Dual {
     fn compose(self, v: f64, slope: f64) -> Self { Self { v, d: self.d * slope } }
     fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
+}
+
+impl Settling for Dual {
     fn size(self) -> f64 { self.v.abs() + self.d.abs() }
     fn is_small(self, base: Self, threshold: f64) -> bool {
         let small = |x: f64, y: f64| x.abs() <= (y * threshold).abs();
@@ -39,6 +46,9 @@ impl Smooth for Dual {
 impl<const N: usize> Smooth for Gradient<N> {
     fn compose(self, v: f64, slope: f64) -> Self { Self { v, d: self.d.map(|d| slope * d) } }
     fn over_plain(self, b: f64) -> Self { self / b }
+}
+
+impl<const N: usize> Settling for Gradient<N> {
     fn size(self) -> f64 { self.size() }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.is_small(base, threshold) }
 }
@@ -48,7 +58,7 @@ impl<const N: usize> Smooth for Gradient<N> {
 pub(crate) enum Origin { Longitude, Latitude }
 
 /// Converts a longitude or latitude argument; `None` if Kepler's equation cannot be solved.
-pub(crate) fn argument<T: Smooth>(origin: Origin, from: Anomaly, x: T, ex: T, ey: T, to: Anomaly) -> Option<T> {
+pub(crate) fn argument<T: Settling>(origin: Origin, from: Anomaly, x: T, ex: T, ey: T, to: Anomaly) -> Option<T> {
     use Anomaly::*;
     if from == to { return Some(x); }
     let eccentric = match from {
@@ -70,9 +80,9 @@ pub(crate) fn argument<T: Smooth>(origin: Origin, from: Anomaly, x: T, ex: T, ey
     })
 }
 
-fn root<T: Smooth>(ex: T, ey: T) -> T { (-ex.square() - ey.square()).plus(1.0).root() }
+fn root<T: Settling>(ex: T, ey: T) -> T { (-ex.square() - ey.square()).plus(1.0).root() }
 
-fn argument_from_mean<T: Smooth>(origin: Origin, ex: T, ey: T, mean: T) -> Option<T> {
+fn argument_from_mean<T: Settling>(origin: Origin, ex: T, ey: T, mean: T) -> Option<T> {
     let (mut x, mut ahead) = (mean, T::ZERO);
     for _ in 0..50 {
         let (s, c) = x.sin_cos();

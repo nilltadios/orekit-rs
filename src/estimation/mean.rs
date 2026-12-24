@@ -59,7 +59,7 @@ impl MeanModel<'_> {
     pub fn filter(&self, observations: &[Observation], spread: Option<&Spread>, output: impl FnMut(usize, MeanFiltered)) -> Result<(Epoch, Elements, Vec<f64>), Unfit> {
         let known: Option<Vec<Guess>> = self.parameters.iter().map(|&p| guess(&self.forces, p)).collect();
         let Some(known) = known.filter(|_| spread.is_some() || self.forces.have_derivatives(self.parameters)) else { return Err(Unfit::Propagation(Failure::NoDerivatives)) };
-        let scales: Vec<f64> = self.scales().into_iter().chain(known.iter().map(|g| g.scale)).collect();
+        let scales: Vec<f64> = scales(&self.state, self.forces.mu, self.scale).into_iter().chain(known.iter().map(|g| g.scale)).collect();
         let (way, covariance) = match spread {
             Some(s) => (Way::Unscented(s), self.covariance.to_vec()),
             None => (Way::Extended(identity6(), vec![[0.0; 6]; known.len()]), scaled(self.covariance, &scales)),
@@ -70,14 +70,14 @@ impl MeanModel<'_> {
         if spread.is_some() { return filter.run::<7>(&known, observations, output); }
         match known.len() { 0 => with!(0), 1 => with!(1), 2 => with!(2), 3 => with!(3), 4 => with!(4), 5..=8 => with!(8), _ => with!(16) }
     }
+}
 
-    /// How much each element changes with the position and a velocity that fits.
-    fn scales(&self) -> Elements {
-        let (orbit, mu) = (Equinoctial::new(first_six(&self.state), Anomaly::Mean), self.forces.mu);
-        let (p, v) = orbit.position_velocity(mu);
-        let speed = mu * self.scale / (v.norm() * p.norm_sq());
-        orbit.jacobian(Anomaly::True, mu, p, v).matrix().map(|row| row.iter().enumerate().fold(0.0, |sum, (i, x)| sum + x.abs() * if i < 3 { self.scale } else { speed }))
-    }
+/// How much each element changes with the position, by `position` (m), and a velocity that fits.
+pub(super) fn scales(state: &State, mu: f64, position: f64) -> Elements {
+    let orbit = Equinoctial::new(first_six(state), Anomaly::Mean);
+    let (p, v) = orbit.position_velocity(mu);
+    let speed = mu * position / (v.norm() * p.norm_sq());
+    orbit.jacobian(Anomaly::True, mu, p, v).matrix().map(|row| row.iter().enumerate().fold(0.0, |sum, (i, x)| sum + x.abs() * if i < 3 { position } else { speed }))
 }
 
 /// The attraction of the Earth for all forces and for the orbit. Orekit takes that of the last force which has one, and keeps the elements of the orbit (NEW-4 in docs/UPSTREAM-FINDINGS.md); other bodies, sunlight and drag come after the
