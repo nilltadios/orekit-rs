@@ -4202,7 +4202,7 @@ try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
     scalar_by_parts!(v d dd);"
 m=src/time/field.rs
 try FieldTime $m "self.date == other.date && self.shift" "self.shift"
-try FieldTime $m "self.shift.addendum().same(other.shift.addendum())" "self.shift.same(other.shift)"
+try FieldTime $m "self.shift.addendum().same(other.shift.addendum())" "self.shift == other.shift"
 try FieldTime $m "365.242198781" "365.2421987"
 try FieldTime $m "2400000.5" "2400001.5"
 try FieldTime $m "date: date.shifted(elapsed.value()), shift: elapsed.addendum()" "date: date.shifted(elapsed.value()), shift: elapsed"

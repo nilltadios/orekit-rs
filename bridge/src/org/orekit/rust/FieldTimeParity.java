@@ -77,6 +77,8 @@ public final class FieldTimeParity {
             }
             // infinities that cancel
             if (i % 97 == 0) x[i][0] = x[i][kind.size] = Double.POSITIVE_INFINITY;
+            // hyperbolic cosines that FastMath rounds in two ways, alone and together with the sine
+            if (i % 19 == 7) do x[i][0] = c.uniform(0.1, 0.25); while (FastMath.cosh(x[i][0]) == FastMath.sinhCosh(x[i][0]).cosh());
             // products that cancel
             if (i % 13 == 0) { System.arraycopy(x[i], 0, x[i], 3 * kind.size, kind.size); for (int k = 0; k < kind.size; k++) x[i][2 * kind.size + k] = -x[i][kind.size + k]; }
             p[i] = new double[] {special(9), i % 5 == 0 ? c.random.nextInt(-3, 4) : special(3), i % 17 == 0 ? 0 : Math.abs(special(4)), i % 7 == 0 ? 2 : c.random.nextInt(1, 9) * (c.random.nextInt(4) == 0 ? -1 : 1)};
