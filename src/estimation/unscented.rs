@@ -124,7 +124,7 @@ impl Filter<'_> {
         }).collect::<Option<Matrix>>().ok_or(Unfit::Measurement(self.count))?;
         let expected = spread.mean(&estimates);
         let mut difference = spread.covariance((&estimates, &expected), (&estimates, &expected));
-        for (i, (row, variance)) in difference.iter_mut().zip(&numbers.variance).enumerate() { row[i] += variance; }
+        for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
         let predicted: Vec<f64> = expected.iter().zip(&numbers.sigma).map(|(x, sigma)| x * sigma).collect();
 
         // Orekit compares with the last of the orbits, not with the prediction (F96 in docs/UPSTREAM-FINDINGS.md)

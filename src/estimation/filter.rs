@@ -158,7 +158,7 @@ impl Numbers {
     /// `None` if it is an outlier.
     fn correct(&self, predicted: &[f64], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Vec<f64>>, Unfit> {
         let mut difference = product(sight, &by_transposed(covariance, sight, dot));
-        for (i, (row, variance)) in difference.iter_mut().zip(&self.variance).enumerate() { row[i] += variance; }
+        for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
         let expected: Vec<f64> = difference.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect();
         if self.is_outlier(predicted, count, None) || self.is_outlier(predicted, count, Some(&expected)) { return Ok(None); }
 
@@ -172,8 +172,7 @@ impl Numbers {
             row[i] += 1.0;
         }
         *covariance = by_transposed(&by_transposed(&rest, &transposed(covariance), dot_in_pieces), &rest, dot_in_blocks);
-        let noise: Matrix = gain.iter().map(|row| row.iter().zip(&self.variance).map(|(g, v)| g * v).collect()).collect();
-        add(covariance, &by_transposed(&noise, &gain, dot_in_blocks));
+        add(covariance, &by_transposed(&gain, &gain, dot_in_blocks));
         Ok(Some(gain.iter().map(|row| dot_in_blocks(row, &innovation)).collect()))
     }
 }

@@ -3766,8 +3766,6 @@ m=src/estimation/several.rs
 try SeveralEstimation $m "names.iter().filter(|n| *n < name)" "names.iter().take_while(|n| *n != name)"
 try SeveralEstimation $m "Place { value: orbits + names.iter().take_while(|n| *n != name)" "Place { value: orbits + names.iter().filter(|n| *n < name)"
 try SeveralEstimation $m "if !all.contains(&k) { all.push(k); }" "if !all.contains(&k) { all.insert(0, k); }"
-try SeveralEstimation $m "if together { square.sqrt() } else { o.sigma[j] }" "o.sigma[j]"
-try SeveralEstimation $m "if together { square / (sigma * sigma) } else { 1.0 }" "1.0"
 try SeveralEstimation $m "Self::Together(_, outlier) => *outlier" "Self::Together(all, _) => all[0].outlier"
 try SeveralEstimation $m "if own > 0 { each(k) } else { Vec::new() }" "each(k)"
 try SeveralEstimation $m "map(|p| p.column)" "map(|p| p.value)"

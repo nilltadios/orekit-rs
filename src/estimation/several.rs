@@ -48,23 +48,19 @@ impl<'a> Measurement<'a> {
     pub(super) fn rows(&self) -> impl Iterator<Item = (usize, usize)> + use<'a> { self.parts().iter().enumerate().flat_map(|(i, o)| (0..o.quantity.width()).map(move |j| (i, j))) }
 
     pub(super) fn numbers(&self) -> Numbers {
-        let (mut all, together) = (Numbers { observed: Vec::new(), sigma: Vec::new(), variance: Vec::new(), outlier: None }, matches!(self, Self::Together(..)));
-        all.outlier = match self { Self::One(o) => o.outlier, Self::Together(_, outlier) => *outlier };
+        let mut all = Numbers { observed: Vec::new(), sigma: Vec::new(), outlier: match self { Self::One(o) => o.outlier, Self::Together(_, outlier) => *outlier } };
         for (i, j) in self.rows() {
             let o = &self.parts()[i];
-            // Orekit goes by the variances of several
-            let square = o.sigma[j] * o.sigma[j];
-            let sigma = if together { square.sqrt() } else { o.sigma[j] };
             all.observed.push(o.value[j]);
-            all.sigma.push(sigma);
-            all.variance.push(if together { square / (sigma * sigma) } else { 1.0 });
+            // Orekit goes by the variances of several, but the root of a square is the same number again
+            all.sigma.push(o.sigma[j]);
         }
         all
     }
 }
 
-/// All numbers of a measurement, their standard deviations, and their variances over the squares of these, which are 1 but for rounding.
-pub(super) struct Numbers { pub observed: Vec<f64>, pub sigma: Vec<f64>, pub variance: Vec<f64>, pub outlier: Option<Outlier> }
+/// All numbers of a measurement and their standard deviations.
+pub(super) struct Numbers { pub observed: Vec<f64>, pub sigma: Vec<f64>, pub outlier: Option<Outlier> }
 
 impl Numbers {
     /// See [`Outlier::finds`].
