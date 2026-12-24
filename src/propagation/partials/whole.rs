@@ -54,13 +54,14 @@ struct Edge { burner: Burner, starts: bool,
     found: Option<Found> }
 
 /// What a later start or stop does at its date: how the state at the start would have to change for the same effect, and how the flow changes.
+/// The time counts from the start of a [`Leg`].
 #[derive(Clone, Copy)]
-struct Found { date: Epoch, change: [f64; 7], flow: f64 }
+struct Found { t: f64, date: Epoch, change: [f64; 7], flow: f64 }
 
 impl Edge {
-    /// Derivatives of the state at a date, for the matrix there.
-    fn at(&self, date: Epoch, forward: bool, d: usize, y: &[f64]) -> [f64; 7] {
-        let Some(f) = self.found.filter(|f| if forward { f.date <= date } else { date < f.date }) else { return [0.0; 7] };
+    /// Derivatives of the state at a time, for the matrix there. A stop later by less than the accuracy of a date is still to come for what Orekit shows on the way.
+    fn at(&self, (t, date): (f64, Epoch), forward: bool, d: usize, y: &[f64]) -> [f64; 7] {
+        let Some(f) = self.found.filter(|f| if forward { f.t <= t } else { date < f.date }) else { return [0.0; 7] };
         let mut effect = from_fn(|i| if i < d { (0..d).fold(0.0, |sum, j| sum + y[7 + d * i + j] * f.change[j]) } else { 0.0 });
         if let Some(from) = self.lighter { for i in 0..6 { effect[i] += y[from + i] * f.flow; } }
         effect
@@ -138,7 +139,12 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
         slope
     }
     fn events(&self) -> Vec<Event> { self.motion.events() }
-    fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.motion.switch(event, t, orbit(y)) }
+    fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 {
+        let g = self.motion.switch(event, t, orbit(y));
+        // Orekit has no shadow for a satellite inside the Earth, also where only events ask for it (F120)
+        self.motion.left_range |= g.is_nan();
+        g
+    }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
@@ -193,7 +199,7 @@ impl<const P: usize> Whole<'_, '_, '_, P> {
         let mut change = [0.0; 7];
         // a matrix that is almost singular ends the propagation in Orekit
         if !least_squares(&mut columns.iter_mut().map(|c| &mut c[..d]).collect::<Vec<_>>(), &mut effect[..d], &mut change[..d], 1.0e-10) { motion.left_range = true; return; }
-        self.edges[k].found = Some(Found { date, change, flow });
+        self.edges[k].found = Some(Found { t: event.t, date, change, flow });
     }
 }
 
@@ -358,9 +364,9 @@ impl Plan {
         Ok(Leg { t, y: y[..self.size].to_vec(), slope: slope[..self.size].to_vec(), calls, events, seen })
     }
 
-    /// Derivatives of the integrated coordinates by the parameter with number `k`, which must be a date or duration, for the values at `date`.
-    fn by_date(&self, column: Column, date: Epoch, forward: bool, y: &[f64]) -> [f64; 7] {
-        let at = |k: usize| self.edges[k].at(date, forward, self.d, y);
+    /// Derivatives of the integrated coordinates by the parameter with number `k`, which must be a date or duration, for the values at a time.
+    fn by_date(&self, column: Column, time: (f64, Epoch), forward: bool, y: &[f64]) -> [f64; 7] {
+        let at = |k: usize| self.edges[k].at(time, forward, self.d, y);
         match column {
             Column::Edge(k) => at(k),
             Column::Sum(a, b) => { let (a, b) = (at(a), at(b)); from_fn(|i| a[i] + b[i]) }
@@ -370,7 +376,7 @@ impl Plan {
     }
 
     /// Derivatives of the variables, in the order of the parameters; `given` is there for the date of the start itself.
-    fn derivatives(&self, variables: Variables, mu: f64, given: Option<&Beginning>, date: Epoch, forward: bool, y: &[f64]) -> Option<Vec<f64>> {
+    fn derivatives(&self, variables: Variables, mu: f64, given: Option<&Beginning>, time: (f64, Epoch), forward: bool, y: &[f64]) -> Option<Vec<f64>> {
         let d = self.d;
         let jacobian = match given { _ if variables == Variables::Cartesian => None, Some(first) => Some(first.jacobian), None => Some(variables.jacobian(orbit(y), mu)?) };
         let turned = |x: &[f64], width: usize, out: &mut Vec<f64>| {
@@ -384,14 +390,14 @@ impl Plan {
         for &column in &self.columns {
             match column {
                 Column::Followed(k) => turned(&y[parts[k]..][..d], 1, &mut out),
-                _ => turned(&self.by_date(column, date, forward, y)[..d], 1, &mut out),
+                _ => turned(&self.by_date(column, time, forward, y)[..d], 1, &mut out),
             }
         }
         Some(out)
     }
 
     /// The first six rows of all derivatives as in [`Tangent`], and their rates. Orekit does not know those of the derivatives by dates.
-    fn tangents(&self, date: Epoch, forward: bool, y: &[f64], slope: &[f64]) -> [Vec<f64>; 2] {
+    fn tangents(&self, time: (f64, Epoch), forward: bool, y: &[f64], slope: &[f64]) -> [Vec<f64>; 2] {
         let d = self.d;
         let parts: Vec<usize> = self.parts().collect();
         [(y, true), (slope, false)].map(|(x, values)| {
@@ -399,7 +405,7 @@ impl Plan {
             for &column in &self.columns {
                 match column {
                     Column::Followed(k) => out.extend_from_slice(&x[parts[k]..][..6]),
-                    _ if values => out.extend_from_slice(&self.by_date(column, date, forward, y)[..6]),
+                    _ if values => out.extend_from_slice(&self.by_date(column, time, forward, y)[..6]),
                     _ => out.extend([0.0; 6]),
                 }
             }
@@ -419,9 +425,9 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
     let mut plan = Plan::new(forces, parameters, true, forward)?;
     let mut y = plan.begin(state, &matrix, &[]);
     let mut slope = vec![0.0; y.len()];
-    let mut show = |plan: &Plan, i: usize, date: Epoch, forward: bool, y: &[f64], slope: &[f64]| {
-        let [tangent, tangent_slope] = plan.tangents(date, forward, y, slope);
-        output(i, date, Snapshot { state: orbit(y), slope: orbit(slope), tangent: Tangent(&tangent), tangent_slope: Tangent(&tangent_slope) });
+    let mut show = |plan: &Plan, i: usize, time: (f64, Epoch), forward: bool, y: &[f64], slope: &[f64]| {
+        let [tangent, tangent_slope] = plan.tangents(time, forward, y, slope);
+        output(i, time.1, Snapshot { state: orbit(y), slope: orbit(slope), tangent: Tangent(&tangent), tangent_slope: Tangent(&tangent_slope) });
     };
     for (k, &end) in ends.iter().enumerate() {
         if end == date { continue; }
@@ -431,11 +437,12 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
         let times: Vec<f64> = wanted.filter(|_| k + 1 == ends.len()).unwrap_or(&[]).iter().map(|d| d.since(date)).collect();
         let span = end.since(date);
         let leg = plan.travel(Motion::new(forces, Variables::Cartesian, date, forward, None)?, &y, span, steps, &times)?;
-        for (i, y, slope) in &leg.seen { show(&plan, *i, date.shifted(times[*i]), forward, y, slope); }
+        for (i, y, slope) in &leg.seen { show(&plan, *i, (times[*i], date.shifted(times[*i])), forward, y, slope); }
         date = if leg.t == span { end } else { date.shifted(leg.t) };
         (y, slope) = (leg.y, leg.slope);
+        for f in plan.edges.iter_mut().filter_map(|e| e.found.as_mut()) { f.t -= leg.t; }
     }
-    if wanted.is_none() { show(&plan, 0, date, forward, &y, &slope); }
+    if wanted.is_none() { show(&plan, 0, (0.0, date), forward, &y, &slope); }
     Ok(())
 }
 
@@ -454,9 +461,9 @@ pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epo
     let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let leg = plan.travel(Motion::new(forces, variables, start, forward, None)?, &y, span, steps, &times)?;
     let given = (start == end).then_some(first);
-    let derivatives = |date: Epoch, y: &[f64]| plan.derivatives(variables, forces.mu, given, date, forward, y).ok_or(Failure::Singular);
-    for (i, y, _) in &leg.seen { output(*i, orbit(y), &derivatives(start.shifted(times[*i]), y)?); }
-    last(orbit(&leg.y), &derivatives(if leg.t == span { end } else { start.shifted(leg.t) }, &leg.y)?);
+    let derivatives = |t: f64, y: &[f64]| plan.derivatives(variables, forces.mu, given, (t, if t == span { end } else { start.shifted(t) }), forward, y).ok_or(Failure::Singular);
+    for (i, y, _) in &leg.seen { output(*i, orbit(y), &derivatives(times[*i], y)?); }
+    last(orbit(&leg.y), &derivatives(leg.t, &leg.y)?);
     Ok(Outcome { t: leg.t, y: *orbit(&leg.y), slope: *orbit(&leg.slope), calls: leg.calls, events: leg.events })
 }
 

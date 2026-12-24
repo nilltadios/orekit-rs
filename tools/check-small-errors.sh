@@ -116,8 +116,11 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForceEstimation ]] && cases=120
   # matrices with the mass, any beginning, and the dates of burns; then these in orbit determination
   [[ $test == BurnPartials ]] && cases=120
+  # a sample just before the stop of a burn that ends when the propagation starts, by less than the accuracy of a date; and a shadow looked for inside the Earth
+  [[ $test == BurnPartials && $3 == *"{ f.date <= date }"* ]] && cases="1300 300 596"
+  [[ $test == BurnPartials && $2 =~ is_nan ]] && cases="1300 300 889"
   # parameters that Orekit refuses together, where no time passes
-  [[ $test == BurnPartials && $1 =~ ffi ]] && cases="110 100"
+  [[ $test == BurnPartials && $1 =~ ffi ]] && cases="110 100 102"
   [[ $test == BurnEstimation ]] && cases=30
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
@@ -4130,8 +4133,9 @@ m=src/propagation/partials/whole.rs
 try BurnPartials $m "from_fn(|i| if i < 6 && j < 6 { jacobian[i][j] }" "from_fn(|i| if i < 6 && j < 6 { jacobian[j][i] }"
 try BurnPartials $m "&mut rows, f64::MIN_POSITIVE) { return None; }" "&mut crate::math::matrix::identity(d), f64::MIN_POSITIVE) { return None; }"
 try BurnPartials $m "columns: found, jacobian" "columns: vec![0.0; d * count], jacobian"
-try BurnPartials $m "if forward { f.date <= date } else { date < f.date }" "if forward { f.date < date } else { date < f.date }"
-try BurnPartials $m "if forward { f.date <= date } else { date < f.date }" "if forward { f.date <= date } else { date <= f.date }"
+try BurnPartials $m "if forward { f.t <= t }" "if forward { f.t < t }"
+try BurnPartials $m "if forward { f.t <= t }" "if forward { f.date <= date }"
+try BurnPartials $m "else { date < f.date }" "else { date <= f.date }"
 try BurnPartials $m "effect[i] += y[from + i] * f.flow" "effect[i] -= y[from + i] * f.flow"
 try BurnPartials $m "&& (has(b, Limit::Median) || has(b, Limit::Duration))" "&& has(b, Limit::Median)"
 try BurnPartials $m "from_fn(|i| a[i] + b[i])" "from_fn(|i| 0.5 * (a[i] + b[i]))"
@@ -4151,6 +4155,7 @@ try BurnPartials $m "work)?.shifted(dt).rotation)" "work)?.rotation)"
 try BurnPartials $m "Spin { rotation: earth.turning_to_itrf(false, date).now(), ..forces.to_earth_fixed(earth, date, work) }" "forces.to_earth_fixed(earth, date, work)"
 try BurnPartials $m "m.forces.iter().position(which)" "m.forces.iter().rposition(which)"
 try BurnPartials $m "motion.work.turning = true;" ""
+try BurnPartials $m "self.motion.left_range |= g.is_nan();" ""
 try BurnPartials $m "Some(first) => Some(first.jacobian)" "Some(_) => Some(variables.jacobian(orbit(y), mu)?)"
 try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, true," "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, false,"
 try BurnPartials src/ffi.rs "&& (given.is_none() || result.is_ok())" ""

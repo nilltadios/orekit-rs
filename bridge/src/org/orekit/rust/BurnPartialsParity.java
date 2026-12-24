@@ -36,6 +36,7 @@ import static org.orekit.rust.ForceParity.*;
  */
 public final class BurnPartialsParity {
     private static final int SAMPLES = 8;
+    private static int one = ONE;
     private static final String[] TIMINGS = {"_START", "_STOP", "_MEDIAN", "_DURATION"};
 
     /** Which of the four dates and durations of one burn to ask for: now and then those that Orekit refuses together. */
@@ -59,14 +60,24 @@ public final class BurnPartialsParity {
         for (ForceModel f : forces) for (ParameterDriver d : f.getParametersDrivers()) if (chosen.contains(d.getName())) d.setSelected(true);
     }
 
+    /** When a step starts and ends (s after the start of the propagation), as the integrator knows it. */
+    private static double[] times(org.orekit.propagation.sampling.OrekitStepInterpolator steps) {
+        try {
+            var field = steps.getClass().getDeclaredField("mathInterpolator");
+            field.setAccessible(true);
+            var exact = (org.hipparchus.ode.sampling.ODEStateInterpolator) field.get(steps);
+            return new double[] {exact.getPreviousState().getTime(), exact.getCurrentState().getTime()};
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
+
     /** Numbers of the size that derivatives of variables have: rows and columns of positions, or of a semi-major axis, and of the others. */
     private static double entry(SplittableRandom r) { return r.nextInt(12) == 0 ? 0 : (r.nextDouble() - 0.5) * Math.pow(10, r.nextInt(-3, 4)); }
 
     private static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases, long series) {
         long[] seeds = new SplittableRandom(700 + set.ordinal() + 10 * series).longs(cases).toArray();
         // values and differences of: states, matrices with and without the mass, parameters, dates of burns
-        long[] bad = new long[5], all = new long[5], how = new long[9];
-        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+        long[] bad = new long[5], all = new long[5], how = new long[10];
+        IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             CartesianOrbit o = PropagationParity.orbit(r, start, field.getMu());
@@ -187,8 +198,9 @@ public final class BurnPartialsParity {
                 };
                 // not from an ephemeris, which has wrong derivatives by the dates of burns (NEW-1 in docs/UPSTREAM-FINDINGS.md); where steps meet, what counts is the state after an event
                 p.getMultiplexer().add(steps -> {
-                    AbsoluteDate before = steps.getPreviousState().getDate(), to = steps.getCurrentState().getDate();
-                    for (int k = 0; k < SAMPLES; k++) if ((at[k] - before.durationFrom(start)) * length >= 0 && (to.durationFrom(start) - at[k]) * length >= 0) want[k + 1] = values.apply(steps.getInterpolatedState(dates.get(k)));
+                    // dates are rounded to attoseconds, which is too much for a burn that ends when the propagation starts
+                    double[] times = times(steps);
+                    for (int k = 0; k < SAMPLES; k++) if ((at[k] - times[0]) * length >= 0 && (times[1] - at[k]) * length >= 0) want[k + 1] = values.apply(steps.getInterpolatedState(dates.get(k)));
                 });
                 SpacecraftState last = p.propagate(end);
                 want[0] = values.apply(last);
@@ -198,7 +210,9 @@ public final class BurnPartialsParity {
                     System.arraycopy(PropagationParity.values(o.getPVCoordinates()), 0, want[0], 0, 6);
                 }
             } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | MathRuntimeException e) {
-                if (ONE >= 0) e.printStackTrace(System.out);
+                if (one >= 0) e.printStackTrace(System.out);
+                // where a law has no turning rate the port goes on (F75)
+                if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) { synchronized (bad) { how[9]++; } return; }
                 reason = " (" + e.getMessage() + ")";
                 for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(7 + size);
             }
@@ -220,7 +234,7 @@ public final class BurnPartialsParity {
                 if (PartialsParity.differ(want[k][j], value)) {
                     wrong[part]++;
                     if (wrongest < 0) wrongest = j;
-                    if (ONE >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, column ? " " + chosen.get((j - 7) / dim - dim) : "", want[k][j], value);
+                    if (one >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, column ? " " + chosen.get((j - 7) / dim - dim) : "", want[k][j], value);
                 }
             }
             synchronized (bad) {
@@ -238,14 +252,15 @@ public final class BurnPartialsParity {
         });
         String[] what = {"states", "matrices with the mass", "matrices without", "parameters", "dates and durations of burns"};
         for (int k = 0; k < 5; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, cases), bad[k], all[k],
-            k > 0 ? "" : String.format(" (%d fail in Orekit, %d for dates that it refuses together, %d with more than 16 parameters, %d with the change of the density by formulas, %d start from other derivatives, %d end where they start; %d of %d have derivatives by dates that are not zero)",
-                how[0], how[1], how[2], how[3], how[5], how[8], how[4], how[7]));
+            k > 0 ? "" : String.format(" (%d fail in Orekit, %d more for the turning of a law, %d for dates that it refuses together, %d with more than 16 parameters, %d with the change of the density by formulas, %d start from other derivatives, %d end where they start; %d of %d have derivatives by dates that are not zero)",
+                how[0], how[9], how[1], how[2], how[3], how[5], how[8], how[4], how[7]));
     }
 
     public static void main(String[] args) throws Exception {
-        // arguments: number of satellites, number of the random series
+        // arguments: number of satellites, number of the random series, and perhaps the only satellite to run
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        if (args.length > 2) one = Integer.parseInt(args[2]);
         compare((ctx, planets, field, gravity) -> {
             // attitudes with their rates take the Earth from dates with derivatives, as in FreeManeuverParity
             ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false, true), "exact ITRF"));
