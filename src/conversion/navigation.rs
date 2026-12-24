@@ -32,10 +32,14 @@ impl Factory {
         Ok(fit)
     }
 
-    /// In the inertial frame. The satellite must also have an orbit at the reference date.
+    /// In the inertial frame. The satellite must also have an orbit at the reference date. A velocity that is not a number, as for an eccentricity of 1 (finding NEW-5), is no
+    /// reason for Orekit to refuse the orbit.
     fn places(&self, places: &[Place], ways: &mut Ways) -> Places {
         let satellite = self.message()?;
-        let mut at = |date| satellite.orbit_at(date, &ways.back(date, |earth| self.frame.from_earth(earth, date))).map(|o| [o.position, o.velocity]);
+        let mut at = |date| {
+            let (p, v) = satellite.motion_at(date, &ways.back(date, |earth| self.frame.from_earth(earth, date)));
+            (v.norm().is_nan() || satellite.orbit_of((p, v)).is_some()).then_some([p, v])
+        };
         at(satellite.message.toe.date)?;
         places.iter().map(|p| at(p.date)).collect()
     }

@@ -40,7 +40,9 @@ impl Broadcast {
         let (x, y) = (cu * r, su * r);
         let (sn, cn) = (t * (node_rate - earth_rate) + (node - earth_rate * self.toe.seconds)).sin_cos();
         let p = [x * cn - y * sn * ci, x * sn + y * cn * ci, y * si];
-        from_fn(|i| from_fn(|k| if k < 3 { p[k].v.0[i] } else { p[k - 3].d.0[i] }))
+        // Orekit also differentiates the root of 1 - e^2, although e does not change
+        let rooted = e != 1.0;
+        from_fn(|i| from_fn(|k| if k < 3 { p[k].v.0[i] } else if rooted { p[k - 3].d.0[i] } else { f64::NAN }))
     }
 }
 

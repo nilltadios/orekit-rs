@@ -25,6 +25,7 @@ public final class RustGnssFactory implements AutoCloseable {
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_gnss_factory", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
     private static final MethodHandle FREE = Native.bind("orekit_rs_gnss_factory_free", FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle PARAMETER = Native.bind("orekit_rs_gnss_parameter", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle SET = Native.bind("orekit_rs_gnss_factory_set", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT));
     private static final MethodHandle DATE = Native.bind("orekit_rs_gnss_factory_date", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle RESET = Native.bind("orekit_rs_gnss_factory_reset", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
@@ -50,6 +51,19 @@ public final class RustGnssFactory implements AutoCloseable {
     }
 
     private static int weeks(SatelliteSystem system) { return switch (system) { case GALILEO -> 1; case BEIDOU -> 2; case NAVIC -> 3; default -> 0; }; }
+
+    /** A parameter as Rust knows it: first value, size of a small change, and limits. */
+    public record Parameter(String name, double first, double scale, double least, double most) { }
+
+    public static Parameter parameter(int k) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment numbers = arena.allocate(32, 8), name = arena.allocate(32);
+            int length = (int) PARAMETER.invokeExact(k, numbers, name);
+            if (length < 0) throw new IllegalArgumentException("no parameter " + k);
+            double[] x = numbers.toArray(JAVA_DOUBLE);
+            return new Parameter(new String(name.asSlice(0, length).toArray(JAVA_BYTE), java.nio.charset.StandardCharsets.US_ASCII), x[0], x[1], x[2], x[3]);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     /** Changes a parameter, and with {@code fromHere} also its reference value. */
     public void set(int parameter, double value, boolean fromHere) {
@@ -82,21 +96,25 @@ public final class RustGnssFactory implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(8 * 72, 8);
             int rc = (int) JACOBIANS.invokeExact(context.handle, handle, out);
-            if (rc == 1) throw new IllegalStateException("no date");
             return out.toArray(JAVA_DOUBLE);
-        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+        } catch (Throwable t) { throw new IllegalStateException(t); }
     }
+
+    /** Whether there is a fit, or no orbit for some of the parameters that were tried, or a search that does not end. */
+    public enum Outcome { FITTED, NO_ORBIT, NOT_CONVERGED }
+
+    /** With the root mean square of the residuals with their weights, and the evaluations of the last search. */
+    public record Fitted(Outcome outcome, double rms, double evaluations) { }
 
     /**
      * Looks for the parameters whose bits are set in {@code free}, and gives them the values found; after a failure they have those tried last.
      * @param places in the inertial frame of this factory
-     * @return root mean square of the residuals with their weights, and evaluations; null if there is no fit
      */
-    public double[] fit(int free, List<Place> places, Request r) {
+    public Fitted fit(int free, List<Place> places, Request r) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(16, 8);
             int rc = (int) FIT.invokeExact(context.handle, handle, free, r.threshold(), r.iterations(), r.onlyPositions() ? 1 : 0, (long) places.size(), RustConversion.write(arena, places), out);
-            return rc == 0 ? out.toArray(JAVA_DOUBLE) : null;
+            return new Fitted(Outcome.values()[rc], out.get(JAVA_DOUBLE, 0), out.get(JAVA_DOUBLE, 8));
         } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

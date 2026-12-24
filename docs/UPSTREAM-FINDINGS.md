@@ -1237,6 +1237,9 @@ burnt. There is no error.
 `fetchEvaluatedMeasurement` multiplies the derivatives of the coordinates by the Keplerian elements of the current orbit with a transition matrix for position and velocity. If a parameter such as `GnssClock0` is selected too, or if the builder comes from a message instead of an almanac (NEW-1),
 `estimate` ends in a `NullPointerException`. The port has no such orbit determination.
 
+**NEW-5. With an eccentricity of 1, `GNSSPropagator` gives a velocity that is not a number.** `GNSSOrbitalElementsFactory` allows eccentricities from 0 to 1 and takes 1 for anything larger, which fits that start far away do try. The position is then a usual one, and the
+velocity NaN, without an error. The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

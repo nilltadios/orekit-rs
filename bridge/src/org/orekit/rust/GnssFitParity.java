@@ -5,6 +5,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
+import org.hipparchus.exception.MathIllegalStateException;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.data.DataContext;
 import org.orekit.errors.OrekitException;
@@ -17,6 +18,7 @@ import org.orekit.propagation.analytical.gnss.*;
 import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.conversion.*;
 import org.orekit.rust.RustConversion.*;
+import org.orekit.rust.RustGnssFactory.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 import org.orekit.utils.drivers.ParameterDriver;
@@ -271,17 +273,22 @@ public final class GnssFitParity {
             Request q = new Request(Math.pow(10, 1 - 5 * r.nextDouble()), r.nextInt(8) == 0 ? 1 + r.nextInt(5) : 40, r.nextInt(3) == 0);
             story.append(", start ").append((float) far).append(" steps away, free ").append(Integer.toBinaryString(free)).append(", ").append(q);
             var converter = new FiniteDifferencePropagatorConverter(builder, q.threshold(), q.iterations());
-            double[] want = tried(() -> {
-                converter.convert(states, q.onlyPositions(), IntStream.range(6, ALL).filter(k -> (chosen >> k & 1) != 0).mapToObj(RustGnssFactory.NAMES::get).toList());
-                return new double[] {converter.getRMS(), converter.getEvaluations()};
+            Fitted want = tried(() -> {
+                try { converter.convert(states, q.onlyPositions(), IntStream.range(6, ALL).filter(k -> (chosen >> k & 1) != 0).mapToObj(RustGnssFactory.NAMES::get).toList()); }
+                catch (MathIllegalStateException e) {
+                    if (ONE >= 0) System.out.println("  Orekit: " + e);
+                    return new Fitted(Outcome.NOT_CONVERGED, Double.NaN, Double.NaN);
+                }
+                return new Fitted(Outcome.FITTED, converter.getRMS(), converter.getEvaluations());
             });
-            double[] got = rust.fit(free, states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList(), q);
-            wrong = differ("rms and evaluations", want, got);
+            if (want == null) want = new Fitted(Outcome.NO_ORBIT, Double.NaN, Double.NaN);
+            Fitted got = rust.fit(free, states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList(), q);
+            wrong = want.equals(got) ? null : "java " + want + ", rust " + got;
             // also what is left after a failure
             if (wrong == null) wrong = differ("number", numbers(java), numbers(rust.content()));
             if (wrong == null) wrong = differ(RustGnss.fields(java.createFromDrivers()), rust.content().message(), true);
-            if (want != null) story.append(", rms ").append((float) want[0]).append(" after ").append((int) want[1]).append(" evaluations");
-            n.add(i, story.toString(), 2 * ALL + 42, want == null ? 1 : 0, wrong);
+            story.append(", ").append(want);
+            n.add(i, story.toString(), 2 * ALL + 42, want.outcome() == Outcome.FITTED ? 0 : 1, wrong);
         }
     }
 
@@ -333,6 +340,12 @@ public final class GnssFitParity {
             bad += all("parameters of messages, and elements from orbits", cases, seed + 1, messages, (i, r, m, n) -> factories(ctx, i, r, m, n));
             bad += all("elements for a state, with the corrections kept", cases, seed + 2, messages, (i, r, m, n) -> searches(ctx, i, r, m, n));
             bad += all("messages fitted to states", fits, seed + 3, messages, (i, r, m, n) -> fits(ctx, i, r, m, n));
+            var blank = factory(messages.getFirst(), FramesFactory.getGCRF(), true);
+            var drivers = Stream.concat(blank.getOrbitalParametersDrivers().getDrivers().stream(), blank.getNonKeplerianParametersDrivers().getDrivers().stream()).toList();
+            var want = drivers.stream().map(d -> new RustGnssFactory.Parameter(d.getName(), d.getValue(), d.getScale(), d.getMinValue(), d.getMaxValue())).toList();
+            var got = IntStream.range(0, ALL).mapToObj(RustGnssFactory::parameter).toList();
+            System.out.println((want.equals(got) ? "PASS" : "FAIL") + " names, first values, scales, limits and order of " + want.size() + " parameters");
+            if (!want.equals(got)) { bad++; System.out.println("  java " + want + "\n  rust " + got); }
             boolean refused = false;
             try { new JacobianPropagatorConverter(new GNSSPropagatorBuilder<>(factory(messages.getFirst(), FramesFactory.getGCRF(), false)), 1, 10); } catch (OrekitException e) { refused = true; }
             System.out.println((refused ? "PASS" : "FAIL") + " Orekit has no fit with integrated derivatives for navigation satellites");

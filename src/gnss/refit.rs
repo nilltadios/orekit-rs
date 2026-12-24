@@ -27,9 +27,16 @@ impl Orbiting {
     }
 
     /// The orbit at a date, in the frame to which `to_inertial` leads from the Earth-fixed one.
-    pub(crate) fn orbit_at(&self, date: Epoch, to_inertial: &Spin) -> Option<Orbit> {
+    pub(crate) fn orbit_at(&self, date: Epoch, to_inertial: &Spin) -> Option<Orbit> { self.orbit_of(self.motion_at(date, to_inertial)) }
+
+    /// Position and velocity there.
+    pub(crate) fn motion_at(&self, date: Epoch, to_inertial: &Spin) -> (Vector3, Vector3) {
         let (p, v) = self.at(date);
-        let (p, v) = to_inertial.position_velocity(p, v);
+        to_inertial.position_velocity(p, v)
+    }
+
+    /// The orbit with this position and velocity.
+    pub(crate) fn orbit_of(&self, (p, v): (Vector3, Vector3)) -> Option<Orbit> {
         // Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
         Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, Vector3::ZERO, self.mu).filter(|o| {
             let [a, e, ..] = o.values;

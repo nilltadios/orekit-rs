@@ -85,6 +85,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == TleMatrices ]] && cases=100
   [[ $test == GnssMatrices ]] && cases=6
   [[ $test == GnssFit ]] && cases="3000 200"
+  # a hyperbola without a solution of Kepler's equation in one case of 20000
+  [[ $test == GnssFit && $2 == *"orbit_at(toe"* ]] && cases="14000 1"
   [[ $test == Covariance ]] && cases=60
   [[ $test == StateChange ]] && cases=1000
   [[ $test == Impulse ]] && cases=100
@@ -1750,9 +1752,13 @@ try GnssFit $m "        self.mu = orbit.mu;
 try GnssFit $m "Some(Orbiting { message, mu: self.mu })" "Some(Orbiting::from(message))"
 try GnssFit $m "if message.accuracy.is_nan() { factory.message.accuracy = f64::NAN; }" "factory.message.health = message.health;"
 try GnssFit $m "orbit.variables.angle() && turned" "orbit.variables.angle() && false && turned"
+try GnssFit $m "        satellite.orbit_at(toe, &self.frame.from_earth(earth, toe))?;" ""
 m=src/gnss/partials.rs
 try GnssFit $m "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu," "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu * 1.0f64.next_up(),"
+m=src/gnss/orbit.rs
+try GnssFit $m "let rooted = e != 1.0;" "let rooted = true;"
 m=src/conversion/navigation.rs
+try GnssFit $m "v.norm().is_nan() || " ""
 try GnssFit $m "(6, self.kinds()[k].name)" "(k, \"\")"
 try GnssFit $m "(self.values()[k] - u.first) / u.scale" "0.0"
 try GnssFit $m "let (p, v) = stopped.position_velocity(p, v); [p, v]" "[p, v]"

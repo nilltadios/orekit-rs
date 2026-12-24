@@ -3932,6 +3932,14 @@ public final class UpstreamFindings {
                 builder.getClass().getSimpleName(), after.getPosition(gcrf).distance(before) / 1e3, after.getMass());
         }
 
+        for (double e : new double[] {0.999999, 1, 2}) {
+            var factory = almanac.factory(gcrf, itrf);
+            var driver = factory.getOrbitalParametersDrivers().findByName(GNSSOrbitalElementsFactory.ECCENTRICITY);
+            driver.setValue(e);
+            var pv = new GNSSPropagatorBuilder<>(factory).buildPropagator().propagateInEcef(toe.getDate().shiftedBy(600));
+            System.out.println("NEW-5 the driver of the eccentricity set to " + e + " has the value " + driver.getValue() + "; 600 s later position " + pv.getPosition() + ", velocity " + pv.getVelocity());
+        }
+
         for (int kind = 0; kind < 4; kind++) {
             String name = new String[] {"KeplerianPropagatorBuilder", "GNSSPropagatorBuilder of an almanac", "the same with GnssClock0 selected", "GNSSPropagatorBuilder of a message"}[kind];
             PropagatorBuilder builder = kind == 0 ? new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1)) : kind == 3 ? new GNSSPropagatorBuilder<>(message.factory(gcrf, itrf)) : new GNSSPropagatorBuilder<>(almanac.factory(gcrf, itrf));

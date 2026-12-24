@@ -12,7 +12,7 @@ use crate::time::Epoch;
 use std::array::from_fn;
 use std::f64::consts::PI;
 
-/// How many parameters there are: six elements, then those of [`super::partials::PARAMETERS`].
+/// How many parameters there are: six elements, the seconds in the week, eleven corrections and three clock terms.
 pub const ALL: usize = 21;
 /// Place of the seconds in the week of the reference date.
 pub const TIME: usize = 6;
@@ -141,9 +141,13 @@ impl Factory {
         Some(Orbiting { message, mu: self.mu })
     }
 
-    /// Derivatives of position and velocity at the reference date by the six elements, and those of the elements by position and velocity, if there are any.
+    /// Derivatives of position and velocity at the reference date by the six elements, and those of the elements by position and velocity, if there are any. `None` without that
+    /// date or an orbit there.
     pub fn jacobians(&self, earth: &Earth) -> Option<(Matrix6, Option<Matrix6>)> {
-        let by = by_elements(&self.message()?, self.frame, earth);
+        let satellite = self.message()?;
+        let toe = satellite.message.toe.date;
+        satellite.orbit_at(toe, &self.frame.from_earth(earth, toe))?;
+        let by = by_elements(&satellite, self.frame, earth);
         Some((by, inverse(&by, 0.0)))
     }
 }

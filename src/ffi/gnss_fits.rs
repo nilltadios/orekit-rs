@@ -4,7 +4,7 @@ use super::gnss::broadcasts;
 use super::matrices::inertial;
 use super::Context;
 use crate::conversion::{Place, Request, Unfit};
-use crate::gnss::factory::{Factory, ALL};
+use crate::gnss::factory::{parameters, Factory, ALL};
 use crate::gnss::{Broadcast, Calendar};
 use crate::math::matrix::Matrix6;
 use crate::time::Epoch;
@@ -28,6 +28,15 @@ pub unsafe extern "C" fn orekit_rs_gnss_factory(ctx: &Context, message: *const B
 /// `factory` must come from `orekit_rs_gnss_factory` and not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_gnss_factory_free(factory: *mut Factory) { drop(unsafe { Box::from_raw(factory) }); }
+
+/// Writes the first value of parameter `k`, the size of a small change and its limits, and its name, which has at most 32 bytes. Returns the length of the name, or -1 if there is no such parameter.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_gnss_parameter(k: i32, numbers: &mut [f64; 4], name: &mut [u8; 32]) -> i32 {
+    let Some(kind) = usize::try_from(k).ok().and_then(|k| parameters().get(k).copied()) else { return -1 };
+    *numbers = [kind.first, kind.scale, kind.limits[0], kind.limits[1]];
+    name[..kind.name.len()].copy_from_slice(kind.name.as_bytes());
+    kind.name.len() as i32
+}
 
 /// Changes parameter `k`, and if `from_here` is not 0 also the value from which small changes are counted. -1 if there is no such parameter.
 #[unsafe(no_mangle)]
@@ -57,7 +66,7 @@ pub extern "C" fn orekit_rs_gnss_factory_read(factory: &Factory, numbers: &mut [
     factory.message().map(|m| *message = m.message).map_or(1, |()| 0)
 }
 
-/// Derivatives of position and velocity by the six elements and of the elements by position and velocity, or not numbers. 1 if there is no date, 2 if the second ones do not exist.
+/// Derivatives of position and velocity by the six elements and of the elements by position and velocity, or not numbers. 1 if there is no date or orbit, 2 if the second ones do not exist.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_gnss_factory_jacobians(ctx: &Context, factory: &Factory, out: &mut [Matrix6; 2]) -> i32 {
     const NONE: Matrix6 = [[f64::NAN; 6]; 6];
