@@ -686,7 +686,7 @@ try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Reje
 try StateChange $m "factor *= 0.5" "factor *= 0.25"
 try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
 try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
-try StateChange $m "if refused(&message.elements) { return Err(Rejected::NotElliptic); }" "if refused(&message.elements) { message.elements = [f64::NAN; 6]; }"
+try StateChange $m "if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }" "if mismatched(message.elements[0], message.elements[1]) { message.elements = [f64::NAN; 6]; }"
 try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
 m=src/events/flying.rs
 try Impulse $m "Self::Restart => Some(*old)," "Self::Restart => return None,"
@@ -739,6 +739,7 @@ try FlightMatrices $f "first_guess(message, mu, target)" "first_guess(message, m
 try FlightMatrices $f "elements(message, mu, start.state" "elements(message, message.system.mu(), start.state"
 try FlightMatrices $f "let mu = number(mu);" "let mu = number(message.system.mu());"
 try FlightMatrices $f "fixed_by(mu, message, elements, &corrections, dt)" "fixed_by(message.system.mu(), message, elements, &corrections, dt)"
+try FlightMatrices $f "if mismatched(elements[0].v, elements[1].v) { return" "if elements[1].v >= 1.0 { return"
 try FlightMatrices $f "fixed_by(mu, message, variables" "fixed_by(message.system.mu(), message, variables"
 try FlightMatrices src/tle/partials/mod.rs "matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, tle.bstar" "matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, -tle.bstar"
 f=src/analytical/flight/effects.rs

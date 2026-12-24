@@ -32,7 +32,7 @@ impl Orbiting {
         let (p, v) = frozen.from_inertial.position_velocity(orbit.position, orbit.velocity);
         let mut message = self.message;
         message.elements = first_guess(&message, p, v, orbit.mu);
-        if refused(&message.elements) { return Err(Rejected::NotElliptic); }
+        if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }
         for _ in 0..100 {
             let variables: [Gradient<6>; 6] = from_fn(|i| Gradient::variable(i, message.elements[i]));
             let [q, w] = turn(&frozen.from_earth, fixed_by(orbit.mu, &message, variables, &message.corrections(|_, v| Gradient { v, d: [0.0; 6] }), wrapped(0.0, message.system.cycle())));
@@ -60,7 +60,7 @@ impl Orbiting {
 }
 
 /// What Orekit does not take for Keplerian elements.
-fn refused(&[a, e, ..]: &[f64; 6]) -> bool { a * (1.0 - e) < 0.0 }
+pub(super) fn mismatched(a: f64, e: f64) -> bool { a * (1.0 - e) < 0.0 }
 
 /// Elements that take the position and velocity in the stopped frame for an orbit without corrections of its rates.
 fn first_guess(message: &Broadcast, p: Vector3, v: Vector3, mu: f64) -> [f64; 6] {

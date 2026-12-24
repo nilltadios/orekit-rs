@@ -7,10 +7,13 @@ import java.util.stream.*;
 import org.hipparchus.exception.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.RealMatrix;
+import org.hipparchus.util.FastMath;
 import org.orekit.attitudes.LofOffset;
+import org.orekit.data.DataContext;
 import org.orekit.errors.*;
 import org.orekit.forces.maneuvers.*;
 import org.orekit.frames.*;
+import org.orekit.gnss.SatelliteSystem;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
@@ -102,7 +105,7 @@ public final class FlightMatricesParity {
             // a harvester that is made before the changes gives the same, but for the date it was asked for last
             MatricesHarvester harvester = r.nextBoolean() ? p.setupMatricesComputation("early", null, null) : null;
             boolean early = harvester != null, whole = r.nextInt(4) == 0;
-            for (int k = r.nextInt(5); k > 0; k--) {
+            for (int k = late && message.getOrbit().getE() == STRAIGHT ? 0 : r.nextInt(5); k > 0; k--) {
                 boolean same = change(ctx, r, s, changed, story, n);
                 // the search for new elements of a navigation satellite may end without any, which only StateChangeParity.strict refuses
                 if (late && Double.isNaN(place(rust, ctx, arena, s.start()))) { synchronized (n) { n.stuck++; } return null; }
@@ -132,6 +135,23 @@ public final class FlightMatricesParity {
             for (int j = 0; j < DATES; j++) MemorySegment.copy(out, ValueLayout.JAVA_DOUBLE, 48L * columns * (whole ? 2 * j + 1 : j), got, 6 * columns * j, 6 * columns);
             return new Case(java, status, got, dates, story + "\n  " + (early ? "early " : "") + (whole ? "whole " : ""));
         } catch (NoAttitude e) { synchronized (n) { n.stuck++; } return null; }
+    }
+
+    static final double STRAIGHT = Math.nextDown(1.0);
+
+    /** A navigation satellite on an orbit that is almost a straight line. For every second one, the eccentricity that Orekit first finds from its state is above 1 by rounding, which it refuses. */
+    static GNSSOrbitalElements<?> straight(int i, long series, org.orekit.frames.Frame inertial) {
+        SplittableRandom r = new SplittableRandom(i + 7919 * series);
+        while (true) {
+            GNSSDate toe = new GNSSDate(2253, 432000 + 14400 * r.nextInt(12), SatelliteSystem.GPS);
+            KeplerianOrbit o = new KeplerianOrbit(1e7 + 2e7 * r.nextDouble(), STRAIGHT, 0.01 + 3 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN, FramesFactory.getGCRF(), toe.getDate(), 3.986005e14);
+            var m = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, o, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 1, 1, 2, 0, 4, 0, 0);
+            if (i % 2 == 0) return m;
+            Orbit now = StateChangeParity.navigation(m, inertial, 1000).propagateOrbit(toe.getDate());
+            PVCoordinates pv = now.getPVCoordinates(GnssParity.itrf.getFrozenFrame(inertial, toe.getDate(), "stopped"));
+            double p = pv.getPosition().getNorm(), ratio = p * pv.getVelocity().getNorm2Sq() / now.getMu(), a = p / (2 - ratio);
+            if (FastMath.hypot(ratio - 1, Vector3D.dotProduct(pv.getPosition(), pv.getVelocity()) / FastMath.sqrt(now.getMu() * a)) > 1) return m;
+        }
     }
 
     static double place(RustFlights rust, RustContext ctx, Arena arena, AbsoluteDate date) {
@@ -239,7 +259,7 @@ public final class FlightMatricesParity {
                 if (args.length > 1 && !model.name().startsWith(args[1])) continue;
                 int own = model.ordinal() < 4 ? cases : Math.max(1, cases / 5);
                 Count n = new Count();
-                var messages = IntStream.range(0, own).mapToObj(i -> model.ordinal() < 4 ? null : ImpulseParity.near(i, series)).toList();
+                var messages = IntStream.range(0, own).mapToObj(i -> model.ordinal() < 4 ? null : i % 16 == 5 ? straight(i / 16, series, model == Model.NAVIGATION ? EventParity.gcrf : FramesFactory.getEME2000()) : ImpulseParity.near(i, series)).toList();
                 List<Case> all = IntStream.range(EventParity.ONE < 0 ? 0 : EventParity.ONE, EventParity.ONE < 0 ? own : EventParity.ONE + 1).parallel()
                     .mapToObj(i -> one(ctx, model, new SplittableRandom(1_000_003L * (10 * model.ordinal() + columns) + i + 1_000_000_007L * series), messages.get(i), utc, columns, "case " + i, n)).filter(Objects::nonNull).toList();
                 List<Case> apart = all.stream().filter(c -> c.java == null).toList(), done = all.stream().filter(c -> c.java != null).toList();
