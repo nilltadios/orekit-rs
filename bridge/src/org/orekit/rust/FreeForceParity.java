@@ -1,5 +1,6 @@
 package org.orekit.rust;
 
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.*;
@@ -7,13 +8,18 @@ import java.util.stream.*;
 import org.orekit.attitudes.AttitudeProvider;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.drag.DragForce;
+import org.orekit.forces.maneuvers.Maneuver;
+import org.orekit.forces.maneuvers.trigger.IntervalEventTrigger;
 import org.orekit.orbits.*;
+import org.orekit.propagation.events.*;
+import org.orekit.propagation.events.handlers.StopOnEvent;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.rust.FreeMotionParity.Trip;
 import org.orekit.rust.FreeManeuverParity.World;
 import org.orekit.rust.LocalFramesParity.Pair;
 import org.orekit.rust.RustBodyFrames.*;
-import org.orekit.rust.RustForces.More;
+import org.orekit.rust.RustEvents.*;
+import org.orekit.rust.RustForces.*;
 import org.orekit.rust.RustFreeMotion.*;
 import org.orekit.rust.RustManeuvers.Law;
 import org.orekit.rust.ThreeBodyParity.Case;
@@ -47,10 +53,27 @@ public final class FreeForceParity {
             : PropagationParity.orbit(r, t.job().start(), Constants.EIGEN5C_EARTH_MU);
     }
 
+    /** An engine that burns above the XY plane of the frame of the motion. */
+    static ForceParity.Both onNode(SplittableRandom r, Trip t) {
+        double threshold = Math.pow(10, -8 + 9 * r.nextDouble());
+        var detector = new NodeDetector(new EventDetectionSettings(300, threshold, 100), new StopOnEvent(), t.frame().orekit());
+        var push = ForceParity.thrust(r);
+        return new ForceParity.Both("from node to node", Force.engine(Trigger.during(new Detector(Measure.node(RustEvents.Frame.OWN), 300, threshold, 100)), push.rust(), null),
+            new Maneuver(null, new IntervalEventTrigger<>(detector), push.java()));
+    }
+
     /** @param alone whether nothing else acts for a short time, which shows every bit of the force */
-    static Craft craft(World w, SplittableRandom r, int i, boolean alone) {
-        Trip t = FreeManeuverParity.trip(w, r, i);
-        var j = t.job();
+    static Craft craft(World w, SplittableRandom r, int i, boolean alone) { return craft(w, r, i, alone, FreeManeuverParity.trip(w, r, i)); }
+
+    static Craft craft(World w, SplittableRandom r, int i, boolean alone, Trip t) {
+        boolean earth = t.frame().rust().equals(FreeMotionParity.GCRF) && i % 4 == 0;
+        List<String> possible = !only.isEmpty() ? only : earth ? ForceParity.KINDS : ANYWHERE;
+        String first = possible.get(i / 4 % possible.size());
+        var given = t.job();
+        // a start exactly on a node that switches an engine, which looks at the motion a moment later then
+        boolean node = first.equals("engine by events") && r.nextInt(3) == 0;
+        var j = !node ? given : new RustPropagation.Job(given.start(),
+            new PVCoordinates(new Vector3D(given.pv().getPosition().getX(), given.pv().getPosition().getY(), 0), given.pv().getVelocity()), given.mass(), given.tolerances(), given.end(), given.area(), given.reflection(), given.dragArea(), given.dragCoefficient());
         List<ForceModel> others = new ArrayList<>(t.others());
         // the space weather of these forces would be that of the usual drag as well
         others.removeIf(f -> f instanceof DragForce);
@@ -66,11 +89,11 @@ public final class FreeForceParity {
         Pair laws = FreeManeuverParity.laws(w, r, t);
         AttitudeProvider common = FreeManeuverParity.common(w, r, t, laws);
 
-        boolean earth = t.frame().rust().equals(FreeMotionParity.GCRF) && i % 4 == 0;
         var place = new ForceParity.Around(around(r, t), j.start(), length, t.frame(), laws.orekit(), q -> FreeManeuverParity.law(w, q, laws));
-        List<String> possible = !only.isEmpty() ? only : earth ? ForceParity.KINDS : ANYWHERE, kinds = new ArrayList<>(List.of(possible.get(i / 4 % possible.size())));
+        List<String> kinds = new ArrayList<>(List.of(first));
         if (!alone) for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), possible.get(r.nextInt(possible.size())));
-        List<ForceParity.Both> forces = kinds.stream().map(k -> ForceParity.draw(k, r, place)).toList();
+        Trip moved = t;
+        List<ForceParity.Both> forces = IntStream.range(0, kinds.size()).mapToObj(k -> node && kinds.get(k).equals(first) ? onNode(r, moved) : ForceParity.draw(kinds.get(k), r, place)).toList();
         for (var f : forces) others.add(f.java());
         List<FreeManeuverParity.Both> maneuvers = alone || r.nextInt(3) > 0 ? List.of() : FreeManeuverParity.draw(w, r, i, t, laws, common, 500);
         for (var m : maneuvers) if (m.burn() != null) others.add(m.burn());

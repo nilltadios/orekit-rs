@@ -213,8 +213,10 @@ public final class FreeMotionParity {
         return cases.parallelStream().map(c -> { try { return c.call(); } catch (Exception e) { throw new IllegalStateException(e); } }).toList();
     }
 
+    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, int arcs, int i) { return shooting(ctx, r, t, p -> { }, arcs, i); }
+
     /** Points of a trajectory between which the arcs almost join. */
-    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, int arcs, int i) {
+    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, Consumer<NumericalPropagator> prepare, int arcs, int i) {
         var job = t.job;
         double span = job.end().durationFrom(job.start()), noise = i % 5 == 0 ? 0 : 1e-5;
         List<AbsoluteDate> dates = IntStream.rangeClosed(1, arcs).mapToObj(k -> job.start().shiftedBy(span * k / arcs)).toList();
@@ -239,7 +241,7 @@ public final class FreeMotionParity {
         Callable<double[]> orekit = () -> {
             List<SpacecraftState> states = new ArrayList<>();
             for (Patch p : patches) states.add(new SpacecraftState(new AbsolutePVCoordinates(t.frame.orekit(), p.date(), p.pv())).withMass(p.mass()));
-            List<NumericalPropagator> propagators = Stream.generate(() -> propagator(t)).limit(arcs).toList();
+            List<NumericalPropagator> propagators = Stream.generate(() -> propagator(t, prepare)).limit(arcs).toList();
             var shooter = new MultipleShooter(states, propagators, propagators.stream().map(p -> new EpochDerivativesEquations("derivatives", p)).toList(), 1e-9, 4);
             shooter.setScaleLength(length);
             shooter.setScaleTime(time);
@@ -247,8 +249,15 @@ public final class FreeMotionParity {
             for (Constraint c : wanted) shooter.addConstraint(c.patch(), c.component(), c.value());
             return result(shooter.compute().stream().map(s -> new Patch(s.getDate(), s.getPVCoordinates(), s.getMass())).toList(), job.start());
         };
-        Callable<double[]> rust = () -> result(RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted,
-            length, time, 1e-9, 4), job.start());
+        Callable<double[]> rust = () -> {
+            try {
+                return result(RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted, length, time, 1e-9, 4), job.start());
+            } catch (IllegalArgumentException e) {
+                // Orekit then has to refuse as well
+                if (RustPropagation.NO_DERIVATIVES.equals(e.getMessage())) return new double[] {1};
+                throw e;
+            }
+        };
         return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), orRefusal(orekit), orRefusal(rust));
     }
 

@@ -127,8 +127,8 @@ public final class RustFreeMotion {
 
     /**
      * Moves points on a trajectory until the arcs between them join.
-     * @param settings for each arc the ephemeris and the steps
-     * @param motions of each arc, in the same frame
+     * @param settings for each arc the ephemeris, the steps and the less common forces
+     * @param motions of each arc, in the same frame, with their manoeuvres
      * @param tolerances of each arc
      * @param fixed components that keep their values, or the date if the component is -1
      * @param wanted components that must get their values
@@ -156,7 +156,8 @@ public final class RustFreeMotion {
             int status = (int) SHOOT.invokeExact(c.handle, (long) n, sets, free, limits, s, (long) fixed.size(), RustThreeBody.write(arena, fixed), (long) wanted.size(), RustThreeBody.write(arena, wanted),
                 arena.allocateFrom(JAVA_DOUBLE, length, time), tolerance, iterations);
             if (status > 0) throw new Lost(status == 1 ? "the motion could not be followed" : status == 3 ? "singular equations" : "not enough variables");
-            if (status < 0) throw new IllegalArgumentException("unknown body, frame or component");
+            if (status == -5) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
+            if (status < 0) throw new IllegalArgumentException("unknown body, frame or component, or forces that do not fit the frame");
             List<Patch> out = new ArrayList<>();
             for (int i = 0; i <= n; i++) {
                 double[] a = s.asSlice(72L * i + 16, 56).toArray(JAVA_DOUBLE);

@@ -62,10 +62,17 @@ try() { # test, file, text to replace (must occur once), new text
   # a second body in front of the first one that already hides part of the Sun, seen from another frame
   # or a first trial step that ends in a body
   [[ $test == FreeForce && ($3 =~ \&to|body\.into || $2 =~ work\.inside) ]] && cases="400 4 sunlight-with-other-bodies"
+  # a start exactly on a node that switches an engine
+  [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
   [[ $test == FreeEvent ]] && cases=400
   # speeds of bodies, and attitudes in other frames than that of the motion
-  [[ $test == FreeEvent && $2 =~ state_in|frozen ]] && cases="400 0 closest-approach,field-of-view,footprint"
+  [[ $test == FreeEvent && $2 =~ state_in ]] && cases="1600 0 closest-approach"
+  [[ $test == FreeEvent && $2 =~ frozen ]] && cases="1600 0 field-of-view,footprint"
   [[ $test == FreePartials ]] && cases=480
+  # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
+  [[ $test == FreePartials && $2 =~ burn\.own ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
+  [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -912,9 +919,7 @@ try FreeForce $m "self.left_range |= self.work.inside;" ""
 try FreeForce src/forces/light.rs "seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: -self.ephemeris.position(body, Moment::new(s.date)), rotation: Rotation::IDENTITY })" "seen.to(BodyFrame::new(body.into(), BodyAxes::Icrf), s.date)"
 m=src/events/scene.rs
 try FreeEvent $m "e.static_transform(a, b, Moment::new(self.date));" "{ let t = e.transform(a, b, Moment::new(self.date)); StaticTransform { translation: t.translation, rotation: t.spin.rotation } };"
-try FreeEvent $m "let (a, b, t) = self.around.get_or_init(|| (from, to, compute()));
-        if (*a, *b) == (from, to)" "let (a, b, t) = self.around.get_or_init(|| (from, to, compute()));
-        if *b == to"
+try FreeEvent $m "_ => self.place(scene, from, Frame::Gcrf).then(&self.place(scene, Frame::Gcrf, to))," "_ => self.place(scene, Frame::Gcrf, to),"
 try FreeEvent $m "e.transform(a, b, Moment::new(self.date)))," "{ let t = e.static_transform(a, b, Moment::new(self.date)); Transform { translation: t.translation, ..still(t.rotation) } }),"
 try FreeEvent $m "Frame::Moon if matches!(self.own, Frame::Of(_)) =>" "Frame::Moon if false =>"
 try FreeEvent $m "offset: t.translation + s.offset" "offset: s.offset"
@@ -934,7 +939,6 @@ try FreePartials $m "Attitude::Centre(earth) if self.same() && !moving" "Attitud
 try FreePartials $m "|u| q.apply(u + t.translation)" "|u| q.apply(u)"
 try FreePartials $m "(p, v - Triple([" "(p, v + Triple(["
 try FreePartials $m "first.compose(q, Convention::FrameTransform).compose(*offset, Convention::FrameTransform)" "first.compose(q.compose(*offset, Convention::FrameTransform), Convention::FrameTransform)"
-try FreePartials $m "let q = if moving {" "let q = if false {"
 m=src/propagation/partials/forces.rs
 try FreePartials $m "self.whole && burn.own" "self.whole"
 try FreePartials $m "to_earth, self.whole && burn.own)" "to_earth, false)"
@@ -948,6 +952,9 @@ try FreePartials src/propagation/free.rs "!(rates && matches!(law, Attitude::Nad
 try FreePartials src/bodies/frames.rs "Transform { translation: -p, velocity: -v, ..Transform::IDENTITY } };
         between(BodyFrame { center: center.parent()" "Transform { translation: -p, ..Transform::IDENTITY } };
         between(BodyFrame { center: center.parent()"
+m=src/ffi/free.rs
+try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: None, more: more.first(), ..Forces::default() }"
+try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
 m=src/forces/partials/light.rs
 try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" ""
 try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""

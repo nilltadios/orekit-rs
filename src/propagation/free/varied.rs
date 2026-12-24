@@ -23,8 +23,7 @@ impl Seen<'_> {
                 pointing::quaternion_of(axes.quaternion(p.0, v.0), |q| first.compose(q, Convention::FrameTransform).compose(*offset, Convention::FrameTransform))
             }
             _ => {
-                let turn = || to_earth;
-                let q = if moving { self.rotation_with_rate(law, date, p, v, [&turn; 2]) } else { self.rotation(law, date, p, v, turn) };
+                let q = self.rotation(law, date, p, v, || to_earth);
                 [q.q0, q.q1, q.q2, q.q3].map(Gradient::constant)
             }
         }

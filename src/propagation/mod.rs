@@ -246,7 +246,8 @@ impl Motion<'_, '_> {
             let slope = free.derivative_along(date, y, &mut self.work, along);
             // also in the trial of the first step
             self.left_range |= self.work.inside;
-            slope
+            // not a number ends the integration at once, and not only after an arc that may be very long
+            if self.left_range { [f64::NAN; 7] } else { slope }
         } }
     }
 

@@ -132,9 +132,10 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
     match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(_) => 1 }
 }
 
-/// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, of which only the ephemeris and the steps count, motion and tolerances. `fixed` constraints keep a component as it
-/// is, or the date if the component is -1; the others ask for a value. Returns 0, 1 if the motion could not be followed, 3 if the equations are singular, 4 if there are not enough variables, or -1
-/// for settings that do not fit.
+/// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, of which only the ephemeris, the steps and the less
+/// common forces count, motion with manoeuvres and tolerances. `fixed` constraints keep a component as it
+/// is, or the date if the component is -1; the others ask for a value. Returns 0, 1 if the motion could not be followed, 3 if the equations are singular, 4 if there are not enough variables, -1
+/// for settings that do not fit, -4 for less common forces that are not understood or -5 if Orekit's derivatives are not known here.
 /// # Safety
 /// The pointers must point to as many items as the number before them says, `patches` to one more than `n`.
 #[unsafe(no_mangle)]
@@ -145,11 +146,14 @@ pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings:
     let (settings, motions, tolerances) = unsafe { (slice::from_raw_parts(settings, n), slice::from_raw_parts(motions, n), slice::from_raw_parts(tolerances, n)) };
     let (fixed, wanted) = unsafe { (slice::from_raw_parts(fixed, fixed_count), slice::from_raw_parts(wanted, wanted_count)) };
     if fixed.iter().any(|c| !c.fits(n, -1)) || wanted.iter().any(|c| !c.fits(n, 0)) { return -1; }
-    let Some(motions) = settings.iter().zip(motions).map(|(set, free)| unsafe { read(ctx, set, free, Forces::default()) }).collect::<Option<Vec<_>>>() else { return -1 };
+    let Some(more) = settings.iter().map(|set| unsafe { forces::read(ctx, set, 1) }).collect::<Option<Vec<_>>>() else { return -4 };
+    let Some(maneuvers) = settings.iter().zip(motions).map(|(set, free)| collect(ctx, set, 1, unsafe { free.maneuvers() })).collect::<Option<Vec<_>>>() else { return -1 };
+    let others = maneuvers.iter().zip(&more).map(|(maneuvers, more)| Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() });
+    let Some(motions) = settings.iter().zip(motions).zip(others).map(|((set, free), others)| unsafe { read(ctx, set, free, others) }).collect::<Option<Vec<_>>>() else { return -1 };
     let arcs: Vec<Arc> = motions.iter().zip(settings).zip(tolerances).map(|((motion, set), t)| Arc { motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: t[0], relative: t[1] } }).collect();
     let dates: Vec<usize> = fixed.iter().filter(|c| c.component < 0).map(|c| c.patch as usize).collect();
     let fixed: Vec<_> = fixed.iter().filter(|c| c.component >= 0).map(|c| (c.patch as usize, c.component as usize)).collect();
     let wanted: Vec<_> = wanted.iter().map(|c| (c.patch as usize, c.component as usize, c.value)).collect();
     let shooting = Shooting { arcs: &arcs, fixed: &fixed, fixed_dates: &dates, wanted: &wanted, length: units[0], time: units[1], tolerance, iterations: iterations.max(0) as u32 };
-    status(shooting.correct(unsafe { slice::from_raw_parts_mut(patches, n + 1) }))
+    match shooting.correct(unsafe { slice::from_raw_parts_mut(patches, n + 1) }) { Err(crate::three_body::Error::Lost(Failure::NoDerivatives)) => -5, result => status(result) }
 }

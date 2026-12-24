@@ -16,6 +16,7 @@ import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.rust.ThreeBodyParity.Case;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.drivers.ParameterDriver;
+import org.orekit.rust.FreeMotionParity.Trip;
 
 /**
  * Compares derivatives with manoeuvres, less common forces and detectors in a motion without a central body with Orekit, bit for bit: state transition matrices with
@@ -35,6 +36,17 @@ public final class FreePartialsParity {
                 throw new Lost(e.getMessage());
             }
         }
+    }
+
+    static final String ONLY_SHOOTING = "shooting", ONLY_ENGINES = "engines-in-the-attitude-of-the-satellite";
+
+    /** All that is compared, if not empty. */
+    static String only = "";
+
+    /** With an engine in the attitude of the satellite, which changes with its state, and derivatives by the epoch that Rust knows. */
+    static boolean turned(Craft c) {
+        return !unknown(c, Partials.EPOCH) && !(c.attitude() instanceof org.orekit.attitudes.FrameAlignedProvider)
+            && c.maneuvers().stream().anyMatch(m -> m.burn() != null && m.rust().own() && m.rust().duration() > 1);
     }
 
     static int thrust(int burn) { return -1000 - burn; }
@@ -99,7 +111,7 @@ public final class FreePartialsParity {
     }
 
     static Case one(World w, SplittableRandom r, int i, AtomicInteger endless, AtomicInteger left) throws Exception {
-        if (i / 4 % 4 == 3) {
+        if (i / 4 % 4 == 3 && only.isEmpty()) {
             Craft[] craft = new Craft[1];
             Wanted[] wanted = new Wanted[1];
             Case done = FreeEventParity.one(w, r, i, endless, new long[4], c -> { craft[0] = c; return wanted[0] = draw(r, c); });
@@ -107,9 +119,15 @@ public final class FreePartialsParity {
         }
         boolean alone = i / 4 % 4 == 2;
         Craft c;
-        do c = FreeForceParity.craft(w, r, i / 16 * 4 + i % 4, alone); while (!fits(c));
+        boolean engines = ONLY_ENGINES.equals(only);
+        int k = i / 16 * 4 + i % 4;
+        do {
+            c = FreeForceParity.craft(w, r, k, alone && !engines);
+            // another kind of force at the same place
+            if (engines) k += 4;
+        } while (!fits(c) || engines && !turned(c));
         Craft one = c;
-        Wanted wanted = draw(r, c);
+        Wanted wanted = engines ? new Wanted(Partials.EPOCH, List.of(), new int[0], new AtomicBoolean()) : draw(r, c);
         var job = c.trip().job();
         List<AbsoluteDate> dates = FreeMotionParity.dates(r, job.start(), job.end().durationFrom(job.start()), 4);
         Case done = FreeForceParity.follow(w, c, i, endless, () -> FreeMotionParity.follow(one.trip(), one::prepare,
@@ -117,13 +135,44 @@ public final class FreePartialsParity {
         return settle(c, wanted, done, left);
     }
 
+    /** A correction can make an arc of days last for years, in which Orekit looks for shadows every few minutes. */
+    static final class Limit implements org.orekit.propagation.sampling.OrekitStepHandler {
+        private int steps;
+
+        @Override public void init(org.orekit.propagation.SpacecraftState start, AbsoluteDate end) { if (Math.abs(end.durationFrom(start.getDate())) > 3e6) throw new FreeMotionParity.Slow(); }
+
+        @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator x) { if (++steps > 5000) throw new FreeMotionParity.Slow(); }
+    }
+
+    /** Points on a trajectory with manoeuvres and forces, which are the same on each arc between them. */
+    static Case shooting(World w, SplittableRandom r, int i, AtomicInteger endless) throws Exception {
+        Craft c;
+        int k = i;
+        do {
+            Trip t = FreeManeuverParity.trip(w, r, k);
+            // shooting has no usual forces near the Earth
+            t = new Trip(t.frame(), new Motion(t.motion().frame(), t.motion().central(), null, t.motion().pulls()), List.of(), t.system(), FreeMotionParity.settings(w.planets, t.set().minStep(), t.set().maxStep()), t.job());
+            c = FreeForceParity.craft(w, r, k, false, t);
+            // another kind of force at the same place
+            k += 4;
+        } while (!fits(c) || unknown(c, Partials.EPOCH) || r.nextInt(4) > 0 && c.maneuvers().isEmpty());
+        Craft one = c;
+        return FreeForceParity.follow(w, c, i, endless, () -> FreeMotionParity.shooting(w.ctx, r, one.trip(), p -> {
+            one.prepare(p);
+            p.getMultiplexer().add(new Limit());
+        }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i));
+    }
+
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 1600;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        if (args.length > 2) only = args[2];
+        // or the kinds of forces to look at
+        if (!List.of("", ONLY_SHOOTING, ONLY_ENGINES).contains(only)) FreeForceParity.only = FreeForceParity.kinds(only, ForceParity.KINDS);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             try (World w = new World()) {
                 AtomicInteger endless = new AtomicInteger();
-                for (int place = 0; place < 4; place++) {
+                for (int place = ONLY_SHOOTING.equals(only) ? 4 : 0; place < 4; place++) {
                     AtomicInteger left = new AtomicInteger();
                     int at = place;
                     List<Callable<Case>> cases = IntStream.range(0, n).filter(i -> i % 4 == at && (ForceParity.ONE < 0 || i == ForceParity.ONE)).mapToObj(i -> (Callable<Case>) () ->
@@ -131,8 +180,10 @@ public final class FreePartialsParity {
                     ThreeBodyParity.compare("derivatives " + FreeManeuverParity.PLACES[place], FreeMotionParity.run(cases));
                     System.out.println("     " + left + " left out, whose derivatives the port refuses");
                 }
+                if (!ONLY_ENGINES.equals(only)) ThreeBodyParity.compare("multiple shooting with manoeuvres", FreeMotionParity.run(IntStream.range(0, n / 2).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).mapToObj(i -> (Callable<Case>) () ->
+                    shooting(w, new SplittableRandom(7_000_003L * i + 1_000_000_007L * series + 4), i, endless)).toList()));
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
-                    + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often");
+                    + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often or a correction makes an arc very long");
             }
             ForceParity.failures += BodyFramesParity.failures;
         });

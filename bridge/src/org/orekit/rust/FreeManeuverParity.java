@@ -244,7 +244,7 @@ public final class FreeManeuverParity {
         try {
             for (Vector3D a : List.of(Vector3D.ZERO, new Vector3D(1e-3, 2e-3, 3e-3)))
                 common.getAttitude(new AbsolutePVCoordinates(t.frame().orekit(), start, new PVCoordinates(pv.getPosition(), pv.getVelocity(), a)), start, t.frame().orekit());
-        } catch (MathRuntimeException e) {
+        } catch (MathRuntimeException | org.orekit.errors.OrekitException e) {
             w.straight.incrementAndGet();
             return new FrameAlignedProvider(laws.orekit());
         }

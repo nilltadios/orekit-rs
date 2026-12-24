@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F239
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F239, NEW-1 and NEW-2
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -42,7 +42,7 @@ F155 to F162 are about optimal control: the port copies them except F155.
 F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: the port copies all four.
 F229 to F231 are about interpolated frames and the one along the magnetic field: the port refuses the spans of F229 and copies the others.
 F232 to F236 are about motion without a central body: the port copies F232, F233 and F236, gives the derivatives of F234 as Orekit does if their first
-values are already in the state, and has no parameters where F235 needs them.
+values are already in the state, and has no parameters where F235 needs them. NEW-1 and NEW-2 too: the port gives an error for both.
 F237 to F239 are about geometry: the port copies F237 and F238, and gives the area and the cap where F239 ends in an exception.
 F168 to F175 are about the circular restricted three-body problem: the port copies all.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
@@ -137,6 +137,14 @@ numbers are taken for the column of the epoch. After a day near the Earth and th
 
 **F236. Derivatives by the epoch count one kind of force only.** After a day at 150000 km from the Earth, the position changes with the epoch by (-0.133; 0.089; 0.054) m/s because the Moon
 moves. `EpochDerivativesEquations` gives that with `ThirdBodyAttractionEpoch`, but zero with `ThirdBodyAttraction`, `SingleBodyAbsoluteAttraction` and all other forces, without a warning.
+
+**NEW-1. A propagation does not end with an `AlignmentDetector` for a body at the origin of the frame.** In a frame around the Moon without a central body, 600 s with a detector for the
+Moon itself are still running after 5 s, while one for the Earth finishes. The direction to such a body is a zero vector, so the function is always 0, and `EventState.reinitializeBegin` moves the start by
+half the threshold until it is not (as in F77).
+
+**NEW-2. Empirical accelerations with an attitude of their own have no derivatives without an orbit.** `ParametricAcceleration` with an attitude provider works with `AbsolutePVCoordinates`, but with
+`EpochDerivativesEquations` or `setupMatricesComputation` the propagation ends with "orbit not defined, state rather contains an absolute position-velocity-acceleration".
+`AbstractParametricAcceleration.getAccelerationDirection` asks whether there is an orbit in its version for numbers, and not in that for fields.
 
 **F237. Elliptical fields of view measure from the wrong end of the ellipse for directions on its major axis.** With half apertures of 0.4 rad along x and 0.2 rad along y the center
 is 0.2000 rad from the boundary, but `EllipticalFieldOfView.offsetFromBoundary` gives -0.4000 rad. For 0.2 and 0.4 rad and the direction (0; 0.35; 1) it gives -0.3896 instead of -0.0633 rad; a direction
