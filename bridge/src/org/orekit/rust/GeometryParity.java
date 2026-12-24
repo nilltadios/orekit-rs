@@ -193,7 +193,7 @@ public final class GeometryParity {
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 20000;
-        SplittableRandom r = new SplittableRandom(29);
+        SplittableRandom r = Seeds.random(29);
         offsets(n, r.split());
         footprints(n / 4, r.split());
         caps(n / 2, r.split());

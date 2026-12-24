@@ -87,7 +87,7 @@ public final class CollisionParity {
 
     /** Those of Orekit's tests, and random ones in the frames that a message may have. */
     static long messages(int n) throws Throwable {
-        SplittableRandom r = new SplittableRandom(9);
+        SplittableRandom r = Seeds.random(9);
         List<CcsdsParity.Input> files = new ArrayList<>(CcsdsParity.files().stream().filter(f -> f.kind() == RustCcsds.Kind.CDM).toList());
         int given = files.size();
         String[] frames = {"GCRF", "EME2000", "ITRF", "ITRF-97", "ITRF2000", "ITRF2008", "ITRF2014", "ITRF1993", "WGS84", "GTOD", "GRC", "TOD", "TEME", "J2000", "ICRF", "MCI"};
@@ -172,7 +172,7 @@ public final class CollisionParity {
             {keplerian, rtn}, {rtn, keplerian}};
         long failures = 0;
         for (Representation[] kind : kinds) for (EncounterLOFType plane : EncounterLOFType.values()) {
-            SplittableRandom r = new SplittableRandom(31 * Arrays.asList(kinds).indexOf(kind) + plane.ordinal());
+            SplittableRandom r = Seeds.random(31 * Arrays.asList(kinds).indexOf(kind) + plane.ordinal());
             List<Pair> pairs = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 CartesianOrbit orbit = PropagationParity.orbit(r, date, MU);

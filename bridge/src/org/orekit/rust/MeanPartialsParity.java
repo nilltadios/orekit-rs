@@ -64,7 +64,7 @@ public final class MeanPartialsParity {
             for (String name : List.of("two bodies", "zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20")) {
                 var world = new MeanElementsParity.World(date, body, earth, planets, null, null, null);
                 Settings set = world.settings(name);
-                SplittableRandom r = new SplittableRandom(name.hashCode());
+                SplittableRandom r = Seeds.random(name.hashCode());
                 List<Job> jobs = new ArrayList<>();
                 List<Mean> at = new ArrayList<>();
                 for (int i = 0; i < n; i++) {

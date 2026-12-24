@@ -150,7 +150,7 @@ public final class ConversionParity {
     }
 
     static void fits(World w, int n, AbsoluteDate start, Kind kind) {
-        SplittableRandom r = new SplittableRandom(kind.ordinal());
+        SplittableRandom r = Seeds.random(kind.ordinal());
         List<Case> cases = IntStream.range(0, n).mapToObj(i -> draw(w, r, kind, i, start.shiftedBy(1e6 * r.nextDouble()))).toList();
         double[][][] both = cases.stream().parallel().map(c -> {
             int size = 6 + c.setup.free.size();
@@ -167,7 +167,7 @@ public final class ConversionParity {
     }
 
     static void means(World w, int n, AbsoluteDate start, Model model) {
-        SplittableRandom r = new SplittableRandom(40 + model.ordinal());
+        SplittableRandom r = Seeds.random(40 + model.ordinal());
         MeanTheory theory = model == Model.BROUWER_LYDDANE ? new BrouwerLyddaneTheory(w.field, 0) : new EcksteinHechlerTheory(w.field);
         double[] field = w.zonal(start);
         Count count = new Count();
@@ -195,7 +195,7 @@ public final class ConversionParity {
 
     static void tles(RustContext ctx, int n, UTCScale utc) {
         for (int kind = 1; kind < Satellites.KINDS.length; kind++) {
-            SplittableRandom r = new SplittableRandom(20 + kind);
+            SplittableRandom r = Seeds.random(20 + kind);
             Count count = new Count();
             for (int i = 0; i < n; i++) {
                 TLE t = Satellites.random(kind, r, utc);

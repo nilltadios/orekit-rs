@@ -227,7 +227,7 @@ public final class EventParity {
 
     /** The drivers and the settings of intervals with adjustable limits. */
     static long drivers(RustContext ctx, int n) {
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         long bad = 0, refused = 0, met = 0;
         var orbit = new KeplerianOrbit(7e6, 0.001, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, epoch, MU);
         for (int i = 0; i < n; i++) {
@@ -476,7 +476,7 @@ public final class EventParity {
             AbsoluteDate end = p.propagate(c.from, c.to).getDate();
             if (stopped[0]) log.add(new Event(0, log.getLast().detector(), end, Change.STOPPED));
             return new Result(log, null);
-        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), e.getMessage()); }
+        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), causes(e)); }
     }
 
     record Case(Satellite satellite, List<Satellite> others, AttitudeProvider law, Law rustLaw, List<Asked> detectors, AbsoluteDate from, AbsoluteDate to) {
@@ -496,7 +496,10 @@ public final class EventParity {
     /** Counts for one kind of detector. */
     static final class Count { long cases, events, stops, failed, borders, tangents, refused, bad; String first; }
 
-    /** Whether Orekit could not compute the rate of an attitude that points to the Earth, which it does for some orbits even if nothing needs the rate. */
+    /** What an error says, with what caused it: the search for the time of an event hides why it failed. */
+    static String causes(Throwable e) { return Stream.iterate(e, Objects::nonNull, Throwable::getCause).map(Throwable::getMessage).filter(Objects::nonNull).collect(java.util.stream.Collectors.joining("; ")); }
+
+    /** Whether Orekit could not compute the rate of an attitude that points to the Earth, which it does for some orbits even if nothing needs the rate (F75). */
     static boolean refused(AttitudeProvider law, String error) { return law instanceof GroundPointing && error != null && error.contains("is larger than the maximum (0)"); }
 
     static List<Event> check(Tools t, Case c, Count n, String what) throws Exception {
@@ -575,7 +578,7 @@ public final class EventParity {
     }
 
     static void one(Tools t, String kind, long seed, Count n, String name) throws Exception {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         boolean shifts = kind.equals("position angle") || kind.equals("later or earlier");
         Motion[] motions = {Motion.TLE, Motion.TLE, Motion.KEPLER, Motion.KEPLER, Motion.BROUWER_LYDDANE, Motion.ECKSTEIN_HECHLER};
         Case c = null;

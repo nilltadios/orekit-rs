@@ -267,7 +267,7 @@ public final class TessellationParity {
     public static void main(String[] args) throws Exception {
         java.nio.file.Path data = Setup.orekitData();
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 6000;
-        SplittableRandom r = new SplittableRandom(11);
+        SplittableRandom r = Seeds.random(11);
         regions(n, r.split());
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         try (RustContext context = new RustContext(data)) {

@@ -181,7 +181,7 @@ public final class FieldOfViewParity {
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 4000;
-        SplittableRandom r = new SplittableRandom(31);
+        SplittableRandom r = Seeds.random(31);
         compare("regular polygons", n, r.split(), FieldOfViewParity::regular);
         compare("double dihedra", n, r.split(), FieldOfViewParity::dihedra);
         compare("any region", n, r.split(), FieldOfViewParity::region);

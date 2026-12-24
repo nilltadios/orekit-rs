@@ -232,7 +232,7 @@ public final class GnssMessageParity {
     }
 
     static void random(String what, boolean igs, int passes, int bits, int... numbers) throws Exception {
-        SplittableRandom r = new SplittableRandom(what.hashCode());
+        SplittableRandom r = Seeds.random(what.hashCode());
         DateComponents usual = GNSSDate.getRolloverReference();
         for (int k = 0; k < passes; k++) {
             int number = numbers[k % numbers.length];
@@ -310,8 +310,8 @@ public final class GnssMessageParity {
         for (int system = 20; system <= 120; system += 20) for (int kind = 1; kind <= 7; kind++) numbers.add(system + kind);
         random("corrections of the IGS", true, passes / 10, 66000, numbers.stream().mapToInt(i -> i).toArray());
         random("ionosphere of the IGS", true, passes / 100, 40000, 201);
-        random("any number, RTCM", false, passes / 10, 20000, new SplittableRandom(1).ints(4096, 0, 4096).toArray());
-        random("any number, IGS", true, passes / 10, 66000, new SplittableRandom(1).ints(256, 0, 256).toArray());
+        random("any number, RTCM", false, passes / 10, 20000, Seeds.random(1).ints(4096, 0, 4096).toArray());
+        random("any number, IGS", true, passes / 10, 66000, Seeds.random(1).ints(256, 0, 256).toArray());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED, VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -49,7 +49,7 @@ public final class UtilitiesParity {
     static double[] orNull(java.util.function.Supplier<double[]> f) { try { return f.get(); } catch (RuntimeException e) { return null; } }
 
     static void motions(int n) {
-        SplittableRandom r = new SplittableRandom(1);
+        SplittableRandom r = Seeds.random(1);
         double[] none = new double[18];
         for (int i = 0; i < n; i++) {
             AngularCoordinates a = motion(r), b = motion(r);
@@ -96,7 +96,7 @@ public final class UtilitiesParity {
 
     static void ways(int n) {
         long before = failures;
-        SplittableRandom r = new SplittableRandom(2);
+        SplittableRandom r = Seeds.random(2);
         Frame itrf = new Frame(FramesFactory.getGCRF(), Transform.IDENTITY, "Earth", true);
         for (int i = 0; i < n; i++) {
             var earth = i % 9 == 0 ? new OneAxisEllipsoid(3396190, 0.00589, itrf) : new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, i % 7 == 0 ? 0 : Constants.WGS84_EARTH_FLATTENING, itrf);
@@ -138,7 +138,7 @@ public final class UtilitiesParity {
 
     static void trends(int n) {
         long before = failures;
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         for (int i = 0; i < n; i++) {
             int degree = r.nextInt(4), harmonics = r.nextInt(4), size = i % 20 == 0 ? r.nextInt(3) : 5 + r.nextInt(60);
             double span = i % 4 == 0 ? 10 : 1e5;
@@ -188,7 +188,7 @@ public final class UtilitiesParity {
 
     static void normalization(int n) {
         long before = failures;
-        SplittableRandom r = new SplittableRandom(4);
+        SplittableRandom r = Seeds.random(4);
         for (int i = 0; i < n / 10; i++) {
             int degree = 2 + r.nextInt(i % 10 == 0 ? 120 : 30), order = r.nextInt(degree + 1);
             double[][] c = triangle(degree, order), s = triangle(degree, order);

@@ -46,7 +46,7 @@ public final class InitialOrbitParity {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         long failures = 0;
         for (Method method : Method.values()) {
-            SplittableRandom r = new SplittableRandom(method.ordinal());
+            SplittableRandom r = Seeds.random(method.ordinal());
             List<Three> all = new ArrayList<>();
             List<PVCoordinates> truth = new ArrayList<>();
             for (int i = 0; i < n; i++) {

@@ -99,7 +99,7 @@ public final class OtherTidesParity {
         var s = new RustTides.Solid(true, true, c, null, List.of(Center.SUN, Center.MOON, Center.VENUS));
         var o = new RustTides.Ocean(file, RustTides.Format.COEFFICIENTS, new byte[0], 8, 8, true, c);
         var java = List.of(solid(exact.itrf, exact.ut1, ae, mu, s), ocean(exact.itrf, exact.ut1, ae, mu, o));
-        SplittableRandom r = new SplittableRandom(c.ordinal());
+        SplittableRandom r = Seeds.random(c.ordinal());
         List<RustPropagation.Job> jobs = new ArrayList<>();
         List<CartesianOrbit> orbits = new ArrayList<>();
         for (int i = 0; i < n; i++) {
@@ -132,7 +132,7 @@ public final class OtherTidesParity {
         UTCScale utc = TimeScalesFactory.getUTC();
         TimeScale tdb = TimeScalesFactory.getTDB();
         AbsoluteDate from = new AbsoluteDate(1990, 5, 1, tdb), to = new AbsoluteDate(2032, 1, 1, tdb);
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         List<AbsoluteDate> dates = TidesParity.dates(n);
         // around the start of the years for which the 2003 conventions give a pole, some of them before 1900
         List<AbsoluteDate> years = new ArrayList<>();

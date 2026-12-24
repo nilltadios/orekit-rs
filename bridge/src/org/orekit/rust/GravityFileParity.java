@@ -63,7 +63,7 @@ public final class GravityFileParity {
     /** The other formats: the files of Orekit's tests, copies with other digits, and damaged ones. */
     static long others(int copies) throws Exception {
         long failures = 0;
-        SplittableRandom r = new SplittableRandom(2);
+        SplittableRandom r = Seeds.random(2);
         for (var from : new TreeMap<>(Map.of("shm", RustGravity.Format.SHM, "grgs", RustGravity.Format.GRGS, "egm", RustGravity.Format.EGM, "sha", RustGravity.Format.SHA)).entrySet()) try (var files = Files.list(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", from.getKey() + "-format"))) {
             for (Path path : files.filter(f -> !f.endsWith("README")).sorted().toList()) {
                 byte[] text = EopFilesParity.bytes(path);

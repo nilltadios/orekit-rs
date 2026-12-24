@@ -52,7 +52,7 @@ public final class FrameParity {
         for (boolean tides : new boolean[] {false, true}) {
             Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, !tides);
             ExactEarth exact = new ExactEarth(tides);
-            SplittableRandom r = new SplittableRandom(tides ? 2 : 1);
+            SplittableRandom r = Seeds.random(tides ? 2 : 1);
             List<AbsoluteDate> dates = new ArrayList<>();
             AbsoluteDate start = new AbsoluteDate(1965, 1, 1, utc), span = new AbsoluteDate(2035, 1, 1, utc);
             for (int i = 0; i < n; i++) switch (i % 4) {

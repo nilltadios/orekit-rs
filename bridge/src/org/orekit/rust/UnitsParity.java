@@ -104,9 +104,9 @@ public final class UnitsParity {
     public static void main(String[] args) {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 400_000;
         long[] bad = {0};
-        report("names with prefixes", NAMES.stream().flatMap(name -> PREFIXES.stream().map(p -> p + name)).map(name -> compare(new SplittableRandom(name.hashCode()), name, "km/" + name)), bad);
+        report("names with prefixes", NAMES.stream().flatMap(name -> PREFIXES.stream().map(p -> p + name)).map(name -> compare(Seeds.random(name.hashCode()), name, "km/" + name)), bad);
         report("products", IntStream.range(0, n).parallel().mapToObj(i -> {
-            SplittableRandom r = new SplittableRandom(i);
+            SplittableRandom r = Seeds.random(i);
             String a = expression(r, 0), b = i % 4 == 0 ? pick(r, PREFIXES) + a : expression(r, 0);
             return compare(r, i % 3 == 0 ? damaged(r, a) : a, b);
         }), bad);

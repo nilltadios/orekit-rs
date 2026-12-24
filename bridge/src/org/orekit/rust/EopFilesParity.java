@@ -95,7 +95,7 @@ public final class EopFilesParity {
         int copies = args.length > 0 ? Integer.parseInt(args[0]) : 200;
         Path data = Setup.orekitData(), resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
         byte[] versions = Files.readAllBytes(data.resolve("itrf-versions.conf"));
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         List<Path> all = new ArrayList<>();
         try (var tree = Files.walk(resources)) { tree.filter(f -> f.getFileName().toString().matches("bulletin[ab].*|finals.*xml|eopc04.*(xml|csv)|inconsistent-date.xml|malformed.xml")).sorted().forEach(all::add); }
         Map<EopFormat, Map<String, byte[]>> sets = new EnumMap<>(EopFormat.class);

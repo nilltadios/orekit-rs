@@ -40,7 +40,7 @@ public final class TroposphereParity {
         TimeScales scales = org.orekit.data.DataContext.getDefault().getTimeScales();
         TimeScale utc = scales.getUTC();
         EnvironmentCheck c = new EnvironmentCheck(31);
-        int n = 20_000;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 20_000;
         GeodeticPoint[] points = c.points(n, -300, 6500);
         List<AbsoluteDate> dates = c.dates(n, 1995, 2030, utc);
         double[] elevations = c.elevations(n), azimuths = new double[n];
@@ -125,7 +125,7 @@ public final class TroposphereParity {
             GravityFieldFactory.addPotentialCoefficientsReader(new ICGEMFormatReader("eigen-6s.gfc", true));
             Geoid geoid = new Geoid(GravityFieldFactory.getNormalizedProvider(6, 6), ReferenceEllipsoid.getWgs84(org.orekit.frames.FramesFactory.getGCRF()));
             GlobalPressureTemperature gpt = new GlobalPressureTemperature(geoid, utc);
-            int m = 5000;
+            int m = n / 4;
             MemorySegment undulations = c.rows(m, i -> new double[] {geoid.getUndulation(points[i].getLatitude(), points[i].getLongitude(), dates.get(i))});
             RustTroposphere.pressureTemperature(context, m, epochs, p, undulations, out, 3);
             c.compare("GPT", m, out, i -> { PressureTemperature pt = gpt.getWeatherParameters(points[i], dates.get(i)); return new double[] {pt.getPressure(), pt.getTemperature()}; });

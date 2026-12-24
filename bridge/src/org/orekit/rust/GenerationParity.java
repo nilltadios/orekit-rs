@@ -213,7 +213,7 @@ public final class GenerationParity {
     static final List<Integer> RARE = List.of(4249, 4539, 4979);
 
     static Result one(Tools t, int i, long seed, AbsoluteDate epoch) throws Exception {
-        var r = new SplittableRandom(seed);
+        var r = Seeds.random(seed);
         double mu = EventParity.MU;
         AbsoluteDate from = epoch.shiftedBy(r.nextInt(3) == 0 ? 600 * r.nextDouble() : FastMath.rint(600 * r.nextDouble()));
         double length = (r.nextBoolean() ? 1 : -1) * (r.nextInt(3) == 0 ? 20000 * r.nextDouble() : 3000 * r.nextDouble());

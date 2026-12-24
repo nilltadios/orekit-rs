@@ -115,7 +115,7 @@ public final class MovingFramesParity {
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 3000;
         Path data = Setup.orekitData();
-        SplittableRandom r = new SplittableRandom(31);
+        SplittableRandom r = Seeds.random(31);
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, TDB), to = new AbsoluteDate(2030, 1, 1, TDB);
 
         try (RustContext context = new RustContext(data)) {

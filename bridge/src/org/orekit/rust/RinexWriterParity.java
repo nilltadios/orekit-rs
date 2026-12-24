@@ -25,7 +25,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Compares written RINEX files with those of Orekit, byte for byte; then the speed. */
 public final class RinexWriterParity {
-    static SplittableRandom R = new SplittableRandom(41);
+    static SplittableRandom R = Seeds.random(41);
     static RustContext ctx;
     static long compared, differ, failures, bytes;
     static final Map<String, String> found = new LinkedHashMap<>();

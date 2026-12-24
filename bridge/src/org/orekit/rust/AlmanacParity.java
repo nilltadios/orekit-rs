@@ -47,7 +47,7 @@ public final class AlmanacParity {
     }
 
     static void glonass(RustContext ctx, Frame itrf, int n) {
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         Count fixed = new Count(), inertial = new Count();
         for (int i = 0; i < n; i++) {
             GLONASSAlmanac a = almanac(r, i);
@@ -78,7 +78,7 @@ public final class AlmanacParity {
     }
 
     static void intelsat(RustContext ctx, Frame itrf, AbsoluteDate start, int n) {
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         Count fixed = new Count(), inertial = new Count();
         for (int i = 0; i < n; i++) {
             AbsoluteDate epoch = start.shiftedBy(some(r, 3e8));
@@ -141,7 +141,7 @@ public final class AlmanacParity {
     }
 
     static void averaged(RustContext ctx, AbsoluteDate start, int n, Theory theory, UnnormalizedSphericalHarmonicsProvider field) {
-        SplittableRandom r = new SplittableRandom(theory.ordinal());
+        SplittableRandom r = Seeds.random(theory.ordinal());
         Count there = new Count(), back = new Count();
         double[][] limits = {{1e-12, 100}, {1e-9, 100}, {1e-13, 7}};
         for (double[] limit : limits) {

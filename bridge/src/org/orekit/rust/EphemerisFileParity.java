@@ -48,7 +48,7 @@ public final class EphemerisFileParity {
     /** Without and, as in Orekit's CPF files, with ocean tides in the Earth orientation. */
     static RustContext ctx, tides;
     static Frame tidalItrf;
-    static SplittableRandom random = new SplittableRandom(7);
+    static SplittableRandom random = Seeds.random(7);
     static long compared, differ, written;
     /** Name of the satellite of STK files, which do not have one. */
     static String stk = "";
@@ -518,7 +518,7 @@ public final class EphemerisFileParity {
     /** A made-up file with numbers of all lengths. */
     static Input large(Format format) {
         int n = 20_000;
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         StringBuilder b = new StringBuilder(switch (format) {
             case OEM -> """
                 CCSDS_OEM_VERS = 2.0

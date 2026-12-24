@@ -165,7 +165,7 @@ public final class ControlParity {
 
     /** All rates of change, the Hamiltonian, the cost and the functions that tell when the control changes. */
     static void equations(World w, Kind kind, int n) {
-        SplittableRandom r = new SplittableRandom(kind.ordinal());
+        SplittableRandom r = Seeds.random(kind.ordinal());
         long bad = 0, count = 0, thrusting = 0;
         for (int i = 0; i < 32; i++) {
             Setting s = new Setting(w, FORCES.get(i % 4), settings(w, FORCES.get(i % 4), kind, r, i % 8 > 3));
@@ -208,7 +208,7 @@ public final class ControlParity {
 
     /** Paths with the states at dates in between. */
     static void paths(World w, Kind kind, int n, double longest) {
-        SplittableRandom r = new SplittableRandom(100 + kind.ordinal());
+        SplittableRandom r = Seeds.random(100 + kind.ordinal());
         long bad = 0, count = 0;
         var refused = new AtomicInteger();
         var switches = new AtomicInteger();
@@ -247,7 +247,7 @@ public final class ControlParity {
 
     /** Searches that start near and far from a solution. */
     static void shooting(World w, Kind kind, int n, double longest) {
-        SplittableRandom r = new SplittableRandom(200 + kind.ordinal());
+        SplittableRandom r = Seeds.random(200 + kind.ordinal());
         long bad = 0, count = 0;
         int refused = 0, reached = 0, turns = 0;
         long tries = 0;
@@ -295,7 +295,7 @@ public final class ControlParity {
 
     /** Lambert transfers corrected for a gravity field and other bodies. */
     static void lambert(World w, OrbitParamsType type, int n) throws Exception {
-        SplittableRandom r = new SplittableRandom(300 + type.ordinal());
+        SplittableRandom r = Seeds.random(300 + type.ordinal());
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, w.date);
         double mu = field.getMu();
         long bad = 0, count = 0;
@@ -351,7 +351,7 @@ public final class ControlParity {
     }
 
     static void speed(World w) {
-        SplittableRandom r = new SplittableRandom(9);
+        SplittableRandom r = Seeds.random(9);
         Settings base = settings(w, FORCES.get(1), Kind.FUEL, r, false);
         Setting s = new Setting(w, FORCES.get(1), new Settings(base.mu(), base.ephemeris(), base.bodies(), null, base.cost(), base.massFlowRateFactor(), base.detection(), 0.001, 1000, 1));
         Search how = Search.of(10, 0.01, 6);

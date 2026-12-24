@@ -36,7 +36,7 @@ public final class ForceEstimationParity {
     /** Forces with the parameters of one name bound to each other, as always in orbit determination; those that would change are left out. */
     record World(List<Both> forces, Names names, List<ForceModel> all) {
         static World draw(List<String> kinds, long seed, Around around, boolean light, boolean air, RustManeuvers.Maneuver burn, Edge edge) {
-            SplittableRandom r = new SplittableRandom(seed);
+            SplittableRandom r = Seeds.random(seed);
             var names = new Names();
             List<ForceModel> all = new ArrayList<>();
             if (light) all.add(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(12, 1.3)));
@@ -104,11 +104,11 @@ public final class ForceEstimationParity {
     static void compare(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         // one more for every 20 meets a shadow while an engine starts or stops
         int total = cases + (cases + 19) / 20;
-        long[] seeds = new SplittableRandom(77).longs(total).toArray();
+        long[] seeds = Seeds.random(77).longs(total).toArray();
         long[] bad = new long[WAYS.length], all = new long[WAYS.length], none = new long[WAYS.length], lost = new long[WAYS.length], parameters = new long[3];
         List<String> known = ForcePartialsParity.KNOWN;
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
+            SplittableRandom r = Seeds.random(seeds[i]);
             boolean edged = i >= cases;
             CartesianOrbit drawnOrbit;
             double span;
@@ -146,7 +146,7 @@ public final class ForceEstimationParity {
 
             // positions along the true orbit
             var p = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), (Frame) null, null, w.all.toArray(ForceModel[]::new));
-            AttitudeProvider law = law(new SplittableRandom(turned));
+            AttitudeProvider law = law(Seeds.random(turned));
             p.setAttitudeProvider(law);
             p.setInitialState(new SpacecraftState(truth, law.getAttitude(truth, start, GCRF)).withMass(500));
             var generator = p.getEphemerisGenerator();
@@ -188,7 +188,7 @@ public final class ForceEstimationParity {
                 World fresh = World.draw(drawn, seed, around, light, air, burn, edge);
                 var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
                 builder.setMass(500);
-                builder.setAttitudeProvider(law(new SplittableRandom(turned)));
+                builder.setAttitudeProvider(law(Seeds.random(turned)));
                 for (ForceModel f : fresh.all) builder.addForceModel(f);
                 for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(chosen.contains(d.getName()));
                 List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(ForceEstimationParity::observed).toList();
@@ -241,10 +241,10 @@ public final class ForceEstimationParity {
     /** Rust says so where it cannot give Orekit's derivatives, and in no other case. */
     static void refusals(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         String[] ways = {"matrices", "matrices with a detector", "derivatives of one force", "fit", "extended filter", "unscented filter"};
-        long[] seeds = new SplittableRandom(78).longs(cases).toArray();
+        long[] seeds = Seeds.random(78).longs(cases).toArray();
         long[][] counts = new long[ways.length][3];
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
+            SplittableRandom r = Seeds.random(seeds[i]);
             CartesianOrbit o = PropagationParity.orbit(r, DATE.shiftedBy(r.nextDouble() * 1e6), field.getMu());
             AbsoluteDate start = o.getDate(), end = start.shiftedBy(60);
             Both b = draw(ForceParity.KINDS.get(i % ForceParity.KINDS.size()), r, new Around(o, start, 6000));

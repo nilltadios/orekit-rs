@@ -57,7 +57,7 @@ public final class IonosphereParity {
         OneAxisEllipsoid earth = new OneAxisEllipsoid(AE, F, new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF"));
         EnvironmentCheck c = new EnvironmentCheck(32);
         try (RustContext context = new RustContext(data)) {
-            int n = 20_000;
+            int scale = args.length > 0 ? Integer.parseInt(args[0]) : 1, n = 20_000 * scale;
             GeodeticPoint[] points = c.points(n, -300, 9000);
             List<AbsoluteDate> dates = c.dates(n, 1998, 2030, utc);
             Signal[] signals = signals(c, earth, points);
@@ -120,7 +120,7 @@ public final class IonosphereParity {
                 }
             }
 
-            int m = 300;
+            int m = 300 * scale;
             double[][] settings = {{63.7}, {121.5}, {193}, {250.5}, {2.580271, 0.127628236, 0.0252748384}, {236.831641, -0.39362878, 0.00402826613}, {0, 0, 0}, {500, 0, 0}};
             GeodeticPoint[][] pairs = new GeodeticPoint[n][];
             for (int i = 0; i < n; i++) {

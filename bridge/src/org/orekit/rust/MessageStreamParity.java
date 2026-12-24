@@ -38,7 +38,7 @@ public final class MessageStreamParity {
     static final List<String> LENIENT = List.of("Flags = '0'", "cannot use optional CCSDS value because not present", "key ANGVEL_FRAME has not been initialized");
 
     static RustContext ctx;
-    static SplittableRandom random = new SplittableRandom(29);
+    static SplittableRandom random = Seeds.random(29);
     static long compared, differ, refused, lenient;
     static String first = "";
     static final Map<String, Integer> reasons = new TreeMap<>();

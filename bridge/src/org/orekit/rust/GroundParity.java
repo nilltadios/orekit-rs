@@ -63,7 +63,7 @@ public final class GroundParity {
     static GeodeticPoint point(double latitude, double longitude, double altitude) { return new GeodeticPoint(Math.toRadians(latitude), Math.toRadians(longitude), altitude); }
 
     static void geometry(RustContext ctx, int n) {
-        SplittableRandom r = new SplittableRandom(11);
+        SplittableRandom r = Seeds.random(11);
         List<GeodeticPoint> stations = new ArrayList<>(List.of(point(48.1, 11.3, 600), point(0, 0, 0), point(90, 20, 2800), point(89.9999999, -70, 10), point(-89.99, 139, 2835),
             point(97, 30, 100), point(-33.4, 400, -50)));
         while (stations.size() < 12) stations.add(point(180 * r.nextDouble() - 90, 360 * r.nextDouble() - 180, 5000 * r.nextDouble()));
@@ -194,7 +194,7 @@ public final class GroundParity {
             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), from.shiftedBy(-86400), to.shiftedBy(86400))) {
             geometry(ctx, 400 * scale);
 
-            SplittableRandom r = new SplittableRandom(5);
+            SplittableRandom r = Seeds.random(5);
             List<TLE> tles = new ArrayList<>();
             for (int kind : new int[] {1, 2, 3, 4, 5, 5, 6, 7}) for (int i = 0; i < scale; i++) tles.add(Satellites.random(kind, r, utc, from.shiftedBy((r.nextDouble() * 9 - 4) * 86400)));
             try (RustTles rust = new RustTles(ctx, tles)) {

@@ -61,7 +61,7 @@ public final class TleMatricesParity {
             for (int kind = 0; kind <= Satellites.KINDS.length; kind++) {
                 List<TLE> tles;
                 String name;
-                SplittableRandom random = new SplittableRandom(1000 + kind);
+                SplittableRandom random = Seeds.random(1000 + kind);
                 if (kind == Satellites.KINDS.length) { tles = IntStream.range(0, n).mapToObj(i -> edge(random, utc)).toList(); name = "edge cases"; }
                 else {
                     int k = kind;
@@ -96,7 +96,7 @@ public final class TleMatricesParity {
                 }
             }
             if (args.length == 0) for (int kind : new int[] {1, 4}) {
-                SplittableRandom r = new SplittableRandom(kind);
+                SplittableRandom r = Seeds.random(kind);
                 List<TLE> tles = IntStream.range(0, 20).mapToObj(i -> Satellites.random(kind, r, utc)).toList();
                 try (RustTles rust = new RustTles(ctx, tles)) {
                     MatricesParity.timing(Satellites.KINDS[kind], tles.stream().map(t -> propagator(t, false)).toList(), (dates, out) -> RustMatrices.compute(rust, false, dates, 100, out, 1));

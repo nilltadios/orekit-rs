@@ -94,7 +94,7 @@ public final class ShapesParity {
     public static void main(String[] args) throws Throwable {
         n = args.length > 0 ? Integer.parseInt(args[0]) : 60000;
         Setup.orekitData();
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         Frame body = FramesFactory.getGCRF();
         // the Earth, the Moon, very flat, a sphere and one that is longer than wide
         double[][] shapes = {{Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING}, {1737400, 0.0012}, {7e7, 0.1}, {6.4e6, 0}, {1000, -0.2}};

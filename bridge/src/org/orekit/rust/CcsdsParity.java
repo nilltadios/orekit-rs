@@ -87,7 +87,7 @@ public final class CcsdsParity {
     }
 
     static RustContext ctx;
-    static SplittableRandom random = new SplittableRandom(11);
+    static SplittableRandom random = Seeds.random(11);
     static long compared, differ;
     static String first = "";
 

@@ -344,7 +344,7 @@ public final class CorrectionParity {
                 String effect = sort == null ? "several" : sort.name();
                 for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
                     boolean twoWay = way == 1;
-                    SplittableRandom r = new SplittableRandom(100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
+                    SplittableRandom r = Seeds.random(100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
                     jobs.add(out -> {
                         List<Case> all = cases(n, r, sort, (i, some) -> corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true), some, earth));
                         if (all.isEmpty()) return 0;
@@ -354,7 +354,7 @@ public final class CorrectionParity {
                     });
                 }
                 for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
-                    SplittableRandom r = new SplittableRandom(5000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
+                    SplittableRandom r = Seeds.random(5000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
                     jobs.add(out -> {
                         List<Pair> all = cases(n, r, sort, (i, some) -> corrected(r, i, link(r, i, start, kind, way, true), some, earth));
                         if (all.isEmpty()) return 0;

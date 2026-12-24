@@ -26,8 +26,8 @@ public final class LambertParity {
     }
 
     public static void main(String[] args) {
-        int n = 200_000;
-        SplittableRandom r = new SplittableRandom(5);
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 200_000;
+        SplittableRandom r = Seeds.random(5);
         long failures = 0;
         try (Arena arena = Arena.ofShared()) {
             MemorySegment p = arena.allocate(56L * n, 8), out = arena.allocate(48L * SLOTS * n, 8);
@@ -70,7 +70,7 @@ public final class LambertParity {
             for (int i = 0; i < n && m < 20_000; i++) if (Math.abs(at(p, 7L * i + 6)) < 5000) MemorySegment.copy(p, 56L * i, p, 56L * m++, 56);
             double[] best = {1e18, 1e18};
             double sum = 0;
-            for (int round = 0; round < 25; round++) {
+            for (int round = 0; round < (args.length > 0 ? 1 : 25); round++) {
                 long t0 = System.nanoTime();
                 for (int i = 0; i < m; i++) sum += java(p, i, true).size();
                 long t1 = System.nanoTime();

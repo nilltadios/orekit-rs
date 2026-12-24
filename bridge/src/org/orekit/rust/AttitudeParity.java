@@ -62,7 +62,7 @@ public final class AttitudeParity {
     }
 
     static void compare(String name, RustContext ctx, AbsoluteDate date, CelestialBody body, boolean unknown, int laws, int n, Function<SplittableRandom, Both> draw) {
-        SplittableRandom r = new SplittableRandom(name.hashCode());
+        SplittableRandom r = Seeds.random(name.hashCode());
         long bad = 0, undefined = 0;
         for (int k = 0; k < laws; k++) {
             Both law = draw.apply(r);
@@ -122,7 +122,7 @@ public final class AttitudeParity {
 
     static void torqueFree(AbsoluteDate date, int bodies, int n) {
         Tally t = new Tally("without torque");
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         int failed = 0;
         for (int k = 0; k < bodies; k++) {
             Rotation axes = rotation(r);
@@ -176,7 +176,7 @@ public final class AttitudeParity {
 
     static void tables(String name, AbsoluteDate date, boolean several, boolean local, int laws, int n) {
         Tally t = new Tally(name);
-        SplittableRandom r = new SplittableRandom(name.hashCode());
+        SplittableRandom r = Seeds.random(name.hashCode());
         for (int k = 0; k < laws; k++) {
             int samples = r.nextInt(1, 9);
             var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
@@ -191,7 +191,7 @@ public final class AttitudeParity {
                 at = rows.getLast().getDate().shiftedBy(200 * r.nextDouble() - 100);
                 if (!at.isAfter(rows.getFirst().getDate())) at = rows.getFirst().getDate().shiftedBy(1);
             }
-            Collections.shuffle(tables, new Random(k));
+            Collections.shuffle(tables, Seeds.order(k));
             List<BoundedAttitudeProvider> providers = tables.stream().map(b -> (BoundedAttitudeProvider) (local ? new TabulatedLofOffset(GCRF, type, b.rows(), samples, filter)
                 : new TabulatedProvider(GCRF, b.rows(), samples, filter))).toList();
             AttitudeProvider law = several ? new AggregateBoundedAttitudeProvider(providers) : providers.getFirst();
@@ -227,7 +227,7 @@ public final class AttitudeParity {
     static void sights(RustContext ctx, AbsoluteDate date, OneAxisEllipsoid earth, CelestialBody sun, boolean steering, int laws, int n) {
         String name = (steering ? "yaw steering" : "yaw compensation") + " where an axis looks";
         Tally t = new Tally(name), points = new Tally("what an axis looks at, " + (steering ? "again" : "with its motion"));
-        SplittableRandom r = new SplittableRandom(name.hashCode());
+        SplittableRandom r = Seeds.random(name.hashCode());
         for (int k = 0; k < laws; k++) {
             LOFType type = r.nextInt(3) == 0 ? LOFType.values()[r.nextInt(LOFType.values().length)] : LOFType.VVLH;
             double tilt = r.nextInt(3) == 0 ? 3 : 0.4;
@@ -272,7 +272,7 @@ public final class AttitudeParity {
         int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0;
         for (int k = 0; k < cases; k++) {
             if (ONE >= 0 && k != ONE) continue;
-            SplittableRandom r = new SplittableRandom((atOnce ? 100000 : 1000) + k);
+            SplittableRandom r = Seeds.random((atOnce ? 100000 : 1000) + k);
             var satellite = EventParity.satellite(r, EventParity.Motion.KEPLER, null, EventParity.epoch);
             List<EventParity.Satellite> others = List.of(EventParity.satellite(r, EventParity.Motion.KEPLER, satellite, EventParity.epoch));
             AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * (r.nextInt(3) == 0 ? 30000 : 12345.678));
@@ -309,7 +309,7 @@ public final class AttitudeParity {
             if (atOnce) quick.resetActiveProvider(laws.get(first).java); else slow.resetActiveProvider(laws.get(first).java);
             String error = null;
             try { new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU).propagate(from, to); }
-            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = String.valueOf(e.getMessage()); }
+            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = EventParity.causes(e); }
             // as in EventParity: Orekit cannot compute the motion of the nadir for some orbits, which is needed in Orekit only
             if (error != null && error.contains("is larger than the maximum (0)")) { refused++; continue; }
             if (error != null) failed++;

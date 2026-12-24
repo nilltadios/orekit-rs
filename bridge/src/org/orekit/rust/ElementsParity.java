@@ -104,7 +104,7 @@ public final class ElementsParity {
     static double[][] rows(IntFunction<double[]> f) { return IntStream.range(0, N).mapToObj(f).toArray(double[][]::new); }
 
     static void conversions() {
-        SplittableRandom r = new SplittableRandom(11);
+        SplittableRandom r = Seeds.random(11);
         double[][] states = rows(i -> state(r, i));
         for (OrbitParamsType set : SETS) {
             double[][] elements = rows(i -> draw(set, r, i));
@@ -149,7 +149,7 @@ public final class ElementsParity {
      */
     static void propagation(World w, OrbitParamsType set, PositionAngleType angle, boolean forces, int sats) {
         double mu = w.field.getMu();
-        SplittableRandom r = new SplittableRandom(set.ordinal() * 10 + angle.ordinal());
+        SplittableRandom r = Seeds.random(set.ordinal() * 10 + angle.ordinal());
         List<RustPropagation.Job> jobs = new ArrayList<>();
         List<Orbit> orbits = new ArrayList<>();
         List<List<AbsoluteDate>> dates = new ArrayList<>();

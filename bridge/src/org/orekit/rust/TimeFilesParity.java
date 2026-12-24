@@ -298,31 +298,31 @@ public final class TimeFilesParity {
 
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 40_000;
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         String letters = "0123456789 .-+s\tJanul:=()XyM\n";
         for (var set : Map.of(LeapFormat.HISTORY, "UTC-TAI.history(.gz)?", LeapFormat.AGI, "LeapSecond.*[.]dat", LeapFormat.BULLETIN_A, "bulletina.*[.]txt").entrySet()) {
             List<byte[]> all = new ArrayList<>();
             for (Path f : files(set.getValue())) all.add(EopFilesParity.bytes(f));
             LeapFormat format = set.getKey();
-            report(format + " of the tests", IntStream.range(0, all.size()).boxed().flatMap(i -> IntStream.range(i, format == LeapFormat.BULLETIN_A ? all.size() : i + 1).mapToObj(k -> leaps(format, all.subList(i, k + 1), new SplittableRandom(i), format + " " + i + " to " + k, List.of()))));
+            report(format + " of the tests", IntStream.range(0, all.size()).boxed().flatMap(i -> IntStream.range(i, format == LeapFormat.BULLETIN_A ? all.size() : i + 1).mapToObj(k -> leaps(format, all.subList(i, k + 1), Seeds.random(i), format + " " + i + " to " + k, List.of()))));
             report(format + ", random", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
-                SplittableRandom q = new SplittableRandom(i);
+                SplittableRandom q = Seeds.random(i);
                 return leaps(format, switch (format) { case HISTORY -> List.of(history(q)); case AGI -> List.of(agi(q)); default -> bulletins(q); }, q, format + " " + i, List.of());
             }));
             report(format + ", damaged", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
-                SplittableRandom q = new SplittableRandom(i);
+                SplittableRandom q = Seeds.random(i);
                 List<byte[]> one = switch (format) { case HISTORY -> List.of(i % 2 == 0 ? all.get(0) : history(q)); case AGI -> List.of(agi(q)); default -> bulletins(q); };
                 return leaps(format, one.stream().map(f -> damaged(q, f, letters)).toList(), q, format + " " + i);
             }));
         }
         Path data = Setup.orekitData();
         SCALES.getUTC();
-        try (RustContext c = new RustContext(data)) { report("time codes", IntStream.range(0, 25 * n).parallel().mapToObj(i -> code(c, new SplittableRandom(i)))); }
+        try (RustContext c = new RustContext(data)) { report("time codes", IntStream.range(0, 25 * n).parallel().mapToObj(i -> code(c, Seeds.random(i)))); }
         List<byte[]> compressed = new ArrayList<>();
         for (Path f : files(".*[.]Z")) compressed.add(Files.readAllBytes(f));
         report(".Z files of the tests", compressed.parallelStream().map(f -> compare("file", List.of(), () -> orekitContent(f), () -> RustDates.uncompress(f))));
         report(".Z files, random", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
-            SplittableRandom q = new SplittableRandom(i);
+            SplittableRandom q = Seeds.random(i);
             byte[] content = content(q), file = compressed(content, q.nextInt(9, 17), q, List.of(200, 5000, 0).get(i % 3));
             // what is not supported must be something that Orekit reads wrongly
             boolean misread = false;
@@ -331,7 +331,7 @@ public final class TimeFilesParity {
             try { return Arrays.equals(RustDates.uncompress(file), content) ? o : new Outcome("different", 0, ".Z " + i + " is not the content that was compressed"); } catch (IOException e) { return o; }
         }));
         report(".Z files, damaged", IntStream.range(0, n / 10).parallel().mapToObj(i -> {
-            SplittableRandom q = new SplittableRandom(i);
+            SplittableRandom q = Seeds.random(i);
             byte[] file = compressed(content(q), q.nextInt(9, 13), q, 300);
             for (int k = q.nextInt(3); k >= 0; k--) file[q.nextInt(i % 50 == 0 ? 0 : 3, file.length)] ^= (byte) (1 << q.nextInt(8));
             byte[] cut = q.nextInt(4) == 0 ? Arrays.copyOf(file, q.nextInt(file.length)) : file;

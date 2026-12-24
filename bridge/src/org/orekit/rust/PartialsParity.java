@@ -217,7 +217,7 @@ public final class PartialsParity {
     static void compare(World w, Case c, int sats, double longest) throws Exception {
         var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
         double mu = c.mu(field.getMu());
-        SplittableRandom r = new SplittableRandom(c.name.hashCode());
+        SplittableRandom r = Seeds.random(c.name.hashCode());
         List<Satellite> all = new ArrayList<>();
         for (int i = 0; i < sats; i++) all.add(draw(w, c, r, i, mu, longest));
         List<Parameter> parameters = c.parameters();
@@ -280,7 +280,7 @@ public final class PartialsParity {
     static void differences(World w, Case c, int sats, double longest, double accuracy) throws Exception {
         var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
         double mu = c.mu(field.getMu()), worst = 0, raw = 0;
-        SplittableRandom r = new SplittableRandom(c.name.hashCode());
+        SplittableRandom r = Seeds.random(c.name.hashCode());
         List<Parameter> parameters = c.parameters();
         for (int i = 0; i < sats; i++) {
             Satellite s = draw(w, c, r, i, mu, longest);
@@ -346,7 +346,7 @@ public final class PartialsParity {
 
     /** A covariance propagated by Orekit's provider, about each set of variables. */
     static void propagated(World w, int sats) {
-        SplittableRandom r = new SplittableRandom(77);
+        SplittableRandom r = Seeds.random(77);
         Case c = new Case("covariance", 8);
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, w.date);
         double mu = field.getMu();
@@ -394,7 +394,7 @@ public final class PartialsParity {
         for (OrbitParamsType type : SETS) for (PositionAngleType angle : PositionAngleType.values()) kinds.add(new RustCovariance.Representation(type, angle));
         int variables = kinds.size();
         for (LOFType frame : LOFType.values()) kinds.add(new RustCovariance.Representation(frame));
-        SplittableRandom r = new SplittableRandom(8);
+        SplittableRandom r = Seeds.random(8);
         double mu = Constants.EIGEN5C_EARTH_MU;
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
         List<CartesianOrbit> orbits = new ArrayList<>();

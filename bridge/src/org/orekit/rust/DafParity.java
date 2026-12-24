@@ -70,9 +70,9 @@ public final class DafParity {
         List<byte[]> files = new ArrayList<>();
         for (Path f : TimeFilesParity.files("(?i).*[.](bsp|bpc)")) files.add(Files.readAllBytes(f));
         TimeFilesParity.report("files of the tests", IntStream.range(0, files.size()).boxed().flatMap(i -> compare("file " + i, files.get(i), List.of())));
-        TimeFilesParity.report("random files", IntStream.range(0, n).parallel().boxed().flatMap(i -> compare("random " + i, random(new SplittableRandom(i)), List.of())));
+        TimeFilesParity.report("random files", IntStream.range(0, n).parallel().boxed().flatMap(i -> compare("random " + i, random(Seeds.random(i)), List.of())));
         TimeFilesParity.report("damaged files", IntStream.range(0, 5 * n).parallel().boxed().flatMap(i -> {
-            SplittableRandom r = new SplittableRandom(i);
+            SplittableRandom r = Seeds.random(i);
             byte[] copy = i % 2 == 0 ? files.get(r.nextInt(files.size())).clone() : random(r);
             // most of it in the first records, which have the summaries
             for (int k = r.nextInt(1, 4); k > 0; k--) copy[r.nextInt(3) == 0 ? r.nextInt(copy.length) : 1024 * r.nextInt(copy.length / 1024 < 4 ? 1 : 4) + r.nextInt(r.nextBoolean() ? 96 : 1024)] = (byte) (r.nextInt(3) == 0 ? r.nextInt(6) : r.nextInt(256));

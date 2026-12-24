@@ -42,11 +42,11 @@ public final class KeplerParity {
 
     public static void main(String[] args) {
         Setup.orekitData();
-        int n = 200_000;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 200_000;
         Frame frame = FramesFactory.getGCRF();
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
         try (Arena arena = Arena.ofShared()) {
-            SplittableRandom r = new SplittableRandom(7);
+            SplittableRandom r = Seeds.random(7);
             MemorySegment e = arena.allocate(JAVA_DOUBLE, n), x = arena.allocate(JAVA_DOUBLE, n), y = arena.allocate(JAVA_DOUBLE, n);
             for (int i = 0; i < n; i++) {
                 double[] k = elements(r);
@@ -90,7 +90,7 @@ public final class KeplerParity {
                 java[i] = new KeplerianPropagator(new KeplerianOrbit(k[0], k[1], k[2], k[3], k[4], k[5], PositionAngleType.MEAN, frame, starts.get(i), MU));
             }
             double[] best = {1e9, 1e9};
-            for (int round = 0; round < 8; round++) {
+            for (int round = 0; round < (args.length > 0 ? 1 : 8); round++) {
                 long t0 = System.nanoTime();
                 for (int i = 0; i < sats; i++) for (int j = 0; j < m; j++)
                     MemorySegment.copy(state(java[i].propagateOrbit(dates.get(j)).getPVCoordinates()), 0, want, JAVA_DOUBLE, 48L * (i * (long) m + j), 6);

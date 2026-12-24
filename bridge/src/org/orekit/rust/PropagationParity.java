@@ -63,7 +63,7 @@ public final class PropagationParity {
             for (int[] size : new int[][] {{2, 0}, {8, 8}, {20, 10}, {50, 50}, {120, 120}, {240, 240}}) {
                 var field = GravityFieldFactory.getConstantNormalizedProvider(size[0], size[1], date);
                 var model = new HolmesFeatherstoneAttractionModel(FramesFactory.getGCRF(), field);
-                SplittableRandom r = new SplittableRandom(size[0]);
+                SplittableRandom r = Seeds.random(size[0]);
                 MemorySegment p = arena.allocate(JAVA_DOUBLE, 3L * points), a = arena.allocate(JAVA_DOUBLE, 3L * points);
                 for (int i = 0; i < points; i++) {
                     double lat = i % 5 == 0 ? Math.PI / 2 - r.nextDouble() * 1e-3 : r.nextDouble() * Math.PI - Math.PI / 2;
@@ -93,7 +93,7 @@ public final class PropagationParity {
                 boolean more = name.contains("Moon"), light = name.contains("sunlight"), drag = name.contains("drag");
                 var field = degree == 0 ? null : GravityFieldFactory.getConstantNormalizedProvider(degree, degree, date);
                 double mu = degree == 0 ? 3.986004418e14 : field.getMu();
-                SplittableRandom r = new SplittableRandom(name.length());
+                SplittableRandom r = Seeds.random(name.length());
                 List<RustPropagation.Job> jobs = new ArrayList<>();
                 List<CartesianOrbit> orbits = new ArrayList<>();
                 List<List<AbsoluteDate>> dates = new ArrayList<>();

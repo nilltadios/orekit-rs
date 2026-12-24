@@ -137,7 +137,7 @@ public final class EstimationParity {
         /** The corrections for Rust. */
         List<Effect> correct(ObservedMeasurement<?> m, OneAxisEllipsoid earth) {
             if (sorts.isEmpty()) return List.of();
-            var r = new SplittableRandom(seed);
+            var r = Seeds.random(seed);
             // a propagator points the axes of the satellite along those of GCRF
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
             // a delay at zenith or a content is known here only, or one of four that measurements share
@@ -330,7 +330,7 @@ public final class EstimationParity {
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
         }
         return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, seen, shown, coefficient,
-            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, i % 3 == 2 ? growing(new SplittableRandom(i), sigma) : null, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
+            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, i % 3 == 2 ? growing(Seeds.random(i), sigma) : null, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
             r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()), planned, thrusts);
     }
 
@@ -562,7 +562,7 @@ public final class EstimationParity {
                 RustGravity g = degree == 0 ? null : new RustGravity(field, start);
                 var settings = new RustPropagation.Settings(g, planets, light ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), light, null, 4, mu,
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
-                SplittableRandom r = new SplittableRandom(name.length());
+                SplittableRandom r = Seeds.random(name.length());
                 List<Case> cases = new ArrayList<>();
                 while (cases.size() < n) {
                     // some orbits come too close to the Earth to be followed

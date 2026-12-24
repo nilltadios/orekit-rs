@@ -170,7 +170,7 @@ public final class InterpolationParity {
 
     static void orbits(int n, AbsoluteDate start, OrbitParamsType type) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(type.ordinal());
+        SplittableRandom r = Seeds.random(type.ordinal());
         for (int i = 0; i < n; i++) {
             Track t = new Track(r, start, 4, type, true);
             OrbitParamsType to = TYPES[r.nextInt(4)];
@@ -199,7 +199,7 @@ public final class InterpolationParity {
     /** Elements of which only the angle does not change as in two-body motion, and hardly: from how much on does Orekit see other forces? */
     static void hardlyForced(int n, AbsoluteDate start) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(4);
+        SplittableRandom r = Seeds.random(4);
         for (int i = 0; i < n; i++) {
             OrbitParamsType type = TYPES[1 + r.nextInt(3)];
             PositionAngleType angle = ANGLES[r.nextInt(3)];
@@ -227,7 +227,7 @@ public final class InterpolationParity {
 
     static void states(int n, AbsoluteDate start, OrbitParamsType type) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(type == null ? 77 : 11 + type.ordinal());
+        SplittableRandom r = Seeds.random(type == null ? 77 : 11 + type.ordinal());
         for (int i = 0; i < n; i++) {
             int size = 2 + r.nextInt(8);
             Track t = new Track(r, start, size, type == null ? OrbitParamsType.CARTESIAN : type, r.nextInt(4) > 0);
@@ -288,7 +288,7 @@ public final class InterpolationParity {
 
     static void covariances(int n, AbsoluteDate start, boolean blend) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(blend ? 5 : 6);
+        SplittableRandom r = Seeds.random(blend ? 5 : 6);
         for (int i = 0; i < n; i++) {
             int size = 2 + r.nextInt(6), step = blend ? r.nextInt(6) - 1 : RustInterpolation.HERMITE;
             if (step == -1 && blend) step = RustInterpolation.QUADRATIC;
@@ -327,7 +327,7 @@ public final class InterpolationParity {
 
     static void mapped(int n, AbsoluteDate start) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(9);
+        SplittableRandom r = Seeds.random(9);
         for (int i = 0; i < n; i++) {
             OrbitParamsType type = TYPES[r.nextInt(4)];
             Track t = new Track(r, start, 4, type, r.nextInt(8) > 0);

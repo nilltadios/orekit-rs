@@ -36,7 +36,7 @@ public final class NumericalEventParity {
     static final class Count { long cases, events, stops, failed, maneuvers, bad; String first; }
 
     static void one(EventParity.Tools t, RustGravity gravity, NormalizedSphericalHarmonicsProvider field, int i, long seed, Count[] counts) throws Exception {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         double mu = EventParity.MU;
         var gcrf = EventParity.gcrf;
         AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * (5000 + 25000 * r.nextDouble()));

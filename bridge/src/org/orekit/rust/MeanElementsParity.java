@@ -187,7 +187,7 @@ public final class MeanElementsParity {
                 Function<Job, List<DSSTForceModel>> models = job -> world.models(name, job);
                 Settings set = world.settings(name);
 
-                SplittableRandom r = new SplittableRandom(name.hashCode());
+                SplittableRandom r = Seeds.random(name.hashCode());
                 List<Job> jobs = new ArrayList<>();
                 List<Mean> at = new ArrayList<>();
                 for (int i = 0; i < n; i++) {

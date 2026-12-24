@@ -396,7 +396,7 @@ public final class ForceParity {
 
     /** What small impulses change in later states, and the derivatives of that. */
     static void small(RustContext ctx, OrbitParamsType set, int cases) {
-        SplittableRandom r = new SplittableRandom(set.ordinal());
+        SplittableRandom r = Seeds.random(set.ordinal());
         long[] bad = new long[2];
         int states = 40, failed = 0;
         for (int c = 0; c < cases; c++) {
@@ -473,10 +473,10 @@ public final class ForceParity {
         for (String kind : KINDS) {
             if (kind.startsWith("engine")) continue;
             int n = kind.equals("light from the Earth") ? states / 10 : states;
-            SplittableRandom seeds = new SplittableRandom(KINDS.indexOf(kind));
+            SplittableRandom seeds = Seeds.random(KINDS.indexOf(kind));
             long[] bad = new long[3];
             seeds.longs(forces).parallel().forEach(seed -> {
-                SplittableRandom r = new SplittableRandom(seed);
+                SplittableRandom r = Seeds.random(seed);
                 Both both = draw(kind, r, new Around(null, DATE.shiftedBy(-80 * 86400), 160 * 86400));
                 AttitudeProvider law = law(r);
                 List<CartesianOrbit> orbits = IntStream.range(0, n).mapToObj(i -> state(r, i)).toList();
@@ -500,7 +500,7 @@ public final class ForceParity {
 
     /** A satellite that sees the Sun partly behind both the Earth and another body, whose size is chosen for that. */
     static void overlaps(RustContext ctx, RustPropagation.Settings settings, int n) {
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         long bad = 0, both = 0;
         for (int i = 0; i < n; i++) {
             CartesianOrbit o = state(r, 4 * i + 1);
@@ -521,7 +521,7 @@ public final class ForceParity {
     }
 
     static void turning(RustContext ctx, int n) {
-        SplittableRandom r = new SplittableRandom(4);
+        SplittableRandom r = Seeds.random(4);
         Frame body = earth.getBodyFrame();
         var java = new InertialForces(GCRF);
         List<AbsoluteDate> dates = new ArrayList<>();
@@ -539,10 +539,10 @@ public final class ForceParity {
     }
 
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
-        long[] seeds = new SplittableRandom(10 + set.ordinal()).longs(cases).toArray();
+        long[] seeds = Seeds.random(10 + set.ordinal()).longs(cases).toArray();
         long[] bad = new long[3];
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
+            SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             CartesianOrbit o = PropagationParity.orbit(r, start, field.getMu());
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);

@@ -37,8 +37,8 @@ public final class AtmosphereParity {
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, utc), to = new AbsoluteDate(2027, 6, 1, utc);
         try (RustContext context = new RustContext(data); RustWeather weather = new RustWeather(context, Setup.weather(data));
              RustEphemeris sun = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), from, to); Arena arena = Arena.ofShared()) {
-            SplittableRandom r = new SplittableRandom(11);
-            int n = 100_000;
+            SplittableRandom r = Seeds.random(11);
+            int n = args.length > 0 ? Integer.parseInt(args[0]) : 100_000;
             MemorySegment p = arena.allocate(24L * n, 8), g = arena.allocate(24L * n, 8), back = arena.allocate(24L * n, 8), out = arena.allocate(8L * n, 8);
             for (int i = 0; i < n; i++) {
                 Vector3D u = new Vector3D(2 * Math.PI * r.nextDouble(), Math.asin(2 * r.nextDouble() - 1));
@@ -63,7 +63,7 @@ public final class AtmosphereParity {
             report("position to latitude, longitude, altitude", bad[0], 3L * n);
             report("latitude, longitude, altitude to position", bad[1], 3L * n);
 
-            int m = 20_000;
+            int m = n / 5;
             for (String model : new String[] {"NRLMSISE-00, 0 to 1000 km", "Harris-Priester, 100 to 1100 km"}) {
                 boolean msis = model.startsWith("N");
                 List<AbsoluteDate> dates = new ArrayList<>();
@@ -80,7 +80,7 @@ public final class AtmosphereParity {
                 double worst = 0;
                 for (int i = 0; i < m; i++) if (want[i] != out.getAtIndex(JAVA_DOUBLE, i)) { wrong++; worst = Math.max(worst, Math.abs(out.getAtIndex(JAVA_DOUBLE, i) / want[i] - 1)); }
                 report("density, " + model + (wrong == 0 ? "" : ", largest relative difference " + worst), wrong, m);
-                if (msis) {
+                if (msis && args.length == 0) {
                     // consecutive dates, as along an orbit; Orekit's own frame, which is quicker than the exact one
                     int k = 3000;
                     AbsoluteDate start = new AbsoluteDate(2024, 5, 1, utc);

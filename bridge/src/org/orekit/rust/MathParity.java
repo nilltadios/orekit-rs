@@ -43,7 +43,7 @@ public final class MathParity {
     static void one(String name, int op, int n, double scale, DoubleUnaryOperator java) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment x = arena.allocate(JAVA_DOUBLE, n), out = arena.allocate(JAVA_DOUBLE, n);
-            SplittableRandom r = new SplittableRandom(op + 1);
+            SplittableRandom r = Seeds.random(op + 1);
             for (int i = 0; i < n; i++) x.setAtIndex(JAVA_DOUBLE, i, i < SPECIAL.length ? SPECIAL[i] : draw(r, i, scale));
             if ((int) M1.invokeExact(op, (long) n, x, out) != 0) throw new IllegalStateException(name);
             long bad = 0;
@@ -59,7 +59,7 @@ public final class MathParity {
     static void two(String name, int op, int n, double sx, double sy, DoubleBinaryOperator java) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment x = arena.allocate(JAVA_DOUBLE, n), y = arena.allocate(JAVA_DOUBLE, n), out = arena.allocate(JAVA_DOUBLE, n);
-            SplittableRandom r = new SplittableRandom(op + 100);
+            SplittableRandom r = Seeds.random(op + 100);
             int k = SPECIAL.length;
             for (int i = 0; i < n; i++) {
                 boolean special = i < k * k;
@@ -81,7 +81,7 @@ public final class MathParity {
     static void geometry(int n) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate(JAVA_DOUBLE, 7), out = arena.allocate(JAVA_DOUBLE, 23);
-            SplittableRandom r = new SplittableRandom(7);
+            SplittableRandom r = Seeds.random(7);
             long bad = 0;
             String first = "";
             for (int k = 0; k < n; k++) {

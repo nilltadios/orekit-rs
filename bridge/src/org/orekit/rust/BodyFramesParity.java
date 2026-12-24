@@ -84,7 +84,7 @@ public final class BodyFramesParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 4000;
         var data = Setup.orekitData();
         TimeScale tdb = TimeScalesFactory.getTDB(), utc = TimeScalesFactory.getUTC();
-        SplittableRandom r = new SplittableRandom(11);
+        SplittableRandom r = Seeds.random(11);
 
         List<AbsoluteDate> far = new ArrayList<>(List.of(AbsoluteDate.J2000_EPOCH, new AbsoluteDate(2000, 1, 1, 12, 0, 0.0, tdb), new AbsoluteDate(2016, 12, 31, 23, 59, 60.5, utc),
             new AbsoluteDate(1960, 1, 1, utc), new AbsoluteDate(1961, 1, 1, utc), new AbsoluteDate(1972, 1, 1, utc)));

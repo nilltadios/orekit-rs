@@ -68,7 +68,7 @@ public final class GnssAttitudeParity {
     }
 
     static void compare(String name, RustEphemeris planets, int passes, int n, java.util.function.Function<SplittableRandom, Both> draw) {
-        SplittableRandom r = new SplittableRandom(name.hashCode());
+        SplittableRandom r = Seeds.random(name.hashCode());
         long bad = 0, undefined = 0, turning = 0;
         for (int k = 0; k < passes; k++) {
             Both law = draw.apply(r);
@@ -80,7 +80,7 @@ public final class GnssAttitudeParity {
             for (int i = 0; i < n; i++) dates.add(date.shiftedBy(span * (i / (double) n - 0.5 + (k % 3 == 0 ? 0 : 0.3 * r.nextDouble() / n))));
             switch (r.nextInt(4)) {
                 case 0 -> Collections.reverse(dates);
-                case 1 -> Collections.shuffle(dates, new Random(k));
+                case 1 -> Collections.shuffle(dates, Seeds.order(k));
                 default -> { }
             }
             // one orbit for all dates, or that of each date as in a propagation

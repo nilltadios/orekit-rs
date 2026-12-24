@@ -221,7 +221,7 @@ public final class MeanEstimationParity {
                 // one more for every 20 has a tiny step at the last measurement
                 int total = n + (n + 19) / 20;
                 var results = IntStream.range(0, total).parallel().mapToObj(i -> {
-                    var r = new SplittableRandom(title.hashCode() + 1_000_003L * i);
+                    var r = Seeds.random(title.hashCode() + 1_000_003L * i);
                     Settings mine = i < n ? set : set.from(1e-3);
                     Case c = null;
                     // some measurements cannot be made

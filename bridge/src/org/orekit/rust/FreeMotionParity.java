@@ -243,7 +243,7 @@ public final class FreeMotionParity {
         List<Pair> frames = new ArrayList<>();
         for (Center c : List.of(Center.EARTH, Center.MOON, Center.SUN, Center.SOLAR_SYSTEM_BARYCENTER, Center.EARTH_MOON, Center.MARS, Center.JUPITER)) for (Axes a : List.of(Axes.ICRF, Axes.EQUATOR, Axes.FIXED)) frames.add(frame(c, a, c));
         for (Axes a : List.of(Axes.L1, Axes.L2, Axes.ROTATING)) for (Center[] c : new Center[][] {{Center.EARTH, Center.MOON}, {Center.SUN, Center.EARTH_MOON}}) frames.add(frame(c[0], a, c[1]));
-        SplittableRandom r = new SplittableRandom(41);
+        SplittableRandom r = Seeds.random(41);
         try (var w = new PartialsParity.World(); var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), from, to)) {
             for (Partials mode : Partials.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();

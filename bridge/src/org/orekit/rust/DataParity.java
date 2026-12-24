@@ -130,20 +130,20 @@ public final class DataParity {
     }
 
     static Stream<TimeFilesParity.Outcome> tree(int i) {
-        SplittableRandom r = new SplittableRandom(i);
+        SplittableRandom r = Seeds.random(i);
         Path root = TREES.resolve("tree" + i);
         try {
             fill(r, root.resolve("one"), 0);
             fill(r, root.resolve("two"), 1);
             Files.write(root.resolve("three.zip"), archive(r, 0));
             List<Path> places = new ArrayList<>(List.of(root.resolve("one"), root.resolve("two"), root.resolve("three.zip")));
-            Collections.shuffle(places, new Random(i));
+            Collections.shuffle(places, Seeds.order(i));
             return Stream.of("", ".all", "finals2000A.all", "x", "nothing").flatMap(end -> Stream.of(true, false).map(all -> compare("tree " + i, places, end, all, List.of()))).toList().stream();
         } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
     }
 
     static TimeFilesParity.Outcome damaged(int i) {
-        SplittableRandom r = new SplittableRandom(i);
+        SplittableRandom r = Seeds.random(i);
         Path file = TREES.resolve("damaged" + i + (i % 2 == 0 ? ".all.gz" : ".zip"));
         try {
             byte[] copy = i % 2 == 0 ? zipped(r, content(r)) : archive(r, 0);
@@ -194,7 +194,7 @@ public final class DataParity {
                     List<String> lines = new ArrayList<>(new String(content, StandardCharsets.ISO_8859_1).lines().toList());
                     lines.remove(Integer.parseInt(line.group(1)) - 1);
                     content = String.join("\n", lines).getBytes(StandardCharsets.ISO_8859_1);
-                    for (int k = 0; k < layers; k++) content = zipped(new SplittableRandom(k), content);
+                    for (int k = 0; k < layers; k++) content = zipped(Seeds.random(k), content);
                     Files.write(file, content);
                     continue;
                 }
@@ -211,7 +211,7 @@ public final class DataParity {
 
     /** Files for leap seconds and Earth orientation in two folders: some days of a file with all of them, and some of the files of Orekit's tests, a few with other digits. */
     static TimeFilesParity.Outcome orientation(int i, Path data, List<Path> tests) {
-        SplittableRandom r = new SplittableRandom(i);
+        SplittableRandom r = Seeds.random(i);
         Path root = TREES.resolve("orientation" + i);
         IERSConventions c = pick(r, List.of(IERSConventions.values()));
         try {

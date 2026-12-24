@@ -174,7 +174,7 @@ public final class MeasurementParity {
     /** The antennas of the receiver and the emitter turn at random, or (from type 3 on) a little each time and then many times around. */
     static long windUp(PrintStream out, RustContext ctx, OneAxisEllipsoid earth, int n, AbsoluteDate start, int type) {
         boolean steady = type > 2;
-        SplittableRandom r = new SplittableRandom(type);
+        SplittableRandom r = Seeds.random(type);
         ObservableSatellite local = new ObservableSatellite(0), remote = new ObservableSatellite(1);
         var known = new ObserverSatellite("known", orbit(r, 1, start));
         var point = new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble());
@@ -376,14 +376,14 @@ public final class MeasurementParity {
             List<ToLongFunction<PrintStream>> jobs = new ArrayList<>();
             for (boolean real : new boolean[] {false, true}) for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
                 boolean twoWay = way == 1;
-                SplittableRandom r = new SplittableRandom(10 * kind.ordinal() + way + (real ? 1000 : 0));
+                SplittableRandom r = Seeds.random(10 * kind.ordinal() + way + (real ? 1000 : 0));
                 jobs.add(out -> {
                     List<Case> all = new ArrayList<>();
                     for (int i = 0; i < n; i++) all.add(ground(r, i, start, earth, kind, twoWay, real, false));
                     return compareGround(out, name(kind, twoWay) + (real ? ", real clocks and offsets" : ""), ctx, earth, all);
                 });
                 if (!real) jobs.add(out -> {
-                    SplittableRandom q = new SplittableRandom(2000 + 10 * kind.ordinal() + (twoWay ? 1 : 0));
+                    SplittableRandom q = Seeds.random(2000 + 10 * kind.ordinal() + (twoWay ? 1 : 0));
                     List<Case> all = new ArrayList<>();
                     for (int i = 0; i < n / 2; i++) all.add(ground(q, i, start, earth, kind, twoWay, false, true));
                     return filters(out, name(kind, twoWay), ctx, earth, all, q);
@@ -394,7 +394,7 @@ public final class MeasurementParity {
                 jobs.add(out -> windUp(out, ctx, earth, n / 4, start, type));
             }
             for (boolean real : new boolean[] {false, true}) for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
-                SplittableRandom r = new SplittableRandom(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));
+                SplittableRandom r = Seeds.random(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));
                 jobs.add(out -> {
                     List<Pair> all = new ArrayList<>();
                     for (int i = 0; i < n; i++) all.add(link(r, i, start, kind, way, real));
