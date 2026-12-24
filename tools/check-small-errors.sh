@@ -25,6 +25,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Impulse ]] && cases=100
   # only an attitude of the impulse itself on an orbit made from a position and velocity shows it
   [[ $test == Impulse && $2 =~ shifted\(0.0\)|facing|"if to =="|angle\(kind\) ]] && cases=1500
+  # the last digit of the position moves only a few events of these detectors
+  [[ $test == Impulse && $2 =~ "self.itrf()"|"let a" ]] && cases=1500
   [[ $test == Effects ]] && cases=300
   # the last digit of a product shows only after a large change
   [[ $test == Effects && $2 =~ "sin * cos" ]] && cases=1200
@@ -681,10 +683,10 @@ try StateChange $m "Self { message, mu: orbit.mu };" "Self { message, mu: self.m
 try StateChange $m "earth.gcrf_to_itrf(self.message.toe.date, None)" "earth.gcrf_to_itrf(date, None)"
 try StateChange $m "length(&rest[..3]) < 1.0e-6 && length(&rest[3..]) < 1.0e-9" "length(&rest[..3]) < 1.0e-6"
 try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Rejected::Singular); }" "return Err(Rejected::Singular);"
-try StateChange $m "|| next[1] >= 1.0" "|| next[1] >= 0.999"
+try StateChange $m "factor *= 0.5" "factor *= 0.25"
 try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
 try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
-try StateChange $m "if refused(&message.elements) { return Err(Rejected::NotElliptic); }" ""
+try StateChange $m "if refused(&message.elements) { return Err(Rejected::NotElliptic); }" "if refused(&message.elements) { message.elements = [f64::NAN; 6]; }"
 try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
 m=src/events/flying.rs
 try Impulse $m "Self::Restart => Some(*old)," "Self::Restart => return None,"
@@ -723,8 +725,8 @@ try Impulse $m "let (p, v) = s.at.motion();
                 let a" "let (p, v) = (s.at.p, s.at.v);
                 let a"
 f=src/analytical/flight.rs
-try FlightMatrices $f "self.given = given(&orbit);" "self.given = given(orbit).map(|s| Start { mu: s.mu * (1.0 + 1e-15), ..s });"
-try FlightMatrices $f "{ self.given = given(orbit); Path::Whole }" "Path::Whole"
+try FlightMatrices $f "self.given = given(&orbit);" "self.given = given(&orbit).map(|s| Start { mu: s.mu * (1.0 + 1e-15), ..s });"
+try FlightMatrices $f "{ self.given = given(orbit); Path::Whole }" "Path::Whole,"
 try FlightMatrices $f "(self.start, self.given) = (if self.effects.is_some() { start } else { date }, given(orbit));" "self.start = date;"
 try FlightMatrices $f "self.legs.change(date, Leg { path, mass }, forward);" "self.legs.change(date, Leg { path, mass }, forward); self.given = Some(Start { date, position: orbit.position, velocity: orbit.velocity, mu: orbit.mu });"
 f=src/analytical/flight/matrices.rs
@@ -732,10 +734,8 @@ try FlightMatrices $f "brouwer_lyddane(field, *m2, start" "brouwer_lyddane(field
 try FlightMatrices $f "matrices_from(start, model.tle().bstar" "matrices_from(start, 0.0"
 try FlightMatrices $f "to_date_time(start.date)" "to_date_time(model.tle().epoch)"
 f=src/gnss/partials.rs
-try FlightMatrices $f "message.states_with(mu, Lanes([0.0]))" "message.states(Lanes([0.0]))"
-try FlightMatrices $f "velocity, mu };
-    let elements" "velocity, mu: message.system.mu() };
-    let elements"
+try FlightMatrices $f "message.states_with(mu, Lanes([0.0]))" "message.states_with(message.system.mu(), Lanes([0.0]))"
+try FlightMatrices $f "first_guess(message, mu, target)" "first_guess(message, message.system.mu(), target)"
 try FlightMatrices $f "elements(message, mu, start.state" "elements(message, message.system.mu(), start.state"
 try FlightMatrices $f "let mu = number(mu);" "let mu = number(message.system.mu());"
 try FlightMatrices $f "fixed_by(mu, message, elements, &corrections, dt)" "fixed_by(message.system.mu(), message, elements, &corrections, dt)"
