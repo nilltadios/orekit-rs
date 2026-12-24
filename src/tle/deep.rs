@@ -113,7 +113,7 @@ fn pull(b: &Body, tle: &Tle, c: &Common, sing: f64, cosg: f64) -> Pull {
         si: s2 * b.zn * (z11 + z13),
         sl: -b.zn * s3 * (z1 + z3 - 14.0 - 6.0 * e0sq),
         sgh: s4 * b.zn * (z31 + z33 - 6.0),
-        sh: if tle.i < PI / 60.0 { 0.0 } else { -b.zn * s2 * (z21 + z23) },
+        sh: -b.zn * s2 * (z21 + z23),
         e2: 2.0 * s1 * s6, e3: 2.0 * s1 * s7,
         i2: 2.0 * s2 * z12, i3: 2.0 * s2 * (z13 - z11),
         l2: -2.0 * s3 * z2, l3: -2.0 * s3 * (z3 - z1), l4: -2.0 * s3 * (-21.0 - 9.0 * e0sq) * b.ze,

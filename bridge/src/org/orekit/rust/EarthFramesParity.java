@@ -127,7 +127,8 @@ public final class EarthFramesParity {
         SplittableRandom r = new SplittableRandom(seed);
         AbsoluteDate start = new AbsoluteDate(1965, 1, 1, utc), end = new AbsoluteDate(2040, 1, 1, utc);
         List<AbsoluteDate> special = new ArrayList<>(List.of(AbsoluteDate.J2000_EPOCH, h.getStartDate(), h.getEndDate(), new AbsoluteDate(1997, 2, 27, utc), new AbsoluteDate(1997, 2, 27, 0, 0, 30, TimeScalesFactory.getTAI())));
-        for (int[] d : new int[][] {{2011, 2, 1}, {2017, 4, 2}, {2026, 6, 2}}) special.add(new AbsoluteDate(d[0], d[1], d[2], utc));
+        // the angle of Veis counts days from 1950
+        for (int[] d : new int[][] {{1950, 1, 1}, {2011, 2, 1}, {2017, 4, 2}, {2026, 6, 2}}) special.add(new AbsoluteDate(d[0], d[1], d[2], utc));
         for (UTCTAIOffset o : utc.getUTCTAIOffsets()) special.add(o.getDate());
         List<AbsoluteDate> dates = new ArrayList<>();
         for (AbsoluteDate d : special) for (double dt : new double[] {-86400, -1, -1e-9, 0, 1e-9, 1, 43200}) dates.add(d.shiftedBy(dt));
@@ -205,7 +206,12 @@ public final class EarthFramesParity {
         }
         failures += c04(data, n);
         try (Arena arena = Arena.ofShared()) {
-            List<AbsoluteDate> dates = dates(400, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true));
+            List<AbsoluteDate> dates = new ArrayList<>(dates(400, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true)));
+            // at the epochs of the transformations and close to them, where some of their angles are zero or tiny
+            for (int i = 16 * 17; i < 20 * 17; i++) {
+                AbsoluteDate reference = new AbsoluteDate(new int[] {1988, 2000, 2010, 2015}[i / 17 % 4], 1, 1, TimeScalesFactory.getTT());
+                dates.set(i, i % 3 == 0 ? reference : reference.shiftedBy(43200 * Math.sin(i)));
+            }
             MemorySegment e = RustTles.epochs(arena, dates), one = arena.allocate(JAVA_DOUBLE, (long) RustEarthFrames.SIZE * 400);
             ITRFVersion[] all = ITRFVersion.values();
             int count = all.length * all.length, each = 20;
@@ -237,14 +243,18 @@ public final class EarthFramesParity {
             EOPHistory h = new EOPHistory(c, 3, entries, !tides, ts);
             Frame tod = new Frame(FramesFactory.getMOD(c), make("TODProvider", c, h, ts), "TOD"), gtod = new Frame(tod, make("GTODProvider", c, h, ts), "GTOD");
             Frame itrf = FramesFactory.buildUncachedITRF(h, ts.getUTC()), gcrf = FramesFactory.getGCRF();
+            // the files refer to several realizations
+            Constructor<?> versioned = VersionedITRF.class.getDeclaredConstructors()[0];
+            versioned.setAccessible(true);
+            Frame latest = (Frame) versioned.newInstance(itrf.getParent(), ITRFVersion.ITRF_2020, itrf.getTransformProvider(), "ITRF 2020 of C04", ts.getTT());
             Exact exact = new Exact(c, tides, h);
-            for (Frame f : new Frame[] {gtod, itrf}) exact.prepare(f);
+            for (Frame f : new Frame[] {gtod, itrf, latest}) exact.prepare(f);
             List<AbsoluteDate> dates = dates(n, 11, h);
             try (RustContext ctx = RustEarthFrames.c04(data, c, tides, texts); Arena arena = Arena.ofShared()) {
                 MemorySegment e = RustTles.epochs(arena, dates), out = arena.allocate(JAVA_DOUBLE, (long) RustEarthFrames.SIZE * n);
-                for (Name to : new Name[] {Name.GTOD, Name.ITRF}) {
-                    RustEarthFrames.transforms(ctx, 0, to.ordinal(), n, e, out, 4);
-                    failures += compare(c + ", EOP C04" + (tides ? " and tides" : "") + ": GCRF to " + to, n, out, i -> exact.transform(gcrf, to == Name.ITRF ? itrf : gtod, dates.get(i)), i -> dates.get(i).toString());
+                for (Map.Entry<Integer, Frame> to : new TreeMap<>(Map.of(Name.GTOD.ordinal(), gtod, Name.ITRF.ordinal(), itrf, 2020, latest)).entrySet()) {
+                    RustEarthFrames.transforms(ctx, 0, to.getKey(), n, e, out, 4);
+                    failures += compare(c + ", EOP C04" + (tides ? " and tides" : "") + ": GCRF to " + name(to.getKey()), n, out, i -> exact.transform(gcrf, to.getValue(), dates.get(i)), i -> dates.get(i).toString());
                 }
             }
         }

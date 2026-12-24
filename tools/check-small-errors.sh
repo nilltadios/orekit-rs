@@ -59,6 +59,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
+  # the last part says itself how many
+  [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   # without an error the comparison must pass, or it would seem to catch all of them
   if [[ $checked != *" $test:$cases "* ]]; then
@@ -1213,4 +1215,201 @@ try Force $m "Self::Predicted(f) => f.for_dtm2000(date)" "Self::Predicted(f) => 
 m=src/atmosphere/forecast.rs
 try EarthModels $m "self.means.get(i..i + 2)?" "self.means.get(i + 1..i + 3)?"
 try EarthModels $m "(first..=last).map" "(first..last - 41).map"
+# older parts of the library, which had few errors here; CASES is empty where a comparison takes no number of cases or its own one
+CASES=300000
+m=src/math/fast.rs
+try Math $m "const SPLIT: f64 = 1073741824.0;" "const SPLIT: f64 = 536870912.0;"
+try Math $m "d > -f64::MIN_POSITIVE && d < f64::MIN_POSITIVE" "false"
+try Math $m "p * x2 + -0.49999999999999994" "p * x2 + -0.5"
+try Math $m "b = b + t.sb + t.cb * sin_ea + t.sb * cos_eb + t.cb * sin_eb;" "b += t.sb + t.cb * sin_ea + t.sb * cos_eb + t.cb * sin_eb;"
+try Math $m "b -= t.sb * sin_ea + t.sa * sin_eb + t.sb * sin_eb;" "b = b - t.sb * sin_ea - t.sa * sin_eb - t.sb * sin_eb;"
+try Math $m "0x28be60db_9391054a" "0x28be60db_9391054b"
+try Math $m "0x3a671c09_ad17df90" "0x3a671c09_ad17df91"
+try Math $m "0x9afed7ec_00000000" "0x1afed7ec_00000000"
+try Math $m "prod = prod.wrapping_add((m.wrapping_mul(s0) as u128) << 64);" "prod = prod.wrapping_add((m.wrapping_mul(s0) as u128) << 63);"
+try Math $m "if xa > 1.5 {" "if xa > 1.4 {"
+try Math $m "xa > 1.633123935319537E16" "xa > 1.633123935319537E15"
+try Math $m "* inv) + 13.07) as i32" "* inv) + 13.0) as i32"
+try Math $m "if ra == 0.0 { ra = 0f64.copysign(y); }" "if ra == 0.0 { ra = 0.0; }"
+try Math $m "x < 0.0 || invx < 0.0 { PI.copysign(y) }" "x < 0.0 { PI.copysign(y) }"
+try Math $m "if x < -746.0 { return 0.0; }" "if x < -745.0 { return 0.0; }"
+try Math $m "if int < -709 {" "if int <= -709 {"
+try Math $m "tc * extra * z + tc * extra + tc * z + tb + ta" "tc * extra * z + tc * z + tc * extra + tb + ta"
+try Math $m "bits <<= 1;
+        while bits" "while bits"
+try Math $m "if low == 0.0 && high.is_sign_negative() { -0.0 } else { low }" "low"
+try Math $m "if err.is_nan() { inv }" "if false { inv }"
+try Math $m "self.full < 0.0 && e & 1 == 1 { f64::NEG_INFINITY }" "self.full < 0.0 { f64::NEG_INFINITY }"
+try Math $m "(e % 3 + 2) as usize" "(e.rem_euclid(3) + 2) as usize"
+try Math $m "x *= 1.8014398509481984E16;" "x *= 1.8014398509481984E16 / 8.0;"
+try Math $m "if x == -0.5 { 0.0 }" "if false { 0.0 }"
+try Math $m "if x - below >= 0.5 { below + 1.0 }" "if x - below > 0.5 { below + 1.0 }"
+try Math $m "((a + PI - center) / TWO_PI)" "((a - center + PI) / TWO_PI)"
+try Math $m "a < b || a == b && a.is_sign_negative()" "a < b"
+try Math $m "a > b || a == b && a.is_sign_positive()" "a > b"
+try Math $m "let round_up = m & (1 << -e) != 0;" "let round_up = false;"
+try Math $m "if e > 0 { return f64::from_bits(sign" "if e >= 0 { return f64::from_bits(sign"
+try Math $m "m <<= 1; e -= 1; }
+        e += 1;" "m <<= 1; e -= 1; }"
+try Math $m "if e < 2047 {" "if e < 2046 {"
+try Math $m "if a > b + 27" "if a > b + 26"
+try Math $m "if b > a + 27" "if b > a + 26"
+try Math $m "two_sum(ta, (tb + ta) * z + tb)" "two_sum(ta, ta * z + tb * z + tb)"
+try Math $m "} else if v > 0.25 {" "} else if v > 0.24 {"
+try Math $m "let v = x.abs();
+    let r = if v > 20.0 { 1.0 }" "let v = x.abs();
+    let r = if v > 18.0 { 1.0 }"
+try Math $m "if a > 0.167 {" "if a > 0.166 {"
+try Math $m "if a > 0.097 { 8 }" "if a > 0.096 { 8 }"
+try Math $m "if a > 0.036 { 6 }" "if a > 0.0355 { 6 }"
+try Math $m "if a > 0.0036 { 4 }" "if a > 0.0035 { 4 }"
+CASES=1000000
+try Math $m "e8(0.9985313415527344, -1.0129027912496858E-9," "e8(0.9985313415527344, -1.0129027E-9,"
+try Math $m "4.983191803254889E-7, -3.356118100840571E-7" "4.983191803254889E-7, -3.3561E-7"
+try Math $m "(a * c).wrapping_add((b * c).wrapping_add(a * d) >> 32)" "((x as u128 * y as u128) >> 64) as u64"
+try Math $m "0xc4c6628b_80dc1cd1" "0xc4c6628b_00dc1cd1"
+try Math $m "let p = 0.07490822288864472;" "let p = 0.0749;"
+try Math $m "x < 1.01 && x > 0.99" "x < 1.01 && x > 0.989"
+try Math $m "else if self.full < 0.0 && e & 1 == 1 {" "else if self.full < 0.0 {"
+try Math $m "if y_exp > 1085" "if y_exp > 1084"
+try Math $m "if r == 0.0 { r * x } else { r }" "r"
+try Math $m "if n < -2098 {" "if n < -2096 {"
+try Math $m "if e <= -53 {" "if e <= -52 {"
+try Math $m "if v >= 0.5 {" "if v >= 0.49 {"
+CASES=150
+m=src/tle/model.rs
+try Tle $m "} else if perigee < 220.0 {" "} else if perigee < 219.0 {"
+try Tle $m "(8.0 + 3.0 * etasq * (8.0 + etasq))" "(8.0 + 3.0 * etasq * 8.0)"
+try Tle $m "(2.0 * etasq - eeta * (1.0 + etasq))" "(2.0 * etasq - eeta)"
+try Tle $m "3.0 - 36.0 * theta2 + 49.0 * theta4" "3.0 - 36.0 * theta2 + 48.0 * theta4"
+try Tle $m "15.0 * c1sq * (2.0 * d2 + c1sq)" "15.0 * c1sq * (2.0 * d2 - c1sq)"
+try Tle $m "221.0 * a0dp + 31.0 * s4" "221.0 * a0dp + 13.0 * s4"
+try Tle $m "tempa - h.d2 * tsq - h.d3 * tcube - h.d4 * tfour" "tempa - h.d2 * tsq - (h.d3 * tcube + h.d4 * tfour)"
+try Tle $m "templ + h.t3 * tcube + tfour * (h.t4 + t * h.t5)" "templ + h.t3 * tcube + (tfour * h.t4 + tfour * t * h.t5)"
+try Tle $m "let floor = Lanes::splat(1e-6);" "let floor = Lanes::splat(1e-7);"
+try Tle $m "let limit = 1.25 * e.abs();" "let limit = 1.35 * e.abs();"
+try Tle $m "Lanes::splat(1e-12)" "Lanes::splat(1e-11)"
+try Tle $m "if j == 0 {" "if j < 2 {"
+try Tle $m "first.lt(-limit).pick(-limit, delta)" "delta"
+try Tle $m "3.0 * cosi0sq - 1.0" "3.0 * cosi0sq - 1.0 + 1e-15"
+try Tle $m "x1mth2 * cos2u + 1.5 * x3thm1" "1.5 * x3thm1 + x1mth2 * cos2u * (1.0 + 2e-16)"
+try Tle $m "1000.0 * EARTH_RADIUS / 60.0" "1000.0 / 60.0 * EARTH_RADIUS"
+m=src/tle/deep.rs
+try Tle $m "const ZEL: f64 = 0.05490;" "const ZEL: f64 = 0.05491;"
+try Tle $m "month: 1, day: 1 }" "month: 1, day: 2 }"
+try Tle $m "- 43200, attos: 0 };" "- 43199, attos: 0 };"
+try Tle $m "0.093104 - t * 6.2E-6" "0.093104 + t * 6.2E-6"
+try Tle $m "if gmst < 0.0 { gmst += 86400.0; }" ""
+try Tle $m "-21.0 - 9.0 * e0sq" "-21.0 + 9.0 * e0sq"
+try Tle $m "h2: -2.0 * s2 * z22" "h2: 2.0 * s2 * z22"
+try Tle $m "4.5236020 - 9.2422029e-4 * days" "4.5236020 - 9.2422028e-4 * days"
+try Tle $m "tle.e >= 0.5 {" "tle.e >= 0.51 {"
+try Tle $m "xnq < 0.0052359877 && xnq > 0.0034906585" "xnq < 0.0052 && xnq > 0.0034906585"
+try Tle $m "cur.time > 0.0 && t > cur.time || cur.time < 0.0" "cur.time > 0.0 && t > 0.0 || cur.time < 0.0"
+try Tle $m "let half_sq = dt * (dt / 2.0);" "let half_sq = 259200.0;"
+try Tle $m "3.0 * del[2] * cd(s3, c3, P3)" "2.0 * del[2] * cd(s3, c3, P3)"
+try Tle $m "sum(&first, &cd) + 2.0 * sum(&second, &cd)" "sum(&first, &cd) + sum(&second, &cd)"
+try Tle $m "Lanes::splat(0.2)" "Lanes::splat(0.19)"
+try Tle $m "let k = pinc * cosis + sinis;" "let k = sinis;"
+try Tle $m "let dls = -s.xnode * sinis * pinc;" "let dls = s.xnode * sinis * pinc;"
+try Tle $m "- s.xnode).normalize_angle(0.0)" "- s.xnode)"
+try Tle $m "if e <= 0.65 {" "if e < 0.66 {"
+try Tle $m "if e <= 0.715 {" "if e <= 0.71 {"
+try Tle $m "if e < 0.7 {" "if e < 0.69 {"
+try Tle $m "-54087.36, 31324.56" "-54087.36, 31324.65"
+try Tle $m "-9064.77, 5542.21" "-9064.77, 5542.12"
+try Tle $m "-242699.48, 115605.82" "-242699.48, 115605.28"
+try Tle $m "0.33333333 * (-2.0 + 4.0 * ci + 6.0 * theta2)" "(-2.0 + 4.0 * ci + 6.0 * theta2) / 3.0"
+m=src/tle/elements.rs
+try Tle $m "l2.int(63, 5)? as i32" "l2.int(63, 4)? as i32"
+try Tle $m "* PI / 43200.0" "* (PI / 43200.0)"
+CASES=300
+m=src/tle/model.rs
+try Tle $m "if perigee < 156.0 {" "if perigee < 155.0 {"
+try Tle $m "if perigee <= 98.0 { 20.0 }" "if perigee <= 97.0 { 20.0 }"
+try Tle $m "if e <= 1e-4 { (0.0, 0.0) }" "if e < 1e-4 { (0.0, 0.0) }"
+try Tle $m "TWO_PI / (xn0dp * 1440.0) >= 1.0 / 6.4" "TWO_PI / (tle.mean_motion * 60.0 * 1440.0) >= 1.0 / 6.4"
+m=src/tle/deep.rs
+try Tle $m "(0.00826..=0.00924).contains(&xnq)" "(0.00836..=0.00924).contains(&xnq)"
+try Tle $m "(0.00826..=0.00924).contains(&xnq)" "(0.00826..=0.00914).contains(&xnq)"
+try Tle $m "xnq < 0.0052359877 && xnq > 0.0034906585" "xnq < 0.0052359877 && xnq > 0.0036"
+m=src/tle/elements.rs
+try Tle $m "if y > 2056 { y - 100 }" "if y >= 2056 { y - 100 }"
+CASES=400
+m=src/frames/conventions.rs
+try EarthFrames $m "Dual::constant(a.angle[5])" "Dual::constant(a.angle[4])"
+try EarthFrames $m "seconds: -89_726_370, attos: 0" "seconds: -89_726_400, attos: 0"
+try EarthFrames $m "if date < START { return" "if date <= START { return"
+try EarthFrames $m "in_day - JULIAN_DAY * rint(in_day / JULIAN_DAY)" "in_day - JULIAN_DAY * (in_day / JULIAN_DAY).floor()"
+try EarthFrames $m "ERA_RATE + polynomial_rate(minus_era, tc)" "ERA_RATE"
+try EarthFrames $m "+ self.projected_nutation(date, n, dd_psi) + n.complement }" "+ (self.projected_nutation(date, n, dd_psi) + n.complement) }"
+try EarthFrames $m "[(dx - c * dy) / (sine * opc2), (dy + c * dx) / opc2]" "[(dx - c * dy) / sine / opc2, (dy + c * dx) / opc2]"
+try EarthFrames $m "* cos(obliquity[0]) - polynomial(chi, tc)" "* cos(polynomial(obliquity, tc)) - polynomial(chi, tc)"
+try EarthFrames $m "0.0000140 * ARC_SECOND]" "0.0000141 * ARC_SECOND]"
+try EarthFrames $m "0.0011130 * ARC_SECOND]" "0.0011131 * ARC_SECOND]"
+m=src/frames/mod.rs
+try Frame $m "- self.rate.cross(p))" "- self.rate.cross(p).scale(1.0 + 1e-15))"
+try EarthFrames $m "ERA_1A * rest + ERA_1B * (whole + rest)" "ERA_1A * rest + ERA_1B * dt"
+try EarthFrames $m "let (xc, xs, yc, ys) = (xr * cos, xr * sin, y * cos, y * sin);
+        Rotation::normalized(z * (xc + ys)," "let (xc, xs, yc, ys) = (xr * cos, xr * sin, y * cos, y * sin);
+        Rotation::normalized(z * xc + z * ys,"
+try EarthFrames $m "* (1.0 - e.lod / JULIAN_DAY);" "- 7.292115146706979e-5 * e.lod / JULIAN_DAY;"
+try EarthFrames $m "date.since(Epoch::J2000) / JULIAN_CENTURY);
+        turn" "(date.since(Epoch::J2000) + 64.184) / JULIAN_CENTURY);
+        turn"
+try EarthFrames $m "const S_PRIME_RATE: f64 = -47e-6" "const S_PRIME_RATE: f64 = -47.00001e-6"
+m=src/frames/earth.rs
+try EarthFrames $m "Self::Mod if earth.eop.conventions == Conventions::Iers1996 && earth.eop.corrected" "Self::Mod if earth.eop.conventions == Conventions::Iers1996"
+try EarthFrames $m "nutation(conventions, self.tc, n.psi + *dd_psi, n.epsilon + *dd_epsilon)" "nutation(conventions, self.tc, n.psi + Dual::constant(dd_psi.v), n.epsilon + *dd_epsilon)"
+try EarthFrames $m "43200, attos: 0 });" "43201, attos: 0 });"
+try EarthFrames $m "0.17202179573714597e-1 * days" "0.17202179573714596e-1 * days"
+try EarthFrames $m "+ TWO_PI * part) % TWO_PI" "+ TWO_PI * part)"
+try EarthFrames $m "-7.292115146705209e-5" "-7.292115146705208e-5"
+try EarthFrames $m "from.turning() != to.turning()" "to.turning()"
+m=src/frames/poisson.rs
+try EarthFrames $m "high[k] + (low[k] + polynomial(sums[k].polynomial, tc))" "high[k] + low[k] + polynomial(sums[k].polynomial, tc)"
+try EarthFrames $m "if planets { 15 } else { 6 }" "if planets { 14 } else { 6 }"
+try EarthFrames $m "{ s = s + col(k) * a[k]; }" "{ if k != 5 { s = s + col(k) * a[k]; } } s = s + col(5) * a[5];"
+try Frame $m "Self::sidereal(conventions, date, 32.184)" "Self::sidereal(conventions, date, 37.0)"
+m=src/frames/eop.rs
+try EarthFrames $m "if e.ut1_utc - first > 0.9 {" "if e.ut1_utc - first > 1.0 {"
+try EarthFrames $m "if e.date.shifted(-1.0) <= date" "if e.date <= date"
+try EarthFrames $m "if before_leap { dut } else { dut + 1.0 }" "dut"
+try EarthFrames $m "i.saturating_sub((N - 1) / 2) + N" "i.saturating_sub(N / 2) + N"
+try EarthFrames $m "if a.date <= date && date <= b.date" "if a.date <= date && date < b.date"
+try EarthFrames $m "if a.date <= date && date <= b.date" "if a.date < date && date <= b.date"
+try EarthFrames $m "if e.lod.is_nan() { e.lod = -JULIAN_DAY * ut1; }" "if e.lod.is_nan() { e.lod = 0.0; }"
+try EarthFrames $m "(154, 165), (58, 68), 1.0" "(154, 164), (58, 68), 1.0"
+try EarthFrames $m "constant_rate(2, &a) * -JULIAN_DAY" "constant_rate(2, &a) * -86400.002"
+m=src/frames/eop_c04.rs
+try EarthFrames $m "(values[3], [values[4], values[5]], [f64::NAN; 2])" "(values[3], [values[4], values[5]], [0.0; 2])"
+m=src/frames/realizations.rs
+try EarthFrames $m "direct(self, other).unwrap_or_else(" "direct(self, other).filter(|_| self == ItrfVersion::I2020 || other == ItrfVersion::I2020).unwrap_or_else("
+m=src/frames/tables.rs
+try EarthFrames $m "&[0.40909280422232897, -2.2696552481142927E-4, -2.8604007185462624E-9, 8.789672038515888E-9]" "&[0.40909280422232897, -2.2696552481142927E-4, -2.8604007185462624E-9, 8.779672038515888E-9]"
+try EarthFrames $m "-4.530099036287504E-10, 9.124193478481468E-11];" "-4.530099036287504E-10, 9.224193478481468E-11];"
+m=src/frames/series.rs
+try EarthFrames $m "&[0.0, 0.02438175, 5.38691E-6]" "&[0.0, 0.02438175, 5.38681E-6]"
+try EarthFrames $m "&[5.311886287, 3.8133035638]" "&[5.311886287, 3.8133035639]"
+m=src/frames/transform.rs
+try EarthFrames $m "self.velocity + rotation.apply_inverse(next.velocity + rate.cross(next.translation))" "self.velocity + rotation.apply_inverse(next.velocity) + rotation.apply_inverse(rate.cross(next.translation))"
+try EarthFrames $m "Self { translation: -p, velocity: rate.cross(p) - v, spin" "Self { translation: -p, velocity: v - rate.cross(p), spin"
+CASES=100000
+m=src/time/offset.rs
+try Time $m "let floor = sub.floor();" "let floor = sub.trunc();"
+try Time $m "(sub - floor >= 0.5) as i64" "(sub - floor > 0.5) as i64"
+try Time $m "let tail = self.attos.wrapping_add(s_rem.wrapping_mul(k_rem)) / q;" "let tail = self.attos.wrapping_add(s_rem.wrapping_mul(k_rem)).div_euclid(q);"
+try Time $m "let p = 17 + int.len()" "let p = 18 + int.len()"
+m=src/time/scales.rs
+try Time $m "div(self.slope + NANOS)" "div(NANOS)"
+try Time $m "184_000_000_000_000_000 };" "184_000_000_000_000_001 };"
+try Time $m "find(|l| l.date <= date)" "find(|l| l.date < date)"
+try Time $m "date < l.validity_start)" "date <= l.validity_start)"
+try Time $m "60 + l.leap.seconds + l.leap.attos.min(1)" "60 + l.leap.seconds"
+try Time $m "div(NANOS + slope);" "div(NANOS);"
+try Time $m "seconds: -19, attos: 0" "seconds: -19, attos: 1"
+try Time $m "s * (0.001658 + 2.0 * 0.000014 * c)" "s * 0.001658 + 0.000014 * 2.0 * s * c"
+try Time $m "to_radians(357.53) + fast::to_radians(0.9856003) * days" "to_radians(357.53 + 0.9856003 * days)"
+try Time $m "1.550519768e-8 * date.since(ORIGIN)" "1.550519768e-8 * date.since(Epoch::J2000)"
+try Time $m "for _ in 0..8 {" "for _ in 0..1 {"
 exit $missed
