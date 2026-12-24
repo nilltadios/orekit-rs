@@ -1,7 +1,7 @@
 //! The same delays with derivatives, rounded as Orekit does with numbers that carry them.
 use super::ionex::{File, TURN};
 use super::vtec::{RADIUS, SIZE};
-use super::{slant, Interpolation, Ionex, Klobuchar, Path, ToEarth};
+use super::{slant, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::dual::Timed;
 use crate::geodetic;
@@ -11,7 +11,7 @@ use crate::math::fast::{sin_cos, TWO_PI};
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::{apply, revert};
 use crate::math::Vector3;
-use crate::time::Epoch;
+use crate::time::{Epoch, Utc};
 use crate::troposphere::legendre_with_derivatives;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -31,6 +31,7 @@ pub enum Source<'a> {
     Maps(&'a Ionex, Interpolation),
     /// The SSR message 201 of the IGS.
     Message(&'a Ionosphere),
+    NeQuick(NeQuick, &'a Utc),
 }
 
 /// See [`slant`].
@@ -43,7 +44,7 @@ fn slant_with_derivatives(elevation: G, radius: f64, height: f64) -> G {
 const LAYER: f64 = 6371e3;
 
 /// From the azimuth's tangent to an angle from 0 to a whole turn.
-fn azimuth(p: V) -> G {
+pub(crate) fn azimuth(p: V) -> G {
     let a = p.0[0].atan2(p.0[1]);
     if a.v < 0.0 { a + number(TWO_PI) } else { a }
 }
@@ -61,6 +62,7 @@ impl Source<'_> {
             &Self::Layer { height, content } => path.delay(|_, elevation| 40.3e16 / (frequency * frequency) * (content * slant(elevation, LAYER, height))),
             Self::Maps(maps, how) => return Some(maps.path_delay(earth, &to_earth, *how, date, &path, frequency)).filter(|d| !d.is_nan()),
             Self::Message(m) => m.path_delay(&path, frequency),
+            Self::NeQuick(m, utc) => return Some(m.path_delay(earth, &to_earth, &m.day(utc, date), &path, frequency)).filter(|d| !d.is_nan()),
         })
     }
 
@@ -92,6 +94,10 @@ impl Source<'_> {
                     (maps.with_derivatives(earth, &to_earth, *how, date, sight.normalize(), elevation, frequency)?, 0.0)
                 }
                 Self::Message(m) => (m.with_derivatives(azimuth(p), elevation, &point, frequency), 0.0),
+                Self::NeQuick(m, utc) => {
+                    let satellite = geodetic::normalized(geodetic::coordinates(earth, apply(q, (V::from(to_earth.0.offset) + p).0)));
+                    (m.content_with_derivatives(&m.day(utc, date), &point, satellite) * (40.3e16 / (frequency * frequency)), 0.0)
+                }
             };
             sum = (sum.0 + delay, sum.1 + by_content);
         }

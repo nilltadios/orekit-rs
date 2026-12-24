@@ -6,6 +6,7 @@ import java.nio.file.*;
 import java.util.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.analysis.differentiation.*;
+import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.*;
@@ -15,6 +16,7 @@ import org.orekit.frames.*;
 import org.orekit.gnss.metric.messages.ssr.subtype.SsrIm201;
 import org.orekit.gnss.metric.parser.*;
 import org.orekit.models.earth.ionosphere.*;
+import org.orekit.models.earth.ionosphere.nequick.*;
 import org.orekit.models.earth.troposphere.*;
 import org.orekit.models.earth.weather.*;
 import org.orekit.propagation.*;
@@ -23,13 +25,14 @@ import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.JAVA_DOUBLE;
 
-/** Compares delays in the troposphere and ionosphere with derivatives with Orekit, bit for bit. Arguments: [cases for each model]. */
+/** Compares delays in the troposphere and ionosphere with derivatives with Orekit, bit for bit. Arguments: [cases for each model] [seed] [rays for NeQuick]. */
 public final class DelayPartialsParity {
     static final double AE = IonosphereParity.AE, F = IonosphereParity.F, L1 = IonosphereParity.L1;
     static EnvironmentCheck c;
     static RustContext context;
     static TimeScale utc;
     static OneAxisEllipsoid earth;
+    static RandomDelays delays;
 
     /** The value, its first six derivatives and the seventh, or zero; a zero has no sign here. */
     static double[] row(Gradient g) {
@@ -52,6 +55,12 @@ public final class DelayPartialsParity {
         return new Gradient(v[from], d);
     }
 
+    /** On all cores. */
+    static void compareInParallel(String name, int n, MemorySegment got, java.util.function.IntFunction<double[]> want) {
+        double[][] all = java.util.stream.IntStream.range(0, n).parallel().mapToObj(want).toArray(double[][]::new);
+        compare(name, n, got, i -> all[i]);
+    }
+
     static double[] slopes(double size) { double[] d = new double[6]; for (int i = 0; i < 6; i++) d[i] = c.random.nextInt(9) == 0 ? 0 : c.uniform(-size, size); return d; }
 
     static double[] concat(double[]... all) { return Arrays.stream(all).flatMapToDouble(Arrays::stream).toArray(); }
@@ -62,40 +71,72 @@ public final class DelayPartialsParity {
         // the days where the order of adding to them matters most, for the lowest elevations
         for (int i = 2; i < n; i += 4) dates.set(i, new AbsoluteDate(1998 + c.random.nextInt(32), 9, 12, utc).shiftedBy(c.uniform(0, 86400)));
         double[] plain = c.elevations(n);
-        double[][] elevations = new double[n][], weather = new double[n][];
+        double[][] sights = new double[n][], weather = new double[n][];
         double[] zenith = new double[n];
         for (int i = 0; i < n; i++) {
             // also below the horizon, where only some models still work, as after the first of two moments
             if (i % 12 == 6) plain[i] = c.uniform(-0.02, 0.05);
-            elevations[i] = concat(new double[] {plain[i]}, slopes(FastMath.pow(10, c.uniform(-8, 0))));
+            // some are special for tables of delays
+            if (i % 13 == 7) plain[i] = c.random.nextInt(8) == 0 ? FastMath.PI : FastMath.toRadians(c.random.nextInt(0, 80) * 1.25);
+            sights[i] = concat(new double[] {c.uniform(0, 2 * FastMath.PI)}, slopes(FastMath.pow(10, c.uniform(-8, 0))), new double[] {plain[i]}, slopes(FastMath.pow(10, c.uniform(-8, 0))));
             weather[i] = new double[] {c.uniform(-100, 3000), c.uniform(6e4, 1.05e5), c.uniform(230, 315), i % 10 == 0 ? 0 : c.uniform(0, 4000), Double.NaN, Double.NaN};
             zenith[i] = c.uniform(1.5, 3);
         }
-        MemorySegment epochs = RustTles.epochs(c.arena, dates), e = c.rows(n, i -> elevations[i]), p = c.segment(points), w = c.rows(n, i -> weather[i]), z = c.rows(n, i -> new double[] {zenith[i]}),
+        MemorySegment epochs = RustTles.epochs(c.arena, dates), s = c.rows(n, i -> sights[i]), p = c.segment(points), w = c.rows(n, i -> weather[i]), z = c.rows(n, i -> new double[] {zenith[i]}),
             values = c.allocate(4L * n), out = c.allocate(8L * n);
         GradientField six = GradientField.getField(6), seven = GradientField.getField(7);
         for (var model : RustTroposphere.Model.values()) {
             double micrometres = c.uniform(0.4, 1.2);
-            RustDelayPartials.troposphere(context, model, micrometres, n, e, p, w, out, 3);
+            var rust = new RustDelayModels.Troposphere(new RustDelayModels.Whole(model, micrometres, new RustDelayModels.Constant()));
+            RustDelayPartials.troposphere(context, rust, n, epochs, s, p, w, MemorySegment.NULL, values, out, 3);
             compare(model.toString(), n, out, i -> {
-                TroposphericModel java = model(model, micrometres, weather[i]);
-                return row(java.pathDelay(sight(gradient(elevations[i], 0, 6)), new FieldGeodeticPoint<>(six, points[i]), new Gradient[0], new FieldAbsoluteDate<>(six, dates.get(i))).getDelay());
+                TroposphericModel java = model(model, micrometres, weather(weather[i]));
+                return row(java.pathDelay(sight(sights[i], 6), new FieldGeodeticPoint<>(six, points[i]), new Gradient[0], new FieldAbsoluteDate<>(six, dates.get(i))).getDelay());
             });
         }
         for (var mapping : RustTroposphere.Mapping.values()) {
             double[] a = {c.uniform(1.1e-3, 1.3e-3), c.uniform(4e-4, 7e-4)};
             TroposphereMappingFunction function = function(mapping, a, utc);
-            RustDelayPartials.mapped(context, mapping, a, n, epochs, e, p, w, z, values, out, 3);
+            var zeniths = new RustDelayModels.Whole(RustTroposphere.Model.MODIFIED_SAASTAMOINEN, 0, new RustDelayModels.Constant());
+            RustDelayPartials.troposphere(context, new RustDelayModels.Troposphere(zeniths, new RustDelayModels.Function(mapping, a, null)), n, epochs, s, p, w, z, values, out, 3);
             c.compare("delay at zenith by " + mapping, n, values, i -> EarthModelsParity.delays(
                 new EstimatedModel(new ModifiedSaastamoinenModel(weather(weather[i])), function, zenith[i]).pathDelay(new TrackingCoordinates(1, plain[i], 1e7), points[i], new double[] {zenith[i]}, dates.get(i))));
             compare("delay at zenith by " + mapping + ", with derivatives", n, out, i -> row(
-                new EstimatedModel(new ModifiedSaastamoinenModel(weather(weather[i])), function, zenith[i]).pathDelay(sight(gradient(elevations[i], 0, 7)), new FieldGeodeticPoint<>(seven, points[i]),
+                new EstimatedModel(new ModifiedSaastamoinenModel(weather(weather[i])), function, zenith[i]).pathDelay(sight(sights[i], 7), new FieldGeodeticPoint<>(seven, points[i]),
                     new Gradient[] {Gradient.variable(7, 6, zenith[i])}, new FieldAbsoluteDate<>(seven, dates.get(i))).getDelay()));
         }
+
+        // some lines of sight for each of many models
+        int m = 20;
+        RandomDelays.Both[] models = new RandomDelays.Both[(n + m - 1) / m];
+        for (int k = 0; k < models.length; k++) {
+            int from = k * m, size = FastMath.min(m, n - from);
+            boolean estimated = k % 3 == 0;
+            models[k] = estimated ? delays.estimated(c.random, 0) : delays.troposphere(c.random);
+            RustDelayPartials.troposphere(context, models[k].rust(), size, epochs.asSlice(16L * from), s.asSlice(112L * from), p.asSlice(24L * from), MemorySegment.NULL, estimated ? z.asSlice(8L * from) : MemorySegment.NULL,
+                values.asSlice(32L * from), out.asSlice(64L * from), 1);
+        }
+        for (int i = 0; i < n; i++) if (models[i / m].fails(new TrackingCoordinates(sights[i][0], plain[i], 1e7), points[i], dates.get(i))) {
+            MemorySegment.copy(nothing(), 0, values, JAVA_DOUBLE, 32L * i, 4);
+            MemorySegment.copy(nothing(), 0, out, JAVA_DOUBLE, 64L * i, 8);
+        }
+        // outside of tables Orekit gives nothing
+        for (int i = 0; i < n; i++) if (Double.isNaN(values.getAtIndex(JAVA_DOUBLE, 4L * i + 2) + values.getAtIndex(JAVA_DOUBLE, 4L * i + 3))) MemorySegment.copy(nothing(), 0, values, JAVA_DOUBLE, 32L * i, 4);
+        c.compare("many models", n, values, i -> {
+            double[] zeniths = i / m % 3 == 0 ? new double[] {zenith[i]} : new double[0];
+            try {
+                double[] d = EarthModelsParity.delays(models[i / m].java().pathDelay(new TrackingCoordinates(sights[i][0], plain[i], 1e7), points[i], zeniths, dates.get(i)));
+                return Double.isNaN(d[2] + d[3]) ? Arrays.copyOf(nothing(), 4) : d;
+            } catch (MathRuntimeException | ArrayIndexOutOfBoundsException e) { return Arrays.copyOf(nothing(), 4); }
+        });
+        compare("many models, with derivatives", n, out, i -> {
+            Gradient[] zeniths = i / m % 3 == 0 ? new Gradient[] {Gradient.variable(7, 6, zenith[i])} : new Gradient[0];
+            try { return row(models[i / m].java().pathDelay(sight(sights[i], 7), new FieldGeodeticPoint<>(seven, points[i]), zeniths, new FieldAbsoluteDate<>(seven, dates.get(i))).getDelay()); }
+            catch (MathRuntimeException | ArrayIndexOutOfBoundsException e) { return nothing(); }
+        });
     }
 
-    static TroposphericModel model(RustTroposphere.Model model, double micrometres, double[] weather) {
-        var constant = weather(weather);
+    static TroposphericModel model(RustTroposphere.Model model, double micrometres, PressureTemperatureHumidityProvider constant) {
         return switch (model) {
             case CANONICAL_SAASTAMOINEN -> new CanonicalSaastamoinenModel(constant);
             case MODIFIED_SAASTAMOINEN -> new ModifiedSaastamoinenModel(constant);
@@ -119,19 +160,25 @@ public final class DelayPartialsParity {
         };
     }
 
-    static IonosphericModel vtec(OneAxisEllipsoid earth, byte[] message) {
+    static IonosphericModel vtec(OneAxisEllipsoid earth, byte[] message) { return new SsrVtecIonosphericModel(earth, ssr(message)); }
+
+    static SsrIm201 ssr(byte[] message) {
         TimeScales scales = DataContext.getDefault().getTimeScales();
         Frame gcrf = FramesFactory.getGCRF();
         EncodedMessage encoded = new ByteArrayEncodedMessage(message);
         encoded.start();
-        return new SsrVtecIonosphericModel(earth, (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false));
+        return (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false);
     }
 
     static PressureTemperatureHumidityProvider weather(double[] w) {
         return new ConstantPressureTemperatureHumidityProvider(new PressureTemperatureHumidity(w[0], w[1], w[2], w[3], Double.NaN, Double.NaN));
     }
 
-    static FieldTrackingCoordinates<Gradient> sight(Gradient elevation) { return new FieldTrackingCoordinates<>(elevation.newInstance(1), elevation, elevation.newInstance(1e7)); }
+    /** From an azimuth and an elevation, each followed by its derivatives. */
+    static FieldTrackingCoordinates<Gradient> sight(double[] s, int free) {
+        Gradient elevation = gradient(s, 7, free);
+        return new FieldTrackingCoordinates<>(gradient(s, 0, free), elevation, elevation.newInstance(1e7));
+    }
 
     /** Always at the same place of the Earth. */
     record Fixed(Frame body, Vector3D place) implements PVCoordinatesProvider {
@@ -141,7 +188,7 @@ public final class DelayPartialsParity {
         }
     }
 
-    static void ionosphere(int n, Path resources) throws IOException {
+    static void ionosphere(int n, int rays, Path resources) throws IOException {
         GeodeticPoint[] points = c.points(n, -300, 9000);
         var signals = IonosphereParity.signals(c, earth, points);
         // due east from a pole, where rounding can leave no longitude for the content of a layer
@@ -172,19 +219,19 @@ public final class DelayPartialsParity {
             int free = 6 + java.getParametersDrivers().size();
             double content = source instanceof RustDelayPartials.Layer l ? l.content() : 0;
             Frame body = earth.getBodyFrame();
-            c.compare(name, k, v, i -> {
+            c.compareInParallel(name, k, v, i -> {
                 double[] x = satellites[first + i];
                 var pv = new AbsolutePVCoordinates(body, dates.get(first + i), new PVCoordinates(new Vector3D(x[0], x[7], x[14]), Vector3D.ZERO));
                 try { return new double[] {java.pathDelay(new SpacecraftState(pv), new Fixed(body, places[first + i]), frequency, free == 6 ? new double[0] : new double[] {content})}; }
-                catch (OrekitException e) { return new double[] {Double.NaN}; }
+                catch (OrekitException | ArrayIndexOutOfBoundsException e) { return new double[] {Double.NaN}; }
             });
-            compare(name + ", with derivatives", k, o, i -> {
+            compareInParallel(name + ", with derivatives", k, o, i -> {
                 double[] x = satellites[first + i];
                 var field = GradientField.getField(free);
                 var p = new FieldVector3D<>(gradient(x, 0, free), gradient(x, 7, free), gradient(x, 14, free));
                 var pv = new FieldAbsolutePVCoordinates<>(body, new FieldAbsoluteDate<>(field, dates.get(first + i)), new FieldPVCoordinates<>(p, FieldVector3D.getZero(field)));
                 try { return row(java.pathDelay(new FieldSpacecraftState<>(pv), new Fixed(body, places[first + i]), frequency, free == 6 ? new Gradient[0] : new Gradient[] {Gradient.variable(7, 6, content)})); }
-                catch (OrekitException e) { return nothing(); }
+                catch (OrekitException | ArrayIndexOutOfBoundsException e) { return nothing(); }
             });
         };
         for (double[] k : new double[][] {{.1118e-07, -.7451e-08, -.5961e-07, .1192e-06, .1167e+06, -.2294e+06, -.1311e+06, .1049e+07}, {.3820e-07, .1490e-07, -.1790e-06, 0, .1430e+06, 0, -.3280e+06, .1130e+06}})
@@ -211,18 +258,84 @@ public final class DelayPartialsParity {
             byte[] bytes = EarthModelsParity.message(c.random);
             run.run("SSR message " + k, new RustDelayPartials.Message(bytes), vtec(earth, bytes), L1, k * m, FastMath.min(n, (k + 1) * m));
         }
+        for (int k = 0, m = FastMath.max(1, rays / NEQUICK.length); k < NEQUICK.length && k * m < rays; k++)
+            run.run("NeQuick " + Arrays.toString(NEQUICK[k]), new RustDelayPartials.NeQuick(context, NEQUICK[k]), nequick(earth, NEQUICK[k], utc), 1e6 * c.uniform(100, 3000), k * m, FastMath.min(rays, (k + 1) * m));
+    }
+
+    /** The solar flux for the version of ITU, or what Galileo satellites broadcast. */
+    static final double[][] NEQUICK = {{63.7}, {121.5}, {193}, {250.5}, {2.580271, 0.127628236, 0.0252748384}, {236.831641, -0.39362878, 0.00402826613}, {0, 0, 0}, {500, 0, 0}, {80, 1.5, 0}};
+
+    /** Ready for several threads: it reads files when it first needs a month, which only one thread can do. */
+    static NeQuickModel nequick(OneAxisEllipsoid earth, double[] levels, TimeScale utc) {
+        NeQuickModel model = levels.length == 1 ? new NeQuickItu(earth, levels[0], utc) : new NeQuickGalileo(earth, levels, utc);
+        for (int month = 1; month <= 12; month++) model.computeFourierTimeSeries(new DateTimeComponents(2024, month, 1), 100.0);
+        return model;
+    }
+
+    static void nequick(int n, int rays) throws ReflectiveOperationException {
+        GeodeticPoint[] points = c.points(n, -300, 9000);
+        List<AbsoluteDate> dates = c.dates(n, 1998, 2030, utc);
+        var field = GradientField.getField(6);
+        var awkward = IonosphereParity.places(c, dates, utc);
+        double[][] places = new double[n][];
+        for (int i = 0; i < n; i++) {
+            GeodeticPoint p = awkward.points()[i];
+            // around the changes from one formula to another
+            double altitude = i % 11 == 3 ? 1e3 * (new double[] {90, 100, 120}[c.random.nextInt(3)] + c.random.nextInt(-1, 2) * 1e-9) : p.getAltitude();
+            places[i] = concat(new double[] {awkward.levels()[i]}, slopes(10), new double[] {p.getLatitude()}, slopes(1), new double[] {awkward.longitudes()[i]}, slopes(1), new double[] {altitude}, slopes(1e4));
+            if (i % 5 == 0) Arrays.fill(places[i], 1, 7, 0);
+        }
+        MemorySegment epochs = RustTles.epochs(c.arena, dates), p = c.rows(n, i -> places[i]), out = c.allocate(8L * n);
+        for (var version : RustIonosphere.Version.values()) {
+            NeQuickModel java = nequick(earth, new double[version == RustIonosphere.Version.ITU ? 1 : 3], utc);
+            RustDelayPartials.nequickDensity(context, version, n, epochs, p, out, 3);
+            compareInParallel("NeQuick density " + version, n, out, i -> {
+                double[] x = places[i];
+                return row(java.electronDensity(dates.get(i).getComponents(utc), gradient(x, 0, 6), gradient(x, 7, 6), gradient(x, 14, 6), gradient(x, 21, 6)));
+            });
+        }
+        for (int k = 0, m = FastMath.max(1, rays / NEQUICK.length); k < NEQUICK.length && k * m < rays; k++) {
+            int from = k * m, size = FastMath.min(m, rays - from);
+            GeodeticPoint[][] pairs = IonosphereParity.pairs(c, Arrays.copyOfRange(points, from, from + size), size - size % 15);
+            double[][] satellites = new double[size][];
+            for (int i = 0; i < size; i++) {
+                GeodeticPoint s = pairs[i][1];
+                satellites[i] = concat(new double[] {s.getLatitude()}, slopes(1), new double[] {s.getLongitude()}, slopes(1), new double[] {s.getAltitude()}, slopes(1e6));
+            }
+            NeQuickModel java = nequick(earth, NEQUICK[k], utc);
+            var rust = new RustDelayPartials.NeQuick(context, NEQUICK[k]);
+            MemorySegment receivers = c.rows(size, i -> new double[] {pairs[i][0].getLatitude(), pairs[i][0].getLongitude(), pairs[i][0].getAltitude()}), s = c.rows(size, i -> satellites[i]);
+            RustDelayPartials.nequick(rust, size, epochs.asSlice(16L * from), receivers, s, out, 8);
+            java.util.function.IntFunction<Gradient> content = i -> {
+                double[] x = satellites[i];
+                return java.stec(new FieldAbsoluteDate<>(field, dates.get(from + i)), new FieldGeodeticPoint<>(field, pairs[i][0]), new FieldGeodeticPoint<>(gradient(x, 0, 6), gradient(x, 7, 6), gradient(x, 14, 6)));
+            };
+            compareInParallel("NeQuick content " + Arrays.toString(NEQUICK[k]), size, out, i -> {
+                try { return row(content.apply(i)); } catch (OrekitException | ArrayIndexOutOfBoundsException e) { return nothing(); }
+            });
+            int some = FastMath.min(size, 50);
+            if (some == 50 && (NEQUICK[k][0] == 193 || NEQUICK[k][0] == 236.831641)) EnvironmentCheck.speed("NeQuick content with derivatives " + Arrays.toString(NEQUICK[k]), some, () -> {
+                for (int i = 0; i < some; i++) try { content.apply(i); } catch (ArrayIndexOutOfBoundsException e) { }
+            }, () -> RustDelayPartials.nequick(rust, some, epochs.asSlice(16L * from), receivers, s, out, 1));
+        }
     }
 
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 20_000;
+        long seed = args.length > 1 ? Long.parseLong(args[1]) : 47;
         var data = Setup.orekitData();
         utc = TimeScalesFactory.getUTC();
         earth = new OneAxisEllipsoid(AE, F, new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF"));
-        c = EarthModelsParity.c = new EnvironmentCheck(47);
-        try (RustContext made = new RustContext(data)) {
+        c = EarthModelsParity.c = new EnvironmentCheck(seed);
+        Path orekit = Path.of(System.getProperty("orekit.repo"));
+        try (RustContext made = new RustContext(data); RandomDelays random = new RandomDelays(orekit, DataContext.getDefault().getTimeScales(), 9)) {
             context = made;
+            delays = random;
             troposphere(n);
-            ionosphere(n, Path.of(System.getProperty("orekit.repo"), "src/test/resources"));
+            // Orekit takes a tenth of a second for some of them
+            int rays = args.length > 2 ? Integer.parseInt(args[2]) : FastMath.min(n, 900);
+            nequick(n, rays);
+            ionosphere(n, rays, orekit.resolve("src/test/resources"));
         }
         System.out.println(c.failures == 0 ? "ALL BIT-IDENTICAL" : c.failures + " VALUES DIFFER");
         System.exit(c.failures == 0 ? 0 : 1);

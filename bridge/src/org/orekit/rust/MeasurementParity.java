@@ -46,7 +46,8 @@ public final class MeasurementParity {
         for (int i = 0; i < got.length; i++) {
             double[] expected;
             try { expected = orekit.apply(i); } catch (RuntimeException e) { expected = null; none++; }
-            for (int j = 0; j < width * each; j++) {
+            // where Orekit throws, no value may be a number; what does not depend on it may be
+            for (int j = 0; j < width * each; j += expected == null ? each : 1) {
                 double x = expected == null ? Double.NaN : expected[j], y = got[i][j];
                 if (x != y && !(Double.isNaN(x) && Double.isNaN(y)) && bad++ < 3) out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", name, i, j, x, y);
             }

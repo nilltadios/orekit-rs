@@ -1,9 +1,12 @@
 //! Troposphere by ITU-R P.834: weather, mapping factors and delays from grids of the whole Earth. Places have latitudes up to
 //! pi/2 and longitudes up to pi in size.
 use super::mapping::fraction;
-use super::{bilinear, day_of_year, fields, interval, number, Delay, Weather};
+use super::{bilinear, day_of_year, fields, interval, number, over, Delay, Weather, G};
 use crate::ellipsoid::Geodetic;
-use crate::math::fast::{cos, pow, rint, sin, sin_cos, to_radians, TWO_PI};
+use crate::frames::dual::Timed;
+use crate::lof::Number;
+use crate::math::fast::{cos, exp, log, pow, rint, sin, sin_cos, to_radians, TWO_PI};
+use crate::math::gradient::Real;
 use crate::math::vector::linear_combination;
 use crate::time::{Epoch, Utc, JULIAN_DAY, JULIAN_YEAR};
 use std::array::from_fn;
@@ -32,6 +35,7 @@ const MAP_STEP: f64 = 5.0;
 const R: f64 = 8.314;
 const DRY_MASS: f64 = 28.9644 * 0.001;
 
+#[derive(Debug)]
 pub struct Itu {
     latitudes: Vec<f64>, longitudes: Vec<f64>,
     /// By latitude, then longitude.
@@ -58,9 +62,19 @@ impl Cell {
 /// Weather in a corner of a cell, at the altitude of the place, and gravity there.
 struct Corner { pressure: f64, vapor: f64, temperature: f64, mean_temperature: f64, decrease: f64, gravity: f64 }
 
-fn gravity(altitude: f64, latitude: f64) -> f64 { (-(0.00028 * 0.001) * altitude + 1.0 - 0.00266 * cos(2.0 * latitude)) * 9.784 }
+/// Whether to round as Orekit does next to numbers with derivatives.
+const DIFFERENTIABLE: bool = true;
+const PLAIN: bool = false;
 
-fn corner(node: &Node, latitude: f64, second: f64, altitude: f64) -> Corner {
+fn divide<const D: bool>(a: f64, b: f64) -> f64 { if D { over(a, b) } else { a / b } }
+fn power<const D: bool>(x: f64, y: f64) -> f64 { if D { exp(log(x) * y) } else { pow(x, y) } }
+
+fn gravity<const D: bool>(altitude: f64, latitude: f64) -> f64 {
+    let (above, turning) = (-(0.00028 * 0.001) * altitude, 0.00266 * cos(2.0 * latitude));
+    (if D { above + (1.0 - turning) } else { above + 1.0 - turning }) * 9.784
+}
+
+fn corner<const D: bool>(node: &Node, latitude: f64, second: f64, altitude: f64) -> Corner {
     const DRY: f64 = R / DRY_MASS;
     let omega = TWO_PI / JULIAN_YEAR;
     let [pressure, vapor, tm, decrease, lapse] = from_fn(|k| node[3 * k] - node[3 * k + 1] * cos(omega * (second - node[3 * k + 2])));
@@ -68,11 +82,11 @@ fn corner(node: &Node, latitude: f64, second: f64, altitude: f64) -> Corner {
     let surface = 9.806 * (1.0 - 0.002637 * cos(2.0 * latitude) - 0.00031 * 0.001 * reference);
     let ratio = (decrease + 1.0) * surface / DRY;
     let alpha = 0.5 * (ratio - (ratio * (ratio - 4.0 * lapse)).sqrt());
-    let temperature = tm / (1.0 - alpha / ratio);
-    let high = pressure * pow(1.0 - alpha * (altitude - reference) / temperature, surface / (alpha * DRY));
+    let temperature = divide::<D>(tm, 1.0 - divide::<D>(alpha, ratio));
+    let high = pressure * power::<D>(1.0 - divide::<D>(alpha * (altitude - reference), temperature), divide::<D>(surface, alpha * DRY));
     Corner {
-        pressure: high, vapor: vapor * pow(high / pressure, decrease + 1.0), temperature, mean_temperature: tm - lapse * (altitude - reference), decrease,
-        gravity: gravity(altitude, latitude),
+        pressure: high, vapor: vapor * power::<D>(divide::<D>(high, pressure), decrease + 1.0), temperature, mean_temperature: tm - lapse * (altitude - reference), decrease,
+        gravity: gravity::<D>(altitude, latitude),
     }
 }
 
@@ -106,28 +120,48 @@ impl Itu {
         (south, west, Cell { south: p.latitude - self.latitudes[south], west: p.longitude - self.longitudes[west] })
     }
 
-    pub fn weather(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather {
+    pub fn weather(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather { self.rounded_weather::<PLAIN>(utc, date, p) }
+
+    /// The same, rounded as Orekit does next to numbers with derivatives.
+    pub(super) fn differentiable_weather(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather { self.rounded_weather::<DIFFERENTIABLE>(utc, date, p) }
+
+    fn rounded_weather<const D: bool>(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather {
         let second = day_of_year(utc, date) * JULIAN_DAY;
         let (south, west, cell) = self.cell(p);
-        let corners = [(1, 0), (0, 0), (0, 1), (1, 1)].map(|(i, j)| corner(&self.nodes[(south + i) * COLUMNS + west + j], self.latitudes[south + i], second, p.altitude));
+        let corners = [(1, 0), (0, 0), (0, 1), (1, 1)].map(|(i, j)| corner::<D>(&self.nodes[(south + i) * COLUMNS + west + j], self.latitudes[south + i], second, p.altitude));
         let at = |f: fn(&Corner) -> f64| cell.at(corners.each_ref().map(f));
         let (g, decrease, mean_temperature) = (at(|c| c.gravity), at(|c| c.decrease), at(|c| c.mean_temperature));
         Weather {
             altitude: p.altitude,
-            pressure: at(|c| c.pressure / c.gravity) * g,
+            pressure: at(|c| divide::<D>(c.pressure, c.gravity)) * g,
             temperature: at(|c| c.temperature),
-            vapor: at(|c| c.vapor / (c.gravity * (c.decrease + 1.0) * c.mean_temperature)) * g * (decrease + 1.0) * mean_temperature,
+            vapor: at(|c| divide::<D>(c.vapor, c.gravity * (c.decrease + 1.0) * c.mean_temperature)) * g * (decrease + 1.0) * mean_temperature,
             mean_temperature, decrease,
         }
     }
 
     /// Hydrostatic and wet mapping factors.
     pub fn factors(&self, utc: &Utc, date: Epoch, p: &Geodetic, elevation: f64) -> [f64; 2] {
+        let [[ah, _, c], [aw, ..]] = self.coefficients::<PLAIN>(utc, date, p);
+        let sine = sin(elevation);
+        [fraction([ah, 0.0029, c], sine), fraction([aw, 0.00146, 0.04391], sine)]
+    }
+
+    pub(super) fn factors_with_derivatives(&self, utc: &Utc, date: Epoch, p: &Geodetic, elevation: G) -> [G; 2] {
+        let [[ah, bh, c], [aw, bw, cw]] = self.coefficients::<DIFFERENTIABLE>(utc, date, p);
+        let sine = elevation.sin_cos().0;
+        let below = |a: f64, b: f64, c: f64| (((sine + <G as Real>::constant(c)).inverse() * b + sine).inverse() * a) + sine;
+        [G::constant(1.0 / (1.0 / (c + 1.0) * bh + 1.0) * ah + 1.0) / below(ah, bh, c), G::constant(aw / (1.0 + bw / (1.0 + cw)) + 1.0) / below(aw, bw, cw)]
+    }
+
+    /// Coefficients of the continued fractions, hydrostatic and wet.
+    fn coefficients<const D: bool>(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> [[f64; 3]; 2] {
         let day = day_of_year(utc, date);
         let [c1, c2, phase] = if p.latitude >= 0.0 { [0.001, 0.005, 0.0] } else { [0.002, 0.007, PI] };
-        let season = cos((day - 28.0) * TWO_PI / 365.25 + phase);
-        let c = 0.062 + ((season + 1.0) * c2 * 0.5 + c1) * (1.0 - cos(p.latitude));
-        let (s, k) = sin_cos(TWO_PI * day / 365.25);
+        let angle = |days: f64| if D { days * (TWO_PI / 365.25) } else { TWO_PI * days / 365.25 };
+        let season = cos(angle(day - 28.0) + phase);
+        let c = 0.062 + ((if D { (season + 1.0) * (c2 * 0.5) } else { (season + 1.0) * c2 * 0.5 }) + c1) * (1.0 - cos(p.latitude));
+        let (s, k) = sin_cos(angle(day));
         let (s2, k2) = (2.0 * s * k, linear_combination([k, -s], [k, s]));
 
         let (i, j) = (interval(&self.map_longitudes, p.longitude), interval(&self.map_latitudes, p.latitude));
@@ -135,20 +169,30 @@ impl Itu {
         let (x, y) = ([self.map_longitudes[i], self.map_longitudes[i + 1]], [self.map_latitudes[j], self.map_latitudes[j + 1]]);
         let at = |n: usize| bilinear(x, y, corners.map(|m| m[n]), p.longitude, p.latitude);
         let a = |n: usize| at(n) + at(n + 1) * k + at(n + 2) * s + at(n + 3) * k2 + at(n + 4) * s2;
-        let sine = sin(elevation);
-        [fraction([a(0), 0.0029, c], sine), fraction([a(5), 0.00146, 0.04391], sine)]
+        [[a(0), 0.0029, c], [a(5), 0.00146, 0.04391]]
     }
 
     /// Delays for some weather, usually that from [`Self::weather`], and mapping factors.
     pub fn delay(&self, p: &Geodetic, weather: &Weather, factors: [f64; 2]) -> Delay {
-        let (south, _, cell) = self.cell(p);
-        let [north, south] = [south + 1, south].map(|i| gravity(p.altitude, self.latitudes[i]));
-        let g = cell.at([north, south, south, north]);
-        let zenith = [
-            1.0e-6 * R * (76.604 * 0.01) * weather.pressure / (DRY_MASS * g),
-            1.0e-6 * R * (373900.0 * 0.01) * weather.vapor / (DRY_MASS * g * (1.0 + weather.decrease) * weather.mean_temperature),
-        ];
+        let zenith = self.zenith(p, weather);
         Delay { zenith, slant: [factors[0] * zenith[0], factors[1] * zenith[1]] }
+    }
+
+    pub(super) fn zenith(&self, p: &Geodetic, w: &Weather) -> [f64; 2] {
+        let g = self.gravity::<PLAIN>(p);
+        [1.0e-6 * R * (76.604 * 0.01) * w.pressure / (DRY_MASS * g), 1.0e-6 * R * (373900.0 * 0.01) * w.vapor / (DRY_MASS * g * (1.0 + w.decrease) * w.mean_temperature)]
+    }
+
+    /// The same, rounded as Orekit does next to numbers with derivatives.
+    pub(super) fn differentiable_zenith(&self, p: &Geodetic, w: &Weather) -> [f64; 2] {
+        let g = self.gravity::<DIFFERENTIABLE>(p);
+        [over(w.pressure * (1.0e-6 * R * (76.604 * 0.01)), g * DRY_MASS), over(w.vapor * (1.0e-6 * R * (373900.0 * 0.01)), w.mean_temperature * (w.decrease + 1.0) * g * DRY_MASS)]
+    }
+
+    fn gravity<const D: bool>(&self, p: &Geodetic) -> f64 {
+        let (south, _, cell) = self.cell(p);
+        let [north, south] = [south + 1, south].map(|i| gravity::<D>(p.altitude, self.latitudes[i]));
+        cell.at([north, south, south, north])
     }
 }
 
