@@ -42,6 +42,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
   [[ $test == LeastSquaresMean && $2 =~ EPSILON|MU,$ ]] && cases="300 SGP4"
+  [[ $test == LeastSquaresMean && $2 =~ get_or_insert|Auxiliary ]] && cases="300 zonal 2,J2 squared,Harris-Priester drag,all 6x6"
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
