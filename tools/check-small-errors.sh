@@ -98,7 +98,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities ]] && cases=2000
   # NeQuick takes long, and the rest does not need it
-  [[ $test == DelayPartials ]] && cases="2000 47 $([[ $1 =~ ionosphere ]] && echo 450 || echo 9)"
+  [[ $test == DelayPartials ]] && cases="2000 47 $([[ $1 =~ ionosphere|geodetic ]] && echo 450 || echo 9)"
   # an order of adding days that matters in few cases, and tables that end below the zenith
   [[ $test == DelayPartials && ($2 == *"more - first"* || $2 == *"< FRAC_PI_2"*) ]] && cases="12000 47 9"
   [[ $test == Partials ]] && cases="epoch 12"
@@ -1621,6 +1621,7 @@ try DelayPartials $m "(a * e + b) / (e + 1.0)" "b + (a - b) * (e / (e + 1.0))"
 try DelayPartials $m "amplitude * e / (one * one)" "amplitude * (e / (one * one))"
 try DelayPartials $m "&day.turns, -d, d)" "&day.turns, 0.0, d)"
 try DelayPartials $m "(level.d != [0.0; 6])" "false"
+try DelayPartials src/geodetic.rs "        longitude.v += PI;" ""
 try DelayPartials $m "else { a.d[j] * k.v + a.v * k.d[j] }" "else { sum.d[j] += a.d[j] * k.v; a.v * k.d[j] }"
 try DelayPartials $m "b1_bottom.at_least(7.0)" "b1_bottom"
 try DelayPartials $m "if fo_f1.v < 0.5 {" "if fo_f1.v < 0.4 {"

@@ -302,6 +302,8 @@ public final class DelayPartialsParity {
         for (int k = 0, m = FastMath.max(1, rays / NEQUICK.length); k < NEQUICK.length && k * m < rays; k++) {
             int from = k * m, size = FastMath.min(m, rays - from);
             GeodeticPoint[][] pairs = IonosphereParity.pairs(c, Arrays.copyOfRange(points, from, from + size), size - size % 15);
+            // a satellite straight below a pole, where the closest point has a latitude beyond it
+            if (size > 28) pairs[28] = new GeodeticPoint[] {new GeodeticPoint(FastMath.PI / 2, c.uniform(-3, 3), 2.5e6), new GeodeticPoint(FastMath.PI / 2, 0, 1.5e6)};
             double[][] satellites = new double[size][];
             for (int i = 0; i < size; i++) {
                 GeodeticPoint s = pairs[i][1];
