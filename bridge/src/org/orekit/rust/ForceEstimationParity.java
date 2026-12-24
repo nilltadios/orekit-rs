@@ -89,10 +89,13 @@ public final class ForceEstimationParity {
             return new Both(RustForces.Force.light(REFERENCE, RustForces.Shadow.cone(Constants.SUN_RADIUS, RADIUS), new RustForces.Search(60, threshold), craft.rust()), shadow(threshold, craft.java()));
         }
 
-        Both engine(SplittableRandom r) {
+        Both engine(SplittableRandom r) { return engine(r, r.nextInt(3) == 0); }
+
+        /** Aimed by the attitude of the satellite or by its own law. */
+        Both engine(SplittableRandom r, boolean aimed) {
             double thrust = uniform(r, 1, 10), isp = uniform(r, 200, 400);
             Vector3D u = direction(r);
-            AttitudeProvider own = r.nextInt(3) == 0 ? null : law(r);
+            AttitudeProvider own = aimed ? null : law(r);
             return new Both(RustForces.Force.engine(RustForces.Trigger.during(burn), RustForces.Thrust.basic(thrust, isp, u, Control3DVectorCostType.TWO_NORM), own == null ? null : RustManeuvers.Law.of(own)),
                 new Maneuver(own, org.orekit.forces.maneuvers.trigger.TimeIntervalsManeuverTrigger.of(burn), new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(thrust, isp, u, Control3DVectorCostType.TWO_NORM, "basic")));
         }

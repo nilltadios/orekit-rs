@@ -227,24 +227,32 @@ public final class ForcePartialsParity {
     }
 
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
-        long[] seeds = new SplittableRandom(20 + set.ordinal()).longs(cases).toArray();
+        // one more for every 10 meets a shadow while an engine starts or stops that is aimed by an attitude towards the Earth, whose last bits count then
+        int total = cases + (cases + 9) / 10;
+        long[] seeds = new SplittableRandom(20 + set.ordinal()).longs(total).toArray();
         long[] bad = new long[3], all = new long[3], how = new long[5];
-        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+        IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
-            CartesianOrbit o = PropagationParity.orbit(r, start, field.getMu());
+            boolean edged = i >= cases;
+            CartesianOrbit found = PropagationParity.orbit(r, start, field.getMu());
+            ForceEstimationParity.Edge met = null;
+            while (edged && (met = ForceEstimationParity.Edge.draw(r, found, i % 3 == 0 ? -1000 : 1000)) == null) found = PropagationParity.orbit(r, start, field.getMu());
+            final ForceEstimationParity.Edge edge = met;
+            final CartesianOrbit o = found;
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 4e4);
             AbsoluteDate end = start.shiftedBy(length);
             Around around = new Around(o, start, length);
             List<String> kinds = new ArrayList<>(List.of(KNOWN.get(i % KNOWN.size())));
             for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), KNOWN.get(r.nextInt(KNOWN.size())));
-            List<Both> drawn = kinds.stream().map(k -> known(k, r, around)).toList(), forces = new ArrayList<>();
-            boolean usual = r.nextBoolean() && !kinds.get(0).startsWith("sunlight"), watched = r.nextInt(3) == 0, epoch = r.nextInt(8) == 0, matrices = !watched || r.nextInt(4) > 0;
+            if (edged) kinds = r.nextBoolean() ? List.of("light with an edge", "engine at the edge") : List.of("engine at the edge", "light with an edge");
+            List<Both> drawn = kinds.stream().map(k -> !edged ? known(k, r, around) : k.startsWith("engine") ? edge.engine(r, true) : edge.light(r)).toList(), forces = new ArrayList<>();
+            boolean usual = !edged && r.nextBoolean() && !kinds.get(0).startsWith("sunlight"), watched = !edged && r.nextInt(3) == 0, epoch = r.nextInt(8) == 0, matrices = !watched || r.nextInt(4) > 0;
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, usual ? 1 + 20 * r.nextDouble() : 0, 1.3, 0, 0);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
             dates.add(end);
-            AttitudeProvider law = law(r);
+            AttitudeProvider law = !edged ? law(r) : r.nextBoolean() ? new NadirPointing(GCRF, earth) : new BodyCenterPointing(GCRF, earth);
 
             var p = PropagationParity.java(o, tol, usual ? earth.getBodyFrame() : null, field);
             p.setOrbitParamsType(set);
@@ -323,7 +331,7 @@ public final class ForcePartialsParity {
             }
         });
         String[] what = {"states", "matrices", "parameters"};
-        for (int k = 0; k < 3; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, cases), bad[k], all[k],
+        for (int k = 0; k < 3; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, total), bad[k], all[k],
             k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices)", how[0], how[1], how[2], how[3]));
     }
 
