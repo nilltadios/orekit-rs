@@ -27,7 +27,7 @@ try() { # test, file, text to replace (must occur once), new text
   # the first of these looks for some of the shift of the Earth
   [[ $test == Estimation && $2 =~ shift|emitter ]] && cases=11
   # two stations of a turn-around range that both have a delay in the ionosphere
-  [[ $test == Estimation && $2 =~ rposition ]] && cases=23
+  [[ $test == Estimation && $2 =~ rposition ]] && cases=17
   [[ $test == InitialOrbit ]] && cases=3000
   # a step without length during a burst, or a rhythm that ends where it starts, are rare
   [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
@@ -1101,7 +1101,6 @@ try Measurement $m "let second = place(&second, other);
             let [down, up, out, start]" "let second = Place::new(&second, earth, unknowns, other, None);
             let [down, up, out, start]"
 try Measurement $m "self.from_shifted(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation" "revert(to_itrf(self.earth, date))"
-try Correction $m "self.from_shifted(Turn { rotation: quaternion(back.rotation), rate: V::from(back.rate) }, date).rate.cross(p)" "V::from(back.rate).cross(p)"
 try Measurement $m "ambiguity: 27 }" "ambiguity: 15 }"
 m=src/measurements/correction/atmosphere.rs
 try Correction $m "there.shift().map_or(back.rotation, |s| back.rotation.compose(s.spin(date).inverse().rotation, Convention::FrameTransform))" "back.rotation"

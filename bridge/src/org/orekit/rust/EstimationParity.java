@@ -298,7 +298,14 @@ public final class EstimationParity {
         var generator = p.getEphemerisGenerator();
         p.propagate(truth.getDate().shiftedBy(span * side - 10), truth.getDate().shiftedBy(span * (side + 1) + 10));
         var ephemeris = generator.getGeneratedEphemeris();
-        List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
+        List<GeodeticPoint> places = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
+        // those that may look for the shift of the Earth are close together below the orbit, as only a delay that both of two have shows which of them counts
+        if (i % 6 == 4) {
+            AbsoluteDate middle = truth.getDate().shiftedBy(span * (side + 0.5));
+            var below = earth.transform(ephemeris.propagate(middle).getPosition(), GCRF, middle);
+            places = places.stream().map(x -> new GeodeticPoint(0.98 * below.getLatitude() + 0.02 * x.getLatitude(), below.getLongitude() + 0.02 * x.getLongitude(), x.getAltitude())).toList();
+        }
+        List<GeodeticPoint> points = places;
         List<List<Moving>> moves = new ArrayList<>();
         for (GeodeticPoint x : points) moves.add(Moving.some(r, x, truth.getDate()));
         AbsoluteDate reference = truth.getDate().shiftedBy(1000 * r.nextDouble());
@@ -313,13 +320,17 @@ public final class EstimationParity {
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = real.satellite.getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale > 0);
         boolean seeksEarth = Stream.of("prime-meridian-offset", "prime-meridian-drift", "polar-offset-X", "polar-drift-X", "polar-offset-Y", "polar-drift-Y").anyMatch(name -> number.apply(name).scale > 0);
+        // two stations that share the Earth only show which of them counts if a delay changes what they say about it
+        boolean both = seeksEarth && i % 4 != 3 && moves.stream().filter(Objects::nonNull).count() > 1;
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
             AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date : truth.getDate().shiftedBy(span * (side + when[k]));
             Plan plan;
             // Orekit fails if two stations of a measurement look for the same one, except for this kind (NEW-2 in docs/UPSTREAM-FINDINGS.md)
             do plan = plan(r, i, k, date, positions);
-            while (seeksEarth && plan.paired() && plan.kind != Kind.TURN_AROUND_RANGE && moves.get(plan.from) != null && moves.get(plan.second) != null);
+            while (both && k % 5 == 0 ? plan.kind != Kind.TURN_AROUND_RANGE || moves.get(plan.from) == null || moves.get(plan.second) == null
+                    || !(plan.sorts.contains(CorrectionParity.Sort.TROPOSPHERE) || plan.sorts.contains(CorrectionParity.Sort.IONOSPHERE))
+                : seeksEarth && plan.paired() && plan.kind != Kind.TURN_AROUND_RANGE && moves.get(plan.from) != null && moves.get(plan.second) != null);
             double[] sigma = plan.sigma;
             double[] value = plan.whole(real, earth, number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
