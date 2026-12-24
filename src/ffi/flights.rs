@@ -4,6 +4,7 @@ use super::gnss::broadcasts;
 use super::maneuvers::attitude;
 use super::matrices::all;
 use super::Context;
+use crate::analytical::flight::effects::{Drift, Impulse, SmallEffect};
 use crate::analytical::flight::{Flight, State, Theory};
 use crate::analytical::partials::Rows;
 use crate::analytical::{spread, Rejected, Zonal};
@@ -12,7 +13,7 @@ use crate::events::{fly_all, Effect, Scene, Search, Watch};
 use crate::gnss::partials::{matrices_of, Inertial};
 use crate::gnss::Broadcast;
 use crate::math::Vector3;
-use crate::orbits::Orbit;
+use crate::orbits::{Anomaly, Orbit};
 use crate::propagation::{Cost, Variables};
 use crate::time::Epoch;
 use crate::tle::Sgp4;
@@ -20,15 +21,17 @@ use std::slice;
 
 /// An orbit with the mass (kg) at a date: its values and their rates, for Cartesian coordinates the velocity and acceleration, its central
 /// attraction, and the numbers of [`Variables::from_ids`]. An orbit in Orekit that was made from a position and velocity keeps them, and they
-/// are not quite the ones that its elements give; NaN if the elements are all there is.
+/// are not quite the ones that its elements give; NaN if the elements are all there is. One in Cartesian coordinates that was made from equinoctial elements keeps ex, ey, the
+/// true longitude argument and their rates in the same way.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct StateRow { date: Epoch, values: [f64; 6], rates: [f64; 6], mu: f64, mass: f64, position: Vector3, velocity: Vector3, set: i32, angle: i32 }
+pub struct StateRow { date: Epoch, values: [f64; 6], rates: [f64; 6], mu: f64, mass: f64, position: Vector3, velocity: Vector3, equinoctial: [[f64; 3]; 2], set: i32, angle: i32 }
 
 impl StateRow {
     fn read(&self) -> Option<State> {
         let mut orbit = Orbit::with_rates(Variables::from_ids(self.set, self.angle)?, self.values, self.rates, self.mu)?;
         if !self.position.x.is_nan() { (orbit.position, orbit.velocity) = (self.position, self.velocity); }
+        if !self.equinoctial[0][0].is_nan() { orbit = orbit.remembering(self.equinoctial); }
         Some(State { date: self.date, orbit, mass: self.mass })
     }
 }
@@ -81,6 +84,65 @@ pub unsafe extern "C" fn orekit_rs_flights_of_messages(n: usize, messages: *cons
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_flights_free(flights: *mut Vec<Flight>) { drop(unsafe { Box::from_raw(flights) }); }
 
+/// A small effect on a satellite. `kind` is 0 for an impulse `delta_v` (m/s, in the frame of the state) with a specific impulse (s) at `state`, in the
+/// elements with the number `elements` of [`Variables::from_ids`] or, if it is negative, those that Orekit chooses; 1 for the drift by J2 that follows from the change of
+/// the orbit of `state` to the one of `other`, and 2 for the drift after such an impulse. `field` holds the radius, central attraction and J2 of the gravity
+/// field, and `before` is not 0 if the drift holds before the date of the state too.
+#[repr(C)]
+pub struct EffectRow { satellite: i64, kind: i32, elements: i32, before: i64, state: StateRow, other: StateRow, delta_v: Vector3, isp: f64, field: [f64; 3] }
+
+impl EffectRow {
+    fn read(&self) -> Option<SmallEffect> {
+        let (state, before) = (self.state.read()?, self.before != 0);
+        let impulse = || {
+            let elements = if self.elements < 0 { None } else { Some(Variables::from_ids(self.elements, Anomaly::Mean as i32)?) };
+            Impulse::new(state.date, &state.orbit, elements, self.delta_v, self.isp).map(SmallEffect::Impulse)
+        };
+        match self.kind {
+            0 => impulse(),
+            1 => Drift::new(state.date, &state.orbit, &self.other.read()?.orbit, before, self.field).map(SmallEffect::Drift),
+            _ => Drift::of(&state, &impulse()?, before, self.field).map(SmallEffect::Drift),
+        }
+    }
+}
+
+/// Copies of satellites with small effects, which each one gets in the order given. Null if an effect cannot be computed, whose number is then in `refused`.
+/// # Safety
+/// `effects` must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_flights_with_effects(flights: &Vec<Flight>, n: usize, effects: *const EffectRow, refused: &mut i64) -> *mut Vec<Flight> {
+    let mut lists = vec![Vec::new(); flights.len()];
+    for (i, row) in unsafe { slice::from_raw_parts(effects, n) }.iter().enumerate() {
+        let (Some(list), Some(effect)) = (usize::try_from(row.satellite).ok().and_then(|i| lists.get_mut(i)), row.read()) else {
+            *refused = i as i64;
+            return std::ptr::null_mut();
+        };
+        list.push(effect);
+    }
+    Box::into_raw(Box::new(flights.iter().zip(lists).map(|(f, list)| f.clone().with_effects(list)).collect()))
+}
+
+/// Satellite number `which` of `flights`, from the first to the last of `dates`.
+#[repr(C)]
+pub struct Part { flights: *const Vec<Flight>, which: i64, dates: [Epoch; 2] }
+
+/// `n` satellites that each follow several others one after the other: `counts` parts for each. Writes the first and last date of each one.
+/// Null if one has no parts or parts in different frames.
+/// # Safety
+/// `counts` and `dates` must point to `n` items and `parts` to all parts, whose flights must exist.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_flights_joined(n: usize, counts: *const i64, parts: *const Part, dates: *mut [Epoch; 2]) -> *mut Vec<Flight> {
+    let (counts, dates) = unsafe { (slice::from_raw_parts(counts, n), slice::from_raw_parts_mut(dates, n)) };
+    let mut parts = unsafe { slice::from_raw_parts(parts, counts.iter().sum::<i64>() as usize) }.iter();
+    let joined = counts.iter().zip(dates).map(|(&count, dates)| {
+        let own: Option<Vec<_>> = parts.by_ref().take(count as usize).map(|p| Some((unsafe { &*p.flights }.get(usize::try_from(p.which).ok()?)?, p.dates))).collect();
+        let (flight, all) = Flight::joined(&own?)?;
+        *dates = all;
+        Some(flight)
+    });
+    joined.collect::<Option<Vec<_>>>().map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f)))
+}
+
 /// Gives `n` new states, one after the other, to the satellites with the numbers `which`: `how` is 0 for a new initial state, 1 for a state
 /// from its date on and 2 for one before its date. Writes 0 or why the state was rejected, which then has no effect; -2 for a number without a satellite.
 /// # Safety
@@ -118,6 +180,8 @@ pub unsafe extern "C" fn orekit_rs_flights_matrices(ctx: &Context, flights: &Vec
     let (n, earth, threads) = (flights.len(), &ctx.earth, threads.max(1) as usize);
     let (dates, status) = unsafe { (slice::from_raw_parts(dates, n * m), slice::from_raw_parts_mut(status, n)) };
     let fits = |f: &Flight| match (columns, f.theory()) {
+        (_, Theory::Joined(_)) => false,
+        _ if f.has_effects() => false,
         (6, _) | (7, Theory::BrouwerLyddane(..) | Theory::Tle(_)) | (21, Theory::Navigation(..)) => true,
         _ => false,
     };

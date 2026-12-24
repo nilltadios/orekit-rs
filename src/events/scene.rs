@@ -213,6 +213,8 @@ pub(crate) struct View<'a> {
     pub own: Frame,
     pub mu: f64,
     pub at: Place,
+    /// The position and velocity that the attitude follows, if they are not those of the satellite.
+    pub facing: Option<(Vector3, Vector3)>,
     /// Take the attitude without its rate, which Orekit rounds differently.
     pub frozen: bool,
     /// Only signs are wanted, from frames that are interpolated: see [`Measure::sign`](super::Measure).
@@ -307,7 +309,7 @@ impl<'a> View<'a> {
     /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation unless they
     /// are `frozen`.
     pub fn attitude(&self) -> Rotation {
-        let (p, v) = self.at.motion();
+        let (p, v) = self.facing.unwrap_or_else(|| self.at.motion());
         if self.frozen { return self.scene.attitude.rotation(p, v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation); }
         match &self.scene.attitude {
             Attitude::Nadir(earth) => {

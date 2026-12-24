@@ -141,7 +141,7 @@ impl<'a> Satellite<'a> {
         let Some(sky) = sky else { unreachable!() };
         let fleet = &self.search.fleet;
         let (scene, broken) = match self.rough.filter(|_| rough) { Some(scene) => (scene, &self.ignored), None => (&self.search.scene, &self.broken) };
-        View { scene, sky, date: *date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, frozen: false, rough, broken }
+        View { scene, sky, date: *date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, facing: None, frozen: false, rough, broken }
     }
 }
 

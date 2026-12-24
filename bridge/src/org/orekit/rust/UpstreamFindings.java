@@ -2507,6 +2507,93 @@ public final class UpstreamFindings {
         }
     }
 
+    /** A satellite in two-body motion with an impulse on the way. */
+    static KeplerianPropagator kicked(Vector3D p, Vector3D v, AbsoluteDate start, double at, double kick) {
+        var out = new KeplerianPropagator(new CartesianOrbit(new PVCoordinates(p, v), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        out.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(start.shiftedBy(at)), new Vector3D(kick, 0, 0), 300));
+        return out;
+    }
+
+    static void matricesOfChangedStates() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH, end = start.shiftedBy(6000);
+        Vector3D p = new Vector3D(7e6, 1e5, 2e5), v = new Vector3D(100, 5000, 5600), dv = new Vector3D(0, 0.01, 0);
+        for (double kick : new double[] {0, 100}) {
+            var satellite = kicked(p, v, start, 3000, kick);
+            var harvester = satellite.setupMatricesComputation("stm", null, null);
+            SpacecraftState last = satellite.propagate(end);
+            double difference = (kicked(p, v.add(dv), start, 3000, kick).propagate(end).getPosition().getY() - kicked(p, v.subtract(dv), start, 3000, kick).propagate(end).getPosition().getY()) / 0.02;
+            System.out.printf("NEW-10 y after 6,000 s by the velocity along y at the start, with an ImpulseManeuver of %.0f m/s after 3,000 s: %.3f s by KeplerianPropagator, %.3f s by differences%n",
+                kick, harvester.getStateTransitionMatrix(last).getEntry(1, 4), difference);
+        }
+
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var toe = new GNSSDate(2200, 100000, SatelliteSystem.GPS);
+        KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
+        for (boolean selected : new boolean[] {false, true}) {
+            var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 0, 0, 0, 0, 0, 0, 0);
+            var gps = new org.orekit.propagation.analytical.gnss.GNSSPropagator<>(message, gcrf, itrf, org.orekit.attitudes.FrameAlignedProvider.of(gcrf), 1000);
+            gps.getParametersDrivers().get(0).setSelected(selected);
+            String result = "is accepted";
+            try { gps.resetInitialState(gps.getInitialState()); } catch (RuntimeException e) { result = "ends in " + e; }
+            System.out.printf("NEW-11 GNSSPropagator with %s selected: a new state %s%n", selected ? gps.getParametersDrivers().get(0).getName() : "no parameter", result);
+        }
+        // states that go almost straight up
+        int none = 0;
+        var random = new java.util.SplittableRandom(1);
+        for (int i = 0; i < 1000; i++) {
+            var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 0, 0, 0, 0, 0, 0, 0);
+            var gps = new org.orekit.propagation.analytical.gnss.GNSSPropagator<>(message, gcrf, itrf, org.orekit.attitudes.FrameAlignedProvider.of(gcrf), 1000);
+            SpacecraftState now = gps.getInitialState();
+            Vector3D up = now.getPosition().normalize(), aside = new Vector3D(random.nextDouble() - 0.5, random.nextDouble() - 0.5, random.nextDouble() - 0.5);
+            Vector3D speed = new Vector3D(3000 * (random.nextDouble() - 0.5), up, 2 * Math.pow(10, -6 + 6 * random.nextDouble()), aside);
+            try {
+                gps.resetInitialState(new SpacecraftState(new CartesianOrbit(new PVCoordinates(now.getPosition(), speed), gcrf, now.getDate(), now.getOrbit().getMu())));
+                if (Double.isNaN(gps.propagateOrbit(now.getDate()).getPVCoordinates().getPosition().getX())) none++;
+            } catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.hipparchus.exception.MathRuntimeException e) { }
+        }
+        System.out.printf("NEW-9 a GPS satellite gets 1,000 states that go almost straight up or down: after %d of them its position is not a number, without an error%n", none);
+
+        double[] c = {-1.0826e-3, 2.532e-6, 1.619e-6, 2.27e-7, -5.4e-7};
+        KeplerianOrbit first = new KeplerianOrbit(7.2e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU), wide = new KeplerianOrbit(4e7, 0.5, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        for (boolean lyddane : new boolean[] {false, true}) for (boolean matrices : new boolean[] {false, true}) {
+            var refusing = lyddane ? new org.orekit.propagation.analytical.BrouwerLyddanePropagator(first, 6378136.46, Constants.EIGEN5C_EARTH_MU, c[0], c[1], c[2], c[3], 0)
+                : new org.orekit.propagation.analytical.EcksteinHechlerPropagator(first, 6378136.46, Constants.EIGEN5C_EARTH_MU, c[0], c[1], c[2], c[3], c[4]);
+            if (matrices) refusing.setupMatricesComputation("stm", null, null);
+            String error = "none", further = "goes on";
+            KeplerianOrbit low = new KeplerianOrbit(7e6, 0.2, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+            try { refusing.resetInitialState(new SpacecraftState(lyddane ? low : wide)); } catch (OrekitException e) { error = e.getMessage(); }
+            try { refusing.propagate(start.shiftedBy(100)); } catch (RuntimeException e) { further = "ends in " + e; }
+            System.out.printf("NEW-14 %s refuses a new state (%s): then getInitialState() has a = %.0f km, and propagateOrbit a = %.0f km; a propagation %s matrices %s%n", refusing.getClass().getSimpleName(), error,
+                refusing.getInitialState().getOrbit().getA() / 1000, refusing.propagateOrbit(start).getA() / 1000, matrices ? "with" : "without", further);
+        }
+    }
+
+    static void effectsAndParts() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        Vector3D p = new Vector3D(7e6, 1e5, 2e5), v = new Vector3D(100, 5000, 5600);
+        java.util.function.Supplier<KeplerianPropagator> make = () -> new KeplerianPropagator(new CartesianOrbit(new PVCoordinates(p, v), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        KeplerianPropagator low = make.get(), high = new KeplerianPropagator(new CartesianOrbit(new PVCoordinates(p.scalarMultiply(2), v), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        var parts = new java.util.TreeMap<AbsoluteDate, org.orekit.propagation.BoundedPropagator>();
+        for (KeplerianPropagator k : List.of(low, high)) {
+            k.propagate(start, start.shiftedBy(6000));
+            parts.put(start.shiftedBy(k == low ? 0 : 3000), k.getEphemerisGenerator().getGeneratedEphemeris());
+        }
+        var all = new org.orekit.propagation.analytical.AggregateBoundedPropagator(parts, start, start.shiftedBy(6000));
+        System.out.printf("NEW-12 AggregateBoundedPropagator from a map with a low orbit from 0 s and a high one from 3,000 s, which both know 0 s to 6,000 s: at 1,000 s it is %.0f km from the low one and %.0f km from the high one%n",
+            all.propagate(start.shiftedBy(1000)).getPosition().subtract(low.propagateOrbit(start.shiftedBy(1000)).getPosition()).getNorm() / 1000,
+            all.getPosition(start.shiftedBy(1000), FramesFactory.getGCRF()).subtract(high.propagateOrbit(start.shiftedBy(1000)).getPosition()).getNorm() / 1000);
+
+        SpacecraftState at = make.get().propagate(start.shiftedBy(1000));
+        for (double kick : new double[] {Double.NaN, 0}) {
+            var adapter = new org.orekit.propagation.analytical.AdapterPropagator(make.get());
+            adapter.addEffect(new org.orekit.forces.maneuvers.SmallManeuverAnalyticalModel(at, FramesFactory.getGCRF(), new Vector3D(0.1, at.getVelocity().normalize()), 300));
+            if (kick == 0) adapter.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(start.shiftedBy(3000)), Vector3D.ZERO, 300));
+            SpacecraftState end = adapter.propagate(start.shiftedBy(6000)), plain = make.get().propagate(start.shiftedBy(6000));
+            System.out.printf("NEW-13 AdapterPropagator with the effect of a small impulse of 0.1 m/s%s: after 6,000 s it is %.1f m from the orbit without effect, with a = %+.1f m and a mass of %.6f kg%n",
+                kick == 0 ? ", and an ImpulseManeuver of 0 m/s after 3,000 s" : "", end.getPosition().subtract(plain.getPosition()).getNorm(), end.getOrbit().getA() - plain.getOrbit().getA(), end.getMass());
+        }
+    }
+
     static void encounterFrames() {
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
         Frame gcrf = FramesFactory.getGCRF();
@@ -2639,6 +2726,8 @@ public final class UpstreamFindings {
         gnssMatrices();
         encounterFrames();
         changedStates();
+        matricesOfChangedStates();
+        effectsAndParts();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

@@ -3,7 +3,7 @@
 use super::live::Live;
 use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector, Found};
-use crate::analytical::flight::{Flight, State, Theory};
+use crate::analytical::flight::{Flight, State};
 use crate::attitude::Attitude;
 use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
@@ -37,7 +37,7 @@ pub struct Watch { pub detector: Detector, pub effect: Option<Effect> }
 pub struct Flown { pub found: Vec<Found>, pub end: State }
 
 /// A date with what was computed for it.
-struct Instant { date: Epoch, state: Option<State>, sky: Sky }
+struct Instant { date: Epoch, state: Option<State>, facing: Option<(Vector3, Vector3)>, sky: Sky }
 
 struct Course<'a> {
     flight: &'a mut Flight,
@@ -62,19 +62,20 @@ impl<'a> Course<'a> {
     fn instant(&mut self, date: Epoch) -> usize {
         if let Some(k) = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date)) { return k; }
         let (sky, scene) = (Sky::new(date), self.scene);
-        let state = self.flight.at(date, &mut self.cursor, |frame| if frame == Inertial::Gcrf { sky.itrf(scene).inverse() } else { frame.from_earth(scene.earth, date) });
+        let place = self.flight.place(date, &mut self.cursor, &|frame| if frame == Inertial::Gcrf { sky.itrf(scene).inverse() } else { frame.from_earth(scene.earth, date) });
+        let (state, facing) = place.map_or((None, None), |p| (Some(p.state), p.facing));
         if state.is_none() && self.broken.get().is_none() { self.broken.set(Some(date)); }
         let k = self.oldest;
-        (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, sky }), self.rough.map(|_| Sky::new(date)));
+        (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing, sky }), self.rough.map(|_| Sky::new(date)));
         self.oldest = (k + 1) % self.recent.len();
         k
     }
 
     fn look(&self, k: usize, rough: bool) -> View<'_> {
-        let Some(Instant { date, state, sky }) = &self.recent[k] else { unreachable!() };
-        let own = if matches!(self.flight.theory(), Theory::Tle(_)) { Frame::Teme } else { Frame::Gcrf };
+        let Some(Instant { date, state, facing, sky }) = &self.recent[k] else { unreachable!() };
+        let own = if self.flight.in_teme() { Frame::Teme } else { Frame::Gcrf };
         let (at, mu) = state.map_or((Place::NOWHERE, f64::NAN), |s| (Place::from(&s.orbit), s.orbit.mu));
-        let plain = View { scene: self.scene, sky, date: *date, own, mu, at, frozen: false, rough: false, broken: &self.broken };
+        let plain = View { scene: self.scene, sky, date: *date, own, mu, at, facing: *facing, frozen: false, rough: false, broken: &self.broken };
         match (self.rough, &self.rough_skies[k]) {
             (Some(scene), Some(sky)) if rough => View { scene, sky, rough, broken: &self.ignored, ..plain },
             _ => plain,
@@ -123,7 +124,7 @@ impl Effect {
             Self::Impulse { delta_v, isp, cost, attitude } => {
                 let rotation = match attitude {
                     // Orekit shifts the orbit to its own date
-                    Some(attitude) => View { scene: &Scene { attitude, ..*view.scene }, frozen: true, at: Place::from(&orbit.shifted(0.0)?), ..*view }.attitude(),
+                    Some(attitude) => View { scene: &Scene { attitude, ..*view.scene }, frozen: true, facing: None, at: Place::from(&orbit.shifted(0.0)?), ..*view }.attitude(),
                     None => view.attitude(),
                 };
                 let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
@@ -172,7 +173,7 @@ const MOST_CHANGES: usize = 100_000;
 
 /// Whether these detectors can be used for a flight as it is now; the reason otherwise.
 fn check(flight: &Flight, watches: &[Watch]) -> Result<(), &'static str> {
-    if matches!(flight.theory(), Theory::Navigation(_, Inertial::Eme2000)) && !watches.is_empty() { return Err("events of navigation satellites need states in GCRF"); }
+    if flight.in_eme2000() && !watches.is_empty() { return Err("events of navigation satellites need states in GCRF"); }
     watches.iter().try_for_each(|w| w.detector.measure.check(flight.shifts()))
 }
 

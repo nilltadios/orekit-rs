@@ -45,7 +45,8 @@ F176 to F178 are about tiles on the ground: the port copies F177, gives for F176
 an error after 4 million nodes.
 NEW-1 to NEW-6 are about state transition matrices of orbit models: the port copies NEW-2 to NEW-6, and always starts from the identity (NEW-1).
 NEW-7 is about collisions: the port needs both orbits in one inertial frame.
-NEW-8 and NEW-9 are about changes of the state in analytical propagators: the port copies them.
+NEW-8 to NEW-14 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
+matrices for the parameters of NEW-11, takes only the first dates of the parts themselves (NEW-12), and keeps the old state after a refusal (NEW-14).
 
 ## Affects results
 
@@ -86,7 +87,30 @@ error. `resetInitialState` and `resetIntermediateState` build the elements by `T
 **NEW-9. After a change of the state, `GNSSPropagator` puts a satellite at the wrong place.** When a GPS satellite gets the state that it already has, 60 s after the
 reference date of its message, it is then 235 km away from there, and 13,848 km for 3,600 s. It comes to the place of the new state at the reference date.
 `buildOrbitalElements` finds elements for the date of the state, but `toField` keeps the time of ephemeris of the message. Besides, `resetIntermediateState`
-changes the orbit and the mass for all dates, also those on the other side of the change.
+changes the orbit and the mass for all dates, also those on the other side of the change. For states that go almost straight up or down the search for elements can
+diverge: after 177 of 1,000 such states the position is not a number, without an error, and a search for events along such an orbit need not end.
+
+**NEW-10. State transition matrices of the analytical models ignore changes of the state on the way.** For an orbit at 660 km, the derivative of y after 6,000 s by the
+velocity along y at the start is -6953.175 s from `KeplerianPropagator` and from differences. With an `ImpulseManeuver` of 100 m/s after 3,000 s it is still -6953.175 s, and
+-6267.516 s from differences. `AbstractAnalyticalMatricesHarvester` computes everything from the initial state; what `resetIntermediateState` changes does not reach it.
+`KeplerianPropagator`, `BrouwerLyddanePropagator`, `EcksteinHechlerPropagator` and `TLEPropagator` are the same in this. There is no error.
+
+**NEW-11. A `GNSSPropagator` with a selected parameter cannot get another state.** After `getParametersDrivers().get(0).setSelected(true)`, `resetInitialState` with the state that
+the satellite already has ends in `ArrayIndexOutOfBoundsException: Index 6 out of bounds for length 6`; without a selected parameter it is accepted. An `ImpulseManeuver` ends in the
+same way. `buildOrbitalElements` uses gradients with 6 parameters, and the drivers ask for a seventh.
+
+**NEW-12. `AggregateBoundedPropagator` ignores the dates in the map that it gets.** The constructor with a `NavigableMap` says that each propagator is used from the date of its key. With
+a low orbit from 0 s and a high one from 3,000 s, which can both be used from 0 s to 6,000 s, it is on the high one at 1,000 s, 9,725 km from the low one. The constructor
+takes the first date of each propagator instead of the key, so here the second one replaces the first.
+
+**NEW-13. `AdapterPropagator` adds its effects again at every event that changes the state.** A satellite gets the effect of a small impulse of 0.1 m/s after 1,000 s
+(`SmallManeuverAnalyticalModel`). After 6,000 s it is 1,663.7 m away from the orbit without it, with a semi-major axis that is 175.3 m larger. With an `ImpulseManeuver` of 0 m/s after
+3,000 s it is 3,327.6 m, and 350.6 m larger, and the mass falls twice as much. `resetIntermediateState` gives the state with the effects to the
+propagator without them, on top of whose motion they are then added.
+
+**NEW-14. After a refused state, propagators report it as their initial state.** `EcksteinHechlerPropagator.resetInitialState` throws for an orbit with a = 40,000 km and an eccentricity of
+0.5. After that `getInitialState()` gives this orbit, while `propagateOrbit` goes on with the old one of 7,200 km. `BrouwerLyddanePropagator` does the same for an orbit with
+a = 7,000 km that goes into the Earth. If matrices were asked for before, every further propagation ends in the same exception.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along

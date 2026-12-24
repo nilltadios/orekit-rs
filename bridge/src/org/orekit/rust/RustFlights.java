@@ -24,6 +24,8 @@ public final class RustFlights implements AutoCloseable {
     private static final MethodHandle NEW = Native.bind("orekit_rs_flights_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle OF_TLES = Native.bind("orekit_rs_flights_of_tles", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle OF_MESSAGES = Native.bind("orekit_rs_flights_of_messages", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle WITH_EFFECTS = Native.bind("orekit_rs_flights_with_effects", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle JOINED = Native.bind("orekit_rs_flights_joined", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_flights_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle RESET = Native.bind("orekit_rs_flights_reset", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_flights_states", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
@@ -31,7 +33,7 @@ public final class RustFlights implements AutoCloseable {
         FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle MATRICES = Native.bind("orekit_rs_flights_matrices",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-    private static final long ROW = 184;
+    private static final long ROW = 232;
 
     /** What a new state replaces: everything, or what comes after or before its date up to the next change. */
     public enum How { INITIAL, FORWARD, BACKWARD }
@@ -80,14 +82,98 @@ public final class RustFlights implements AutoCloseable {
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
+    /** A small effect that is added to the motion of a satellite. */
+    public sealed interface SmallEffect permits SmallImpulse, Drift { }
+
+    /**
+     * SmallManeuverAnalyticalModel.
+     * @param state the satellite at the date of the impulse, in its frame
+     * @param elements the ones that are changed, or null for those that Orekit chooses
+     * @param deltaV in the frame of the state
+     */
+    public record SmallImpulse(SpacecraftState state, OrbitParamsType elements, Vector3D deltaV, double isp) implements SmallEffect { }
+
+    /**
+     * J2DifferentialEffect.
+     * @param state the satellite before the change, whose drift is compared
+     * @param change what changes the orbit, or null if it changes to the orbit of
+     * @param with an orbit at the same date
+     * @param before whether the effect holds before the date of the change too
+     */
+    public record Drift(SpacecraftState state, SmallImpulse change, Orbit with, boolean before, double radius, double mu, double j2) implements SmallEffect { }
+
+    private static final List<OrbitParamsType> SETS = List.of(OrbitParamsType.CARTESIAN, OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL);
+
+    /**
+     * AdapterPropagator: the same satellites, each with small effects that are added to its motion in this order. They are copies, so that later changes of these satellites do not
+     * change them.
+     */
+    public RustFlights withEffects(List<List<SmallEffect>> effects) {
+        if (effects.size() != size) throw new IllegalArgumentException("one list per satellite");
+        int n = effects.stream().mapToInt(List::size).sum(), k = 0;
+        long row = 24 + 2 * ROW + 56;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(row * n, 8), refused = arena.allocate(JAVA_LONG);
+            for (int i = 0; i < size; i++) for (SmallEffect e : effects.get(i)) {
+                MemorySegment s = out.asSlice(row * k++, row);
+                SmallImpulse impulse = e instanceof Drift d ? d.change : (SmallImpulse) e;
+                SpacecraftState state = e instanceof Drift d ? d.state : impulse.state;
+                s.set(JAVA_LONG, 0, i);
+                s.set(JAVA_INT, 8, e instanceof SmallImpulse ? 0 : impulse == null ? 1 : 2);
+                s.set(JAVA_INT, 12, impulse == null || impulse.elements == null ? -1 : SETS.indexOf(impulse.elements));
+                MemorySegment.copy(rows(arena, List.of(state)), 0, s, 24, ROW);
+                if (impulse != null) MemorySegment.copy(new double[] {impulse.deltaV.getX(), impulse.deltaV.getY(), impulse.deltaV.getZ(), impulse.isp}, 0, s, JAVA_DOUBLE, 24 + 2 * ROW, 4);
+                if (e instanceof Drift d) {
+                    s.set(JAVA_LONG, 16, d.before ? 1 : 0);
+                    if (impulse == null) MemorySegment.copy(rows(arena, List.of(state), List.of(d.with)), 0, s, 24 + ROW, ROW);
+                    MemorySegment.copy(new double[] {d.radius, d.mu, d.j2}, 0, s, JAVA_DOUBLE, 56 + 2 * ROW, 3);
+                }
+            }
+            var h = (MemorySegment) WITH_EFFECTS.invokeExact(handle, (long) n, out, refused);
+            if (h.address() == 0) throw new IllegalArgumentException("effect " + refused.get(JAVA_LONG, 0) + " cannot be computed");
+            return new RustFlights(h, size);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** A satellite as it is now, from one date to another. */
+    public record Stretch(RustFlights flights, int satellite, AbsoluteDate start, AbsoluteDate end) { }
+
+    /** The first and last date of all parts of a satellite, as AggregateBoundedPropagator gives them. */
+    public record Dates(AbsoluteDate start, AbsoluteDate end) { }
+
+    /**
+     * AggregateBoundedPropagator over what the propagators' getEphemerisGenerator gives: satellites that follow the parts one after the other. Their states cannot be changed.
+     * @param dates gets the first and last date of each one, unless null
+     */
+    public static RustFlights joined(List<List<Stretch>> parts, List<Dates> dates) {
+        int n = parts.size(), k = 0;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment rows = arena.allocate(48L * parts.stream().mapToInt(List::size).sum(), 8), spans = arena.allocate(32L * n, 8);
+            for (List<Stretch> own : parts) for (Stretch p : own) {
+                MemorySegment row = rows.asSlice(48L * k++, 48);
+                row.set(ADDRESS, 0, p.flights.handle);
+                row.set(JAVA_LONG, 8, p.satellite);
+                MemorySegment.copy(RustTles.epochs(arena, List.of(p.start, p.end)), 0, row, 16, 32);
+            }
+            var h = (MemorySegment) JOINED.invokeExact((long) n, arena.allocateFrom(JAVA_LONG, parts.stream().mapToLong(List::size).toArray()), rows, spans);
+            if (h.address() == 0) throw new IllegalArgumentException("a satellite without parts, or with parts in different frames");
+            for (int i = 0; dates != null && i < n; i++) dates.add(new Dates(date(spans, 32L * i), date(spans, 32L * i + 16)));
+            return new RustFlights(h, n);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    private static AbsoluteDate date(MemorySegment s, long at) { return new AbsoluteDate(new TimeOffset(s.get(JAVA_LONG, at), s.get(JAVA_LONG, at + 8))); }
+
     /** Null for a state that is no orbit. */
     private static RustAnalytical.Status reason(int status) { return status < 0 ? null : RustAnalytical.Status.values()[status]; }
 
-    private static MemorySegment rows(Arena arena, List<SpacecraftState> states) {
+    private static MemorySegment rows(Arena arena, List<SpacecraftState> states) { return rows(arena, states, states.stream().map(SpacecraftState::getOrbit).toList()); }
+
+    private static MemorySegment rows(Arena arena, List<SpacecraftState> states, List<Orbit> orbits) {
         MemorySegment out = arena.allocate(ROW * states.size(), 8);
         for (int i = 0; i < states.size(); i++) {
             MemorySegment s = out.asSlice(ROW * i, ROW);
-            Orbit o = states.get(i).getOrbit();
+            Orbit o = orbits.get(i);
             double[] values = new double[6], rates = new double[6];
             PositionAngleType kind = o instanceof PositionAngleBased<?> p ? p.getCachedPositionAngleType() : PositionAngleType.MEAN;
             o.getType().mapOrbitToArray(o, kind, values, rates);
@@ -99,10 +185,24 @@ public final class RustFlights implements AutoCloseable {
             s.set(JAVA_DOUBLE, 120, states.get(i).getMass());
             double[] motion = motion(o);
             MemorySegment.copy(motion, 0, s, JAVA_DOUBLE, 128, 6);
-            s.set(JAVA_INT, 176, List.of(OrbitParamsType.CARTESIAN, OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL).indexOf(o.getType()));
-            s.set(JAVA_INT, 180, List.of(PositionAngleType.MEAN, PositionAngleType.ECCENTRIC, PositionAngleType.TRUE).indexOf(kind));
+            MemorySegment.copy(equinoctial(o), 0, s, JAVA_DOUBLE, 176, 6);
+            s.set(JAVA_INT, 224, SETS.indexOf(o.getType()));
+            s.set(JAVA_INT, 228, List.of(PositionAngleType.MEAN, PositionAngleType.ECCENTRIC, PositionAngleType.TRUE).indexOf(kind));
         }
         return out;
+    }
+
+    /** What a CartesianOrbit keeps of the EquinoctialOrbit that it was made from, and from which Orekit makes elements again; NaN if there is nothing but position and velocity. */
+    private static double[] equinoctial(Orbit o) {
+        double[] none = new double[6];
+        Arrays.fill(none, Double.NaN);
+        if (o.getType() != OrbitParamsType.CARTESIAN || !(o.getE() < 1)) return none;
+        double[] kept = longitude(o), plain = longitude(new CartesianOrbit(o.getPVCoordinates(), o.getFrame(), o.getMu()));
+        return Arrays.equals(kept, plain) ? none : kept;
+    }
+
+    private static double[] longitude(Orbit o) {
+        return new double[] {o.getEquinoctialEx(), o.getEquinoctialEy(), o.getLv(), o.getEquinoctialExDot(), o.getEquinoctialEyDot(), o.getLvDot()};
     }
 
     /** The position and velocity that an orbit keeps besides its elements; NaN if Orekit cannot compute them. */
@@ -195,7 +295,7 @@ public final class RustFlights implements AutoCloseable {
             return new Flown(RustEvents.take(found, count), IntStream.range(0, size).mapToObj(i -> {
                 MemorySegment e = ends.asSlice(72L * i, 72);
                 double[] s = e.asSlice(16).toArray(JAVA_DOUBLE);
-                return new End(new AbsoluteDate(new TimeOffset(e.get(JAVA_LONG, 0), e.get(JAVA_LONG, 8))), new PVCoordinates(new Vector3D(s[0], s[1], s[2]), new Vector3D(s[3], s[4], s[5])), s[6]);
+                return new End(date(e, 0), new PVCoordinates(new Vector3D(s[0], s[1], s[2]), new Vector3D(s[3], s[4], s[5])), s[6]);
             }).toList());
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }

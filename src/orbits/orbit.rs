@@ -121,6 +121,8 @@ impl Orbit {
     pub fn with_rates(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Option<Self> {
         if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, split(rates).1, mu); }
         if with_elements!(variables, values, k => k.refused(), false) { return None; }
+        // the anomaly of a hyperbola, which Orekit cannot always find
+        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] <= 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
         Some(Self::accept(variables, values, rates, mu))
     }
 
@@ -180,6 +182,9 @@ impl Orbit {
             _ => true,
         }
     }
+
+    /// A Cartesian orbit that was made from equinoctial elements remembers these ex, ey and true longitude argument, and their rates.
+    pub(crate) fn remembering(self, memory: [[f64; 3]; 2]) -> Self { Self { memory: Some(memory), ..self } }
 
     /// The angle of the elements and its rate, for another kind; `None` for Cartesian coordinates.
     pub fn angle(&self, kind: Anomaly) -> Option<(f64, f64)> {

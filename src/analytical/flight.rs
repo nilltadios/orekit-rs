@@ -1,7 +1,9 @@
 //! Satellites on analytical models whose state can be changed on the way, as Orekit's propagators with `resetInitialState` and
 //! `resetIntermediateState`: a change holds from its date up to the next one, forwards or backwards.
+pub mod effects;
 mod matrices;
 
+use self::effects::SmallEffect;
 use super::partials::Start;
 use super::{BrouwerLyddane, Circular, EcksteinHechler, Model, Rejected, Zonal};
 use crate::frames::{Earth, Spin};
@@ -17,7 +19,7 @@ use crate::tle::{propagate_grid, ResonanceCursor, Sgp4, MU};
 
 /// What holds between changes, as Orekit's `TimeSpanMap`. At the date of a change the later value counts.
 #[derive(Clone, Debug)]
-pub(crate) struct Spans<T> { first: T, later: Vec<(Epoch, T)> }
+pub struct Spans<T> { first: T, later: Vec<(Epoch, T)> }
 
 impl<T: Clone> Spans<T> {
     pub fn new(first: T) -> Self { Self { first, later: Vec::new() } }
@@ -54,6 +56,8 @@ pub enum Theory {
     /// A navigation satellite, whose elements are found again from every new state and then hold at all dates (finding NEW-9: Orekit
     /// takes the new state for the one at the reference date of the message).
     Navigation(Box<Orbiting>, Inertial),
+    /// Several flights in one frame, one after the other, as in Orekit's `AggregateBoundedPropagator`. The state cannot be changed.
+    Joined(Box<Spans<Flight>>),
 }
 
 /// The motion between two changes. The motion of two-line elements and navigation satellites is always the one of the theory.
@@ -70,14 +74,19 @@ pub struct Flight {
     legs: Spans<Leg>,
     /// The initial state; `None` if it is the one of two-line elements or of a message.
     given: Option<Start>,
+    /// Small changes that are added to the motion, one after the other, if this is one of Orekit's `AdapterPropagator`s.
+    effects: Option<Vec<SmallEffect>>,
     /// Where the next propagation starts.
     pub start: Epoch,
 }
 
+/// A state, and the position and velocity that the attitude follows if they are others.
+pub(crate) struct Placed { pub state: State, pub facing: Option<(Vector3, Vector3)> }
+
 impl Flight {
     /// From an osculating orbit; not for two-line elements and navigation satellites.
     pub fn new(theory: Theory, state: &State) -> Result<Self, Rejected> {
-        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, start: state.date };
+        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, effects: None, start: state.date };
         flight.reset_initial(state, None)?;
         Ok(flight)
     }
@@ -85,18 +94,55 @@ impl Flight {
     /// With a mass, from its own date.
     pub fn of_tle(model: Sgp4, mass: f64) -> Self {
         let start = model.tle().epoch;
-        Self { theory: Theory::Tle(Box::new(model)), legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, start }
+        Self::whole(Theory::Tle(Box::new(model)), mass, start)
     }
 
     pub fn navigation(satellite: Orbiting, frame: Inertial, mass: f64) -> Self {
         let start = satellite.message.toe.date;
-        Self { theory: Theory::Navigation(Box::new(satellite), frame), legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, start }
+        Self::whole(Theory::Navigation(Box::new(satellite), frame), mass, start)
     }
+
+    fn whole(theory: Theory, mass: f64, start: Epoch) -> Self { Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, effects: None, start } }
+
+    /// Copies of flights one after the other, each with the first and the last date of its use, as in Orekit's `AggregateBoundedPropagator`: a flight is used
+    /// from its first date up to that of the next one, also after its last date, and the earliest one also before. Of two with the same first date the later in
+    /// the list counts. Also gives the first and last date of all. `None` without flights or for flights in different frames.
+    pub fn joined(parts: &[(&Flight, [Epoch; 2])]) -> Option<(Self, [Epoch; 2])> {
+        let &(first, dates) = parts.iter().rev().min_by_key(|p| p.1[0])?;
+        if parts.iter().any(|p| p.0.in_teme() != first.in_teme() || p.0.in_eme2000() != first.in_eme2000()) { return None; }
+        let (mut spans, mut last) = (Spans::new(first.clone()), dates);
+        for &(flight, dates) in parts {
+            spans.change(dates[0], flight.clone(), true);
+            if dates[0] >= last[0] { last = dates; }
+        }
+        Some((Self::whole(Theory::Joined(Box::new(spans)), f64::NAN, first.initial_date()), [dates[0], last[1]]))
+    }
+
+    /// The same flight with small effects, as Orekit's `AdapterPropagator`. New states go to the flight without them, so the effects come on top
+    /// of a state that already has them, as in Orekit (finding NEW-13).
+    pub fn with_effects(self, effects: Vec<SmallEffect>) -> Self { Self { start: self.initial_date(), effects: Some(effects), ..self } }
+
+    /// The date of the initial state.
+    fn initial_date(&self) -> Epoch {
+        match (&self.given, &self.theory) {
+            (Some(start), _) => start.date,
+            (_, Theory::Tle(model)) => model.tle().epoch,
+            (_, Theory::Navigation(satellite, _)) => satellite.message.toe.date,
+            (_, Theory::Joined(parts)) => parts.first.initial_date(),
+            _ => self.start,
+        }
+    }
+
+    /// Whether the states are in TEME.
+    pub(crate) fn in_teme(&self) -> bool { match &self.theory { Theory::Tle(_) => true, Theory::Joined(parts) => parts.first.in_teme(), _ => false } }
+    pub(crate) fn in_eme2000(&self) -> bool { match &self.theory { Theory::Navigation(_, frame) => *frame == Inertial::Eme2000, Theory::Joined(parts) => parts.first.in_eme2000(), _ => false } }
+    pub(crate) fn has_effects(&self) -> bool { self.effects.is_some() }
 
     pub fn theory(&self) -> &Theory { &self.theory }
 
     /// Whether every orbit on the way moves on in two-body motion, in variables that the measures of [`crate::events`] can shift.
     pub(crate) fn shifts(&self) -> bool {
+        if let Theory::Joined(parts) = &self.theory { return parts.all().all(Flight::shifts); }
         matches!(self.theory, Theory::Kepler(_) | Theory::Tle(_)) && self.legs.all().all(|l| match &l.path {
             Path::Kepler(_, orbit) => !orbit.forced && matches!(orbit.variables, Variables::Cartesian | Variables::Keplerian(_)),
             _ => true,
@@ -106,9 +152,10 @@ impl Flight {
     /// Starts anew from an osculating state and forgets all changes, unless the orbit is refused. `earth` is needed by navigation satellites only.
     pub fn reset_initial(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Rejected> {
         let State { date, ref orbit, mass } = *state;
+        let start = self.start;
         let given = |orbit: &Orbit| Some(Start { date, position: orbit.position, velocity: orbit.velocity, mu: orbit.mu });
         // Orekit moves the start of the next propagation even if these theories then refuse the orbit
-        if let Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) = self.theory { (self.start, self.given) = (date, given(orbit)); }
+        if let Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) = self.theory { (self.start, self.given) = (if self.effects.is_some() { start } else { date }, given(orbit)); }
         let path = match &mut self.theory {
             Theory::Kepler(mu) => {
                 let orbit = mean_angle(orbit, *mu).ok_or(Rejected::NotElliptic)?;
@@ -122,9 +169,11 @@ impl Flight {
             Theory::EcksteinHechler(field) => Path::EcksteinHechler(Box::new(EcksteinHechler::from_osculating(date, circular(orbit)?, field, EcksteinHechler::SEARCH)?)),
             Theory::Tle(_) => { self.given = given(orbit); Path::Whole }
             Theory::Navigation(satellite, frame) => { satellite.refit(date, orbit, *frame, earth.ok_or(Rejected::Singular)?)?; Path::Whole }
+            Theory::Joined(_) => return Err(Rejected::Fixed),
         };
         self.legs = Spans::new(Leg { path, mass });
-        self.start = if let Theory::Navigation(satellite, _) = &self.theory { satellite.message.toe.date } else { date };
+        // with effects, Orekit moves only the start of the flight without them
+        self.start = if self.effects.is_some() { start } else if let Theory::Navigation(satellite, _) = &self.theory { satellite.message.toe.date } else { date };
         Ok(())
     }
 
@@ -150,6 +199,7 @@ impl Flight {
             }
             Theory::Tle(_) => Path::Whole,
             Theory::Navigation(..) => return self.reset_initial(state, earth),
+            Theory::Joined(_) => return Err(Rejected::Fixed),
         };
         self.legs.change(date, Leg { path, mass }, forward);
         Ok(())
@@ -157,7 +207,7 @@ impl Flight {
 
     /// Position, velocity and mass at several dates; NaN where the model stops working.
     pub fn states(&self, dates: &[Epoch], earth: &Earth, out: &mut [[f64; 7]]) {
-        if let Theory::Tle(model) = &self.theory {
+        if let (Theory::Tle(model), None) = (&self.theory, &self.effects) {
             // several at a time
             let mut motion = vec![0.0; 6 * dates.len()];
             propagate_grid(std::slice::from_ref(model), dates, &mut motion, 1);
@@ -168,12 +218,21 @@ impl Flight {
             return;
         }
         let mut cursor = ResonanceCursor::default();
-        for (&date, out) in dates.iter().zip(out) { *out = self.at(date, &mut cursor, |f| f.from_earth(earth, date)).map_or([f64::NAN; 7], |s| s.row()); }
+        for (&date, out) in dates.iter().zip(out) { *out = self.at(date, &mut cursor, &|f| f.from_earth(earth, date)).map_or([f64::NAN; 7], |s| s.row()); }
     }
 
     /// The state at a date; `None` where Orekit's model stops working. `to_inertial` gives the way from the Earth-fixed frame, which
     /// only navigation satellites need: see [`Inertial::from_earth`].
-    pub fn at(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: impl FnOnce(Inertial) -> Spin) -> Option<State> {
+    pub fn at(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> { self.place(date, cursor, to_inertial).map(|p| p.state) }
+
+    pub(crate) fn place(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<Placed> {
+        let plain = if let Theory::Joined(parts) = &self.theory { parts.at(date).at(date, cursor, to_inertial) } else { self.undisturbed(date, cursor, to_inertial) }?;
+        let Some(effects) = &self.effects else { return Some(Placed { state: plain, facing: None }) };
+        let state = effects.iter().try_fold(plain, |s, e| e.apply(&s))?;
+        Some(Placed { state, facing: Some((plain.orbit.position, plain.orbit.velocity)) })
+    }
+
+    fn undisturbed(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> {
         let leg = self.legs.at(date);
         let cartesian = |p, v, mu| Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu);
         let orbit = match (&leg.path, &self.theory) {

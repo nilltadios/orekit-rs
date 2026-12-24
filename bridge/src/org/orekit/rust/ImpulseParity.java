@@ -42,10 +42,9 @@ public final class ImpulseParity {
     static final class Endless extends RuntimeException { }
 
     /** The same law, which stops Orekit after many states: where a function is almost zero for long, it goes from one chance crossing to the next, for minutes. */
-    record Patient(AttitudeProvider law, int[] states) implements AttitudeProvider {
-        static final int LIMIT = 15_000;
+    record Patient(AttitudeProvider law, int[] states, int limit) implements AttitudeProvider {
         @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate date, org.orekit.frames.Frame frame) {
-            if (++states[0] > LIMIT) throw new Endless();
+            if (++states[0] > limit) throw new Endless();
             return law.getAttitude(p, date, frame);
         }
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> date, org.orekit.frames.Frame frame) {
@@ -113,7 +112,13 @@ public final class ImpulseParity {
     }
 
     static final class Count { final LongAdder cases = new LongAdder(), propagations = new LongAdder(), events = new LongAdder(), changes = new LongAdder(), impulses = new LongAdder(), stops = new LongAdder(),
-        failed = new LongAdder(), refused = new LongAdder(), endless = new LongAdder(), states = new LongAdder(), bad = new LongAdder(); String first; }
+        failed = new LongAdder(), refused = new LongAdder(), endless = new LongAdder(), states = new LongAdder(), bad = new LongAdder(); String first;
+        String line(String name, long began) {
+            return String.format("%-4s %s: %,d satellites, %,d propagations (%,d failed, %,d stopped), %,d events, %,d changes of the state (%,d events with impulses), %,d states; left out %,d for their attitude and %,d without end; %,d differ%s%n%s",
+                bad.sum() == 0 ? "PASS" : "FAIL", name, cases.sum(), propagations.sum(), failed.sum(), stops.sum(), events.sum(), changes.sum(), impulses.sum(), states.sum(), refused.sum(), endless.sum(), bad.sum(),
+                began == 0 ? "" : String.format(", %.1f s", (System.nanoTime() - began) / 1e9), bad.sum() == 0 ? "" : "  first: " + first + "\n");
+        }
+    }
 
     static synchronized void bad(Count n, String text) { n.bad.increment(); if (n.first == null) n.first = text; if (EventParity.VERBOSE) System.out.println("  " + text); }
 
@@ -160,16 +165,26 @@ public final class ImpulseParity {
         return new Satellite(s.model() == Model.TLE ? Motion.TLE : moves ? Motion.KEPLER : Motion.BROUWER_LYDDANE, null, null);
     }
 
-    static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name) throws Exception {
+    /** What becomes of the satellite before it is propagated; null leaves it out. */
+    interface Dress { Pair of(Pair s, StringBuilder story) throws Exception; }
+
+    static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name) throws Exception { one(t, model, r, message, utc, n, name, null); }
+
+    static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name, Dress dress) throws Exception {
         AbsoluteDate wanted = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3));
-        Pair s = StateChangeParity.pair(t.ctx(), model, r, message, utc, wanted, true);
-        Satellite seen = seen(s);
-        Laws law = law(r, s.java().getFrame());
-        try { s.java().setAttitudeProvider(new Patient(law.java, new int[1])); s.java().basicPropagate(s.start()); }
-        catch (OrekitException | org.hipparchus.exception.MathRuntimeException e) { n.refused.increment(); s.rust().close(); return; }
+        Pair plain = StateChangeParity.pair(t.ctx(), model, r, message, utc, wanted, true);
+        Laws law = law(r, plain.java().getFrame());
+        // an adapter computes each state several times
+        Patient patient = new Patient(law.java, new int[1], dress == null ? 15_000 : 40_000);
+        StringBuilder story = new StringBuilder(name + ", " + law.rust);
+        try { plain.java().setAttitudeProvider(patient); plain.java().basicPropagate(plain.start()); }
+        catch (OrekitException | org.hipparchus.exception.MathRuntimeException e) { n.refused.increment(); plain.rust().close(); return; }
+        Pair s = dress == null ? plain : dress.of(plain, story);
+        if (s == null) return;
+        s.java().setAttitudeProvider(patient);
+        Satellite seen = dress == null ? seen(s) : new Satellite(Motion.BROUWER_LYDDANE, null, null);
         Motion other = Motion.values()[r.nextInt(2)];
         List<Satellite> others = Stream.generate(() -> EventParity.satellite(r, other, null)).limit(2).toList();
-        StringBuilder story = new StringBuilder(name + ", " + law.rust);
         List<AbsoluteDate> met = new ArrayList<>(List.of(s.start()));
         n.cases.increment();
         try (RustFlights rust = s.rust(); Arena arena = Arena.ofConfined(); Models o = Models.of(t.ctx(), arena, others)) {
@@ -265,9 +280,7 @@ public final class ImpulseParity {
                     if (System.nanoTime() - since > 2e10) System.out.printf("INFO case %d of %s took %.1f s%n", i, model, (System.nanoTime() - since) / 1e9);
                 });
                 bad += n.bad.sum();
-                System.out.printf("%-4s %s: %,d satellites, %,d propagations (%,d failed, %,d stopped), %,d events, %,d changes of the state (%,d events with impulses), %,d states; left out %,d for their attitude and %,d without end; %,d differ, %.1f s%n%s",
-                    n.bad.sum() == 0 ? "PASS" : "FAIL", model, n.cases.sum(), n.propagations.sum(), n.failed.sum(), n.stops.sum(), n.events.sum(), n.changes.sum(), n.impulses.sum(), n.states.sum(), n.refused.sum(), n.endless.sum(), n.bad.sum(),
-                    (System.nanoTime() - began) / 1e9, n.bad.sum() == 0 ? "" : "  first: " + n.first + "\n");
+                System.out.print(n.line(model.name(), began));
             }
         }
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
