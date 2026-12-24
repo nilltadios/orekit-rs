@@ -77,7 +77,7 @@ impl<'a> Course<'a> {
         let Some(Instant { date, state, facing, sky }) = &self.recent[k] else { unreachable!() };
         let own = if self.flight.in_teme() { Frame::Teme } else { Frame::Gcrf };
         let (at, mu) = state.map_or((Place::NOWHERE, f64::NAN), |s| (Place::from(&s.orbit), s.orbit.mu));
-        let plain = View { scene: self.scene, sky, date: *date, own, mu, at, facing: *facing, forced: state.as_ref().map(|s| &s.orbit).filter(|o| o.forced), frozen: false, rough: false, broken: &self.broken };
+        let plain = View { scene: self.scene, sky, date: *date, own, mu, at, facing: *facing, whole: state.as_ref().map(|s| &s.orbit).filter(|o| o.is_more()), frozen: false, rough: false, broken: &self.broken };
         match (self.rough, &self.rough_skies[k]) {
             (Some(scene), Some(sky)) if rough => View { scene, sky, rough, broken: &self.ignored, ..plain },
             _ => plain,
@@ -171,6 +171,7 @@ impl Track for Course<'_> {
         let interval = &self.watches[event].detector.interval;
         Some(interval.constant().unwrap_or_else(|| { let k = self.instant(at.0); interval.at(&self.look(k, false), self.to >= at.0) }))
     }
+    fn is_lost(&self) -> bool { self.broken.get().is_some() }
     fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
         let (date, increasing) = self.live[event].told(at.0, increasing);
         self.found.push(Found { satellite: self.number, detector: event, date, change: if increasing { Change::Increasing } else { Change::Decreasing } });

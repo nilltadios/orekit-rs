@@ -62,7 +62,7 @@ impl<'a> Watching<'a> {
         });
         let at = Place { p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), a, orbit: None, paired: None };
         let (scene, broken) = rough.map_or((self.scene, &self.broken), |scene| (scene, &self.ignored));
-        (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: Frame::Gcrf, mu: self.mu, at, facing: None, forced: None, frozen: false, rough: rough.is_some(), broken }, &mut self.live)
+        (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: Frame::Gcrf, mu: self.mu, at, facing: None, whole: None, frozen: false, rough: rough.is_some(), broken }, &mut self.live)
     }
 
     pub(crate) fn switch(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {

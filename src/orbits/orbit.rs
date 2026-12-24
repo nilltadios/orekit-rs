@@ -187,6 +187,10 @@ impl Orbit {
     /// A Cartesian orbit that was made from equinoctial elements remembers these ex, ey and true longitude argument, and their rates.
     pub(crate) fn remembering(self, memory: [[f64; 3]; 2]) -> Self { Self { memory: Some(memory), ..self } }
 
+    /// Whether position, velocity and elements do not say everything about it: it has rates that are not those of two-body motion, or remembers the
+    /// elements it was made from.
+    pub(crate) fn is_more(&self) -> bool { self.forced || self.memory.is_some() }
+
     /// The angle of the elements and its rate, for another kind; `None` for Cartesian coordinates.
     pub fn angle(&self, kind: Anomaly) -> Option<(f64, f64)> {
         let x = self.angle_alone(kind)?;

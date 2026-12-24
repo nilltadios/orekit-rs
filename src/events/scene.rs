@@ -12,6 +12,7 @@ use crate::ground::Station;
 use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Orbit};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use crate::tle::{self, ResonanceCursor, Sgp4};
 use std::cell::Cell;
@@ -215,8 +216,8 @@ pub(crate) struct View<'a> {
     pub at: Place,
     /// The position and velocity that the attitude follows, if they are not those of the satellite.
     pub facing: Option<(Vector3, Vector3)>,
-    /// The orbit if its rates are not those of two-body motion, by which it is shifted then.
-    pub forced: Option<&'a Orbit>,
+    /// The orbit if its place does not say everything about it.
+    pub whole: Option<&'a Orbit>,
     /// Take the attitude without its rate, which Orekit rounds differently.
     pub frozen: bool,
     /// Only signs are wanted, from frames that are interpolated: see [`Measure::sign`](super::Measure).
@@ -350,6 +351,10 @@ impl<'a> View<'a> {
     /// The angle along the orbit; NaN if the elements cannot describe it.
     pub fn angle(&self, angle: Angle, kind: Anomaly) -> f64 {
         let Place { p, v, orbit, .. } = self.at;
+        if let Some(whole) = self.whole {
+            let elements = match angle { Angle::Anomaly => Variables::Keplerian(kind), Angle::Latitude => Variables::Circular(kind), Angle::Longitude => Variables::Equinoctial(kind) };
+            return whole.convert(elements).and_then(|o| o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);
+        }
         match (angle, orbit) {
             (Angle::Anomaly, Some(k)) => Some(k.angle(kind)),
             (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),

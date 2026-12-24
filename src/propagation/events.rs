@@ -75,6 +75,8 @@ pub(crate) trait Track {
     fn sign(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
+    /// Whether the motion could not be computed somewhere, which ends the search.
+    fn is_lost(&self) -> bool { false }
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: usize, _at: &At<Self::Time, Self::State>, _increasing: bool, action: Action) -> Action { action }
 }
@@ -194,6 +196,7 @@ impl<T: Clock> EventState<T> {
             }
         }
         while (after.1 == 0.0 || (after.1 > 0.0) == self.positive) && self.before(after.0, b.0) {
+            if track.is_lost() { return Err(Lost(at.0)); }
             if at.1 == 0.0 {
                 before = at;
                 after.0 = self.earlier(self.nudge(at.0), b.0);
