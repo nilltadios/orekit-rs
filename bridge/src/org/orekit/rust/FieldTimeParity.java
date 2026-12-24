@@ -61,7 +61,8 @@ public final class FieldTimeParity {
             a.pow(p[1]), a.pow(n), a.pow(b), kind.power(p[2], a), a.hypot(b), a.remainder(b), a.remainder(p[0]),
             a.copySign(b), a.copySign(p[0]), a.scalb(n), a.abs(), a.toDegrees(), a.toRadians(),
             a.floor(), a.ceil(), a.rint(), a.sign(), FastMath.ulp(a), zero.newInstance(a.norm()), zero.newInstance(a.isZero() ? 1 : 0),
-            zero.newInstance((a.isSmall(b, p[1]) ? 1 : 0) + (same ? 2 : 0)));
+            zero.newInstance((a.isSmall(b, p[1]) ? 1 : 0) + (same ? 2 : 0)),
+            a.subtract(b).abs(), a.linearCombination(Arrays.copyOf(x, 1), Arrays.copyOfRange(x, 1, 2)));
     }
 
     <T extends CalculusFieldElement<T>> void numbers(FieldKind<T> kind, int n) {
@@ -74,6 +75,8 @@ public final class FieldTimeParity {
                 int k = kind.size + c.random.nextInt(kind.size);
                 if (i % 2 == 0) x[i][k] = c.random.nextBoolean() ? Math.nextUp(x[i][k]) : Math.nextUp(Math.nextUp(x[i][k]));
             }
+            // infinities that cancel
+            if (i % 97 == 0) x[i][0] = x[i][kind.size] = Double.POSITIVE_INFINITY;
             // products that cancel
             if (i % 13 == 0) { System.arraycopy(x[i], 0, x[i], 3 * kind.size, kind.size); for (int k = 0; k < kind.size; k++) x[i][2 * kind.size + k] = -x[i][kind.size + k]; }
             p[i] = new double[] {special(9), i % 5 == 0 ? c.random.nextInt(-3, 4) : special(3), i % 17 == 0 ? 0 : Math.abs(special(4)), i % 7 == 0 ? 2 : c.random.nextInt(1, 9) * (c.random.nextInt(4) == 0 ? -1 : 1)};
@@ -109,10 +112,14 @@ public final class FieldTimeParity {
 
     public static void main(String[] args) {
         int n = args.length > 0 ? 10 * Integer.parseInt(args[0]) : 20_000;
-        String only = args.length > 1 ? args[1] : "numbers";
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("numbers", "dates", "orientation");
         FieldTimeParity p = new FieldTimeParity();
-        if (only.contains("numbers")) for (FieldKind<?> kind : FieldKind.all()) p.numbers(kind, n);
-        if (args.length == 0) for (FieldKind<?> kind : FieldKind.all()) p.speedOfNumbers(kind);
+        if (parts.contains("numbers")) for (FieldKind<?> kind : FieldKind.all()) p.numbers(kind, n);
+        // dates need the leap seconds
+        FieldDateCases dates = parts.equals(List.of("numbers")) ? null : new FieldDateCases(p);
+        if (parts.contains("dates")) for (FieldKind<?> kind : FieldKind.all()) dates.dates(kind, n);
+        if (parts.contains("orientation")) for (FieldKind<?> kind : FieldKind.all()) dates.orientation(kind, n / 20);
+        if (args.length == 0) for (FieldKind<?> kind : FieldKind.all()) { p.speedOfNumbers(kind); dates.speed(kind); }
         p.c.finish();
     }
 }

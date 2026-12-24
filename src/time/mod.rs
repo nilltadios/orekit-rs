@@ -1,14 +1,22 @@
 //! Exact dates, durations, calendar conversion and time scales.
 mod calendar;
+mod clock_scales;
 mod codes;
+mod field;
+mod field_scales;
 mod iso;
 mod leaps;
 mod offset;
 mod scales;
+mod unit;
 pub use calendar::{Date, DateTime};
+pub use clock_scales::{ClockScale, SatelliteClock};
 pub use codes::{calendar_segmented, day_segmented, unsegmented};
+pub use field::FieldEpoch;
+pub use field_scales::FieldScale;
 pub use offset::TimeOffset;
 pub use scales::{Leap, Scale, Utc};
+pub use unit::Unit;
 
 pub const JULIAN_DAY: f64 = 86400.0;
 pub const JULIAN_CENTURY: f64 = 36525.0 * JULIAN_DAY;

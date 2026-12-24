@@ -41,16 +41,18 @@ impl<T: Row> Row for Derivative2<T> {
 macro_rules! for_kind { ($kind:expr, $f:ident $arguments:tt) => {
     match $kind {
         0 => $f::<f64> $arguments,
-        1 => $f::<Gradient<0>> $arguments,
-        2 => $f::<Gradient<1>> $arguments,
-        3 => $f::<Gradient<6>> $arguments,
-        4 => $f::<Gradient<20>> $arguments,
-        5 => $f::<Derivative1> $arguments,
-        6 => $f::<Derivative2> $arguments,
-        7 => $f::<Derivative1<Gradient<6>>> $arguments,
-        _ => $f::<Derivative2<Gradient<6>>> $arguments,
+        1 => $f::<crate::math::gradient::Gradient<0>> $arguments,
+        2 => $f::<crate::math::gradient::Gradient<1>> $arguments,
+        3 => $f::<crate::math::gradient::Gradient<6>> $arguments,
+        4 => $f::<crate::math::gradient::Gradient<20>> $arguments,
+        5 => $f::<crate::math::scalar::Derivative1> $arguments,
+        6 => $f::<crate::math::scalar::Derivative2> $arguments,
+        7 => $f::<crate::math::scalar::Derivative1<crate::math::gradient::Gradient<6>>> $arguments,
+        _ => $f::<crate::math::scalar::Derivative2<crate::math::gradient::Gradient<6>>> $arguments,
     }
 }; }
+
+pub(super) use for_kind;
 
 /// How many doubles a number of this kind has.
 #[unsafe(no_mangle)]
@@ -64,7 +66,7 @@ pub extern "C" fn orekit_rs_field_size(kind: i32) -> usize {
 pub extern "C" fn orekit_rs_field_function_count() -> usize { FUNCTIONS }
 
 const ARGUMENTS: usize = 8;
-const FUNCTIONS: usize = 67;
+const FUNCTIONS: usize = 69;
 
 fn functions<T: Scalar>(x: &[T; ARGUMENTS], p: &[f64; 4]) -> [T; FUNCTIONS] {
     let [a, b, c, d, e, f, g, h] = *x;
@@ -83,6 +85,8 @@ fn functions<T: Scalar>(x: &[T; ARGUMENTS], p: &[f64; 4]) -> [T; FUNCTIONS] {
         a.pow(p[1]), a.powi(n), a.power(b), a.exponential(p[2]), a.hypot(b), a.remainder(b), a.remainder_of(p[0]),
         Real::copysign(a, b), Timed::copysign(a, p[0]), a.scalb(n), Real::abs(a), a.to_degrees(), a.to_radians(),
         a.floor(), a.ceil(), a.rint(), a.sign(), a.ulp(), T::from(a.size()), flag(a.is_zero()), flag(a.is_small(b, p[1])) + flag(a.same(b)) * 2.0,
+        // infinities whose difference is not a number, but has derivatives
+        Real::abs(a - b), T::sum::<true>(&[(a, b)]),
     ]
 }
 
@@ -101,7 +105,7 @@ pub unsafe extern "C" fn orekit_rs_field_functions(kind: i32, n: usize, x: *cons
 }
 
 /// Fills rows of `K` numbers, shared among threads.
-fn write_rows<T: Row, const K: usize, M>(out: &mut [f64], threads: i32, memory: impl Fn() -> M + Sync, f: impl Fn(&mut M, usize) -> [T; K] + Sync) {
+pub(super) fn write_rows<T: Row, const K: usize, M>(out: &mut [f64], threads: i32, memory: impl Fn() -> M + Sync, f: impl Fn(&mut M, usize) -> [T; K] + Sync) {
     let row = K * T::SIZE;
     let run = |first: usize, out: &mut [f64]| {
         let mut memory = memory();

@@ -3,55 +3,19 @@
 //!
 //! All of them have the bits of Orekit's `ClockModel` and `FieldClockModel`. Where those end in an exception there is no offset.
 use crate::ephemeris::window;
-use crate::lof::Number;
-use crate::math::gradient::Gradient;
 use crate::time::{Epoch, TimeOffset};
 use std::array::from_fn;
 
-/// What clocks are computed with: `f64` or [`Gradient`].
-#[expect(private_bounds)]
-pub trait Value: Number {
-    fn constant(v: f64) -> Self;
-    /// Adds a plain number, which leaves derivatives untouched.
-    fn plus(self, b: f64) -> Self;
-    fn is_zero(self) -> bool;
-    /// Whether samples with this distance refuse to be told apart; `self` and `b` are their times.
-    fn same_time(self, b: Self) -> bool;
-}
-
-impl Value for f64 {
-    fn constant(v: f64) -> Self { v }
-    fn plus(self, b: f64) -> Self { self + b }
-    fn is_zero(self) -> bool { self == 0.0 }
-    fn same_time(self, b: Self) -> bool { self == b }
-}
-
-impl<const N: usize> Value for Gradient<N> {
-    fn constant(v: f64) -> Self { Self::constant(v) }
-    fn plus(self, b: f64) -> Self { self + b }
-    fn is_zero(self) -> bool { self.same_time(Self::ZERO) }
-    fn same_time(self, b: Self) -> bool {
-        // Hipparchus compares derivatives up to one unit in the last place
-        let near = |a: f64, b: f64| a == b || a.is_sign_negative() == b.is_sign_negative() && a.to_bits().abs_diff(b.to_bits()) <= 1 && !a.is_nan() && !b.is_nan()
-            || a.abs() + b.abs() <= f64::from_bits(1);
-        self.v == b.v && self.d.iter().zip(&b.d).all(|(&a, &b)| near(a, b))
-    }
-}
-
-/// A date; `shift` is zero, and with its derivatives those of the date (s).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct When<T> { pub date: Epoch, pub shift: T }
-
-impl<T: Value> From<Epoch> for When<T> { fn from(date: Epoch) -> Self { Self { date, shift: T::ZERO } } }
-
-impl<T: Value> When<T> {
-    /// Seconds since another date.
-    pub fn since(&self, other: &Self) -> T { (self.shift - other.shift).plus(self.date.since(other.date)) }
-}
+pub use crate::math::scalar::Scalar as Value;
+pub use crate::time::FieldEpoch as When;
 
 /// Offset of a clock (s), its rate and acceleration (1/s) at a date. As a sample, the last two may be NaN if they are not known.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Offset<T> { pub at: When<T>, pub bias: T, pub rate: T, pub acceleration: T }
+
+impl<T: Value> PartialEq for Offset<T> {
+    fn eq(&self, b: &Self) -> bool { self.at == b.at && self.bias == b.bias && self.rate == b.rate && self.acceleration == b.acceleration }
+}
 
 impl<T: Value> Offset<T> {
     /// The offset at another date with this rate and acceleration.
@@ -189,14 +153,14 @@ fn hermite<T: Value>(samples: &[Offset<T>], at: &When<T>) -> Option<Offset<T>> {
             nodes.insert(n - i, (x, y));
             let mut top = y;
             for (x0, y0) in nodes[..n - i].iter_mut().rev() {
-                if x.same_time(*x0) { return None; }
+                if x.same(*x0) { return None; }
                 top = (x - *x0).inverse() * (top - *y0);
                 *y0 = top;
             }
             for j in (0..3).rev() {
                 sums[j] = sums[j] + top * powers[j];
                 powers[j] = powers[j] * (T::ZERO - x);
-                if j > 0 { powers[j] = powers[j] + T::constant(j as f64) * powers[j - 1]; }
+                if j > 0 { powers[j] = powers[j] + T::from(j as f64) * powers[j - 1]; }
             }
         }
     }
@@ -207,6 +171,7 @@ fn hermite<T: Value>(samples: &[Offset<T>], at: &When<T>) -> Option<Offset<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::gradient::Gradient;
 
     fn at(t: f64) -> When<f64> { Epoch::J2000.shifted(t).into() }
 

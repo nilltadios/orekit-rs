@@ -1,4 +1,5 @@
 //! Earth orientation parameters read from IERS files.
+mod field;
 use super::conventions::Conventions;
 use super::dual::Dual;
 use super::poisson::Arguments;

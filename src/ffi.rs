@@ -39,6 +39,7 @@ mod environment;
 mod ephemeris;
 mod estimation;
 mod events;
+mod field_dates;
 mod fields;
 mod fields_of_view;
 mod flights;

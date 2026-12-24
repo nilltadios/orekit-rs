@@ -145,6 +145,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ $test == FieldTime ]] && cases="300 numbers"
+  [[ $test == FieldTime && $1 =~ src/time ]] && cases="300 dates"
+  [[ $test == FieldTime && $1 =~ frames ]] && cases="300 orientation"
+  [[ $test == FieldTime && $1 =~ hermite ]] && cases="300 orientation"
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -1669,25 +1672,27 @@ try DensityGradient $m "self.magnetic = ap;" "self.magnetic = apd;"
 try DensityGradient $m "if ground.v < ZN2[0] {" "if ground.v <= ZN2[0] {"
 try DensityGradient src/math/gradient.rs "(self.log() * p).exp()" "self.pow(p.v)"
 try DensityGradient src/math/gradient.rs "self.compose(less * self.v, p * less)" "self.compose(fast::pow(self.v, p), p * less)"
-m=src/clocks.rs
+m=src/math/scalar.rs
 try Clocks $m "self.v == b.v && self.d.iter()" "self.d.iter()"
 try Clocks $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
-try Clocks $m "(self.shift - other.shift).plus(" "(other.shift - self.shift).plus("
+m=src/time/field.rs
+try Clocks $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ other.shift - self.shift + self.date.since(other.date) }"
+m=src/clocks.rs
+try Clocks $m "<= threshold;" "< threshold;"
 try Clocks $m "dt * (dt * self.acceleration + self.rate) + self.bias" "dt * dt * self.acceleration + dt * self.rate + self.bias"
 try Clocks $m "None if terms.len() < 2 => T::ZERO" "None if terms.is_empty() => T::ZERO"
 try Clocks $m "s.0 <= at.date" "s.0 < at.date"
 try Clocks $m "|a, b| a - b" "|a, b| b - a"
 try Clocks $m "Some([a.max(c), b.min(d)])" "Some([a.max(c), b.max(d)])"
 try Clocks $m "spans.get(last + 1).map_or" "spans.get(last).map_or"
-try Clocks $m "<= threshold;" "< threshold;"
 try Clocks $m "v * (i + order - k) as f64" "v * (i + k + 1) as f64"
 try Clocks $m "while n > 1 && term(n - 1).is_zero() { n -= 1; }" ""
-try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * v.plus(0.0)"
+try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * (v + 0.0)"
 try Clocks $m "s.acceleration.value().is_nan()" "s.acceleration.value() == 0.0"
 try Clocks $m "[s.bias, s.rate, s.acceleration * half]" "[s.bias, s.rate, s.acceleration]"
-try Clocks $m "if x.same_time(*x0) { return None; }" ""
+try Clocks $m "if x.same(*x0) { return None; }" ""
 try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(x - *x0).inverse() * top - (x - *x0).inverse() * *y0"
-try Clocks $m "T::constant(j as f64) * powers[j - 1]" "powers[j - 1]"
+try Clocks $m "T::from(j as f64) * powers[j - 1]" "powers[j - 1]"
 m=src/analytical/partials/mod.rs
 try Matrices $m "tolerance: 1.0e-13, .." "tolerance: 1.0e-11, .."
 try Matrices $m "if date != last {" "if date != last || date == start.date {"
@@ -4125,8 +4130,7 @@ CASES=
 m=src/math/vector.rs
 try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if n > 4 { low += sum; }"
 try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if ARRAYS { low += sum; }"
-try FieldTime $m "if n == 1 { return a * b; }
-    let (mut hi" "let (mut hi"
+try FieldTime $m "if n == 1 { return a * b; }" "if n == 1 { return a; }"
 try FieldTime $m "for i in 1..n { let (a, b) = pair(i); s += a * b; }" ""
 m=src/math/gradient.rs
 try FieldTime $m "if is_negative(self.value()) { -self }" "if self.value().is_sign_negative() { -self }"
@@ -4194,4 +4198,151 @@ try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
 try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
     scalar_by_parts!(v d dd);" "fn addendum(self) -> Self { Self { v: self.v.addendum(), ..self } }
     scalar_by_parts!(v d dd);"
+m=src/time/field.rs
+try FieldTime $m "self.date == other.date && self.shift" "self.shift"
+try FieldTime $m "self.shift.addendum().same(other.shift.addendum())" "self.shift.same(other.shift)"
+try FieldTime $m "365.242198781" "365.2421987"
+try FieldTime $m "2400000.5" "2400001.5"
+try FieldTime $m "date: date.shifted(elapsed.value()), shift: elapsed.addendum()" "date: date.shifted(elapsed.value()), shift: elapsed"
+try FieldTime $m "pivot.offset_from_tai(&date)) * -1.0)" "scale.offset_from_tai(&date)) * -1.0)"
+try FieldTime $m "* -1.0)
+" "* 1.0)
+"
+try FieldTime $m "(milliseconds.value() / (1000.0 * JULIAN_DAY)).floor() as i32" "(milliseconds.value() / (1000.0 * JULIAN_DAY)) as i32"
+try FieldTime $m "milliseconds / 1000.0 - " "milliseconds * 1e-3 - "
+try FieldTime $m "(year - 2000.0) * JULIAN_YEAR" "(year - 2000.0) * 365.25 * JULIAN_DAY"
+try FieldTime $m "(JULIAN_DAY * -36525.0 + JULIAN_DAY * 0.31352)" "JULIAN_DAY * -36525.0 + JULIAN_DAY * 0.31352"
+try FieldTime $m "epoch.filter(|_| preamble[0] & 0x70 == 0x20)" "epoch"
+try FieldTime $m "Epoch((b.date.0 + a.date.0).div(2))" "Epoch(b.date.0.div(2) + a.date.0.div(2))"
+try FieldTime $m "(b.shift + a.shift) * 0.5" "b.shift"
+try FieldTime $m "Derivative1 { v: self.shift, d: T::ONE }" "Derivative1 { v: self.shift, d: T::ONE + self.shift }"
+try FieldTime $m "FieldEpoch::from(self.date).shifted_by(shift)" "FieldEpoch { date: self.date, shift }"
+try FieldTime $m "Self { date: self.date.shifted_exact(offset), shift: self.shift }" "Self::from(self.date.shifted_exact(offset))"
+try FieldTime $m "shift: self.shift + seconds.addendum() }" "shift: self.shift - seconds.addendum() }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ self.shift + self.date.since(other.date) }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ self.shift - (other.shift + other.date.since(self.date)) }"
+try FieldTime $m "{ self.shift + self.date.since(other) }" "{ T::from(self.date.since(other)) }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since_exact(other.date).rounded(unit) as f64 }" "{ self.shift + self.date.since_exact(other.date).rounded(unit) as f64 }"
+try FieldTime $m "self.date.since_exact(other).rounded(unit) as f64" "self.date.since_exact(other).rounded(Unit::Seconds) as f64"
+try FieldTime $m "self.shift - other.shift + self.date.apparently_since(other.date, scale).to_f64()" "self.shift - other.shift + self.date.since(other.date)"
+try FieldTime $m "compare(other).is_lt()" "compare(other).is_le()"
+try FieldTime $m "compare(other).is_gt()" "compare(other).is_ge()"
+try FieldTime $m "compare(other).is_le()" "compare(other).is_lt()"
+try FieldTime $m "compare(other).is_ge()" "compare(other).is_gt()"
+try FieldTime $m ".abs() < tolerance" ".abs() <= tolerance"
+try FieldTime $m "if a.is_before(b) { (a, b) } else { (b, a) }" "(a, b)"
+try FieldTime $m "self.date == a.date || self.date == b.date || self.is_between(a, b)" "self.date == a.date || self.is_between(a, b)"
+try FieldTime $m "self.shift.addendum().is_zero()" "self.shift == T::ZERO"
+try FieldTime $m "{ self.shift / JULIAN_DAY + self.date.julian_date(scale) }" "{ self.shift + self.date.julian_date(scale) }"
+try FieldTime $m "self.shift / JULIAN_DAY + (self.date.julian_date(scale) - JULIAN_TO_MODIFIED)" "(self.shift / JULIAN_DAY + self.date.julian_date(scale)) - JULIAN_TO_MODIFIED * 1.000000000000001"
+try FieldTime $m "if !self.date.is_finite() { return self.since_epoch(Epoch::J2000) / JULIAN_DAY; }" "if !self.date.is_finite() { return self.since_epoch(Epoch::J2000); }"
+try FieldTime $m "month: 12, day: 31 }" "month: 12, day: 30 }"
+try FieldTime $m "a.0.is_nan().cmp(&b.0.is_nan()).then(a.cmp(&b))" "a.cmp(&b)"
+try FieldTime $m "self.0 + scale.offset_from_tai(self) + (-other.0) + (-scale.offset_from_tai(other))" "self.0 + scale.offset_from_tai(other) + (-other.0) + (-scale.offset_from_tai(other))"
+try FieldTime $m "if self.is_finite() { return scale.to_date_time(self); }" "if !self.0.is_nan() { return scale.to_date_time(self); }"
+try FieldTime $m "second: TimeOffset::NAN, " ""
+try FieldTime $m "Date::from_j2000_day(i32::MIN)" "Date::from_j2000_day(i32::MIN + 1)"
+try FieldTime $m "Date::from_j2000_day(i32::MAX)" "Date::from_j2000_day(i32::MAX - 1)"
+try FieldTime $m "attos: 999_000_000_000_000_000" "attos: 999_999_999_999_999_999"
+try FieldTime $m "(time.to_f64() / JULIAN_DAY).floor()" "(time.seconds as f64 / JULIAN_DAY).floor()"
+try FieldTime $m "self.date.j2000_day().wrapping_add(days)" "self.date.j2000_day().wrapping_add(days.max(-1))"
+try FieldTime $m "i64::from(self.minute) - i64::from(from_utc)" "i64::from(self.minute) + i64::from(from_utc)"
+m=src/time/field_scales.rs
+try FieldTime $m "6.969290134e-10 + 32.184" "(6.969290134e-10) + 32.18400000000001"
+try FieldTime $m "date.since_epoch(ORIGIN) * 6.969290134e-10" "date.since_epoch(Epoch::J2000) * 6.969290134e-10"
+try FieldTime $m "tdb(date) + date.since_epoch(ORIGIN) * 1.550519768e-8" "date.since_epoch(ORIGIN) * 1.550519768e-8 + T::from(32.184)"
+try FieldTime $m "date.date) + 10800.0" "date.date) + 10800.000000000002"
+try FieldTime $m "_ => Epoch::J2000,
+        };" "_ => Epoch::J2000_TAI,
+        };"
+try FieldTime $m "Scale::Gmst(utc, dut1) => Scale::Ut1(utc, dut1).to_epoch" "Scale::Gmst(utc, _) => Scale::Utc(utc).to_epoch"
+try FieldTime $m "((t * -0.0000062 + 0.093104) * t + 8640184.812866) * t + 24110.54841" "(t * t * t * -0.0000062 + t * t * 0.093104) + t * 8640184.812866 + 24110.54841"
+try FieldTime $m "gmst + self.ut1(history, dut1, date)" "gmst + self.ut1(history, dut1, date).value()"
+try FieldTime $m "((offset.value() + 43200.0) / JULIAN_DAY).floor()" "(offset.value() / JULIAN_DAY).floor()"
+try FieldTime $m "reference.offset_from_tai(date) + clock.offset(date).map_or(T::from(f64::NAN), |o| o.bias)" "reference.offset_from_tai(date) + clock.offset(date).map_or(T::from(f64::NAN), |o| T::from(o.bias.value()))"
+try FieldTime $m "self.ut1_utc.map_or_else(|| T::from(plain(date.date)), |f| f(date))" "T::from(plain(date.date))"
+try FieldTime $m "self.offset_from_tai(date) - other.offset_from_tai(date)" "self.offset_from_tai(date) + -T::from(other.offset_from_tai(date).value())"
+try FieldTime $m "T::from(self.scale.leap(date.date).to_f64())" "date.shift + self.scale.leap(date.date).to_f64()"
+try FieldTime $m "-T::from(offset.to_f64())" "T::from(-offset.to_f64())"
+try FieldTime $m "days * fast::to_radians(0.9856003)" "date.since_epoch(Epoch::J2000) * (fast::to_radians(0.9856003) / JULIAN_DAY)"
+try FieldTime $m "T::from(32.184) + s * (c * (2.0 * 0.000014) + 0.001658)" "s * (c * (2.0 * 0.000014) + 0.001658) + 32.184"
+try FieldTime $m "s * (c * (2.0 * 0.000014) + 0.001658)" "s * 0.001658 + s * c * (2.0 * 0.000014)"
+m=src/time/clock_scales.rs
+try FieldTime $m "scale.offset_from_tai(epoch) + TimeOffset::from_f64(count)" "scale.offset_from_tai(epoch) - TimeOffset::from_f64(count)"
+try FieldTime $m "(count - self.count) / (1.0 + self.drift)" "(count - self.count) * (1.0 - self.drift)"
+try FieldTime $m "self.count + (1.0 + self.drift) * date.since(self.epoch)" "self.count + date.since(self.epoch) + self.drift * date.since(self.epoch)"
+try FieldTime $m "self.offset + TimeOffset::from_f64(self.drift * date.since(self.epoch))" "TimeOffset::from_f64(self.offset.to_f64() + self.drift * date.since(self.epoch))"
+try FieldTime $m "date.since_epoch(self.epoch) * self.drift + self.offset.to_f64()" "T::from(date.date.since(self.epoch)) * self.drift + self.offset.to_f64()"
+try FieldTime $m "self.reading.utc_time(0)" "self.reading.second"
+try FieldTime $m "(elapsed - self.count) / (1.0 + self.drift)" "elapsed - self.count"
+try FieldTime $m "TimeOffset::from_f64(o.bias)" "TimeOffset::from_f64(o.bias + o.rate)"
+m=src/time/unit.rs
+try FieldTime $m "Self::Hours => Ok(3600)" "Self::Hours => Ok(3601)"
+try FieldTime $m "if count < -limit" "if count <= -limit"
+try FieldTime $m "count.div_euclid(parts), attos: count.rem_euclid(parts)" "count / parts, attos: count.rem_euclid(parts)"
+try FieldTime $m "if self.is_nan() || self.seconds >= 0" "if self.seconds > 0"
+try FieldTime $m "self.attos >= ATTOS / 2" "self.attos > ATTOS / 2"
+try FieldTime $m "let sign = if self.seconds < 0 { -1_i64 } else { 1 };" "let sign = 1_i64;"
+try FieldTime $m "(self.attos + ATTOS / parts / 2) / (ATTOS / parts)" "self.attos / (ATTOS / parts)"
+m=src/time/scales.rs
+try FieldTime $m "seconds: 10800, attos: 0" "seconds: 10800, attos: 1"
+try FieldTime $m "if date.0.is_nan() { self.leaps.last() } else { self.active(date) }" "self.active(date)"
+try FieldTime $m "t.later(-GLONASS_MINUS_UTC).unwrap_or(*t), from_utc) - GLONASS_MINUS_UTC" "*t, from_utc) - GLONASS_MINUS_UTC"
+try FieldTime $m "Scale::Utc(u) | Scale::Glonass(u) => (u.inside_leap" "Scale::Utc(u) => (u.inside_leap"
+try FieldTime $m "utc.inside_leap(date).is_some()" "utc.active(date).is_some()"
+try FieldTime $m "self.leaps().map_or(60, |utc| utc.minute_duration(date))" "60"
+try FieldTime $m "self.leaps().and_then(|utc| utc.active(date))" "self.leaps().and_then(|utc| utc.inside_leap(date))"
+m=src/frames/sidereal.rs
+try FieldTime $m "c.iter().rev().fold(T::ZERO, |p, &a| p * t + a)" "c.iter().rev().fold(T::ZERO, |p, &a| t * p + T::from(a))"
+try FieldTime $m "fold(T::ZERO, |p, (i, &a)| p * t + i as f64 * a) / JULIAN_CENTURY" "fold(T::ZERO, |p, (i, &a)| p * t + i as f64 * a / JULIAN_CENTURY)"
+try FieldTime $m "dt.value() as i64 / 86400" "dt.value() as i64 / 3600"
+try FieldTime $m "dt - whole + ut1_tai" "dt + ut1_tai - whole"
+try FieldTime $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + rest * ERA_1A * 1.0000001"
+try FieldTime $m "date.since_epoch(Epoch::J2000_TAI) + ut1_tai }" "date.since_epoch(Epoch::J2000) + ut1_tai }"
+try FieldTime $m "0.093104, -6.2e-6];" "0.093104, 6.2e-6];"
+try FieldTime $m "(ut1 + JULIAN_DAY / 2.0).remainder_of(JULIAN_DAY)" "ut1.remainder_of(JULIAN_DAY) + JULIAN_DAY / 2.0"
+try FieldTime $m "(((t * d + c) * t + b) * t + a + in_day) * PER_SECOND" "(((t * d + c) * t + b) * t + (in_day + a)) * PER_SECOND"
+try FieldTime $m "polynomial_rate(self.gmst_minus_era(), centuries(date)) + ERA_RATE" "T::from(ERA_RATE)"
+try FieldTime $m "t * (3.0 * d) + 2.0 * c" "t * 3.0 * d + 2.0 * c"
+try FieldTime $m "/ JULIAN_CENTURY + 1.0) * PER_SECOND" "/ JULIAN_CENTURY) * PER_SECOND + PER_SECOND"
+try FieldTime $m "+ T::from(PI) }" "+ PI }"
+try FieldTime $m "if self == Self::Iers2003 { GMST_MINUS_ERA_2003 }" "if self == Self::Iers2010 { GMST_MINUS_ERA_2003 }"
+m=src/frames/eop/field.rs
+try FieldTime $m "dut - near[0].ut1_utc > 0.9" "dut - near[0].ut1_utc > 1.9"
+try FieldTime $m "if e.date <= date.date { before_leap" "if e.date < date.date { before_leap"
+try FieldTime $m "if before_leap { dut1 } else { dut1 + 1.0 }" "dut1"
+try FieldTime $m "-date.since_epoch(e.date), &[[T::from(dut)]]" "T::from(-date.date.since(e.date)), &[[T::from(dut)]]"
+try FieldTime $m "* -JULIAN_DAY)" "* JULIAN_DAY)"
+try FieldTime $m "!date.0.is_nan() && self.covers(date)" "self.covers(date)"
+try FieldTime $m "Some(v) if self.tides => v + tide(),
+            Some(v) => v," "Some(v) => v,"
+try FieldTime $m "None if self.tides => tide()," "None if self.tides => T::ZERO + tide(),"
+try FieldTime $m "Some(h.value_at(date.shift))" "Some(h.value_at(date.shift).map(|v| T::from(v.value())))"
+try FieldTime $m "sin * s + cos * c
+" "cos * c + sin * s * 1.000000000000001
+"
+try FieldTime $m "(T::ZERO - rate * c) * sin + (rate * s + 0.0) * cos" "(rate * s) * cos - (rate * c) * sin"
+try FieldTime $m "arguments_at(date, 32.184)" "arguments_at(date, 0.0)"
+try FieldTime $m "if m[i] == 0.0 { sum } else { sum + x[i] * m[i] }" "sum + x[i] * (m[i] + 0.0)"
+m=src/math/hermite.rs
+try FieldTime $m "v[k] = v[k] + c * top[k];" "v[k] = v[k] + T::from(top[k] * c.value());"
+try FieldTime $m "let inverse = factorial.inverse();
+                y = y.map(|y| y * inverse);" "y = y.map(|y| y / factorial);"
+try FieldTime $m "factorial = factorial * i as f64;" "factorial = factorial + i as f64;"
+try FieldTime $m "if x.same(x0) { return false; }" ""
+try FieldTime $m "let inverse = (x - x0).inverse();" "let inverse = T::ONE / (x - x0);"
+try FieldTime $m "*y = inverse * (*y - *low);" "*y = (*y - *low) * inverse;"
+try FieldTime $m "*y = inverse * (*y - *low);" "*y = inverse * *y - inverse * *low;"
+try FieldTime $m "            c = c * (x - x0);
+        }
+        v
+    }
+
+    /// The values and the first" "            c = c * (T::from(x.value()) - x0);
+        }
+        v
+    }
+
+    /// The values and the first"
+try FieldTime $m "if j > 0 { c[j] = c[j] + T::from(j as f64) * c[j - 1]; }" "if j > 0 { c[j] = c[j] + c[j - 1]; }"
 exit $missed

@@ -17,6 +17,7 @@ pub(crate) mod poisson;
 mod realizations;
 mod series;
 mod shift;
+mod sidereal;
 mod tables;
 mod transform;
 mod varying;
@@ -30,6 +31,7 @@ pub use grid::{NutationGrid, TemeGrid};
 pub use interpolated::{Conditions, Grid, Interpolating, Shifting};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
 pub use shift::{Drift, EarthShift};
+pub use sidereal::earth_rotation_angle;
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
 pub(crate) use transform::between;
 
