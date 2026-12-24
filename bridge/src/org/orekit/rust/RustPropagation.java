@@ -16,7 +16,8 @@ public final class RustPropagation {
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE_MANEUVERS = Native.bind("orekit_rs_propagate_maneuvers", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
-    private static final int JOB = 32 + 25 * 8, SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4 + 16;
+    private static final int JOB = 32 + 25 * 8;
+    static final int SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4 + 16;
 
     /**
      * What all satellites have in common.

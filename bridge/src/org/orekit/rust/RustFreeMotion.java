@@ -116,9 +116,9 @@ public final class RustFreeMotion {
         int n = motions.size();
         if (patches.size() != n + 1 || settings.size() != n || tolerances.size() != n) throw new IllegalArgumentException("one more patch than arcs is needed");
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment sets = arena.allocate(112L * n, 8), free = arena.allocate(Motion.SIZE * n, 8), limits = arena.allocate(112L * n, 8), s = arena.allocate(72L * (n + 1), 8);
+            MemorySegment sets = arena.allocate((long) RustPropagation.SETTINGS * n, 8), free = arena.allocate(Motion.SIZE * n, 8), limits = arena.allocate(112L * n, 8), s = arena.allocate(72L * (n + 1), 8);
             for (int i = 0; i < n; i++) {
-                MemorySegment.copy(RustPropagation.write(arena, settings.get(i)), 0, sets, 112L * i, 112);
+                MemorySegment.copy(RustPropagation.write(arena, settings.get(i)), 0, sets, (long) RustPropagation.SETTINGS * i, RustPropagation.SETTINGS);
                 motions.get(i).write(arena, free.asSlice(Motion.SIZE * i, Motion.SIZE));
                 for (int k = 0; k < 2; k++) MemorySegment.copy(tolerances.get(i)[k], 0, limits, JAVA_DOUBLE, 112L * i + 56L * k, 7);
             }
