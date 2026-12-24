@@ -38,6 +38,11 @@ public final class RustMeanElements {
             return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
         }
 
+        /** The same with another smallest step. */
+        public Settings from(double minStep) {
+            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
+        }
+
         MemorySegment write(Arena arena) {
             MemorySegment s = arena.allocate(112, 8);
             s.set(JAVA_DOUBLE, 0, mu);

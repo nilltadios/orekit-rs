@@ -94,7 +94,10 @@ impl MeanFilter<'_> {
                 (date, y, slope) = step.at(observations[i].date);
                 (nominal, found) = (first_six(&y), first_six(&y));
                 let state = std::array::from_fn(|i| y[i]);
-                let change = matrix(&y).map(|transition| Change { transition, terms: changing.get_or_insert_with(|| step.changing_terms()).partials(date, &state) });
+                let change = matrix(&y).map(|transition| Change {
+                    transition,
+                    terms: if date < end { changing.get_or_insert_with(|| step.changing_terms()).partials(date, &state) } else { step.changing_terms_at_end().partials(date, &state) },
+                });
                 let now = Nominal { date, elements: nominal, rates: first_six(&slope), terms: short.differences(date, &Orbit::mean(&state)), change };
                 match self.update(&observations[i], &now) { Ok(f) => output(i, f), Err(e) => { failed = Some(e); return false } }
             }
