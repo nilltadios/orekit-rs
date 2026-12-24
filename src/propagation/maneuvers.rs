@@ -135,6 +135,8 @@ pub struct Impulse {
     pub isp: f64,
     pub cost: Cost,
     pub attitude: Attitude,
+    /// Whether that is the attitude of the satellite itself, which Orekit takes as it comes with its rate; another one replaces it for the impulse.
+    pub own: bool,
 }
 
 impl Impulse {
@@ -191,11 +193,23 @@ impl Forces<'_> {
             if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
             let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
             let mut to_earth = Rotation::IDENTITY;
-            let q = burn.attitude.rotation(p, v, || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth });
+            let turn = || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth };
+            let q = match &self.seen { None => burn.attitude.rotation(p, v, turn), Some(seen) => seen.rotation(&burn.attitude, date, p, v, turn) };
             a = a + q.apply_inverse(burn.direction).scale(burn.thrust / y[6]);
             along.thrust(i, burn, [p, v], y[6], to_earth);
         }
         a
+    }
+
+    /// Rotation from the frame of a state to the satellite, computed together with its rate or alone.
+    pub(super) fn attitude(&self, law: &Attitude, with_rate: bool, date: Epoch, [p, v]: [Vector3; 2], earth: &Earth, work: &mut Work) -> Rotation {
+        if !with_rate {
+            let to_earth = || self.to_earth_fixed(earth, date, work).rotation;
+            return match &self.seen { None => law.rotation(p, v, to_earth), Some(seen) => seen.rotation(law, date, p, v, to_earth) };
+        }
+        let centre = if matches!(law, Attitude::Centre(_)) { self.to_earth_fixed(earth, date, work).rotation } else { Rotation::IDENTITY };
+        let ways: [&dyn Fn() -> Rotation; 2] = [&|| earth.turning_to_itrf(false, date).now(), &|| centre];
+        match &self.seen { None => law.rotation_with_rate(p, v, ways), Some(seen) => seen.rotation_with_rate(law, date, p, v, ways) }
     }
 
     /// Rate of change of the mass (kg/s).
@@ -216,7 +230,7 @@ impl Forces<'_> {
         let impulse = &m.impulses[i];
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
-        let q = impulse.attitude.rotation(p, v, || self.to_earth_fixed(m.earth, date, work).rotation);
+        let q = self.attitude(&impulse.attitude, impulse.own, date, [p, v], m.earth, work);
         let (delta_v, sign) = if forward { (impulse.delta_v, 1.0) } else { (-impulse.delta_v, -1.0) };
         let v = v + q.apply_inverse(delta_v);
         let mass = mass * exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp));

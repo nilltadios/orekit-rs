@@ -1,5 +1,6 @@
 //! Motion without a central body for the C interface.
 use super::bodies::{center, frame, FrameOf};
+use super::maneuvers::{collect, Maneuver};
 use super::three_body::{status, Constraint};
 use super::tides::TideModels;
 use super::{Context, Job, Settings, Shared};
@@ -12,9 +13,18 @@ use std::slice;
 #[repr(C)]
 pub struct PullOf { kind: i32, body: i32, value: f64, from: FrameOf }
 
-/// How to move. `central` is the gravitational coefficient of the origin, or not a number for none. `tides` are those of the body to which the frame `tides_on` is fixed, or null.
+/// How to move. `central` is the gravitational coefficient of the origin, or not a number for none. `tides` are those of the body to which the frame `tides_on` is fixed, or null. Attitudes of the manoeuvres,
+/// all of satellite 0, are given in the frame `laws`.
 #[repr(C)]
-pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, count: usize, pulls: *const PullOf, tides: Option<&'a TideModels>, tides_on: FrameOf }
+pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, count: usize, pulls: *const PullOf, tides: Option<&'a TideModels>, tides_on: FrameOf,
+    laws: FrameOf, maneuver_count: usize, maneuvers: *const Maneuver }
+
+// The bridge has the same number, in `RustFreeMotion.Motion`.
+const _: () = assert!(size_of::<FreeOf>() == 248);
+
+impl FreeOf<'_> {
+    unsafe fn maneuvers(&self) -> &[Maneuver] { if self.maneuver_count == 0 { &[] } else { unsafe { slice::from_raw_parts(self.maneuvers, self.maneuver_count) } } }
+}
 
 /// `None` if the settings have no ephemeris, or for anything unknown or that does not fit together.
 unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, others: Forces<'a>) -> Option<Free<'a>> {
@@ -33,6 +43,7 @@ unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, other
     let mut read = Free::new(ephemeris, frame(ephemeris, free.frame)?, pulls, others, Some(free.central).filter(|mu| !mu.is_nan())).ok()?;
     read.stop = free.stop.copied();
     if let Some(tides) = free.tides { read.tides = Some((tides.with(&ctx.earth, Some(ephemeris)), frame(ephemeris, free.tides_on)?)); }
+    read.set_laws(frame(ephemeris, free.laws)?).ok()?;
     Some(read)
 }
 
@@ -55,7 +66,8 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
     })).collect();
     let Some(parameters) = parameters else { return -1 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
-    let Some(free) = (unsafe { read(ctx, set, free, shared.forces(job, None)) }) else { return -1 };
+    let Some(maneuvers) = collect(ctx, set, 1, unsafe { free.maneuvers() }) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, shared.forces(job, maneuvers.first())) }) else { return -1 };
     let wanted = unsafe { slice::from_raw_parts(epochs, dates) };
     let width = 7 + match mode { 0 => 0, 1 => 36 + 6 * count, _ => 42 };
     let (sampled, last) = unsafe { slice::from_raw_parts_mut(out, width * dates + width + 8) }.split_at_mut(width * dates);

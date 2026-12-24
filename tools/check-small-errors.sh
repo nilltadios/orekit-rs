@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -57,6 +57,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Event && $2 =~ zone|boundary|outline ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
+  [[ $test == FreeManeuver ]] && cases=600
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -867,6 +868,20 @@ try FreeMotion $m "if dated[i + 1] { out[row][date] = 1.0; }" ""
 try FreeMotion $m "if key >= count" "if key > count"
 try FreeMotion $m "end.y[43 + k] / units[k / 3]" "end.y[43 + k] / units[0]"
 try FreeMotion $m "let units = [speed, speed / self.time];" "let units = [speed, self.length / (self.time * self.time)];"
+m=src/propagation/free/seen.rs
+try FreeManeuver $m "let (place, v) = self.whole(at).position_velocity(p, v);" "let (place, v) = self.ephemeris.transform(self.frame, self.laws, at).position_velocity(p, v);"
+try FreeManeuver $m "q.apply(change.position(p))" "q.apply(place)"
+try FreeManeuver $m "pointing(q.apply_inverse(central(earth, fixed.position(p))), place, v).compose(change.rotation" "pointing(q.apply_inverse(central(earth, q.apply(place))), place, v).compose(change.rotation"
+try FreeManeuver $m "return self.constant::<StaticTransform>(*q, at).rotation;" "return self.ephemeris.static_transform(self.frame, self.laws, at).rotation.compose(*q, Convention::FrameTransform);"
+try FreeManeuver $m "Transform::from(self.constant::<FullTransform>(*q, at)).spin.rotation" "self.constant::<StaticTransform>(*q, at).rotation"
+try FreeManeuver $m "let turn = change.spin.rotation;" "let turn = self.ephemeris.static_transform(self.frame, self.laws, at).rotation;"
+try FreeManeuver $m "fn same(&self) -> bool { self.frame == self.laws }" "fn same(&self) -> bool { true }"
+m=src/propagation/maneuvers.rs
+try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
+try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
+try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
+try FreeManeuver src/propagation/free.rs "if motion.lost() { Err(Failure::Singular) } else { outcome }" "outcome"
+try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event }"
 m=src/tides/solid.rs
 try OtherTides $m "if self.conventions == Conventions::Iers1996 { &SOLID_1996 } else { &SOLID }" "&SOLID"
 try OtherTides $m "const FACTOR: f64 = -1.348e-9 / ARC_SECOND;" ""

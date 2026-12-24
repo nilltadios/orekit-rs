@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandle;
 import java.util.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.rust.RustBodyFrames.*;
+import org.orekit.rust.RustManeuvers.Maneuver;
 import org.orekit.rust.RustThreeBody.Constraint;
 import org.orekit.time.*;
 import org.orekit.utils.*;
@@ -36,10 +37,15 @@ public final class RustFreeMotion {
      * @param stop where to stop, or null
      * @param tides tides of a body, or null; unlike those of the settings they do not need GCRF
      * @param tidesOn the frame that is fixed to that body
+     * @param laws the frame in which the attitudes are given
+     * @param maneuvers impulses and burns, whose nodes and apsides are those in the frame of the motion
      */
-    public record Motion(BodyFrame frame, double central, Plane stop, List<Pull> pulls, RustTides tides, BodyFrame tidesOn) {
-        static final long SIZE = 168;
+    public record Motion(BodyFrame frame, double central, Plane stop, List<Pull> pulls, RustTides tides, BodyFrame tidesOn, BodyFrame laws, List<Maneuver> maneuvers) {
+        static final long SIZE = 248;
         public Motion(BodyFrame frame, double central, Plane stop, List<Pull> pulls) { this(frame, central, stop, pulls, null, GCRF); }
+        public Motion(BodyFrame frame, double central, Plane stop, List<Pull> pulls, RustTides tides, BodyFrame tidesOn) { this(frame, central, stop, pulls, tides, tidesOn, GCRF, List.of()); }
+        /** The same with manoeuvres. */
+        public Motion with(BodyFrame laws, List<Maneuver> maneuvers) { return new Motion(frame, central, stop, pulls, tides, tidesOn, laws, maneuvers); }
         void write(Arena arena, MemorySegment s) {
             MemorySegment.copy(frame.write(arena), 0, s, 0, 64);
             s.set(JAVA_DOUBLE, 64, central);
@@ -56,6 +62,9 @@ public final class RustFreeMotion {
             s.set(ADDRESS, 88, all);
             s.set(ADDRESS, 96, tides == null ? MemorySegment.NULL : tides.handle);
             MemorySegment.copy(tidesOn.write(arena), 0, s, 104, 64);
+            MemorySegment.copy(laws.write(arena), 0, s, 168, 64);
+            s.set(JAVA_LONG, 232, maneuvers.size());
+            s.set(ADDRESS, 240, RustManeuvers.write(arena, List.of(maneuvers)));
         }
     }
     /** What to add to the states: nothing, derivatives with respect to the start and to parameters, or those with respect to the start and its date as in {@code EpochDerivativesEquations}. */

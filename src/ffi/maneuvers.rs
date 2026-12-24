@@ -46,6 +46,8 @@ pub struct Maneuver {
     attitude: i32,
     /// See `Cost::ALL`.
     cost: i32,
+    /// Not 0 if an impulse takes the attitude of the satellite itself, which has to be the same law.
+    own: i32,
 }
 
 /// The same as `orekit_rs_propagate`, with `count` manoeuvres. Returns -2 if one of them is not understood.
@@ -91,7 +93,7 @@ fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> 
         3 => Trigger::Apside(watch),
         _ => return None,
     };
-    satellite.impulses.push(Impulse { trigger, delta_v: m.vector, isp: m.isp, cost, attitude });
+    satellite.impulses.push(Impulse { trigger, delta_v: m.vector, isp: m.isp, cost, attitude, own: m.own != 0 });
     Some(())
 }
 

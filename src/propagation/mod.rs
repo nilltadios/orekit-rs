@@ -11,7 +11,7 @@ mod partials;
 pub(crate) mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
-pub use free::{propagate_free, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Plane, Pull, Shooting};
+pub use free::{propagate_free, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Plane, Pull, Seen, Shooting};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::G0;
@@ -55,6 +55,8 @@ pub struct Forces<'a> {
     /// Less common forces.
     pub more: Option<&'a More<'a>>,
     pub maneuvers: Option<&'a Maneuvers<'a>>,
+    /// The frames of a motion without a central body, which [`Free`] fills in; states are in GCRF otherwise.
+    pub seen: Option<Seen<'a>>,
 }
 
 /// Work space for one propagation, remembering the last Earth rotation and tides: the last two stages of a step share a date.
@@ -216,7 +218,9 @@ impl<'a, 'w> Motion<'a, 'w> {
             let (Force::Engine(e), Some(w)) = (force, watcher) else { return None };
             let on = e.burning(forward, |k, dt| {
                 if dt == 0.0 { return w.switch(k, 0.0, &y, a); }
-                let Some((p, v)) = shifted(p, v, mu, dt) else { return f64::NAN };
+                // without an orbit Orekit goes straight on, since it knows no acceleration yet
+                let moved = if self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, Vector3::ZERO]), Vector3::combine([1.0, dt], [v, Vector3::ZERO]))) } else { shifted(p, v, mu, dt) };
+                let Some((p, v)) = moved else { return f64::NAN };
                 w.switch(k, dt, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None)
             });
             Some(maneuvers::Firing::starting(start, forward, on))
@@ -258,7 +262,7 @@ impl Problem<7> for Motion<'_, '_> {
         let watched = self.watching.iter().flat_map(|w| w.events());
         let more = self.forces.more.iter().flat_map(|m| m.forces.iter().flat_map(|f| f.events()));
         let plane = self.free.and_then(|f| f.stop).map(|p| Event { max_check: p.max_check, threshold: p.threshold, max_calls: p.max_calls as u32, action: Action::Stop });
-        m.iter().flat_map(|m| m.impulse_events()).chain(watched).chain(light).chain(more).chain(m.iter().flat_map(|m| m.burn_events())).chain(plane).collect()
+        m.iter().flat_map(|m| m.impulse_events()).chain(watched).chain(plane).chain(light).chain(more).chain(m.iter().flat_map(|m| m.burn_events())).collect()
     }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
         let event = match self.watched(event) {
@@ -293,7 +297,7 @@ impl Problem<7> for Motion<'_, '_> {
             Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a)),
             Err(event) => event,
         };
-        if self.free.is_some() { return None; }
+        if self.plane(event).is_some() { return None; }
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return Some(m.burn_check(i, self.start.shifted(t), self.forward)); }
         self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a)))
@@ -336,9 +340,9 @@ impl Problem<7> for Motion<'_, '_> {
 enum Source<'a> { Impulse(&'a Maneuvers<'a>, usize), Sunlight(usize), More(&'a More<'a>, usize, usize), Burn(&'a Maneuvers<'a>, usize) }
 
 impl<'a> Motion<'a, '_> {
-    /// The plane where a motion without a central body ends, if the event is that; it comes after the edges of the shadow.
+    /// The plane where a motion without a central body ends, if the event is that; it comes after the impulses.
     fn plane(&self, event: usize) -> Option<Plane> {
-        self.free.and_then(|f| f.stop).filter(|_| event == if self.forces.sunlight.is_some() { Sunlight::EVENTS.len() } else { 0 })
+        self.free.and_then(|f| f.stop).filter(|_| event == self.forces.maneuvers.map_or(0, |m| m.impulses.len()))
     }
     /// The number of a detector that watches the propagation, or else the number that an event of the forces has without them.
     fn watched(&self, event: usize) -> Result<usize, usize> {
@@ -365,6 +369,8 @@ impl<'a> Motion<'a, '_> {
     }
     fn source(&self, event: usize) -> Source<'a> {
         let (light, impulses) = (if self.forces.sunlight.is_some() { Sunlight::EVENTS.len() } else { 0 }, self.forces.maneuvers.map_or(0, |m| m.impulses.len()));
+        // a plane comes between
+        let event = if event > impulses && self.free.is_some_and(|f| f.stop.is_some()) { event - 1 } else { event };
         if let Some(m) = self.forces.maneuvers {
             if event < impulses { return Source::Impulse(m, event); }
             if event >= impulses + light + self.more.len() { return Source::Burn(m, event - impulses - light - self.more.len()); }

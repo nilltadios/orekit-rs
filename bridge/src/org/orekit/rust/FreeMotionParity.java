@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.linear.RealMatrix;
@@ -45,6 +46,14 @@ public final class FreeMotionParity {
         return new Pair(new Frame(p.orekit().getParent(), p.orekit().getTransformProvider(), p.orekit().getName(), true), p.rust());
     }
 
+    /** All kinds of frames in which a spacecraft can move. */
+    static List<Pair> frames() throws Exception {
+        List<Pair> frames = new ArrayList<>();
+        for (Center c : List.of(Center.EARTH, Center.MOON, Center.SUN, Center.SOLAR_SYSTEM_BARYCENTER, Center.EARTH_MOON, Center.MARS, Center.JUPITER)) for (Axes a : List.of(Axes.ICRF, Axes.EQUATOR, Axes.FIXED)) frames.add(frame(c, a, c));
+        for (Axes a : List.of(Axes.L1, Axes.L2, Axes.ROTATING)) for (Center[] c : new Center[][] {{Center.EARTH, Center.MOON}, {Center.SUN, Center.EARTH_MOON}}) frames.add(frame(c[0], a, c[1]));
+        return frames;
+    }
+
     static double[] orRefusal(Callable<double[]> call) {
         return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost e) { return new double[] {1}; } });
     }
@@ -59,7 +68,10 @@ public final class FreeMotionParity {
         };
     }
 
-    static NumericalPropagator propagator(Trip t) {
+    static NumericalPropagator propagator(Trip t) { return propagator(t, p -> { }); }
+
+    /** @param prepare what to do before the detector of the plane is added */
+    static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare) {
         double[][] tol = t.job.tolerances();
         var p = new NumericalPropagator(new DormandPrince853Integrator(t.set.minStep(), t.set.maxStep(), tol[0], tol[1]), new FrameAlignedProvider(t.frame.orekit()));
         p.setOrbitParamsType(null);
@@ -67,6 +79,7 @@ public final class FreeMotionParity {
         for (Pull pull : t.motion.pulls()) p.addForceModel(model(t, pull));
         t.others.forEach(p::addForceModel);
         if (!Double.isNaN(t.motion.central())) p.addForceModel(new NewtonianAttraction(t.motion.central()));
+        prepare.accept(p);
         Plane plane = t.motion.stop();
         if (plane != null) p.addEventDetector(new PlaneCrossingDetector(new EventDetectionSettings(plane.maxCheck(), plane.threshold(), plane.maxCalls()), (s, d, up) -> Action.STOP,
             new PlaneCrossingFunction(plane.normal(), t.frame.orekit())));
@@ -82,10 +95,12 @@ public final class FreeMotionParity {
 
     interface Reader { double[] read(SpacecraftState s); }
 
-    static Case follow(RustContext ctx, Trip t, List<AbsoluteDate> dates, Partials mode, int... parameters) {
+    static Case follow(RustContext ctx, Trip t, List<AbsoluteDate> dates, Partials mode, int... parameters) { return follow(ctx, t, p -> { }, dates, mode, parameters); }
+
+    static Case follow(RustContext ctx, Trip t, Consumer<NumericalPropagator> prepare, List<AbsoluteDate> dates, Partials mode, int... parameters) {
         var job = t.job;
         Callable<double[]> orekit = () -> {
-            var p = propagator(t);
+            var p = propagator(t, prepare);
             SpacecraftState start = new SpacecraftState(new AbsolutePVCoordinates(t.frame.orekit(), job.start(), job.pv())).withMass(job.mass());
             Reader derivatives = s -> new double[0];
             if (mode == Partials.EPOCH) {
@@ -240,9 +255,7 @@ public final class FreeMotionParity {
         Setup.orekitData();
         TimeScale tdb = TimeScalesFactory.getTDB();
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb), to = new AbsoluteDate(2030, 1, 1, tdb);
-        List<Pair> frames = new ArrayList<>();
-        for (Center c : List.of(Center.EARTH, Center.MOON, Center.SUN, Center.SOLAR_SYSTEM_BARYCENTER, Center.EARTH_MOON, Center.MARS, Center.JUPITER)) for (Axes a : List.of(Axes.ICRF, Axes.EQUATOR, Axes.FIXED)) frames.add(frame(c, a, c));
-        for (Axes a : List.of(Axes.L1, Axes.L2, Axes.ROTATING)) for (Center[] c : new Center[][] {{Center.EARTH, Center.MOON}, {Center.SUN, Center.EARTH_MOON}}) frames.add(frame(c[0], a, c[1]));
+        List<Pair> frames = frames();
         SplittableRandom r = new SplittableRandom(41);
         try (var w = new PartialsParity.World(); var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), from, to)) {
             for (Partials mode : Partials.values()) {

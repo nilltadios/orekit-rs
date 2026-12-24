@@ -70,7 +70,7 @@ impl BodyFrame {
     /// Whether Orekit takes the frame for an inertial one. It does so for all but those that turn with a body.
     pub fn is_inertial(self) -> bool { !matches!(self.axes, BodyAxes::Fixed | BodyAxes::Local(_)) }
 
-    fn parent(self) -> Option<Self> {
+    pub(crate) fn parent(self) -> Option<Self> {
         let Self { center, axes } = self;
         Some(match axes {
             BodyAxes::Local(_) => Self::new(center, BodyAxes::Fixed),
