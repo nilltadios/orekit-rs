@@ -1,4 +1,5 @@
 //! See [`crate::analytical::EcksteinHechler`].
+use super::moving::Moving;
 use super::{mean_elements, normalized, number, Circular, State, Timely};
 use crate::analytical::{Rejected, Search, Zonal};
 use crate::frames::dual::Timed;
@@ -7,53 +8,26 @@ use crate::math::gradient::{Gradient, Triple};
 use crate::orbits::smooth::Smooth;
 use crate::orbits::Anomaly;
 use std::f64::consts::PI;
-use std::ops::{Add, Mul, Neg, Sub};
-
-/// A number and its time derivative, both with their other derivatives, rounded like Hipparchus' `FieldUnivariateDerivative2`.
-#[derive(Clone, Copy)]
-struct Moving<const N: usize> { v: Gradient<N>, d: Gradient<N> }
-
-impl<const N: usize> Add for Moving<N> { type Output = Self; #[inline(always)] fn add(self, b: Self) -> Self { Self { v: self.v + b.v, d: self.d + b.d } } }
-impl<const N: usize> Sub for Moving<N> { type Output = Self; #[inline(always)] fn sub(self, b: Self) -> Self { Self { v: self.v - b.v, d: self.d - b.d } } }
-impl<const N: usize> Neg for Moving<N> { type Output = Self; #[inline(always)] fn neg(self) -> Self { Self { v: -self.v, d: -self.d } } }
-impl<const N: usize> Mul<f64> for Moving<N> { type Output = Self; #[inline(always)] fn mul(self, b: f64) -> Self { Self { v: self.v * b, d: self.d * b } } }
-impl<const N: usize> Mul<Gradient<N>> for Moving<N> { type Output = Self; #[inline(always)] fn mul(self, b: Gradient<N>) -> Self { Self { v: self.v * b, d: self.d * b } } }
-impl<const N: usize> Mul for Moving<N> {
-    type Output = Self;
-    #[inline(always)] fn mul(self, b: Self) -> Self { Self { v: self.v * b.v, d: Gradient::combine([self.d, self.v], [b.v, b.d]) } }
-}
-
-impl<const N: usize> Moving<N> {
-    fn over(self, b: Self) -> Self {
-        let inverse = b.v.inverse();
-        Self { v: self.v * inverse, d: Gradient::combine([self.d, -self.v], [b.v, b.d]) * (inverse * inverse) }
-    }
-    fn sqrt(self) -> Self { let s = self.v.sqrt(); Self { v: s, d: self.d / (s * 2.0) } }
-    fn inverse(self) -> Self { let v = self.v.inverse(); Self { v, d: -self.d * (v * v) } }
-    fn plus(self, b: f64) -> Self { self.shift(number(b)) }
-}
+use std::ops::Mul;
 
 impl<const N: usize> Mul<Gradient<N>> for Timely<N> { type Output = Self; #[inline(always)] fn mul(self, b: Gradient<N>) -> Self { Self(self.0 * b) } }
 
 /// What the elements need of a number: with its time derivative, or without it, as long as only the values are of interest.
-trait Flow<const N: usize>: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Mul<Gradient<N>, Output = Self> {
+trait Flow<const N: usize>: Timed + Mul<Gradient<N>, Output = Self> {
     fn new(v: Gradient<N>, d: Gradient<N>) -> Self;
-    fn value(self) -> Gradient<N>;
-    fn sin_cos(self) -> (Self, Self);
+    fn now(self) -> Gradient<N>;
     fn shift(self, b: Gradient<N>) -> Self;
 }
 
-impl<const N: usize> Flow<N> for Moving<N> {
+impl<const N: usize> Flow<N> for Moving<Gradient<N>> {
     fn new(v: Gradient<N>, d: Gradient<N>) -> Self { Self { v, d } }
-    fn value(self) -> Gradient<N> { self.v }
-    fn sin_cos(self) -> (Self, Self) { let (s, c) = self.v.sin_cos(); (Self { v: s, d: c * self.d }, Self { v: c, d: -s * self.d }) }
-    fn shift(self, b: Gradient<N>) -> Self { Self { v: self.v + b, d: self.d } }
+    fn now(self) -> Gradient<N> { self.v }
+    fn shift(self, b: Gradient<N>) -> Self { Moving::shift(self, b) }
 }
 
 impl<const N: usize> Flow<N> for Timely<N> {
     fn new(v: Gradient<N>, _: Gradient<N>) -> Self { Self(v) }
-    fn value(self) -> Gradient<N> { self.0 }
-    fn sin_cos(self) -> (Self, Self) { Timed::sin_cos(self) }
+    fn now(self) -> Gradient<N> { self.0 }
     fn shift(self, b: Gradient<N>) -> Self { Self(self.0 + b) }
 }
 
@@ -82,7 +56,7 @@ impl<const N: usize> Model<N> {
     pub fn from_osculating(start: State<N>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
         let orbit = Circular::from_state(start, mu)?;
         let theory = |mean: &Circular<N>| {
-            let [a, ex, ey, i, node, latitude] = Self::from_mean(*mean, field)?.elements::<Timely<N>>(0.0).map(Flow::value);
+            let [a, ex, ey, i, node, latitude] = Self::from_mean(*mean, field)?.elements::<Timely<N>>(0.0).map(Flow::now);
             if ex.v * ex.v + ey.v * ey.v >= 1.0 { return Err(Rejected::NotElliptic); }
             Circular { a, ex, ey, i, node, latitude, kind: Anomaly::Mean }.equinoctial()
         };
@@ -165,7 +139,7 @@ impl<const N: usize> Model<N> {
         let (sx, cx) = (turn * self.perigee_rate).sin_cos();
         let x = cx * mean.ex + sx * (eps2 - (one - eps1) * mean.ey);
         let y = (sx * (eps1.plus(1.0) * mean.ex) + cx * (mean.ey - eps2)).shift(eps2);
-        let angle = |start: Gradient<N>, rate: Gradient<N>| T::new(normalized(start + rate * turn.value(), PI), rate * n);
+        let angle = |start: Gradient<N>, rate: Gradient<N>| T::new(normalized(start + rate * turn.now(), PI), rate * n);
         let node = angle(mean.node, self.node_rate);
         let latitude = angle(self.mean_latitude, self.latitude_rate);
 
@@ -196,7 +170,7 @@ impl<const N: usize> Model<N> {
 
     /// Position and its time derivative `dt` seconds after the start.
     pub fn state(&self, dt: f64) -> State<N> {
-        let [a, ex, ey, i, node, latitude] = self.elements::<Moving<N>>(dt);
+        let [a, ex, ey, i, node, latitude] = self.elements::<Moving<Gradient<N>>>(dt);
         let ((so, co), (si, ci)) = (node.sin_cos(), i.sin_cos());
         let (s, c) = eccentric_sin_cos(latitude, ex, ey);
         let (ex2, ey2, exy) = (ex * ex, ey * ey, ex * ey);
@@ -210,7 +184,7 @@ impl<const N: usize> Model<N> {
 }
 
 /// Sine and cosine of the eccentric latitude argument.
-fn eccentric_sin_cos<const N: usize>(mean: Moving<N>, ex: Moving<N>, ey: Moving<N>) -> (Moving<N>, Moving<N>) {
+fn eccentric_sin_cos<const N: usize>(mean: Moving<Gradient<N>>, ex: Moving<Gradient<N>>, ey: Moving<Gradient<N>>) -> (Moving<Gradient<N>>, Moving<Gradient<N>>) {
     let zero = Moving { v: Gradient::ZERO, d: Gradient::ZERO };
     let (one, mut above) = (Moving { v: Gradient::ONE, ..zero }, zero);
     let (mut s, mut c) = mean.sin_cos();

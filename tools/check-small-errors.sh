@@ -19,6 +19,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == Matrices ]] && cases=400
   [[ $test == TleMatrices ]] && cases=100
+  [[ $test == GnssMatrices ]] && cases=6
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -580,9 +581,10 @@ try Matrices $m ".at_most(MAX_ECCENTRICITY)" ""
 try Matrices $m ".at_least(0.0)" ""
 try Matrices $m "(self.rates[0] + one) * turn" "(self.rates[0] * turn + turn)"
 m=src/analytical/partials/eckstein_hechler.rs
-try Matrices $m "Self { v: self.v * b.v, d: Gradient::combine([self.d, self.v], [b.v, b.d]) }" "Self { v: self.v * b.v, d: self.d * b.v + self.v * b.d }"
-try Matrices $m "d: self.d / (s * 2.0)" "d: self.d / s"
 try Matrices $m "shift.v.v.abs() > 1.0e-12" "shift.v.v.abs() > 1.0e-9"
+m=src/analytical/partials/moving.rs
+try Matrices $m "Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b.d]) }" "Self { v: self.v * b.v, d: self.d * b.v + self.v * b.d }"
+try Matrices $m "d: self.d.over(s * 2.0)" "d: self.d.over(s)"
 m=src/tle/partials/mod.rs
 try TleMatrices $m "let ratio = (n * 60.0).inverse() * XKE;" "let ratio = number(XKE) / (n * 60.0);"
 try TleMatrices $m "Gradient::variable(6, tle.bstar)" "number(tle.bstar)"
@@ -605,4 +607,25 @@ try TleMatrices $m "s.xinc.v.abs() >= 0.2" "s.xinc.v.abs() >= 0.1"
 try TleMatrices $m "-s.xnode * sinis * pinc" "s.xnode * sinis * pinc"
 try TleMatrices $m "t > cur.time || cur.time < 0.0" "t > 0.0 || cur.time < 0.0"
 try TleMatrices $m "omgdot: c.omgdot, d:" "omgdot: number(c.omgdot.v), d:"
+m=src/analytical/partials/moving.rs
+try GnssMatrices $m "* (inverse * inverse) }" "* inverse * inverse }"
+m=src/gnss/partials.rs
+try GnssMatrices $m "if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
+    rows(" "number(v));
+    rows("
+try GnssMatrices $m "let there = down.map_or(to_earth, |down| down.inverse().then(&to_earth));" "let there = to_earth;"
+try GnssMatrices $m "shift(node - time * earth_rate)" "shift(node - T::constant(time.value()) * earth_rate)"
+try GnssMatrices $m "(size.inverse() * mu).sqrt().over(size)" "(T::constant(mu).over(size)).sqrt().over(size)"
+try GnssMatrices $m "T::combine([wy, -wz], [z, y])" "wy * z - wz * y"
+try GnssMatrices $m "factor *= 0.5;" "factor *= 0.25;"
+try GnssMatrices $m "length(&rest[..3]) < 1.0e-6" "length(&rest[..3]) < 1.0e-3"
+try GnssMatrices $m "(latitude.v - last.v).abs() <= 1.0e-12" "(latitude.v - last.v).abs() <= 1.0e-6"
+try GnssMatrices $m "if ex > ey + 27 { return size(x); }" ""
+try GnssMatrices $m "a.v.abs() <= 1.0e-12 { return None; }" "a.v.abs() <= 1.0e-18 { return None; }"
+try GnssMatrices $m "(c2 * ic + s2 * is)" "(c2 * ic + s2 * is) * 1.001"
+try GnssMatrices $m "(self.d[i] * b.v - self.v * b.d[i]) * square" "self.d[i] * inverse - self.v * b.d[i] * square"
+try GnssMatrices $m "[x.d[i], x.v, y.d[i], y.v]" "[x.d[i], x.v, y.d[i], x.v]"
+try GnssMatrices $m "self.chain(s, (s + s).inverse())" "self.chain(s, s.inverse())"
+m=src/analytical/partials/mod.rs
+try GnssMatrices $m "if date != last {" "if date != last || date == start.date {"
 exit $missed

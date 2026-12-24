@@ -43,7 +43,7 @@ F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: t
 F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
-NEW-1 to NEW-5 are about state transition matrices of orbit models: the port copies NEW-2 to NEW-5, and always starts from the identity (NEW-1).
+NEW-1 to NEW-6 are about state transition matrices of orbit models: the port copies NEW-2 to NEW-6, and always starts from the identity (NEW-1).
 
 ## Affects results
 
@@ -65,6 +65,12 @@ elements that give the state at the epoch.
 
 **NEW-5. The state transition matrix of two-line elements with an inclination of 0 is not a number.** With 14.5 revolutions per day the position after 6,000 s is
 the same to a metre for inclinations of 0.0001 rad and 0, but the derivative of x by x at the start is -0.652540 for the first and NaN for the second, without an error.
+
+**NEW-6. Derivatives by the corrections of a navigation message are 0 at the start and jump right after it.** For a GPS orbit whose sine term of the
+radius Crs is 50 m, `GnssHarvester.getParametersJacobian` gives 0 for the derivative of x by Crs at the reference date and -0.516280 a millisecond later. The
+later values are those of orbits with the same Keplerian elements (-0.222364 after an hour, also from differences), whose states at the start differ. The state
+transition matrix is for a given state at the start; with the same state there and new elements, x changes by 0.497615 per metre of Crs after an hour.
+The derivatives by the other corrections of the orbit are formed in the same way.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along

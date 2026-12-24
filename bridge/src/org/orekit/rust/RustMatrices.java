@@ -18,6 +18,11 @@ public final class RustMatrices {
 
     private static final MethodHandle TLES = Native.bind("orekit_rs_tles_matrices", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle TLE_ELEMENTS = Native.bind("orekit_rs_tles_element_matrices", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle GNSS = Native.bind("orekit_rs_gnss_matrices",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle GNSS_ELEMENTS = Native.bind("orekit_rs_gnss_element_matrices", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+    /** The parameters of {@code NonKeplerianDriversFactory}, in its order. */
+    public static final int GNSS_PARAMETERS = 15;
 
     /** The order of the numbers in Rust. */
     public enum Theory { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER }
@@ -66,6 +71,27 @@ public final class RustMatrices {
     public static void byElements(RustContext context, RustTles tles, MemorySegment dates, long m, MemorySegment out, int threads) {
         if (dates.byteSize() < 16 * tles.size * m || out.byteSize() < 288L * tles.size * m) throw new IllegalArgumentException("buffer too small");
         try { TLE_ELEMENTS.invokeExact(context.handle, tles.handle, m, dates, out, threads); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** The same for navigation satellites as from GnssHarvester, for each message of {@link RustGnss#messages} at its own m dates, in EME2000 or GCRF; with
+     * parameters also the derivatives by the {@link #GNSS_PARAMETERS} parameters. */
+    public static RustAnalytical.Status[] compute(RustContext context, MemorySegment messages, boolean eme2000, boolean parameters, MemorySegment dates, long m, MemorySegment out, int threads) {
+        long n = messages.byteSize() / RustGnss.BROADCAST;
+        if (dates.byteSize() < 16 * n * m || out.byteSize() < 48L * (parameters ? 6 + GNSS_PARAMETERS : 6) * n * m) throw new IllegalArgumentException("buffer too small");
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment status = arena.allocate(JAVA_INT, n);
+            if ((int) GNSS.invokeExact(context.handle, n, messages, eme2000 ? 1 : 0, parameters ? 1 : 0, m, dates, out, status, threads) != 0) throw new IllegalArgumentException("unknown message");
+            return status(status);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Fills out with the derivatives of position and velocity at the reference date of each message by its elements (a, e, i, argument of perigee, node, mean
+     * anomaly), like GnssHarvester.getStateJacobianVsBuilderParameters, which gives the same at every date. */
+    public static void byElements(RustContext context, MemorySegment messages, boolean eme2000, MemorySegment out, int threads) {
+        long n = messages.byteSize() / RustGnss.BROADCAST;
+        if (out.byteSize() < 288 * n) throw new IllegalArgumentException("buffer too small");
+        try { if ((int) GNSS_ELEMENTS.invokeExact(context.handle, n, messages, eme2000 ? 1 : 0, out, threads) != 0) throw new IllegalArgumentException("unknown message"); }
+        catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     private static RustAnalytical.Status[] status(MemorySegment numbers) {

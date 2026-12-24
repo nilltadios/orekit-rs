@@ -4,6 +4,7 @@ import java.lang.foreign.*;
 import java.util.*;
 import java.util.function.*;
 import java.util.stream.IntStream;
+import org.hipparchus.exception.*;
 import org.hipparchus.linear.RealMatrix;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.errors.*;
@@ -26,6 +27,8 @@ public final class MatricesParity {
 
     /** What a harvester answers for some dates, one after the other: a matrix for each, null where it throws, with a last column for every selected parameter. */
     record Answers(RustAnalytical.Status status, double[][] matrices) {
+        static final double[] NOT_ASKED = {};
+
         /** Asks as a user would, or without the rest of the propagation. */
         static Answers of(AbstractAnalyticalPropagator p, List<AbsoluteDate> dates, boolean whole) {
             Orbit start = p.getInitialState().getOrbit();
@@ -33,6 +36,7 @@ public final class MatricesParity {
             RustAnalytical.Status status = RustAnalytical.Status.OK;
             try { ((AbstractAnalyticalMatricesHarvester) harvester).getGradientConverter().getPropagator(); }
             catch (OrekitException | OrekitIllegalArgumentException e) { status = AnalyticalParity.reason(e); }
+            catch (MathIllegalArgumentException e) { if (e.getSpecifier() != LocalizedCoreFormats.SINGULAR_MATRIX) throw e; status = RustAnalytical.Status.SINGULAR; }
             double[][] matrices = new double[dates.size()][];
             for (int j = 0; j < matrices.length; j++) {
                 try {
@@ -45,7 +49,9 @@ public final class MatricesParity {
                     double[] m = new double[6 * width];
                     for (int k = 0; k < 6; k++) for (int l = 0; l < width; l++) m[width * k + l] = l >= 6 ? b.getEntry(k, l - 6) : whole ? a.getEntry(k, l) : stm[6 * k + l];
                     matrices[j] = m;
-                } catch (OrekitException | OrekitIllegalArgumentException e) { }
+                } catch (OrekitException | OrekitIllegalArgumentException | MathIllegalArgumentException e) { }
+                // an open orbit whose anomaly is not found, though the matrix does not need it
+                catch (MathIllegalStateException e) { Arrays.fill(matrices, j, matrices.length, NOT_ASKED); break; }
             }
             return new Answers(status, matrices);
         }
@@ -119,7 +125,7 @@ public final class MatricesParity {
 
     /** Prints and counts the differences; {@code what} describes a case and a date. */
     static long compare(String name, int width, List<Answers> java, RustAnalytical.Status[] rust, MemorySegment out, BiFunction<Integer, Integer, String> what) {
-        long badStatus = 0, bad = 0, finite = 0, undefined = 0, thrown = 0;
+        long badStatus = 0, bad = 0, finite = 0, undefined = 0, thrown = 0, unknown = 0;
         Map<RustAnalytical.Status, Integer> reasons = new TreeMap<>();
         int size = 6 * width, dates = java.getFirst().matrices.length;
         for (int i = 0; i < rust.length; i++) {
@@ -128,13 +134,15 @@ public final class MatricesParity {
             if (want.status != rust[i]) { if (badStatus++ == 0) System.out.println("first: " + what.apply(i, 0) + " java=" + want.status + " rust=" + rust[i]); continue; }
             if (want.status != RustAnalytical.Status.OK) continue;
             for (int j = 0; j < dates; j++) for (int k = 0; k < size; k++) {
+                if (want.matrices[j] == Answers.NOT_ASKED) { unknown++; continue; }
                 double x = out.getAtIndex(JAVA_DOUBLE, (long) size * (dates * i + j) + k), y = want.matrices[j] == null ? Double.NaN : want.matrices[j][k];
                 if (want.matrices[j] == null) thrown++; else if (Double.isNaN(y)) undefined++; else finite++;
                 if (!MathParity.same(x, y) && bad++ == 0) System.out.println("first: " + what.apply(i, j) + ", row " + k / width + ", column " + k % width + " java=" + y + " rust=" + x);
             }
         }
         System.out.printf("%-4s %s: %s, %,d differ%n", badStatus == 0 ? "PASS" : "FAIL", name, reasons, badStatus);
-        System.out.printf("%-4s %s: %,d derivatives, %,d not a number, %,d thrown on, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, finite, undefined, thrown, bad);
+        System.out.printf("%-4s %s: %,d derivatives, %,d not a number, %,d thrown on%s, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, finite, undefined, thrown,
+            unknown == 0 ? "" : String.format(", %,d not compared because Orekit finds no anomaly", unknown), bad);
         return badStatus + bad;
     }
 

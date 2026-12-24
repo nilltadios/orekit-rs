@@ -41,6 +41,8 @@ pub enum Rejected {
     AnomalyOutOfRange,
     /// Kepler's equation was not solved.
     EccentricLatitude,
+    /// A matrix that has to be inverted is singular.
+    Singular,
 }
 
 /// States (x, y, z, vx, vy, vz) by formula.

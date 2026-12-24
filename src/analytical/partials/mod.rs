@@ -5,6 +5,7 @@
 //! models for plain numbers. As there, the state at the start is always taken for an osculating one.
 mod brouwer_lyddane;
 mod eckstein_hechler;
+pub(crate) mod moving;
 
 use super::{BrouwerLyddane, EcksteinHechler, Rejected, Search, Zonal};
 use crate::frames::dual::Timed;

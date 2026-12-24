@@ -2,6 +2,8 @@
 use super::Context;
 use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, kepler, Rows, Start};
 use crate::analytical::{spread, Rejected, Zonal};
+use crate::gnss::partials::{by_elements, matrices, Inertial};
+use crate::gnss::Broadcast;
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::{partials, Sgp4, Tle};
@@ -76,6 +78,40 @@ pub unsafe extern "C" fn orekit_rs_tles_element_matrices(ctx: &Context, tles: &V
     let jobs: Vec<_> = tles.iter().zip(dates.chunks(m.max(1))).collect();
     spread(&jobs, out, m, threads.max(1) as usize, |(model, dates), out| for (out, &date) in out.iter_mut().zip(*dates) { *out = one(model, date).unwrap_or([[f64::NAN; 6]; 6]); });
 }
+
+/// The same for navigation satellites with Keplerian elements, in GCRF or with `eme2000` in EME2000: derivatives by position and velocity at the
+/// reference date of every message, and with `parameters` also by the 15 parameters of [`crate::gnss::partials`], at `m` dates for each. Returns 0, or -1 if a
+/// message is not valid.
+/// # Safety
+/// `messages` must point to `n` messages, `dates` to `m` dates for every one, `status` to an integer for each, and `out` to 36 doubles, with `parameters` 126, for
+/// every date.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gnss_matrices(ctx: &Context, n: usize, messages: *const Broadcast, eme2000: i32, parameters: i32, m: usize, dates: *const Epoch,
+    out: *mut f64, status: *mut i32, threads: i32) -> i32 {
+    let Some(messages) = (unsafe { super::gnss::broadcasts(messages, n) }) else { return -1 };
+    let (dates, status) = unsafe { (slice::from_raw_parts(dates, n * m), slice::from_raw_parts_mut(status, n)) };
+    let (frame, earth, threads) = (inertial(eme2000), &ctx.earth, threads.max(1) as usize);
+    if parameters != 0 {
+        all(messages, dates, m, unsafe { slice::from_raw_parts_mut(out.cast::<Rows<21>>(), n * m) }, status, threads, |b, dates, out| matrices(b, frame, earth, dates, out));
+    } else {
+        all(messages, dates, m, unsafe { slice::from_raw_parts_mut(out.cast::<Rows<6>>(), n * m) }, status, threads, |b, dates, out| matrices(b, frame, earth, dates, out));
+    }
+    0
+}
+
+/// Derivatives of position and velocity at the reference date of every message by its semi-major axis, eccentricity, inclination, argument of perigee, node and mean
+/// anomaly. Returns 0, or -1 if a message is not valid.
+/// # Safety
+/// `messages` must point to `n` messages, and `out` to 36 doubles for each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gnss_element_matrices(ctx: &Context, n: usize, messages: *const Broadcast, eme2000: i32, out: *mut Rows<6>, threads: i32) -> i32 {
+    let Some(messages) = (unsafe { super::gnss::broadcasts(messages, n) }) else { return -1 };
+    let out = unsafe { slice::from_raw_parts_mut(out, n) };
+    spread(messages, out, 1, threads.max(1) as usize, |b, out| out[0] = by_elements(b, inertial(eme2000), &ctx.earth));
+    0
+}
+
+fn inertial(eme2000: i32) -> Inertial { if eme2000 != 0 { Inertial::Eme2000 } else { Inertial::Gcrf } }
 
 /// Calls `one` with every item, its `m` dates, and their places in `out`.
 fn all<T: Sync, const N: usize>(items: &[T], dates: &[Epoch], m: usize, out: &mut [Rows<N>], status: &mut [i32], threads: usize,

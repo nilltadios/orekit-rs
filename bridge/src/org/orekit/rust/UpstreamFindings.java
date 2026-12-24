@@ -2447,6 +2447,28 @@ public final class UpstreamFindings {
         }
     }
 
+    static void gnssMatrices() {
+        TimeScales scales = DataContext.getDefault().getTimeScales();
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        GNSSDate toe = new GNSSDate(2200, 302400.0, SatelliteSystem.GPS, scales);
+        java.util.function.DoubleFunction<GNSSPropagator<GPSLegacyNavigationMessage>> gps = crs -> {
+            KeplerianOrbit o = new KeplerianOrbit(2.656e7, 0.01, 0.96, 1, 2, 3, PositionAngleType.MEAN, gcrf, toe.getDate(), 3.986005e14);
+            return new GNSSPropagator<>(new GPSLegacyNavigationMessage(scales, "LNAV", 1, toe, o, 0, 0, 0, 0, -8e-9, 0, 0, 200, crs, 0, 0, 0, 0, 0, 0, toe, toe, 1, 1, 2, 0, 4, 0, 0),
+                gcrf, itrf, FrameAlignedProvider.of(gcrf), 1000);
+        };
+        GNSSPropagator<GPSLegacyNavigationMessage> p = gps.apply(50);
+        p.getParametersDrivers().stream().filter(d -> d.getName().equals(NonKeplerianDriversFactory.RADIUS_SINE)).forEach(d -> d.setSelected(true));
+        MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+        for (double dt : new double[] {0, 1e-3, 3600}) {
+            AbsoluteDate date = toe.getDate().shiftedBy(dt);
+            RealMatrix byCrs = h.getParametersJacobian(p.propagate(date));
+            double sameElements = (gps.apply(51).propagate(date).getPosition().getX() - gps.apply(49).propagate(date).getPosition().getX()) / 2;
+            double[] sameStart = {0, 0};
+            for (int k = 0; k < 2; k++) sameStart[k] = new GNSSPropagator<>(p.getInitialState(), gps.apply(k == 0 ? 49 : 51).getOrbitalElements(), itrf, FrameAlignedProvider.of(gcrf), 1000).propagate(date).getPosition().getX();
+            System.out.printf("NEW-6 after %.3f s, dx/dCrs: harvester %.6f; from two orbits with the same elements %.6f, with the same start %.6f%n", dt, byCrs.getEntry(0, 0), sameElements, (sameStart[1] - sameStart[0]) / 2);
+        }
+    }
+
     static void modelMatrices() {
         KeplerianOrbit k = orbit(0.02, 1.1, 1, 0.7);
         CartesianOrbit o = new CartesianOrbit(k);
@@ -2560,6 +2582,7 @@ public final class UpstreamFindings {
         tiles();
         modelMatrices();
         tleMatrices();
+        gnssMatrices();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
