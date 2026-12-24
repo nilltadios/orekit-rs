@@ -53,10 +53,10 @@ pub fn eckstein_hechler(field: &Zonal, start: &Start, dates: &[Epoch], out: &mut
 }
 
 impl Start {
-    fn state<const N: usize>(&self) -> State<N> { [Triple::variables(0, self.position), Triple::variables(3, self.velocity)] }
+    pub(crate) fn state<const N: usize>(&self) -> State<N> { [Triple::variables(0, self.position), Triple::variables(3, self.velocity)] }
 }
 
-fn rows<const N: usize>(start: &Start, dates: &[Epoch], out: &mut [Rows<N>], state: impl Fn(f64) -> Option<State<N>>) {
+pub(crate) fn rows<const N: usize>(start: &Start, dates: &[Epoch], out: &mut [Rows<N>], mut state: impl FnMut(f64) -> Option<State<N>>) {
     let (mut last, mut rows) = (start.date, std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 })));
     for (out, &date) in out.iter_mut().zip(dates) {
         if date != last {
@@ -91,11 +91,11 @@ fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, dt: f64) ->
 }
 
 /// Position and velocity.
-type State<const N: usize> = [Triple<Gradient<N>>; 2];
+pub(crate) type State<const N: usize> = [Triple<Gradient<N>>; 2];
 
-fn number<const N: usize>(v: f64) -> Gradient<N> { <Gradient<N> as Timed>::constant(v) }
+pub(crate) fn number<const N: usize>(v: f64) -> Gradient<N> { <Gradient<N> as Timed>::constant(v) }
 
-fn normalized<const N: usize>(x: Gradient<N>, center: f64) -> Gradient<N> { x.plus(-((x.plus(PI).plus(-center) / TAU).v.floor() * TAU)) }
+pub(crate) fn normalized<const N: usize>(x: Gradient<N>, center: f64) -> Gradient<N> { x.plus(-((x.plus(PI).plus(-center) / TAU).v.floor() * TAU)) }
 
 /// The value of a number that also has a time derivative, as in Hipparchus' `FieldUnivariateDerivative1`: it divides by
 /// multiplying with the inverse.
@@ -136,10 +136,10 @@ impl<const N: usize> Smooth for Timely<N> {
 }
 
 /// Semi-major axis, eccentricity vector, inclination vector and true longitude argument.
-type Equinoctial<const N: usize> = [Gradient<N>; 6];
+pub(crate) type Equinoctial<const N: usize> = [Gradient<N>; 6];
 
 /// Mean elements for which `theory` gives the osculating ones; see [`super::mean_elements`]. Only the values decide when it stops.
-fn mean_elements<const N: usize, E>(osculating: E, target: Equinoctial<N>, radius: f64, search: Search,
+pub(crate) fn mean_elements<const N: usize, E>(osculating: E, target: Equinoctial<N>, radius: f64, search: Search,
     theory: impl Fn(&E) -> Result<Equinoctial<N>, Rejected>, convert: impl Fn(&Equinoctial<N>) -> E) -> Result<E, Rejected> {
     let [a, ex, ey, hx, hy, _] = target.map(|x| x.v);
     if a < radius { return Err(Rejected::BelowReferenceRadius); }
@@ -169,11 +169,11 @@ fn inclination_vector<const N: usize>(i: Gradient<N>, node: Gradient<N>) -> [Gra
 
 /// Elements of an ellipse with an anomaly of this kind.
 #[derive(Clone, Copy)]
-struct Keplerian<const N: usize> { a: Gradient<N>, e: Gradient<N>, i: Gradient<N>, perigee: Gradient<N>, node: Gradient<N>, anomaly: Gradient<N>, kind: Anomaly }
+pub(crate) struct Keplerian<const N: usize> { pub a: Gradient<N>, pub e: Gradient<N>, pub i: Gradient<N>, pub perigee: Gradient<N>, pub node: Gradient<N>, anomaly: Gradient<N>, kind: Anomaly }
 
 impl<const N: usize> Keplerian<N> {
     /// The elements of an open orbit, which has no model, are of no use.
-    fn from_state([p, v]: State<N>, mu: f64) -> Self {
+    pub fn from_state([p, v]: State<N>, mu: f64) -> Self {
         let (mu, k) = (number(mu), Triple::from(Vector3::PLUS_K));
         let momentum = p.cross(v);
         let m2 = momentum.norm_sq();
@@ -193,7 +193,7 @@ impl<const N: usize> Keplerian<N> {
         Self { a, e, i, perigee, node, anomaly: eccentric, kind: Anomaly::Eccentric }
     }
 
-    fn angle(&self, kind: Anomaly) -> Gradient<N> { anomaly(self.kind, self.anomaly, self.e, kind) }
+    pub fn angle(&self, kind: Anomaly) -> Gradient<N> { anomaly(self.kind, self.anomaly, self.e, kind) }
 
     /// Whether these are elements of an orbit.
     fn check(&self) -> Result<(), Rejected> {
@@ -202,7 +202,7 @@ impl<const N: usize> Keplerian<N> {
         Ok(())
     }
 
-    fn equinoctial(&self) -> Equinoctial<N> {
+    pub fn equinoctial(&self) -> Equinoctial<N> {
         let perigee = self.perigee + self.node;
         let (s, c) = perigee.sin_cos();
         let [hx, hy] = inclination_vector(self.i, self.node);
@@ -223,8 +223,27 @@ impl<const N: usize> Keplerian<N> {
     }
 }
 
+/// Equinoctial elements for position and velocity.
+pub(crate) fn equinoctial_from_state<const N: usize>([p, v]: State<N>, mu: f64) -> Result<Equinoctial<N>, Rejected> {
+    let (one, mu) = (Gradient::ONE, number(mu));
+    let (r, v2) = (p.norm(), v.norm_sq());
+    let ratio = r * v2 / mu;
+    let a = r / (-ratio).plus(2.0);
+    if a.v < 0.0 { return Err(Rejected::NotElliptic); }
+    let [wx, wy, wz] = p.cross(v).normalize().0;
+    let ([x, y, z], d) = (p.0, one / (one + wz));
+    let (c, s) = ((x - d * z * wx) / r, (y - d * z * wy) / r);
+    let (es, ec) = (p.dot(v) / (a * mu).sqrt(), ratio.plus(-1.0));
+    let e2 = ec.square() + es.square();
+    let (f, g) = (ec - e2, (-e2).plus(1.0).sqrt() * es);
+    let (ex, ey) = (a * (f * c + g * s) / r, a * (f * s - g * c) / r);
+    let (hx, hy) = if wx.v * wx.v + wy.v * wy.v == 0.0 && wz.v < 0.0 { (number(f64::NAN), number(f64::NAN)) }
+        else { (-wy / wz.plus(1.0), wx / wz.plus(1.0)) };
+    Ok([a, ex, ey, hx, hy, s.atan2(c)])
+}
+
 /// Position and velocity for equinoctial elements.
-fn state<const N: usize>(&[a, ex, ey, hx, hy, l]: &Equinoctial<N>, mu: f64) -> State<N> {
+pub(crate) fn state<const N: usize>(&[a, ex, ey, hx, hy, l]: &Equinoctial<N>, mu: f64) -> State<N> {
     let one = Gradient::ONE;
     let eccentric = argument(Origin::Longitude, Anomaly::True, l, ex, ey, Anomaly::Eccentric).expect("needs no search");
     let (sl, cl) = eccentric.sin_cos();
@@ -248,25 +267,9 @@ fn state<const N: usize>(&[a, ex, ey, hx, hy, l]: &Equinoctial<N>, mu: f64) -> S
 struct Circular<const N: usize> { a: Gradient<N>, ex: Gradient<N>, ey: Gradient<N>, i: Gradient<N>, node: Gradient<N>, latitude: Gradient<N>, kind: Anomaly }
 
 impl<const N: usize> Circular<N> {
-    fn from_state([p, v]: State<N>, mu: f64) -> Result<Self, Rejected> {
-        let (one, mu) = (Gradient::ONE, number(mu));
-        let momentum = p.cross(v);
-        let (r, v2) = (p.norm(), v.norm_sq());
-        let ratio = r * v2 / mu;
-        let a = r / (-ratio).plus(2.0);
-        if a.v < 0.0 { return Err(Rejected::NotElliptic); }
-        let [wx, wy, wz] = momentum.normalize().0;
-        let ([x, y, z], d) = (p.0, one / (one + wz));
-        let (c, s) = ((x - d * z * wx) / r, (y - d * z * wy) / r);
-        let (es, ec) = (p.dot(v) / (a * mu).sqrt(), ratio.plus(-1.0));
-        let e2 = ec.square() + es.square();
-        let (f, g) = (ec - e2, (-e2).plus(1.0).sqrt() * es);
-        let (ex, ey) = (a * (f * c + g * s) / r, a * (f * s - g * c) / r);
-        let (hx, hy) = if wx.v * wx.v + wy.v * wy.v == 0.0 && wz.v < 0.0 { (number(f64::NAN), number(f64::NAN)) }
-            else { (-wy / wz.plus(1.0), wx / wz.plus(1.0)) };
-        // the semi-major axis on its own is rounded once more
-        let a = r / (-r * v2 / mu).plus(2.0);
-        Ok(Self::new(&[a, ex, ey, hx, hy, s.atan2(c)], |_| Triple::from(Vector3::PLUS_K).angle(momentum)))
+    fn from_state(state: State<N>, mu: f64) -> Result<Self, Rejected> {
+        let elements = equinoctial_from_state(state, mu)?;
+        Ok(Self::new(&elements, |_| Triple::from(Vector3::PLUS_K).angle(state[0].cross(state[1]))))
     }
 
     fn from_equinoctial(elements: &Equinoctial<N>) -> Self { Self::new(elements, |h| h.atan() * 2.0) }

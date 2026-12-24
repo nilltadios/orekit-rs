@@ -9,12 +9,15 @@ import org.orekit.utils.PVCoordinates;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** State transition matrices of the models that give the state by formula, as KeplerianHarvester, BrouwerLyddaneHarvester and
- * EcksteinHechlerHarvester compute them: derivatives of position and velocity by position and velocity at the start and, for
- * Brouwer-Lyddane, by the drag coefficient M2. */
+/** State transition matrices of the models that give the state by formula, as KeplerianHarvester, BrouwerLyddaneHarvester,
+ * EcksteinHechlerHarvester and TLEHarvester compute them: derivatives of position and velocity by position and velocity at the start and by
+ * the drag coefficient M2 (Brouwer-Lyddane) or B* (two-line elements). */
 public final class RustMatrices {
     private static final MethodHandle ANALYTICAL = Native.bind("orekit_rs_analytical_matrices", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT,
         JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+
+    private static final MethodHandle TLES = Native.bind("orekit_rs_tles_matrices", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+    private static final MethodHandle TLE_ELEMENTS = Native.bind("orekit_rs_tles_element_matrices", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
 
     /** The order of the numbers in Rust. */
     public enum Theory { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER }
@@ -44,10 +47,29 @@ public final class RustMatrices {
             }
             int code = (int) ANALYTICAL.invokeExact(theory.ordinal(), f, drag ? 1 : 0, (long) n, in, m, dates, out, status, threads);
             if (code != 0) throw new IllegalArgumentException("no derivatives by M2 for " + theory);
-            RustAnalytical.Status[] all = new RustAnalytical.Status[n];
-            for (int i = 0; i < n; i++) all[i] = RustAnalytical.Status.values()[status.getAtIndex(JAVA_INT, i)];
-            return all;
+            return status(status);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** The same for SGP4 and SDP4 as from TLEHarvester, in TEME, for each element set at its own m dates; with drag also the derivatives by B*. */
+    public static RustAnalytical.Status[] compute(RustTles tles, boolean drag, MemorySegment dates, long m, MemorySegment out, int threads) {
+        if (dates.byteSize() < 16 * tles.size * m || out.byteSize() < 48L * (drag ? 7 : 6) * tles.size * m) throw new IllegalArgumentException("buffer too small");
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment status = arena.allocate(JAVA_INT, tles.size);
+            TLES.invokeExact(tles.handle, drag ? 1 : 0, m, dates, out, status, threads);
+            return status(status);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Fills out with the derivatives of position and velocity in TEME by the elements (mean motion, e, i, argument of perigee, node, mean anomaly) that give
+     * the state at each date, like TLEHarvester.getStateJacobianVsBuilderParameters; NaN where Orekit throws. */
+    public static void byElements(RustContext context, RustTles tles, MemorySegment dates, long m, MemorySegment out, int threads) {
+        if (dates.byteSize() < 16 * tles.size * m || out.byteSize() < 288L * tles.size * m) throw new IllegalArgumentException("buffer too small");
+        try { TLE_ELEMENTS.invokeExact(context.handle, tles.handle, m, dates, out, threads); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    private static RustAnalytical.Status[] status(MemorySegment numbers) {
+        return numbers.elements(JAVA_INT).map(s -> RustAnalytical.Status.values()[s.get(JAVA_INT, 0)]).toArray(RustAnalytical.Status[]::new);
     }
 
     /** One orbit for Rust, in 80 bytes. */

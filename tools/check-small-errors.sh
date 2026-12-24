@@ -18,6 +18,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == Matrices ]] && cases=400
+  [[ $test == TleMatrices ]] && cases=100
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -564,7 +565,6 @@ try Walker src/orbits.rs "let (p, v) = k.position_velocity(mu);
         Some((k, [p, v]))" "Some((k, [p, v]))"
 m=src/analytical/partials/mod.rs
 try Matrices $m "tolerance: 1.0e-13, .." "tolerance: 1.0e-11, .."
-try Matrices $m "let a = r / (-r * v2 / mu).plus(2.0);" ""
 try Matrices $m "if date != last {" "if date != last || date == start.date {"
 try Matrices $m "let Some([p, v]) = state(dt) else { (*out, rows) = ([[f64::NAN; N]; 6], [[0.0; N]; 6]); continue };" "let Some([p, v]) = state(dt) else { *out = [[f64::NAN; N]; 6]; continue };"
 try Matrices $m "fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }" "fn over_plain(self, b: f64) -> Self { Self(self.0 / b) }"
@@ -581,6 +581,28 @@ try Matrices $m ".at_least(0.0)" ""
 try Matrices $m "(self.rates[0] + one) * turn" "(self.rates[0] * turn + turn)"
 m=src/analytical/partials/eckstein_hechler.rs
 try Matrices $m "Self { v: self.v * b.v, d: Gradient::combine([self.d, self.v], [b.v, b.d]) }" "Self { v: self.v * b.v, d: self.d * b.v + self.v * b.d }"
-try Matrices $m "d: self.d / (s * 2.0)" "d: self.d * (s * 2.0).inverse()"
+try Matrices $m "d: self.d / (s * 2.0)" "d: self.d / s"
 try Matrices $m "shift.v.v.abs() > 1.0e-12" "shift.v.v.abs() > 1.0e-9"
+m=src/tle/partials/mod.rs
+try TleMatrices $m "let ratio = (n * 60.0).inverse() * XKE;" "let ratio = number(XKE) / (n * 60.0);"
+try TleMatrices $m "Gradient::variable(6, tle.bstar)" "number(tle.bstar)"
+try TleMatrices $m "((a.inverse() * number(MU)).sqrt() / a" "((number(MU) / a).sqrt() / a"
+try TleMatrices $m "perigee.v <= 98.0 { number(20.0) }" "perigee.v <= 98.0 { perigee.plus(-78.0) }"
+try TleMatrices $m "perigee.v < 220.0" "perigee.v < 219.5"
+try TleMatrices $m "slope * psisq.v, 3.5 * slope" "slope * psisq.v, 3.5 * psisq.v * psisq.v * psisq.v.sqrt()"
+try TleMatrices $m "e.v < 1e-6 { number(1e-6) }" "e.v < 1e-6 { e }"
+try TleMatrices $m "tempa - h.d2 * t2 - h.d3 * t3" "tempa - (h.d2 * t2 + h.d3 * t3)"
+try TleMatrices $m "c1 * 12.0 * d3" "c1 * 12.001 * d3"
+try TleMatrices $m "root * (esin / r) * XKE" "root * esin / r * XKE"
+try TleMatrices $m "f.v.abs() < 1e-12" "f.v.abs() < 1e-13"
+m=src/tle/partials/deep.rs
+try TleMatrices $m "beta0.inverse() * (s3 * -0.5)" "s3 * -0.5 / beta0"
+try TleMatrices $m "c.1 * 3.0" "c.1 * 3.0000000001"
+try TleMatrices $m "(2.0 * 1.7891679E-6), base" "1.7891679E-6, base"
+try TleMatrices $m "let g201 = (-e.plus(-0.64)" "let g201 = (-(e.plus(-0.64) * 1.0000001)"
+try TleMatrices $m "d1 * xldot * half_sq" "d1 * half_sq"
+try TleMatrices $m "s.xinc.v.abs() >= 0.2" "s.xinc.v.abs() >= 0.1"
+try TleMatrices $m "-s.xnode * sinis * pinc" "s.xnode * sinis * pinc"
+try TleMatrices $m "t > cur.time || cur.time < 0.0" "t > 0.0 || cur.time < 0.0"
+try TleMatrices $m "omgdot: c.omgdot, d:" "omgdot: number(c.omgdot.v), d:"
 exit $missed

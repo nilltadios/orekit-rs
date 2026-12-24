@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.lang.foreign.*;
 import java.util.*;
+import java.util.function.*;
 import java.util.stream.IntStream;
 import org.hipparchus.linear.RealMatrix;
 import org.orekit.attitudes.FrameAlignedProvider;
@@ -23,8 +24,35 @@ public final class MatricesParity {
     static int orbits = 1200;
     static long failures = 0;
 
-    /** What Orekit gives for one orbit: the start of its propagator, then a matrix for each date, null where it throws. */
-    record Expected(Orbit start, double m2, List<AbsoluteDate> dates, RustAnalytical.Status status, double[][] matrices) { }
+    /** What a harvester answers for some dates, one after the other: a matrix for each, null where it throws, with a last column for every selected parameter. */
+    record Answers(RustAnalytical.Status status, double[][] matrices) {
+        /** Asks as a user would, or without the rest of the propagation. */
+        static Answers of(AbstractAnalyticalPropagator p, List<AbsoluteDate> dates, boolean whole) {
+            Orbit start = p.getInitialState().getOrbit();
+            MatricesHarvester harvester = p.setupMatricesComputation("stm", null, null);
+            RustAnalytical.Status status = RustAnalytical.Status.OK;
+            try { ((AbstractAnalyticalMatricesHarvester) harvester).getGradientConverter().getPropagator(); }
+            catch (OrekitException | OrekitIllegalArgumentException e) { status = AnalyticalParity.reason(e); }
+            double[][] matrices = new double[dates.size()][];
+            for (int j = 0; j < matrices.length; j++) {
+                try {
+                    SpacecraftState s = whole ? p.propagate(dates.get(j))
+                        : new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(dates.get(j), start.getPVCoordinates()), start.getFrame(), start.getMu()));
+                    @SuppressWarnings("unchecked")
+                    double[] stm = whole ? null : ((AdditionalDataProvider<double[]>) harvester).getAdditionalData(s);
+                    RealMatrix a = whole ? harvester.getStateTransitionMatrix(s) : null, b = harvester.getParametersJacobian(s);
+                    int width = 6 + (b == null ? 0 : b.getColumnDimension());
+                    double[] m = new double[6 * width];
+                    for (int k = 0; k < 6; k++) for (int l = 0; l < width; l++) m[width * k + l] = l >= 6 ? b.getEntry(k, l - 6) : whole ? a.getEntry(k, l) : stm[6 * k + l];
+                    matrices[j] = m;
+                } catch (OrekitException | OrekitIllegalArgumentException e) { }
+            }
+            return new Answers(status, matrices);
+        }
+    }
+
+    /** What Orekit gives for one orbit: the start of its propagator, and the matrices. */
+    record Expected(Orbit start, double m2, List<AbsoluteDate> dates, Answers answers) { }
 
     /** For two-body motion any conic. */
     static Orbit conic(SplittableRandom r, AbsoluteDate date) {
@@ -69,33 +97,8 @@ public final class MatricesParity {
             try { p = propagator(theory, orbit, type, m2, r); p.getInitialState().getPVCoordinates(); } catch (OrekitException | OrekitIllegalArgumentException e) { continue; }
             Orbit start = p.getInitialState().getOrbit();
             if (drag) ((BrouwerLyddanePropagator) p).getParametersDrivers().getFirst().setSelected(true);
-            MatricesHarvester harvester = p.setupMatricesComputation("stm", null, null);
             List<AbsoluteDate> dates = dates(date, r);
-            double[][] matrices = new double[DATES][];
-            RustAnalytical.Status status = RustAnalytical.Status.OK;
-            try { ((AbstractAnalyticalMatricesHarvester) harvester).getGradientConverter().getPropagator(); }
-            catch (OrekitException | OrekitIllegalArgumentException e) { status = AnalyticalParity.reason(e); }
-            // some as a user would, the others without the rest of the propagation
-            boolean whole = r.nextInt(8) == 0;
-            for (int j = 0; j < DATES; j++) {
-                try {
-                    SpacecraftState s = whole ? p.propagate(dates.get(j))
-                        : new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(dates.get(j), start.getPVCoordinates()), start.getFrame(), start.getMu()));
-                    @SuppressWarnings("unchecked")
-                    double[] stm = whole ? null : ((AdditionalDataProvider<double[]>) harvester).getAdditionalData(s);
-                    RealMatrix a = whole ? harvester.getStateTransitionMatrix(s) : null, b = harvester.getParametersJacobian(s);
-                    int width = drag ? 7 : 6;
-                    double[] m = new double[6 * width];
-                    for (int k = 0; k < 6; k++) {
-                        for (int l = 0; l < 6; l++) m[width * k + l] = whole ? a.getEntry(k, l) : stm[6 * k + l];
-                        if (drag) m[width * k + 6] = b.getEntry(k, 0);
-                    }
-                    matrices[j] = m;
-                } catch (OrekitException | OrekitIllegalArgumentException e) {
-                    if (theory != Theory.KEPLER) AnalyticalParity.reason(e);
-                }
-            }
-            return new Expected(start, m2, dates, status, matrices);
+            return new Expected(start, m2, dates, Answers.of(p, dates, r.nextInt(8) == 0));
         }
     }
 
@@ -104,63 +107,74 @@ public final class MatricesParity {
         Expected[] java = new Expected[orbits];
         long seed = 100 * theory.ordinal() + 10 * type.ordinal() + (drag ? 1 : 0);
         IntStream.range(0, orbits).parallel().forEach(i -> java[i] = expected(theory, type, drag, 1_000_003 * seed + i));
-        long badStatus = 0, bad = 0, finite = 0, undefined = 0, thrown = 0;
-        Map<RustAnalytical.Status, Integer> reasons = new TreeMap<>();
         String name = theory.toString().toLowerCase().replace('_', '-') + (theory == Theory.KEPLER ? "" : " from " + type.toString().toLowerCase() + " elements") + (drag ? " with M2" : "");
         try (Arena arena = Arena.ofShared()) {
             MemorySegment out = arena.allocate(8L * size * orbits * DATES, 8);
             RustAnalytical.Status[] rust = RustMatrices.compute(theory, FIELD, Arrays.stream(java).map(Expected::start).toList(),
                 Arrays.stream(java).mapToDouble(Expected::m2).toArray(), drag, RustTles.epochs(arena, Arrays.stream(java).flatMap(e -> e.dates.stream()).toList()), DATES, out, 4);
-            for (int i = 0; i < orbits; i++) {
-                Expected want = java[i];
-                reasons.merge(want.status, 1, Integer::sum);
-                if (want.status != rust[i]) { if (badStatus++ == 0) System.out.println("first: " + want.start + " java=" + want.status + " rust=" + rust[i]); continue; }
-                if (want.status != RustAnalytical.Status.OK) continue;
-                for (int j = 0; j < DATES; j++) for (int k = 0; k < size; k++) {
-                    double x = out.getAtIndex(JAVA_DOUBLE, (long) size * (DATES * i + j) + k), y = want.matrices[j] == null ? Double.NaN : want.matrices[j][k];
-                    if (want.matrices[j] == null) thrown++; else if (Double.isNaN(y)) undefined++; else finite++;
-                    if (!MathParity.same(x, y) && bad++ == 0)
-                        System.out.println("first: " + want.start + " after " + want.dates.get(j).durationFrom(want.start.getDate()) + " s, row " + k / width + ", column " + k % width + " java=" + y + " rust=" + x);
-                }
-            }
+            failures += compare(name, width, Arrays.stream(java).map(Expected::answers).toList(), rust, out,
+                (i, j) -> java[i].start + " after " + java[i].dates.get(j).durationFrom(java[i].start.getDate()) + " s");
         }
-        failures += badStatus + bad;
-        System.out.printf("%-4s %s: %s, %,d differ%n", badStatus == 0 ? "PASS" : "FAIL", name, reasons, badStatus);
-        System.out.printf("%-4s %s: %,d derivatives, %,d not a number, %,d thrown on, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, finite, undefined, thrown, bad);
     }
 
-    /** One orbit at many dates, on one thread; Orekit looks for the mean elements again at every date. */
-    static void timing(Theory theory) {
-        int n = 20, m = 100;
-        List<Orbit> starts = new ArrayList<>();
+    /** Prints and counts the differences; {@code what} describes a case and a date. */
+    static long compare(String name, int width, List<Answers> java, RustAnalytical.Status[] rust, MemorySegment out, BiFunction<Integer, Integer, String> what) {
+        long badStatus = 0, bad = 0, finite = 0, undefined = 0, thrown = 0;
+        Map<RustAnalytical.Status, Integer> reasons = new TreeMap<>();
+        int size = 6 * width, dates = java.getFirst().matrices.length;
+        for (int i = 0; i < rust.length; i++) {
+            Answers want = java.get(i);
+            reasons.merge(want.status, 1, Integer::sum);
+            if (want.status != rust[i]) { if (badStatus++ == 0) System.out.println("first: " + what.apply(i, 0) + " java=" + want.status + " rust=" + rust[i]); continue; }
+            if (want.status != RustAnalytical.Status.OK) continue;
+            for (int j = 0; j < dates; j++) for (int k = 0; k < size; k++) {
+                double x = out.getAtIndex(JAVA_DOUBLE, (long) size * (dates * i + j) + k), y = want.matrices[j] == null ? Double.NaN : want.matrices[j][k];
+                if (want.matrices[j] == null) thrown++; else if (Double.isNaN(y)) undefined++; else finite++;
+                if (!MathParity.same(x, y) && bad++ == 0) System.out.println("first: " + what.apply(i, j) + ", row " + k / width + ", column " + k % width + " java=" + y + " rust=" + x);
+            }
+        }
+        System.out.printf("%-4s %s: %s, %,d differ%n", badStatus == 0 ? "PASS" : "FAIL", name, reasons, badStatus);
+        System.out.printf("%-4s %s: %,d derivatives, %,d not a number, %,d thrown on, %,d differ%n", bad == 0 ? "PASS" : "FAIL", name, finite, undefined, thrown, bad);
+        return badStatus + bad;
+    }
+
+    /** Orbits at many dates each, on one thread; Orekit starts from the state again at every date. {@code rust} gets the dates and the place for the matrices. */
+    static void timing(String name, List<? extends AbstractAnalyticalPropagator> propagators, BiConsumer<MemorySegment, MemorySegment> rust) {
+        int n = propagators.size(), m = 100;
         List<AbsoluteDate> dates = new ArrayList<>();
         List<AdditionalDataProvider<double[]>> harvesters = new ArrayList<>();
-        SplittableRandom r = new SplittableRandom(theory.ordinal());
-        for (int i = 0; i < n; i++) {
-            KeplerianOrbit o = new KeplerianOrbit(7.2e6, 0.02 * r.nextDouble(), 0.3 + 0.6 * r.nextDouble(), r.nextDouble(), r.nextDouble(), r.nextDouble(),
-                PositionAngleType.MEAN, AnalyticalParity.FRAME, AbsoluteDate.J2000_EPOCH, FIELD.mu());
+        SplittableRandom r = new SplittableRandom(1);
+        for (AbstractAnalyticalPropagator p : propagators) {
             @SuppressWarnings("unchecked")
-            var harvester = (AdditionalDataProvider<double[]>) propagator(theory, o, PropagationType.OSCULATING, 0, r).setupMatricesComputation("stm", null, null);
+            var harvester = (AdditionalDataProvider<double[]>) p.setupMatricesComputation("stm", null, null);
             harvesters.add(harvester);
-            starts.add(o);
-            for (int j = 0; j < m; j++) dates.add(o.getDate().shiftedBy(1 + 86400 * r.nextDouble()));
+            for (int j = 0; j < m; j++) dates.add(p.getInitialState().getDate().shiftedBy(1 + 86400 * r.nextDouble()));
         }
-        long java = Long.MAX_VALUE, rust = Long.MAX_VALUE;
+        long best = Long.MAX_VALUE, ours = Long.MAX_VALUE;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment epochs = RustTles.epochs(arena, dates), out = arena.allocate(288L * n * m, 8);
             for (int run = 0; run < 5; run++) {
                 long t0 = System.nanoTime();
                 for (int i = 0; i < n * m; i++) {
-                    Orbit o = starts.get(i / m);
+                    Orbit o = propagators.get(i / m).getInitialState().getOrbit();
                     harvesters.get(i / m).getAdditionalData(new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(dates.get(i), o.getPVCoordinates()), o.getFrame(), o.getMu())));
                 }
                 long t1 = System.nanoTime();
-                RustMatrices.compute(theory, FIELD, starts, null, false, epochs, m, out, 1);
-                java = Math.min(java, t1 - t0);
-                rust = Math.min(rust, System.nanoTime() - t1);
+                rust.accept(epochs, out);
+                best = Math.min(best, t1 - t0);
+                ours = Math.min(ours, System.nanoTime() - t1);
             }
         }
-        System.out.printf("%s matrix, 1 thread: java %.2f us, rust %.2f us%n", theory.toString().toLowerCase().replace('_', '-'), java / 1e3 / n / m, rust / 1e3 / n / m);
+        System.out.printf("%s matrix, 1 thread: java %.2f us, rust %.2f us%n", name, best / 1e3 / n / m, ours / 1e3 / n / m);
+    }
+
+    static void timing(Theory theory) {
+        SplittableRandom r = new SplittableRandom(theory.ordinal());
+        List<Orbit> starts = new ArrayList<>();
+        for (int i = 0; i < 20; i++) starts.add(new KeplerianOrbit(7.2e6, 0.01 + 0.02 * r.nextDouble(), 0.3 + 0.6 * r.nextDouble(), r.nextDouble(), r.nextDouble(), r.nextDouble(),
+            PositionAngleType.MEAN, AnalyticalParity.FRAME, AbsoluteDate.J2000_EPOCH, FIELD.mu()));
+        timing(theory.toString().toLowerCase().replace('_', '-'), starts.stream().map(o -> propagator(theory, o, PropagationType.OSCULATING, 0, r)).toList(),
+            (dates, out) -> RustMatrices.compute(theory, FIELD, starts, null, false, dates, 100, out, 1));
     }
 
     public static void main(String[] args) {

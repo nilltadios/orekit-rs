@@ -2424,6 +2424,29 @@ public final class UpstreamFindings {
         System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
     }
 
+    static void tleMatrices() {
+        TimeScale utc = TimeScalesFactory.getUTC();
+        List<TLE> tles;
+        try { tles = Satellites.bundled(utc); } catch (IOException e) { throw new IllegalStateException(e); }
+        for (TLE tle : tles) {
+            TLEPropagator p = TLEPropagator.selectExtrapolator(tle);
+            AbsoluteDate later = tle.getDate().shiftedBy(6000);
+            double height;
+            try { height = p.propagate(later).getPosition().getNorm() / 1000 - 6378; } catch (OrekitException e) { continue; }
+            p.setupMatricesComputation("stm", null, null);
+            try { p.propagate(later); }
+            catch (OrekitException e) { System.out.printf("NEW-4 satellite %d, %.1f revolutions per day, e = %.4f: %.0f km high after 6,000 s, with matrices: %s%n",
+                tle.getSatelliteNumber(), tle.getMeanMotion() * 43200 / Math.PI, tle.getE(), height, e.getMessage()); }
+        }
+        for (double i : new double[] {1e-4, 0}) {
+            TLE tle = new TLE(1, 'U', 2000, 1, "A", 0, 1, AbsoluteDate.J2000_EPOCH, 14.5 * Math.PI / 43200, 0, 0, 2e-3, i, 1, 1, 1, 1, 0, utc);
+            TLEPropagator p = TLEPropagator.selectExtrapolator(tle);
+            MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+            SpacecraftState s = p.propagate(tle.getDate().shiftedBy(6000));
+            System.out.printf("NEW-5 element set with an inclination of %.4f rad: x after 6,000 s %.0f m, dx/dx0 = %f%n", i, s.getPosition().getX(), h.getStateTransitionMatrix(s).getEntry(0, 0));
+        }
+    }
+
     static void modelMatrices() {
         KeplerianOrbit k = orbit(0.02, 1.1, 1, 0.7);
         CartesianOrbit o = new CartesianOrbit(k);
@@ -2536,6 +2559,7 @@ public final class UpstreamFindings {
         rotatingPartials();
         tiles();
         modelMatrices();
+        tleMatrices();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

@@ -64,6 +64,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Attitudes with their rate and acceleration: constant rate, local orbital axes with an offset, spin, towards a ground point, the nadir, the Earth's centre or a body, yaw compensation and steering (also for `LofOffsetPointing`), axes along two of seven directions (`AlignedAndConstrained`), without torque, between those of one or several tables (also of offsets from local axes), and laws that follow each other at events (`AttitudesSequence`) | `src/attitude` | `AttitudeParity` |
 | State transition matrices with all these forces, in Cartesian coordinates or elements; derivatives for the central attraction, drag and reflection coefficients and thrusts | `src/propagation/partials` | `PartialsParity` |
 | State transition matrices of two-body motion, Brouwer-Lyddane (also derivatives by M2) and Eckstein-Hechler | `src/analytical/partials` | `MatricesParity` |
+| The same for two-line elements, with derivatives by B*, and by the elements | `src/tle/partials` | `TleMatricesParity` |
 | Covariances: propagated with these matrices, converted between elements, position angles and local orbital frames | `src/covariance.rs` | `PartialsParity` |
 | Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 | `src/collision.rs` | `CollisionParity` |
 | Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, the square of J2, Moon and Sun, sunlight, drag | `src/dsst` | `MeanElementsParity` |
@@ -87,7 +88,7 @@ Manoeuvres in the analytical models are missing. Those with matrices or in orbit
 The less common forces have no derivatives, so that they work neither with matrices nor in orbit determination, and not together with detectors; what starts an engine cannot depend on other satellites. The effect of a small impulse is for orbits given by position and velocity. States are always propagated in GCRF, so that inertial forces in the Earth-fixed frame are given as accelerations only.
 Optimal control is Cartesian, in GCRF, by Dormand-Prince 8(5,3) steps, with the attraction of other bodies and J2 as the only forces besides the central attraction and the thrust; inertial forces and
 propagation around no body are missing. It copies the errors of Orekit in the Hamiltonian, two costs and the search (F156 to F162). Corrected Lambert transfers have no manoeuvres.
-In Java, matrices of orbit models are computed from the start for every date, here once per orbit. They are for orbits that begin at the state given, as in Orekit (see NEW-1 to NEW-3 in `docs/UPSTREAM-FINDINGS.md`).
+In Java, matrices of orbit models are computed from the start for every date, here once per orbit. They are for orbits that begin at the state given, as in Orekit (see NEW-1 to NEW-5 in `docs/UPSTREAM-FINDINGS.md`).
 Matrices always start from the identity, for at most 16 parameters; those with the mass (7x7), and derivatives for the dates and
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
 good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
@@ -207,7 +208,8 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | Numerical, gravity 36x36, 32 satellites, 10 stations and umbra, `fast`; `exact` | 9.6 ms | 2.8; 14.3 ms | 3.4; 0.7 |
 | Brouwer-Lyddane, 1 thread | 3030 ns/point | 405 ns/point | 7.5 |
 | Eckstein-Hechler, 1 thread | 2070 ns/point | 288 ns/point | 7.2 |
-| Matrix of two-body motion; Brouwer-Lyddane; Eckstein-Hechler, 100 dates per orbit, 1 thread | 6.7; 533; 184 us | 0.63; 1.9; 3.3 us | 11; 280; 56 |
+| Matrix of two-body motion; Brouwer-Lyddane; Eckstein-Hechler, 100 dates per orbit, 1 thread | 9.6; 829; 339 us | 0.65; 1.8; 3.3 us | 15; 460; 100 |
+| Matrix of SGP4 in a low orbit; SDP4, geostationary, 100 dates per orbit, 1 thread | 324; 650 us | 0.88; 1.3 us | 370; 510 |
 | Keplerian orbits, 1 thread | 401 ns/point | 118 ns/point | 3.4 |
 | NRLMSISE-00 density, 1 thread | 15.7 us | 3.8 us | 4.1 |
 | JB2008 density at 450 km, 1 thread | 24.0 us | 10.2 us | 2.3 |

@@ -43,7 +43,7 @@ F163 and F164 are about lines of constant azimuth, F165 and F167 about frames: t
 F168 to F175 are about the circular restricted three-body problem: the port copies all but F175, which concerns matrices it does not have.
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
-NEW-1 to NEW-3 are about state transition matrices of orbit models: the port copies NEW-2 and NEW-3, and always starts from the identity (NEW-1).
+NEW-1 to NEW-5 are about state transition matrices of orbit models: the port copies NEW-2 to NEW-5, and always starts from the identity (NEW-1).
 
 ## Affects results
 
@@ -57,6 +57,14 @@ an orbit at 830 km with an eccentricity of 0.02, the derivatives of the position
 and 4 % (Eckstein-Hechler) of the largest one; for a propagator made from osculating elements it is 1e-9. The gradient converters
 take the initial orbit for an osculating one in both cases. They then look for mean elements that nobody needs, which can fail: of 200 mean orbits with
 an inclination below 0.5 degrees, all can be propagated, and 7 of them no longer when matrices are asked for.
+
+**NEW-4. Some two-line elements can be propagated, but not with a state transition matrix.** Of the 29 satellites in Orekit's own test resources
+(`SatCode-entry`) this happens for three far from the ground: 23333 with "too large eccentricity for propagation model", 25954 and 28626 (geostationary)
+with "unable to compute TLE mean parameters after 101 iterations". `TLEGradientConverter` does not use the elements that the propagator has. It looks for
+elements that give the state at the epoch.
+
+**NEW-5. The state transition matrix of two-line elements with an inclination of 0 is not a number.** With 14.5 revolutions per day the position after 6,000 s is
+the same to a metre for inclinations of 0.0001 rad and 0, but the derivative of x by x at the start is -0.652540 for the first and NaN for the second, without an error.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along
