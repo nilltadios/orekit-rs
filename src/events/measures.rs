@@ -163,10 +163,11 @@ impl Measure {
             }
             Self::Night { station, sun, dusk, air } => dusk - seen(s.station(station).elevation(s.object(sun, Frame::Own)), air),
             Self::Eclipse { light, radius, by, body, umbra, margin } => {
-                let a = Sunlight::hidden(body, *radius, s.position(*by), s.object(light, *by));
-                // Orekit refuses points inside the body
+                let p = s.position(*by);
+                let a = Sunlight::hidden(body, *radius, p, s.object(light, *by));
+                // Orekit refuses points inside the body and those that are not numbers
                 let g = (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin;
-                if g.is_nan() { s.fail() } else { g }
+                if g.is_nan() || p.x.is_nan() { s.fail() } else { g }
             }
             Self::Cylinder { sun, radius } => {
                 let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.at.p);

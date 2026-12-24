@@ -76,6 +76,8 @@ pub struct Flight {
     given: Option<Start>,
     /// Small changes that are added to the motion, one after the other, if this is one of Orekit's `AdapterPropagator`s.
     effects: Option<Vec<SmallEffect>>,
+    /// Whether there is no state at the start of the flight without them. Orekit begins there for each state, so it gives none at all.
+    stuck: bool,
     /// Where the next propagation starts.
     pub start: Epoch,
 }
@@ -86,7 +88,7 @@ pub(crate) struct Placed { pub state: State, pub facing: Option<(Vector3, Vector
 impl Flight {
     /// From an osculating orbit; not for two-line elements and navigation satellites.
     pub fn new(theory: Theory, state: &State) -> Result<Self, Rejected> {
-        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, effects: None, start: state.date };
+        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, effects: None, stuck: false, start: state.date };
         flight.reset_initial(state, None)?;
         Ok(flight)
     }
@@ -102,7 +104,7 @@ impl Flight {
         Self::whole(Theory::Navigation(Box::new(satellite), frame), mass, start)
     }
 
-    fn whole(theory: Theory, mass: f64, start: Epoch) -> Self { Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, effects: None, start } }
+    fn whole(theory: Theory, mass: f64, start: Epoch) -> Self { Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, effects: None, stuck: false, start } }
 
     /// Copies of flights one after the other, each with the first and the last date of its use, as in Orekit's `AggregateBoundedPropagator`: a flight is used
     /// from its first date up to that of the next one, also after its last date, and the earliest one also before. Of two with the same first date the later in
@@ -120,7 +122,7 @@ impl Flight {
 
     /// The same flight with small effects, as Orekit's `AdapterPropagator`. New states go to the flight without them, so the effects come on top
     /// of a state that already has them, as in Orekit (finding NEW-13).
-    pub fn with_effects(self, effects: Vec<SmallEffect>) -> Self { Self { start: self.initial_date(), effects: Some(effects), ..self } }
+    pub fn with_effects(self, effects: Vec<SmallEffect>) -> Self { Self { start: self.initial_date(), effects: Some(effects), stuck: self.starts_nowhere(), ..self } }
 
     /// The date of the initial state.
     fn initial_date(&self) -> Epoch {
@@ -131,6 +133,12 @@ impl Flight {
             (_, Theory::Joined(parts)) => parts.first.initial_date(),
             _ => self.start,
         }
+    }
+
+    /// Only the models that can refuse an orbit can lack the state at the start.
+    fn starts_nowhere(&self) -> bool {
+        let refuses = matches!(self.theory, Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_));
+        refuses && self.undisturbed(self.initial_date(), &mut ResonanceCursor::default(), &|_| unreachable!()).is_none()
     }
 
     /// Whether the states are in TEME.
@@ -151,6 +159,12 @@ impl Flight {
 
     /// Starts anew from an osculating state and forgets all changes, unless the orbit is refused. `earth` is needed by navigation satellites only.
     pub fn reset_initial(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Rejected> {
+        let done = self.begin_at(state, earth);
+        if self.effects.is_some() { self.stuck = self.starts_nowhere(); }
+        done
+    }
+
+    fn begin_at(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Rejected> {
         let State { date, ref orbit, mass } = *state;
         let start = self.start;
         let given = |orbit: &Orbit| Some(Start { date, position: orbit.position, velocity: orbit.velocity, mu: orbit.mu });
@@ -202,6 +216,7 @@ impl Flight {
             Theory::Joined(_) => return Err(Rejected::Fixed),
         };
         self.legs.change(date, Leg { path, mass }, forward);
+        if self.stuck { self.stuck = self.starts_nowhere(); }
         Ok(())
     }
 
@@ -229,6 +244,7 @@ impl Flight {
         // the cursor holds for one satellite only
         let plain = if let Theory::Joined(parts) = &self.theory { parts.at(date).at(date, &mut ResonanceCursor::default(), to_inertial) } else { self.undisturbed(date, cursor, to_inertial) }?;
         let Some(effects) = &self.effects else { return Some(Placed { state: plain, facing: None }) };
+        if self.stuck { return None; }
         let state = effects.iter().try_fold(plain, |s, e| e.apply(&s))?;
         Some(Placed { state, facing: Some((plain.orbit.position, plain.orbit.velocity)) })
     }

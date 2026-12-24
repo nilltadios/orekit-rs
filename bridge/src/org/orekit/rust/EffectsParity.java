@@ -50,11 +50,12 @@ public final class EffectsParity {
     /** An effect at a state on the way, or at one of an orbit like it. */
     static Both effect(SplittableRandom r, Pair s, AbsoluteDate d, boolean calm, Count n) {
         SpacecraftState at = calm ? null : StateChangeParity.state(r, s, d, s.java().getFrame());
-        if (at == null) at = s.java().basicPropagate(d);
+        // a model that does not reach the date
+        if (at == null) try { at = s.java().basicPropagate(d); } catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; at = s.java().basicPropagate(d = s.start()); }
         SmallImpulse impulse = impulse(r, at, calm);
         int how = r.nextInt(4);
         boolean before = r.nextInt(3) == 0;
-        double mu = r.nextBoolean() ? StateChangeParity.MU : Constants.WGS84_EARTH_MU, j2 = r.nextInt(8) == 0 ? -1e-3 * r.nextDouble() : -StateChangeParity.C[0];
+        double mu = r.nextBoolean() ? StateChangeParity.MU : Constants.WGS84_EARTH_MU, j2 = r.nextInt(4) == 0 ? -Math.pow(10, -4 + 4 * r.nextDouble()) : -StateChangeParity.C[0];
         Orbit with = how == 2 ? orbit(r, at) : null;
         SmallEffect rust = how < 2 ? impulse : new Drift(at, how == 2 ? null : impulse, with, before, StateChangeParity.RADIUS, mu, j2);
         AdapterPropagator.DifferentialEffect java = null;
@@ -187,7 +188,7 @@ public final class EffectsParity {
         for (int turn = 0; turn < 40; turn++) try (Arena arena = Arena.ofConfined()) {
             SplittableRandom r = new SplittableRandom(turn % 10);
             GNSSOrbitalElements<?> message = model.ordinal() < 4 ? null : GnssParity.random(0, false);
-            Pair s = StateChangeParity.pair(ctx, model, r, message, utc);
+            Pair s = StateChangeParity.pair(ctx, model, r, message, utc, EventParity.epoch, true);
             AbsoluteDate middle = s.start().shiftedBy(43200);
             RustFlights rust;
             AbstractAnalyticalPropagator java;
@@ -218,7 +219,7 @@ public final class EffectsParity {
             if (turn > 9) { best[0] = Math.min(best[0], (t1 - t0) / 1e3 / m); best[1] = Math.min(best[1], (t2 - t1) / 1e3 / m); }
             rust.close();
             s.rust().close();
-        } catch (OrekitException | OrekitIllegalArgumentException e) { } // an orbit that the model does not take
+        } catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; } // an orbit that the model does not take
         System.out.printf("INFO %s %s: a state %.3f us, Orekit %.3f us (%.1fx)%n", kind, model, best[0], best[1], best[1] / best[0]);
     }
 
@@ -261,7 +262,24 @@ public final class EffectsParity {
                     Maker maker = (m, near) -> StateChangeParity.pair(ctx, m, r, m == Model.NAVIGATION ? ImpulseParity.near(r.nextInt(1000), 0) : null, utc, near, true);
                     ImpulseParity.one(t, model, r, model == Model.NAVIGATION ? ImpulseParity.near(i, series) : null, utc, n, "case " + i, (s, story) -> {
                         List<AbsoluteDate> dates = new ArrayList<>(List.of(s.start()));
-                        return kind == Kind.EFFECTS ? adapted(r, s, dates, story, true, made) : joined(r, s, maker, dates, story, made);
+                        // an adapter starts at the initial state again, wherever the satellite has gone
+                        if (r.nextInt(3) == 0) {
+                            AbsoluteDate to = s.start().shiftedBy(20000 * (r.nextDouble() - 0.5));
+                            try { s.java().propagate(to); } catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; }
+                            s.rust().run(new RustEvents.Scene(ctx, EventParity.earth, planets), List.of(List.of()), null, List.of(to), false, 1);
+                        }
+                        if (kind == Kind.JOINED) return joined(r, s, maker, dates, story, made);
+                        Pair with = adapted(r, s, dates, story, true, made);
+                        // a new initial state goes to the satellite without effects, so the next propagation starts where it would have without that
+                        if (with != null && r.nextInt(3) == 0) {
+                            SpacecraftState state = StateChangeParity.state(r, with, with.start().shiftedBy(10000 * (r.nextDouble() - 0.5)), with.java().getFrame());
+                            boolean accepted = true;
+                            try { with.java().resetInitialState(state); } catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; accepted = false; }
+                            var status = with.rust().reset(ctx, new int[] {0}, new How[] {How.INITIAL}, List.of(state))[0];
+                            story.append("\n  INITIAL ").append(accepted ? "" : "refused ").append(state.getDate().durationFrom(with.start())).append(" s ").append(StateChangeParity.told(state));
+                            if (accepted != (status == RustAnalytical.Status.OK)) bad(made, story + "\n  rust: " + status);
+                        }
+                        return with;
                     });
                 }, (i, e) -> ImpulseParity.bad(n, "case " + i + ": " + e));
                 long wrong = n.bad.sum() + made.bad;

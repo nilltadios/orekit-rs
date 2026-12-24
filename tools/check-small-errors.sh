@@ -24,7 +24,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == StateChange ]] && cases=1000
   [[ $test == Impulse ]] && cases=100
   # only an attitude of the impulse itself on an orbit made from a position and velocity shows it
-  [[ $test == Impulse && $2 == *"shifted(0.0)"* ]] && cases=600
+  [[ $test == Impulse && $2 =~ shifted\(0.0\)|facing|"if to =="|angle\(kind\) ]] && cases=1500
   [[ $test == Effects ]] && cases=300
   [[ $test == FlightMatrices ]] && cases=150
   [[ $test == RelativeMotion ]] && cases=4000
@@ -700,7 +700,7 @@ try Impulse $m "Self { p: from_elements, " "Self { p, "
 try Impulse $m "(from_elements != p).then_some(p)" "None"
 try Impulse $m "flight.start = end.date;" ""
 try Impulse $m "action == Action::Stop && self.watches[event].effect.is_some()" "self.watches[event].effect.is_some()"
-try Impulse $m "            from = date;" "            from = date.shifted(0.001);"
+try Impulse $m "from = self.change(last, effect).ok_or(Lost(date))?;" "from = self.change(last, effect).ok_or(Lost(date))?.shifted(0.001);"
 m=src/analytical/flight.rs
 try Impulse $m "values[i] = normalize_angle(values[i], self.values[i]);" ""
 try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" ""

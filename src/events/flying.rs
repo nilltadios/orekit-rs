@@ -9,7 +9,7 @@ use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
 use crate::math::Vector3;
 use crate::orbits::{Keplerian, Orbit};
-use crate::propagation::events::{walk, At, EventState, Lost, Track};
+use crate::propagation::events::{walk, At, EventState, Lost, Occurrence, Track};
 use crate::propagation::{Action, Cost, Event, Variables, G0};
 use crate::time::Epoch;
 use crate::tle::ResonanceCursor;
@@ -21,7 +21,8 @@ use std::ops::Range;
 pub enum Effect {
     /// The satellite goes on from the state it has, which the models still take as a new one (`RESET_DERIVATIVES`).
     Restart,
-    /// Adds to the position (m), velocity (m/s) and mass (kg), in the inertial frame.
+    /// Adds to the position (m), velocity (m/s) and mass (kg), in the inertial frame. Where a shifted detector does not keep the date, this
+    /// starts from the state at the date that it tells, and the propagation goes on from there, as in Orekit.
     Add { position: Vector3, velocity: Vector3, mass: f64 },
     /// Changes the velocity by `delta_v` (m/s) in the satellite frame (`ImpulseManeuver`), which a propagation backwards undoes. The
     /// satellite is turned as [`Scene::attitude`] says, unless the impulse has its own `attitude`.
@@ -47,6 +48,7 @@ struct Course<'a> {
     watches: &'a [Watch],
     live: Vec<Live<'a>>,
     forward: bool,
+    to: Epoch,
     cursor: ResonanceCursor,
     recent: [Option<Instant>; 4],
     rough_skies: [Option<Sky>; 4],
@@ -82,15 +84,16 @@ impl<'a> Course<'a> {
         }
     }
 
-    /// Changes the state at an event that has just occurred.
-    fn change(&mut self, date: Epoch, effect: &Effect) -> Option<()> {
+    /// Changes the state at an event that has just occurred, and returns the date from which it holds.
+    fn change(&mut self, &Occurrence { event, t: date, increasing }: &Occurrence<Epoch>, effect: &Effect) -> Option<Epoch> {
         let k = self.instant(date);
-        let old = self.recent[k].as_ref()?.state?;
+        let mut old = self.recent[k].as_ref()?.state?;
+        if let Effect::Add { .. } = effect { old = self.live[event].told_state(old, increasing)?; }
         let new = effect.applied(&old, &self.look(k, false), self.forward)?;
         self.flight.reset_from(&new, self.forward, Some(self.scene.earth)).ok()?;
         self.recent = [const { None }; 4];
         for l in &mut self.live { l.restart(); }
-        Some(())
+        Some(new.date)
     }
 }
 
@@ -158,7 +161,7 @@ impl Track for Course<'_> {
     }
     fn max_check(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
         let interval = &self.watches[event].detector.interval;
-        Some(interval.constant().unwrap_or_else(|| { let k = self.instant(at.0); interval.at(&self.look(k, false), self.forward) }))
+        Some(interval.constant().unwrap_or_else(|| { let k = self.instant(at.0); interval.at(&self.look(k, false), self.to >= at.0) }))
     }
     fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
         let (date, increasing) = self.live[event].told(at.0, increasing);
@@ -183,7 +186,7 @@ pub fn fly(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, watches: &
     let from = from.unwrap_or(flight.start);
     check(flight, watches).map_err(|_| from)?;
     let forward = to >= from;
-    let mut course = Course { flight, scene, rough, watches, live: Vec::new(), forward, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
+    let mut course = Course { flight, scene, rough, watches, live: Vec::new(), forward, to, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
         rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), number };
     let k = course.instant(from);
     course.live = watches.iter().map(|w| Live::new(&w.detector.measure, forward, Some(&course.look(k, false)))).collect();
@@ -215,8 +218,8 @@ impl Course<'_> {
                 return Ok(date);
             }
             // after a failure to get here the state is not the one of Orekit
-            if let (None, Some(effect)) = (self.broken.get(), &watches[last.event].effect) { self.change(date, effect).ok_or(Lost(date))?; } else { return Err(Lost(date)); }
-            from = date;
+            let (None, Some(effect)) = (self.broken.get(), &watches[last.event].effect) else { return Err(Lost(date)) };
+            from = self.change(last, effect).ok_or(Lost(date))?;
         }
         Err(Lost(from))
     }

@@ -1,6 +1,7 @@
 //! Detectors at work: measures together with what they remember during one propagation.
 use super::scene::{Place, Sky, View};
 use super::{Interval, Measure, Turn};
+use crate::analytical::flight::State;
 use crate::math::{fast, roots, Vector3};
 use crate::orbits::{cartesian, Elements};
 use crate::time::Epoch;
@@ -187,14 +188,31 @@ impl<'a> Live<'a> {
 
     /// The date and direction that the handler of the innermost filtered detector is told.
     pub fn told(&self, date: Epoch, increasing: bool) -> (Epoch, bool) {
-        let (date, increasing) = match (self.measure, &self.memory) {
-            (Measure::Slope { increasing, .. }, _) => (date, *increasing),
-            (Measure::Enabled { .. }, Memory::Enabled(history, _)) => (date, (history.current() == Shape::Same) == increasing),
-            (Measure::Shifted { increasing: up, decreasing: down, keep_date, .. }, _) =>
-                (if *keep_date { date } else { date.shifted(if increasing { -up } else { -down }) }, increasing),
-            _ => return (date, increasing),
-        };
-        self.parts.first().map_or((date, increasing), |p| p.told(date, increasing))
+        let (dt, increasing) = self.passed_on(increasing);
+        let date = dt.map_or(date, |dt| date.shifted(dt));
+        self.inner().map_or((date, increasing), |p| p.told(date, increasing))
+    }
+
+    /// The state from which that handler makes a new one. If the date is shifted, so is the state, and the propagation goes on from there.
+    pub fn told_state(&self, state: State, increasing: bool) -> Option<State> {
+        let (dt, increasing) = self.passed_on(increasing);
+        let state = match dt { Some(dt) => State { date: state.date.shifted(dt), orbit: state.orbit.shifted(dt)?, ..state }, None => state };
+        self.inner().map_or(Some(state), |p| p.told_state(state, increasing))
+    }
+
+    /// The detector whose handler is asked by the one of this filter.
+    fn inner(&self) -> Option<&Self> {
+        matches!(self.measure, Measure::Slope { .. } | Measure::Enabled { .. } | Measure::Shifted { .. }).then(|| self.parts.first()).flatten()
+    }
+
+    /// By how much a filter shifts the state for the handler of its detector, and the direction it gives.
+    fn passed_on(&self, increasing: bool) -> (Option<f64>, bool) {
+        match (self.measure, &self.memory) {
+            (Measure::Slope { increasing, .. }, _) => (None, *increasing),
+            (Measure::Enabled { .. }, Memory::Enabled(history, _)) => (None, (history.current() == Shape::Same) == increasing),
+            (Measure::Shifted { increasing: up, decreasing: down, keep_date: false, .. }, _) => (Some(if increasing { -up } else { -down }), increasing),
+            _ => (None, increasing),
+        }
     }
 }
 

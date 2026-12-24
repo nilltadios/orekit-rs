@@ -71,7 +71,9 @@ public final class FlightMatricesParity {
         s.java().addEventDetector(new ImpulseManeuver(new DateDetector(d).withDetectionSettings(new EventDetectionSettings(600, 1e-9, 100)), law, dv, isp));
         boolean arrived = true;
         try { s.java().propagate(from, to); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) {
-            if (ImpulseParity.attitude(ImpulseParity.cause(e))) throw new NoAttitude();
+            // an early harvester computes its matrices on the way, and where it cannot, Orekit does not get further
+            boolean harvester = Stream.of(e.getStackTrace()).anyMatch(x -> x.getClassName().contains("MatricesHarvester"));
+            if (harvester || ImpulseParity.attitude(ImpulseParity.cause(e))) throw new NoAttitude();
             if (EventParity.ONE >= 0) e.printStackTrace();
             arrived = false;
         }
@@ -100,9 +102,11 @@ public final class FlightMatricesParity {
             // a harvester that is made before the changes gives the same, but for the date it was asked for last
             MatricesHarvester harvester = r.nextBoolean() ? p.setupMatricesComputation("early", null, null) : null;
             boolean early = harvester != null, whole = r.nextInt(4) == 0;
-            for (int k = r.nextInt(5); k > 0; k--) if (!change(ctx, r, s, changed, story, n)) {
+            for (int k = r.nextInt(5); k > 0; k--) {
+                boolean same = change(ctx, r, s, changed, story, n);
                 // the search for new elements of a navigation satellite may end without any, which only StateChangeParity.strict refuses
                 if (late && Double.isNaN(place(rust, ctx, arena, s.start()))) { synchronized (n) { n.stuck++; } return null; }
+                if (same) continue;
                 // after a new initial state that was refused, a harvester has no model, and Orekit cannot propagate any more
                 if (early && !converts(harvester)) { synchronized (n) { n.stuck++; } return null; }
                 return new Case(null, null, null, null, story + "\n  only one side can do the last change");
@@ -111,7 +115,13 @@ public final class FlightMatricesParity {
             if (!early) harvester = p.setupMatricesComputation("stm", null, null); else synchronized (n) { n.early++; }
             AbsoluteDate start = p.getBaseInitialState().getDate(), from = changed.getLast();
             for (int j = 0; j < DATES; j++) dates.add(switch (r.nextInt(5)) { case 0 -> changed.get(r.nextInt(changed.size())); case 1 -> start; default -> start.shiftedBy((r.nextInt(4) == 0 ? 3e6 : 1e5) * (r.nextDouble() - 0.5)); });
-            if (early) dates.set(0, start.shiftedBy(1234.5));
+            if (early) {
+                // it still has the matrix of the date for which it was asked last, so this starts from another one that it can compute
+                MatricesHarvester used = harvester;
+                AbsoluteDate first = IntStream.rangeClosed(1, 20).mapToObj(k -> start.shiftedBy(1234.5 * k)).filter(d -> computes(p, used, d)).findFirst().orElse(null);
+                if (first == null) { synchronized (n) { n.stuck++; } return null; }
+                dates.set(0, first);
+            }
             Answers java = answers(p, harvester, early ? "early" : "stm", dates, whole ? from : null);
             // a propagation asks at its start and at its end
             List<AbsoluteDate> asked = new ArrayList<>();
@@ -133,6 +143,18 @@ public final class FlightMatricesParity {
     static boolean converts(MatricesHarvester h) {
         try { ((AbstractAnalyticalMatricesHarvester) h).getGradientConverter().getPropagator(); return true; }
         catch (OrekitException | OrekitIllegalArgumentException | MathIllegalArgumentException e) { return false; }
+    }
+
+    /** Whether a harvester has a matrix for a date, or finds out here that it has no model. */
+    static boolean computes(AbstractAnalyticalPropagator p, MatricesHarvester h, AbsoluteDate d) {
+        try { matrix(p, h, d); return true; }
+        catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return !converts(h); }
+    }
+
+    static double[] matrix(AbstractAnalyticalPropagator p, MatricesHarvester h, AbsoluteDate d) {
+        Orbit start = p.getBaseInitialState().getOrbit();
+        @SuppressWarnings("unchecked") var provider = (AdditionalDataProvider<double[]>) h;
+        return provider.getAdditionalData(new SpacecraftState(new CartesianOrbit(new TimeStampedPVCoordinates(d, start.getPVCoordinates()), start.getFrame(), start.getMu())));
     }
 
     /** Where the column of each selected parameter is: Orekit sorts them by name. */
