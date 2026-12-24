@@ -220,6 +220,11 @@ public final class TessellationParity {
             if (i % 7 == 6) zone = new SphericalPolygonsSet(tolerance, away(center, size, 0), away(center, 0.1 * size, 1.5), away(center, size, 3), away(center, 0.1 * size, 4.7));
             Both aiming = aimings.get(r.nextInt(aimings.size()));
             if (i % 6 == 5) { S2Point cap = zone.getEnclosingCap().getCenter(); aiming = new Both("diverted", new DivertedSingularityAiming(zone), i % 12 == 5 ? Aiming.diverted(cap) : Aiming.diverted(zone)); }
+            // refused where the user has no direction
+            if (aiming.orekit instanceof Swirl swirl && swirl.singular.size() > 2 && i % 4 == 0) {
+                GeodeticPoint none = swirl.singular.getLast();
+                zone = new SphericalPolygonsSet(tolerance, star(r, new S2Point(none.getLongitude(), 0.5 * Math.PI - none.getLatitude()), size, 6, 0.3));
+            }
             double width = 6.4e6 * size * (0.05 + 0.5 * r.nextDouble()), length = 6.4e6 * size * (0.05 + 0.5 * r.nextDouble());
             double w = i % 2 == 0 ? 0 : 0.3 * width * (r.nextDouble() - 0.3), l = i % 2 == 0 ? 0 : 0.3 * length * (r.nextDouble() - 0.3);
             jobs.add(new Job(aiming, zone, 1 + r.nextInt(5), width, length, w, l, r.nextBoolean(), r.nextBoolean(), i % 4 == 3));
