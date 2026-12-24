@@ -76,6 +76,7 @@ public final class MeanElementsParity {
             var bodies = EnumSet.noneOf(RustEphemeris.Body.class);
             if (has(name, "Moon")) bodies.add(RustEphemeris.Body.MOON);
             if (has(name, "Sun")) bodies.add(RustEphemeris.Body.SUN);
+            if (name.contains("planets")) bodies.addAll(EnumSet.of(RustEphemeris.Body.MERCURY, RustEphemeris.Body.VENUS, RustEphemeris.Body.MARS, RustEphemeris.Body.JUPITER, RustEphemeris.Body.SATURN, RustEphemeris.Body.URANUS, RustEphemeris.Body.NEPTUNE));
             return bodies;
         }
 
@@ -86,7 +87,7 @@ public final class MeanElementsParity {
             if (has(name, "zonal")) list.add(new DSSTZonal(body, field));
             if (has(name, "tesseral")) list.add(new DSSTTesseral(body, RATE, field));
             if (has(name, "J2")) list.add(new DSSTJ2SquaredClosedForm(new ZeisModel(), field));
-            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(b == RustEphemeris.Body.SUN ? CelestialBodyFactory.getSun() : CelestialBodyFactory.getMoon(), MU));
+            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(CelestialBodyFactory.getBody(b.name().charAt(0) + b.name().substring(1).toLowerCase()), MU));
             if (job.area() != 0) list.add(new DSSTSolarRadiationPressure(job.reflection(), job.area(), CelestialBodyFactory.getSun(), earth, MU));
             if (job.dragArea() != 0) list.add(new DSSTAtmosphericDrag(name.startsWith("NRL") ? msis : harris, job.dragCoefficient(), job.dragArea(), MU));
             return list;

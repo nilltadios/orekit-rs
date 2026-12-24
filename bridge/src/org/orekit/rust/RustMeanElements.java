@@ -13,8 +13,9 @@ import static java.lang.foreign.ValueLayout.*;
 /** Semi-analytical propagation of mean elements in GCRF: the counterpart of {@code DSSTPropagator}. */
 public final class RustMeanElements {
     private static final MethodHandle RATES = Native.bind("orekit_rs_mean_rates", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final MethodHandle PARTIALS = Native.bind("orekit_rs_mean_partials", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle PARTIALS = Native.bind("orekit_rs_mean_partials", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle PROPAGATE_PARTIALS = Native.bind("orekit_rs_propagate_mean_partials", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle CONVERT = Native.bind("orekit_rs_convert_mean", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS));
     private static final int JOB = 32 + 25 * 8;
 
@@ -95,13 +96,53 @@ public final class RustMeanElements {
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    /** Derivatives of the rates with the central attraction, and then of the short-period terms, for one state after the other, by rows. Forces on the surface are left out. */
-    public static double[][][] partials(RustContext c, Settings set, List<Job> jobs, List<Mean> at) {
-        int n = at.size();
+    /** Number of a parameter by the name of its driver in Orekit, or null if there is none. */
+    static Integer parameter(String name) {
+        for (var b : RustEphemeris.Body.values()) if (name.equalsIgnoreCase(b + " attraction coefficient")) return -10 - b.ordinal();
+        return switch (name) {
+            case "central attraction coefficient" -> 0;
+            case "drag coefficient" -> 1;
+            case "reflection coefficient" -> 2;
+            case "global drag factor" -> -2;
+            case "global radiation factor" -> -3;
+            default -> null;
+        };
+    }
+
+    static MemorySegment parameters(Arena arena, List<String> names) { return arena.allocateFrom(JAVA_INT, names.stream().mapToInt(n -> parameter(n)).toArray()); }
+
+    /** 36 values by rows and 6 for each parameter as a matrix with a row for each element, first with the columns of the elements. */
+    static double[][] matrix(MemorySegment all, long index, int parameters) {
+        long at = index * (36 + 6 * parameters);
+        return IntStream.range(0, 6).mapToObj(i -> IntStream.range(0, 6 + parameters).mapToDouble(k -> all.getAtIndex(JAVA_DOUBLE, at + (k < 6 ? 6 * i + k : 6 * k + i))).toArray()).toArray(double[][]::new);
+    }
+
+    /**
+     * Derivatives of the rates with the central attraction, and then of the short-period terms, for one state after the other: a row for each element, with columns for the mean elements
+     * and then the parameters, which are given by the names of their drivers in Orekit.
+     */
+    public static double[][][] partials(RustContext c, Settings set, List<Job> jobs, List<Mean> at, List<String> parameters) {
+        int n = at.size(), count = parameters.size();
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = arena.allocate(576L * n, 8);
-            PARTIALS.invokeExact(c.handle, set.write(arena), (long) n, writeJobs(arena, jobs), write(arena, at), out);
-            return IntStream.range(0, 2 * n).mapToObj(i -> IntStream.range(0, 6).mapToObj(j -> out.asSlice(288L * i + 48L * j, 48).toArray(JAVA_DOUBLE)).toArray(double[][]::new)).toArray(double[][][]::new);
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 2L * n * (36 + 6 * count));
+            long code = (long) PARTIALS.invokeExact(c.handle, set.write(arena), (long) n, writeJobs(arena, jobs), write(arena, at), (long) count, parameters(arena, parameters), out);
+            if (code != 0) throw new IllegalArgumentException("parameters " + parameters);
+            return IntStream.range(0, 2 * n).mapToObj(i -> matrix(out, i, count)).toArray(double[][][]::new);
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /** Mean elements, and their derivatives with respect to those at the start and to the parameters, at the end and, by satellite and date, between. */
+    public record Changes(Result result, double[][][] last, double[][][][] sampled) { }
+
+    /** As {@link #propagate} to mean elements, with derivatives. */
+    public static Changes propagate(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates, List<String> parameters) {
+        int n = jobs.size(), m = dates.size(), count = parameters.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment all = writeJobs(arena, jobs), out = arena.allocate(56L * n * m, 8), last = arena.allocate(JAVA_DOUBLE, (long) n * (36 + 6 * count)), partials = arena.allocate(JAVA_DOUBLE, (long) n * m * (36 + 6 * count));
+            long failed = (long) PROPAGATE_PARTIALS.invokeExact(c.handle, set.write(arena), (long) n, all, (long) m, RustTles.epochs(arena, dates), out, (long) count, parameters(arena, parameters), last, partials);
+            if (failed < 0) throw new IllegalArgumentException("parameters " + parameters);
+            return new Changes(result(all, out, n, m), IntStream.range(0, n).mapToObj(i -> matrix(last, i, count)).toArray(double[][][]::new),
+                IntStream.range(0, n).mapToObj(i -> IntStream.range(0, m).mapToObj(k -> matrix(partials, (long) i * m + k, count)).toArray(double[][][]::new)).toArray(double[][][][]::new));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
@@ -120,10 +161,14 @@ public final class RustMeanElements {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment all = writeJobs(arena, jobs), out = arena.allocate(56L * n * m, 8);
             long failed = (long) PROPAGATE.invokeExact(c.handle, set.write(arena), (long) n, all, (long) m, RustTles.epochs(arena, dates), out);
-            double[][][] sampled = new double[n][m][];
-            for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) sampled[i][k] = out.asSlice(56L * (i * m + k), 56).toArray(JAVA_DOUBLE);
-            return new Result(IntStream.range(0, n).mapToObj(i -> all.asSlice((long) JOB * i + 32, 56).toArray(JAVA_DOUBLE)).toArray(double[][]::new), sampled);
+            return result(all, out, n, m);
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    private static Result result(MemorySegment jobs, MemorySegment out, int n, int m) {
+        double[][][] sampled = new double[n][m][];
+        for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) sampled[i][k] = out.asSlice(56L * (i * m + k), 56).toArray(JAVA_DOUBLE);
+        return new Result(IntStream.range(0, n).mapToObj(i -> jobs.asSlice((long) JOB * i + 32, 56).toArray(JAVA_DOUBLE)).toArray(double[][]::new), sampled);
     }
 
     static MemorySegment writeJobs(Arena arena, List<Job> jobs) {

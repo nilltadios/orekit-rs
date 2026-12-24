@@ -6,7 +6,7 @@ mod harris_priester;
 pub mod jacchia_bowman;
 pub mod msis;
 mod solar;
-mod tables;
+pub(crate) mod tables;
 mod weather;
 
 pub use forecast::{Forecast, Strength};

@@ -81,7 +81,7 @@ impl MeanFilter<'_> {
         let (Some(&first), Some(&last)) = (order.first(), order.last()) else { return Err(Unfit::NoMeasurements) };
         let [first, last] = [first, last].map(|i| observations[i].date);
 
-        let mut mean = Mean::<N>::new(model.forces, model.kind, model.start, &model.state).map_err(Unfit::Propagation)?;
+        let mut mean = Mean::<N>::new(model.forces, &[], model.kind, model.start, &model.state).map_err(Unfit::Propagation)?;
         self.last.1 = mean.state()[0];
         mean.advance(first, &model.steps).map_err(Unfit::Propagation)?;
         let (mut order, mut failed, scales) = (order.into_iter().peekable(), None, self.scales);
@@ -94,7 +94,7 @@ impl MeanFilter<'_> {
                 (date, y, slope) = step.at(observations[i].date);
                 (nominal, found) = (first_six(&y), first_six(&y));
                 let state = std::array::from_fn(|i| y[i]);
-                let change = matrix(&y).map(|transition| Change { transition, terms: changing.get_or_insert_with(|| step.changing_terms()).partials(date, &state) });
+                let change = matrix(&y).map(|transition| Change { transition, terms: changing.get_or_insert_with(|| step.changing_terms()).partials(date, &state).elements });
                 let now = Nominal { date, elements: nominal, rates: first_six(&slope), terms: short.differences(date, &Orbit::mean(&state)), change };
                 match self.update(&observations[i], &now) { Ok(f) => output(i, f), Err(e) => { failed = Some(e); return false } }
             }

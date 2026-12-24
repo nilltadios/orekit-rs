@@ -31,7 +31,7 @@ struct Tables { v: Vec<Vec<f64>>, jacobi: HashMap<[i32; 3], Polynomial>, ratios:
 struct Place<'a, T> { x: &'a Auxiliary<T>, c: Context<T>, radii: Vec<T>, powers: [Powers<T>; 2], field: &'a Harmonics }
 
 impl<'a, T: Term> Place<'a, T> {
-    fn new(field: &'a Harmonics, x: &'a Auxiliary<T>, mu: f64, pole: Vector3) -> Self {
+    fn new(field: &'a Harmonics, x: &'a Auxiliary<T>, mu: T, pole: Vector3) -> Self {
         let c = Context::new(x, mu, field.radius, pole);
         Self { x, c, radii: ratios(c.r_a, field.degree), field, powers: [Powers::new(x.k, x.h, 2 * field.degree + 13), Powers::new(c.alpha, c.beta, 2 * field.degree + 1)] }
     }
@@ -105,7 +105,7 @@ impl<'a> Tesseral<'a> {
     }
 
     /// `to_inertial` leads from the Earth-fixed frame to that of the orbit.
-    pub(crate) fn rates<T: Term>(&mut self, x: &Auxiliary<T>, mu: f64, to_inertial: Rotation) -> [T; 6] {
+    pub(crate) fn rates<T: Term>(&mut self, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
         let place = Place::new(self.field, x, mu, to_inertial.apply(Vector3::PLUS_K));
         let theta = turn(x, to_inertial);
         let ratio = period(x, mu) / (TAU / self.rate);
@@ -129,7 +129,7 @@ impl<'a> Tesseral<'a> {
     }
 
     /// Factors of the cosine and the sine of these angles, one after the other.
-    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, mu: f64, pole: Vector3) -> Vec<[T; 6]> {
+    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, mu: T, pole: Vector3) -> Vec<[T; 6]> {
         let place = Place::new(self.field, x, mu, pole);
         let n = x.mean_motion(mu);
         let slower = n * 1.5 / x.a;
@@ -211,4 +211,4 @@ impl Tables {
     }
 }
 
-fn period<T: Term>(x: &Auxiliary<T>, mu: f64) -> f64 { if x.a.value() < 0.0 { f64::INFINITY } else { let n = x.mean_motion(mu); T::either(|| n.under(TAU), || n.inverse() * TAU).value() } }
+fn period<T: Term>(x: &Auxiliary<T>, mu: T) -> f64 { if x.a.value() < 0.0 { f64::INFINITY } else { let n = x.mean_motion(mu); T::either(|| n.under(TAU), || n.inverse() * TAU).value() } }

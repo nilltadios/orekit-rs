@@ -28,9 +28,11 @@ try() { # test, file, text to replace (must occur once), new text
   # a step without length during a burst, or an angle that is near one half turn in one part and beyond it in another, are rare
   [[ $test == Generation && $3 =~ near|\>=\ 0\.0 ]] && cases=2000
   [[ $test == MeanEstimation ]] && cases=30
-  [[ $test == MeanPartials ]] && cases=100
+  [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
+  [[ $test == MeanPartials && $1 =~ surface|air|push|roots ]] && cases="100 sunlight,drag"
+  [[ $test == MeanPartials && $2 =~ of\(some\)|s\.rule ]] && cases="30 planets"
   # a resonance that becomes another one is rare
-  [[ $test == MeanPartials && $2 =~ NAN ]] && cases=2000
+  [[ $test == MeanPartials && $2 =~ NAN ]] && cases="2000 tesseral"
   # these show only in one of some hundred filters
   [[ $test == MeanEstimation && $3 =~ state\),\ true|\ s\.mu\)$|=\>\ nominal ]] && cases=200
   # a tiny step after the last measurement
@@ -304,7 +306,7 @@ try MeanElements $m "cos[3] - (c0 + c2)" "cos[3] - (c0 - c2)"
 try MeanElements $m "x.e * by_b + if x.e" "x.e * own + if x.e"
 m=src/dsst/surface.rs
 try MeanElements $m "self.rule.unwrap_or(RULES[RULES.len() - 1])" "RULES[RULES.len() - 1]"
-try MeanElements $m "u2 += u[j + l] * rho(l)" "v2 += u[j + l] * rho(l)"
+try MeanElements $m "u2 = u2 + (u[j + l] * rho(l)" "v2 = v2 + (u[j + l] * rho(l)"
 m=src/dsst/osculating.rs
 try MeanElements $m "sum[i] + c[i] * cos + s[i] * sin;" "sum[i] + (c[i] * cos + s[i] * sin);"
 try MeanElements $m "kind: Anomaly::True });" "kind: Anomaly::Eccentric });"
@@ -376,12 +378,13 @@ try MeanEstimation $m "+ elements[2] * elements[2] >= 1.0" "+ elements[2] * elem
 try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satellite, 0).by_position()" "Orbit::of(&satellite, 0)"
 try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
 try MeanEstimation $m "/ scales[i] + self.point[i])" "* 0.0 + self.point[i])"
-try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0))" "changing_terms(self.end, &first(&self.step.y1))"
+try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0), " "changing_terms(self.end, &first(&self.step.y1), "
 f=src/dsst.rs
 try MeanPartials $f "|| q2 + p2 + one)" "|| one + q2 + p2)"
 try MeanPartials $f "|| (x.a / radius).inverse())" "|| T::constant(radius) / x.a)"
 try MeanPartials $f "x.a.abs() * (r2 * r2) * 0.75" "x.a.abs() * (r2 * r2 * 0.75)"
-try MeanPartials $f "add(newtonian(&x, self.forces.mu));" ""
+try MeanPartials $f "add(newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));" ""
+try MeanPartials $f "add(newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));" "add(newtonian(&x, Gradient::constant(self.forces.mu)));"
 f=src/dsst/zonal.rs
 try MeanPartials $f "|| last + by_a + by_e)" "|| by_a + by_e + last)"
 try MeanPartials $f "|| e * chi3 * slope * g)" "|| e * chi3 * g * slope)"
@@ -389,7 +392,7 @@ f=src/dsst/tesseral.rs
 try MeanPartials $f "ul * x.h * c.b_ab1" "x.h * c.b_ab1 * ul"
 try MeanPartials $f "return [x.a * f64::NAN; 6] }" "return [T::constant(f64::NAN); 6] }"
 f=src/dsst/third_body.rs
-try MeanPartials $f "|| (r / T::constant(gm)).inverse()" "|| r.under(gm)"
+try MeanPartials $f "|| (r / gm).inverse()" "|| gm / r"
 try MeanPartials $f "|| x.inverse() * i as f64" "|| T::constant(i as f64) / x"
 f=src/dsst/coefficients.rs
 try MeanPartials $f "|| q * gamma * f)" "|| gamma * f * q)"
@@ -397,6 +400,33 @@ try MeanPartials $f "|| a[0] * b[0] + a[1] * b[1])" "|| T::combine(a, b))"
 try MeanPartials $f "|| p.value_and_slope_at(x))" "|| plain_value_and_slope(p, x))"
 try MeanPartials src/dsst/term.rs "Self { v, ..self }" "Self::constant(v)"
 try MeanPartials src/dsst/osculating.rs "angle.total([v[5], eccentric, true_]" "angle.total([x.longitude, eccentric, true_]"
+f=src/dsst.rs
+try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[i] = (0..6).fold(own[i], |s, k| s + partials.elements[i][k] * y[k]);"
+try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for _ in groups { all.parameters.extend(of(parameters).parameters); }"
+try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
+try MeanPartials $f "*gm, parameters), central(mu), e.position(*b, moment))); }" "*gm, parameters), T::constant(mu), e.position(*b, moment))); }"
+f=src/dsst/surface.rs
+try MeanPartials $f "|| one - (beta2 + m2 * (h2 + one)))" "|| one - beta2 - m2 * (h2 + one))"
+try MeanPartials $f "|| (x.a * x.b / light.radius).inverse())" "|| T::constant(light.radius) / (x.a * x.b))"
+try MeanPartials $f "|| (n * n * x.a / 2.0).inverse())" "|| T::constant(2.0) / (n * n * x.a))"
+try MeanPartials $f "|| (size.inverse() * self.mu).sqrt() / size)" "|| self.n)"
+try MeanPartials $f "|| x.h * sin + x.k * cos + one)" "|| one + x.h * sin + x.k * cos)"
+try MeanPartials $f "- cc * dd * 2.0 + m4 * k2 * 4.0 - b2 * 4.0)" "+ m4 * k2 * 4.0 - cc * dd * 2.0 - b2 * 4.0)"
+try MeanPartials $f "self.limits(at, T::true_longitude(at.longitude, x.k, x.h))" "self.limits(at, at.longitude)"
+f=src/dsst/roots.rs
+try MeanPartials $f "first * first + second * second - p)" "first * first - p + second * second)"
+try MeanPartials $f "(z * 0.5 * (z * 0.5) - e).at_least(0.0)" "(z * 0.5 * (z * 0.5) - e)"
+try MeanPartials $f "(-(b / (a * 3.0))," "(-(b / a / 3.0),"
+f=src/dsst/push.rs
+try MeanPartials $f "(density * coefficient * (drag.area / 2.0))" "(density * (coefficient * (drag.area / 2.0)))"
+try MeanPartials $f "* (1.0 / push.mass) * light.area" "* (light.area / push.mass)"
+try MeanPartials $f "one / (hx2 + one + hy2)" "one / (one + hx2 + hy2)"
+try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
+try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
+f=src/dsst/air.rs
+try MeanPartials $f "let v = exp(x.v);" "let v = crate::math::fast::pow(a, x.v / log(a));"
+try MeanPartials $f "half2 * half.pow(exponent - 2.0)" "half.pow(exponent)"
+try MeanPartials $f "(cl2 * -e2 + one).inverse() * (1.0 - e2)" "Gradient::constant(1.0 - e2) / (cl2 * -e2 + one)"
 m=src/crd.rs
 try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
 try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"

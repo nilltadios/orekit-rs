@@ -1,16 +1,16 @@
 //! Drag and sunlight, averaged over an orbit by Gauss quadrature, as `AbstractGaussianContribution`, `DSSTAtmosphericDrag` and
 //! `DSSTSolarRadiationPressure`. The short-period terms have the errors of Orekit's, see F94 in docs/UPSTREAM-FINDINGS.md.
+use super::push::{parameter, Push, Pushed};
 use super::quadrature::RULES;
+use super::roots;
 use super::zonal::rho_sigma;
-use super::{Auxiliary, Elements, State};
+use super::Auxiliary;
 use crate::bodies::{Body, Moment};
-use crate::math::fast::{acos, atan, atan2, normalize_angle, sin_cos};
+use crate::math::fast::normalize_angle;
 use crate::math::gradient::Triple;
-use crate::math::polynomial::real_quartic_roots;
-use crate::math::Vector3;
-use crate::orbits::{Anomaly, Equinoctial};
-use crate::propagation::{Forces, Variables, Work};
+use crate::propagation::{Forces, Parameter, Work};
 use crate::time::Epoch;
+use std::array::from_fn;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
@@ -22,107 +22,121 @@ const LAST: usize = 12;
 /// One of the two forces, by itself.
 pub struct Surface<'a> { force: Forces<'a>, work: Work,
     /// The quadrature, chosen when there is an effect for the first time.
-    rule: Option<&'static [(f64, f64)]> }
+    pub rule: Option<&'static [(f64, f64)]> }
+
+/// A mean orbit: what depends on its elements, the mean longitude argument as it was given, and what else counts.
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'a, T> { pub x: &'a Auxiliary<T>, pub longitude: T, pub date: Epoch, pub mass: f64,
+    /// Those with respect to which derivatives are wanted.
+    pub parameters: &'a [Parameter] }
 
 /// What the acceleration at a place of the orbit does to the elements.
-struct Orbit<'a> { x: &'a Auxiliary, date: Epoch, state: &'a State, mu: f64, n: f64, oo_a: f64, oo_ab: f64, co2ab: f64, oo_bpo: f64, ton2a: f64, oo_mu: f64 }
+struct Orbit<'a, T> { at: &'a Place<'a, T>, mu: T, n: T, oo_a: T, oo_ab: T, co2ab: T, oo_bpo: T, ton2a: T, oo_mu: T }
 
 impl<'a> Surface<'a> {
     pub fn new(force: Forces<'a>) -> Self { Self { force, work: Work::default(), rule: None } }
 
     pub fn undecided(&self) -> bool { self.rule.is_none() }
 
-    pub fn rates(&mut self, x: &Auxiliary, date: Epoch, state: &State) -> Elements {
-        let [low, high] = self.limits(x, date, Equinoctial::convert(Anomaly::Mean, state[5], x.k, x.h, Anomaly::True));
-        if low.partial_cmp(&high) != Some(Ordering::Less) { return [0.0; 6]; }
-        let orbit = Orbit::new(x, date, state, self.force.mu);
+    pub fn rates<T: Pushed>(&mut self, at: &Place<T>) -> [T; 6] {
+        let x = at.x;
+        let [low, high] = self.limits(at, T::true_longitude(at.longitude, x.k, x.h));
+        if low.value().partial_cmp(&high.value()) != Some(Ordering::Less) { return [T::ZERO; 6]; }
+        let orbit = Orbit::new(at, self.force.mu);
         let finest = RULES[RULES.len() - 1];
+        let mut push = Push::new(&self.force, &mut self.work, at.date, at.mass, at.parameters);
         let mut mean = |rule| {
-            let sum = integrate(rule, low, high, |l| orbit.effect(l, true, &self.force, &mut self.work));
-            sum.map(|r| r * (1.0 / (2.0 * PI * x.b)))
+            let sum = integrate(rule, low, high, |l| orbit.effect(l, true, &mut push));
+            let share = (x.b * (2.0 * PI)).inverse();
+            sum.map(|r| r * share)
         };
         if let Some(rule) = self.rule { return mean(rule); }
         let rates = mean(finest);
         let threshold = if self.force.drag.is_some() { 6.0e-10 } else { 1.0e-15 };
-        let near = |other: Elements| (1..6).fold((rates[0] - other[0]).abs() / x.a, |max, i| f64::max(max, (rates[i] - other[i]).abs())) < threshold;
+        let near = |other: [T; 6]| {
+            let apart = |i: usize| (rates[i].value() - other[i].value()).abs();
+            (1..6).fold(apart(0) / x.a.value(), |max, i| f64::max(max, apart(i))) < threshold
+        };
         self.rule = Some(RULES[..RULES.len() - 1].iter().copied().find(|rule| near(mean(rule))).unwrap_or(finest));
         rates
     }
 
     /// Terms of the difference between osculating and mean elements: a constant one, the factors of the true less the mean longitude and of its square, and then the factors of the
     /// cosine and the sine of j times the true longitude for j = 1, 2, ...
-    pub fn short_period(&mut self, x: &Auxiliary, date: Epoch, state: &State, longitude: f64) -> Vec<Elements> {
+    pub fn short_period<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<[T; 6]> {
+        let x = at.x;
         // Fourier coefficients of the rates
-        let (mut c, mut s) = ([[0.0; 6]; LAST + 1], [[0.0; 6]; LAST + 1]);
-        let orbit = Orbit::new(x, date, state, self.force.mu);
-        let [low, high] = self.limits(x, date, longitude);
-        if low < high {
+        let (mut c, mut s) = ([[T::ZERO; 6]; LAST + 1], [[T::ZERO; 6]; LAST + 1]);
+        let orbit = Orbit::new(at, self.force.mu);
+        let [low, high] = self.limits(at, longitude);
+        if low.value() < high.value() {
             let rule = self.rule.unwrap_or(RULES[RULES.len() - 1]);
-            let sum: [f64; 12 * (LAST + 1)] = integrate(rule, low, high, |l| {
-                let effect = orbit.effect(l, false, &self.force, &mut self.work);
-                let mut all = [0.0; 12 * (LAST + 1)];
+            let mut push = Push::new(&self.force, &mut self.work, at.date, at.mass, at.parameters);
+            let sum: [T; 12 * (LAST + 1)] = integrate(rule, low, high, |l| {
+                let effect = orbit.effect(l, false, &mut push);
+                let mut all = [T::ZERO; 12 * (LAST + 1)];
                 for (j, part) in all.chunks_mut(12).enumerate() {
-                    let (sin, cos) = sin_cos(j as f64 * l);
+                    let (sin, cos) = (l * j as f64).sin_cos();
                     for i in 0..6 { (part[i], part[i + 6]) = (cos * effect[i], sin * effect[i]); }
                 }
                 all
             });
-            for (j, part) in sum.chunks(12).enumerate() { for i in 0..6 { (c[j][i], s[j][i]) = (1.0 / PI * part[i], 1.0 / PI * part[i + 6]); } }
+            for (j, part) in sum.chunks(12).enumerate() { for i in 0..6 { (c[j][i], s[j][i]) = (part[i] * (1.0 / PI), part[i + 6] * (1.0 / PI)); } }
         }
 
         let rho_sigma = rho_sigma(x, 3 * LAST);
         let (rho, sigma) = (|j: usize| rho_sigma[j][0], |j: usize| rho_sigma[j][1]);
         // their integrals over the mean longitude, once, and twice for the semi-major axis
-        let (mut u1, mut v1) = ([[0.0; 2 * LAST + 1]; 6], [[0.0; 2 * LAST + 1]; 6]);
+        let (mut u1, mut v1) = ([[T::ZERO; 2 * LAST + 1]; 6], [[T::ZERO; 2 * LAST + 1]; 6]);
         for j in 1..=2 * LAST {
             for i in 0..if j <= LAST { 6 } else { 1 } {
-                let (mut u, mut v) = if j <= LAST { (s[j][i], c[j][i]) } else { (0.0, 0.0) };
+                let (mut u, mut v) = if j <= LAST { (s[j][i], c[j][i]) } else { (T::ZERO, T::ZERO) };
                 for k in j.saturating_sub(LAST).max(1)..j {
-                    u += c[j - k][i] * sigma(k) + s[j - k][i] * rho(k);
-                    v += c[j - k][i] * rho(k) - s[j - k][i] * sigma(k);
+                    u = u + (c[j - k][i] * sigma(k) + s[j - k][i] * rho(k));
+                    v = v + (c[j - k][i] * rho(k) - s[j - k][i] * sigma(k));
                 }
                 for k in 1..=LAST.saturating_sub(j) {
-                    u += -c[j + k][i] * sigma(k) + s[j + k][i] * rho(k);
-                    v += c[j + k][i] * rho(k) + s[j + k][i] * sigma(k);
+                    u = u + (-c[j + k][i] * sigma(k) + s[j + k][i] * rho(k));
+                    v = v + (c[j + k][i] * rho(k) + s[j + k][i] * sigma(k));
                 }
                 for k in 1..=LAST {
-                    u += -c[k][i] * sigma(j + k) - s[k][i] * rho(j + k);
-                    v += c[k][i] * rho(j + k) + s[k][i] * sigma(j + k);
+                    u = u + (-c[k][i] * sigma(j + k) - s[k][i] * rho(j + k));
+                    v = v + (c[k][i] * rho(j + k) + s[k][i] * sigma(j + k));
                 }
                 (u1[i][j], v1[i][j]) = (u * -(1.0 / j as f64), v * (1.0 / j as f64));
-                if i == 0 && j <= LAST { u1[0][0] += -u1[0][j] * rho(j) - v1[0][j] * sigma(j); }
+                if i == 0 && j <= LAST { u1[0][0] = u1[0][0] + (-u1[0][j] * rho(j) - v1[0][j] * sigma(j)); }
             }
         }
         let (u, v) = (u1[0], v1[0]);
-        let twice: Vec<[f64; 2]> = (0..=LAST).map(|j| {
-            if j == 0 { return [0.0; 2]; }
+        let twice: Vec<[T; 2]> = (0..=LAST).map(|j| {
+            if j == 0 { return [T::ZERO; 2]; }
             let (mut u2, mut v2) = (v[j], u[j]);
             for l in 1..j {
-                u2 += u[j - l] * sigma(l) + v[j - l] * rho(l);
-                v2 += u[j - l] * rho(l) - v[j - l] * sigma(l);
+                u2 = u2 + (u[j - l] * sigma(l) + v[j - l] * rho(l));
+                v2 = v2 + (u[j - l] * rho(l) - v[j - l] * sigma(l));
             }
             for l in 1..=LAST {
-                u2 += -u[j + l] * sigma(l) + u[l] * sigma(j + l) + v[j + l] * rho(l) - v[l] * rho(j + l);
+                u2 = u2 + (-u[j + l] * sigma(l) + u[l] * sigma(j + l) + v[j + l] * rho(l) - v[l] * rho(j + l));
                 // should be added to v2
-                u2 += u[j + l] * rho(l) + u[l] * rho(j + l) + v[j + l] * sigma(l) + v[l] * sigma(j + l);
+                u2 = u2 + (u[j + l] * rho(l) + u[l] * rho(j + l) + v[j + l] * sigma(l) + v[l] * sigma(j + l));
             }
             [u2 * -(1.0 / j as f64), v2 * (1.0 / j as f64)]
         }).collect();
 
-        let slower = 1.0 / orbit.n;
-        let to_longitude = 1.5 * slower / x.a;
+        let slower = orbit.n.inverse();
+        let to_longitude = slower * 1.5 / x.a;
         let mut centre = c[0].map(|c| -slower * c);
-        centre[5] += to_longitude * u[0];
-        let mut square = [0.0; 6];
-        square[5] += -(to_longitude / 2.0) * c[0][0];
-        let k20 = (1..=LAST).fold(0.0, |k20, k| k20 + (sigma(k) * sigma(k) + rho(k) * rho(k)) * (2.0 / (k * k) as f64));
+        centre[5] = centre[5] + to_longitude * u[0];
+        let mut square = [T::ZERO; 6];
+        square[5] = square[5] + -(to_longitude / 2.0) * c[0][0];
+        let k20 = (1..=LAST).fold(T::ZERO, |k20, k| k20 + (sigma(k) * sigma(k) + rho(k) * rho(k)) * (2.0 / (k * k) as f64));
         let mut constant = square.map(|s| -s * k20);
         let mut all = vec![constant, centre, square];
         for j in 1..=LAST {
-            let (mut by_cos, mut by_sin): (Elements, Elements) = (std::array::from_fn(|i| slower * u1[i][j]), std::array::from_fn(|i| slower * v1[i][j]));
-            by_cos[5] += -to_longitude * twice[j][0];
-            by_sin[5] += -to_longitude * twice[j][1];
-            for i in 0..6 { constant[i] -= by_cos[i] * rho(j) + by_sin[i] * sigma(j); }
+            let (mut by_cos, mut by_sin): ([T; 6], [T; 6]) = (from_fn(|i| slower * u1[i][j]), from_fn(|i| slower * v1[i][j]));
+            by_cos[5] = by_cos[5] + -to_longitude * twice[j][0];
+            by_sin[5] = by_sin[5] + -to_longitude * twice[j][1];
+            for i in 0..6 { constant[i] = constant[i] - (by_cos[i] * rho(j) + by_sin[i] * sigma(j)); }
             all.extend([by_cos, by_sin]);
         }
         all[0] = constant;
@@ -130,111 +144,115 @@ impl<'a> Surface<'a> {
     }
 
     /// Between which true longitude arguments the force acts; `longitude` is that of the satellite.
-    fn limits(&self, x: &Auxiliary, date: Epoch, longitude: f64) -> [f64; 2] {
-        let longitude = normalize_angle(longitude, 0.0);
-        let all = [-PI + longitude, PI + longitude];
+    fn limits<T: Pushed>(&self, at: &Place<T>, longitude: T) -> [T; 2] {
+        let (x, one, pi) = (at.x, T::ONE, T::constant(PI));
+        let longitude = longitude.moved_to(normalize_angle(longitude.value(), 0.0));
+        let all = [longitude - pi, longitude + pi];
+        let (perigee, apogee) = (x.a * (one - x.e), x.a * (one + x.e));
         let Some((light, ephemeris, _)) = &self.force.sunlight else {
-            if x.a * (1.0 - x.e) > TOP { return [0.0; 2]; }
-            if x.a * (1.0 + x.e) < TOP { return all; }
-            let half = acos((x.a * (1.0 - x.e * x.e) / TOP - 1.0) / x.e);
-            let perigee = atan2(x.h, x.k);
+            if perigee.value() > TOP { return [T::ZERO; 2]; }
+            if apogee.value() < TOP { return all; }
+            let half = ((x.a * (one - x.e * x.e) / TOP - one) / x.e).acos();
+            let perigee = x.h.atan2(x.k);
             return [perigee - half, perigee + half];
         };
-        let sun = Triple::from(ephemeris.position(Body::Sun, Moment::new(date)).normalize());
+        let sun = Triple::from(ephemeris.position(Body::Sun, Moment::new(at.date))).normalize();
         let (alpha, beta, gamma) = (sun.dot(x.f), sun.dot(x.g), sun.dot(x.w));
-        if (gamma * x.a * (1.0 - x.e)).abs() >= light.radius { return all; }
+        if (gamma * x.a * (one - x.e)).value().abs() >= light.radius { return all; }
 
         // the orbit may cross the Earth's shadow, a cylinder here
         let (beta2, h2, k2) = (beta * beta, x.h * x.h, x.k * x.k);
-        let m = light.radius / (x.a * x.b);
+        let m = T::either(|| T::constant(light.radius) / (x.a * x.b), || (x.a * x.b / light.radius).inverse());
         let m2 = m * m;
         let m4 = m2 * m2;
         let bb = alpha * beta + m2 * x.h * x.k;
         let b2 = bb * bb;
         let cc = alpha * alpha - beta2 + m2 * (k2 - h2);
-        let dd = 1.0 - beta2 - m2 * (1.0 + h2);
-        let roots = real_quartic_roots([
-            4.0 * b2 + cc * cc,
-            8.0 * bb * m2 * x.h + 4.0 * cc * m2 * x.k,
-            -4.0 * b2 + 4.0 * m4 * h2 - 2.0 * cc * dd + 4.0 * m4 * k2,
-            -8.0 * bb * m2 * x.h - 4.0 * dd * m2 * x.k,
-            -4.0 * m4 * h2 + dd * dd,
+        let dd = T::either(|| one - beta2 - m2 * (one + h2), || one - (beta2 + m2 * (h2 + one)));
+        let roots = roots::quartic([
+            b2 * 4.0 + cc * cc,
+            bb * 8.0 * m2 * x.h + cc * 4.0 * m2 * x.k,
+            T::either(|| b2 * -4.0 + m4 * 4.0 * h2 - cc * 2.0 * dd + m4 * 4.0 * k2, || m4 * h2 * 4.0 - cc * dd * 2.0 + m4 * k2 * 4.0 - b2 * 4.0),
+            T::either(|| bb * -8.0 * m2 * x.h - dd * 4.0 * m2 * x.k, || -(x.h * m2 * bb * 8.0 + x.k * m2 * dd * 4.0)),
+            T::either(|| m4 * -4.0 * h2 + dd * dd, || dd * dd - m4 * h2 * 4.0),
         ]);
         if roots.is_empty() { return all; }
         let [mut from, mut to] = all;
         let (mut entry, mut exit) = (false, false);
         for cos in roots {
-            let size = ((1.0 - cos) * (1.0 + cos)).sqrt();
+            let size = ((one - cos) * (one + cos)).sqrt();
             for sin in [-size, size] {
                 let to_sun = alpha * cos + beta * sin;
-                let range = 1.0 + x.k * cos + x.h * sin;
-                if to_sun >= 0.0 || (1.0 - m2 * range * range - to_sun * to_sun).abs() >= 1.0e-6 { continue; }
-                if m2 * range * (x.k * sin - x.h * cos) + to_sun * (alpha * sin - beta * cos) > 0.0 {
-                    (exit, from) = (true, atan2(sin, cos));
+                let range = T::either(|| one + x.k * cos + x.h * sin, || cos * x.k + sin * x.h + one);
+                let outside = T::either(|| one - m2 * range * range - to_sun * to_sun, || one - (range * range * m2 + to_sun * to_sun));
+                if to_sun.value() >= 0.0 || outside.value().abs() >= 1.0e-6 { continue; }
+                if (m2 * range * (x.k * sin - x.h * cos) + to_sun * (alpha * sin - beta * cos)).value() > 0.0 {
+                    (exit, from) = (true, sin.atan2(cos));
                 } else {
-                    (entry, to) = (true, atan2(sin, cos));
+                    (entry, to) = (true, sin.atan2(cos));
                 }
             }
         }
-        if entry != exit { (from, to) = (-PI, PI); }
-        if from > to { if to < 0.0 { to += 2.0 * PI; } else { from -= 2.0 * PI; } }
+        if entry != exit { (from, to) = (-pi, pi); }
+        if from.value() > to.value() { if to.value() < 0.0 { to = to + pi * 2.0; } else { from = from - pi * 2.0; } }
         [from, to]
     }
 }
 
-impl<'a> Orbit<'a> {
-    fn new(x: &'a Auxiliary, date: Epoch, state: &'a State, mu: f64) -> Self {
-        let n = (mu / x.a.abs()).sqrt() / x.a.abs();
-        let oo_a = 1.0 / (mu * x.a).sqrt();
+impl<'a, T: Pushed> Orbit<'a, T> {
+    fn new(at: &'a Place<'a, T>, mu: f64) -> Self {
+        let (x, mu) = (at.x, parameter(Parameter::CentralAttraction, mu, at.parameters));
+        let n = x.mean_motion(mu);
+        let oo_a = (mu * x.a).sqrt().inverse();
         let oo_ab = oo_a / x.b;
-        Self { x, date, state, mu, n, oo_a, oo_ab, co2ab: x.c * oo_ab / 2.0, oo_bpo: 1.0 / (1.0 + x.b), ton2a: 2.0 / (n * n * x.a), oo_mu: 1.0 / mu }
+        Self { at, mu, n, oo_a, oo_ab, co2ab: x.c * oo_ab / 2.0, oo_bpo: (x.b + T::ONE).inverse(),
+            ton2a: T::either(|| (n * n * x.a).under(2.0), || (n * n * x.a / 2.0).inverse()), oo_mu: mu.inverse() }
     }
 
-    fn true_to_mean(&self, l: f64) -> f64 {
-        let x = self.x;
-        let (sin, cos) = sin_cos(l);
-        let l = l + 2.0 * atan((x.h * cos - x.k * sin) / (x.b + 1.0 + x.k * cos + x.h * sin));
-        let (sin, cos) = sin_cos(l);
+    fn true_to_mean(&self, l: T) -> T {
+        let (x, one) = (self.at.x, T::ONE);
+        let (sin, cos) = l.sin_cos();
+        let l = l + ((x.h * cos - x.k * sin) / T::either(|| x.b + one + x.k * cos + x.h * sin, || x.b + x.k * cos + x.h * sin + one)).atan() * 2.0;
+        let (sin, cos) = l.sin_cos();
         l - x.k * sin + x.h * cos
     }
 
     /// Changes of the elements at a true longitude argument, weighted by the time spent there if `mean`.
-    fn effect(&self, l: f64, mean: bool, force: &Forces, work: &mut Work) -> Elements {
-        let x = self.x;
+    fn effect(&self, l: T, mean: bool, push: &mut Push) -> [T; 6] {
+        let (x, one) = (self.at.x, T::ONE);
         // the satellite moves along its orbit, at the same date
         let dt = (self.true_to_mean(l) - x.longitude) / self.n;
-        let mut there = *self.state;
-        if dt != 0.0 { there[5] += dt * self.n; }
-        let Some(there) = Variables::Equinoctial(Anomaly::Mean).to_cartesian(&there, self.mu) else { return [f64::NAN; 6] };
-        let acceleration = force.acceleration(self.date, &there, work);
+        let size = x.a.abs();
+        let there = if dt.is_zero() { self.at.longitude } else { self.at.longitude + dt * T::either(|| self.n, || (size.inverse() * self.mu).sqrt() / size) };
+        let acceleration = T::acceleration(push, [x.a, x.k, x.h, x.q, x.p, there], self.mu);
 
-        let (sin, cos) = sin_cos(l);
-        let ratio = x.b * x.b / (1.0 + x.h * sin + x.k * cos);
+        let (sin, cos) = l.sin_cos();
+        let ratio = x.b * x.b / T::either(|| one + x.h * sin + x.k * cos, || x.h * sin + x.k * cos + one);
         let r = x.a * ratio;
         let (px, py) = (r * cos, r * sin);
         let speed = self.n * x.a / x.b;
-        let (vx, vy) = (-speed * (x.h + sin), speed * (x.k + cos));
-        let [f, g, w] = [x.f, x.g, x.w].map(Vector3::from);
-        let velocity = Vector3::combine([vx, vy], [f, g]);
+        let (vx, vy) = (-(speed * (x.h + sin)), speed * (x.k + cos));
+        let (f, g, w) = (x.f, x.g, x.w);
+        let velocity = Triple::combine([vx, vy], [f, g]);
         let out = x.q * py - x.p * px;
-        let by_h = Vector3::combine([(2.0 * vx * py - px * vy) * self.oo_mu, -(px * vx * self.oo_mu), x.k * out * self.oo_ab], [f, g, w]);
-        let by_k = Vector3::combine([-(py * vy * self.oo_mu), (2.0 * px * vy - vx * py) * self.oo_mu, -(x.h * out * self.oo_ab)], [f, g, w]);
-        let position = Vector3::combine([px, py], [f, g]);
-        let both = Vector3::combine([x.k, -x.h], [by_h, by_k]);
-        let by_longitude = Vector3::combine([-2.0 * self.oo_a, self.oo_bpo, out * self.oo_a], [position, both, w]);
+        let by_h = Triple::combine3([(vx * py * 2.0 - px * vy) * self.oo_mu, -(px * vx * self.oo_mu), x.k * out * self.oo_ab], [f, g, w]);
+        let by_k = Triple::combine3([-(py * vy * self.oo_mu), (px * vy * 2.0 - vx * py) * self.oo_mu, -(x.h * out * self.oo_ab)], [f, g, w]);
+        let position = Triple::combine([px, py], [f, g]);
+        let both = Triple::combine([x.k, -x.h], [by_h, by_k]);
+        let by_longitude = Triple::combine3([self.oo_a * -2.0, self.oo_bpo, out * self.oo_a], [position, both, w]);
         let effect = [velocity.scale(self.ton2a), by_k, by_h, w.scale(self.co2ab * px), w.scale(self.co2ab * py), by_longitude].map(|by| by.dot(acceleration));
-        if mean { effect.map(|e| ratio * ratio * e) } else { effect }
+        if mean { let weight = ratio * ratio; effect.map(|e| weight * e) } else { effect }
     }
 }
 
 /// Integral with compensated summation.
-fn integrate<const N: usize>(rule: &[(f64, f64)], low: f64, high: f64, mut f: impl FnMut(f64) -> [f64; N]) -> [f64; N] {
+fn integrate<T: Pushed, const N: usize>(rule: &[(f64, f64)], low: T, high: T, mut f: impl FnMut(T) -> [T; N]) -> [T; N] {
     let scale = (high - low) / 2.0;
     let middle = low + scale;
     let points = rule.iter().map(|&(p, w)| (-p, w)).chain(rule.iter().rev().copied());
-    let (mut sum, mut lost) = ([0.0; N], [0.0; N]);
+    let (mut sum, mut lost) = ([T::ZERO; N], [T::ZERO; N]);
     for (i, (point, weight)) in points.enumerate() {
-        let (value, weight) = (f(point * scale + middle), weight * scale);
+        let (value, weight) = (f(scale * point + middle), scale * weight);
         for j in 0..N {
             if i == 0 { sum[j] = weight * value[j]; continue; }
             let y = weight * value[j] - lost[j];

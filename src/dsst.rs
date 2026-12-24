@@ -1,9 +1,12 @@
 //! Semi-analytical propagation as by Orekit's `DSSTPropagator`: mean equinoctial elements change slowly, so their rates, averaged over an
 //! orbit, can be integrated in steps of many hours.
+mod air;
 mod coefficients;
 mod hansen;
 mod osculating;
+mod push;
 mod quadrature;
+mod roots;
 mod surface;
 mod term;
 mod tesseral;
@@ -20,14 +23,15 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::Earth;
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Triple};
-use crate::math::matrix::{multiply, Matrix6};
+use crate::math::matrix::{dot, multiply, Matrix6};
 use crate::math::Vector3;
-use crate::propagation::{self, integrate, Failure, Problem, Step, Steps, Sunlight};
+use crate::propagation::{self, integrate, Failure, Parameter, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
 use std::cell::RefCell;
 use std::f64::consts::PI;
 use osculating::ChangingTerms;
-use surface::Surface;
+use push::{parameter, Pushed};
+use surface::{Place, Surface};
 use term::Term;
 
 /// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
@@ -58,6 +62,24 @@ pub struct Forces<'a> {
 
 /// The averaged equations for orbits near one of them, which decides how many terms count.
 pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, bodies: Vec<(Body, ThirdBody)>, surface: Vec<Surface<'a>> }
+
+impl Forces<'_> {
+    /// Whether rates have derivatives with respect to these parameters. With drag that depends on the atmosphere.
+    pub fn have_derivatives(&self, parameters: &[Parameter]) -> bool {
+        self.drag.is_none_or(|d| air::has_derivatives(&d.atmosphere)) && parameters.len() <= MOST_PARAMETERS && parameters.iter().all(|&p| self.depend_on(p))
+    }
+
+    /// Whether a force depends on this parameter.
+    pub fn depend_on(&self, parameter: Parameter) -> bool {
+        match parameter {
+            Parameter::CentralAttraction => true,
+            Parameter::DragCoefficient | Parameter::DragFactor => self.drag.is_some(),
+            Parameter::ReflectionCoefficient | Parameter::LightFactor => self.sunlight.is_some(),
+            Parameter::Attraction(body) => self.bodies.is_some_and(|(_, all)| all.iter().any(|b| b.0 == body)),
+            _ => false,
+        }
+    }
+}
 
 impl<'a> Averaged<'a> {
     /// `short` if osculating elements are wanted too. `None` if the orbit is not an ellipse.
@@ -95,44 +117,78 @@ impl<'a> Averaged<'a> {
         if !x.is_elliptic() { return [f64::NAN; 6]; }
         let mut sum = [0.0; 6];
         let mut add = |rates: Elements| for (s, r) in sum.iter_mut().zip(rates) { *s += r; };
-        self.attraction(date, &x, &mut add);
-        for s in &mut self.surface { add(s.rates(&x, date, state)); }
+        self.all(&Place { x: &x, longitude: state[5], date, mass: state[6], parameters: &[] }, &mut add);
         sum
     }
 
-    /// Derivatives of the rates with respect to the elements, by the attraction of all bodies: row i belongs to element i. Forces on the surface are left out.
-    pub fn partials(&mut self, date: Epoch, state: &State) -> Matrix6 {
-        if !Auxiliary::of(state).is_elliptic() { return [[f64::NAN; 6]; 6]; }
-        let x = Auxiliary::new(variables(state));
-        let mut sum = [[0.0; 6]; 6];
-        let mut add = |rates: [Gradient<6>; 6]| add_derivatives(&mut sum, &rates);
-        self.attraction(date, &x, &mut add);
-        add(newtonian(&x, self.forces.mu));
+    /// Derivatives of the rates by all forces.
+    pub fn partials(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> Partials {
+        // each group finds the quadratures as they were
+        let rules: Vec<_> = self.surface.iter().map(|s| s.rule).collect();
+        in_groups(parameters, |some| {
+            for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }
+            match some.len() {
+                0 => self.partials_of::<6>(date, state, some),
+                1..=3 => self.partials_of::<9>(date, state, some),
+                _ => self.partials_of::<14>(date, state, some),
+            }
+        })
+    }
+
+    fn partials_of<const N: usize>(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> Partials {
+        if !Auxiliary::of(state).is_elliptic() { return Partials::nothing(parameters.len(), f64::NAN); }
+        let v = variables::<N>(state);
+        let x = Auxiliary::new(v);
+        let mut sum = Partials::nothing(parameters.len(), 0.0);
+        let mut add = |rates: [Gradient<N>; 6]| sum.add(&rates);
+        self.all(&Place { x: &x, longitude: v[5], date, mass: state[6], parameters }, &mut add);
+        add(newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));
         sum
     }
 
-    /// Rates by the attraction of the bodies, one force after the other.
-    fn attraction<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, add: &mut impl FnMut([T; 6])) {
-        let Forces { mu, zonal, tesseral, .. } = self.forces;
+    /// Rates by one force after the other, without the central attraction.
+    fn all<T: Pushed>(&mut self, at: &Place<T>, add: &mut impl FnMut([T; 6])) {
+        let (Forces { mu, zonal, tesseral, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
+        let central = |mu| parameter(Parameter::CentralAttraction, mu, parameters);
         if self.zonal.is_some() || self.tesseral.is_some() {
             let axes = to_inertial(self.forces.earth, date);
-            if let (Some(z), Some(f)) = (&self.zonal, zonal) { add(z.rates(x, f.mu, axes.apply(Vector3::PLUS_K))); }
-            if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { add(t.rates(x, f.mu, axes)); }
+            if let (Some(z), Some(f)) = (&self.zonal, zonal) { add(z.rates(x, central(f.mu), axes.apply(Vector3::PLUS_K))); }
+            if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { add(t.rates(x, central(f.mu), axes)); }
         }
         if let Some(f) = self.forces.j2_squared { add(j2_squared(x, f.mu, f)); }
-        if let Some((e, _)) = self.forces.bodies {
+        if let Some((e, bodies)) = self.forces.bodies {
             let moment = Moment::new(date);
-            for (b, t) in &self.bodies { add(t.rates(x, mu, e.position(*b, moment))); }
+            for ((b, t), (_, gm)) in self.bodies.iter().zip(bodies) { add(t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), e.position(*b, moment))); }
+        }
+        for s in &mut self.surface { add(s.rates(at)); }
+    }
+}
+
+/// Derivatives of six numbers, one for each element, with respect to the mean elements (row i belongs to number i) and to parameters of the forces.
+#[derive(Clone, Debug)]
+pub struct Partials { pub elements: Matrix6, pub parameters: Vec<Elements> }
+
+impl Partials {
+    fn nothing(parameters: usize, x: f64) -> Self { Self { elements: [[x; 6]; 6], parameters: vec![[x; 6]; parameters] } }
+
+    fn add<const N: usize>(&mut self, numbers: &[Gradient<N>; 6]) {
+        for (i, x) in numbers.iter().enumerate() {
+            for (s, d) in self.elements[i].iter_mut().zip(x.d) { *s += d; }
+            for (s, d) in self.parameters.iter_mut().zip(&x.d[6..]) { s[i] += d; }
         }
     }
+}
+
+/// For at most eight parameters at a time.
+fn in_groups(parameters: &[Parameter], mut of: impl FnMut(&[Parameter]) -> Partials) -> Partials {
+    let mut groups = parameters.chunks(8);
+    let mut all = of(groups.next().unwrap_or(&[]));
+    for some in groups { all.parameters.extend(of(some).parameters); }
+    all
 }
 
 /// The elements as variables.
-fn variables(state: &State) -> [Gradient<6>; 6] { std::array::from_fn(|i| Gradient::variable(i, state[i])) }
-
-fn add_derivatives(sum: &mut Matrix6, elements: &[Gradient<6>; 6]) {
-    for (row, e) in sum.iter_mut().zip(elements) { for (s, d) in row.iter_mut().zip(e.d) { *s += d; } }
-}
+fn variables<const N: usize>(state: &State) -> [Gradient<N>; 6] { std::array::from_fn(|i| Gradient::variable(i, state[i])) }
 
 fn to_inertial(earth: Option<&Earth>, date: Epoch) -> crate::math::Rotation { earth.map_or(crate::math::Rotation::IDENTITY, |e| e.gcrf_to_itrf(date, None).rotation.revert()) }
 
@@ -143,16 +199,22 @@ pub type State = [f64; 7];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind { Mean, Osculating }
 
-struct Motion<'a, 's> { averaged: Averaged<'a>, start: Epoch, short: Option<&'s RefCell<ShortPeriods<'a>>> }
+struct Motion<'a, 's> { averaged: Averaged<'a>, start: Epoch, short: Option<&'s RefCell<ShortPeriods<'a>>>, parameters: &'s [Parameter] }
 
-/// The elements and the mass, and then perhaps by rows how the elements change with those at the start.
+/// The elements and the mass, and then perhaps by rows how the elements change with those at the start, and by columns how they change with the parameters.
 impl<const N: usize> Problem<N> for Motion<'_, '_> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         let (date, state) = (self.start.shifted(t), first(y));
         let mut slope = [0.0; N];
         slope[..6].copy_from_slice(&self.averaged.rates(date, &state));
-        if let Some(change) = matrix(y) { slope[7..].copy_from_slice(multiply(&self.averaged.partials(date, &state), &change).as_flattened()); }
+        if let Some(change) = matrix(y) {
+            let partials = self.averaged.partials(date, &state, self.parameters);
+            slope[7..FIXED].copy_from_slice(multiply(&partials.elements, &change).as_flattened());
+            for ((slope, y), own) in slope[FIXED..].chunks_exact_mut(6).zip(y[FIXED..].chunks_exact(6)).zip(&partials.parameters) {
+                for i in 0..6 { slope[i] = dot(&partials.elements[i], y) + own[i]; }
+            }
+        }
         slope
     }
     /// The quadrature depends on where a force acts for the first time.
@@ -168,12 +230,21 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     }
 }
 
+/// Where the columns start.
+const FIXED: usize = 7 + 36;
+
 fn first<const N: usize>(y: &[f64; N]) -> State { std::array::from_fn(|i| y[i]) }
 
 /// How the elements change with those at the start, if a state of this length has that.
 pub(crate) fn matrix<const N: usize>(y: &[f64; N]) -> Option<Matrix6> { (N > 7).then(|| std::array::from_fn(|i| std::array::from_fn(|j| y[7 + 6 * i + j]))) }
 
-/// A mean orbit that can be followed step by step, with 43 numbers also its change with the elements at the start.
+/// How the elements change with parameter `k`.
+pub(crate) fn column<const N: usize>(y: &[f64; N], k: usize) -> Elements { std::array::from_fn(|i| y[FIXED + 6 * k + i]) }
+
+/// All of these for `count` parameters.
+fn changes<const N: usize>(y: &[f64; N], count: usize) -> Partials { Partials { elements: matrix(y).expect("has derivatives"), parameters: (0..count).map(|k| column(y, k)).collect() } }
+
+/// A mean orbit that can be followed step by step, with 43 numbers also its change with the elements at the start, and with 6 more for each parameter that with the parameters.
 pub(crate) struct Mean<'a, const N: usize> { motion: Motion<'a, 'a>, state: [f64; N] }
 
 struct Walk<'a, F> { motion: Motion<'a, 'a>, see: F, begun: bool, stopped: bool }
@@ -192,7 +263,7 @@ impl<'a, const N: usize> Seen<'_, 'a, N> {
     }
 
     /// Those with derivatives at the beginning, from where Orekit takes them (F219 in docs/UPSTREAM-FINDINGS.md).
-    pub fn changing_terms(&mut self) -> ChangingTerms<'a> { self.motion.averaged.changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0)) }
+    pub fn changing_terms(&mut self) -> ChangingTerms<'a> { self.motion.averaged.changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0), self.motion.parameters) }
 
     /// That date after rounding, and the state then with its slope.
     pub fn at(&mut self, date: Epoch) -> (Epoch, [f64; N], [f64; N]) {
@@ -220,12 +291,12 @@ impl<'a, const N: usize, F: FnMut(&mut Seen<'_, 'a, N>) -> bool> Problem<N> for 
 }
 
 impl<'a, const N: usize> Mean<'a, N> {
-    pub fn new(forces: Forces<'a>, given: Kind, date: Epoch, state: &State) -> Result<Self, Failure> {
+    pub fn new(forces: Forces<'a>, parameters: &'a [Parameter], given: Kind, date: Epoch, state: &State) -> Result<Self, Failure> {
         let (first, averaged) = begin(forces, given, date, state, false)?;
         // changes start from none
-        let mut all = std::array::from_fn(|i| if i >= 7 && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
+        let mut all = std::array::from_fn(|i| if (7..FIXED).contains(&i) && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
         all[..7].copy_from_slice(&first.state(state[6]));
-        Ok(Self { motion: Motion { averaged, start: date, short: None }, state: all })
+        Ok(Self { motion: Motion { averaged, start: date, short: None, parameters }, state: all })
     }
 
     pub fn state(&self) -> &[f64; N] { &self.state }
@@ -240,9 +311,9 @@ impl<'a, const N: usize> Mean<'a, N> {
 
     /// Shows each step up to `end`. Stops when `see` returns false.
     pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(&mut Seen<'_, 'a, N>) -> bool) -> Result<(), Failure> {
-        let Motion { averaged, start, .. } = self.motion;
+        let Motion { averaged, start, parameters, .. } = self.motion;
         let averaged = averaged.again(start, &first(&self.state), false).ok_or(Failure::Singular)?;
-        let mut walk = Walk { motion: Motion { averaged, start, short: None }, see, begun: false, stopped: false };
+        let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters }, see, begun: false, stopped: false };
         match integrate(&mut walk, &self.state, end.since(start), &wide(steps), &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
     }
 }
@@ -273,13 +344,32 @@ pub fn propagate(forces: Forces, [given, kind]: [Kind; 2], start: Epoch, state: 
     let near = RefCell::new(at_start.clone());
     let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let duration = end.since(start);
-    let done = integrate(&mut Motion { averaged, start, short: short.then_some(&near) }, &first.state(state[6]), duration, steps, &times, |i, y, _| {
+    let done = integrate(&mut Motion { averaged, start, short: short.then_some(&near), parameters: &[] }, &first.state(state[6]), duration, steps, &times, |i, y, _| {
         if !short { return output(i, y); }
         // the terms of the first step are not used at the start if time goes backwards
         let terms = near.borrow();
         output(i, &if times[i] == 0.0 && duration < 0.0 { &at_start } else { &terms }.add_to(wanted[i], &Orbit::mean(y), y[6]));
     })?;
     Ok(if short { near.borrow().add_to(end, &Orbit::mean(&done.y), done.y[6]) } else { done.y })
+}
+
+/// The most parameters that a propagation takes.
+pub const MOST_PARAMETERS: usize = 16;
+
+/// Integrates mean elements that start from those of an orbit of the `given` kind, together with their derivatives with respect to the mean elements at the start and to some
+/// parameters of the forces. `output` gets them as in [`propagate`]. Fails if the forces do not depend on one of the parameters, or do not have derivatives.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_with_partials(forces: Forces, given: Kind, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], parameters: &[Parameter], output: impl FnMut(usize, &State, &Partials))
+    -> Result<(State, Partials), Failure> {
+    if !forces.have_derivatives(parameters) { return Err(Failure::NoDerivatives); }
+    fn run<const N: usize>(mut mean: Mean<N>, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, &Partials)) -> Result<(State, Partials), Failure> {
+        let (start, count) = (mean.motion.start, mean.motion.parameters.len());
+        let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+        let last = integrate(&mut mean.motion, &mean.state, end.since(start), &wide(steps), &times, |i, y, _| output(i, &first(y), &changes(y, count)))?.y;
+        Ok((first(&last), changes(&last, count)))
+    }
+    macro_rules! with { ($count:expr) => { run(Mean::<{ FIXED + 6 * $count }>::new(forces, parameters, given, start, state)?, end, steps, wanted, output) } }
+    match parameters.len() { 0 => with!(0), 1 => with!(1), 2 => with!(2), 3 => with!(3), 4 => with!(4), 5..=8 => with!(8), _ => with!(MOST_PARAMETERS) }
 }
 
 /// Numbers that depend on the elements only.
@@ -306,9 +396,9 @@ impl<T: Term> Auxiliary<T> {
     }
 
     /// sqrt(mu / a^3)
-    fn mean_motion(&self, mu: f64) -> T {
+    fn mean_motion(&self, mu: T) -> T {
         let a = self.a.abs();
-        (T::constant(mu) / a).sqrt() / a
+        (mu / a).sqrt() / a
     }
 }
 
@@ -329,18 +419,18 @@ struct Context<T> {
 }
 
 impl<T: Term> Context<T> {
-    fn new(x: &Auxiliary<T>, mu: f64, radius: f64, pole: Vector3) -> Self {
+    fn new(x: &Auxiliary<T>, mu: T, radius: f64, pole: Vector3) -> Self {
         let (big_a, chi) = ((x.a.abs() * mu).sqrt(), x.b.inverse());
         let (b_a, o_ab) = (x.b / big_a, (big_a * x.b).inverse());
         let pole = Triple::from(pole);
         Self { chi, chi2: chi * chi, ax2_a: x.a * 2.0 / big_a, b_a, o_ab, c_2ab: x.c * o_ab / 2.0,
-            b_ab1: b_a / (x.b + T::ONE), mu_a: T::constant(mu) / x.a, r_a: T::either(|| T::constant(radius) / x.a, || (x.a / radius).inverse()),
+            b_ab1: b_a / (x.b + T::ONE), mu_a: mu / x.a, r_a: T::either(|| T::constant(radius) / x.a, || (x.a / radius).inverse()),
             alpha: pole.dot(x.f), beta: pole.dot(x.g), gamma: pole.dot(x.w) }
     }
 }
 
 /// Rates by the central attraction alone.
-pub(crate) fn newtonian<T: Term>(x: &Auxiliary<T>, mu: f64) -> [T; 6] { [T::ZERO, T::ZERO, T::ZERO, T::ZERO, T::ZERO, x.mean_motion(mu)] }
+pub(crate) fn newtonian<T: Term>(x: &Auxiliary<T>, mu: T) -> [T; 6] { [T::ZERO, T::ZERO, T::ZERO, T::ZERO, T::ZERO, x.mean_motion(mu)] }
 
 /// Rates by the square of J2, by Zeis' model.
 pub(crate) fn j2_squared<T: Term>(x: &Auxiliary<T>, mu: f64, field: &Harmonics) -> [T; 6] {
@@ -348,7 +438,7 @@ pub(crate) fn j2_squared<T: Term>(x: &Auxiliary<T>, mu: f64, field: &Harmonics) 
     let (s2, a2, one) = (s * s, x.a * x.a, T::ONE);
     let r2 = field.radius * field.radius;
     let eta = T::either(|| one - x.e * x.e, || -(x.e * x.e) + one).sqrt();
-    let size = T::either(|| x.mean_motion(mu) * (0.75 * (r2 * r2)), || (x.a.abs().inverse() * mu).sqrt() / x.a.abs() * (r2 * r2) * 0.75) / (a2 * a2 * eta);
+    let size = T::either(|| x.mean_motion(T::constant(mu)) * (0.75 * (r2 * r2)), || (x.a.abs().inverse() * mu).sqrt() / x.a.abs() * (r2 * r2) * 0.75) / (a2 * a2 * eta);
     let (m, i) = (s2 * 19.0 - T::constant(15.0), s2 + c - one);
     let last = T::either(|| s2 * 19.0 * s2, || s2 * s2 * 19.0) - s2 * 30.0 + T::constant(12.0);
     let j2 = -field.c[2][0];
@@ -396,7 +486,7 @@ mod tests {
         // once a day around the Earth, in resonance
         let (date, state) = (Epoch::J2000, [4.2241e7, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (mut mean, mut short) = (Averaged::new(forces, date, &state, false).unwrap(), Averaged::new(forces, date, &state, true).unwrap());
-        let (rates, terms) = (mean.partials(date, &state), short.changing_terms(date, &state).partials(date, &state));
+        let (rates, terms) = (mean.partials(date, &state, &[]).elements, short.changing_terms(date, &state, &[]).partials(date, &state).elements);
         for k in 0..6 {
             let step = if k == 0 { 100.0 } else { 1e-5 };
             let [before, after] = [-step, step].map(|d| {
@@ -412,6 +502,32 @@ mod tests {
                 near(terms[i][k], [before.1[i], after.1[i]], 1e-5 * size);
             }
         }
+    }
+
+    #[test]
+    fn propagated_derivatives_are_those_of_finite_differences() {
+        let field = field();
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: None, j2_squared: Some(&field), earth: None, bodies: None, sunlight: None, drag: None };
+        let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
+        let (end, steps) = (start.shifted(1e5), Steps { min: 1e4, max: 1e4, absolute: [1.0; 7], relative: [0.0; 7] });
+        let to_end = |forces, state: &State| propagate(forces, [Kind::Mean; 2], start, state, end, &steps, &[], |_, _| ()).unwrap();
+        let (last, partials) = propagate_with_partials(forces, Kind::Mean, start, &state, end, &steps, &[], &[Parameter::CentralAttraction], |_, _, _| ()).unwrap();
+        assert_eq!(last, to_end(forces, &state));
+        let near = |found: f64, [before, after]: [State; 2], i: usize, step: f64| {
+            let (wanted, size) = ((after[i] - before[i]) / (2.0 * step), if i == 0 { state[0] } else { 1.0 });
+            assert!((found - wanted).abs() * step < 1e-7 * size, "{i}: {found}, {wanted}");
+        };
+        for k in 0..6 {
+            let step = if k == 0 { 1.0 } else { 1e-6 };
+            let moved = [-step, step].map(|d| { let mut y = state; y[k] += d; to_end(forces, &y) });
+            for i in 0..6 { near(partials.elements[i][k], moved, i, step); }
+        }
+        // the field and the square of J2 keep theirs
+        let step = 1e8;
+        let fields = [-step, step].map(|d| Harmonics { mu: field.mu + d, ..field.clone() });
+        let changed = fields.each_ref().map(|f| propagate(Forces { mu: f.mu, zonal: Some(f), ..forces }, [Kind::Mean; 2], start, &state, end, &steps, &[], |_, _| ()).unwrap());
+        for i in 0..6 { near(partials.parameters[0][i], changed, i, step); }
+        assert!(matches!(propagate_with_partials(forces, Kind::Mean, start, &state, end, &steps, &[], &[Parameter::DragCoefficient], |_, _, _| ()), Err(Failure::NoDerivatives)));
     }
 
     #[test]
