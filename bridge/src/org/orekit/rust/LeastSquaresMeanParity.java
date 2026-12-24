@@ -95,7 +95,10 @@ public final class LeastSquaresMeanParity {
             return new double[][] {InterpolationParity.tried(42, () -> {
                 var p = new FieldVector3D<>(Gradient.variable(6, 0, x[0]), Gradient.variable(6, 1, x[1]), Gradient.variable(6, 2, x[2]));
                 var v = new FieldVector3D<>(Gradient.variable(6, 3, x[3]), Gradient.variable(6, 4, x[4]), Gradient.variable(6, 5, x[5]));
-                var there = theories.apply(i).meanToOsculating(new FieldKeplerianOrbit<>(new FieldPVCoordinates<>(p, v), o.getFrame(), date, Gradient.constant(6, o.getMu()))).getPVCoordinates();
+                var theory = theories.apply(i);
+                // gives the forces the attitude
+                theory.preprocessing(o);
+                var there = theory.meanToOsculating(new FieldKeplerianOrbit<>(new FieldPVCoordinates<>(p, v), o.getFrame(), date, Gradient.constant(6, o.getMu()))).getPVCoordinates();
                 return Stream.of(there.getPosition(), there.getVelocity()).flatMap(w -> Arrays.stream(w.toArray())).flatMapToDouble(g -> DoubleStream.concat(DoubleStream.of(g.getValue()), Arrays.stream(g.getGradient()))).toArray();
             }), ours.apply(i)};
         }).toArray(double[][][]::new);
