@@ -137,6 +137,7 @@ public final class EstimationParity {
             if (biases != null) addBias(m, biases);
             if (outlier != null) addFilter(m, outlier);
             for (ParameterDriver d : m.getParametersDrivers()) {
+                if (d.getName().startsWith(CorrectionParity.KNOWN)) continue;
                 Given x = numbers.apply(d.getName());
                 d.setReferenceDate(reference);
                 d.setReferenceValue(x.guess);
@@ -489,6 +490,7 @@ public final class EstimationParity {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
         long failures = 0;
         try (RustContext ctx = new RustContext(data)) {
+            CorrectionParity.openMaps(ctx, earth, start);
             var planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), start.shiftedBy(-90 * 86400), start.shiftedBy(90 * 86400));
             for (String name : names) {
                 int degree = name.equals("two-body") ? 0 : Integer.parseInt(name.replaceAll("gravity (\\d+)x.*", "$1"));

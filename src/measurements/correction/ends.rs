@@ -31,7 +31,7 @@ impl Sort {
     }
 }
 
-impl Correction {
+impl Correction<'_> {
     pub(crate) fn matters(&self, sort: Sort) -> bool {
         let way = matches!(sort, Sort::Length | Sort::Cycles(_));
         match self {

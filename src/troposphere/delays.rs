@@ -5,6 +5,7 @@ use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::{cos, exp, pow, sin, sin_cos, tan, to_radians};
 use crate::math::gradient::{Gradient, Real};
+use crate::time::Epoch;
 use std::f64::consts::PI;
 use std::sync::LazyLock;
 
@@ -134,6 +135,15 @@ impl ZenithDelay {
         let [h, w] = Site::differentiable(self.mapping, *point).factors_with_derivatives(elevation, day, self.a);
         (h * dry + w * (self.delay - dry), w.v)
     }
+}
+
+/// A delay at zenith that counts from a date until that of the next one; the first one also before. The counterpart of the models in a `TimeSpanEstimatedModel`.
+#[derive(Clone, Copy, Debug)]
+pub struct ZenithSpan { pub since: Epoch, pub model: ZenithDelay }
+
+impl ZenithSpan {
+    /// The one that counts at a date.
+    pub fn at(spans: &[Self], date: Epoch) -> Option<&Self> { spans.iter().rfind(|s| s.since <= date).or(spans.first()) }
 }
 
 /// See [`hopfield`].

@@ -66,7 +66,8 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
     let earth = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let orbits = unsafe { watcher.others.orbits() };
     let (detectors, scene) = unsafe { watcher.read(&ctx.earth, &None, &orbits) }.ok_or(UNKNOWN)?;
-    let corrections = unsafe { plans.effects.all() }.ok_or(UNKNOWN)?;
+    let effects = unsafe { plans.effects.parts() }.ok_or(UNKNOWN)?;
+    let corrections = unsafe { plans.effects.all(&effects) }.ok_or(UNKNOWN)?;
     let (items, parts) = unsafe { (slice::from_raw_parts(plans.items, plans.count), slice::from_raw_parts(plans.part, plans.parts)) };
     let dut1 = |date: Epoch| ctx.earth.eop.at(date).ut1_utc;
     let series = items.iter().map(|p| {

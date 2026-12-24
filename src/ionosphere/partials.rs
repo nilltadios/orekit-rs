@@ -55,13 +55,12 @@ impl Source<'_> {
         let to_earth = ToEarth::new(earth, &base);
         let back = to_earth.0.inverse();
         let path = Path { base, ends: ends.map(|p| back.local(p)) };
-        let delay = match self {
+        Some(match self {
             Self::Klobuchar(k) => k.path_delay(date, &path, frequency),
             &Self::Layer { height, content } => path.delay(|_, elevation| 40.3e16 / (frequency * frequency) * (content * slant(elevation, LAYER, height))),
-            Self::Maps(maps, how) => maps.path_delay(earth, &to_earth, *how, date, &path, frequency),
+            Self::Maps(maps, how) => return Some(maps.path_delay(earth, &to_earth, *how, date, &path, frequency)).filter(|d| !d.is_nan()),
             Self::Message(m) => m.path_delay(&path, frequency),
-        };
-        (!delay.is_nan()).then_some(delay)
+        })
     }
 
     /// The same with its derivatives, and that with respect to the content of a layer. The second end stays where it is.
@@ -95,7 +94,7 @@ impl Source<'_> {
             };
             sum = (sum.0 + delay, sum.1 + by_content);
         }
-        (!sum.0.v.is_nan()).then_some(sum)
+        Some(sum)
     }
 }
 

@@ -4,7 +4,7 @@ use super::super::oneway::{self, OneWay};
 use super::super::partials::{Orbit, Unknowns};
 use super::super::passage::End;
 use super::super::{Clock, Satellite};
-use super::atmosphere::{ionosphere, ionosphere_with_derivatives};
+use super::atmosphere::{constant, ionosphere, ionosphere_with_derivatives};
 use super::ends::{longer, mount, Antenna, Sort};
 use super::{add, Correction};
 use crate::ellipsoid::Ellipsoid;
@@ -40,9 +40,12 @@ pub fn measure_from_corrected_with_derivatives(earth: &Earth, ellipsoid: &Ellips
     let way = oneway::way_from(clock, &sender, satellite, date, chosen)?;
     let (ends, mut value) = (way.ends(), kind.value(way, Unknowns { first: 6, chosen }.number(6, kind.ambiguity())));
     for c in corrections {
-        if let (OneWay::Range, Correction::Ionosphere(model, frequency)) = (kind, c) {
+        if let (OneWay::Range, Correction::Ionosphere(source, frequency)) = (kind, c) {
             let itrf = earth.gcrf_to_itrf(satellite.date, None).rotation;
-            add(&mut value, 1.0, ionosphere_with_derivatives(model, *frequency, ellipsoid, itrf, &Orbit::of(satellite, 0), itrf.apply(sender(satellite.date)?.position))?);
+            let change = ionosphere_with_derivatives(source, *frequency, ellipsoid, itrf, &Orbit::of(satellite, 0), itrf.apply(sender(satellite.date)?.position))?;
+            add(&mut value, 1.0, change);
+            // of the numbers of the clock, Orekit only looks at the first one here
+            constant(&mut value, 9, chosen >> 3 & 1, change.v);
         }
     }
     value.v = correct_from((earth, ellipsoid), kind, sender, satellite, ends, corrections, value.v)?;
@@ -75,9 +78,9 @@ fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Co
 fn correct_from((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, sender: impl Fn(Epoch) -> Option<Satellite>, satellite: &Satellite, ends: [End; 2], corrections: &[Correction], mut value: f64) -> Option<f64> {
     let sort = kind.into();
     for c in corrections {
-        if let (OneWay::Range, Correction::Ionosphere(model, frequency)) = (kind, c) {
+        if let (OneWay::Range, Correction::Ionosphere(source, frequency)) = (kind, c) {
             let itrf = earth.gcrf_to_itrf(satellite.date, None).rotation;
-            value += ionosphere(model, *frequency, ellipsoid, itrf, satellite, itrf.apply(sender(satellite.date)?.position))?;
+            value += ionosphere(source, *frequency, ellipsoid, itrf, satellite, itrf.apply(sender(satellite.date)?.position))?;
         }
         if !c.matters(sort) { continue; }
         value += if let Correction::Antennas(own, other) = c {

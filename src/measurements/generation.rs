@@ -131,7 +131,7 @@ impl Sight {
 pub struct Condition { pub satellite: usize, pub detector: Detector, pub positive: bool }
 
 /// A series of measurements, each of which consists of one or more that are made at the same date.
-pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<(Sight, &'a [Correction])>, pub condition: Option<Condition> }
+pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<(Sight, &'a [Correction<'a>])>, pub condition: Option<Condition> }
 
 /// The perfect values of a measurement, those of its parts one after the other.
 #[derive(Clone, Debug)]

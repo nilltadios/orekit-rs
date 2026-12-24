@@ -1,46 +1,67 @@
 //! Measurements from stations and between satellites.
 use super::attitudes::lof;
-use super::environment::{refraction, troposphere};
+use super::earth_models::Given;
+use super::environment::{mapping, refraction, troposphere};
 use super::Context;
 use crate::ellipsoid::Ellipsoid;
-use crate::ionosphere::Klobuchar;
+use crate::gnss::rtcm::Ionosphere;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
 use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, Clock, Correction, Kind, Link, Observer, OneWay, Satellite};
 use crate::time::Epoch;
-use crate::troposphere::Weather;
+use crate::troposphere::{Weather, ZenithDelay, ZenithSpan};
 use std::slice;
 
 /// A correction of measurements, by number:
-/// 0 the troposphere with a `model` as for `orekit_rs_troposphere`, of which only 1, 2 and 3 are possible, and the wavelength in `given`;
+/// 0 the troposphere with a `model` as for `orekit_rs_troposphere`, and the wavelength in `given`;
 /// 1 refraction with `model` and `given` as for `orekit_rs_refraction`;
-/// 2 the ionosphere by Klobuchar's four coefficients alpha, four beta and the frequency (Hz);
+/// 2 the ionosphere by its `source` and the frequency (Hz);
 /// 3 parallactic refraction by the height of the troposphere and the index;
 /// 4 aberration by the velocity of the barycenter of the solar system;
 /// 5 the clock on board by `mu`; 6 what flattening adds, by `mu`, the coefficient and the radius of the Earth;
 /// 7 gravitational delay by `mu`;
-/// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1.
+/// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1;
+/// 9 the troposphere by delays at zenith, `spans`.
 #[repr(C)]
-pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], weather: Weather }
+pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], weather: Weather, source: Given, spans: *const Span, span_count: usize }
+
+/// A delay at zenith (m) that counts from a date, brought to the line of sight by a `mapping` as for `orekit_rs_mapping` with the coefficients `a` of the Vienna functions.
+#[repr(C)]
+pub struct Span { since: Epoch, delay: f64, mapping: i64, a: [f64; 2], weather: Weather }
+
+/// What an [`Effect`] is made of that takes room.
+#[derive(Default)]
+pub(super) struct Parts { message: Option<Ionosphere>, spans: Vec<ZenithSpan> }
 
 impl Effect {
-    pub(super) fn correction(&self) -> Option<Correction> {
+    /// `None` if something is unknown.
+    unsafe fn parts(&self) -> Option<Parts> {
+        Some(match self.kind {
+            2 => Parts { message: unsafe { self.source.message() }.ok()?, ..Parts::default() },
+            9 => Parts { spans: unsafe { slice::from_raw_parts(self.spans, self.span_count) }.iter()
+                .map(|s| Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, mapping: mapping(s.mapping as i32)?, a: s.a, weather: s.weather } })).collect::<Option<_>>()?, ..Parts::default() },
+            _ => Parts::default(),
+        })
+    }
+
+    unsafe fn correction<'a>(&self, parts: &'a Parts) -> Option<Correction<'a>> {
         let g = &self.given;
         let antenna = |i: usize| {
             let (c, [axes, inertial]) = (&g[7 * i..], self.lof[i]);
             Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn: Rotation::new(c[3], c[4], c[5], c[6]), local: if axes < 0 { None } else { Some(lof(axes, inertial)?) } })
         };
         Some(match self.kind {
-            0 if (1..=3).contains(&self.model) => Correction::Troposphere(troposphere(self.model, g[0])?, self.weather),
+            0 => Correction::Troposphere(troposphere(self.model, g[0])?, self.weather),
             1 => Correction::Refraction(refraction(self.model, g[0], g[1])?),
-            2 => Correction::Ionosphere(Klobuchar { alpha: [g[0], g[1], g[2], g[3]], beta: [g[4], g[5], g[6], g[7]] }, g[8]),
+            2 => Correction::Ionosphere(unsafe { self.source.source(parts.message.as_ref()) }?, g[0]),
             3 => Correction::ParallacticRefraction { height: g[0], index: g[1] },
             4 => Correction::Aberration { barycenter: Vector3::new(g[0], g[1], g[2]) },
             5 => Correction::ClockRelativity { mu: g[0] },
             6 => Correction::ClockFlattening { mu: g[0], c20: g[1], radius: g[2] },
             7 => Correction::Shapiro { mu: g[0] },
             8 => Correction::Antennas(antenna(0)?, antenna(1)?),
+            9 => Correction::Zenith(&parts.spans),
             _ => return None,
         })
     }
@@ -51,17 +72,21 @@ impl Effect {
 pub struct Effects { count: usize, items: *const Effect }
 
 impl Effects {
+    fn items(&self) -> &[Effect] { if self.count == 0 { &[] } else { unsafe { slice::from_raw_parts(self.items, self.count) } } }
+
+    /// What [`Self::all`] needs. `None` if something is unknown.
+    /// # Safety
+    /// `items` must point to `count` items, and these to what they need.
+    pub(super) unsafe fn parts(&self) -> Option<Vec<Parts>> { self.items().iter().map(|e| unsafe { e.parts() }).collect() }
+
     /// `None` if one of them is unknown.
     /// # Safety
-    /// `items` must point to `count` items.
-    pub(super) unsafe fn all(&self) -> Option<Vec<Correction>> {
-        if self.count == 0 { return Some(Vec::new()); }
-        unsafe { slice::from_raw_parts(self.items, self.count) }.iter().map(Effect::correction).collect()
-    }
+    /// As for [`Self::parts`], as long as the result is used.
+    pub(super) unsafe fn all<'a>(&self, parts: &'a [Parts]) -> Option<Vec<Correction<'a>>> { self.items().iter().zip(parts).map(|(e, p)| unsafe { e.correction(p) }).collect() }
 }
 
 /// Those of one item, none if there are not that many.
-pub(super) fn some(all: &[Correction], [first, count]: [u32; 2]) -> &[Correction] { all.get(first as usize..(first + count) as usize).unwrap_or(&[]) }
+pub(super) fn some<'a, 'b>(all: &'a [Correction<'b>], [first, count]: [u32; 2]) -> &'a [Correction<'b>] { all.get(first as usize..(first + count) as usize).unwrap_or(&[]) }
 
 /// A measurement of a satellite in GCRF: `kind` 0 range, 1 range rate, 2 azimuth and elevation, 3 right ascension and declination,
 /// 4 turn-around range, 5 bistatic range, 6 its rate, 7 difference of arrival times, 8 of frequencies, 9 phase, 10 to 12 what
@@ -119,7 +144,8 @@ impl Measurement {
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, effects: &Effects,
     out: *mut [f64; 2], partials: *mut [[f64; 23]; 2]) -> i32 {
-    let Some(all) = (unsafe { effects.all() }) else { return 1 };
+    let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
+    let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
         let earth = Ellipsoid { radius, flattening };
@@ -172,7 +198,8 @@ pub struct Between { kind: i32, way: i32, date: Epoch, state_dates: [Epoch; 2], 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Between, effects: &Effects, out: *mut f64, partials: *mut [f64; 20]) -> i32 {
-    let Some(all) = (unsafe { effects.all() }) else { return 1 };
+    let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
+    let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
     let ellipsoid = Ellipsoid { radius, flattening };
     for i in 0..n {
         let m = unsafe { &*items.add(i) };

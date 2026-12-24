@@ -131,7 +131,7 @@ pub struct Observation<'a> {
     /// Which of [`Model::others`] each of the [`PARAMETERS`] is, if it is to be found.
     pub found: [Option<usize>; PARAMETERS],
     /// Made in this order, before the bias.
-    pub corrections: &'a [Correction],
+    pub corrections: &'a [Correction<'a>],
     pub outlier: Option<Outlier>,
 }
 

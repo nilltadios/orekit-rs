@@ -25,7 +25,7 @@ public final class RustMeasurements {
     private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
     static final int SIZE = 400;
-    private static final int LINK_SIZE = 312, TURN_SIZE = 192, EFFECT_SIZE = 184;
+    private static final int LINK_SIZE = 312, TURN_SIZE = 192, EFFECT_SIZE = 240, SPAN_SIZE = 96;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
     static final int PARAMETERS = 16, LINK_PARAMETERS = 7;
 
@@ -48,17 +48,18 @@ public final class RustMeasurements {
     public record Antenna(Vector3D center, LOFType axes, Rotation offset) { }
 
     /** A modifier; the numbers are explained in src/ffi/measurements.rs. What Orekit has no modifier for does not change. */
-    public record Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather) {
+    public record Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) {
+        private Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather) { this(kind, model, axes, given, weather, null, List.of()); }
         private static Effect of(int kind, double... given) { return new Effect(kind, 0, new LOFType[2], given, new double[0]); }
 
-        /** By a model with derivatives: modified Saastamoinen, Marini-Murray or Mendes-Pavlis; the weather is altitude, pressure, temperature and pressure of water vapour (SI units), and the wavelength matters for the last two. */
+        /** The weather is altitude, pressure, temperature and pressure of water vapour (SI units), and the wavelength matters for Marini-Murray and Mendes-Pavlis. */
         public static Effect troposphere(RustTroposphere.Model model, double micrometres, double[] weather) { return new Effect(0, model.ordinal(), new LOFType[2], new double[] {micrometres}, weather); }
+        /** By a delay at zenith as in {@code EstimatedModel}, or by several, in the order of time, as in {@code TimeSpanEstimatedModel}. */
+        public static Effect troposphere(List<ZenithDelay> zenith) { return new Effect(9, 0, new LOFType[2], new double[0], new double[0], null, zenith); }
         /** AngularRadioRefractionModifier with EarthStandardAtmosphereRefraction. */
         public static Effect refraction(double pressure, double temperature) { return of(1, pressure, temperature); }
-        /** Klobuchar's model with its two times four coefficients. */
-        public static Effect ionosphere(double[] alpha, double[] beta, double frequency) {
-            return of(2, alpha[0], alpha[1], alpha[2], alpha[3], beta[0], beta[1], beta[2], beta[3], frequency);
-        }
+        /** The delay of signals of some frequency (Hz). Maps must stay open while the effect is used. */
+        public static Effect ionosphere(RustDelayPartials.Source source, double frequency) { return new Effect(2, 0, new LOFType[2], new double[] {frequency}, new double[0], source, List.of()); }
         /** ParallacticRefractionModifier. */
         public static Effect parallacticRefraction(double height, double index) { return of(3, height, index); }
         /** AberrationModifier, given the velocity of the barycenter of the solar system at the date of the measurement in its frame. */
@@ -77,6 +78,22 @@ public final class RustMeasurements {
         }
     }
 
+    /**
+     * A whole delay at zenith (m) that a mapping function brings to the line of sight.
+     * @param since from when on it counts; the first one of several also counts before, and may have null here
+     * @param a coefficients for the Vienna functions
+     * @param weather for the hydrostatic part by the modified Saastamoinen model: altitude, pressure, temperature and pressure of water vapour (SI units)
+     */
+    public record ZenithDelay(AbsoluteDate since, double delay, RustTroposphere.Mapping mapping, double[] a, double[] weather) {
+        private void write(Arena arena, MemorySegment o) {
+            MemorySegment.copy(RustTles.epochs(arena, List.of(since == null ? AbsoluteDate.J2000_EPOCH : since)), 0, o, 0, 16);
+            o.set(JAVA_DOUBLE, 16, delay);
+            o.set(JAVA_LONG, 24, mapping.ordinal());
+            MemorySegment.copy(a, 0, o, JAVA_DOUBLE, 32, 2);
+            MemorySegment.copy(weather, 0, o, JAVA_DOUBLE, 48, weather.length);
+        }
+    }
+
     /** All effects of some items for the Rust side; those of each one are given by the number of the first and how many there are. */
     static MemorySegment effects(Arena arena, List<Details> items) {
         List<Effect> all = items.stream().filter(d -> d != null).flatMap(d -> d.effects.stream()).toList();
@@ -89,6 +106,11 @@ public final class RustMeasurements {
             for (int k = 0; k < 2; k++) MemorySegment.copy(e.axes[k] == null ? new int[] {-1, 0} : RustAttitudes.axes(e.axes[k]), 0, o, JAVA_INT, 8 + 8 * k, 2);
             MemorySegment.copy(e.given, 0, o, JAVA_DOUBLE, 24, e.given.length);
             MemorySegment.copy(e.weather, 0, o, JAVA_DOUBLE, 136, e.weather.length);
+            if (e.ionosphere != null) RustDelayPartials.write(arena, e.ionosphere, o.asSlice(184, RustDelayPartials.SOURCE_SIZE));
+            MemorySegment spans = arena.allocate((long) SPAN_SIZE * Math.max(e.zenith.size(), 1), 8);
+            for (int k = 0; k < e.zenith.size(); k++) e.zenith.get(k).write(arena, spans.asSlice((long) SPAN_SIZE * k, SPAN_SIZE));
+            o.set(ADDRESS, 224, spans);
+            o.set(JAVA_LONG, 232, e.zenith.size());
         }
         list.set(JAVA_LONG, 0, all.size());
         list.set(ADDRESS, 8, data);

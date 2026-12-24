@@ -10,23 +10,24 @@ use super::partials::{estimate, G, PARAMETERS};
 use super::passage::{passage, Case};
 use super::{Kind, Observer, Satellite};
 use crate::frames::Earth;
-use crate::ionosphere::Klobuchar;
+use crate::ionosphere::Source;
 use crate::math::gradient::Gradient;
 use crate::math::Vector3;
 use crate::refraction::Refraction;
 use crate::time::Epoch;
-use crate::troposphere::{Model, Weather};
+use crate::troposphere::{Model, Weather, ZenithSpan};
 use atmosphere::{Medium, Path};
 use ends::Sort;
 
 /// An effect on measurements. Others than those named are not changed.
 #[derive(Clone, Copy, Debug)]
-pub enum Correction {
-    /// Delay of the signals from and to stations, but not of angles and FDOA, by the modified Saastamoinen model, Marini-Murray or Mendes-Pavlis; for others there are no derivatives and so
-    /// no estimates. The weather is that of the station, or at any altitude for the first.
+pub enum Correction<'a> {
+    /// Delay of the signals from and to stations, but not of angles and FDOA. The weather is that of the station, or at any altitude for the modified Saastamoinen model.
     Troposphere(Model, Weather),
+    /// The same from delays at zenith, one after the other.
+    Zenith(&'a [ZenithSpan]),
     /// The same for the ionosphere, at some frequency (Hz), and also of ranges that the satellite measures. An azimuth and elevation change by the motion of the satellite during the delay.
-    Ionosphere(Klobuchar, f64),
+    Ionosphere(Source<'a>, f64),
     /// Of the elevation. Its derivatives stay the same.
     Refraction(Refraction),
     /// Of the right ascension and declination of a satellite, which is not as far away as the stars that it is measured against. `height` is that of the troposphere (m), `index` its index of refraction.
@@ -43,15 +44,15 @@ pub enum Correction {
     Antennas(Antenna, Antenna),
 }
 
-impl Correction {
+impl Correction<'_> {
     /// Changes the values of a measurement.
     pub(crate) fn apply(&self, case: &Case, values: &mut [f64; 2]) -> Option<()> {
         match self {
             Self::Refraction(refraction) => if let Kind::AzimuthElevation { .. } = case.kind { values[1] += refraction.at(values[1]) },
             Self::ParallacticRefraction { height, index } => angles::parallactic_refraction(case, *height, *index, values)?,
             Self::Aberration { barycenter } => angles::aberration(case, *barycenter, values),
-            Self::Ionosphere(model, frequency) if matches!(case.kind, Kind::AzimuthElevation { .. }) => angles::ionosphere(case, model, *frequency, values)?,
-            Self::Troposphere(..) | Self::Ionosphere(..) => if let Some(medium) = self.medium() {
+            Self::Ionosphere(source, frequency) if matches!(case.kind, Kind::AzimuthElevation { .. }) => angles::ionosphere(case, source, *frequency, values)?,
+            Self::Troposphere(..) | Self::Zenith(_) | Self::Ionosphere(..) => if let Some(medium) = self.medium() {
                 let satellite = case.passage.satellite(case.satellite)?;
                 for (station, sign, _) in atmosphere::stations(case.kind, case.observer, &medium).into_iter().flatten() {
                     values[0] += sign * Path { medium, earth: case.earth, observer: station }.change(case.kind, &satellite)?;
@@ -78,8 +79,8 @@ impl Correction {
         }
         if let Some(medium) = self.medium() {
             let whole = atmosphere::derivatives(case, medium, chosen, rows)?;
-            // of a difference of arrival times, Orekit takes the values that come with the derivatives
-            if let (Kind::ArrivalTime { .. }, Some(value)) = (case.kind, whole) { rows[0].v = value; return Some(()); }
+            // for two stations that receive, or a signal that comes back over both, Orekit takes the values that come with the derivatives
+            if let (Kind::ArrivalTime { .. } | Kind::TurnAroundRange { .. }, Some(value)) = (case.kind, whole) { rows[0].v = value; return Some(()); }
         }
         self.apply(case, &mut values)?;
         for (row, v) in rows.iter_mut().zip(values) { row.v = v; }
@@ -87,7 +88,12 @@ impl Correction {
     }
 
     fn medium(&self) -> Option<Medium<'_>> {
-        match self { Self::Troposphere(model, weather) => Some(Medium::Troposphere(model, weather)), Self::Ionosphere(model, frequency) => Some(Medium::Ionosphere(model, *frequency)), _ => None }
+        Some(match self {
+            Self::Troposphere(model, weather) => Medium::Troposphere(model, weather),
+            Self::Zenith(spans) => Medium::Zenith(spans),
+            Self::Ionosphere(source, frequency) => Medium::Ionosphere(source, *frequency),
+            _ => return None,
+        })
     }
 }
 

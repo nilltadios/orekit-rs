@@ -47,7 +47,7 @@ impl Growing {
 
 impl Observations {
     /// `None` for unknown measurements, or numbers beyond `others`.
-    unsafe fn read<'a>(&self, corrections: &'a [Correction], others: usize, ellipsoid: Ellipsoid, mu: f64) -> Option<Vec<Observation<'a>>> {
+    unsafe fn read<'a>(&self, corrections: &'a [Correction<'a>], others: usize, ellipsoid: Ellipsoid, mu: f64) -> Option<Vec<Observation<'a>>> {
         let (items, observed) = unsafe { (slice::from_raw_parts(self.items, self.count), slice::from_raw_parts(self.observed, self.count)) };
         items.iter().zip(observed).map(|(m, o)| {
             let kind = || m.near(o.value[0]).kind(ellipsoid);
@@ -72,7 +72,8 @@ impl Observations {
 unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
     let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale]| Guess::new(value, scale)).collect();
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
-    let Some(corrections) = (unsafe { given.effects.all() }) else { return -5 };
+    let Some(parts) = (unsafe { given.effects.parts() }) else { return -5 };
+    let Some(corrections) = (unsafe { given.effects.all(&parts) }) else { return -5 };
     let observations = unsafe { given.read(&corrections, others.len(), ellipsoid, set.mu) };
     let Some(observations) = observations else { return -5 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
@@ -171,7 +172,8 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
     let (matrices, out) = unsafe { (slice::from_raw_parts(first, 72), slice::from_raw_parts_mut(out, given.count)) };
     let matrices: Vec<Vec<f64>> = matrices.chunks(6).map(<[f64]>::to_vec).collect();
     for o in &mut *out { o.fill(f64::NAN); }
-    let Some(corrections) = (unsafe { given.effects.all() }) else { return -5 };
+    let Some(parts) = (unsafe { given.effects.parts() }) else { return -5 };
+    let Some(corrections) = (unsafe { given.effects.all(&parts) }) else { return -5 };
     let Some(observations) = (unsafe { given.read(&corrections, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
     let growing = match growing.map(|g| unsafe { g.read(6) }) { None => None, Some(None) => return -5, Some(g) => g };
     let shared = unsafe { dsst::Shared::new(ctx, set) };

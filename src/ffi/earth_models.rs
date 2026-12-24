@@ -3,7 +3,7 @@ use super::environment::{boxed, fill, mapping, troposphere};
 use super::Context;
 use crate::atmosphere::{Forecast, Strength};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::gnss::rtcm::Content;
+use crate::gnss::rtcm::{Content, Ionosphere};
 use crate::ionosphere::{Interpolation, Ionex, Klobuchar, Path, Source};
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::Vector3;
@@ -84,6 +84,30 @@ pub unsafe extern "C" fn orekit_rs_vtec_path(data: *const u8, len: usize, freque
 #[repr(C)]
 pub struct Given { kind: i32, source: *const u8, length: usize, content: f64, height: f64 }
 
+impl Given {
+    /// The message, if there is one; `Err` if it cannot be used.
+    /// # Safety
+    /// `source` must point to what `kind` needs.
+    pub(super) unsafe fn message(&self) -> Result<Option<Ionosphere>, ()> {
+        if self.kind != 5 { return Ok(None); }
+        let Ok((_, Content::Ionosphere(message))) = Content::igs(unsafe { slice::from_raw_parts(self.source, self.length) }) else { return Err(()) };
+        Ok(Some(message))
+    }
+
+    /// `None` for an unknown kind. `message` is what [`Self::message`] gives.
+    /// # Safety
+    /// `source` must point to what `kind` needs, as long as the result is used.
+    pub(super) unsafe fn source<'a>(&self, message: Option<&'a Ionosphere>) -> Option<Source<'a>> {
+        Some(match self.kind {
+            0 => Source::Klobuchar(unsafe { *self.source.cast::<Klobuchar>() }),
+            1 => Source::Layer { height: self.height, content: self.content },
+            2..=4 => Source::Maps(unsafe { &*self.source.cast::<Ionex>() }, [Interpolation::Nearest, Interpolation::Linear, Interpolation::Rotated][self.kind as usize - 2]),
+            5 => Source::Message(message?),
+            _ => return None,
+        })
+    }
+}
+
 /// Delays (m) at some frequency (Hz) between satellites, whose Earth-fixed coordinates are each followed by six derivatives, and places `fixed` to the Earth: in `values`, and in `partials`
 /// rounded as Orekit does with derivatives, followed by these and that with respect to the content of a layer. They are not numbers where Orekit gives none. Returns 1 if the source cannot be used.
 /// # Safety
@@ -92,18 +116,8 @@ pub struct Given { kind: i32, source: *const u8, length: usize, content: f64, he
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_ionosphere_partials(given: &Given, radius: f64, flattening: f64, frequency: f64, n: usize, epochs: *const Epoch, satellites: *const [[f64; 7]; 3], fixed: *const Vector3,
         values: *mut f64, partials: *mut [f64; 8], threads: i32) -> i32 {
-    let message;
-    let source = match given.kind {
-        0 => Source::Klobuchar(unsafe { *given.source.cast::<Klobuchar>() }),
-        1 => Source::Layer { height: given.height, content: given.content },
-        2..=4 => Source::Maps(unsafe { &*given.source.cast::<Ionex>() }, [Interpolation::Nearest, Interpolation::Linear, Interpolation::Rotated][given.kind as usize - 2]),
-        5 => {
-            let Ok((_, Content::Ionosphere(i))) = Content::igs(unsafe { slice::from_raw_parts(given.source, given.length) }) else { return 1 };
-            message = i;
-            Source::Message(&message)
-        }
-        _ => return 1,
-    };
+    let Ok(message) = (unsafe { given.message() }) else { return 1 };
+    let Some(source) = (unsafe { given.source(message.as_ref()) }) else { return 1 };
     let earth = Ellipsoid { radius, flattening };
     let (d, s, f) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(satellites, n), slice::from_raw_parts(fixed, n)) };
     fill(unsafe { slice::from_raw_parts_mut(values, n) }, threads, |i| source.delay(&earth, d[i], [Vector3::new(s[i][0][0], s[i][1][0], s[i][2][0]), f[i]], frequency).unwrap_or(f64::NAN));

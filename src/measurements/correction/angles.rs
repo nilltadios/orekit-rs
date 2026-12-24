@@ -3,7 +3,7 @@ use super::super::partials::{number, Place, Unknowns, V};
 use super::super::passage::Case;
 use super::super::{wrap, Kind, Satellite, C};
 use super::atmosphere;
-use crate::ionosphere::Klobuchar;
+use crate::ionosphere::Source;
 use crate::frames::dual::Timed;
 use crate::frames::{Spin, Transform};
 use crate::math::fast::{atan2, exp, normalize_angle, tan, TWO_PI};
@@ -12,7 +12,7 @@ use crate::math::{Convention, Rotation, Vector3};
 use std::f64::consts::FRAC_PI_2;
 
 /// What the way of the satellite during the delay by the ionosphere adds to its azimuth and elevation.
-pub(super) fn ionosphere(case: &Case, model: &Klobuchar, frequency: f64, values: &mut [f64; 2]) -> Option<()> {
+pub(super) fn ionosphere(case: &Case, source: &Source, frequency: f64, values: &mut [f64; 2]) -> Option<()> {
     let Kind::AzimuthElevation { near } = *case.kind else { return Some(()) };
     let (state, station, ellipsoid) = (case.passage.satellite(case.satellite)?, case.observer.station, &case.observer.ellipsoid);
     // where the station is at the date by its clock, as in Orekit
@@ -24,7 +24,7 @@ pub(super) fn ionosphere(case: &Case, model: &Klobuchar, frequency: f64, values:
         [wrap(azimuth, near), p.delta()]
     };
     let itrf = case.earth.gcrf_to_itrf(state.date, None).rotation;
-    let delay = atmosphere::ionosphere(model, frequency, ellipsoid, itrf, &state, station.inverse().local(Vector3::ZERO))?;
+    let delay = atmosphere::ionosphere(source, frequency, ellipsoid, itrf, &state, station.inverse().local(Vector3::ZERO))?;
     let (now, before) = (angles(&state), angles(&state.after(-(delay / C))?));
     for i in 0..2 { values[i] += before[i] - now[i]; }
     Some(())
