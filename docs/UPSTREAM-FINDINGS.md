@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F239
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
+and NEW-1 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
@@ -62,6 +62,7 @@ F213 to F219 are about Kalman filters over mean elements: the port copies them e
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
 F226 and F227 are about matrices with forces that have parameters: the port refuses the matrices of F226 and copies F227.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
+NEW-1 is about models of the Earth's environment: the port gives NaN there.
 
 ## Affects results
 
@@ -1023,6 +1024,10 @@ the argument of perigee becomes pi/2, or -pi/2 if it points away from it. With a
 **F186. A GLONASS almanac of day 27 counts its days differently.** `GLONASSAnalyticalPropagator` takes an interval of 1460 days instead of 1461 if the number of the day
 within four years, not of the interval, is 27. The same elements dated 26, 27 and 28 January 2024 give the same Earth-fixed position 700 days later; 800 days later, that
 of 27 January is 20,000 km from the two others.
+
+**NEW-1. `GlobalPressureTemperature2`, `2w` and `3` fail right next to the first meridian of the grid.** With the 5 degree grids of Orekit's tests, which begin at 177.5 degrees
+west, `getWeatherParameters` ends in an `ArrayIndexOutOfBoundsException` ("Index 73 out of bounds for length 73") for the 17 numbers right below the longitude of -177.5 degrees in radians. `Grid` adds
+a turn to such a longitude, and the sum is rounded to a whole turn after the first meridian, one column too far. On the meridian itself and from 8e-15 rad to the west of it there is a result.
 
 ## Wasted work (seen in the source, not timed separately)
 

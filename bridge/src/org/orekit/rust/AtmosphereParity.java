@@ -72,6 +72,8 @@ public final class AtmosphereParity {
 
             int m = 20_000;
             for (String model : new String[] {"NRLMSISE-00, 0 to 1000 km", "Harris-Priester, 100 to 1100 km"}) {
+                // an argument leaves out the model whose name does not start with it
+                if (args.length > 0 && !model.startsWith(args[0])) continue;
                 boolean msis = model.startsWith("N");
                 List<AbsoluteDate> dates = new ArrayList<>();
                 // up to 2060 for NRLMSISE-00, to use the long-term predictions as well

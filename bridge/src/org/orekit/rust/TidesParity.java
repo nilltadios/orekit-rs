@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.io.File;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.stream.IntStream;
@@ -170,6 +171,33 @@ public final class TidesParity {
         planets.close();
     }
 
+    /** Heights for all degrees and orders of some waves. */
+    static byte[] madeUp(byte[] heights, int degree, int order, int waves) {
+        SplittableRandom r = new SplittableRandom(14);
+        StringBuilder all = new StringBuilder("made up\n");
+        List<String> names = new String(heights, StandardCharsets.UTF_8).lines().filter(l -> l.matches(" *\\d+\\.\\d+ .*")).map(l -> l.trim().split("\\s+", 3)).map(f -> f[0] + " " + f[1]).distinct().toList();
+        for (String wave : names.reversed().subList(0, waves)) for (int n = 1; n <= degree; n++) for (int m = 0; m <= Math.min(n, order); m++)
+            all.append(String.format("%s %d %d 0.0 0.0 0.0 0.0 %.4f %.3f %.4f %.3f%n", wave, n, m, r.nextDouble(3), r.nextDouble(360), r.nextDouble(3), r.nextDouble(360)));
+        return all.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The lines of a file with ocean tides up to degree 8, with some of its waves, or with more that repeat others at a period close by. */
+    static List<String> waves(List<String> lines, int waves) {
+        List<String> all = new ArrayList<>(lines.subList(0, 4));
+        Map<String, List<String>> each = new LinkedHashMap<>();
+        for (String l : lines.subList(4, lines.size())) {
+            String[] f = l.trim().split("\\s+");
+            if (Integer.parseInt(f[2]) <= 8) each.computeIfAbsent(l.substring(0, 8), k -> new ArrayList<>()).add(l);
+        }
+        // the last ones have terms of all orders
+        List<String> names = new ArrayList<>(each.keySet()).reversed();
+        for (int k = 0; k < waves; k++) {
+            String name = names.get(k % names.size());
+            for (String l : each.get(name)) all.add(k < names.size() ? l : name.substring(0, 5) + (char) (name.charAt(5) == '4' ? '3' : '4') + name.substring(6) + l.substring(8));
+        }
+        return all;
+    }
+
     static RustPropagation.Settings settings(RustGravity g, RustEphemeris planets, boolean more, double mu, RustTides tides) {
         return new RustPropagation.Settings(g, planets, more ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), more, null, 4, mu,
             Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 1000, false, 8, tides);
@@ -194,6 +222,34 @@ public final class TidesParity {
                     new RustTides(AE, MU, null, new RustTides.Ocean(heights, RustTides.Format.HEIGHTS_IERS_LOAD, amplitudes, 6, 6, true)), ctx, null, fewer);
                 compare("ocean tides 7x5 from heights, Gegout load", exact.ocean(AE, MU, 7, 5, true, heights(tests, OceanLoadDeformationCoefficients.GEGOUT)),
                     new RustTides(AE, MU, null, new RustTides.Ocean(heights, RustTides.Format.HEIGHTS_GEGOUT_LOAD, amplitudes, 7, 5, true)), ctx, null, fewer);
+                // the order in which Orekit adds the waves depends on their number, which changes at three quarters of a power of two
+                for (int waves : new int[] {5, 11, 12, 13, 23, 24, 25}) {
+                    Path other = Files.createTempDirectory("tides");
+                    Files.write(other.resolve("fes2004_Cnm-Snm.dat"), waves(new String(file, StandardCharsets.UTF_8).lines().toList(), waves));
+                    DataProvidersManager manager = new DataProvidersManager();
+                    manager.addProvider(new DirectoryCrawler(other.toFile()));
+                    compare("ocean tides 8x8 with " + waves + " waves", exact.ocean(AE, MU, 8, 8, true, new LazyLoadedGravityFields(manager, TimeScalesFactory.getTT())),
+                        new RustTides(AE, MU, null, new RustTides.Ocean(Files.readAllBytes(other.resolve("fes2004_Cnm-Snm.dat")), 8, 8, true)), ctx, null, fewer);
+                    Files.delete(other.resolve("fes2004_Cnm-Snm.dat"));
+                    Files.delete(other);
+                }
+                // without the amplitudes of some waves
+                Path folder = Files.createTempDirectory("tides");
+                List<String> kept = Files.readAllLines(tests.resolve("hf-fes2004.dat")).stream().filter(l -> !l.matches(".* (057\\.555|075\\.555|145\\.555|165\\.555|255\\.555|273\\.555) .*")).toList();
+                Files.write(folder.resolve("hf-fes2004.dat"), kept);
+                Files.write(folder.resolve("fes2004-7x7.dat"), heights);
+                compare("ocean tides 6x6 from heights, few amplitudes", exact.ocean(AE, MU, 6, 6, true, heights(folder, OceanLoadDeformationCoefficients.IERS_2010)),
+                    new RustTides(AE, MU, null, new RustTides.Ocean(heights, RustTides.Format.HEIGHTS_IERS_LOAD, Files.readAllBytes(folder.resolve("hf-fes2004.dat")), 6, 6, true)), ctx, null, fewer);
+                // made-up heights, also where the retrograde part does not count, up to the last degree of a table, and with another sign for minus
+                Files.write(folder.resolve("hf-fes2004.dat"), kept.stream().map(l -> l.replaceFirst(" -\\.", " \u2212.")).toList());
+                for (int[] size : new int[][] {{12, 12, 14}, {249, 2, 3}}) {
+                    byte[] made = madeUp(heights, size[0], size[1], size[2]);
+                    Files.write(folder.resolve("fes2004-7x7.dat"), made);
+                    compare("ocean tides " + size[0] + "x" + size[1] + " from made-up heights, Gegout load", exact.ocean(AE, MU, size[0], size[1], true, heights(folder, OceanLoadDeformationCoefficients.GEGOUT)),
+                        new RustTides(AE, MU, null, new RustTides.Ocean(made, RustTides.Format.HEIGHTS_GEGOUT_LOAD, Files.readAllBytes(folder.resolve("hf-fes2004.dat")), size[0], size[1], true)), ctx, null, fewer.subList(0, 100));
+                }
+                for (String name : new String[] {"hf-fes2004.dat", "fes2004-7x7.dat"}) Files.delete(folder.resolve(name));
+                Files.delete(folder);
             }
             if (!eopTides) propagations(ctx, data, file, exact);
         }

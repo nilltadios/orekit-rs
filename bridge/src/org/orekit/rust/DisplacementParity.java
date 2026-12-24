@@ -101,6 +101,7 @@ public final class DisplacementParity {
                 .append(String.format(" %.4f %.4f %.3f%n", r.nextDouble(-180, 360), r.nextDouble(-90, 90), r.nextInt(4) == 0 ? 0 : r.nextDouble(-400, 9000)));
             for (int row = 0; row < 6; row++) {
                 for (int j = 0; j < 11; j++) text.append(' ').append(row > 2 ? String.format("%.1f", r.nextDouble(-180, 360)) : r.nextInt(12) == 0 ? ".00000"
+                    : i % 8 == 2 ? String.format("%.3e", 1e-160 * r.nextDouble())
                     : i % 4 == 0 ? String.format("%.3e", Math.pow(10, -r.nextDouble() * (i % 8 == 0 ? 12 : 170))) : String.format("%.5f", 0.05 * r.nextDouble()));
                 text.append('\n');
             }

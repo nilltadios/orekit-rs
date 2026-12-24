@@ -702,6 +702,14 @@ public final class UpstreamFindings {
             try { result = gpt.getWeatherParameters(new GeodeticPoint(FastMath.toRadians(latitude), 0, 3000), date).getPressure() + " Pa"; } catch (RuntimeException e) { result = e.toString(); }
             System.out.println("F50   GPT3 pressure at latitude " + latitude + ": " + result);
         }
+        // the first meridian of the grid, and the next numbers to the west of it
+        double meridian = FastMath.toRadians(-177.5);
+        int failed = 0;
+        String error = "";
+        for (int k = 0; k < 100; k++, meridian = Math.nextDown(meridian)) {
+            try { gpt.getWeatherParameters(new GeodeticPoint(0.8, meridian, 3000), date); } catch (ArrayIndexOutOfBoundsException e) { failed++; error = "longitude " + meridian + " rad: " + e; }
+        }
+        System.out.println("NEW-1 GPT3 at -177.5 degrees and the next 99 numbers below: " + failed + " exceptions, the last one at " + error);
 
         for (String name : new String[] {"vmf1-tropospheric-coefficients/VMFG_20181119.H18", "vmf3-5x5-tropospheric-coefficients/VMF3_20181125.H00"}) {
             StringBuilder s = new StringBuilder();

@@ -103,6 +103,7 @@ public final class CrdParity {
     /** The same file with other digits here and there, values that are missing or -1, and data lines left out or repeated. */
     static String changed(SplittableRandom r, List<String> lines) {
         StringBuilder out = new StringBuilder();
+        int passes = (int) lines.stream().filter(l -> l.matches("(?i)H4 .*")).count();
         for (String line : lines) {
             boolean data = !line.isEmpty() && Character.isDigit(line.charAt(0)) && !line.startsWith("00");
             int times = data && r.nextInt(10) == 0 ? r.nextInt(3) : 1;
@@ -112,6 +113,17 @@ public final class CrdParity {
                 for (int i = data ? line.indexOf(' ', 4) + 1 : 3; i < c.length; i++) if (Character.isDigit(c[i]) && r.nextInt(data ? 4 : 1000) == 0) c[i] = (char) ('0' + r.nextInt(10));
                 String text = new String(c);
                 if (data && r.nextInt(4 * lines.size()) < 10) text = text.replaceFirst(" \\S+(?=( \\S+){" + r.nextInt(8) + "}\\s*$)", new String[] {" na", " -na", " -1"}[r.nextInt(3)]);
+                // a pass that starts and ends in the minutes around a leap second
+                if (line.matches("(?i)H4 .*") && r.nextInt(4 * passes) < 2) {
+                    String[] f = text.trim().split("\\s+");
+                    for (int at : new int[] {2, 8}) if (f.length > 14) {
+                        var t = java.time.LocalDateTime.of(List.of(1999, 2006, 2017).get(r.nextInt(3)), 1, 1, 0, 0).plusMinutes(r.nextInt(-2, 1));
+                        String[] now = String.format("%04d %02d %02d %02d %02d %02d", t.getYear(), t.getMonthValue(), t.getDayOfMonth(), t.getHour(), t.getMinute(),
+                            r.nextInt(3) == 0 ? r.nextInt(58, t.getHour() == 23 && t.getMinute() == 59 ? 61 : 60) : r.nextInt(60)).split(" ");
+                        System.arraycopy(now, 0, f, at, 6);
+                        text = String.format("%s %2s ", f[0], f[1]) + String.join(" ", Arrays.copyOfRange(f, 2, 14)) + "  " + String.join(" ", Arrays.copyOfRange(f, 14, f.length));
+                    }
+                }
                 // a name with a comma, and a time that is written as the next midnight
                 if (line.startsWith("C") && r.nextInt(8) == 0) text += ",x";
                 if (data && r.nextInt(8 * lines.size()) < 10) text = text.replaceFirst("(?<=^\\d\\d )\\S+", "86399.9996");

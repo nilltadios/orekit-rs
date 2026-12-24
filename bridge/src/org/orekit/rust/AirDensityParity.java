@@ -97,6 +97,8 @@ public final class AirDensityParity {
             }
             MemorySegment nine = c.rows(n, i -> x[i]), four = c.rows(n, i -> y[i]);
             for (var model : RustAirDensity.Model.values()) {
+                // arguments choose models, or "files"
+                if (args.length > 0 && !List.of(args).contains(model.toString())) continue;
                 Atmosphere java = switch (model) {
                     case JB2006 -> new JB2006(new Given(jacchia), sun, earth, utc);
                     case JB2008 -> new JB2008(new Given(jacchia), sun, earth, utc);
@@ -134,7 +136,7 @@ public final class AirDensityParity {
 
             // the files, with dates at their ends, on their entries and outside
             Path sol = data.resolve("Space-Environment-Data/SOLFSMY.TXT"), dtc = data.resolve("Space-Environment-Data/DTCFILE.TXT");
-            for (Path[] files : new Path[][] {{sol, dtc}, {resources.resolve("SOLFSMY_trunc.txt"), resources.resolve("DTCFILE_trunc.TXT")}, {resources.resolve("SOLFSMY_trunc.txt"), dtc}, {sol, resources.resolve("DTCFILE_trunc.TXT")}}) {
+            if (args.length == 0 || List.of(args).contains("files")) for (Path[] files : new Path[][] {{sol, dtc}, {resources.resolve("SOLFSMY_trunc.txt"), resources.resolve("DTCFILE_trunc.TXT")}, {resources.resolve("SOLFSMY_trunc.txt"), dtc}, {sol, resources.resolve("DTCFILE_trunc.TXT")}}) {
                 var java = new JB2008SpaceEnvironmentData(new DataSource(files[0].toFile()), new DataSource(files[1].toFile()), utc);
                 List<AbsoluteDate> when = new ArrayList<>();
                 for (int i = 0; i < n; i++) when.add(switch (i % 8) {
