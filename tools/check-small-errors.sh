@@ -556,7 +556,7 @@ m=src/propagation/partials/forces.rs
 try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
 try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
 m=src/propagation/partials/forces.rs
-try ForcePartials $m "let whole = self.parameters.contains(&Parameter::Epoch);" "let whole = true;"
+try ForcePartials $m "whole: parameters.contains(&Parameter::Epoch)" "whole: true"
 try ForcePartials $m "(1.0 / mass) * light.area * light.reflection" "(1.0 / mass) * (light.area * light.reflection)"
 m=src/propagation/partials/pointing.rs
 try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
@@ -590,7 +590,7 @@ try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
 try ForceEstimation $m "(x.mass() * 2.0)" "Gradient::constant(x.at.mass * 2.0)"
 try ForceEstimation $m "force.scale(x.mass().inverse())" "force.scale(Gradient::constant(1.0 / x.at.mass))"
 m=src/propagation/partials/mod.rs
-try ForcePartials $m "v: v.scale(coasting(p, v, self.forces.mu))" "v"
+try ForcePartials $m "v.scale(coasting(p, v, self.forces.mu))" "v"
 try ForcePartials $m "self.work.with_rate = true;" ""
 try ForcePartials src/math/gradient.rs "Self::from(spin.rate).0, time" "Self::from(-spin.rate).0, time"
 try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
@@ -882,7 +882,7 @@ try FreeMotion $m "if mu > 0.0 {" "if mu >= 0.0 && p.x > 0.0 {"
 try FreeMotion $m "a.d[0] * velocity.x + a.d[1] * velocity.y + a.d[2] * velocity.z" "a.d[0] * velocity.x + (a.d[1] * velocity.y + a.d[2] * velocity.z)"
 try FreeMotion $m "{ 1.0 } else { -0.0 });" "{ 1.0 } else { 0.0 });"
 try FreeMotion src/propagation/mod.rs "dot(plane.normal.normalize())" "dot(plane.normal)"
-try FreeMotion src/propagation/partials/mod.rs "if self.free.is_some() { return None; }" ""
+try FreeMotion src/propagation/partials/mod.rs "Source::Sunlight(_) if free => None," ""
 try FreeMotion src/propagation/partials/forces.rs "if self.unturned { Rotation::IDENTITY } else { q }" "q"
 m=src/propagation/free/shooting.rs
 try FreeMotion $m "const MASS: f64 = 1000.0;" "const MASS: f64 = 1000.1;"
@@ -903,7 +903,8 @@ m=src/propagation/maneuvers.rs
 try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
 try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
 try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
-try FreeManeuver src/propagation/free.rs "if motion.lost() { Err(Failure::Singular) } else { outcome }" "outcome"
+try FreeManeuver src/propagation/free.rs "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
+    if motion.lost() { return Err(Failure::Singular); }" "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));"
 try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event.max(2) - 2 }"
 m=src/forces/light.rs
 try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
@@ -969,7 +970,7 @@ m=src/ffi/free.rs
 try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: None, more: more.first(), ..Forces::default() }"
 try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
 m=src/forces/partials/light.rs
-try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" ""
+try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" "if seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }"
 try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""
 try FreePartials $m "if around_sun(x.at, sun) {" "if false {"
 try FreePartials src/forces/light.rs "if T::VARIES { return Transform::IDENTITY; }" ""
