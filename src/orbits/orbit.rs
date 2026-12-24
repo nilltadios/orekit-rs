@@ -164,7 +164,10 @@ impl Orbit {
                     x + d.y * extra.y + d.z * extra.z
                 });
                 let dual = |i: usize| Dual { v: values[i], d: rates[i] };
-                rates[5] = turn(variables.with_angle(Mean), [dual(1), dual(1), dual(2)], Dual { v: mean, d: rates[5] }, variables.angle()?)?.d;
+                let x = turn(variables.with_angle(Mean), [dual(1), dual(1), dual(2)], Dual { v: mean, d: rates[5] }, variables.angle()?)?;
+                // on a hyperbola, what is not a number never ends Orekit's iteration
+                if variables.same_set(Variables::Keplerian(Mean)) && values[0] < 0.0 && x.v.is_nan() { return None; }
+                rates[5] = x.d;
             }
         }
         Some(Self { mu, variables, values, rates, position, velocity, acceleration: Some(a), memory: None, forced })
@@ -347,13 +350,14 @@ impl Orbit {
 
     /// The orbit `dt` seconds later, if the acceleration by other forces stays the same.
     pub fn shifted(&self, dt: f64) -> Option<Self> {
-        // Orekit rounds the time to attoseconds, but not for Cartesian orbits
-        let dt = if self.variables == Variables::Cartesian { dt } else { TimeOffset::from_f64(dt).to_f64() };
+        // Orekit rounds the time to attoseconds, but not for Cartesian orbits. A negative time that rounds to none is -1 s and a
+        // whole second of attoseconds then, which is not zero for it.
+        let (dt, still) = if self.variables == Variables::Cartesian { (dt, dt == 0.0) } else { let t = TimeOffset::from_f64(dt); (t.to_f64(), t == TimeOffset::ZERO) };
         let mu = self.mu;
-        if dt == 0.0 {
-            // Orekit makes a new orbit, from the elements even if this one was not
+        if still {
+            // Orekit makes a new orbit, from the elements even if this one was not, and refuses hyperbolas then
             if let (Variables::Cartesian, Some(a)) = (self.variables, self.acceleration) { return Self::from_motion(self.variables, self.position, self.velocity, a, mu); }
-            return Some(Self::accept(self.variables, self.values, self.rates, mu));
+            return Self::with_rates(self.variables, self.values, self.rates, mu);
         }
         let ahead = if self.variables == Variables::Cartesian {
             let (p, v) = cartesian::shifted(self.position, self.velocity, mu, dt)?;

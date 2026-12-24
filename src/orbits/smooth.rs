@@ -161,7 +161,8 @@ fn minus_e_sin<T: Smooth>(e: T, x: T) -> T {
 
 fn hyperbolic_from_mean<T: Smooth>(e: T, mean: T) -> T {
     let l = mean.over(e);
-    if l.value() == 0.0 { return T::ZERO; }
+    // Orekit goes on from a zero that changes
+    if l.size() == 0.0 { return T::ZERO; }
     let g = e.inverse();
     let g1 = T::ONE - g;
     let cl = l.square().plus(1.0).root();

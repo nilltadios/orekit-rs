@@ -407,8 +407,14 @@ public final class EstimationParity {
                 for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
             return out.stream().mapToDouble(x -> x).toArray();
-        } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
+        } catch (OrekitException | MathRuntimeException | NullPointerException e) {
+            rethrowUnlessLimb(e);
+            return new double[] {Double.NaN};
+        }
     }
+
+    /** With sunlight, Orekit fails with an error of Java once the state is not a number (NEW-4). */
+    static void rethrowUnlessLimb(RuntimeException e) { if (e instanceof NullPointerException && !e.getStackTrace()[0].getMethodName().equals("pointOnLimb")) throw e; }
 
     /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */
     static final double[] LOST = {};
@@ -457,8 +463,7 @@ public final class EstimationParity {
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
         } catch (OrekitException | MathRuntimeException | NullPointerException e) {
-            // with sunlight Orekit fails like that once the state is not a number (NEW-4)
-            if (e instanceof NullPointerException && !e.getStackTrace()[0].getMethodName().equals("pointOnLimb")) throw e;
+            rethrowUnlessLimb(e);
             if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
             return new Smoothed(out, null);
         }
