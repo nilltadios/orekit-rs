@@ -1856,6 +1856,15 @@ public final class UpstreamFindings {
         var clocks = Stream.of(lines.subList(0, lines.size() - 30), lines).map(l -> GnssFilesParity.Clocks.java(String.join("\n", l) + "\n")).toList();
         System.out.println("F220 lines of part-1.clk without the last 30: " + clocks.get(0).getTotalNumberOfDataLines() + ", with them: " + clocks.get(1).getTotalNumberOfDataLines()
             + ", of both files joined: " + org.orekit.files.rinex.clock.RinexClock.splice(clocks, 1e6).getTotalNumberOfDataLines());
+        // two files with some lines in common
+        int body = lines.indexOf(lines.stream().filter(l -> l.contains("END OF HEADER")).findFirst().orElseThrow()) + 1, many = lines.size() - body;
+        var parts = Stream.of(lines.subList(body, body + many * 2 / 3), lines.subList(body + many / 3, lines.size()))
+            .map(l -> GnssFilesParity.Clocks.java(String.join("\n", lines.subList(0, body)) + "\n" + String.join("\n", l) + "\n")).toList();
+        var both = org.orekit.files.rinex.clock.RinexClock.splice(parts, 1e6);
+        String clock = both.getClockData().keySet().stream().sorted().findFirst().orElseThrow();
+        System.out.println("F220 lines of " + clock + " in two files that overlap: " + parts.get(0).getClockData().get(clock).size() + " and " + parts.get(1).getClockData().get(clock).size()
+            + ", joined: " + both.getClockData().get(clock).size() + ", at " + both.getClockData().get(clock).stream().map(l -> l.getDate()).distinct().count() + " dates; interpolated at one of those that come twice: "
+            + attempt(() -> both.extractClockModel(clock, 4).getOffset(parts.get(1).getEarliestEpoch().shiftedBy(1)).getBias()));
         Map<String, byte[]> files = new LinkedHashMap<>(Map.of("UTC-TAI.history", Files.readAllBytes(data.resolve("UTC-TAI.history"))));
         byte[] xml = Files.readAllBytes(days.resolve("yearly/finals2000A.2002.xml"));
         for (String name : List.of("finals2000A.2002.xml", ":finals2000A.2002.xml")) {

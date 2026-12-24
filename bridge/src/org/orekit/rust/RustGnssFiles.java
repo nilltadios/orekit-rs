@@ -88,8 +88,8 @@ public final class RustGnssFiles implements AutoCloseable {
     private RustGnssFiles(MemorySegment handle) { this.handle = handle; }
 
     /**
-     * Clock files joined into one, as by {@code RinexClock.splice}.
-     * @throws IOException if there is a longer gap, and if files start at the same date or overlap, for which Orekit leaves out data
+     * Clock files joined into one, as by {@code RinexClock.splice}: of files that start at the same date only the first is used, and where files overlap, a line is left out.
+     * @throws IOException if there is a longer gap, or no file
      */
     public static RustGnssFiles splice(List<RustGnssFiles> files, double maxGap) throws IOException {
         try (Arena local = Arena.ofConfined()) {

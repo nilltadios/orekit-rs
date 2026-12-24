@@ -155,8 +155,8 @@ and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit
 
 Earth orientation from SINEX: files without the pole, the length of day or UT1-UTC are refused (Orekit takes 0). With several estimates the last day is wrong, as in Orekit (F205 in `docs/UPSTREAM-FINDINGS.md`). Several bias files read as one must have the same time system. SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused.
 
-Files with data are searched for in folders, archives and single files, not on the class path or a network. Where Orekit skips a damaged file or archive because it found others, Rust gives an error;
-clock files that start at the same date or overlap are not joined (F220 in the part on units, times and compressed files in `docs/UPSTREAM-FINDINGS.md`).
+Files with data are searched for in folders, archives and single files, not on the class path or a network. Where Orekit skips a damaged file or archive because it found others, Rust gives an error.
+Joined clock files lose data as in Orekit: of those that start at the same date only the first given is used, and where files overlap, lines of both are kept but one, so that the clock has no value next to dates that come twice (F220 in the part on units, times and compressed files in `docs/UPSTREAM-FINDINGS.md`).
 
 Units with numbers of more than 31 bits are refused, and so are files with leap seconds that have a line which cannot be read; Orekit takes other numbers, and skips the line. A point
 in a unit is a multiplication, as in Orekit: `2.5m` is 10 m. `.Z` files made with `compress -C`, or with `-b` below 16 and a cleared table, cannot be read by either.

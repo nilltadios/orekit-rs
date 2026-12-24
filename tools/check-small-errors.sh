@@ -88,6 +88,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == GnssFiles ]] && cases=20
+  [[ $test == GnssFiles && $1 =~ clock ]] && cases="60 clocks"
   [[ $test == Data ]] && cases=300
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
@@ -1570,6 +1571,11 @@ try GnssFiles $m "step <= SAME_DATE" "step < 0.0"
 try GnssFiles $m "step > max_gap" "step >= max_gap"
 try GnssFiles $m "header.satellites.retain(|s| everywhere(&s.to_string()));" ""
 try GnssFiles $m "filter(|s| !s.1.1.is_empty())" "filter(|_| true)"
+try GnssFiles $m "sorted.dedup_by_key(|f| f.0);" ""
+try GnssFiles $m "sorted.dedup_by_key(|f| f.0);" "sorted.reverse(); sorted.dedup_by_key(|f| f.0); sorted.reverse();"
+try GnssFiles $m "if step <= SAME_DATE { self.lines.pop(); }" "if step.abs() <= SAME_DATE { self.lines.pop(); }"
+try GnssFiles $m "1 + satellites.contains(name) as usize" "1"
+try GnssFiles $m "self.order[start..].sort_by_key(|&i| self.lines[i as usize].date);" ""
 m=src/data.rs
 try Data $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "a.0.cmp(&b.0)"
 try Data $m "if search.found { break; }" ""

@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
-import java.util.regex.Pattern;
+import java.util.regex.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.data.*;
@@ -465,7 +465,7 @@ public final class GnssFilesParity {
         }
     }
 
-    /** Clock files cut at some lines and joined again: with an epoch in both parts, a gap, or without some clock. */
+    /** Clock files cut at some lines and joined again: with an epoch in both parts, a gap, or without some clock; also parts that overlap or start at the same date. */
     static void spliced(List<Path> files, int rounds) throws IOException {
         List<String> texts = new ArrayList<>();
         for (Path file : files) {
@@ -486,23 +486,30 @@ public final class GnssFilesParity {
                 String header = text.substring(0, body);
                 // reference clocks for some time only, which may overlap with that of other parts, or be empty
                 if (R.nextInt(3) == 0) header = header.replaceAll("(?m)^( {5}\\d ).{53}(# OF CLK REF)", "$1" + String.format("%-53s", String.format("%4d %02d %02d %2d %2d  0.000000 %4d %02d %02d %2d %2d  0.000000", 2003, R.nextInt(1, 7), 1, 0, 0, 2003, R.nextInt(7, 13), 1, 0, 0)) + "$2");
+                // a part that starts where another does, but not with the same lines or header
+                if (R.nextInt(6) == 0) parts.add(header.replaceFirst("(?m)^.{20}(.*PGM)", "OTHER PROGRAM       $1") + String.join("", Arrays.copyOfRange(lines, from, R.nextInt(from, most + 1))));
                 StringBuilder part = new StringBuilder(header);
                 for (int i = from; i < end; i++) if (!lines[i].startsWith(without)) part.append(lines[i]);
+                // a line that is not in the order of time
+                if (R.nextInt(8) == 0 && from < most) part.append(lines[R.nextInt(from, most)]);
                 // the clocks of the next epoch, or of the last one of this part again
                 while (back < 300 && end - back > from + 1 && epoch(lines[end - back - 1]).equals(epoch(lines[end - 1]))) back++;
-                from = Math.min(most, Math.max(0, end + (R.nextInt(6) == 0 ? R.nextInt(200) : R.nextInt(8) == 0 ? -R.nextInt(400) : -back)));
+                from = Math.min(most, Math.max(0, end + (R.nextInt(6) == 0 ? R.nextInt(200) : R.nextInt(4) == 0 ? -R.nextInt(400) : -back)));
                 parts.add(part.toString());
             }
             // the first epoch of a part a bit after the last one of the part before
             if (R.nextInt(3) == 0) parts.replaceAll(part -> { int data = part.indexOf("END OF HEADER"); String when = data + 60 < part.length() ? epoch(part.substring(data).lines().skip(1).findFirst().orElse("")) : "";
                 return when.endsWith("  0.000000") ? part.substring(0, data) + part.substring(data).replace(when, when.replace("  0.000000", R.nextBoolean() ? "  0.000001" : "  0.000100")) : part; });
+            // a station with the name of a satellite
+            Matcher satellite = Pattern.compile("(?m)^AS ([A-Z]\\d\\d ) *\\d{4} ").matcher(text), station = Pattern.compile("(?m)^AR (\\S{4}) ").matcher(text);
+            if (R.nextInt(6) == 0 && satellite.find() && station.find()) parts.replaceAll(part -> part.replaceAll("(?m)^(AR |)" + Pattern.quote(station.group(1)), "$1" + satellite.group(1)));
             Collections.shuffle(parts, new Random(round));
             double gap = new double[] {1, 30, 301, 901, 1e9}[R.nextInt(5)];
             context = "joined clocks " + round;
             outcomes.merge(spliced(parts, gap), 1, Integer::sum);
         }
         report("joined clock files, " + outcomes);
-        if (!outcomes.containsKey("joined")) failures++;
+        if (!outcomes.keySet().containsAll(List.of("joined", "joined, without a file", "joined, not in the order of time"))) failures++;
     }
 
     static String epoch(String line) { return line.length() < 40 ? line : line.substring(8, 34); }
@@ -518,11 +525,12 @@ public final class GnssFilesParity {
             try (RustGnssFiles got = RustGnssFiles.splice(read, gap)) {
                 if (want == null) { fail("only Orekit does not join them: " + why); return "different"; }
                 Clocks.compare(want, got);
-                return want.getClockData().isEmpty() ? "joined, without any clock" : "joined";
+                List<AbsoluteDate> starts = parts.stream().map(part -> Clocks.java(part).getEarliestEpoch()).toList();
+                boolean early = want.getClockData().values().stream().anyMatch(l -> IntStream.range(1, l.size()).anyMatch(i -> l.get(i).getDate().isBefore(l.get(i - 1).getDate())));
+                return want.getClockData().isEmpty() ? "joined, without any clock" : "joined" + (Set.copyOf(starts).size() < starts.size() ? ", without a file" : "") + (early ? ", not in the order of time" : "");
             }
         } catch (IOException e) {
             if (want == null) return why.isEmpty() ? "not read" : "too long a gap";
-            for (String reason : List.of("start at the same date", "overlap", "for the same date")) if (e.getMessage().contains(reason)) return "refused by Rust only (" + reason + ")";
             fail("only Rust does not join them: " + e.getMessage());
             return "different";
         } finally { read.forEach(RustGnssFiles::close); }

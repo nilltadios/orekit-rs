@@ -59,7 +59,7 @@ F188 to F195 are about measurements and their corrections: the port copies F188,
 concern ways of calling that it does not have.
 F196 to F206 are about units, times, compressed files, SINEX and SPICE files: the port copies F198, F203, F204 and F205 and points as in F196, refuses the numbers of
 F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197 and F201.
-F220 to F222 are about files that are read together: the port refuses those of F220 and the damaged ones of F222, and, as Orekit, does not use those of F221, but says so if there are no others.
+F220 to F222 are about files that are read together: the port copies F220, refuses the damaged ones of F222, and, as Orekit, does not use those of F221, but says so if there are no others.
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
@@ -789,7 +789,9 @@ but they are copies of the first one, as the list has grown by then. For `cod208
 on the last two, and 101.379 mas in the seconds before the end, the value of the first. 12 h before the end it is 99.406 mas.
 
 **F220. Joined clock files can lack data.** `RinexClock.splice` keeps only one of two files that start at the same date, such as those of two analysis centres or of stations and satellites: they are in a `TreeSet`
-sorted by that date. `part-1.clk` without its last 30 lines, joined with the whole file, gives the former, without a message.
+sorted by that date. `part-1.clk` without its last 30 lines, joined with the whole file, gives the former, without a message. Of files that overlap, all lines are kept
+but one per clock, neither sorted nor without repeated dates: two parts of `part-1.clk` with 7 lines each for the station CHPI, joined, have 13 of them at 11 dates, and its clock model ends in an exception
+("duplicated abscissa") next to those that come twice.
 
 **F221. XML files with rapid data and predictions are not found.** The default names in `FramesFactory`, `^(:finals2000A|eopc04_\\d\\d_IAU2000)\\..*\\.xml$` and the one for 1980, begin with `(:` instead of `(?:`,
 so they fit `:finals2000A.daily.xml` but not `finals2000A.daily.xml`. A folder with that file and leap seconds only gives a history without any days, and no error.
