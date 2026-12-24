@@ -3341,4 +3341,81 @@ try Event $m "norms.0[0] * 0.9999" "norms.0[0] * 0.99995"
 CASES=
 m=src/propagation/normalization.rs
 try Utilities $m "((n - m + 1) * (n + m)) as f64" "((n + m) * (n - m)).max(1) as f64"
+CASES="300 closest"
+m=src/events/scene.rs
+try Event $m "(Frame::Gcrf, Frame::Teme) => (*self.teme_spin()).into()," ""
+CASES=covariances
+m=src/covariance.rs
+try Partials $m "if self.acceleration.norm_sq() == 0.0 { p.scale(-mu / (r2 * r2.sqrt())) }" "if false { p.scale(-mu / (r2 * r2.sqrt())) }"
+CASES=
+m=src/orbits/keplerian_partials.rs
+try Elements $m "let re2 = r2 * e * e;" "let re2 = r2 * (e * e);"
+m=src/math/roots.rs
+try Utilities $m "1i32.wrapping_shl(p).wrapping_sub(1) as f64" "2f64.powi(p as i32) - 1.0"
+m=src/refraction.rs
+try Magnetic $m "if !(e > -2.0 && e < 89.89)" "if !(e > -1.9 && e < 89.89)"
+try Magnetic $m "e < 89.89" "e < 89.8"
+try Magnetic $m "1.02 / tan(to_radians(e + 10.3 / (e + 5.11))) / 60.0" "1.02 / (tan(to_radians(e + 10.3 / (e + 5.11))) * 60.0)"
+try Magnetic $m "if elevation < lowest => at_lowest" "if elevation < lowest - 1e-3 => at_lowest"
+try Magnetic $m "D * 1.728 + (D * 0.5411 + D * 0.03723 * e) * e" "D * 1.728 + D * 0.5411 * e + D * 0.03723 * e * e"
+try Magnetic $m "D * 0.011380 / KM" "D * 0.011381 / KM"
+try Magnetic $m "0.5 * (3.0 - 5f64.sqrt())" "0.381966"
+try Magnetic $m "relative * x.abs() + absolute" "relative * x.abs()"
+try Magnetic $m "-PI / 30.0, PI / 4.0, 1e-5" "-PI / 30.0, PI / 2.0, 1e-5"
+CASES="60 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "(true, true) => start >= old" "(true, true) => start > old"
+CASES="60 0"
+m=src/ccsds/xml.rs
+try Ccsds $m "if self.typed || self.started" "if self.started"
+CASES=
+m=src/frames/dual.rs
+try MovingFrames $m "(Self { v: s, d: c * self.d }, Self { v: c, d: -s * self.d })" "(Self { v: s, d: c * self.d }, Self { v: c, d: s * self.d })"
+try EarthFrames $m "let (s, c) = (angle * 0.5).sin_cos();" "let (s, c) = (angle * 0.5000000000000001).sin_cos();"
+try EarthFrames $m "r1 * q0 + r0 * q1 + (r2 * q3 - r3 * q2)" "r0 * q1 + r1 * q0 + (r2 * q3 - r3 * q2) + r1 * 1e-17"
+try EarthFrames $m "2.0 * linear_combination([-q3, q2, -q1, q0], d)" "2.0 * linear_combination([-q3, q2, q1, q0], d)"
+m=src/frames/equinox.rs
+try EarthFrames $m "-0.041775 * ARCSEC" "-0.041774 * ARCSEC"
+try EarthFrames $m "-0.0068192 * ARCSEC" "0.0068192 * ARCSEC"
+try EarthFrames $m "-0.0146 * ARCSEC" "-0.01460 * ARCSEC * 1.0000001"
+try EarthFrames $m "sin(84381.448 * ARCSEC)" "sin(84381.406 * ARCSEC)"
+try EarthFrames $m "DualRotation::about(3, -psi).then(DualRotation::about(1, -omega)" "DualRotation::about(3, -psi).then(DualRotation::about(1, omega)"
+try EarthFrames $m "-(mean + epsilon)" "-mean - epsilon * 1.0000000001"
+try Ground $m "centuries(date, true)).after(gcrf_to_eme2000())" "centuries(date, false)).after(gcrf_to_eme2000())"
+m=src/lof.rs
+try Lof $m "Axes::LvlhCcsds, \"VVLH\" => Axes::Vvlh" "Axes::LvlhCcsds, \"VVLH\" => Axes::Lvlh"
+try Lof $m ".scale(1.0 / p.norm_sq()) }" ".scale(1.0 / (p.norm() * p.norm())) }"
+try Lof $m "Transform { translation: -p, velocity: -v, spin }" "Transform { translation: -p, velocity: v, spin }"
+try Lof $m "velocity: Vector3::ZERO, spin: Spin { rotation: self.rotation(p, v), rate: Vector3::ZERO }" "velocity: -v, spin: Spin { rotation: self.rotation(p, v), rate: Vector3::ZERO }"
+try Attitude $m "-3.0 * (p.dot(v) / r2)" "-3.0 * p.dot(v) / r2"
+try Attitude $m "-(a.norm() / r2.sqrt())" "-(a.norm() / p.norm()) * 1.0000000000000002"
+try Lof $m "Self { v, d: self.d / (2.0 * v) }" "Self { v, d: self.d * (0.5 / v) }"
+try Lof $m "Self { v, d: -self.d * (v * v) }" "Self { v, d: -self.d * v * v }"
+try Lof $m "Axes::LvlhCcsds | Axes::Vvlh => (unit(2, -1.0), unit(1, -1.0))" "Axes::LvlhCcsds | Axes::Vvlh => (unit(2, -1.0), unit(1, 1.0))"
+try Lof $m "Axes::Ntw => (unit(1, 1.0), unit(2, 1.0))" "Axes::Ntw => (unit(1, 1.0), unit(2, -1.0))"
+try Lof $m "Axes::Ned => (unit(2, -1.0), unit(1, 1.0))" "Axes::Ned => (unit(2, 1.0), unit(1, 1.0))"
+try Lof $m "Axes::Enu => (unit(2, 1.0), unit(0, 1.0))" "Axes::Enu => (unit(2, 1.0), unit(1, 1.0))"
+try Lof $m "let s = x[0] + y[1] + z[2];
+    if s.value() > -0.19 {" "let s = x[0] + y[1] + z[2];
+    if s.value() > -0.191 {"
+try Lof $m "let s = x[0] - y[1] - z[2];
+    if s.value() > -0.19 {" "let s = x[0] - y[1] - z[2];
+    if s.value() > -0.189 {"
+try Lof $m "let s = y[1] - x[0] - z[2];
+    if s.value() > -0.19 {" "let s = y[1] - x[0] - z[2];
+    if s.value() > -0.2 {"
+try Lof $m "k * (z[1] + y[2]), q]" "k * (z[1] - y[2]), q]"
+try Lof $m "large(z[2] - x[0] - y[1])" "large(z[2] - (x[0] + y[1]))"
+CASES="200 field"
+m=src/frames/dual.rs
+try Event $m "1.0 / (1.0 + self.v * self.v)" "1.0 / (1.0 - self.v * self.v)"
+try Event $m "half + half - a" "half + (half - a)"
+m=src/frames/varying.rs
+try Event $m "Dual::polynomial(C.arguments()[4], tc)" "Dual::polynomial(C.arguments()[3], tc)"
+try Event $m "n.psi * cos + resolution_c7(date, node)" "n.psi * cos - resolution_c7(date, node)"
+try Event $m "(xr * cos, xr * sin, y * cos, y * sin)" "(xr * cos, xr * sin, y * cos, -y * sin)"
+try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
+try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
+try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
+try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
 exit $missed

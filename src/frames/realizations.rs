@@ -49,6 +49,8 @@ impl Helmert {
         let turn = Vector3::combine([1.0, dt], [self.angles, self.rate]);
         let angle = turn.norm();
         let rotation = if angle < f64::MIN_POSITIVE { Rotation::IDENTITY } else { Rotation::from_axis_angle(turn, angle, Convention::VectorOperator) };
+        // Orekit adds the rotation to one by nothing, after which no zero is negative
+        let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);
         // the zero acceleration only decides how the sum is rounded
         Transform { translation: Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.translation, self.velocity, Vector3::ZERO]), velocity: self.velocity,
             spin: Spin { rotation, rate: self.rate } }

@@ -47,13 +47,22 @@ public final class AttitudeParity {
         return r.nextInt(4) == 0 ? Rotation.IDENTITY : new Rotation(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5, true);
     }
 
-    /** States of real orbits, of orbits over a pole or the equator, with other forces, and if {@code unknown} without acceleration. */
+    static Frame itrf;
+
+    /** States of real orbits, of orbits over a pole or the equator, also those of the Earth, with other forces, and if {@code unknown} without acceleration. */
     static TimeStampedPVCoordinates state(SplittableRandom r, int i, AbsoluteDate date, boolean unknown) {
         TimeStampedPVCoordinates s = PropagationParity.orbit(r, date.shiftedBy(1e7 * r.nextDouble()), Constants.EIGEN5C_EARTH_MU).getPVCoordinates();
         Vector3D p = s.getPosition(), v = s.getVelocity(), a = s.getAcceleration();
         switch (i % 25) {
             case 3 -> p = new Vector3D(p.getX() * 1e-6, p.getY() * 1e-6, Math.copySign(p.getNorm(), p.getZ()));
             case 7 -> p = new Vector3D(p.getX(), p.getY(), p.getZ() * 1e-6);
+            case 21, 22 -> {
+                var turn = GCRF.getStaticTransformTo(itrf, s.getDate());
+                Vector3D f = turn.transformPosition(p);
+                double close = Math.pow(10, -4 - 4 * r.nextDouble());
+                f = i % 25 == 21 ? new Vector3D(f.getX() * close, f.getY() * close, Math.copySign(f.getNorm(), f.getZ())) : new Vector3D(f.getX(), f.getY(), f.getZ() * close);
+                p = turn.getStaticInverse().transformPosition(f);
+            }
             case 11, 12, 13 -> a = new Vector3D(1, a, 0.1 * r.nextDouble(), vector(r));
             case 17, 18 -> { if (unknown) a = Vector3D.ZERO; }
             default -> { }
@@ -319,7 +328,7 @@ public final class AttitudeParity {
             for (var s = spans.getFirstSpan().next(); error == null && s != null && dates.size() < n; s = s.next()) {
                 turns++;
                 // at the borders of a transition and inside of it
-                dates.addAll(List.of(s.getStart(), s.getStart().shiftedBy(1e-9), s.getStart().shiftedBy(-1e-9), s.getStart().shiftedBy(s.getEnd().isInfinite() ? 100 : r.nextDouble() * s.getEnd().durationFrom(s.getStart()))));
+                dates.addAll(List.of(s.getStart(), s.getStart().shiftedBy(1e-18), s.getStart().shiftedBy(-1e-18), s.getStart().shiftedBy(1e-9), s.getStart().shiftedBy(-1e-9), s.getStart().shiftedBy(s.getEnd().isInfinite() ? 100 : r.nextDouble() * s.getEnd().durationFrom(s.getStart()))));
             }
             while (dates.size() < n + 4) dates.add(from.shiftedBy((1.2 * r.nextDouble() - 0.1) * to.durationFrom(from)));
             if (ONE >= 0) {
@@ -351,7 +360,7 @@ public final class AttitudeParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 1000;
         Path data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
-        Frame itrf = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
+        itrf = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
         var earth = new OneAxisEllipsoid(RADIUS, FLATTENING, itrf);
         CelestialBody sun = CelestialBodyFactory.getSun(), moon = CelestialBodyFactory.getMoon();
         LOFType[] types = LOFType.values();

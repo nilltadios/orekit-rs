@@ -23,8 +23,11 @@ public final class LofParity {
         Vector3D v = plane.applyTo(new Vector3D(-Math.sin(along + slope), Math.cos(along + slope), 0)).scalarMultiply(Math.sqrt(mu / radius) * (0.8 + 0.5 * r.nextDouble()));
         // exactly in the equator, with zeros of either sign
         if (i % 11 == 0) { double z = r.nextBoolean() ? 0.0 : -0.0; p = new Vector3D(p.getX(), p.getY(), z); v = new Vector3D(v.getX(), v.getY(), z); }
+        // exactly above the y axis, or a pole, there also straight up
+        if (i % 13 == 1) p = new Vector3D(0, i % 39 == 1 ? 0 : p.getY(), p.getZ() + 5e6);
+        if (i % 78 == 1) v = new Vector3D(0, 0, v.getZ());
         Vector3D pull = new Vector3D(-mu / (radius * radius * radius), p), push = new Vector3D(r.nextDouble() * 1e-3, new Vector3D(r.nextDouble() * 6, r.nextDouble()));
-        return new PVCoordinates(p, v, accelerated ? i % 22 == 0 ? pull : pull.add(push) : Vector3D.ZERO);
+        return new PVCoordinates(p, v, accelerated ? i % 22 == 0 || i % 26 == 1 ? pull : pull.add(push) : Vector3D.ZERO);
     }
 
     public static void main(String[] args) throws Throwable {
