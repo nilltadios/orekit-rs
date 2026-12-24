@@ -285,8 +285,10 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
             }
+            // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
+            let lost = every_point && step.k[12..].iter().flatten().any(|r| !r.is_finite());
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
-            if error.is_nan() { return Err(Failure::NotANumber(step.t0 + h)); }
+            if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
             next = limit(h * growth(error))?;
         };
