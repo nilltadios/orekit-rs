@@ -116,6 +116,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForceEstimation ]] && cases=120
   # matrices with the mass, any beginning, and the dates of burns; then these in orbit determination
   [[ $test == BurnPartials ]] && cases=120
+  # parameters that Orekit refuses together, where no time passes
+  [[ $test == BurnPartials && $1 =~ ffi ]] && cases="110 100"
   [[ $test == BurnEstimation ]] && cases=30
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
@@ -4151,6 +4153,7 @@ try BurnPartials $m "m.forces.iter().position(which)" "m.forces.iter().rposition
 try BurnPartials $m "motion.work.turning = true;" ""
 try BurnPartials $m "Some(first) => Some(first.jacobian)" "Some(_) => Some(variables.jacobian(orbit(y), mu)?)"
 try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, true," "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, false,"
+try BurnPartials src/ffi.rs "&& (given.is_none() || result.is_ok())" ""
 try BurnPartials src/propagation/partials/forces.rs "_ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons)," "_ => {}"
 try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(parameter, Parameter::Timing(..)) { self.flow[k]"
 try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_mass && [" "let formulas = !self.with_mass && ["

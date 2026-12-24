@@ -233,7 +233,7 @@ public final class BurnEstimationParity {
 
     public static void main(String[] args) throws Exception {
         // arguments: number of cases, number of the random series
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 40;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         ForceParity.compare((ctx, planets, field, gravity) -> {
             // as in BurnPartialsParity

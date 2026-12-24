@@ -126,8 +126,9 @@ Optimal control is Cartesian, in GCRF, by Dormand-Prince 8(5,3) steps, with the 
 propagation around no body are missing. It copies the errors of Orekit in the Hamiltonian, two costs and the search (F156 to F162). Corrected Lambert transfers have no manoeuvres.
 In Java, matrices of orbit models are computed from the start for every date, here once per orbit. They are for orbits that begin at the state given, as in Orekit (see F257 to F262 in `docs/UPSTREAM-FINDINGS.md`).
 Matrices with the date of the start among the parameters, with detectors that watch, or of motion without a central body start from the identity (and derivatives for the date of the start from 0, see F225) and
-take at most 16 parameters. Those with the mass, from another beginning, or by dates and durations of burns are for propagations without detectors of the caller's own. As in Orekit, several derivatives by dates of burns are wrong
-in rare cases, and without the mass always a little (NEW-1 to NEW-4 in `docs/UPSTREAM-FINDINGS.md`). Orekit has no parameters for single gravity coefficients, only for the central attraction, and nor has the port. As in Orekit, they ignore that an impulse may depend on the state and are only
+take at most 16 parameters. Those with the mass, from another beginning, or by dates and durations of burns are for propagations without detectors of the caller's own. As in Orekit, the derivative by the start of a burn that starts
+with the propagation is zero, and derivatives by the start of any burn are off by about 1 % or more unless the matrix has the mass (NEW-2 and NEW-3 in `docs/UPSTREAM-FINDINGS.md`). Orekit has no parameters for single
+gravity coefficients, only for the central attraction, and nor has the port. As in Orekit, matrices ignore that an impulse may depend on the state and are only
 good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
 velocity, not between other frames.
 Interpolation works in the frame of its samples, whose results can then be converted, and carries no additional data that are not numbers. Covariances along a trajectory need Cartesian orbits, or orbits given by elements on which only the central body acts.

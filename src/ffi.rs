@@ -516,8 +516,10 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
                     let Some(watch) = watch else { return propagate(&forces, variables, job.start, &y, job.end, &steps, wanted, output) };
                     watch.follow(i, job.start, |watching| propagate_watching(&forces, variables, job.start, &y, job.end, &steps, wanted, output, watching))
                 });
+            // Orekit refuses what cannot be differentiated also where no time passes
+            let same = job.start == job.end && (given.is_none() || result.is_ok());
             match result {
-                _ if job.start == job.end => {}
+                _ if same => {}
                 Ok(o) => { job.state = back(&o.y); total += o.calls as i64; }
                 Err(_) => { job.state = [f64::NAN; 7]; row.fill([f64::NAN; 7]); failed += 1; }
             }

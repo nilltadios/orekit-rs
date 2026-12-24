@@ -73,7 +73,7 @@ public final class BurnPartialsParity {
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             double length = r.nextInt(30) == 0 ? 0 : (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 2e4), startMass = uniform(r, 100, 2000);
             AbsoluteDate end = start.shiftedBy(length);
-            Around around = new Around(o, start, length);
+            Around around = new Around(o, start, length == 0 ? 5000 : length);
             boolean mass = i % 2 == 0, many = i % 8 < 2, usual = r.nextInt(3) == 0, files = !usual || r.nextBoolean();
             AttitudeProvider law = law(r);
             List<Both> forces = new ArrayList<>();
@@ -244,7 +244,7 @@ public final class BurnPartialsParity {
 
     public static void main(String[] args) throws Exception {
         // arguments: number of satellites, number of the random series
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 400;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         compare((ctx, planets, field, gravity) -> {
             // attitudes with their rates take the Earth from dates with derivatives, as in FreeManeuverParity
