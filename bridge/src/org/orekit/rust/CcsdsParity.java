@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
-import java.util.regex.Pattern;
+import java.util.regex.*;
 import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Rotation;
@@ -692,6 +692,219 @@ public final class CcsdsParity {
         return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    private static final List<String> FRAMES = List.of("EME2000", "J2000", "GCRF", "GRC", "GTOD", "ICRF", "ITRF", "MCI", "TDR", "TEME", "TOD", "FIXED_EARTH", "WGS84", "TOD_EARTH", "TOD EARTH", "ITRF88", "ITRF1988", "ITRF89", "ITRF97",
+        "ITRF1997", "ITRF00", "ITRF2000", "ITRF-2005", "ITRF2008", "ITRF08", "ITRF2014", "ITRF+2014", "ITRF2020", "ITRF20", "ITRF87", "ITRF2010", "ITRF99", "ITRF 2014", "EQW_INERTIAL", "LVLH_ROTATING", "LVLH_INERTIAL", "LVLH", "NSW_ROTATING", "NSW_INERTIAL",
+        "NTW_ROTATING", "NTW_INERTIAL", "PQW_INERTIAL", "RSW_ROTATING", "RSW_INERTIAL", "RSW", "RIC", "RTN", "QSW", "TNW_ROTATING", "TNW_INERTIAL", "TNW", "SEZ_ROTATING", "SEZ_INERTIAL", "VNC_ROTATING", "VNC_INERTIAL", "TNW ROTATING",
+        "ACC_1", "ACTUATOR_2", "AST", "CSS_3A", "DSS1", "ESA_1", "GYRO_FRAME_1", "GYRO_FRAME", "GYRO_1", "GYRO", "IMU_FRAME_2", "INSTRUMENT_A", "MTA_1", "RW_4", "SA_1", "SC_BODY", "SC_BODY_1", "SC BODY 1", "SENSOR_1", "STARTRACKER_1", "TAM_1", "TAM", "sc_body_1", "PLANET");
+    private static final List<String> CENTERS = List.of("SUN", "MERCURY", "VENUS", "EARTH", "MOON", "MARS", "JUPITER", "SATURN", "URANUS", "NEPTUNE", "PLUTO", "SOLAR SYSTEM BARYCENTER", "SOLAR_SYSTEM_BARYCENTER", "SSB", "EARTH MOON BARYCENTER",
+        "EARTH-MOON BARYCENTER", "EARTH BARYCENTER", "EARTH-MOON_BARYCENTER", "EMB", "CERES", "Earth", "earth moon barycenter");
+    private static final Pattern FRAME = Pattern.compile("((?:FRAME|FRAME_A|FRAME_B|REF_FRAME_[AB]) *(?:= *|>))([^<\\r\\n]+)"), EQUIPMENT = Pattern.compile("ACC|ACTUATOR|AST|CSS|DSS|ESA|GYRO|IMU|INSTRUMENT|MTA|RW|SA|SC|SENSOR|STARTRACKER|TAM"), CENTER = Pattern.compile("(CENTER_NAME *(?:= *|>))([^<\\r\\n]+)"),
+        ATTRIBUTE = Pattern.compile("(units|name|id|parameter)(=)\"([^\"]*)\""), CONTENT = Pattern.compile("(?<=>)[^<>&]+(?=</)");
+
+    /** An example with other names of frames and centers, and with things that are allowed but unusual in a file of its kind. */
+    static byte[] rewritten(byte[] file) {
+        String text = new String(file, StandardCharsets.UTF_8);
+        boolean xml = text.startsWith("<?xml");
+        // what makes most files unreadable is only in some, and alone
+        int odd = random.nextInt(16), equipment = FRAMES.indexOf("ACC_1");
+        if (random.nextInt(4) > 0) text = FRAME.matcher(text).replaceAll(m -> {
+            boolean own = EQUIPMENT.matcher(m.group(2)).lookingAt();
+            return Matcher.quoteReplacement(random.nextInt(3) == 0 ? m.group() : m.group(1) + one(odd == 0 ? FRAMES : own ? FRAMES.subList(equipment, FRAMES.size() - 2) : FRAMES.subList(0, equipment)));
+        });
+        if (random.nextInt(3) == 0) text = CENTER.matcher(text).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + one(CENTERS)));
+        int many = one(List.of(3, 10, 40));
+        if (xml) {
+            if (random.nextInt(3) > 0) text = CONTENT.matcher(text).replaceAll(m -> {
+                String c = m.group();
+                if (random.nextInt(many) > 0) return Matcher.quoteReplacement(c);
+                int at = random.nextInt(c.length()), code = c.codePointAt(at);
+                return Matcher.quoteReplacement(switch (random.nextInt(5)) {
+                    case 0 -> "<![CDATA[" + c + "]]>";
+                    case 1 -> c.substring(0, at) + "&#" + code + ";" + c.substring(at + 1);
+                    case 2 -> c.substring(0, at) + "&#x" + Integer.toHexString(code) + ";" + c.substring(at + 1);
+                    case 3 -> c.substring(0, at) + "<!-- - in between -->" + c.substring(at);
+                    default -> c + (Character.isDigit(c.charAt(c.length() - 1)) ? " " : one(List.of(" &quot;a&quot;", " &apos;b&apos;", "&amp;", " &lt;c&gt;", " \u00e9", "\t")));
+                });
+            });
+            if (random.nextInt(4) == 0) text = ATTRIBUTE.matcher(text).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + (random.nextBoolean() ? " = " : "=") + (random.nextInt(8) > 0 ? "'" + m.group(3) + "'" : "\"" + one(List.of("\t", "\n", " ", "&#32;", "&#x20;")) + m.group(3) + "\"")));
+            text = text.lines().map(l -> l + (l.endsWith(">") && random.nextInt(4 * many) == 0 ? one(List.of("<!-- a comment -->", "<!---->", "<?a line?>", "<!-- a - b -->", odd == 1 ? "<!-- a -- b -->" : odd == 2 ? "<!-- a - b--->" : odd == 3 ? "<COMMENT></COMMENT>" : odd == 4 ? "<COMMENT/>" : "")) : "")).collect(Collectors.joining("\n", "", "\n"));
+        } else text = text.lines().map(l -> random.nextInt(many) > 0 ? l : switch (random.nextInt(8)) {
+            case 0 -> l + one(List.of(" ", "\t", " \t ", "\u00a0", "\u000b", "\f"));
+            case 1 -> "  " + l;
+            case 2 -> l.replaceFirst(" *= *", one(List.of("=", "  =  ", "\t=\t")));
+            case 3 -> odd == 1 ? "COMMENT\n" + l : l;
+            case 4 -> odd < 4 ? l + "\nCOMMENT  in  between _ " : l;
+            case 5 -> l + "\n\n";
+            case 6 -> odd == 5 && l.startsWith("ORIGINATOR") ? l + "\nMESSAGE_FOR = X\nMESSAGE_ID = Y" : l;
+            default -> l.replaceFirst(" \\[", one(List.of("[", "  [", "\t[")));
+        }).collect(Collectors.joining("\n", "", "\n"));
+        if (odd == 6) text = text.replaceFirst(xml ? "(</ORIGINATOR>)" : "(ORIGINATOR *=.*)", xml ? "$1<MESSAGE_FOR>X</MESSAGE_FOR>" : "$1\nMESSAGE_FOR = X");
+        if (odd == 7) text = text.replaceFirst(xml ? "<ORIGINATOR>.*</ORIGINATOR>" : "(?m)^ORIGINATOR *=.*\\R", "");
+        if (random.nextInt(4) == 0) text = text.replace("\n", one(List.of("\r", "\r\n")));
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The same attitudes in XML. */
+    static Input inXml(Input message) {
+        List<String> lines = new String(message.text, StandardCharsets.UTF_8).lines().toList();
+        Map<String, String> meta = new LinkedHashMap<>();
+        for (String l : lines) if (l.contains(" = ")) meta.put(l.substring(0, l.indexOf(" = ")), l.substring(l.indexOf(" = ") + 3));
+        StringBuilder s = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<aem id=\"CCSDS_AEM_VERS\" version=\"" + meta.remove("CCSDS_AEM_VERS") + "\">\n<header>\n");
+        BiConsumer<String, String> put = (key, value) -> s.append("<%s>%s</%s>\n".formatted(key, value, key));
+        for (String key : List.of("CREATION_DATE", "ORIGINATOR")) put.accept(key, meta.remove(key));
+        s.append("</header>\n<body>\n<segment>\n<metadata>\n");
+        meta.forEach(put);
+        s.append("</metadata>\n<data>\n");
+        String type = meta.get("ATTITUDE_TYPE"), sequence = meta.get("EULER_ROT_SEQ");
+        List<String> quaternion = "FIRST".equals(meta.get("QUATERNION_TYPE")) ? List.of("QC", "Q1", "Q2", "Q3") : List.of("Q1", "Q2", "Q3", "QC"), spin = List.of("SPIN_ALPHA", "SPIN_DELTA", "SPIN_ANGLE", "SPIN_ANGLE_VEL");
+        List<String> angles = List.of("ANGLE_1", "ANGLE_2", "ANGLE_3"), velocity = List.of("ANGVEL_X", "ANGVEL_Y", "ANGVEL_Z");
+        List<List<String>> groups = switch (type) {
+            case "QUATERNION" -> List.of(List.of("quaternionEphemeris"), quaternion);
+            case "QUATERNION/DERIVATIVE" -> List.of(List.of("quaternionDerivative"), quaternion, quaternion.stream().map(q -> q + "_DOT").toList());
+            case "QUATERNION/RATE" -> List.of(List.of("quaternionEulerRate"), quaternion, sequence.chars().mapToObj(c -> (char) c + "_RATE").toList());
+            case "QUATERNION/ANGVEL" -> List.of(List.of("quaternionAngVel"), quaternion, velocity);
+            case "EULER_ANGLE" -> List.of(List.of("eulerAngle"), angles);
+            case "EULER_ANGLE/DERIVATIVE" -> List.of(List.of("eulerAngleDerivative"), angles, angles.stream().map(q -> q + "_DOT").toList());
+            case "EULER_ANGLE/ANGVEL" -> List.of(List.of("eulerAngleAngVel"), angles, velocity);
+            case "SPIN" -> List.of(List.of("spin"), spin);
+            case "SPIN/NUTATION" -> List.of(List.of("spinNutation"), spin, List.of("NUTATION", "NUTATION_PER", "NUTATION_PHASE"));
+            default -> List.of(List.of("spinNutationMom"), spin, List.of("MOMENTUM_ALPHA", "MOMENTUM_DELTA", "NUTATION_VEL"));
+        };
+        for (String l : lines) if (l.startsWith("20")) {
+            String[] words = l.split(" ");
+            String outer = groups.getFirst().getFirst();
+            s.append("<attitudeState>\n<" + outer + ">\n");
+            put.accept("EPOCH", words[0]);
+            int n = 1;
+            for (List<String> group : groups.subList(1, groups.size())) {
+                String inner = group.contains("QC") ? "quaternion" : group.contains("QC_DOT") ? "quaternionRate" : group.getFirst().endsWith("_RATE") ? "rotationRates" : group == velocity && type.startsWith("Q") ? "angVel" : "";
+                if (!inner.isEmpty()) s.append("<" + inner + ">\n");
+                for (int k = 0; k < group.size(); k++, n++) {
+                    if (inner.equals("rotationRates")) s.append("<rotation%d rate=\"%s\">%s</rotation%d>\n".formatted(k + 1, group.get(k), words[n], k + 1)); else put.accept(group.get(k), words[n]);
+                }
+                if (!inner.isEmpty()) s.append("</" + inner + ">\n");
+            }
+            s.append("</" + outer + ">\n</attitudeState>\n");
+        }
+        return new Input(Kind.AEM, "made-up in XML", s.append("</data>\n</segment>\n</body>\n</aem>\n").toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static final Pattern ENTRY = Pattern.compile("^\\s*(?:([A-Z][A-Z0-9_]*)\\s*=.*|<([A-Z][A-Z0-9_]*)(?: [^>]*)?>[^<]*</\\2>\\s*)$");
+    /** Other words for the values of some keys; those of the other keys with a fixed choice are in the examples. */
+    private static final Map<Pattern, List<String>> WORDS = new LinkedHashMap<>();
+    static {
+        BiConsumer<String, Object[]> words = (key, values) -> WORDS.put(Pattern.compile("(?<=^\\s{0,20}(?:" + key + ")\\s{0,20}=\\s{0,20})[^\\s\\[].*|(?<=<(?:" + key + ")>)[^<]*"), Arrays.stream(values).map(String::valueOf).toList());
+        words.accept("OPS_STATUS", org.orekit.files.ccsds.ndm.odm.ocm.OpsStatus.values());
+        words.accept("ORBIT_CATEGORY", org.orekit.files.ccsds.ndm.odm.ocm.OrbitCategory.values());
+        words.accept("OBJECT_TYPE", org.orekit.files.ccsds.ndm.odm.ocm.ObjectType.values());
+        words.accept("MAN_BASIS", org.orekit.files.ccsds.ndm.odm.ocm.ManBasis.values());
+        words.accept("DC_TYPE", org.orekit.files.ccsds.definitions.DutyCycleType.values());
+        words.accept("SHADOW_MODEL", org.orekit.files.ccsds.ndm.odm.ocm.ShadowModel.values());
+        words.accept("AD_METHOD", org.orekit.files.ccsds.definitions.AdMethodType.values());
+        words.accept("SCREEN_TYPE", org.orekit.files.ccsds.ndm.cdm.ScreenType.values());
+        words.accept("SCREEN_VOLUME_SHAPE", org.orekit.files.ccsds.ndm.cdm.ScreenVolumeShape.values());
+        words.accept("SCREEN_VOLUME_FRAME", org.orekit.files.ccsds.ndm.cdm.ScreenVolumeFrame.values());
+        words.accept("COVARIANCE_METHOD", org.orekit.files.ccsds.ndm.cdm.CovarianceMethod.values());
+        words.accept("ALT_COV_TYPE", org.orekit.files.ccsds.ndm.cdm.AltCovarianceType.values());
+        words.accept("MANEUVERABLE", new String[] {"YES", "NO", "N/A", "yes", "Yes", "no", "n/a"});
+        words.accept("SOLAR_RAD_PRESSURE|EARTH_TIDES|INTRACK_THRUST|OBS_BEFORE_NEXT_MESSAGE|CORRECTIONS_APPLIED", new String[] {"YES", "NO", "yes", "no", "Yes"});
+        words.accept("QUATERNION_TYPE", new String[] {"FIRST", "LAST", "first", "MIDDLE"});
+        words.accept("ATTITUDE_DIR|EULER_DIR|Q_DIR", new String[] {"A2B", "B2A", "a2b"});
+        words.accept("RATE_FRAME", new String[] {"REF_FRAME_A", "REF_FRAME_B", "EULER_FRAME_A", "EULER_FRAME_B"});
+        words.accept("[A-Z_]*(?:ALBEDO|THERMAL|GM|NUM_BIAS|RATE_BIAS|REENTRY)[A-Z_]*|BUS_MODEL|ORB_AVERAGING|EVENT", new String[] {"YES", "NO", "TRUE", "FALSE", "true", "false", "yes", "no", "1.5", "2 "});
+        words.accept("TIMETAG_REF", org.orekit.files.ccsds.ndm.tdm.TimetagReference.values());
+        words.accept("INTEGRATION_REF", org.orekit.files.ccsds.ndm.tdm.IntegrationReference.values());
+        words.accept("RANGE_MODE", org.orekit.files.ccsds.ndm.tdm.RangeMode.values());
+        words.accept("RANGE_UNITS", org.orekit.files.ccsds.ndm.tdm.RangeUnits.values());
+        words.accept("ANGLE_TYPE", org.orekit.files.ccsds.ndm.tdm.AngleType.values());
+        words.accept("DATA_QUALITY", org.orekit.files.ccsds.ndm.tdm.DataQuality.values());
+        words.accept("MODE", org.orekit.files.ccsds.ndm.tdm.TrackingMode.values());
+        words.accept("INTERPOLATION|INTERPOLATION_METHOD", org.orekit.files.ccsds.ndm.odm.oem.InterpolationMethod.values());
+        words.accept("OCM_DATA_ELEMENTS|ACM_DATA_ELEMENTS|MAN_COMPOSITION|MAN_PURPOSE|EPHEMERIS_NAME|SOLVE_STATES|MAN_ID|SENSORS_USED", new String[] {"A", "A,B", "A, B,", "A,,B", ",A", "A , B", "TIME_ABSOLUTE,THR_X,THR_Y,THR_Z", ",", "NONE"});
+    }
+    /** All entries of the examples by kind, format and block. */
+    static final Map<String, List<String>> ENTRIES = new HashMap<>();
+    static final Map<String, List<List<String>>> BLOCKS = new HashMap<>();
+
+    /** For each line that is an entry the block that it is in, and null for others. */
+    static List<String> blocks(List<String> lines) {
+        List<String> found = new ArrayList<>();
+        Deque<String> open = new ArrayDeque<>(List.of(""));
+        for (String l : lines) {
+            String w = l.trim();
+            if (w.endsWith("_START")) open.push(w.substring(0, w.length() - 6));
+            else if ((w.endsWith("_STOP") || w.startsWith("</")) && open.size() > 1) open.pop();
+            else if (w.matches("<[a-zA-Z]\\w*( [^>]*[^/])?>")) open.push(w.substring(1).split("[ >]")[0]);
+            found.add(ENTRY.matcher(l).matches() ? open.peek() : null);
+        }
+        return found;
+    }
+
+    static String key(String line) { Matcher m = ENTRY.matcher(line); return !m.matches() ? "" : m.group(1) == null ? m.group(2) : m.group(1); }
+
+    static String place(Kind kind, List<String> lines, String block) { return kind + (lines.getFirst().startsWith("<?xml") ? " xml " : " ") + block; }
+
+    static void collect(List<Input> files) {
+        for (Input f : files) {
+            List<String> lines = new String(f.text, StandardCharsets.UTF_8).lines().toList(), blocks = blocks(lines);
+            if (lines.isEmpty()) continue;
+            for (int i = 0; i < lines.size(); i++) {
+                if (blocks.get(i) != null) ENTRIES.computeIfAbsent(place(f.kind, lines, blocks.get(i)), k -> new ArrayList<>()).add(lines.get(i));
+                int end = end(lines, i);
+                if (end > i && end < i + 60) BLOCKS.computeIfAbsent(place(f.kind, lines, ""), k -> new ArrayList<>()).add(lines.subList(i, end + 1));
+            }
+        }
+    }
+
+    /** The last line of the block that starts in a line, or the line itself. */
+    static int end(List<String> lines, int start) {
+        String w = lines.get(start).trim();
+        String last = w.endsWith("_START") ? w.substring(0, w.length() - 5) + "STOP" : w.matches("<[a-zA-Z]\\w*( [^>]*[^/])?>") ? "</" + w.substring(1).split("[ >]")[0] + ">" : null;
+        for (int i = start; last != null && i < lines.size(); i++) if (lines.get(i).trim().equals(last)) return i;
+        return start;
+    }
+
+    /** An example with entries and blocks of others of its kind, without some of its own, and with other choices. */
+    static byte[] mixed(Kind kind, byte[] file) {
+        List<String> lines = new ArrayList<>(new String(file, StandardCharsets.UTF_8).lines().toList());
+        for (int n = random.nextInt(1, 5); n > 0; n--) {
+            List<String> blocks = blocks(lines);
+            int[] entries = IntStream.range(0, lines.size()).filter(i -> blocks.get(i) != null).toArray();
+            if (entries.length == 0) break;
+            int at = entries[random.nextInt(entries.length)];
+            List<List<String>> others = BLOCKS.get(place(kind, lines, ""));
+            int[] starts = IntStream.range(0, lines.size()).filter(i -> end(lines, i) > i && end(lines, i) < i + 60).toArray();
+            switch (random.nextInt(others == null || starts.length == 0 ? 6 : 8)) {
+                case 0 -> { if (random.nextInt(3) == 0) lines.remove(at); }
+                case 1, 2 -> {
+                    String other = one(ENTRIES.get(place(kind, lines, blocks.get(at))));
+                    // in the place of an entry with the same key, if there is one near
+                    int same = at;
+                    for (int i = at; i < Math.min(lines.size(), at + 40); i++) if (key(lines.get(i)).equals(key(other))) { same = i; break; }
+                    if (key(lines.get(same)).equals(key(other))) lines.set(same, other); else lines.add(at + 1, other);
+                }
+                case 3 -> lines.add(at + 1, lines.getFirst().startsWith("<?xml") ? "<COMMENT>here</COMMENT>" : "COMMENT here");
+                case 6 -> {
+                    int start = starts[random.nextInt(starts.length)], end = end(lines, start);
+                    if (random.nextInt(3) == 0) lines.subList(start, end + 1).clear(); else lines.addAll(end + 1, new ArrayList<>(lines.subList(start, end + 1)));
+                }
+                case 7 -> {
+                    int start = starts[random.nextInt(starts.length)], end = end(lines, start);
+                    List<String> other = one(others);
+                    if (other.getFirst().trim().equals(lines.get(start).trim())) lines.subList(start, end + 1).clear(); else start = end + 1;
+                    lines.addAll(start, other);
+                }
+                default -> {
+                    for (int i : entries) for (var words : WORDS.entrySet()) if (random.nextInt(3) == 0 && lines.get(i).contains("_") | lines.get(i).contains("MODE") | lines.get(i).contains("ABLE")) {
+                        Matcher m = words.getKey().matcher(lines.get(i));
+                        if (m.find()) lines.set(i, lines.get(i).substring(0, m.start()) + one(words.getValue()) + lines.get(i).substring(m.end()));
+                    }
+                }
+            }
+        }
+        return (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
     /** A trajectory with elements of some type and covariances of the same type. */
     static Input orbits(OrbitElementsType type) {
         int n = type.getUnits().size();
@@ -804,18 +1017,21 @@ public final class CcsdsParity {
         List<Input> files = files();
         if (args.length > 2) files.removeIf(f -> !f.kind.name().equals(args[2]));
         int failed = 0, read = 0;
+        List<Input> readable = new ArrayList<>();
         for (Input f : files) {
             compared = differ = 0;
             String outcome = compare(f);
-            if (outcome.startsWith("read by both")) read++;
+            if (outcome.startsWith("read by both")) { read++; readable.add(f); }
             // the examples have nothing that Orekit loses
             if (outcome.startsWith("only Rust") && !outcome.contains("is not supported") && differ++ == 0) first = outcome;
             if (differ > 0) failed++;
             System.out.printf("%s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", f.name, outcome, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
+        collect(files);
         failed += notNumbers(files);
         String only = args.length > 2 ? args[2] : "";
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
+        if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes in XML of type " + type, copies, () -> inXml(attitudes(type)));
         if (only.isEmpty() || only.equals("OCM")) for (OrbitElementsType type : OrbitElementsType.values()) failed += madeUp("orbits of type " + type.name(), copies, () -> orbits(type));
         if (only.isEmpty() || only.equals("ACM")) for (AttitudeElementsType type : AttitudeElementsType.values()) for (RateElementsType rate : RateElementsType.values())
             failed += madeUp("attitudes of type " + type.name() + " and " + rate.name(), copies, () -> attitudes(type, rate));
@@ -823,12 +1039,12 @@ public final class CcsdsParity {
             List<Input> xml = xml();
             failed += madeUp("messages with several others", 5 * copies, () -> several(xml));
         }
-        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered")) {
+        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed")) {
             compared = differ = 0;
             int shown = 0;
             Map<String, Integer> outcomes = new TreeMap<>();
-            for (Input f : files) for (int i = 0; f.kind == kind && i < copies; i++) {
-                Input d = new Input(f.kind, f.name, change.equals("damaged") ? EphemerisFileParity.damaged(f.text, random, 400) : renumbered(f.text));
+            for (Input f : change.equals("rewritten") || change.equals("mixed") ? readable : files) for (int i = 0; f.kind == kind && i < (change.equals("rewritten") ? copies + 2 >> 1 : change.equals("mixed") ? 2 * copies : copies); i++) {
+                Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); default -> rewritten(f.text); });
                 long before = differ;
                 if (args.length > 1) differ = 0;
                 String outcome = compare(d);

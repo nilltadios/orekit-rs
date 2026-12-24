@@ -596,7 +596,7 @@ impl History {
         let (first, mut epoch) = (self.values.len(), None);
         self.values.resize(first + self.width, 0.0);
         let row = &mut self.values[first..];
-        let mut words = line.split_ascii_whitespace();
+        let mut words = words(line);
         let mut deployed = None;
         for field in fields {
             let word = words.next().ok_or("too few columns")?;

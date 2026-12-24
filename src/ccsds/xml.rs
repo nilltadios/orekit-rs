@@ -57,7 +57,8 @@ impl<'a> Reader<'a> {
                 if !self.open.is_empty() { return Ok(Some(Event::Text(decode(raw)?))); }
                 if !raw.trim_ascii().is_empty() { return Err("text outside of the root element".into()); }
             } else if rest.starts_with("<!--") {
-                if self.take(4, "-->")?.contains("--") { return Err("'--' in a comment".into()); }
+                let comment = self.take(4, "-->")?;
+                if comment.contains("--") || comment.ends_with('-') { return Err("'--' in a comment".into()); }
             } else if rest.starts_with("<![CDATA[") {
                 let raw = self.take(9, "]]>")?;
                 if self.open.is_empty() { return Err("text outside of the root element".into()); }
@@ -202,7 +203,7 @@ mod tests {
     #[test]
     fn refuses_others() {
         for text in ["", "<a>", "<a></b>", "<a/><b/>", "x<a/>", "<a>&x;</a>", "<a>&#0;</a>", "<a x='1' x='2'/>", "<a x=1/>", "<a x/>", "<1/>",
-            "<!DOCTYPE a><a/>", "<a", "<a x='", "<a>&amp</a>", "<a><!-- -- --></a>", "<a>]]></a>", "<a><?xml?></a>", "<é", "</a>", "<"] {
+            "<!DOCTYPE a><a/>", "<a", "<a x='", "<a>&amp</a>", "<a><!-- -- --></a>", "<a><!-- ---></a>", "<a>]]></a>", "<a><?xml?></a>", "<é", "</a>", "<"] {
             assert!(events(text).is_err(), "{text}");
         }
         let start = |text| Reader::new(text).and_then(|mut r| r.next().map(|_| ()));

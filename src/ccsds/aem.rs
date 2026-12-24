@@ -316,7 +316,7 @@ impl Reader<'_> {
         if t.name == "COMMENT" { return Ok(self.comments.add(t)); }
         if t.kind != Kind::Raw { return Ok(false); }
         let units = self.layout()?.kind.units();
-        let mut words = t.content.split_ascii_whitespace();
+        let mut words = words(t.content);
         let epoch = self.date(words.next().unwrap_or_default())?;
         let (mut values, mut n) = ([0.0; 8], 0);
         for word in words {
@@ -369,7 +369,7 @@ impl Reader<'_> {
             Place::Rate(i) => if layout.kind == Sort::QuaternionRate { i + 1 } else { i },
             Place::Around(axis, rate) => {
                 let first = if !rate { 0 } else if with_quaternion { 4 } else { 3 };
-                let order = layout.order.ok_or("EULER_ROT_SEQ is missing")?;
+                let order = layout.order.ok_or_else(|| format!("{} would be lost without EULER_ROT_SEQ", t.name))?;
                 (0..3).filter(|&i| order.axis(i) == axis).map(|i| first + i).find(|&i| values[i].is_nan()).ok_or_else(|| format!("{} would be lost", t.name))?
             }
         };

@@ -1,9 +1,10 @@
 package org.orekit.rust;
 
 import java.io.IOException;
-import java.lang.foreign.MemorySegment;
+import java.lang.foreign.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
@@ -45,6 +46,50 @@ public final class IonosphereParity {
             s[i] = new Signal(new TopocentricFrame(earth, points[i], "base"), p, q);
         }
         return s;
+    }
+
+    /** A file of maps with any grid. The first of the dates is some seconds after a start; `odd` is a change that makes most files unusable. */
+    static String madeUpMaps(EnvironmentCheck c, AbsoluteDate start, int odd, TimeScale utc) {
+        SplittableRandom r = c.random;
+        StringBuilder s = new StringBuilder();
+        BiConsumer<String, String> line = (text, label) -> s.append(String.format(Locale.US, "%-60s%s%n", text, label));
+        Function<AbsoluteDate, String> date = d -> {
+            DateTimeComponents t = d.getComponents(utc);
+            return String.format(Locale.US, "%6d%6d%6d%6d%6d%13.7f", t.getDate().getYear(), t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute(), t.getTime().getSecond());
+        };
+        int maps = odd == 1 ? 1 : r.nextInt(2, 6);
+        List<AbsoluteDate> dates = new ArrayList<>();
+        AbsoluteDate d = start;
+        for (int i = 0; i < maps; i++) { dates.add(d); d = d.shiftedBy(odd == 2 && r.nextInt(3) == 0 ? 0 : r.nextBoolean() ? 3600 : r.nextInt(1, 20_000)); }
+        double[][] latitudes = {{87.5, -87.5, -2.5}, {-90, 90, 30}, {80, -80, -20}, {-60, 75, 7.5}, {90, -90, 0.25 * r.nextInt(80, 200)}};
+        double[][] longitudes = {{-180, 180, 5}, {-180, 180, 45}, {180, -180, -30}, {-180, 185, 36.5}, {0, 360, 20}, {-180, 180, 0.5 * r.nextInt(40, 130)}};
+        double[] x = latitudes[r.nextInt(latitudes.length)], y = longitudes[r.nextInt(longitudes.length)];
+        if (odd != 3) line.accept(date.apply(dates.get(0)), "EPOCH OF FIRST MAP");
+        if (odd != 4) line.accept(date.apply(d), "EPOCH OF LAST MAP");
+        if (maps > 1 || r.nextBoolean()) line.accept(String.format("%6d", odd == 5 ? maps + 1 : maps), "# OF MAPS IN FILE");
+        line.accept("  " + List.of("NONE", "COSZ", "QFAC").get(r.nextInt(3)), "MAPPING FUNCTION");
+        line.accept(String.format(Locale.US, "%8.1f", r.nextBoolean() ? 6371.0 : c.uniform(6300, 6400)), "BASE RADIUS");
+        double height = r.nextBoolean() ? 450 : c.uniform(100, 1500);
+        line.accept(String.format(Locale.US, "%8.1f%6.1f%6.1f", height, height, 0.0), "HGT1 / HGT2 / DHGT");
+        // the height of maps in several layers is not used
+        if (r.nextInt(3) == 0) line.accept("   200.0 800.0  50.0", "HGT1 / HGT2 / DHGT");
+        if (odd != 6) line.accept(String.format(Locale.US, "  %6.1f%6.1f%6.1f", x[0], x[1], x[2]), "LAT1 / LAT2 / DLAT");
+        if (odd != 7) line.accept(String.format(Locale.US, "  %6.1f%6.1f%6.1f", y[0], y[1], y[2]), "LON1 / LON2 / DLON");
+        if (r.nextInt(3) > 0) line.accept(String.format("%6d", r.nextInt(-4, 3)), "EXPONENT");
+        line.accept("", "END OF HEADER");
+        double[] step = {Math.abs(Double.parseDouble(String.format(Locale.US, "%.1f", x[2]))), Math.abs(Double.parseDouble(String.format(Locale.US, "%.1f", y[2])))};
+        int rows = (int) (Math.abs(x[0] - x[1]) / step[0]) + 1, columns = (int) (Math.abs(y[0] - y[1]) / step[1]) + 1;
+        for (int i = 0; i < maps; i++) {
+            line.accept(String.format("%6d", i + 1), "START OF TEC MAP");
+            if (odd != 8 || i != 1) line.accept(date.apply(dates.get(i)), "EPOCH OF CURRENT MAP");
+            for (int j = 0; j < rows; j++) {
+                line.accept("    some latitude", "LAT/LON1/LON2/DLON/H");
+                int n = columns + (odd == 9 && i == 0 && j == 1 ? 1 : odd == 10 && i == 0 && j == 1 ? -1 : 0);
+                for (int k = 0; k < n; k++) s.append(String.format("%5d", r.nextInt(30) == 0 ? 9999 : r.nextInt(-20, 2000))).append(k % 16 == 15 || k == n - 1 ? (odd == 11 && i == 0 && j == 0 ? "  " : "") + "\n" : "");
+            }
+            line.accept(String.format("%6d", i + 1), "END OF TEC MAP");
+        }
+        return s.toString();
     }
 
     static boolean refused(RustContext context, Path... files) {
@@ -131,6 +176,39 @@ public final class IonosphereParity {
                     }
                 }
             }
+            // made-up maps on all kinds of grids; files that are added later count where they overlap with others
+            Path folder = Files.createTempDirectory("maps");
+            int rows = 200, rounds = 120;
+            Map<String, Integer> outcomes = new TreeMap<>();
+            List<double[]> expected = new ArrayList<>(), found = new ArrayList<>();
+            for (int round = 0; round < rounds; round++) {
+                Path[] files = new Path[c.random.nextInt(1, 4)];
+                int odd = files.length == 1 || c.random.nextInt(6) == 0 ? round % 12 : 0;
+                for (int i = 0; i < files.length; i++) files[i] = Files.writeString(folder.resolve("made-up-" + i), madeUpMaps(c, start.shiftedBy(3600 * c.random.nextInt(0, 6)), i == 0 ? odd : 0, utc));
+                var how = RustIonosphere.Interpolation.values()[round % 3];
+                double frequency = c.random.nextBoolean() ? 1176.45e6 : c.uniform(1e8, 1e10);
+                GlobalIonosphereMapModel java = null;
+                try { java = new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.valueOf(how.name()), Arrays.stream(files).map(f -> new DataSource(f.toFile())).toArray(DataSource[]::new)); } catch (RuntimeException e) { }
+                try (var maps = new RustIonosphere.Maps(context, files)) {
+                    outcomes.merge(java == null ? "only Orekit refuses" : "read by both", 1, Integer::sum);
+                    if (java == null) continue;
+                    List<AbsoluteDate> times = new ArrayList<>();
+                    for (int i = 0; i < rows; i++) times.add(start.shiftedBy(i % 3 == 0 ? 3600 * c.random.nextInt(0, 12) : c.uniform(0, 40_000)));
+                    maps.delay(AE, F, how, frequency, rows, RustTles.epochs(c.arena, times), paths, out, 1);
+                    for (int i = 0; i < rows; i++) {
+                        double v = Double.NaN;
+                        try { v = signals[i].delay(java, times.get(i), frequency); } catch (OrekitException e) { }
+                        expected.add(new double[] {v});
+                        found.add(new double[] {out.getAtIndex(ValueLayout.JAVA_DOUBLE, i)});
+                    }
+                } catch (IOException e) { outcomes.merge(java == null ? "refused by both" : "only Rust refuses change " + odd, 1, Integer::sum); }
+            }
+            System.out.println("     made-up maps: " + outcomes);
+            c.compare("made-up maps", found.size(), c.rows(found.size(), found::get), expected::get);
+            // Orekit reads files with more values than the grid has places, and maps that are not in the order of their dates
+            c.expect("reads the same made-up maps as Orekit", outcomes.keySet().stream().noneMatch(k -> k.startsWith("only") && !k.endsWith("change 2") && !k.endsWith("change 9")));
+            for (int i = 0; i < 3; i++) Files.deleteIfExists(folder.resolve("made-up-" + i));
+            Files.delete(folder);
             try (var files = Files.list(ionex)) {
                 for (Path f : files.sorted().toList()) {
                     boolean java;

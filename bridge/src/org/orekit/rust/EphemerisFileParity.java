@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
+import java.util.regex.Pattern;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.data.*;
@@ -555,6 +556,11 @@ public final class EphemerisFileParity {
         Map<String, Integer> outcomes = new TreeMap<>();
         for (int i = 0; i < count; i++) {
             Input f = switch (i % 4) { case 0 -> oem(false); case 1 -> oem(true); case 2 -> stk(); default -> cpf(); };
+            // other blanks between the words of some lines, among them the vertical tab
+            if (chance(3)) {
+                String text = new String(f.text, StandardCharsets.UTF_8), blank = pick("\t", "\u000b", "\f", " \u000b ");
+                f = new Input(f.format, f.name, Pattern.compile("(?<=[0-9]) +(?=[-+.0-9])").matcher(text).replaceAll(m -> chance(20) ? blank : m.group()).getBytes(StandardCharsets.UTF_8));
+            }
             long before = differ;
             String outcome = compare(f, 5);
             outcomes.merge(f.format + " " + outcome.replaceAll("(?s): .*", ""), 1, Integer::sum);
@@ -582,6 +588,14 @@ public final class EphemerisFileParity {
         AbsoluteDate zero = new AbsoluteDate(chance(4) ? 2016 : random.nextInt(1975, 2030), 12, 31, 23, 58, 0.0, TimeScalesFactory.getUTC());
         String system = pick("UTC", "TAI", "GPS", "TT", "UTC"), id = pick("UNKNOWN", "2020-001A"), name = pick("SAT", "OTHER");
         TimeScale scale = switch (system) { case "TAI" -> TimeScalesFactory.getTAI(); case "GPS" -> TimeScalesFactory.getGPS(); case "TT" -> TimeScalesFactory.getTT(); default -> TimeScalesFactory.getUTC(); };
+        // XML with units for some files, which now and then do not fit
+        boolean units = chance(2);
+        String wrong = chance(8) ? pick("km", "km/s", "km**2/s", "km/s**2", "km**2") : null;
+        BiConsumer<String, String> number = (key, value) -> {
+            int rates = key.length() - key.replace("_D", "").length() >> 1;
+            String own = key.startsWith("C") ? rates == 0 ? "km**2" : rates == 1 ? "km**2/s" : "km**2/s**2" : key.contains("DDOT") ? "km/s**2" : rates > 0 ? "km/s" : "km";
+            if (units) b.append("<%s units=\"%s\">%s</%s>\n".formatted(key, wrong != null && chance(40) ? wrong : own, value, key)); else put.accept(key, value);
+        };
         Function<AbsoluteDate, String> at = d -> d.getComponents(scale).toStringWithoutUtcOffset();
         String center = chance(6) ? pick("MARS", "SUN", "") : "EARTH", frame = pick("GCRF", "ICRF", "EME2000", "J2000", "TEME", "ITRF2014", "TOD");
         for (int s = random.nextInt(1, 5); s > 0; s--) {
@@ -601,14 +615,14 @@ public final class EphemerisFileParity {
             if (!chance(4)) { put.accept("INTERPOLATION", pick("HERMITE", "LAGRANGE", "LINEAR", "PROPAGATE")); if (!chance(4)) put.accept("INTERPOLATION_DEGREE", pick(0, 1, 2, 3, 5, 7, n - 1, n)); }
             part.accept("/metadata", "META_STOP"); part.accept("data", "");
             if (chance(3)) put.accept("COMMENT", "about  the states");
-            int columns = pick(6, 6, 9, 9, -1);
+            int columns = pick(6, 6, 9, 9, -1), wrongRow = chance(12) ? random.nextInt(n) : -1;
             for (int i = 0; i < n; i++) {
                 String[] keys = {"EPOCH", "X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT", "X_DDOT", "Y_DDOT", "Z_DDOT"};
-                int most = chance(200) ? pick(5, 7, 8) : columns > 0 ? columns : pick(6, 9);
+                int most = i == wrongRow ? pick(5, 7, 8) : columns > 0 ? columns : pick(6, 9);
                 part.accept("stateVector", "");
                 StringBuilder line = new StringBuilder(at.apply(from.shiftedBy(step * i)));
                 if (xml) put.accept(keys[0], line);
-                for (int k = 1; k <= most; k++) { String x = form(random.nextDouble(-1, 1) * (k < 4 ? 40000 : k < 7 ? 10 : 0.01)); if (xml) put.accept(keys[k], x); else line.append(' ').append(x); }
+                for (int k = 1; k <= most; k++) { String x = form(random.nextDouble(-1, 1) * (k < 4 ? 40000 : k < 7 ? 10 : 0.01)); if (xml) number.accept(keys[k], x); else line.append(' ').append(x); }
                 part.accept("/stateVector", line.toString());
             }
             int covariances = random.nextInt(3);
@@ -617,11 +631,13 @@ public final class EphemerisFileParity {
                 part.accept("covarianceMatrix", "");
                 if (chance(4)) put.accept("COMMENT", "about the covariance");
                 put.accept("EPOCH", at.apply(from.shiftedBy(c)));
-                if (chance(2)) put.accept("COV_REF_FRAME", pick("RTN", "TNW", "EME2000", "SC_BODY_1", "LVLH", "TNW_INERTIAL", "STARTRACKER_2", "QSW"));
+                if (chance(2)) put.accept("COV_REF_FRAME", pick("RTN", "TNW", "EME2000", "SC_BODY_1", "LVLH", "TNW_INERTIAL", "STARTRACKER_2", "QSW", "SC BODY 1", "GYRO FRAME 3", "star tracker 1"));
                 String[] keys = {"X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"};
                 for (int i = 0; i < 6; i++) {
+                    // another covariance starts within this one, which only the Rust code refuses
+                    if (i == 3 && chance(30)) put.accept("EPOCH", at.apply(from));
                     StringBuilder line = new StringBuilder();
-                    for (int k = 0; k <= i; k++) { String x = form(random.nextDouble(-1, 1) * 1e-3); if (xml) put.accept("C" + keys[i] + "_" + keys[k], x); else line.append(k > 0 ? " " : "").append(x); }
+                    for (int k = 0; k <= i; k++) { String x = form(random.nextDouble(-1, 1) * 1e-3); if (xml) number.accept("C" + keys[i] + "_" + keys[k], x); else line.append(k > 0 ? " " : "").append(x); }
                     part.accept("", line.toString());
                 }
                 part.accept("/covarianceMatrix", "");
@@ -703,7 +719,9 @@ public final class EphemerisFileParity {
             case 2 -> Math.pow(10, random.nextInt(-323, 309)) * (1 + random.nextInt(-3, 4) * 1.1e-16);
             case 3 -> random.nextLong(1L << 53) * Math.pow(5, random.nextInt(24));
             case 4 -> random.nextLong(1L << random.nextInt(1, 53)) * Math.scalb(1.0, random.nextInt(-70, 70));
-            case 5 -> random.nextInt(1, 1000) * Math.pow(10, random.nextInt(-8, 12));
+            case 5 -> random.nextInt(1, chance(2) ? 10 : 1000) * Math.pow(10, random.nextInt(-8, 12));
+            // large ones whose text ends exactly in the middle
+            case 7 -> chance(4) ? pick(2.471575475500928e19, 5.467295000792064e20, 3.222546168157056e19, 4.943150951001856e19, 3.597475382343552e19, 7.081676875140864e19, 5.157211246922752e20) : random.nextDouble();
             case 6 -> random.nextInt(8) == 0 ? sign * 0.0 : random.nextInt(1, 100) * Double.MIN_VALUE;
             default -> random.nextDouble() * Math.pow(10, random.nextInt(-5, 9));
         };

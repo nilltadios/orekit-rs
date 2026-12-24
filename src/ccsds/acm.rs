@@ -370,7 +370,7 @@ impl<'u> Reader<'u> {
             self.core.next = State::Own(BETWEEN);
         }
         if matches!(t.kind, Kind::Start | Kind::Stop) { return Ok(true); }
-        if t.content.split_ascii_whitespace().count() > fields.len() { return Err("columns would be lost".into()); }
+        if words(t.content).count() > fields.len() { return Err("columns would be lost".into()); }
         history.push(t.content, fields, &context)?;
         Ok(true)
     }
