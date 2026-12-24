@@ -15,7 +15,7 @@ use crate::forces::Force;
 use crate::frames::{Chain, FullTransform};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::three_body::restricted;
 use crate::tides::Tides;
 use crate::time::Epoch;
@@ -97,13 +97,22 @@ impl<'a> Free<'a> {
             })
     }
 
+    /// The attitude law of the satellite itself, if a force or an engine goes by it.
+    fn law(&self) -> Option<&Attitude> {
+        self.others.more.map(|m| &m.scene.attitude).or_else(|| self.others.maneuvers.iter().flat_map(|m| &m.burns).find(|b| b.own).map(|b| &b.attitude))
+    }
+
+    /// Whether axes that follow the orbit have no direction at a state, for example in a motion straight away from the centre.
+    fn unturned(&self, date: Epoch, p: Vector3, v: Vector3) -> bool {
+        let (Some(seen), Some(law @ Attitude::Local(..))) = (self.others.seen, self.law()) else { return false };
+        seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan()
+    }
+
     /// Whether Orekit cannot differentiate the attitude of the satellite at a position, which it does for all forces but those that go by the position
     /// alone, and always for derivatives by the date of the start (`whole`).
     pub(super) fn undifferentiable(&self, p: Vector3, whole: bool) -> bool {
-        let Some(seen) = self.others.seen else { return false };
-        let burns = || self.others.maneuvers.iter().flat_map(|m| &m.burns);
-        let law = self.others.more.map(|m| &m.scene.attitude).or_else(|| burns().find(|b| b.own).map(|b| &b.attitude));
-        law.is_some_and(|law| seen.over_pole(law, p)) && (whole || burns().next().is_some() || self.others.drag.is_some() || self.others.sunlight.is_some() || self.others.relativity
+        let (Some(seen), Some(law)) = (self.others.seen, self.law()) else { return false };
+        seen.over_pole(law, p) && (whole || self.others.maneuvers.is_some_and(|m| !m.burns.is_empty()) || self.others.drag.is_some() || self.others.sunlight.is_some() || self.others.relativity
             || self.pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) || self.others.more.is_some_and(|m| !m.forces.iter().all(Force::by_position)))
     }
 

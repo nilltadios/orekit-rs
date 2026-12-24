@@ -64,6 +64,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreeForce && ($3 =~ \&to|body\.into || $2 =~ work\.inside) ]] && cases="400 4 sunlight-with-other-bodies"
   # a start exactly on a node that switches an engine
   [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
+  # a first trial step that ends inside the Earth, and a point of an arc at which the satellite moves straight away from the centre
+  [[ $test == FreeForce && $2 =~ ddy ]] && cases="200 0"
   [[ $test == FreeEvent ]] && cases=400
   # speeds of bodies, and attitudes in other frames than that of the motion
   [[ $test == FreeEvent && $2 =~ state_in ]] && cases="1600 0 closest-approach"
@@ -73,6 +75,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials && ($2 =~ burn\.own|if\ moving || $2 =~ p\.y\ == || $2 =~ \+\ plane) ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
   [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
+  [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -92,7 +95,7 @@ if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
   if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
+  elif compare $test "$cases"; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
@@ -947,6 +950,8 @@ try FreePartials $m "to_earth, self.whole && burn.own)" "to_earth, false)"
 try FreePartials $m "a[0].v.is_nan() && model.ends_inside() ||" ""
 m=src/propagation/partials/mod.rs
 try FreePartials $m "+ watching + plane;" "+ watching;"
+try FreePartials src/propagation/free/shooting.rs "if patches.iter().enumerate().any(" "if false && patches.iter().enumerate().any("
+try FreeForce src/propagation/ode.rs "if ddy.is_nan() { return ddy; }" ""
 try FreePartials $m "v: if free { v } else {" "v: if false { v } else {"
 try FreePartials $m "Source::Sunlight(_) if free => None," ""
 try FreePartials $m "Some(f) => f.derivative_along(date, &y" "Some(_) => forces.derivative_along(date, &y"

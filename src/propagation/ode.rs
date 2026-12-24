@@ -249,6 +249,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false };
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
+    if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let mut started = false;
     let every_point = problem.every_point();
     loop {
@@ -358,6 +359,8 @@ fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: 
     let h = sign(if h > steps.max { steps.max } else { h });
     let dy1 = problem.slope(h, &std::array::from_fn(|i| y[i] + h * dy[i]));
     let ddy = size(&std::array::from_fn(|i| dy1[i] - dy[i])).sqrt() / h;
+    // the first trial may end where a force has no value, for example inside a body, and Orekit then gives up
+    if ddy.is_nan() { return ddy; }
     let largest = dy2.sqrt().max(ddy);
     let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / ORDER) };
     sign((100.0 * h.abs()).min(h1).max(steps.min).min(steps.max))
