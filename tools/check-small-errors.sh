@@ -81,6 +81,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Guidance ]] && cases=400
   # each in one of some hundred or thousand propagations; the third number is the kind of laws, 4 for tables with gaps and rates that are not numbers
   [[ $test == Guidance && $2 == *"[i - 1].1"* ]] && cases="1200 0 1"
+  [[ $test == Guidance && $3 == *"unwrap_or(Motion"* ]] && cases="500 0 2"
   [[ $test == Guidance && $2 == *"map_or(date"* ]] && cases="2300 0 0"
   [[ $test == Guidance && $2 == *"step.k[12]"* ]] && cases=900
   [[ $test == Guidance && $2 == *"if frozen"* ]] && cases=1600
@@ -1501,7 +1502,7 @@ try Guidance $g "Ok(law) => law.rotation(date, &mut Here { world, date, orbit: O
 try Guidance $g "self.plan.changes.get(k).is_none_or(|c| c.turning.is_none()) && self.watching.frozen(k)" "self.watching.frozen(k)"
 try Guidance $g "attitude.shifted(-d).rotation" "attitude.rotation"
 try Guidance $g "self.watching.alone = Some(before.position_alone());" ""
-try Guidance $g "orbit.shifted(-d)" "orbit.shifted_by(-d)"
+try Guidance $g "orbit.shifted(-d)" "orbit.shifted(0.0)"
 try Guidance $g " || !self.line.is_law(date, now)" ""
 try Guidance $g "filter(|_| now != next)" "filter(|_| true)"
 try Guidance $g "earth: Some(earth) })?;" "earth: Some(earth) }).unwrap_or(Motion::still(Rotation::IDENTITY));"
