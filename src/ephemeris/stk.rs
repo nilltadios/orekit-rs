@@ -1,5 +1,6 @@
 //! STK ephemeris files (`.e`).
 use super::{number, vector, EphemerisFile, Frame, Point, Satellite, Segment};
+use crate::ccsds::token::{is_blank, words};
 use crate::time::{DateTime, Epoch, Scale, Utc};
 use std::collections::HashSet;
 
@@ -43,8 +44,8 @@ impl Stk {
         let (mut version, mut part) = (String::new(), Part::Version);
         for (i, full) in text.lines().enumerate() {
             let line = without_comment(full);
-            if line.trim_ascii().is_empty() { continue; }
-            let is = |words| line.trim_ascii().eq_ignore_ascii_case(words);
+            if line.trim_matches(is_blank).is_empty() { continue; }
+            let is = |words| line.trim_matches(is_blank).eq_ignore_ascii_case(words);
             let next = match part {
                 Part::Version => { version = full.to_string(); is_version(full).then_some(Part::Begin) }
                 Part::Begin => is("BEGIN Ephemeris").then_some(Part::Keywords),
@@ -64,7 +65,7 @@ impl Stk {
 
 /// Cuts a line at the first `#` that starts a word.
 fn without_comment(line: &str) -> &str {
-    let start = line.match_indices('#').map(|(i, _)| i).find(|&i| line[..i].chars().next_back().is_none_or(|c| c.is_ascii_whitespace()));
+    let start = line.match_indices('#').map(|(i, _)| i).find(|&i| line[..i].chars().next_back().is_none_or(is_blank));
     &line[..start.unwrap_or(line.len())]
 }
 
@@ -76,8 +77,8 @@ fn is_version(line: &str) -> bool {
 
 impl Reader<'_> {
     fn keyword(&mut self, line: &str) -> Option<Part> {
-        let text = line.trim_ascii();
-        let (key, value) = text.split_once(|c: char| c.is_ascii_whitespace()).map_or((text, ""), |(k, v)| (k, v.trim_ascii()));
+        let text = line.trim_matches(is_blank);
+        let (key, value) = text.split_once(is_blank).map_or((text, ""), |(k, v)| (k, v.trim_matches(is_blank)));
         let lower = value.to_ascii_lowercase();
         let count = || value.bytes().all(|c| c.is_ascii_digit()).then(|| value.parse::<i32>().ok())?;
         let word = |digits: bool| !value.is_empty() && value.bytes().all(|c| c.is_ascii_alphabetic() || digits && c.is_ascii_digit());
@@ -107,13 +108,13 @@ impl Reader<'_> {
     }
 
     fn boundary(&mut self, line: &str) -> Option<()> {
-        self.boundaries.insert(number(line.split_ascii_whitespace().next()?)?.to_bits());
+        self.boundaries.insert(number(words(line).next()?)?.to_bits());
         Some(())
     }
 
     fn state(&mut self, line: &str, rows: usize) -> Option<()> {
         let mut fields = [""; 11];
-        for (f, word) in fields.iter_mut().zip(line.split_ascii_whitespace()) { *f = word; }
+        for (f, word) in fields.iter_mut().zip(words(line)) { *f = word; }
         if fields[3 * rows].is_empty() || !fields[3 * rows + 1].is_empty() { return None; }
         let time = number(fields[0])?;
         let mut point = Point { date: self.epoch?.shifted(time), state: [[0.0; 3]; 3] };

@@ -310,6 +310,22 @@ pub fn read_date(text: &str, scale: Scale) -> Outcome<Epoch> {
     Ok(scale.to_epoch_from(&date, from_utc))
 }
 
+/// What Java takes as a blank: unlike `is_ascii_whitespace`, also the vertical tab.
+pub fn is_blank(c: char) -> bool { c == ' ' || ('\t'..='\r').contains(&c) }
+
+/// The words of a line, between blanks as in [`is_blank`].
+pub fn words(text: &str) -> impl Iterator<Item = &str> {
+    let blank = |c: u8| is_blank(c.into());
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let from = rest.bytes().position(|c| !blank(c))?;
+        let to = rest.bytes().skip(from).position(blank).map_or(rest.len(), |n| from + n);
+        let word = &rest[from..to];
+        rest = &rest[to..];
+        Some(word)
+    })
+}
+
 /// Text with underscores and runs of blanks replaced by single blanks.
 pub fn normalized(text: &str) -> String {
     let blank = |c: char| matches!(c, ' ' | '_' | '\t'..='\r');

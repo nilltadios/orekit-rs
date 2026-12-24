@@ -213,11 +213,13 @@ public final class TessellationParity {
             // separate parts, holes, and thin zones
             if (i % 5 > 2) zone = combine(i % 5 == 3 ? Operation.UNION : Operation.DIFFERENCE, zone, new SphericalPolygonsSet(tolerance, star(r, away(center, i % 5 == 3 ? 2 * size * r.nextDouble() : 0, 1), 0.4 * size, 5, 0.3)));
             // small parts so close to each other that their meshes merge
-            if (i % 8 == 1) {
+            if (i % 8 == 1 || i % 8 == 2) {
                 zone = new SphericalPolygonsSet(tolerance, star(r, center, 0.2 * size, 5, 0.3));
-                for (int k = 0; k < 4; k++) zone = combine(Operation.UNION, zone, new SphericalPolygonsSet(tolerance, star(r, away(center, (0.3 + 0.6 * r.nextDouble()) * size, 1.5 * k + r.nextDouble()), 0.2 * size, 4, 0.3)));
+                for (int k = 0; k < 4; k++) zone = combine(Operation.UNION, zone, new SphericalPolygonsSet(tolerance, star(r, away(center, (0.3 + (i % 8 == 1 ? 0.6 : 0.2) * r.nextDouble()) * size, 1.5 * k + r.nextDouble()), 0.2 * size, 4, 0.3)));
             }
-            if (i % 7 == 6) zone = new SphericalPolygonsSet(tolerance, away(center, size, 0), away(center, 0.1 * size, 1.5), away(center, size, 3), away(center, 0.1 * size, 4.7));
+            // sometimes hardly wider than the tolerance; Hipparchus finds no cap around these
+            double half = i % 14 == 6 || i % 6 == 5 ? 0.1 * size : tolerance * Math.pow(10, 2.5 * r.nextDouble());
+            if (i % 7 == 6) zone = new SphericalPolygonsSet(tolerance, away(center, size, 0), away(center, half, 1.5), away(center, size, 3), away(center, half, 4.7));
             Both aiming = aimings.get(r.nextInt(aimings.size()));
             if (i % 6 == 5) { S2Point cap = zone.getEnclosingCap().getCenter(); aiming = new Both("diverted", new DivertedSingularityAiming(zone), i % 12 == 5 ? Aiming.diverted(cap) : Aiming.diverted(zone)); }
             // refused where the user has no direction
@@ -227,6 +229,8 @@ public final class TessellationParity {
             }
             double width = 6.4e6 * size * (0.05 + 0.5 * r.nextDouble()), length = 6.4e6 * size * (0.05 + 0.5 * r.nextDouble());
             double w = i % 2 == 0 ? 0 : 0.3 * width * (r.nextDouble() - 0.3), l = i % 2 == 0 ? 0 : 0.3 * length * (r.nextDouble() - 0.3);
+            // hardly any overlap: the corners are at the nodes, or next to them
+            if (i % 16 == 7) { w = Math.pow(10, -12 * r.nextDouble()); l = Math.pow(10, -12 * r.nextDouble()); }
             jobs.add(new Job(aiming, zone, 1 + r.nextInt(5), width, length, w, l, r.nextBoolean(), r.nextBoolean(), i % 4 == 3));
         }
         long[] changing = new long[2];

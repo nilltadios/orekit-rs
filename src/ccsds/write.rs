@@ -266,7 +266,9 @@ impl<'u> Writer<'u> {
             Some(Value::Method(v, _)) => self.entry(label, v),
             Some(Value::Texts(v)) if v.is_empty() => return false,
             Some(Value::Texts(v)) if matches!(block.table.keys[i].kind, Type::Units) => {
-                let names: Vec<_> = v.iter().map(|u| units::in_messages(u).unwrap_or_else(|| "n/a".into())).collect();
+                let names: Vec<_> = v.iter().map(|u| if u.is_empty() || u == "n/a" { "n/a".into() } else {
+                    units::in_messages(u).unwrap_or_else(|| { self.problem = Some(format!("the unit {u} cannot be written")); String::new() })
+                }).collect();
                 self.entry(label, &format!("[{}]", names.join(",")));
             }
             Some(Value::Texts(v)) => self.entry(label, &v.join(",")),

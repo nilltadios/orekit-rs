@@ -2,7 +2,7 @@
 use super::tables::{CCIR_F2, CCIR_M3, MODIP_GALILEO, MODIP_ITU};
 use super::{Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::math::fast::{asin, atan2, cos, exp, log, pow, sin, sin_cos, to_degrees, to_radians, TWO_PI};
+use crate::math::fast::{atan2, cos, exp, log, pow, sin, sin_cos, to_degrees, to_radians, TWO_PI};
 use crate::math::vector::linear_combination;
 use crate::time::{Epoch, Scale, TimeOffset, Utc};
 use std::array::from_fn;
@@ -145,7 +145,8 @@ impl Profile {
         let nm_f2 = 0.124 * fo_f2 * fo_f2;
         let hm_f2 = Self::hm_f2(fo_f2 / fo_e, fo_e, m);
         let fo_f1 = Self::fo_f1(fo_e, fo_f2);
-        let nm_f1 = if fo_f1 <= 0.0 && fo_e > 2.0 { 0.124 * (fo_e + 0.5) * (fo_e + 0.5) } else { 0.124 * fo_f1 * fo_f1 };
+        // Orekit has another formula for a frequency of 0, but does not use its result
+        let nm_f1 = 0.124 * fo_f1 * fo_f1;
         let hm_f1 = 0.5 * (hm_f2 + HM_E);
         let slope = 0.01 * clip_exp(-3.467 + 0.857 * log(fo_f2 * fo_f2) + 2.02 * log(m));
         let b1_bottom = 0.5 * (hm_f1 - HM_E);
@@ -181,8 +182,7 @@ impl Profile {
     fn fo_f1(fo_e: f64, fo_f2: f64) -> f64 {
         let a = join(1.4 * fo_e, 0.0, 1000.0, fo_e - 2.0);
         let b = join(0.0, a, 1000.0, fo_e - a);
-        let f = join(b, 0.85 * b, 60.0, 0.85 * fo_f2 - b);
-        if f < 1.0E-6 { 0.0 } else { f }
+        join(b, 0.85 * b, 60.0, 0.85 * fo_f2 - b)
     }
 
     /// Amplitudes of the F2, F1 and E layers such that their sum has the wanted peaks.
@@ -430,11 +430,9 @@ impl Ray {
         };
         let turn @ (s, c) = sin_cos(latitude);
         let (sl, cl) = sin_cos(satellite.longitude - longitude);
-        let psi = if polar(latitude) { (asin(s_sat) - latitude).abs() } else {
-            let cos_psi = s * s_sat + c * c_sat * cl;
-            atan2((1.0 - cos_psi * cos_psi).sqrt(), cos_psi)
-        };
-        let (s_psi, c_psi) = sin_cos(psi);
+        // at a pole Orekit computes this angle in another way, but does not use it
+        let cos_psi = s * s_sat + c * c_sat * cl;
+        let (s_psi, c_psi) = sin_cos(atan2((1.0 - cos_psi * cos_psi).sqrt(), cos_psi));
         let azimuth = if polar(latitude) || vertical || s_psi.abs() < SMALL { (0.0, -1f64.copysign(latitude)) } else {
             (c_sat * sl / s_psi, (s_sat - s * c_psi) / (c * s_psi))
         };

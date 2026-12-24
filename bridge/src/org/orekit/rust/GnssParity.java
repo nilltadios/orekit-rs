@@ -297,10 +297,23 @@ public final class GnssParity {
             while (!lines.get(from++).contains("END OF HEADER")) { }
             String small = round % 2 == 0 ? " *-?0?\\.0+[DEde][+-]00" : " *-?\\d?\\.0+[DEde][+-]00";
             int indent = lines.getFirst().trim().startsWith("2") ? 3 : 4;
+            // another version of the same layout
+            if (round % 4 == 1 && !lines.getFirst().trim().startsWith("4")) {
+                String[] versions = indent == 3 ? new String[] {"2.00", "2.01", "2.10", "2.11"} : new String[] {"3.00", "3.01", "3.02", "3.03", "3.04"};
+                lines.set(0, "     " + versions[R.nextInt(versions.length)] + lines.getFirst().substring(9));
+            }
             for (int i = from; i < lines.size(); i++) {
                 StringBuilder line = new StringBuilder(lines.get(i));
                 for (int at = indent; line.toString().startsWith("   ") && at + 19 <= line.length(); at += 19)
                     if (line.substring(at, at + 19).matches(small)) line.replace(at, at + 19, String.format("%19d", 1 + R.nextInt(18)));
+                // orbits that are nearly open
+                if (round % 4 == 2 && i >= from + 2 && line.toString().startsWith("   ") && !lines.get(i - 2).startsWith("   ") && lines.get(i - 1).startsWith("   ") && line.length() >= indent + 76 && R.nextInt(4) == 0)
+                    line.replace(indent + 19, indent + 38, String.format("%19s", "9.900000000000E-01"));
+                // other years, where two digits have to do for them
+                if (indent == 3 && round % 4 == 3 && line.toString().matches("[ \\d]\\d [ \\d]\\d .*")) line.replace(3, 5, String.format("%2d", new int[] {79, 80, 81, 99, 0, 21, 40}[R.nextInt(7)]));
+                // reference times before and after the week
+                if (round % 4 == 2 && i >= from + 3 && line.toString().startsWith("   ") && !lines.get(i - 3).startsWith("   ") && lines.get(i - 2).startsWith("   ") && lines.get(i - 1).startsWith("   ") && line.length() >= indent + 19 && R.nextBoolean())
+                    line.replace(indent, indent + 19, String.format("%19s", R.nextBoolean() ? "-6.000000000000E+02" : "6.048010000000E+05"));
                 lines.set(i, line.toString());
             }
             String text = String.join("\n", lines) + "\n";
@@ -358,13 +371,16 @@ public final class GnssParity {
                 if (round > 0) {
                     if (sem) lines.set(0, "3 X");
                     // the first two rounds are not damaged
-                    int at = R.nextInt(lines.size()), kind = round == 1 ? 9 : R.nextInt(6);
+                    int at = R.nextInt(lines.size()), kind = round == 1 ? 9 : R.nextInt(8);
                     String line = lines.get(at);
                     int column = line.isEmpty() ? 0 : R.nextInt(line.length());
                     if (kind == 0) lines.remove(at);
                     else if (kind == 1) Collections.swap(lines, at, Math.min(lines.size() - 1, at + 1 + R.nextInt(11)));
                     else if (kind == 2) lines.set(at, line.substring(0, column));
                     else if (kind < 6 && !line.isEmpty()) lines.set(at, line.substring(0, column) + ": 9-x.\t".charAt(R.nextInt(7)) + line.substring(column + 1));
+                    // negative numbers, and those with a letter of Java
+                    else if (kind == 6) lines.set(at, line.replaceFirst("(?<=:\\s{0,9}) (?=\\d)", "-"));
+                    else if (kind == 7) lines.set(at, line.stripTrailing() + "dDfF".charAt(R.nextInt(4)));
                 }
                 byte[] text = String.join("\n", lines).getBytes(StandardCharsets.UTF_8);
                 List<GPSAlmanac> java = null;
@@ -429,7 +445,13 @@ public final class GnssParity {
                 for (int k = 0; k < 4; k++) {
                     var m = all.get(R.nextInt(all.size())).glonass;
                     var one = UpstreamFindings.copy(m.get(R.nextInt(m.size())));
-                    if (near == null) near = one.getDate();
+                    // some at midnight in Moscow, some in other years, also before the first one of the formulas
+                    if (near == null) near = switch (round % 6) {
+                        case 1 -> new AbsoluteDate(R.nextInt(1970, 2100), R.nextInt(1, 13), R.nextInt(1, 29), 21, 0, 0.0, TimeScalesFactory.getUTC());
+                        case 2 -> new AbsoluteDate(R.nextInt(1995, 2060), 12, 31, 21, 0, R.nextInt(-1, 2) == 0 ? 0.0 : 0.5, TimeScalesFactory.getUTC());
+                        case 3 -> new AbsoluteDate(R.nextInt(1970, 2100), R.nextInt(1, 13), R.nextInt(1, 29), TimeScalesFactory.getUTC()).shiftedBy(86400 * R.nextDouble());
+                        default -> one.getDate();
+                    };
                     one.setDate(near.shiftedBy(R.nextInt(5) * 900.0));
                     if (R.nextBoolean()) one.setTime(R.nextInt(96) * 900.0);
                     if (R.nextBoolean()) { one.setXDotDot(0); one.setYDotDot(0); one.setZDotDot(0); }
@@ -523,7 +545,7 @@ public final class GnssParity {
 
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation");
-        int size = args.length > 0 ? Integer.parseInt(args[0]) : 1;
+        int size = args.length > 0 && Character.isDigit(args[0].charAt(0)) ? Integer.parseInt(args[0]) : 1;
         if (args.length > 1) R = new SplittableRandom(Long.parseLong(args[1]));
         ctx = new RustContext(data);
         arena = Arena.ofConfined();
@@ -531,6 +553,10 @@ public final class GnssParity {
         List<Path> files;
         try (var list = Files.list(folder)) { files = list.sorted().toList(); }
 
+        // with the argument "almanacs", "glonass" or "filled" only those
+        if (args.length > 0 && args[0].equals("filled")) { filled(files.stream().filter(GnssParity::good).toList(), 20); finish(); }
+        if (args.length > 0 && args[0].equals("almanacs")) { almanacs(folder.getParent(), 150); finish(); }
+        if (args.length > 0 && args[0].equals("glonass")) { glonass(files.stream().filter(GnssParity::good).toList(), 30); finish(); }
         for (boolean wild : new boolean[] {false, true}) for (int system = 0; system < 5; system++) {
             int failed = 0;
             for (int i = 0; i < 40 * size; i++) {
@@ -546,7 +572,7 @@ public final class GnssParity {
             report("random " + RustGnss.SYSTEMS.get(system) + (wild ? " elements of any shape" : " elements like those broadcast") + (failed > 0 ? " (" + failed + " without orbit in Orekit)" : ""));
         }
         files(files);
-        List<Path> good = files.stream().filter(f -> { try { java(Files.readString(f)); return true; } catch (Exception e) { return false; } }).toList();
+        List<Path> good = files.stream().filter(GnssParity::good).toList();
         rollover(good);
         truncated(good);
         filled(good, 20 * size);
@@ -554,7 +580,12 @@ public final class GnssParity {
         almanacs(folder.getParent(), 150 * size);
         glonass(good, 30 * size);
         speed(folder.resolve("brdc0130.22g"));
+        finish();
+    }
 
+    static boolean good(Path file) { try { java(Files.readString(file)); return true; } catch (Exception e) { return false; } }
+
+    static void finish() {
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }

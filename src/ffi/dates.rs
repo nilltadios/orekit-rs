@@ -3,7 +3,7 @@ use super::ccsds::Text;
 use super::crd::Lines;
 use super::Context;
 use crate::compress::uncompress;
-use crate::time::{calendar_segmented, day_segmented, unsegmented, Date, Epoch, Scale, Utc};
+use crate::time::{calendar_segmented, day_segmented, unsegmented, Date, DateTime, Epoch, Scale, Utc};
 use std::slice;
 
 /// Reads the history of TAI-UTC from files of format 0: `tai-utc.dat`, 1: `UTC-TAI.history`, 2: `LeapSecond.dat` or 3: Bulletins A, of which there may be several with zeros between
@@ -22,7 +22,7 @@ pub unsafe extern "C" fn orekit_rs_leaps(format: i32, text: *const u8, len: usiz
     })))
 }
 
-/// The instant of a time code of kind 0: unsegmented, 1: with days or 2: with a year, as text or an error like above. `epoch` is null or the epoch of the agency: seconds and attoseconds, or for kind 1 its
+/// The instant of a time code of kind 0: unsegmented, 1: with days, 2: with a year or 3: of ISO 8601 in UTC, as text or an error like above. `epoch` is null or the epoch of the agency: seconds and attoseconds, or for kind 1 its
 /// modified Julian day.
 /// # Safety
 /// `preamble` must point to 2 bytes, `time` to `len` bytes, and `epoch` to 2 numbers if it is not null.
@@ -33,7 +33,8 @@ pub unsafe extern "C" fn orekit_rs_time_code(ctx: &Context, kind: i32, preamble:
     let instant = match kind {
         0 => unsegmented(preamble, time, epoch.copied()),
         1 => day_segmented(preamble[0], time, epoch.map(|e| Date::from_mjd(e.0.seconds as i32)), utc),
-        _ => calendar_segmented(preamble[0], time, utc),
+        2 => calendar_segmented(preamble[0], time, utc),
+        _ => std::str::from_utf8(time).ok().and_then(DateTime::parse).map(|(t, from_utc)| Scale::Utc(utc).to_epoch_from(&t, from_utc)).ok_or("wrong date".into()),
     };
     Box::into_raw(Box::new(instant.map(|t| { let mut out = Lines::default(); out.date(t); out.0 })))
 }

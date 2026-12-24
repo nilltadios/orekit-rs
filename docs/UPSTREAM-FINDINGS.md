@@ -72,6 +72,7 @@ F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it.
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
+F274 and F275 are about models of the Earth's environment: the port gives NaN there.
 
 ## Affects results
 
@@ -1164,6 +1165,21 @@ of 27 January is 20,000 km from the two others.
 **F264. Modifiers forget all forces but the central attraction when they look for a parameter.** `AbstractGradientConverter.getState` makes the state again if the model has a selected parameter, by `mapArrayToOrbit` without
 the derivatives of the elements, so an acceleration by other forces is lost. Without a selected parameter the state keeps it. With 0.01 m/s² besides the central attraction, the two are 0.5 m apart after `shiftedBy(10)`. The modifiers of
 range rates and bistatic range rates take the delay at such a later state: their derivatives with respect to position and velocity change a little when the zenith delay or the content of the ionosphere is selected. The port copies this.
+**F274. `GlobalPressureTemperature2`, `2w` and `3` fail right next to the first meridian of the grid.** With the 5 degree grids of Orekit's tests, which begin at 177.5 degrees
+west, `getWeatherParameters` ends in an `ArrayIndexOutOfBoundsException` ("Index 73 out of bounds for length 73") for the 17 numbers right below the longitude of -177.5 degrees in radians. `Grid` adds
+a turn to such a longitude, and the sum is rounded to a whole turn after the first meridian, one column too far. On the meridian itself and from 8e-15 rad to the west of it there is a result.
+
+**F275. `NeQuickItu` and `NeQuickGalileo` fail for some rays whose lowest point is above a pole or at the satellite.** `stec` ends in an `ArrayIndexOutOfBoundsException` in `ModipGrid`
+for 225 of 1000 rays that are tangent to a sphere right above the pole, and for 67 of 1000 whose satellite is itself the point closest to the centre of the Earth, below the receiver. In `Ray`,
+`1.0 - sinLatP * sinLatP` or `r2 * r2 - rp * rp` is then rounded to a number below zero, and the square root is no number.
+
+**F276. An OCM whose units have a factor of their own is written with other units or not at all.** `OcmParser` accepts `TRAJ_UNITS = [1000*m,...]` for kilometres, but `OcmWriter` writes
+`10001*m`, which Orekit itself then refuses to read ("units km and 10001*m are not compatible"). For `km/2*2` the writer ends in an `OrekitInternalError`. In `AbstractGenerator.siToCcsdsName`,
+the factor and the base `1` of a number are put next to each other. `1000m` is written as it was.
+
+**F277. In ICGEM 2.0 gravity files, a term that ends with its interval but begins later spoils the interval that follows.** C20 is -4.8e-4 from 2000 to 2005 and -4.9e-4 from 2005 to 2010. With a trend
+of 0 from 2003 to 2005 at the end of the file, C20 in 2006 is -4.8e-4. With the same line right after the first value, the second value is refused as a duplicate. When `ICGEMFormatReader.getActive` splits
+an interval, it calls `addValidAfter` with the end of the term, which is the start of the next interval here, and so puts a copy of the first one there. This is another error than F9.
 
 ## Wasted work (seen in the source, not timed separately)
 

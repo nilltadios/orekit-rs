@@ -212,7 +212,7 @@ impl Reader<'_> {
         let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
         let mut fields = [""; 10];
         let mut n = 0;
-        for word in t.content.split_ascii_whitespace() {
+        for word in words(t.content) {
             *fields.get_mut(n).ok_or("too many columns")? = word;
             n += 1;
         }

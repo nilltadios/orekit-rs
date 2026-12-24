@@ -91,6 +91,35 @@ public final class DisplacementParity {
         earthquakes(c, all.size() + " stations of ITRF2020", true, all, maps, n);
     }
 
+    /** Sites anywhere, with altitudes, and with amplitudes that are zero, of very different sizes or very small. */
+    static void madeUp(EnvironmentCheck c, RustContext ctx, OneAxisEllipsoid earth, Frame itrf, Path file, List<AbsoluteDate> dates, List<BodiesElements> elements, Vector3D[] points) throws Exception {
+        SplittableRandom r = new SplittableRandom(11);
+        StringBuilder text = new StringBuilder("$$ Ocean loading displacement\n$$ END HEADER\n");
+        int k = 60, m = dates.size();
+        for (int i = 0; i < k; i++) {
+            text.append("$$\n  Site " + i + "\n$$").append(" ".repeat(r.nextInt(3))).append("Site " + i).append(r.nextBoolean() ? ",   RADI TANG  " : ", ").append("lon/lat:")
+                .append(String.format(" %.4f %.4f %.3f%n", r.nextDouble(-180, 360), r.nextDouble(-90, 90), r.nextInt(4) == 0 ? 0 : r.nextDouble(-400, 9000)));
+            for (int row = 0; row < 6; row++) {
+                for (int j = 0; j < 11; j++) text.append(' ').append(row > 2 ? String.format("%.1f", r.nextDouble(-180, 360)) : r.nextInt(12) == 0 ? ".00000"
+                    : i % 8 == 2 ? String.format("%.3e", 1e-160 * r.nextDouble())
+                    : i % 4 == 0 ? String.format("%.3e", Math.pow(10, -r.nextDouble() * (i % 8 == 0 ? 12 : 170))) : String.format("%.5f", 0.05 * r.nextDouble()));
+                text.append('\n');
+            }
+        }
+        Files.writeString(file, text);
+        var coefficients = new OceanLoadingCoefficientsBlqParser().parse(new DataSource(file.toFile()));
+        try (var rust = new RustDisplacement.Ocean(file)) {
+            boolean same = rust.size() == k && coefficients.size() == k;
+            for (int i = 0; same && i < k; i++) same = rust.name(i).equals(coefficients.get(i).getSiteName()) && rust.site(i).equals(coefficients.get(i).getSiteLocation());
+            c.expect("reads " + k + " made-up sites like Orekit", same);
+            OceanLoading[] java = coefficients.stream().map(s -> new OceanLoading(earth, s)).toArray(OceanLoading[]::new);
+            MemorySegment where = c.rows(k, i -> row(points[i % points.length])), which = c.arena.allocate(4L * k, 4), result = c.allocate(3L * k * m);
+            for (int i = 0; i < k; i++) which.setAtIndex(JAVA_INT, i, i);
+            rust.displacement(ctx, earth, m, RustTles.epochs(c.arena, dates), k, where, which, result, 3);
+            c.compare("ocean loading, made-up sites", k * m, result, i -> row(java[i % k].displacement(elements.get(i / k), itrf, points[i % k % points.length])));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), blq = Path.of(System.getProperty("orekit.repo"), "src/test/resources/oso-blq");
         EnvironmentCheck c = new EnvironmentCheck(35);
@@ -122,6 +151,14 @@ public final class DisplacementParity {
                 TidalDisplacement java = new TidalDisplacement(Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, sunRatio, moonRatio, sun, moon, iers, remove);
                 RustDisplacement.solid(ctx, bodies, Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, sunRatio, moonRatio, remove, m, epochs, n, p, out, 3);
                 c.compare("solid tides" + (remove ? " without the permanent deformation" : ""), n * m, out, i -> row(java.displacement(elements.get(i / n), itrf, points[i % n])));
+                // with other masses and another radius
+                SplittableRandom r = new SplittableRandom(7);
+                for (int k = 0; k < 6; k++) {
+                    double radius = 6.3e6 + 1e5 * r.nextDouble(), ofSun = sunRatio * (0.5 + r.nextDouble()), ofMoon = moonRatio * (0.5 + r.nextDouble());
+                    TidalDisplacement other = new TidalDisplacement(radius, ofSun, ofMoon, sun, moon, iers, remove);
+                    RustDisplacement.solid(ctx, bodies, radius, ofSun, ofMoon, remove, m / 10, epochs, n, p, out, 3);
+                    c.compare("solid tides with other masses", n * m / 10, out, i -> row(other.displacement(elements.get(i / n), itrf, points[i % n])));
+                }
                 if (!remove) continue;
                 // a day of consecutive dates; Orekit has its usual frame, which interpolates, unlike the one for exact results
                 Frame usual = FramesFactory.getITRF(iers, true);
@@ -156,6 +193,15 @@ public final class DisplacementParity {
                     }, () -> rust.displacement(ctx, earth, 50, epochs, 2 * k, where, which, result, 1));
                 }
             }
+            Path made = Files.createTempFile("made", ".blq");
+            try {
+                madeUp(c, ctx, earth, itrf, made, dates.subList(0, 40), elements, points);
+                // numbers without a place, which Orekit skips without a word
+                Files.writeString(made, Files.readString(blq.resolve("hardisp.blq")) + "  1".repeat(11) + "\n");
+                boolean refused = false;
+                try (var o = new RustDisplacement.Ocean(made)) { } catch (IllegalArgumentException e) { refused = true; }
+                c.expect("refuses numbers without a place", refused);
+            } finally { Files.delete(made); }
             for (String name : new String[] {"corrupted.blq", "truncated.blq"}) {
                 boolean java = false, rust = false;
                 try { new OceanLoadingCoefficientsBlqParser().parse(new DataSource(blq.resolve(name).toFile())); } catch (OrekitException e) { java = true; }

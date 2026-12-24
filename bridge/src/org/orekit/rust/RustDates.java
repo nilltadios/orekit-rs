@@ -44,6 +44,9 @@ public final class RustDates {
     /** Like {@link AbsoluteDate#parseCCSDSCalendarSegmentedTimeCode}. */
     public static AbsoluteDate calendarSegmented(RustContext c, byte preamble, byte[] time) throws IOException { return code(c, 2, preamble, (byte) 0, time, null); }
 
+    /** Like {@link AbsoluteDate#AbsoluteDate(String, TimeScale)} for UTC. */
+    public static AbsoluteDate iso8601(RustContext c, String date) throws IOException { return code(c, 3, (byte) 0, (byte) 0, date.getBytes(StandardCharsets.UTF_8), null); }
+
     private static AbsoluteDate code(RustContext c, int kind, byte preamble1, byte preamble2, byte[] time, AbsoluteDate epoch) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment e = epoch == null ? MemorySegment.NULL : arena.allocate(JAVA_LONG, 2);

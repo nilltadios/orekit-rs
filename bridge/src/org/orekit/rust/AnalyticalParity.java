@@ -45,7 +45,7 @@ public final class AnalyticalParity {
     }
 
     static double inclination(SplittableRandom r) {
-        double small = Math.pow(10, -9 + 8 * r.nextDouble()) * (r.nextBoolean() ? 1 : -1);
+        double small = Math.pow(10, -11 + 10 * r.nextDouble()) * (r.nextBoolean() ? 1 : -1);
         return switch (r.nextInt(8)) {
             case 0 -> Math.abs(small);
             case 1 -> Math.PI - Math.abs(small);
@@ -65,9 +65,15 @@ public final class AnalyticalParity {
             case 3 -> 1 - Math.pow(10, -6 * r.nextDouble());
             default -> 0.9 * r.nextDouble();
         };
-        // one in ten starts below the surface
-        double low = RADIUS + (r.nextInt(10) == 0 ? -1e6 * r.nextDouble() : 1e5 + 1e6 * r.nextDouble() + (r.nextInt(3) == 0 ? 3.5e7 * r.nextDouble() : 0));
+        // one in ten starts below the surface, some deep below, where the terms of the field are large
+        double low = r.nextInt(40) == 0 ? RADIUS * (0.2 + 0.6 * r.nextDouble()) : RADIUS + (r.nextInt(10) == 0 ? -1e6 * r.nextDouble() : 1e5 + 1e6 * r.nextDouble() + (r.nextInt(3) == 0 ? 3.5e7 * r.nextDouble() : 0));
         PositionAngleType type = PositionAngleType.values()[r.nextInt(3)];
+        // a few leave the Earth, which the model with any eccentricity refuses
+        if (!circular && r.nextInt(30) == 0) {
+            e = 1 + Math.pow(10, 1 - 4 * r.nextDouble());
+            var away = new KeplerianOrbit(low / (1 - e), e, inclination(r), 7 * r.nextDouble() - 3.5, 7 * r.nextDouble() - 3.5, 0.9 * Math.acos(-1 / e) * r.nextDouble(-1, 1), PositionAngleType.TRUE, FRAME, date, MU);
+            return r.nextBoolean() ? away : OrbitParamsType.CARTESIAN.convertType(away);
+        }
         KeplerianOrbit k = new KeplerianOrbit(low / (1 - e), e, inclination(r), 7 * r.nextDouble() - 3.5, 7 * r.nextDouble() - 3.5,
             r.nextInt(20) == 0 ? 0 : 7 * r.nextDouble() - 3.5, type, FRAME, date, r.nextInt(4) == 0 ? Constants.WGS84_EARTH_MU : MU);
         return switch (r.nextInt(4)) {

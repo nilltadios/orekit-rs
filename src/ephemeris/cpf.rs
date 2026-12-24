@@ -1,5 +1,6 @@
 //! Laser-ranging predictions in the consolidated prediction format (CPF), versions 1 and 2.
 use super::{number, push_fixed, push_number, vector, EphemerisFile, Frame, Point, Satellite, Segment};
+use crate::ccsds::token::{is_blank, words};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::fmt::Write;
 
@@ -57,9 +58,9 @@ impl Cpf {
         let (mut points, mut leaps, mut comments) = (Vec::new(), Vec::new(), Vec::new());
         let mut allowed = "H1";
         for (i, line) in text.lines().enumerate() {
-            if line.trim_ascii().is_empty() { continue; }
+            if line.trim_matches(is_blank).is_empty() { continue; }
             let mut fields = [""; 24];
-            for (f, word) in fields.iter_mut().zip(line.split_ascii_whitespace()) { *f = word; }
+            for (f, word) in fields.iter_mut().zip(words(line)) { *f = word; }
             let kind = fields[0];
             let known = kind.len() == 2 && !line.starts_with(|c: char| c.is_ascii_whitespace()) && allowed.split(' ').any(|k| k == kind);
             let mut read = || match kind {

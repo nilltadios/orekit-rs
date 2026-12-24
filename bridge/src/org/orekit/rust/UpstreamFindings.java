@@ -132,6 +132,13 @@ public final class UpstreamFindings {
         try {
             System.out.println("F10   C20 five years after the last interval: " + gravity(head + c20).onDate(quarter.shiftedBy(15 * Constants.JULIAN_YEAR)).getRawCnm(2, 0));
         } catch (RuntimeException e) { System.out.println("F10   C20 five years after the last interval: " + e); }
+        // C20 with one value until 2005 and another one afterwards, and a trend of 0 from 2003 to 2005
+        String first = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\n", second = "gfct 2 0 -4.9e-4 0 20050101.0000 20100101.0000\n", trend = "trnd 2 0 0.0 0 20030101.0000 20050101.0000\n";
+        for (String body : new String[] {first + second, first + second + trend, first + trend + second}) {
+            String lines = body.equals(first + second) ? "without a trend" : body.endsWith(trend) ? "trend after all values" : "trend after its value";
+            try { System.out.println("F277 C20 in 2006, " + lines + ": " + gravity(head + body).onDate(quarter.shiftedBy(6 * Constants.JULIAN_YEAR)).getRawCnm(2, 0)); }
+            catch (org.orekit.errors.OrekitException e) { System.out.println("F277 " + lines + ": " + e.getMessage()); }
+        }
     }
 
     static RawSphericalHarmonicsProvider gravity(String text) throws Exception {
@@ -701,6 +708,27 @@ public final class UpstreamFindings {
             String result;
             try { result = gpt.getWeatherParameters(new GeodeticPoint(FastMath.toRadians(latitude), 0, 3000), date).getPressure() + " Pa"; } catch (RuntimeException e) { result = e.toString(); }
             System.out.println("F50   GPT3 pressure at latitude " + latitude + ": " + result);
+        }
+        // the first meridian of the grid, and the next numbers to the west of it
+        double meridian = FastMath.toRadians(-177.5);
+        int failed = 0;
+        String error = "";
+        for (int k = 0; k < 100; k++, meridian = Math.nextDown(meridian)) {
+            try { gpt.getWeatherParameters(new GeodeticPoint(0.8, meridian, 3000), date); } catch (ArrayIndexOutOfBoundsException e) { failed++; error = "longitude " + meridian + " rad: " + e; }
+        }
+        System.out.println("F274 GPT3 at -177.5 degrees and the next 99 numbers below: " + failed + " exceptions, the last one at " + error);
+        var quick = new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc);
+        for (boolean pole : new boolean[] {true, false}) {
+            int fail = 0;
+            String first = "none";
+            for (int k = 0; k < 1000; k++) {
+                // two points on the tangent of the sphere of radius r, which touches it above the pole or at the satellite
+                double r = 6371200 + 200000 + 100 * k, a = 0.3, b = pole ? 1 : 0;
+                var receiver = new GeodeticPoint(FastMath.PI / 2 - a, 0, r / FastMath.cos(a) - 6371200);
+                var satellite = pole ? new GeodeticPoint(FastMath.PI / 2 - b, FastMath.PI, r / FastMath.cos(b) - 6371200) : new GeodeticPoint(FastMath.PI / 2 - 2 * a, 0, r - 6371200);
+                try { quick.stec(date, receiver, satellite); } catch (ArrayIndexOutOfBoundsException e) { if (fail++ == 0) first = receiver + " to " + satellite + ": " + e; }
+            }
+            System.out.println("F275 NeQuick for 1000 rays with their lowest point " + (pole ? "above the pole: " : "at the satellite: ") + fail + " exceptions, the first one from " + first);
         }
 
         for (String name : new String[] {"vmf1-tropospheric-coefficients/VMFG_20181119.H18", "vmf3-5x5-tropospheric-coefficients/VMF3_20181125.H00"}) {
@@ -1633,6 +1661,14 @@ public final class UpstreamFindings {
         };
         show("F130  AEM of type QUATERNION/ANGVEL with the scalar component first", quaternion, turning);
         show("F130  the same, written as XML and read again", s -> quaternion.read(xml(g -> writers.buildAemWriter().writeMessage(g, parsers().buildAemParser().parseMessage(text(s))))), turning);
+
+        Reading ocm = s -> {
+            StringBuilder b = new StringBuilder();
+            writers.buildOcmWriter().writeMessage(new KvnGenerator(b, 1, "x", 0, 0), parsers().buildOcmParser().parseMessage(text(s)));
+            return lines(b, "TRAJ_UNITS") + ", the first state read again: " + parsers().buildOcmParser().parseMessage(text(b.toString())).getData().getTrajectoryBlocks().get(0).getTrajectoryStates().get(0).getElements()[0] + " m";
+        };
+        for (String unit : new String[] {"km", "1000m", "1000*m", "km/2*2"})
+            show("F276 OCM with x in " + unit + ", written", ocm, ccsds("odm/ocm/OCMExample1.txt").replace("[km,", "[" + unit + ","));
 
         String opm = ccsds("odm/opm/OPMExample1.txt").replaceAll("(?m)^(OBJECT_NAME *= ).*$", "$1A & B");
         show("F131  OPM of the object A & B, written as XML and read again",

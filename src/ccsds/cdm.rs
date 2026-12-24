@@ -402,7 +402,9 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn end_data(&mut self) -> Outcome {
-        let Some(metadata) = self.metadata.take() else { return Ok(()) };
+        let Some(metadata) = self.metadata.take() else {
+            return if self.blocks.iter().all(Option::is_none) { Ok(()) } else { Err("data without metadata".into()) };
+        };
         let [_, determination, parameters, state, covariance, other_covariance, covariance_details] = std::mem::take(&mut self.blocks);
         let state = state.ok_or("object without state vector")?;
         state.require(&["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?;
