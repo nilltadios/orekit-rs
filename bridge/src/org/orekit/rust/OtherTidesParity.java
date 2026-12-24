@@ -3,7 +3,6 @@ package org.orekit.rust;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.stream.*;
-import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.*;
 import org.orekit.data.DataContext;
