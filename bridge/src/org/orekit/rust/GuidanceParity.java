@@ -317,11 +317,13 @@ public final class GuidanceParity {
             if (ended[0]) log.add(new Event(0, log.getLast().detector(), last.getDate(), RustEvents.Change.STOPPED));
             states[SAMPLES] = ManeuverParity.result(last);
             attitudes[SAMPLES] = AttitudeParity.values(last.getAttitude().getOrientation());
-        } catch (ManeuverParity.Endless e) {
-            synchronized (counts[mode]) { counts[mode].long_++; }
-            if (EventParity.VERBOSE) System.out.println("case " + i + " is long");
-            return;
         } catch (RuntimeException e) {
+            // Hipparchus wraps it in others
+            if (Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).anyMatch(ManeuverParity.Endless.class::isInstance)) {
+                synchronized (counts[mode]) { counts[mode].long_++; }
+                if (EventParity.VERBOSE) System.out.println("case " + i + " is long");
+                return;
+            }
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             error = String.valueOf(e.getMessage());
         }

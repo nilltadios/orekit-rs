@@ -79,8 +79,16 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ $test == Guidance ]] && cases=400
-  # two events at one date backward
-  [[ $test == Guidance && $2 == *"[i - 1].1"* ]] && cases=2200
+  # each in one of some hundred or thousand propagations; the third number is the kind of laws, 4 for tables with gaps and rates that are not numbers
+  [[ $test == Guidance && $2 == *"[i - 1].1"* ]] && cases="1200 0 1"
+  [[ $test == Guidance && $2 == *"map_or(date"* ]] && cases="2300 0 0"
+  [[ $test == Guidance && $2 == *"step.k[12]"* ]] && cases=900
+  [[ $test == Guidance && $2 == *"if frozen"* ]] && cases=1600
+  [[ $test == Guidance && $2 == *"watchers[i]"* ]] && cases=2000
+  [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 8 4"
+  [[ $test == Guidance && $2 == *"|| lost"* ]] && cases="1400 9 4"
+  [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 10 4"
+  [[ $test == Guidance && $2 == *"self.left_range"* ]] && cases="1400 6 4"
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   # without an error the comparison must pass, or it would seem to catch all of them
   if [[ $checked != *" $test:$cases "* ]]; then
@@ -1513,13 +1521,15 @@ try Guidance $l "l.0 <= date" "l.0 < date"
 try Guidance $l "return joined(laws, date)?.rotation(date, around)" "return joined(laws, date)?.motion(date, around).map(|m| m.rotation)"
 try Guidance $l "let Some(axes) = axes else { return Some(offset) };" "let Some(axes) = axes.filter(|_| false) else { return Some(offset) };"
 m=src/propagation/ode.rs
-try Guidance $m "Place::Start => step.k[0]" "Place::Start => step.rates(at.0)"
-try Guidance $m "Place::End => step.k[12]" "Place::End => step.rates(at.0)"
+try Guidance $m "Place::Start => step.k[0]" "Place::Start => [f64::NAN; N]"
+try Guidance $m "Place::End => step.k[12]" "Place::End => step.k[0]"
 try Guidance $m "Place::Inside => step.rates(at.0)" "Place::Inside => step.k[0]"
 m=src/propagation/mod.rs
 try Guidance $m "if frozen { guide.rotation(date, orbit, world) }" "if true { guide.rotation(date, orbit, world) }"
 try Guidance $m "attitude.map(|a| a.shifted(dt).rotation)" "None"
 try Guidance $m "self.watchers[i].as_ref().is_none_or(|w| w.frozen(k))" "true"
+try Guidance src/propagation/ode.rs "error.is_nan() || lost" "error.is_nan()"
+try Guidance src/propagation/maneuvers.rs "if burn.thrust == 0.0 { Vector3::ZERO }" "if false { Vector3::ZERO }"
 # without this a propagation does not end
 JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
 try Guidance $m "if self.guide.is_some() { return None; }" ""
