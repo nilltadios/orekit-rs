@@ -11,7 +11,11 @@ const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AU
 pub enum Strength { Strong, Average, Weak }
 
 /// The predictions of one or more files.
-pub struct Forecast { strength: Strength, months: Vec<Month> }
+pub struct Forecast {
+    strength: Strength, months: Vec<Month>,
+    /// F10.7 averaged over the 81 days around each midnight, from that of a day after J2000.0 on.
+    means: Vec<Option<f64>>, first_day: i32,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Month { start: Epoch, file: Date, flux: f64, ap: f64 }
@@ -37,7 +41,7 @@ fn read(line: &str) -> Option<(i32, i32, [f64; 6])> {
 }
 
 impl Forecast {
-    pub fn new(strength: Strength) -> Self { Self { strength, months: Vec::new() } }
+    pub fn new(strength: Strength) -> Self { Self { strength, months: Vec::new(), means: Vec::new(), first_day: 0 } }
 
     /// Adds a file. Where files overlap, the later one counts. The error is the number of a line that does not belong among the
     /// others, or 0 if there are no predictions at all.
@@ -59,7 +63,10 @@ impl Forecast {
                 Err(i) => self.months.insert(i, new),
             }
         }
-        if self.months.is_empty() { Err(0) } else { Ok(()) }
+        let Some([first, last]) = self.dates().map(|d| d.map(|d| Scale::Utc(utc).to_date_time(d).date.j2000_day())) else { return Err(0) };
+        self.first_day = first;
+        self.means = (first..=last).map(|day| self.centred(midnight(utc, Date::from_j2000_day(day)))).collect();
+        Ok(())
     }
 
     /// First and last month.
@@ -93,7 +100,8 @@ impl Forecast {
     pub fn mean_flux(&self, utc: &Utc, date: Epoch) -> Option<f64> {
         let today = Scale::Utc(utc).to_date_time(date).date;
         let [start, end] = [today, Date::from_j2000_day(today.j2000_day() + 1)].map(|d| midnight(utc, d));
-        let (a, b) = (self.centred(start)?, self.centred(end)?);
+        let i = usize::try_from(today.j2000_day() - self.first_day).ok()?;
+        let [Some(a), Some(b)] = *self.means.get(i..i + 2)? else { return None };
         Some((date.since(start) / end.since(start)) * (b - a) + a)
     }
 

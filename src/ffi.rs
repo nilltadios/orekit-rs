@@ -2,7 +2,7 @@
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
 mod ground;
-use crate::atmosphere::{msis::Seasons, Atmosphere, Drag, SpaceWeather};
+use crate::atmosphere::{msis::Seasons, Activities, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::forces::More;
@@ -59,7 +59,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 47;
+pub const ABI_VERSION: i32 = 48;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -370,7 +370,7 @@ pub struct Settings<'a> {
 }
 
 fn atmosphere<'a>(weather: Option<&'a SpaceWeather>, ephemeris: Option<&'a Ephemeris>, exponent: f64) -> Option<Atmosphere<'a>> {
-    weather.map(Atmosphere::Nrlmsise00).or(ephemeris.map(|ephemeris| Atmosphere::HarrisPriester { ephemeris, exponent }))
+    weather.map(|w| Atmosphere::Nrlmsise00(Activities::Measured(w))).or(ephemeris.map(|ephemeris| Atmosphere::HarrisPriester { ephemeris, exponent }))
 }
 
 /// Propagates `n` satellites with Dormand-Prince 8(5,3) steps. With `dates` > 0, `out` gets the 7 state values of

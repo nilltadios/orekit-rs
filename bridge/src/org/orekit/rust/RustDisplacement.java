@@ -5,7 +5,11 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.List;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.bodies.*;
+import org.orekit.models.earth.displacement.PsdCorrection;
+import org.orekit.time.AbsoluteDate;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -22,7 +26,37 @@ public final class RustDisplacement {
     private static final MethodHandle OCEAN = Native.bind("orekit_rs_ocean_displacement",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
 
+    private static final MethodHandle TECTONIC = Native.bind("orekit_rs_tectonic_displacement", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle SEISMIC = Native.bind("orekit_rs_post_seismic_displacement", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+
     private RustDisplacement() { }
+
+    /** By the motion of a plate with a velocity (m/s) since a date, for one station at {@code n} dates. */
+    public static void tectonic(AbsoluteDate since, Vector3D velocity, long n, MemorySegment epochs, MemorySegment out) {
+        RustTroposphere.check(n, epochs, 2); RustTroposphere.check(n, out, 3);
+        try (Arena arena = Arena.ofConfined()) { TECTONIC.invokeExact(RustTles.epochs(arena, List.of(since)), arena.allocateFrom(JAVA_DOUBLE, velocity.toArray()), n, epochs, out); }
+        catch (Throwable t) { throw RustTroposphere.wrap(t); }
+    }
+
+    /**
+     * By earthquakes, for one station at {@code n} dates, each from its date on. Orekit keeps only the motions of the last earthquake when it reads SINEX files; {@code onlyLast} does the same.
+     */
+    public static void postSeismic(List<PsdCorrection> motions, boolean onlyLast, GeodeticPoint station, long n, MemorySegment epochs, MemorySegment out) {
+        RustTroposphere.check(n, epochs, 2); RustTroposphere.check(n, out, 3);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment all = arena.allocate(40L * motions.size() + 8, 8);
+            for (int i = 0; i < motions.size(); i++) {
+                PsdCorrection m = motions.get(i);
+                MemorySegment at = all.asSlice(40L * i, 40);
+                at.set(JAVA_INT, 0, m.getAxis().ordinal());
+                at.set(JAVA_INT, 4, m.getEvolution() == PsdCorrection.TimeEvolution.LOG ? 1 : 0);
+                MemorySegment.copy(RustTles.epochs(arena, List.of(m.getEarthquakeDate())), 0, at, 8, 16);
+                at.set(JAVA_DOUBLE, 24, m.getAmplitude());
+                at.set(JAVA_DOUBLE, 32, m.getRelaxationTime());
+            }
+            RustTroposphere.status((int) SEISMIC.invokeExact((long) motions.size(), all, onlyLast ? 1 : 0, arena.allocateFrom(JAVA_DOUBLE, station.getLatitude(), station.getLongitude(), station.getAltitude()), n, epochs, out));
+        } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+    }
 
     /** By solid tides. The arguments before the dates are those of Orekit's TidalDisplacement; the ephemeris needs the Sun and the Moon. */
     public static void solid(RustContext ctx, RustEphemeris ephemeris, double earthRadius, double sunEarthSystemMassRatio, double earthMoonMassRatio, boolean removePermanent,

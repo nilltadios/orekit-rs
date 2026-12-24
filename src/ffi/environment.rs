@@ -4,7 +4,8 @@
 use super::Context;
 use crate::atmosphere::{dtm2000, jacchia_bowman, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
-use crate::displacement::{Loading, OceanMoment, SolidMoment, SolidTide};
+use crate::displacement::{post_seismic, tectonic, Loading, OceanMoment, SolidMoment, SolidTide};
+use crate::gnss::sinex::{Axis, PostSeismic};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::geoid::{Geoid, Reference};
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth, Version};
@@ -472,6 +473,35 @@ pub unsafe extern "C" fn orekit_rs_solid_displacement(ctx: &Context, ephemeris: 
     fill_with(unsafe { slice::from_raw_parts_mut(out, dates * n) }, threads, || None::<(usize, SolidMoment)>, |last, i| {
         at_date(last, i / n, |k| model.at(&ctx.earth, ephemeris, d[k])).displacement(p[i % n])
     });
+}
+
+/// Displacements (m) of a point that moves with its plate since the first date, with a velocity (m/s).
+/// # Safety
+/// `epochs` must point to `n` dates and `out` to `n` triples.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tectonic_displacement(since: &Epoch, velocity: &Vector3, n: usize, epochs: *const Epoch, out: *mut Vector3) {
+    let d = unsafe { slice::from_raw_parts(epochs, n) };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| tectonic(*since, *velocity, d[i]));
+}
+
+/// A motion after an earthquake: to the east, north or up (0 to 2), logarithmic (1) or exponential (0).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Motion { axis: i32, logarithmic: i32, date: Epoch, amplitude: f64, relaxation: f64 }
+
+/// Displacements (m) of a station by earthquakes, or with `only_last` by the last one before each date. Returns 1 for an unknown axis.
+/// # Safety
+/// `motions` must point to `count` items, `epochs` to `n` dates and `out` to `n` triples.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_post_seismic_displacement(count: usize, motions: *const Motion, only_last: i32, station: &Geodetic, n: usize, epochs: *const Epoch, out: *mut Vector3) -> i32 {
+    let (all, d) = unsafe { (slice::from_raw_parts(motions, count), slice::from_raw_parts(epochs, n)) };
+    let motion = |m: &Motion| {
+        let axis = *[Axis::East, Axis::North, Axis::Up].get(usize::try_from(m.axis).ok()?)?;
+        Some(PostSeismic { axis, logarithmic: m.logarithmic != 0, date: m.date, amplitude: m.amplitude, relaxation: m.relaxation })
+    };
+    let Some(all) = all.iter().map(motion).collect::<Option<Vec<_>>>() else { return 1 };
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| post_seismic(&all, only_last != 0, station, d[i]));
+    0
 }
 
 /// What was computed for date `k`, once for all points in a row.

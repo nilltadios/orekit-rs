@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, and of gravity files notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -994,4 +994,19 @@ try DelayPartials src/ionosphere/vtec.rs "r < 0.0 && -across > tan(FRAC_PI_2 + r
 try DelayPartials src/ionosphere/vtec.rs "if content <= 0.0 { 0.0 }" "if !(content > 0.0) { 0.0 }"
 try DelayPartials src/ellipsoid/lines.rs "if climb(&last) <= 0.0 { return Some(last); }" ""
 try DelayPartials src/ellipsoid/lines.rs "Geodetic::normalized(g.latitude, g.longitude, g.altitude)" "g"
+m=src/displacement/mod.rs
+try Displacement $m "velocity.scale(date.since(since))" "velocity.scale(date.since(since) / 86400.0 * 86400.0)"
+try Displacement $m "m.date <= date" "m.date < date"
+try Displacement $m "!only_last || Some(m.date) == last" "true"
+try Displacement $m "log(1.0 + t)" "(1.0 + t).ln()"
+try Displacement $m "1.0 - exp(-t)" "-(-t).exp_m1()"
+try Displacement $m "Axis::East => station.east(), Axis::North => station.north()" "Axis::East => station.north(), Axis::North => station.east()"
+try Displacement $m ".scale(m.amplitude * factor)" ".scale(factor).scale(m.amplitude)"
+try Displacement src/ellipsoid.rs "Vector3::new(-cl * s, -sl * s, c)" "Vector3::new(-cl * s, -sl * s, -c)"
+m=src/atmosphere/mod.rs
+try Force $m "Self::Predicted(f) => f.at(utc, date)" "Self::Predicted(f) => f.at(utc, date.shifted(1.0))"
+try Force $m "Self::Predicted(f) => f.for_dtm2000(date)" "Self::Predicted(f) => f.for_dtm2000(date.shifted(1.0))"
+m=src/atmosphere/forecast.rs
+try EarthModels $m "self.means.get(i..i + 2)?" "self.means.get(i + 1..i + 3)?"
+try EarthModels $m "(first..=last).map" "(first..last - 41).map"
 exit $missed

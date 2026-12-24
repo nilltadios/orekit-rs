@@ -47,9 +47,7 @@ impl Station {
 
     /// The same for coordinates in the usual ranges, which must not be brought there twice: next to a longitude of 180 degrees that changes them.
     pub(crate) fn at(earth: &Ellipsoid, p: &Geodetic) -> Self {
-        let (s, c) = sin_cos(p.longitude);
-        let (east, zenith) = (Vector3::new(-s, c, 0.0), p.zenith());
-        Self { offset: -earth.position(p), rotation: Rotation::aligning([east, zenith], [Vector3::PLUS_I, Vector3::PLUS_K]) }
+        Self { offset: -earth.position(p), rotation: Rotation::aligning([p.east(), p.zenith()], [Vector3::PLUS_I, Vector3::PLUS_K]) }
     }
 
     /// The same station seen from a frame that `first` turns into the present one.

@@ -6,8 +6,11 @@ mod tables;
 pub use ocean::{Loading, OceanMoment};
 
 use crate::bodies::{Body, Ephemeris, Moment};
+use crate::ellipsoid::Geodetic;
 use crate::frames::poisson::Arguments;
 use crate::frames::{Conventions, Earth};
+use crate::gnss::sinex::{Axis, PostSeismic};
+use crate::math::fast::{exp, log};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use std::f64::consts::PI;
@@ -21,6 +24,20 @@ const L1: [f64; 2] = [0.0012, 0.0024];
 const L3: f64 = 0.015;
 const L_IMAGINARY: [f64; 2] = [-0.0007, -0.0007];
 const PERMANENT: f64 = -0.31460;
+
+/// Displacement (m) of a point that moves with its plate since a date, with a velocity (m/s).
+pub fn tectonic(since: Epoch, velocity: Vector3, date: Epoch) -> Vector3 { velocity.scale(date.since(since)) }
+
+/// Displacement (m) of a station by the earthquakes until a date, or only by the last of them, as Orekit does with the motions from a SINEX file (finding F68).
+pub fn post_seismic(motions: &[PostSeismic], only_last: bool, station: &Geodetic, date: Epoch) -> Vector3 {
+    let before = || motions.iter().filter(|m| m.date <= date);
+    let last = before().map(|m| m.date).max();
+    before().filter(|m| !only_last || Some(m.date) == last).fold(Vector3::ZERO, |sum, m| {
+        let t = date.since(m.date) / m.relaxation;
+        let factor = if m.logarithmic { log(1.0 + t) } else { 1.0 - exp(-t) };
+        sum + match m.axis { Axis::East => station.east(), Axis::North => station.north(), Axis::Up => station.zenith() }.scale(m.amplitude * factor)
+    })
+}
 
 /// Fundamental arguments with sidereal time and rates.
 fn arguments(earth: &Earth, date: Epoch) -> Arguments {

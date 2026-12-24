@@ -3,7 +3,7 @@
 //! Times go to standard error.
 use orekit_rs::analytical::{self, BrouwerLyddane, Circular, EcksteinHechler, Search as Mean, Zonal};
 use orekit_rs::atmosphere::jacchia_bowman::{Indices, Version as Jacchia};
-use orekit_rs::atmosphere::{dtm2000, jacchia_bowman, Atmosphere, Drag, SpaceWeather};
+use orekit_rs::atmosphere::{dtm2000, jacchia_bowman, Activities, Atmosphere, Drag, SpaceWeather};
 use orekit_rs::bodies::{Body, Ephemeris, Moment};
 use orekit_rs::ccsds::{Aem, Apm, Cdm, Defaults, Dump, Message, Ocm, Omm, Opm, Tdm};
 use orekit_rs::covariance::{self, Place, Representation};
@@ -239,7 +239,7 @@ fn main() {
         sunlight: Some((Sunlight { area: 10.0, reflection: 1.3, radius: ellipsoid.radius, flattening: ellipsoid.flattening }, &planets, earth)),
         drag: drag(Atmosphere::HarrisPriester { ephemeris: &planets, exponent: 4.0 }), tides: Some(Tides { earth, solid: Some((&solid, &planets)), ocean: Some(&ocean) }), ..Forces::default() };
     for (name, variables, forces) in [("numerical, all forces", Variables::Cartesian, full()),
-        ("numerical, NRLMSISE-00", Variables::Cartesian, Forces { drag: drag(Atmosphere::Nrlmsise00(&weather)), ..full() }),
+        ("numerical, NRLMSISE-00", Variables::Cartesian, Forces { drag: drag(Atmosphere::Nrlmsise00(Activities::Measured(&weather))), ..full() }),
         ("numerical, fast", Variables::Cartesian, Forces { grid: Some(&grid), ..full() }),
         ("numerical, equinoctial", Variables::Equinoctial(Anomaly::Eccentric), full()),
         ("numerical, circular", Variables::Circular(Anomaly::True), full()),
@@ -435,7 +435,7 @@ fn main() {
             let push = Vector3::new(0.1, 0.02, -0.03);
             let maneuvers = Maneuvers { earth, burns: vec![Burn::new(start.shifted(0.3 * span), 900.0, 2.0, 250.0, push, Cost::Norm, Attitude::Local(Lof { axes: Axes::Tnw, inertial: false }, Rotation::IDENTITY))],
                 impulses: vec![Impulse { trigger: Trigger::Date(start.shifted(0.6 * span)), delta_v: push, isp: 300.0, cost: Cost::Norm, attitude: Attitude::Centre(ellipsoid) }] };
-            let forces = Forces { maneuvers: Some(&maneuvers), drag: if i % 2 == 0 { full().drag } else { drag(Atmosphere::Nrlmsise00(&weather)) }, ..full() };
+            let forces = Forces { maneuvers: Some(&maneuvers), drag: if i % 2 == 0 { full().drag } else { drag(Atmosphere::Nrlmsise00(Activities::Measured(&weather))) }, ..full() };
             let scale = if i % 4 == 0 { [1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6] } else { [1e-2, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-6] };
             let steps = Steps { min: 1e-6, max: 1000.0, absolute: scale, relative: [1e-14; 7] };
             let wanted: Vec<Epoch> = (0..20).map(|k| start.shifted(span * k as f64 / 20.0)).collect();

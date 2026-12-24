@@ -85,7 +85,7 @@ public final class RustEarthModels {
     /** Solar activity from files of the Marshall Space Flight Center; where they overlap, the latest one counts. */
     public static final class Forecast implements AutoCloseable {
         public enum Strength { STRONG, AVERAGE, WEAK }
-        private final MemorySegment handle;
+        final MemorySegment handle;
 
         public Forecast(RustContext context, Strength strength, byte[]... files) throws IOException {
             try { handle = (MemorySegment) FORECAST_NEW.invokeExact(strength.ordinal()); } catch (Throwable t) { throw wrap(t); }

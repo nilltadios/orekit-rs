@@ -1898,13 +1898,13 @@ public final class UpstreamFindings {
             var seen = List.of(position.apply(60., 600.), position.apply(120., 0.));
             if (filter == 1) seen.get(0).addModifier(new org.orekit.estimation.measurements.modifiers.OutlierFilter<>(0, 5));
             if (filter == 2) seen.get(0).addModifier(new org.orekit.estimation.measurements.modifiers.DynamicOutlierFilter<>(0, 5));
-            System.out.printf("NEW-1 a perfect orbit, a position 600 m off with a standard deviation of 10 m and a perfect one, %s, %s filter over mean elements: the semi-major axis changes by %.3f m%n",
+            System.out.printf("F213 a perfect orbit, a position 600 m off with a standard deviation of 10 m and a perfect one, %s, %s filter over mean elements: the semi-major axis changes by %.3f m%n",
                 new String[] {"no limit", "OutlierFilter of 5 standard deviations", "DynamicOutlierFilter of 5"}[filter], unscented ? "unscented" : "extended", meanFilter(unscented, truth, wide, seen)[0]);
         }
         for (int n = 1; n < 4; n++) for (boolean unscented : new boolean[] {false, true}) {
             List<PositionMeasurement> seen = new ArrayList<>();
             for (int i = 0; i < n; i++) seen.add(position.apply(n < 3 || i == 0 ? 60. : 120., 100.));
-            System.out.printf("NEW-2 %s, 100 m off, %s filter over mean elements: the semi-major axis changes by %.3f m%n",
+            System.out.printf("F214 %s, 100 m off, %s filter over mean elements: the semi-major axis changes by %.3f m%n",
                 new String[] {"one position", "two positions at the same date", "a position and two at a later date"}[n - 1], unscented ? "unscented" : "extended", meanFilter(unscented, truth, wide, seen)[0]);
         }
         var near = new EquinoctialOrbit(7e6, 1e-3 + 1e-8, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, mu);
@@ -1912,7 +1912,7 @@ public final class UpstreamFindings {
             List<PositionMeasurement> seen = new ArrayList<>();
             for (int i = 0; i < 50; i++) seen.add(new PositionMeasurement(start.shiftedBy(60 * i), truth.shiftedBy(60 * i).getPosition(), 0.01, 1, satellite));
             double[] sigma = {1, s, s, s, s, s};
-            System.out.printf("NEW-3 ex is 1e-8 too large and has a standard deviation of %.0e, 50 perfect positions, %s filter over mean elements: ex changes by %.3g%n", s, unscented ? "unscented" : "extended", meanFilter(unscented, near, sigma, seen)[1]);
+            System.out.printf("F215 ex is 1e-8 too large and has a standard deviation of %.0e, 50 perfect positions, %s filter over mean elements: ex changes by %.3g%n", s, unscented ? "unscented" : "extended", meanFilter(unscented, near, sigma, seen)[1]);
         }
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
         for (boolean unscented : new boolean[] {false, true}) {
@@ -1934,10 +1934,10 @@ public final class UpstreamFindings {
             sigma[6] = 100;
             double change;
             try { change = meanFilter(unscented, truth, sigma, seen, driver)[0]; } catch (OrekitException e) {
-                System.out.println("NEW-4 the same with the unscented filter over mean elements: " + e.getMessage());
+                System.out.println("F216 the same with the unscented filter over mean elements: " + e.getMessage());
                 continue;
             }
-            System.out.printf("NEW-4 a perfect orbit and 50 ranges with a bias of 50 m, extended filter over mean elements: finds a bias of %.3f m and changes the semi-major axis by %.3f m%n", driver.getValue(), change);
+            System.out.printf("F216 a perfect orbit and 50 ranges with a bias of 50 m, extended filter over mean elements: finds a bias of %.3f m and changes the semi-major axis by %.3f m%n", driver.getValue(), change);
         }
         AbsoluteDate later = start.shiftedBy(3600);
         var station = new GroundStation(new TopocentricFrame(earth, new GeodeticPoint(0.5, 1, 100), "station"));
@@ -1952,7 +1952,7 @@ public final class UpstreamFindings {
         filter.processMeasurements(new ArrayList<>(List.of(range, new Range(station, true, start.shiftedBy(7200), 0, 1, 1, satellite))));
         double[] around = new double[2];
         for (int k = 0; k < 2; k++) around[k] = measured.applyAsDouble(new EquinoctialOrbit(4.2e7, 0.1 + (k - 0.5) * 2e-6, 0.2, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, mu).shiftedBy(3600));
-        System.out.printf("NEW-6 derivative of a range to a high satellite with respect to ex at that date: %.0f m in the extended filter over mean elements, %.0f m by finite differences%n", by[0], (around[1] - around[0]) / 2e-6);
+        System.out.printf("F218 derivative of a range to a high satellite with respect to ex at that date: %.0f m in the extended filter over mean elements, %.0f m by finite differences%n", by[0], (around[1] - around[0]) / 2e-6);
         var zonal = new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(2, 0));
         var dsst = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(1, 86400, 1e-6, 1e-12), PropagationType.MEAN);
         dsst.addForceModel(zonal);
@@ -1972,18 +1972,18 @@ public final class UpstreamFindings {
             }
             ix[k] = new double[] {plain.get(0).value(mean[1].getOrbit())[3], derived.get(0).value(new FieldEquinoctialOrbit<>(numbers, mean[1].getOrbit()))[3].getReal()};
         }
-        System.out.printf("NEW-7 short-period term of hx by J2 in the middle of a step of a day: %.4e for plain numbers, %.4e for those of a field, %.4e and %.4e with terms made for that date%n", ix[0][0], ix[0][1], ix[1][0], ix[1][1]);
+        System.out.printf("F219 short-period term of hx by J2 in the middle of a step of a day: %.4e for plain numbers, %.4e for those of a field, %.4e and %.4e with terms made for that date%n", ix[0][0], ix[0][1], ix[1][0], ix[1][1]);
         var r = new SplittableRandom(1);
         for (int i = 0; i < 100_000; i++) {
             double t = 60 + Math.pow(10, 1 + 4 * r.nextDouble());
             double[][] change = new double[2][2];
             for (int k = 0; k < 2; k++) for (int f = 0; f < 2; f++) change[k][f] = meanFilter(f == 1, truth, wide, List.of(position.apply(60., 0.), position.apply(t + k, 100.)))[0];
             if (Math.abs(change[0][0] - change[1][0]) < 0.1 * Math.abs(change[0][0])) continue;
-            System.out.printf("NEW-5 attempt %d, a perfect position and one %.9f s later that is 100 m off: the extended filter over mean elements changes the semi-major axis by %.3f m, the unscented one by %.3f m; if the second is 1 s later, by %.3f m and %.3f m%n",
+            System.out.printf("F217 attempt %d, a perfect position and one %.9f s later that is 100 m off: the extended filter over mean elements changes the semi-major axis by %.3f m, the unscented one by %.3f m; if the second is 1 s later, by %.3f m and %.3f m%n",
                 i + 1, t - 60, change[0][0], change[0][1], change[1][0], change[1][1]);
             return;
         }
-        System.out.println("NEW-5 no correction is applied twice");
+        System.out.println("F217 no correction is applied twice");
     }
 
     static String text(IntegerLeastSquareSolution[] found) { return Arrays.stream(found).map(s -> Arrays.toString(s.getSolution()) + " at " + s.getSquaredDistance()).toList().toString(); }

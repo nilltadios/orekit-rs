@@ -191,7 +191,7 @@ impl<'a, const N: usize> Seen<'_, 'a, N> {
         self.motion.averaged.short_periods(&[(self.end, Orbit::mean(&state), state[6])])
     }
 
-    /// Those with derivatives at the beginning, from where Orekit takes them (NEW-7 in docs/UPSTREAM-FINDINGS.md).
+    /// Those with derivatives at the beginning, from where Orekit takes them (F219 in docs/UPSTREAM-FINDINGS.md).
     pub fn changing_terms(&mut self) -> ChangingTerms<'a> { self.motion.averaged.changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0)) }
 
     /// That date after rounding, and the state then with its slope.

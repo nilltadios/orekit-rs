@@ -7,6 +7,7 @@ import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.bodies.*;
 import org.orekit.data.*;
 import org.orekit.errors.OrekitException;
+import org.orekit.files.sinex.*;
 import org.orekit.frames.*;
 import org.orekit.models.earth.displacement.*;
 import org.orekit.time.*;
@@ -18,6 +19,78 @@ import static java.lang.foreign.ValueLayout.*;
 public final class DisplacementParity {
     static double[] row(Vector3D v) { return v.toArray(); }
 
+    static BodiesElements at(AbsoluteDate d) { return new BodiesElements(d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); }
+
+    static void plates(EnvironmentCheck c, int cases, int n, TimeScale utc) {
+        List<double[]> want = new ArrayList<>(), got = new ArrayList<>();
+        for (int k = 0; k < cases; k++) {
+            List<AbsoluteDate> dates = c.dates(n, 1980, 2040, utc);
+            AbsoluteDate since = c.dates(1, 1980, 2040, utc).getFirst();
+            dates.set(0, since);
+            Vector3D v = new Vector3D(k % 5 == 0 ? 0 : c.uniform(-3e-9, 3e-9), c.uniform(-3e-9, 3e-9), k % 7 == 0 ? -0.0 : c.uniform(-3e-9, 3e-9));
+            var java = new TectonicsDisplacement(since, v);
+            MemorySegment out = c.allocate(3L * n);
+            RustDisplacement.tectonic(since, v, n, RustTles.epochs(c.arena, dates), out);
+            for (int i = 0; i < n; i++) {
+                want.add(row(java.displacement(at(dates.get(i)), null, null)));
+                got.add(out.asSlice(24L * i, 24).toArray(JAVA_DOUBLE));
+            }
+        }
+        c.compare("motion with a plate", want.size(), c.rows(got.size(), got::get), want::get);
+    }
+
+    /** Motions after earthquakes: with the lists that are given or, if there are none, made here. */
+    static void earthquakes(EnvironmentCheck c, String name, boolean onlyLast, List<List<PsdCorrection>> given, List<TimeSpanMap<List<PsdCorrection>>> maps, int n) {
+        List<double[]> want = new ArrayList<>(), got = new ArrayList<>();
+        for (int k = 0; k < given.size(); k++) {
+            List<PsdCorrection> motions = given.get(k);
+            TimeSpanMap<List<PsdCorrection>> map = maps == null ? new TimeSpanMap<>(null) : maps.get(k);
+            if (maps == null) for (AbsoluteDate d : motions.stream().map(PsdCorrection::getEarthquakeDate).distinct().sorted().toList())
+                map.addValidAfter(motions.stream().filter(m -> onlyLast ? m.getEarthquakeDate().equals(d) : m.getEarthquakeDate().isBeforeOrEqualTo(d)).toList(), d, false);
+            GeodeticPoint station = c.points(16, -400, 9000)[k % 16];
+            List<AbsoluteDate> dates = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                AbsoluteDate quake = motions.isEmpty() ? AbsoluteDate.J2000_EPOCH : motions.get(c.random.nextInt(motions.size())).getEarthquakeDate();
+                // at an earthquake, just before and after, and in the years around it
+                dates.add(quake.shiftedBy(i % 5 == 0 ? 0 : i % 5 == 1 ? c.uniform(-1e-6, 1e-6) : i % 5 == 2 ? c.uniform(-1e6, 1e6) : c.uniform(-1e8, 1e9)));
+            }
+            var java = new PostSeismicDeformation(station, map);
+            MemorySegment out = c.allocate(3L * n);
+            RustDisplacement.postSeismic(motions, onlyLast, station, n, RustTles.epochs(c.arena, dates), out);
+            for (int i = 0; i < n; i++) {
+                want.add(row(java.displacement(at(dates.get(i)), null, null)));
+                got.add(out.asSlice(24L * i, 24).toArray(JAVA_DOUBLE));
+            }
+        }
+        c.compare("motion after earthquakes, " + name, want.size(), c.rows(got.size(), got::get), want::get);
+    }
+
+    static void earthquakes(EnvironmentCheck c, int cases, int n, TimeScale utc, Path resources) {
+        for (boolean onlyLast : new boolean[] {false, true}) {
+            List<List<PsdCorrection>> made = new ArrayList<>();
+            for (int k = 0; k < cases; k++) {
+                List<AbsoluteDate> quakes = c.dates(1 + c.random.nextInt(4), 1990, 2030, utc);
+                List<PsdCorrection> motions = new ArrayList<>();
+                for (int i = c.random.nextInt(9); i > 0; i--) motions.add(new PsdCorrection(PsdCorrection.Axis.values()[c.random.nextInt(3)], PsdCorrection.TimeEvolution.values()[c.random.nextInt(2)],
+                    quakes.get(c.random.nextInt(quakes.size())), c.random.nextInt(10) == 0 ? 0 : c.uniform(-0.5, 0.5), 86400 * Math.pow(10, c.uniform(-1, 4))));
+                made.add(motions);
+            }
+            earthquakes(c, onlyLast ? "only the last" : "all", onlyLast, made, null, n);
+        }
+        // as Orekit reads them
+        Sinex sinex = new SinexParser(DataContext.getDefault().getTimeScales()).parse(new DataSource(resources.resolve("sinex/ITRF2020-psd-gnss.snx").toFile()));
+        List<List<PsdCorrection>> all = new ArrayList<>();
+        List<TimeSpanMap<List<PsdCorrection>>> maps = new ArrayList<>();
+        for (var station : new TreeMap<>(sinex.getStations()).values()) {
+            List<PsdCorrection> motions = new ArrayList<>();
+            station.getPsdTimeSpanMap().forEach(motions::addAll);
+            if (motions.isEmpty()) continue;
+            all.add(motions);
+            maps.add(station.getPsdTimeSpanMap());
+        }
+        earthquakes(c, all.size() + " stations of ITRF2020", true, all, maps, n);
+    }
+
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), blq = Path.of(System.getProperty("orekit.repo"), "src/test/resources/oso-blq");
         EnvironmentCheck c = new EnvironmentCheck(35);
@@ -28,6 +101,8 @@ public final class DisplacementParity {
         FundamentalNutationArguments arguments = iers.getNutationArguments(TimeScalesFactory.getUT1(iers, true));
         var sun = CelestialBodyFactory.getSun();
         var moon = CelestialBodyFactory.getMoon();
+        plates(c, 100, 200, utc);
+        earthquakes(c, 300, 60, utc, Path.of(System.getProperty("orekit.repo"), "src/test/resources"));
         double sunRatio = Constants.JPL_SSD_SUN_EARTH_PLUS_MOON_MASS_RATIO, moonRatio = Constants.JPL_SSD_EARTH_MOON_MASS_RATIO;
 
         int n = 40, m = 500;
@@ -88,6 +163,7 @@ public final class DisplacementParity {
                 c.expect("refuses " + name + " like Orekit", java && rust);
             }
         }
-        c.finish();
+        System.out.println(c.failures == 0 ? "ALL BIT-IDENTICAL" : c.failures + " VALUES DIFFER");
+        System.exit(c.failures == 0 ? 0 : 1);
     }
 }

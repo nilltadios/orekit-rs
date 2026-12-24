@@ -35,7 +35,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Magnetic field (IGRF, WMM), undulation of the geoid, refraction of light and radio waves | `src/magnetic.rs`, `src/geoid.rs`, `src/refraction.rs` | `MagneticParity` |
 | Density by JB2006, JB2008, DTM2000 and the exponential model, with their activity indices | `src/atmosphere` | `AirDensityParity` |
 | Delays in the troposphere and ionosphere with derivatives, as the modifiers of measurements need them: all models of the whole delay, a delay at zenith with any of the mapping functions, Klobuchar, a thin layer, IONEX maps and SSR messages, between any two points; also with respect to the delay at zenith and the content of the layer | `src/troposphere/delays.rs`, `src/ionosphere/partials.rs` | `DelayPartialsParity` |
-| Displacement of stations by solid tides and ocean loading (IERS 2010); BLQ files | `src/displacement` | `DisplacementParity` |
+| Displacement of stations by solid tides and ocean loading (IERS 2010), with their plate and after earthquakes; BLQ files | `src/displacement` | `DisplacementParity` |
 | Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target, ways between two places, manoeuvres along circles, lines and drops, orbits around the target | `src/relative` | `RelativeMotionParity` |
@@ -116,9 +116,9 @@ Keep using Java for those.
 
 Relative motion has no versions with derivatives. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
 
-Not ported from the models of the Earth's environment: versions with derivatives, except for the delays below,
-and post-seismic and tectonic displacement. Predicted solar activity is given at dates but cannot be chosen for the drag of a propagation. JB2006, JB2008, DTM2000 and the
-exponential model can only be chosen for the drag of `RustForces`, JB2006 with constant activity, and stations do not move with
+Not ported from the models of the Earth's environment: versions with derivatives, except for the delays below.
+Predicted solar activity can only be chosen for the drag of `RustForces`. JB2006, JB2008, DTM2000 and the
+exponential model likewise, JB2006 with constant activity, and stations do not move with
 their displacements unless the caller adds them. GPT2 and its successors give NaN south of their grid, and densities
 below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
 

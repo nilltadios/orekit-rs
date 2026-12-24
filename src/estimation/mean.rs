@@ -97,7 +97,7 @@ impl MeanFilter<'_> {
                 let now = Nominal { date, elements: nominal, rates: first_six(&slope), terms: short.differences(date, &Orbit::mean(&state)), change };
                 match self.update(&observations[i], &now) { Ok(f) => output(i, f), Err(e) => { failed = Some(e); return false } }
             }
-            // Orekit does so after each step, thus once more after a step without measurements at the end (NEW-5 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit does so after each step, thus once more after a step without measurements at the end (F217 in docs/UPSTREAM-FINDINGS.md)
             for (i, x) in found.iter_mut().enumerate() {
                 *x = match self.way { Way::Unscented(_) => *x + self.point[i], Way::Extended(_) => nominal[i] + scales[i] * ((*x - nominal[i]) / scales[i] + self.point[i]) };
             }
@@ -132,7 +132,7 @@ impl MeanFilter<'_> {
         let measured = |orbit: Equinoctial| o.quantity.estimate(earth, &Satellite::on(orbit, o.date, mu, o.clock), o.date, o.corrections, 0).ok_or(Unfit::Measurement(self.count));
         let orbit = osculating(&point)?;
         let estimate = measured(orbit)?;
-        // Orekit takes the derivatives where the satellite was when it sent or returned the signal (NEW-6 in docs/UPSTREAM-FINDINGS.md)
+        // Orekit takes the derivatives where the satellite was when it sent or returned the signal (F218 in docs/UPSTREAM-FINDINGS.md)
         let there = estimate.steps.iter().fold(orbit, |o, &dt| o.shifted(mu, dt));
         let (p, v) = there.position_velocity(mu);
         let by_elements = inverse(&there.jacobian(Anomaly::Mean, mu, p, v).matrix(), 0.0).ok_or(Unfit::Singular)?;

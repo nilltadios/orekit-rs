@@ -82,6 +82,10 @@ public final class RustForces {
         public static Air dtm2000(double[] activity) { return new Air(activity(5, 4, activity)); }
         /** DTM2000 with the space weather of the settings. */
         public static Air dtm2000() { return new Air(RustEvents.code(6)); }
+        /** NRLMSISE-00 with predicted activity, which must stay open as long as this is used. */
+        public static Air nrlmsise00(RustEarthModels.Forecast predictions) { return new Air(RustEvents.code(8, predictions.handle.address())); }
+        /** DTM2000 with predicted activity, which must stay open as long as this is used. */
+        public static Air dtm2000(RustEarthModels.Forecast predictions) { return new Air(RustEvents.code(9, predictions.handle.address())); }
         /** SimpleExponentialAtmosphere. */
         public static Air exponential(double density, double altitude, double scale) { return new Air(RustEvents.code(7, density, altitude, scale)); }
 

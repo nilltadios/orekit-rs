@@ -32,12 +32,12 @@ impl Geodetic {
     /// The local vertical, in the Earth-fixed frame.
     pub fn zenith(&self) -> Vector3 { Vector3::from_angles(self.longitude, self.latitude) }
 
-    pub fn north(&self) -> Vector3 {
-        let ((sp, cp), (sl, cl)) = (sin_cos(self.latitude), sin_cos(self.longitude));
-        Vector3::new(-cl * sp, -sl * sp, cp)
-    }
-
     pub fn east(&self) -> Vector3 { let (s, c) = sin_cos(self.longitude); Vector3::new(-s, c, 0.0) }
+
+    pub fn north(&self) -> Vector3 {
+        let ((s, c), (sl, cl)) = (sin_cos(self.latitude), sin_cos(self.longitude));
+        Vector3::new(-cl * s, -sl * s, c)
+    }
 }
 
 impl Ellipsoid {
