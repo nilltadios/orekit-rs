@@ -117,15 +117,16 @@ impl Region {
         if tree.all(root.minus, true)? && tree.all(root.plus, false)? { return bare(pole, FRAC_PI_2); }
 
         let mut points = self.centers()?;
-        points.extend(self.corners()?);
+        let boundary = self.boundary()?;
+        points.extend(boundary.loops()?.iter().flatten().map(|e| e.start));
         let ball = Ball::around(&points, self.tolerance())?;
         let (r, h) = (ball.radius, ball.center.norm());
         if h < self.tolerance() {
             // points on all sides: around a cell outside
             let mut cap = Cap { center: north, radius: f64::INFINITY, support: Vec::new() };
-            let outside: Vec<Point> = self.complement().centers()?.into_iter().map(Point::along).collect();
-            for (p, near) in outside.iter().zip(self.projections(&outside)?) {
-                if PI - near.offset < cap.radius { cap = Cap { center: p.opposite(), radius: PI - near.offset, support: near.point.into_iter().collect() }; }
+            for p in self.complement().centers()?.into_iter().map(Point::along) {
+                let near = boundary.project(p.vector);
+                if PI - near.offset < cap.radius { cap = Cap { center: p.opposite(), radius: PI - near.offset, support: near.point.into_iter().map(Point::along).collect() }; }
             }
             return Ok(cap);
         }
@@ -157,9 +158,10 @@ mod tests {
     fn several_parts_have_one_cap() {
         let [a, b] = [0.0, 0.5].map(|t| polygon(&[(t, 1.0), (t, 1.1), (t + 0.1, 1.1), (t + 0.1, 1.0)]));
         let both = a.union(&b).unwrap();
-        assert_eq!(both.corners().unwrap().len(), 8);
+        let corners: Vec<Vector3> = both.boundary().unwrap().loops().unwrap().concat().iter().map(|e| e.start).collect();
+        assert_eq!(corners.len(), 8);
         let cap = both.cap().unwrap();
-        for p in both.corners().unwrap() { assert!(p.angle(cap.center.vector) < cap.radius + 1e-9); }
+        for p in corners { assert!(p.angle(cap.center.vector) < cap.radius + 1e-9); }
         assert!((cap.radius - 0.27).abs() < 0.02);
     }
 }

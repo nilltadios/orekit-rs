@@ -4,10 +4,10 @@ mod arcs;
 mod boundary;
 mod cap;
 mod cells;
-mod corners;
 mod outline;
 mod polygon;
 mod tree;
+pub(crate) use arcs::{closest_end, holds};
 pub use boundary::{Boundary, Edge};
 pub use cap::Cap;
 pub use tree::Region;
@@ -100,45 +100,6 @@ impl Circle {
         }
         Some([outside, inside].map(|limits| gather(limits, tolerance)))
     }
-}
-
-/// Whether a phase is on an arc.
-pub(crate) fn holds([from, to]: [f64; 2], phase: f64, tolerance: f64) -> bool {
-    let near = |limit: f64| (phase - limit).abs() < tolerance;
-    if to <= TWO_PI { near(from) || phase >= from && (near(to) || phase <= to) } else {
-        let to = to - TWO_PI;
-        near(from) || phase >= from || near(to) || phase <= to
-    }
-}
-
-/// The limit of some arcs, in order, that is closest to a phase (`ArcsSet.projectToBoundary`).
-pub(crate) fn closest_end(arcs: &[[f64; 2]], phase: f64) -> Option<f64> {
-    let (first, last) = (arcs.first()?[0], arcs.last()?[1]);
-    if phase < first { return Some(if phase - (last - TWO_PI) < first - phase { last } else { first }); }
-    let mut previous = first;
-    for &[from, to] in arcs {
-        if phase < from { return Some(if phase - previous < from - phase { previous } else { from }); }
-        if phase <= to { return Some(if from - phase < phase - to { to } else { from }); }
-        previous = to;
-    }
-    Some(if phase - last < first + TWO_PI - phase { last } else { first })
-}
-
-/// The union of two lists of arcs of one circle; those that touch become one.
-fn join(a: &Arcs, b: &Arcs, tolerance: f64) -> Arcs {
-    let mut all: Arcs = a.iter().chain(b).copied().collect();
-    all.sort_by(|a, b| a[0].total_cmp(&b[0]));
-    let mut arcs = Arcs::new();
-    for next in all {
-        match arcs.last_mut() { Some(last) if next[0] <= last[1] + tolerance => last[1] = last[1].max(next[1]), _ => arcs.push(next) }
-    }
-    // the last one may reach the first one on the other side of the start
-    while arcs.len() > 1 && arcs[arcs.len() - 1][1] - TWO_PI >= arcs[0][0] - tolerance {
-        let first = arcs.remove(0);
-        if let Some(last) = arcs.last_mut() { last[1] = last[1].max(first[1] + TWO_PI); }
-    }
-    if let [[from, to]] = arcs[..] && to - from >= TWO_PI - tolerance { return vec![[0.0, TWO_PI]]; }
-    arcs
 }
 
 /// Arcs from their limits, leaving out those that are too short (`ArcsSet.createSplitPart`).

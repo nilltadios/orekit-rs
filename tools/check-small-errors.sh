@@ -53,7 +53,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
-  [[ $test == Event && $2 =~ zone|boundary ]] && cases="150 region,footprint"
+  [[ $test == Event && $2 =~ zone|boundary|outline ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == OtherTides ]] && cases=100
@@ -592,12 +592,12 @@ try Event $m "points.extend(Tessellator" "points = Vec::new(); points.extend(Tes
 try Event $m "< -0.01 { return PI; }" "< 0.01 { return PI; }"
 try Event $m "if sight.dot(*zenith) <= 0.0" "if true"
 m=src/math/sphere/boundary.rs
-try Event $m "if inside == Some(true) { -nearest } else { nearest }" "nearest"
-try Event $m "self.approach(far, p, nearest, inside);" ""
-try Event $m "if distance < *nearest { *nearest = distance; }" "*nearest = distance;"
-try Event $m "if parts().any(|c| c.arcs.iter()" "if parts().all(|c| c.arcs.iter()"
-try Event $m "for (part, reversed) in [(&border.inner, false), (&border.outer, true)]" "for (part, reversed) in [(&border.inner, false)]"
-try Event $m "edges[previous].edge.length += own.length;" ""
+try Event $m "if inside == Some(true) { closest.offset = -closest.offset; }" ""
+try Event $m "self.approach(far, p, closest, inside);" ""
+try Event $m "if distance < closest.offset {" "if true {"
+try Event $m "if parts().any(|a| holds" "if parts().all(|a| holds"
+try Event $m "for (side, arcs) in sides.iter().enumerate() {" "for (side, arcs) in sides.iter().enumerate().take(1) {"
+try Event src/math/sphere/outline.rs "self.edges[previous].length += self.edges[next].length;" ""
 m=src/crd/write.rs
 try Crd $m "t.second.attos >= 500_000_000_000_000_000" "t.second.attos >= 0"
 try Crd $m "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (1, 1.0e-3)" "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (2, 1.0e-3)"
@@ -906,9 +906,10 @@ try Geometry $m "points[0] = p;" "points[0] = points[i];"
 try Geometry $m "if h < self.tolerance() {" "if false {"
 try Geometry $m "(1.0 + h * h - r * r) / (2.0 * h)" "0.5 * (h + (1.0 - r * r) / h)"
 try Geometry src/math/exact.rs "let shift = (bits(d) - 64).max(0);" "let shift = (bits(d) - 53).max(0);"
-m=src/math/sphere/corners.rs
-try Geometry $m "self.walk(&|_| true" "self.walk(&|_| false"
-try Geometry $m "if !(offset < closest.offset) { return; }" ""
+m=src/math/sphere/boundary.rs
+try Geometry $m "let Some(cut) = &node.cut else { return };" "let node = &super::tree::Node { plus: node.minus, minus: node.plus, ..node.clone() };
+        let Some(cut) = &node.cut else { return };"
+try Geometry $m "if offset.abs() < closest.offset {" "if true {"
 try Geometry src/math/sphere/arcs.rs "(x - y).abs() <= tolerance" "x == *y"
 m=src/geoid.rs
 try Geometry $m "let b = a * (1.0 - self.shape.flattening);" "let b = self.polar_radius();"

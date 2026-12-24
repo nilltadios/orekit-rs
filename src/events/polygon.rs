@@ -58,7 +58,7 @@ impl Polygon {
         let mut closest = f64::INFINITY;
         let mut meet = |e: &Edge, offset: f64| if offset.abs() < closest {
             let phase = normalize_angle(e.circle.phase(sight), PI);
-            if holds([e.from, e.to], phase, self.tolerance) { closest = offset.abs(); return; }
+            if holds(&[[e.from, e.to]], phase, self.tolerance) { closest = offset.abs(); return; }
             let end = closest_end(&[[e.from, e.to]], phase).unwrap_or(e.from);
             let distance = sight.angle(e.circle.at(normalize_angle(end, PI)).normalize());
             if distance < closest { closest = distance; }

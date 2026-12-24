@@ -78,7 +78,7 @@ fn center(tree: &Tree, leaf: usize) -> Result<Vector3, Unresolved> {
     outline.connect(tree.tolerance)?;
     let [first] = outline.loops()?[..] else { return Err(Unresolved) };
     let order = outline.ring(first)?;
-    let sum = order.iter().map(|&i| &outline.edges[i]).fold(Vector3::ZERO, |sum, e| Vector3::combine([1.0, e.length], [sum, e.pole]));
+    let sum = order.iter().map(|&i| &outline.edges[i]).fold(Vector3::ZERO, |sum, e| Vector3::combine([1.0, e.length], [sum, e.circle.pole]));
     if sum.norm() == 0.0 { Err(Unresolved) } else { Ok(sum.normalize()) }
 }
 

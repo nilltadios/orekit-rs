@@ -2,7 +2,7 @@
 use super::Arcs;
 use crate::math::fast::TWO_PI;
 
-fn whole(arcs: &Arcs) -> bool { matches!(arcs[..], [[from, to]] if to - from >= TWO_PI) }
+fn whole(arcs: &[[f64; 2]]) -> bool { matches!(arcs, [[from, to]] if to - from >= TWO_PI) }
 /// The phase of an end from 0 to 2 pi, which itself counts as 0.
 fn on_circle(phase: f64) -> f64 { if phase >= TWO_PI { phase - TWO_PI } else { phase } }
 
@@ -30,14 +30,14 @@ pub(super) fn unite(a: &Arcs, b: &Arcs, tolerance: f64) -> Arcs {
 }
 
 /// Whether a phase from 0 to 2 pi is in a set or close to an end.
-pub(super) fn holds(arcs: &Arcs, phase: f64, tolerance: f64) -> bool {
+pub(crate) fn holds(arcs: &[[f64; 2]], phase: f64, tolerance: f64) -> bool {
     whole(arcs) || arcs.iter().any(|&[from, to]| {
         [from, to].iter().any(|&end| (phase - on_circle(end)).abs() < tolerance) || if to <= TWO_PI { phase >= from && phase <= to } else { phase >= from || phase <= to - TWO_PI }
     })
 }
 
-/// The closest end to a phase outside of a set.
-pub(super) fn closest_end(arcs: &Arcs, phase: f64) -> Option<f64> {
+/// The closest end to a phase outside of a set (`ArcsSet.projectToBoundary`).
+pub(crate) fn closest_end(arcs: &[[f64; 2]], phase: f64) -> Option<f64> {
     let (first, last) = (arcs.first()?[0], arcs.last()?[1]);
     let closer = |before: f64, to_before: f64, after: f64, to_after: f64| if to_before < to_after { before } else { after };
     if phase < first { return Some(closer(last, phase - (last - TWO_PI), first, first - phase)); }
@@ -62,5 +62,7 @@ mod tests {
         assert_eq!(unite(&set(&[[5.0, 2.0 + TWO_PI]]), &set(&[[2.0, 5.0]]), 1e-12), set(&[[0.0, TWO_PI]]));
         assert_eq!(closest_end(&set(&[[1.0, 2.0], [5.0, 6.0]]), 0.1), Some(6.0));
         assert!(holds(&set(&[[5.0, 1.0 + TWO_PI]]), 0.5, 1e-12) && !holds(&set(&[[5.0, 6.0]]), 0.5, 1e-12));
+        // for Hipparchus a phase just after 0 is on the boundary of a set that ends at 2 pi
+        assert!(holds(&set(&[[5.0, TWO_PI]]), 1e-13, 1e-12) && !holds(&set(&[[5.0, TWO_PI]]), 1e-11, 1e-12));
     }
 }
