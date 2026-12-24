@@ -62,7 +62,7 @@ try() { # test, file, text to replace (must occur once), new text
   # a second body in front of the first one that already hides part of the Sun, seen from another frame
   [[ $test == FreeForce && $3 =~ \&to|body\.into ]] && cases="400 4 sunlight-with-other-bodies"
   # or a body that is touched only between the points of a step
-  [[ $test == FreeForce && $2 =~ work\.inside ]] && cases="100 0 sunlight-with-other-bodies"
+  [[ $test == FreeForce && $2 =~ work\.inside|motion\.lost ]] && cases="100 0 sunlight-with-other-bodies"
   # a start exactly on a node that switches an engine
   [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
   # a first trial step that ends inside the Earth, and a point of an arc at which the satellite moves straight away from the centre
@@ -904,7 +904,7 @@ m=src/propagation/maneuvers.rs
 try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
 try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
 try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
-try FreeManeuver src/propagation/free.rs "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
+try FreeForce src/propagation/free.rs "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
     if motion.lost() { return Err(Failure::Singular); }" "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));"
 try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event.max(2) - 2 }"
 m=src/forces/light.rs
