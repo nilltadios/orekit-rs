@@ -103,6 +103,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
+  [[ $test == Event && $2 == "dot.over(product)" ]] && cases="200 extreme"
+  [[ $test == Event && $2 == "if dot.v >= 0.0 { rate } else { -rate }" ]] && cases="200 extreme"
+  [[ $test == Event && $2 == "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" ]] && cases="200 extreme"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
@@ -821,6 +824,9 @@ try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()"
 try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
 try ForceEstimation $m "Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass)" "Gradient::constant(-norm.v) / Gradient::<1>::variable(0, mass)"
 m=src/events/driven.rs
+try Event src/events/measures.rs "dot.over(product)" "dot.over(Dual::constant(product.v))"
+try Event src/events/measures.rs "if dot.v >= 0.0 { rate } else { -rate }" "rate"
+try Event src/bodies.rs "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" "Dual { v: x / self.duration, d: 2.0 / self.duration }"
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"
 try Event $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, delta), (Duration, delta)]"

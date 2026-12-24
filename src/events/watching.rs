@@ -45,7 +45,7 @@ impl<'a> Watching<'a> {
         self.own = seen.own();
         if self.own != Frame::Gcrf {
             if self.scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
-            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("the extrema of latitude and longitude need GCRF"); }
+            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
             self.rough = None;
         }
         if !seen.fits(&self.scene.attitude) { return Err("the attitude does not fit its frame"); }

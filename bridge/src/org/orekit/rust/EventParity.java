@@ -364,6 +364,19 @@ public final class EventParity {
         KINDS.put("alignment", w -> { Aim a = aim(w); double x = w.angle(3.1); return new Both(h -> new AlignmentDetector(w.s, a.java, x).withHandler(h), Measure.alignment(a.rust, x)); });
         KINDS.put("angular separation", w -> { Aim a = aim(w); GeodeticPoint p = w.station(); TopocentricFrame topo = w.topo(p);
             return Both.of(w.between(0.05, 2.5), 1, x -> new Both(h -> new AngularSeparationDetector(a.java, topo, x).withDetectionSettings(w.s).withHandler(h), Measure.separation(a.rust, Target.station(p), x))); });
+        KINDS.put("extreme separation", w -> {
+            Aim a = switch (w.r.nextInt(4)) {
+                case 0 -> new Aim(sun, Target.SUN);
+                case 1 -> new Aim(moon, Target.MOON);
+                case 2 -> new Aim(venus, Target.body(RustEphemeris.Body.VENUS));
+                default -> { GeodeticPoint p = w.station(); yield new Aim(w.topo(p), Target.station(p)); }
+            };
+            GeodeticPoint p = w.station();
+            Aim b = w.r.nextBoolean() ? new Aim(w.topo(p), Target.station(p)) :
+                    a.java == moon ? new Aim(sun, Target.SUN) : new Aim(moon, Target.MOON);
+            return new Both(h -> new ExtremumAngularSeparationDetector(w.s, h, (ExtendedPositionProvider) a.java, (ExtendedPositionProvider) b.java),
+                            Measure.separationRate(a.rust, b.rust));
+        });
         KINDS.put("separation from satellite", w -> { Aim a = aim(w), b = aim(w); return Both.of(w.between(0.05, 2.5), 1, x -> new Both(h -> new AngularSeparationFromSatelliteDetector(a.java, b.java, x).withDetectionSettings(w.s).withHandler(h), Measure.separationFromSatellite(a.rust, b.rust, x))); });
         KINDS.put("distance", w -> { Aim a = w.r.nextInt(4) == 0 ? aim(w) : other(w); return Both.of(Math.pow(10, w.between(5, 7.5)), 1, x -> new Both(h -> new RelativeDistanceDetector(a.java, x).withDetectionSettings(w.s).withHandler(h), Measure.distance(a.rust, x))); });
         KINDS.put("closest approach", w -> { Aim a = w.r.nextInt(3) == 0 ? aim(w) : other(w); return new Both(h -> new ExtremumApproachDetector(a.java).withDetectionSettings(w.s).withHandler(h), Measure.approach(a.rust)); });
@@ -448,7 +461,7 @@ public final class EventParity {
         while (true) { String name = names.get(w.r.nextInt(names.size())); if ((shifts(w.satellite.motion) || !name.equals("position angle")) && allowed(w.satellite, name)) return name; }
     }
     /** The port has the extrema of latitude and longitude in GCRF and TEME only. */
-    static boolean allowed(Satellite s, String name) { return s.in == null || s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude"); }
+    static boolean allowed(Satellite s, String name) { return s.in == null || s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude") && !name.equals("extreme separation"); }
     /** Whether Rust can shift states of this motion, which Orekit does with the accelerations of the models. */
     static boolean shifts(Motion m) { return m == Motion.TLE || m == Motion.KEPLER; }
     /** A shifted attitude is not ported. */
@@ -694,6 +707,35 @@ public final class EventParity {
         moonFixed = moon.getBodyOrientedFrame();
     }
 
+    /** Compare switching functions and intervals directly, even when the function never changes sign. */
+    static long samples(Tools t, String kind, int cases, long series) {
+        long bad = IntStream.range(0, cases).parallel().filter(i -> {
+            SplittableRandom r = new SplittableRandom(1_000_003L * kind.hashCode() + i + 1_000_000_007L * series);
+            Satellite s = satellite(r, Motion.values()[r.nextInt(4)], null, epoch);
+            var others = List.of(satellite(r, Motion.KEPLER, s, epoch));
+            AbsoluteDate from = epoch.shiftedBy(86400 * r.nextDouble()), to = from.shiftedBy(r.nextBoolean() ? 86400 : -86400);
+            Asked a = asked(r, s, others, from, to, kind);
+            try (Arena arena = Arena.ofConfined(); Models m = Models.of(t.ctx, arena, List.of(s)); Models o = Models.of(t.ctx, arena, others)) {
+                Scene scene = new Scene(t.ctx, earth, t.planets).with(o.fleet);
+                double[] got = RustEvents.sample(scene, m.fleet, List.of(a.rust()), from, to);
+                double[] want;
+                try {
+                    SpacecraftState state = s.java(new FrameAlignedProvider(s.frame())).propagate(from);
+                    EventDetector d = a.both.java.apply(new ContinueOnEvent());
+                    d.init(state, to);
+                    want = new double[] {d.g(state), d.getMaxCheckInterval().currentInterval(state, to.isAfter(from))};
+                } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException ex) {
+                    want = null;
+                }
+                if (Arrays.equals(want, got)) return false;
+                if (i < 100 || VERBOSE) System.err.println(kind + " " + i + " " + s.motion + " Java " + Arrays.toString(want) + " Rust " + Arrays.toString(got));
+                return true;
+            } catch (Exception ex) { throw new IllegalStateException(kind + " " + i, ex); }
+        }).count();
+        System.out.printf("%s %s: %,d samples, %,d differ%n", bad == 0 ? "PASS" : "FAIL", kind, cases, bad);
+        return bad;
+    }
+
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 250;
         String only = args.length > 1 ? args[1] : "";
@@ -707,6 +749,7 @@ public final class EventParity {
             if (Stream.of(only.split(",", -1)).anyMatch("drivers"::startsWith)) bad += drivers(ctx, 40 * cases);
             for (String kind : KINDS.keySet()) {
                 if (Stream.of(only.split(",", -1)).noneMatch(kind::startsWith)) continue;
+                if (Boolean.getBoolean("samples")) { bad += samples(t, kind, cases, series); continue; }
                 Count n = new Count();
                 long began = System.nanoTime();
                 IntStream.range(ONE < 0 ? 0 : ONE, ONE < 0 ? cases : ONE + 1).parallel().forEach(i -> {

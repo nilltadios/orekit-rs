@@ -148,6 +148,8 @@ public final class RustEvents {
         public static Measure alignment(Target with, double angle) { return new Measure(RustEvents.code(19, with, angle)); }
         /** AngularSeparationDetector. */
         public static Measure separation(Target beacon, Target observer, double angle) { return new Measure(RustEvents.code(20, beacon, observer, angle)); }
+        /** ExtremumAngularSeparationDetector, for bodies and stations in GCRF or TEME. */
+        public static Measure separationRate(Target beacon, Target observer) { return new Measure(RustEvents.code(39, beacon, observer)); }
         /** AngularSeparationFromSatelliteDetector. */
         public static Measure separationFromSatellite(Target primary, Target secondary, double angle) { return new Measure(RustEvents.code(21, primary, secondary, angle)); }
         /** RelativeDistanceDetector. */
@@ -238,6 +240,19 @@ public final class RustEvents {
         public Scene with(RustManeuvers.Law attitude) { return new Scene(context, earth, planets, others, attitude, magnetic); }
         /** At most two models of the magnetic field, for detectors that look at it. */
         public Scene with(List<RustMagneticField.Models> magnetic) { return new Scene(context, earth, planets, others, attitude, magnetic); }
+    }
+
+    private static final MethodHandle SAMPLE = Native.bind("orekit_rs_events_sample", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+
+    /** Initial switching values and check intervals for one satellite, in pairs. */
+    public static double[] sample(Scene scene, Fleet fleet, List<Detector> detectors, AbsoluteDate from, AbsoluteDate to) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(16L * detectors.size(), 8);
+            int status = (int) SAMPLE.invokeExact(scene.context.handle, watcher(arena, scene, detectors), fleet.write(arena), RustTles.epochs(arena, List.of(from, to)),
+                (long) detectors.size(), out);
+            if (status < 0) throw new IllegalArgumentException("invalid detector");
+            return status == 0 ? out.toArray(JAVA_DOUBLE) : null;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS,

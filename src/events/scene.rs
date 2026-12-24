@@ -128,6 +128,25 @@ pub enum Object {
     Other(usize),
 }
 
+/// A position that can be differentiated by date (ExtendedPositionProvider).
+#[derive(Clone, Copy, Debug)]
+pub enum Provider { Body(Body), Station(Station) }
+
+impl Provider {
+    /// The field version of OneAxisEllipsoid.transform multiplies by a reciprocal.
+    pub fn station(earth: &Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
+        use crate::math::fast::sin_cos;
+        let g = crate::ellipsoid::Geodetic::normalized(latitude, longitude, altitude);
+        let ((sl, cl), (sp, cp)) = (sin_cos(g.longitude), sin_cos(g.latitude));
+        let e2 = earth.flattening * (2.0 - earth.flattening);
+        let n = (1.0 / (1.0 - sp * sp * e2).sqrt()) * earth.radius;
+        let r = (n + altitude) * cp;
+        let ratio = 1.0 - earth.flattening;
+        let offset = -Vector3::new(r * cl, r * sl, sp * (altitude + n * (ratio * ratio)));
+        Self::Station(Station { offset, rotation: Station::at(earth, &g).rotation })
+    }
+}
+
 /// The world in which satellites move.
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
@@ -342,6 +361,29 @@ impl<'a> View<'a> {
                 let from = self.scene.others.moves_in();
                 let p = self.other(*k).p;
                 if to == from { p } else { self.sky.place(self.scene, from, to).position(p) }
+            }
+        }
+    }
+
+    /// Position differentiated by date. The usual velocities do not have the rounding of field positions.
+    pub fn moving(&self, object: &Provider) -> [Dual; 3] {
+        let turn = match self.own {
+            Frame::Gcrf => None,
+            Frame::Teme => Some(crate::frames::turning_to_teme(self.date)),
+            _ => return [Dual::constant(self.fail()); 3],
+        };
+        match object {
+            Provider::Body(b) => {
+                let Some(e) = self.scene.ephemeris else { return [Dual::constant(self.fail()); 3] };
+                let p = e.differentiated(*b, Moment::new(self.date));
+                turn.map_or(p, |q| q.apply(p))
+            }
+            Provider::Station(station) => {
+                let earth = self.scene.earth.turning_to_itrf(false, self.date);
+                let q = earth.then(DualRotation::constant(station.rotation));
+                let t = earth.revert().apply(geodetic::dual(station.offset, Vector3::ZERO));
+                let back = q.revert();
+                turn.map_or(back, |r| back.then(r)).apply(q.apply(t).map(|x| -x))
             }
         }
     }

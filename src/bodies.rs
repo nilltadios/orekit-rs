@@ -7,6 +7,7 @@ pub mod sun;
 pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
 pub use poles::Pole;
 
+use crate::frames::dual::Dual;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::lof::Number;
 use crate::math::Vector3;
@@ -40,6 +41,10 @@ impl Track {
     /// Where a date is in its piece, from -1 to 1, and the coefficients of x, y and z there; `None` outside the span that was read.
     #[inline(always)]
     fn piece(&self, at: Moment) -> Option<(f64, [&[f64]; 3])> {
+        self.offset(at).map(|(x, c)| (x / self.duration, c))
+    }
+
+    fn offset(&self, at: Moment) -> Option<(f64, [&[f64]; 3])> {
         let i = self.starts.partition_point(|s| s.0 <= at.date);
         if i == 0 { return None; }
         let since = (at.tdb - self.starts[i - 1].1).to_f64();
@@ -47,7 +52,7 @@ impl Track {
         let n = self.terms;
         let (x, rest) = self.coefficients[3 * n * (i - 1)..3 * n * i].split_at(n);
         let (y, z) = rest.split_at(n);
-        Some(((2.0 * since - self.duration) / self.duration, [x, y, z]))
+        Some((2.0 * since - self.duration, [x, y, z]))
     }
 
     /// The first `N` of value, rate and acceleration, NaN outside the span that was read.
@@ -187,6 +192,19 @@ impl<'a> File<'a> {
 }
 
 impl Track {
+    /// UnivariateDerivative1 divides by a constant by multiplying by its reciprocal.
+    fn differentiated(&self, at: Moment) -> [Dual; 3] {
+        let Some((x, coefficients)) = self.offset(at) else { return [Dual::constant(f64::NAN); 3] };
+        let t = Dual { v: x, d: 2.0 } * (1.0 / self.duration);
+        let (mut old, mut now) = (Dual::constant(1.0), t);
+        let mut sums = coefficients.map(|c| Dual::constant(c[0]));
+        for k in 1..self.terms {
+            for (sum, c) in sums.iter_mut().zip(coefficients) { *sum = *sum + now * c[k]; }
+            (old, now) = (now, (t + t) * now - old);
+        }
+        sums
+    }
+
     /// Position with derivatives, for a date with the derivatives `shift` (s). See [`Self::at`].
     fn at_moving<const N: usize>(&self, at: Moment, shift: [f64; N]) -> Triple<Gradient<N>> {
         let Some((t, coefficients)) = self.piece(at) else { return NOWHERE.into() };
@@ -202,6 +220,16 @@ impl Track {
 }
 
 impl Ephemeris {
+    pub(crate) fn differentiated(&self, body: Body, at: Moment) -> [Dual; 3] {
+        let raw = |b: Body| self.tracks[b as usize].differentiated(at);
+        let moon = raw(Body::Moon);
+        if body == Body::Moon { return moon; }
+        let center = moon.map(|x| x * (1.0 / (1.0 + self.earth_moon_ratio)));
+        if body == Body::EarthMoon { return center; }
+        let (origin, own) = (raw(Body::EarthMoon), raw(body));
+        std::array::from_fn(|i| (center[i] - origin[i]) + own[i])
+    }
+
     /// Position in GCRF with derivatives, for a date with the derivatives `shift` (s). Needs the same bodies as [`Self::motion`].
     pub(crate) fn position_moving<const N: usize>(&self, body: Body, at: Moment, shift: [f64; N]) -> Triple<Gradient<N>> {
         let raw = |body: Body| self.tracks[body as usize].at_moving(at, shift);

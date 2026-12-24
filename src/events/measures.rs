@@ -1,4 +1,7 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
+use crate::frames::dual::Dual;
+use crate::lof::Axis;
+use crate::math::vector::linear_combination;
 use crate::geodetic::{dual, latitude};
 use super::ellipse::Ellipse;
 use super::polygon::Polygon;
@@ -83,6 +86,30 @@ impl Field {
 fn positive(longitude: f64) -> f64 { if longitude < 0.0 { longitude + 2.0 * PI } else { longitude } }
 
 fn sign(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x } }
+
+/// Time derivative of FieldVector3D.angle with UnivariateDerivative1 coordinates.
+fn separation_rate(s: &View, beacon: &super::Provider, observer: &super::Provider) -> f64 {
+    let (p, v) = s.at.motion();
+    let o = s.moving(observer);
+    let relative = |a: [Dual; 3]| std::array::from_fn(|i| a[i] - o[i]);
+    let a = relative(dual(p, v));
+    let b = relative(s.moving(beacon));
+    let norm = |[x, y, z]: [Dual; 3]| (x.square() + y.square() + z.square()).sqrt();
+    let product = norm(a) * norm(b);
+    if product.v == 0.0 { return s.fail(); }
+    let dot = Dual {
+        v: linear_combination(a.map(|x| x.v), b.map(|x| x.v)),
+        d: linear_combination([a[0].v, a[0].d, a[1].v, a[1].d, a[2].v, a[2].d],
+                              [b[0].d, b[0].v, b[1].d, b[1].v, b[2].d, b[2].v]),
+    };
+    if dot.v.abs() > product.v * 0.9999 {
+        let rate = norm(Axis(a).cross(Axis(b)).0).over(product).asin().d;
+        if dot.v >= 0.0 { rate } else { -rate }
+    } else {
+        let cos = dot.over(product);
+        cos.d * (-1.0 / (1.0 - cos.v * cos.v).sqrt())
+    }
+}
 
 /// Rate of the elevation of a moving point in the axes of a station.
 fn elevation_rate(p: Vector3, v: Vector3) -> f64 {
@@ -187,6 +214,7 @@ impl Measure {
                 let (b, o) = (s.object(beacon, Frame::Own), s.object(observer, Frame::Own));
                 s.known((s.at.p - o).angle(b - o) - angle)
             }
+            Self::SeparationRate { beacon, observer } => separation_rate(s, beacon, observer),
             Self::SeparationSeen { objects: [a, b], angle } =>
                 (s.object(a, Frame::Own) - s.at.p).angle(s.object(b, Frame::Own) - s.at.p) - angle,
             Self::Distance(object, limit) => (s.at.p - s.object(object, Frame::Own)).norm() - limit,

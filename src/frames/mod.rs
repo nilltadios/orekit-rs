@@ -19,6 +19,7 @@ mod series;
 mod shift;
 mod tables;
 mod transform;
+pub(crate) use varying::turning_to_teme;
 mod varying;
 pub use conventions::Conventions;
 pub use earth::EarthFrame;

@@ -60,6 +60,17 @@ impl<'a> Reader<'a> {
             _ => return None,
         })
     }
+    fn provider(&mut self) -> Option<crate::events::Provider> {
+        use crate::events::Provider;
+        Some(match self.int()? {
+            0 => Provider::Body(*Body::ALL.get(usize::try_from(self.int()?).ok()?)?),
+            1 => {
+                let p = self.vector()?;
+                Provider::station(&self.ellipsoid, p.x, p.y, p.z)
+            }
+            _ => return None,
+        })
+    }
     fn air(&mut self) -> Option<Option<Refraction>> {
         Some(if self.flag()? { Some(Refraction::new(self.double()?, self.double()?)) } else { None })
     }
@@ -118,6 +129,7 @@ impl<'a> Reader<'a> {
             18 => Measure::Beta { sun: self.object()?, frame: self.frame()?, limit: self.double()? },
             19 => Measure::Alignment { with: self.object()?, angle: self.double()? },
             20 => Measure::Separation { beacon: self.object()?, observer: self.object()?, angle: self.double()? },
+            39 => Measure::SeparationRate { beacon: self.provider()?, observer: self.provider()? },
             21 => Measure::SeparationSeen { objects: [self.object()?, self.object()?], angle: self.double()? },
             22 => Measure::Distance(self.object()?, self.double()?),
             23 => Measure::Approach(self.object()?),
@@ -222,6 +234,21 @@ impl Moving {
             _ => Fleet::Kepler { orbits, mu },
         }
     }
+}
+
+/// Initial values and check intervals, one pair per detector.
+/// # Safety
+/// The same inputs as for `orekit_rs_events_find`, with one satellite and space for `count` pairs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_events_sample(ctx: &Context, watcher: &Watcher, fleet: &Moving, span: &[Epoch; 2],
+    count: usize, out: *mut [f64; 2]) -> i32 {
+    let orbits = unsafe { [fleet.orbits(), watcher.others.orbits()] };
+    let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &None, &orbits[1]) }) else { return -1 };
+    if detectors.len() != count { return -1; }
+    let search = Search { fleet: unsafe { fleet.fleet(&orbits[0]) }, detectors: &detectors, scene, from: span[0], to: span[1], together: true };
+    let Some(values) = search.sample() else { return 1 };
+    unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), out, count) };
+    0
 }
 
 /// Detectors in `code` and what they need: the shape of the Earth, bodies, the satellites that they compare the watched ones with,
