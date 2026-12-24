@@ -85,6 +85,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == TleMatrices ]] && cases=100
   [[ $test == GnssMatrices ]] && cases=6
   [[ $test == GnssFit ]] && cases="3000 200"
+  # one in some hundred fits looks at such a hyperbola at the reference date alone
+  [[ $test == GnssFit && $2 == *"satellite.message.toe.date)?"* ]] && cases="1 3000"
   # a hyperbola without a solution of Kepler's equation in one case of 20000
   [[ $test == GnssFit && $2 == *"orbit_at(toe"* ]] && cases="14000 1"
   [[ $test == Covariance ]] && cases=60
@@ -1743,7 +1745,7 @@ try GnssFit $m "correction(\"GnssDeltaN0Dot\", -46)" "correction(\"GnssDeltaN0Do
 try GnssFit $m "of(\"GnssEccentricity\", 1.0e-8, -24" "of(\"GnssEccentricity\", 1.0e-7, -24"
 try GnssFit $m "correction(\"GnssClock0\", -26)" "correction(\"GnssClock0\", -27)"
 try GnssFit $m "[a, n, n, i, node," "[a, n, m.motion[1], i, node,"
-try GnssFit $m "self.values[k] = limited(value, least, most);" "self.values[k] = if k == TIME { value } else { limited(value, least, most) };"
+try GnssFit $m "self.values[k] = limited(value, least, most);" "self.values[k] = limited(value, least, f64::INFINITY);"
 try GnssFit $m "        self.references[k] = value;" "        self.references[k] = self.values[k];"
 try GnssFit $m "GnssDate::new(week, self.values[TIME], self.calendar, self.rollover)" "GnssDate::new(week, self.values[TIME], self.calendar, None)"
 try GnssFit $m "if self.message.toc.seconds.is_nan() { self.message.toc = toe; }" "self.message.toc = toe;"
@@ -1766,7 +1768,6 @@ try GnssFit $m "        for (&k, &x) in free.iter().zip(&fit.values) { self.set(
 " ""
 try GnssFit $m "        at(satellite.message.toe.date)?;
 " ""
-try GnssFit $m "most: kind.limits[1]" "most: f64::INFINITY"
 m=src/conversion.rs
 try GnssFit $m "self.search(start, &few, &mut model)?" "self.search(&vec![0.0; unknowns.len()], &few, &mut model)?"
 m=src/covariance/along.rs

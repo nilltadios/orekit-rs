@@ -8,7 +8,7 @@ import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.exception.MathIllegalStateException;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.data.DataContext;
-import org.orekit.errors.OrekitException;
+import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.gnss.SatelliteSystem;
 import org.orekit.orbits.*;
@@ -264,6 +264,12 @@ public final class GnssFitParity {
                 if (here) d.setReferenceValue(x);
                 rust.set(k, x, here);
             }
+            // a satellite that rushes outwards on hyperbolas, some of which Orekit cannot compute
+            if (i % 25 == 7) {
+                double x = Math.pow(10, 5 + 5 * new SplittableRandom(i).nextDouble());
+                all.get(7).setValue(x);
+                rust.set(7, x, false);
+            }
             var builder = new GNSSPropagatorBuilder<>(java);
             int free = 0x3f, others = r.nextInt(3);
             if (r.nextInt(4) == 0) { free = r.nextInt(1, 64); for (int k = 0; k < 6; k++) java.getOrbitalParametersDrivers().getDrivers().get(k).setSelected((free >> k & 1) != 0); }
@@ -277,7 +283,7 @@ public final class GnssFitParity {
                 try { converter.convert(states, q.onlyPositions(), IntStream.range(6, ALL).filter(k -> (chosen >> k & 1) != 0).mapToObj(RustGnssFactory.NAMES::get).toList()); }
                 catch (MathIllegalStateException e) {
                     if (ONE >= 0) System.out.println("  Orekit: " + e);
-                    return new Fitted(Outcome.NOT_CONVERGED, Double.NaN, Double.NaN);
+                    return new Fitted(e.getSpecifier() instanceof OrekitMessages ? Outcome.NO_ORBIT : Outcome.NOT_CONVERGED, Double.NaN, Double.NaN);
                 }
                 return new Fitted(Outcome.FITTED, converter.getRMS(), converter.getEvaluations());
             });
