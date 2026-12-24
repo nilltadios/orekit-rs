@@ -185,6 +185,12 @@ public final class FreeManeuverParity {
             new ConstantThrustManeuver(from, duration, override, new BasicConstantThrustPropulsionModel(thrust, isp, direction, cost, "engine")), null);
     }
 
+    /** An impulse in the attitude of the satellite itself. */
+    static Both impulse(AbsoluteDate date, Vector3D change, AttitudeProvider common, Pair laws) {
+        return new Both(Maneuver.impulse(date, change, 300, Law.of(common, laws.orekit()), Control3DVectorCostType.TWO_NORM).inOwnAttitude(), null,
+            new ImpulseManeuver(new DateDetector(date), null, ManeuverParity.limited(change, 5), 300, Control3DVectorCostType.TWO_NORM));
+    }
+
     /** Up to three burns and three impulses, in the direction of the propagation. */
     static List<Both> draw(World w, SplittableRandom r, int i, Trip t, Pair laws, AttitudeProvider common, int most) {
         AbsoluteDate start = t.job().start(), last = null, impulse = null;
@@ -225,18 +231,8 @@ public final class FreeManeuverParity {
         return all;
     }
 
-    /** The same motion with an attitude and manoeuvres. */
-    static Craft craft(World w, SplittableRandom r, int i) { return craft(w, r, i, false); }
-
-    /** @param strong whether one engine is on all the time and nothing else counts, which shows every bit of the attitude */
-    static Craft craft(World w, SplittableRandom r, int i, boolean strong) {
-        Trip t = trip(w, r, i);
-        if (strong) {
-            var j = t.job();
-            t = new Trip(t.frame(), new Motion(t.motion().frame(), Double.NaN, null, t.motion().pulls()), t.others(), t.system(), t.set(), new RustPropagation.Job(j.start(), j.pv(), j.mass(), j.tolerances(),
-                j.start().shiftedBy(r.nextBoolean() ? 1 : -1), j.area(), j.reflection(), j.dragArea(), j.dragCoefficient()));
-        }
-        Pair laws = laws(w, r, t);
+    /** An attitude for the satellite itself, which has a value at the start. */
+    static AttitudeProvider common(World w, SplittableRandom r, Trip t, Pair laws) {
         AttitudeProvider common = law(w, r, laws);
         // Orekit asks for the attitude of the satellite at the start even if nothing needs it, and refuses a motion straight up or down in local axes, or one over a pole (F43);
         // the port is not told that attitude
@@ -247,9 +243,30 @@ public final class FreeManeuverParity {
                 common.getAttitude(new AbsolutePVCoordinates(t.frame().orekit(), start, new PVCoordinates(pv.getPosition(), pv.getVelocity(), a)), start, t.frame().orekit());
         } catch (MathRuntimeException e) {
             w.straight.incrementAndGet();
-            common = new FrameAlignedProvider(laws.orekit());
+            return new FrameAlignedProvider(laws.orekit());
         }
-        List<Both> maneuvers = strong ? List.of(engine(start.shiftedBy(-10), 20, 3e3, 3000, ManeuverParity.vector(r), null, common, laws, Control3DVectorCostType.TWO_NORM)) : draw(w, r, i, t, laws, common, 500);
+        return common;
+    }
+
+    /** The same motion with an attitude and manoeuvres. */
+    static Craft craft(World w, SplittableRandom r, int i) { return craft(w, r, i, false); }
+
+    /** @param strong whether one engine is on all the time, or one impulse comes, and nothing else counts, which shows every bit of the attitude */
+    static Craft craft(World w, SplittableRandom r, int i, boolean strong) {
+        Trip t = trip(w, r, i);
+        if (strong) {
+            var j = t.job();
+            t = new Trip(t.frame(), new Motion(t.motion().frame(), Double.NaN, null, t.motion().pulls()), t.others(), t.system(), t.set(), new RustPropagation.Job(j.start(), j.pv(), j.mass(), j.tolerances(),
+                j.start().shiftedBy(r.nextBoolean() ? 1 : -1), j.area(), j.reflection(), j.dragArea(), j.dragCoefficient()));
+        }
+        Pair laws = laws(w, r, t);
+        AttitudeProvider common = common(w, r, t, laws);
+        AbsoluteDate start = t.job().start();
+        // only an impulse takes the attitude together with its rate, which Orekit rounds in another way: a constant one mainly in the Moon's own axes, and one towards the ground
+        boolean impulsive = strong && i % 8 < 2;
+        if (impulsive && i % 8 == 0) laws = w.frame(Center.EARTH, Axes.ICRF, null);
+        if (impulsive) common = i % 8 == 0 ? new NadirPointing(laws.orekit(), w.turning) : new FrameAlignedProvider(AttitudeParity.rotation(r), laws.orekit());
+        List<Both> maneuvers = impulsive ? List.of(impulse(start.shiftedBy(t.job().end().durationFrom(start) / 2), new Vector3D(1e3, ShapesParity.unit(r)), common, laws)) : strong ? List.of(engine(start.shiftedBy(-10), 20, 3e3, 3000, ManeuverParity.vector(r), null, common, laws, Control3DVectorCostType.TWO_NORM)) : draw(w, r, i, t, laws, common, 500);
         List<ForceModel> others = new ArrayList<>(t.others());
         for (Both m : maneuvers) if (m.burn != null) others.add(m.burn);
         return new Craft(new Trip(t.frame(), t.motion().with(laws.rust(), maneuvers.stream().map(Both::rust).toList()), others, t.system(), t.set(), t.job()), laws, common, maneuvers, new AtomicBoolean());
@@ -283,7 +300,7 @@ public final class FreeManeuverParity {
                 });
             }
             for (int k = 0; k < 4; k++) ThreeBodyParity.compare("impulses and burns " + PLACES[k], FreeMotionParity.run(cases.get(k)));
-            ThreeBodyParity.compare("strong engines", FreeMotionParity.run(cases.get(4)));
+            ThreeBodyParity.compare("strong engines and impulses", FreeMotionParity.run(cases.get(4)));
             System.out.println(endless[0] + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; " + w.unturned + " left out, where Orekit cannot find the rate of an attitude");
         }
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");

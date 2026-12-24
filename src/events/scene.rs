@@ -3,22 +3,25 @@
 use super::moon;
 use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model, Rejected};
 use crate::attitude::Attitude;
-use crate::bodies::{Body, Ephemeris, Moment};
+use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::{Dual, DualRotation};
-use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, TemeGrid, Transform};
+use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, StaticTransform, TemeGrid, Transform};
 use crate::geodetic;
 use crate::ground::Station;
 use crate::magnetic::MagneticModels;
 use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
+use crate::propagation::Seen;
 use crate::time::Epoch;
 use crate::tle::{self, ResonanceCursor, Sgp4};
 use std::cell::Cell;
 use std::sync::OnceLock;
 
 const NAN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+/// A change of frame that needs an ephemeris without one.
+const NOWHERE: Transform = Transform { translation: NAN, ..Transform::IDENTITY };
 
 /// Satellites that move by formula. Those on two-line elements move in TEME, the others in GCRF.
 #[derive(Clone, Copy)]
@@ -93,6 +96,13 @@ pub enum Frame {
     Earth(EarthFrame),
     /// Turning with the Moon, whose centre is the origin.
     Moon,
+    /// Of any body or two bodies.
+    Of(BodyFrame),
+}
+
+impl Frame {
+    /// The same among the frames of bodies.
+    fn of_bodies(self) -> Option<BodyFrame> { match self { Self::Gcrf => Some(BodyFrame::GCRF), Self::Of(frame) => Some(frame), _ => None } }
 }
 
 /// Something else than the satellite itself.
@@ -135,6 +145,8 @@ pub(crate) struct Sky {
     sun: OnceLock<Vector3>,
     /// Another frame from GCRF or, for frames of the mean equator, from TEME.
     other: OnceLock<(Frame, Frame, Transform)>,
+    /// The same from or to the frame of a satellite without a central body.
+    around: OnceLock<(Frame, Frame, Transform)>,
 }
 
 fn still(rotation: Rotation) -> Transform { Spin { rotation, rate: Vector3::ZERO }.into() }
@@ -143,7 +155,7 @@ fn topocentric(s: &Station) -> Transform { Transform { translation: s.offset, ..
 
 impl Sky {
     pub fn new(date: Epoch) -> Self {
-        Self { date, teme: OnceLock::new(), teme_spin: OnceLock::new(), itrf: OnceLock::new(), varying: OnceLock::new(), sun: OnceLock::new(), other: OnceLock::new() }
+        Self { date, teme: OnceLock::new(), teme_spin: OnceLock::new(), itrf: OnceLock::new(), varying: OnceLock::new(), sun: OnceLock::new(), other: OnceLock::new(), around: OnceLock::new() }
     }
     fn teme(&self, scene: &Scene) -> Rotation {
         *self.teme.get_or_init(|| scene.grids.map_or_else(|| teme_to_gcrf_static(self.date), |g| g.1.at(self.date)))
@@ -173,15 +185,37 @@ impl Sky {
                     Frame::Moon => self.place(scene, from, Frame::Gcrf).then(&moon::fixed(self.body(scene, Body::Moon), self.date)),
                     _ => Transform::IDENTITY,
                 };
+                if let (Frame::Of(_), _) | (_, Frame::Of(_)) = (from, to) { return self.around(scene, from, to); }
                 let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
                 if (*a, *b) == (from, to) { *t } else { compute() }
             }
         }
     }
 
+    /// Change of frame for positions, if one is the frame of a body. Orekit goes by the frame above both, which is GCRF unless both are such frames.
+    fn around(&self, scene: &Scene, from: Frame, to: Frame) -> Transform {
+        let compute = || match (from.of_bodies(), to.of_bodies()) {
+            (Some(a), Some(b)) => scene.ephemeris.map_or(NOWHERE, |e| {
+                let StaticTransform { translation, rotation } = e.static_transform(a, b, Moment::new(self.date));
+                Transform { translation, ..still(rotation) }
+            }),
+            _ => self.place(scene, from, Frame::Gcrf).then(&self.place(scene, Frame::Gcrf, to)),
+        };
+        // the way to GCRF is what others are made of
+        if to != Frame::Gcrf { return compute(); }
+        let (a, b, t) = self.around.get_or_init(|| (from, to, compute()));
+        if (*a, *b) == (from, to) { *t } else { compute() }
+    }
+
     /// Change of frame for positions and velocities.
     fn motion(&self, scene: &Scene, from: Frame, to: Frame) -> Transform {
         if from == to { return Transform::IDENTITY; }
+        if let (Frame::Of(_), _) | (_, Frame::Of(_)) = (from, to) {
+            return match (from.of_bodies(), to.of_bodies()) {
+                (Some(a), Some(b)) => scene.ephemeris.map_or(NOWHERE, |e| e.full_transform(a, b, Moment::new(self.date)).into()),
+                _ => self.motion(scene, from, Frame::Gcrf).then(&self.motion(scene, Frame::Gcrf, to)),
+            };
+        }
         match (from, to) {
             (Frame::Gcrf, Frame::Teme) => (*self.teme_spin()).into(),
             (_, Frame::Earth(f)) => scene.earth.seen_from(from == Frame::Teme, f, self.date, true),
@@ -201,8 +235,10 @@ pub(crate) struct View<'a> {
     pub scene: &'a Scene<'a>,
     pub sky: &'a Sky,
     pub date: Epoch,
-    /// Frame of the state, GCRF or TEME.
+    /// Frame of the state: GCRF or TEME, or that of a body without a central attraction.
     pub own: Frame,
+    /// How the attitude is given there, if that is not in the frame of the state.
+    pub seen: Option<&'a Seen<'a>>,
     pub mu: f64,
     pub at: Place,
     /// Take the attitude without its rate, which Orekit rounds differently.
@@ -214,11 +250,17 @@ pub(crate) struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    fn frame(&self, f: Frame) -> Frame { match f { Frame::Own => self.own, Frame::Earth(EarthFrame::Gcrf) => Frame::Gcrf, Frame::Earth(EarthFrame::Itrf) => Frame::Itrf, f => f } }
+    fn frame(&self, f: Frame) -> Frame { match f { Frame::Own => self.own,
+        // Orekit goes by the frame above both
+        Frame::Moon if matches!(self.own, Frame::Of(_)) => Frame::Of(BodyFrame::new(Center::Moon, BodyAxes::Fixed)),
+        Frame::Earth(EarthFrame::Gcrf) => Frame::Gcrf, Frame::Earth(EarthFrame::Itrf) => Frame::Itrf, Frame::Of(BodyFrame::GCRF) => Frame::Gcrf, f => f } }
     pub fn fail(&self) -> f64 {
         if self.broken.get().is_none() { self.broken.set(Some(self.date)); }
         f64::NAN
     }
+
+    /// Ends the search if a value is not a number: Orekit finds no direction to a body in the origin.
+    pub fn known(&self, g: f64) -> f64 { if g.is_nan() { self.fail() } else { g } }
 
     /// Position of the satellite.
     pub fn position(&self, frame: Frame) -> Vector3 {
@@ -233,12 +275,25 @@ impl<'a> View<'a> {
     /// The station for positions in the satellite's own frame.
     pub fn station(&self, s: &Station) -> Station {
         let s = s.after(self.sky.itrf(self.scene).rotation);
-        if self.own == Frame::Teme { s.after(self.sky.teme(self.scene)) } else { s }
+        match self.own {
+            Frame::Teme => s.after(self.sky.teme(self.scene)),
+            Frame::Of(_) => {
+                let t = self.sky.place(self.scene, self.own, Frame::Gcrf);
+                let s = s.after(t.spin.rotation);
+                Station { offset: t.translation + s.offset, ..s }
+            }
+            _ => s,
+        }
     }
     /// The change from the satellite's own frame to a station, for velocities.
     pub fn station_motion(&self, s: &Station) -> Transform {
         let s = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(s));
-        if self.own == Frame::Teme { Transform::from(self.sky.teme_spin().inverse()).then(&s) } else { s }
+        match (self.own, self.scene.ephemeris) {
+            (Frame::Teme, _) => Transform::from(self.sky.teme_spin().inverse()).then(&s),
+            // without the acceleration, which would round the velocity in another way
+            (Frame::Of(frame), Some(e)) => e.transform(frame, BodyFrame::GCRF, Moment::new(self.date)).then(&s),
+            _ => s,
+        }
     }
 
     fn other(&self, k: usize) -> Place {
@@ -257,6 +312,7 @@ impl<'a> View<'a> {
                     let t = self.sky.place(self.scene, Frame::Gcrf, to);
                     return Transform { translation: origin + t.translation, ..t }.position(p);
                 }
+                if let (Frame::Of(frame), Some(e)) = (to, self.scene.ephemeris) { return e.position_in((*b).into(), frame, Moment::new(self.date)); }
                 let p = self.sky.body(self.scene, *b);
                 if to == Frame::Gcrf { p } else { self.sky.place(self.scene, Frame::Gcrf, to).position(p) }
             }
@@ -279,6 +335,7 @@ impl<'a> View<'a> {
         match object {
             Object::Body(b) => {
                 let Some(e) = self.scene.ephemeris else { return (NAN, NAN) };
+                if let Frame::Of(frame) = to { let [p, v, _] = e.state_in((*b).into(), frame, Moment::new(self.date)); return (p, v); }
                 let (p, v) = e.position_velocity(*b, Moment::new(self.date));
                 from_gcrf().position_velocity(p, v)
             }
@@ -298,7 +355,11 @@ impl<'a> View<'a> {
     /// From the Earth-fixed frame to the axes of the satellite.
     pub fn turn_from_ground(&self) -> Rotation {
         let back = self.sky.itrf(self.scene).rotation.revert();
-        let own = if self.own == Frame::Teme { back.compose(self.sky.teme(self.scene).revert(), Convention::FrameTransform) } else { back };
+        let own = match self.own {
+            Frame::Teme => back.compose(self.sky.teme(self.scene).revert(), Convention::FrameTransform),
+            Frame::Of(_) => back.compose(self.sky.place(self.scene, Frame::Gcrf, self.own).spin.rotation, Convention::FrameTransform),
+            _ => back,
+        };
         own.compose(self.attitude(), Convention::FrameTransform)
     }
 
@@ -306,6 +367,11 @@ impl<'a> View<'a> {
     /// are `frozen`.
     pub fn attitude(&self) -> Rotation {
         let (p, v) = (self.at.p, self.at.v);
+        if let Some(seen) = self.seen {
+            let to_earth = || self.sky.itrf(self.scene).rotation;
+            return if self.frozen { seen.rotation(&self.scene.attitude, self.date, p, v, to_earth) }
+                else { seen.rotation_with_rate(&self.scene.attitude, self.date, p, v, [&|| self.itrf().now(), &to_earth]) };
+        }
         if self.frozen { return self.scene.attitude.rotation(p, v, || self.sky.place(self.scene, self.own, Frame::Itrf).spin.rotation); }
         self.scene.attitude.rotation_with_rate(p, v, [&|| self.itrf().now(), &|| self.sky.motion(self.scene, self.own, Frame::Itrf).spin.rotation])
     }

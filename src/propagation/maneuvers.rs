@@ -114,6 +114,8 @@ pub enum Trigger {
     Node(Watch),
     /// Closest or farthest point of the orbit; the distance starts to grow at the closest one.
     Apside(Watch),
+    /// Whenever the detector with this number, of those that watch the propagation, would stop it: the impulse comes instead.
+    Detector(usize),
 }
 
 /// How to look for a crossing.
@@ -142,7 +144,7 @@ pub struct Impulse {
 impl Impulse {
     fn event(&self) -> Event {
         match self.trigger {
-            Trigger::Date(_) => Event { max_check: 1.0e10, threshold: THRESHOLD, max_calls: 100, action: Action::ResetDerivatives },
+            Trigger::Date(_) | Trigger::Detector(_) => Event { max_check: 1.0e10, threshold: THRESHOLD, max_calls: 100, action: Action::ResetDerivatives },
             Trigger::Node(w) | Trigger::Apside(w) => Event { max_check: w.max_check, threshold: w.threshold, max_calls: w.max_calls,
                 action: w.increasing.map_or(Action::ResetDerivatives, |increasing| Action::ResetWhen { increasing }) },
         }
@@ -168,11 +170,16 @@ impl Maneuvers<'_> {
     pub(super) fn burn_switch(&self, i: usize, date: Epoch) -> f64 { self.burns[i].inside(date) }
     pub(super) fn burn_check(&self, i: usize, date: Epoch, forward: bool) -> f64 { self.burns[i].max_check(date, forward) }
 
+    /// The impulse that takes the place of a stop by detector `k`.
+    pub(super) fn prompted(&self, k: usize) -> Option<usize> { self.impulses.iter().position(|i| i.trigger == Trigger::Detector(k)) }
+
     /// Zero when impulse `i` is due; `y` is Cartesian.
     pub(super) fn impulse_switch(&self, i: usize, date: Epoch, y: &State) -> f64 {
         match self.impulses[i].trigger {
             Trigger::Date(d) => date.since(d),
             Trigger::Node(_) => y[2],
+            // the detector finds it
+            Trigger::Detector(_) => 1.0,
             Trigger::Apside(_) => Vector3::new(y[0], y[1], y[2]).dot(Vector3::new(y[3], y[4], y[5])),
         }
     }

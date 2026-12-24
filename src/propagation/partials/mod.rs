@@ -169,7 +169,7 @@ impl Motion<'_, '_> {
         let date = self.start.shifted(t);
         let y = self.variables.to_cartesian(y, self.forces.mu)?;
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        let s = Satellite { date, p, v: v.scale(coasting(p, v, self.forces.mu)), mass: y[6], attitude: Rotation::IDENTITY };
+        let s = Satellite { date, p, v: v.scale(coasting(p, v, self.forces.mu)), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() };
         all.into_iter().find_map(|i| {
             let edge = match self.source(i - watching) {
                 Source::Sunlight(k) => self.forces.edge(k, &s, &mut self.work),
@@ -258,11 +258,11 @@ impl Forces<'_> {
 }
 
 /// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.
-pub(super) struct EpochVariation<'a> { motion: Motion<'a, 'a>, partials: Partials<'a> }
+pub(super) struct EpochVariation<'a, 'w> { pub motion: Motion<'a, 'w>, partials: Partials<'a> }
 
-impl<'a> EpochVariation<'a> { pub fn new(motion: Motion<'a, 'a>) -> Self { Self { motion, partials: Partials::new(&[], true) } } }
+impl<'a, 'w> EpochVariation<'a, 'w> { pub fn new(motion: Motion<'a, 'w>) -> Self { Self { motion, partials: Partials::new(&[], true) } } }
 
-impl Problem<49> for EpochVariation<'_> {
+impl Problem<49> for EpochVariation<'_, '_> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; 49]) -> [f64; 49] {
         self.partials.reset();
@@ -278,6 +278,15 @@ impl Problem<49> for EpochVariation<'_> {
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
+    fn sign(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
+    fn respond(&mut self, event: &Occurrence, y: &[f64; 49], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
+    /// Orekit does not correct these derivatives after an event.
+    fn restart(&mut self, event: &Occurrence, y: &[f64; 49]) -> (f64, [f64; 49]) {
+        let (t, state) = self.motion.restart(event, orbit(y));
+        let mut y = *y;
+        y[..7].copy_from_slice(&state);
+        (t, y)
+    }
 }
 
 /// Rate of change of `W` columns of derivatives, given those of the acceleration.
@@ -317,7 +326,7 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
 
 /// The same for a motion without a central body.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_free<'a>(motion: Motion<'a, 'a>, state: &State, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[Epoch],
+pub(super) fn run_free<'a>(motion: Motion<'a, '_>, state: &State, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(motion.start)).collect();
     run_sized(motion, state, &IDENTITY, parameters, span, steps, &wanted, output, last)

@@ -69,14 +69,14 @@ public final class RustFreeMotion {
     }
     /** What to add to the states: nothing, derivatives with respect to the start and to parameters, or those with respect to the start and its date as in {@code EpochDerivativesEquations}. */
     public enum Partials { NONE, PARAMETERS, EPOCH }
-    /** Time and slope at the end, and position, velocity, mass and derivatives there and at the dates wanted; those not reached are zero. */
-    public record Result(double time, double[] slope, double[] last, double[][] sampled) { }
+    /** Time and slope at the end, and position, velocity, mass and derivatives there and at the dates wanted; those not reached are zero. Then what detectors have found. */
+    public record Result(double time, double[] slope, double[] last, double[][] sampled, List<RustEvents.Event> events) { }
     /** Thrown where Orekit throws. */
     public static final class Lost extends RuntimeException { Lost(String message) { super(message); } }
 
     private static final BodyFrame GCRF = new BodyFrame(Center.EARTH, Axes.ICRF);
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_free_propagate",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle SHOOT = Native.bind("orekit_rs_free_shoot",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT));
 
@@ -88,23 +88,37 @@ public final class RustFreeMotion {
      * @param parameters 0 central attraction, 1 drag coefficient, 2 reflection coefficient, 3 and up the coefficients of the pulls
      */
     public static Result propagate(RustContext c, RustPropagation.Settings set, Motion motion, RustPropagation.Job job, List<AbsoluteDate> dates, Partials partials, int... parameters) {
+        return propagate(c, set, motion, job, dates, null, List.of(), partials, parameters);
+    }
+
+    /**
+     * The same while detectors look for events, as in {@link RustEvents#propagate}.
+     * @param scene where they look, with the attitude of the spacecraft in the frame of the laws; null for no detectors
+     */
+    public static Result propagate(RustContext c, RustPropagation.Settings set, Motion motion, RustPropagation.Job job, List<AbsoluteDate> dates, RustEvents.Scene scene,
+            List<RustEvents.Detector> detectors, Partials partials, int... parameters) {
         int width = 7 + switch (partials) { case NONE -> 0; case PARAMETERS -> 36 + 6 * parameters.length; case EPOCH -> 42; };
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(JAVA_DOUBLE, (dates.size() + 1L) * width + 8), free = arena.allocate(Motion.SIZE, 8), wanted = arena.allocate(4L * parameters.length + 4, 4);
             motion.write(arena, free);
             MemorySegment.copy(parameters, 0, wanted, JAVA_INT, 0, parameters.length);
             int[] status = new int[1];
+            MemorySegment watcher = scene == null ? MemorySegment.NULL : RustEvents.watcher(arena, scene, detectors), rows = arena.allocate(ADDRESS), count = arena.allocate(JAVA_LONG);
+            List<RustEvents.Event> events = new ArrayList<>();
             RustPropagation.run(set, List.of(job), dates, (s, n, all, m, epochs, unused, calls) -> {
-                status[0] = (int) PROPAGATE.invokeExact(c.handle, s, free, all, partials.ordinal(), (long) parameters.length, wanted, m, epochs, out);
+                status[0] = (int) PROPAGATE.invokeExact(c.handle, s, free, all, partials.ordinal(), (long) parameters.length, wanted, m, epochs, out, watcher, rows, count);
+                if (rows.get(ADDRESS, 0).address() != 0) events.addAll(RustEvents.take(rows.get(ADDRESS, 0), count));
                 return 0;
             });
+            if (status[0] == -5) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
+            if (status[0] == -6) throw new IllegalArgumentException("these detectors cannot be used here");
             if (status[0] < 0) throw new IllegalArgumentException("unknown body, frame or parameter, or forces that do not fit the frame");
             if (status[0] > 0) throw new Lost("the motion could not be followed");
             double[] a = out.toArray(JAVA_DOUBLE);
             int end = width * dates.size();
             double[][] sampled = new double[dates.size()][];
             for (int i = 0; i < sampled.length; i++) sampled[i] = Arrays.copyOfRange(a, width * i, width * (i + 1));
-            return new Result(a[end], Arrays.copyOfRange(a, end + 1, end + 8), Arrays.copyOfRange(a, end + 8, a.length), sampled);
+            return new Result(a[end], Arrays.copyOfRange(a, end + 1, end + 8), Arrays.copyOfRange(a, end + 8, a.length), sampled, events);
         }
     }
 

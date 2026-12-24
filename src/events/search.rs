@@ -157,7 +157,7 @@ impl<'a> Satellite<'a> {
         let Some(sky) = sky else { unreachable!() };
         let fleet = &self.search.fleet;
         let (scene, broken) = match self.rough.filter(|_| rough) { Some(scene) => (scene, &self.ignored), None => (&self.search.scene, &self.broken) };
-        View { scene, sky, date: *date, own: fleet.moves_in(), mu: fleet.mu(), at: *place, frozen: false, rough, broken }
+        View { scene, sky, date: *date, own: fleet.moves_in(), seen: None, mu: fleet.mu(), at: *place, frozen: false, rough, broken }
     }
 }
 
@@ -308,6 +308,16 @@ impl Measure {
             Self::Shifted { .. } | Self::Angle(_) if !shifts => Err("shifted events and position angles need two-line elements or Keplerian orbits"),
             Self::Shifted { of, .. } => if of.turns() { Err("events of the attitude cannot be shifted") } else { of.check(shifts) },
             _ => Ok(()),
+        }
+    }
+
+    /// Whether it needs the frame of the satellite to turn into the Earth-fixed one with its rate, as derivatives give that.
+    pub(super) fn glides(&self) -> bool {
+        match self {
+            Self::Not(m) | Self::Slope { of: m, .. } | Self::Shifted { of: m, .. } => m.glides(),
+            Self::Enabled { of, when } => of.glides() || when.glides(),
+            Self::All(m) | Self::Any(m) => m.iter().any(Self::glides),
+            _ => matches!(self, Self::LatitudeRate | Self::LongitudeRate),
         }
     }
 

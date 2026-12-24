@@ -11,7 +11,7 @@ mod partials;
 pub(crate) mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
-pub use free::{propagate_free, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Plane, Pull, Seen, Shooting};
+pub use free::{propagate_free, propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Plane, Pull, Seen, Shooting};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::G0;
@@ -121,11 +121,11 @@ impl Forces<'_> {
             for (field, cs) in tides.fields(&work.tides) { a = a + along.field(field, cs, spin.rotation, p, &mut work.gravity); }
         }
         if let Some(more) = self.more {
-            let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY };
+            let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() };
             if more.oriented() {
                 let (law, with_rate) = (&more.scene.attitude, work.with_rate);
                 let mut to_earth = || self.to_earth_fixed(more.scene.earth, date, work).rotation;
-                s.attitude = if with_rate { let q = to_earth(); law.rotation_with_rate(p, v, [&|| q; 2]) } else { law.rotation(p, v, to_earth) };
+                s.attitude = if self.seen.is_some() { self.attitude(law, with_rate, date, [p, v], more.scene.earth, work) } else if with_rate { let q = to_earth(); law.rotation_with_rate(p, v, [&|| q; 2]) } else { law.rotation(p, v, to_earth) };
             }
             for (i, force) in more.forces.iter().enumerate() {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
@@ -200,6 +200,7 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let Some(more) = forces.more {
             motion.more = more.events();
             motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
+            if let Some(seen) = forces.seen { for w in motion.watchers.iter_mut().flatten() { w.within(seen).map_err(|_| Failure::Singular)?; } }
             motion.burns |= more.burns();
         }
         Ok(motion)
@@ -208,7 +209,8 @@ impl<'a, 'w> Motion<'a, 'w> {
     /// Gets the less common forces ready to start from a state.
     fn begin(&mut self, state: &State) {
         let Some(more) = self.forces.more else { return };
-        let (mu, start, forward) = (self.forces.mu, self.start, self.forward);
+        // without an orbit no interval depends on its period
+        let (mu, start, forward) = (if self.free.is_some() { f64::NAN } else { self.forces.mu }, self.start, self.forward);
         let restart = |all: &mut Vec<Option<Watching>>| for w in all.iter_mut().flatten() { w.begin(mu, start, forward); };
         restart(&mut self.watchers);
         if !more.burns() { return; }
@@ -280,7 +282,7 @@ impl Problem<7> for Motion<'_, '_> {
             let force = &more.forces[i];
             let earth = self.forces.spin_for(more, force.turns(), date, &mut self.work).rotation;
             // no event depends on the attitude
-            return force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY }, earth);
+            return force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() }, earth);
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };
         let q = self.forces.to_earth_fixed(earth, date, &mut self.work).rotation;
@@ -304,14 +306,21 @@ impl Problem<7> for Motion<'_, '_> {
     }
     fn respond(&mut self, event: &Occurrence, _y: &State, action: Action) -> Action {
         if let Some(r) = &mut self.recording { r.event(event.t); }
-        match (self.watched(event.event), &mut self.watching) { (Ok(k), Some(w)) => w.respond(k, event.t, event.increasing), _ => action }
+        let (Ok(k), Some(w)) = (self.watched(event.event), &mut self.watching) else { return action };
+        let action = w.respond(k, event.t, event.increasing);
+        if action != Action::Stop || self.forces.maneuvers.is_none_or(|m| m.prompted(k).is_none()) { return action; }
+        w.go_on();
+        Action::ResetDerivatives
     }
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
         if let Some(r) = &mut self.recording { r.cut(); }
         if let Some(w) = &mut self.watching { w.restart(); }
         for w in self.watchers.iter_mut().flatten() { w.restart(); }
-        let source = self.watched(event.event).err().map(|event| self.source(event));
+        let source = match self.watched(event.event) {
+            Err(event) => Some(self.source(event)),
+            Ok(k) => self.forces.maneuvers.and_then(|m| Some(Source::Impulse(m, m.prompted(k)?))),
+        };
         match source {
             Some(Source::Impulse(_, i)) => {
                 let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, &mut self.work);

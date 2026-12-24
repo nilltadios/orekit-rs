@@ -246,7 +246,7 @@ impl Interval {
     pub(super) fn at(&self, s: &View, forward: bool) -> f64 {
         match self {
             Self::Constant(limit) => *limit,
-            Self::Period { limit, share } => { let p = s.period(); if p.is_finite() { fast::min(*limit, share * p) } else { *limit } }
+            Self::Period { limit, share } => { let p = if s.seen.is_some() { f64::INFINITY } else { s.period() }; if p.is_finite() { fast::min(*limit, share * p) } else { *limit } }
             Self::Dates { dates, gap } => {
                 let next = if forward { dates.iter().find(|&&d| s.date < d) } else { dates.iter().rev().find(|&&d| d < s.date) };
                 next.map_or(f64::INFINITY, |d| d.since(s.date).abs()) + gap / 2.0

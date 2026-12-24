@@ -22,7 +22,7 @@ impl Light<'_> {
         let from_sun = x.p - sun.into();
         let r2 = from_sun.norm_sq();
         let flux = match &self.shadow {
-            Shadow::Limbs(all) => from_sun.scale(self.unhidden(all, x.p, x.at.date, earth) * self.reference / r2 / r2.sqrt()),
+            Shadow::Limbs(all) => from_sun.scale(self.unhidden(all, x.at, x.p, earth) * self.reference / r2 / r2.sqrt()),
             Shadow::Cone { radius, sun: size } => self.dimmed(from_sun, r2, cone(x.p, sun, *radius, *size)),
             Shadow::Cylinder { radius } => self.dimmed(from_sun, r2, if in_cylinder(x.at.p, sun, *radius) { Gradient::ZERO } else { Gradient::ONE }),
         };

@@ -2,7 +2,7 @@ package org.orekit.rust;
 
 import java.util.*;
 import java.util.concurrent.Callable;
-import java.util.function.Consumer;
+import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.linear.RealMatrix;
@@ -98,6 +98,11 @@ public final class FreeMotionParity {
     static Case follow(RustContext ctx, Trip t, List<AbsoluteDate> dates, Partials mode, int... parameters) { return follow(ctx, t, p -> { }, dates, mode, parameters); }
 
     static Case follow(RustContext ctx, Trip t, Consumer<NumericalPropagator> prepare, List<AbsoluteDate> dates, Partials mode, int... parameters) {
+        return follow(t, prepare, () -> RustFreeMotion.propagate(ctx, t.set, t.motion, t.job, dates, mode, parameters), () -> new double[0], r -> new double[0], dates, mode, parameters);
+    }
+
+    /** @param more what Orekit has found besides after the propagation, as {@code same} reads it from the result of the port */
+    static Case follow(Trip t, Consumer<NumericalPropagator> prepare, Callable<Result> port, Supplier<double[]> more, Function<Result, double[]> same, List<AbsoluteDate> dates, Partials mode, int... parameters) {
         var job = t.job;
         Callable<double[]> orekit = () -> {
             var p = propagator(t, prepare);
@@ -139,12 +144,12 @@ public final class FreeMotionParity {
             SpacecraftState end = p.propagate(job.end());
             double[] last = all.read(end);
             while (sampled.size() < dates.size()) sampled.add(new double[last.length]);
-            return ThreeBodyParity.flat(end.getDate().durationFrom(job.start()), end.getAbsPVA().getAcceleration(), last, ThreeBodyParity.flat(sampled.toArray()));
+            return ThreeBodyParity.flat(end.getDate().durationFrom(job.start()), end.getAbsPVA().getAcceleration(), last, ThreeBodyParity.flat(sampled.toArray()), more.get());
         };
         Callable<double[]> rust = () -> {
-            Result r = RustFreeMotion.propagate(ctx, t.set, t.motion, job, dates, mode, parameters);
+            Result r = port.call();
             // Orekit gives a date, which has fewer digits
-            return ThreeBodyParity.flat(job.start().shiftedBy(r.time()).durationFrom(job.start()), Arrays.copyOfRange(r.slope(), 3, 6), r.last(), ThreeBodyParity.flat((Object[]) r.sampled()));
+            return ThreeBodyParity.flat(job.start().shiftedBy(r.time()).durationFrom(job.start()), Arrays.copyOfRange(r.slope(), 3, 6), r.last(), ThreeBodyParity.flat((Object[]) r.sampled()), same.apply(r));
         };
         return new Case(job.start() + " for " + job.end().durationFrom(job.start()) + " s in " + t.frame.rust() + " with " + t.motion.pulls(), orRefusal(orekit), orRefusal(rust));
     }

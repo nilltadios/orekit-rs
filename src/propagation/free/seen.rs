@@ -1,6 +1,7 @@
 //! How a spacecraft without an orbit is oriented: attitude laws that refer to another frame than that of the motion.
 use crate::attitude::{central, pointing, towards_moving, Attitude};
-use crate::bodies::{BodyFrame, Detail, Ephemeris, Moment};
+use crate::bodies::{Body, BodyFrame, Detail, Ephemeris, Moment};
+use crate::events::Frame;
 use crate::ellipsoid::Geodetic;
 use crate::frames::{between, Chain, FullTransform, Spin, StaticTransform, Transform};
 use crate::math::{Convention, Rotation, Vector3};
@@ -15,8 +16,17 @@ pub struct Seen<'a> { pub(super) ephemeris: &'a Ephemeris, pub(super) frame: Bod
 enum Node { Body(BodyFrame), Spacecraft }
 
 impl Seen<'_> {
+    /// The frame of the motion, for detectors.
+    pub(crate) fn own(&self) -> Frame { if self.frame == BodyFrame::GCRF { Frame::Gcrf } else { Frame::Of(self.frame) } }
+
+    /// Position of a body in the frame of the motion.
+    pub(crate) fn body(&self, body: Body, date: Epoch) -> Vector3 { self.ephemeris.position_in(body.into(), self.frame, Moment::new(date)) }
+
+    /// From the frame of the motion to another one.
+    pub(crate) fn to(&self, frame: BodyFrame, date: Epoch) -> StaticTransform { self.ephemeris.static_transform(self.frame, frame, Moment::new(date)) }
+
     /// Whether a law can be used with these frames.
-    pub(super) fn fits(&self, law: &Attitude) -> bool {
+    pub(crate) fn fits(&self, law: &Attitude) -> bool {
         match law {
             Attitude::Fixed(_) => true,
             Attitude::Local(..) => self.laws.is_inertial(),

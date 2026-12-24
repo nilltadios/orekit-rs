@@ -20,17 +20,29 @@ pub use spans::Spans;
 
 use crate::atmosphere::{msis::Seasons, wind, Atmosphere};
 use crate::attitude::Attitude;
-use crate::bodies::Ephemeris;
+use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
 use crate::frames::{Earth, Spin};
 use crate::math::{Rotation, Vector3};
-use crate::propagation::{Action, Event, Parameter};
+use crate::propagation::{Action, Event, Parameter, Seen};
 use crate::time::Epoch;
 
-/// A satellite at one date, in GCRF. `attitude` leads from there to its own axes, if a force needs it.
-#[derive(Clone, Copy, Debug)]
-pub struct Satellite { pub date: Epoch, pub p: Vector3, pub v: Vector3, pub mass: f64, pub attitude: Rotation }
+/// A satellite at one date, in GCRF or, with `seen`, in the frame of its motion without a central body. `attitude` leads from there to its own axes, if a force needs it.
+#[derive(Clone, Copy)]
+pub struct Satellite<'a> { pub date: Epoch, pub p: Vector3, pub v: Vector3, pub mass: f64, pub attitude: Rotation, pub seen: Option<&'a Seen<'a>> }
+
+impl Satellite<'_> {
+    /// Position of a body in the frame of the satellite.
+    fn body(&self, ephemeris: &Ephemeris, body: Body) -> Vector3 {
+        match self.seen { None => ephemeris.position(body, Moment::new(self.date)), Some(seen) => seen.body(body, self.date) }
+    }
+
+    /// The rotation by another law than its own, given the one from GCRF to Earth-fixed.
+    fn turned(&self, law: &Attitude, earth: Rotation) -> Rotation {
+        match self.seen { None => law.rotation(self.p, self.v, || earth), Some(seen) => seen.rotation(law, self.date, self.p, self.v, || earth) }
+    }
+}
 
 #[derive(Clone)]
 #[allow(clippy::large_enum_variant)] // a satellite has few of them
@@ -121,6 +133,18 @@ impl Force<'_> {
         }
     }
 
+    /// Whether it works in any frame, and not only around the Earth.
+    pub(crate) fn anywhere(&self) -> bool { matches!(self, Self::Light(_) | Self::Empirical(_) | Self::Engine(_)) }
+
+    /// The attitude laws that it has besides that of the satellite.
+    pub(crate) fn law(&self) -> Option<&Attitude> {
+        match self {
+            Self::Empirical(Empirical { direction: Direction::Following(_, law), .. }) => Some(law),
+            Self::Engine(e) => e.attitude.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether it depends on the attitude.
     pub(crate) fn oriented(&self) -> bool {
         match self {
@@ -145,7 +169,7 @@ impl Force<'_> {
             Self::Rediffused(r) => r.acceleration(s),
             Self::Solar(e) => e.acceleration(s),
             Self::Empirical(e) => e.acceleration(s, earth),
-            Self::Engine(e) => e.acceleration(s.date, s.mass, e.attitude.as_ref().map_or(s.attitude, |law| law.rotation(s.p, s.v, || earth))),
+            Self::Engine(e) => e.acceleration(s.date, s.mass, e.attitude.as_ref().map_or(s.attitude, |law| s.turned(law, earth))),
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let p = ground.spin.position(s.p);
                 hull.at(s.date).pushed(s, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))

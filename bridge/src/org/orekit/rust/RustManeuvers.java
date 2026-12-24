@@ -74,6 +74,11 @@ public final class RustManeuvers {
             return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false);
         }
 
+        /** The same whenever the detector with this number, of those that watch the propagation, would stop it; the propagation then goes on. */
+        public static Maneuver atEvents(int detector, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(4, AbsoluteDate.J2000_EPOCH, detector, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false);
+        }
+
         /** The same impulse in the attitude of the satellite itself, which has to be this law, and not in one that replaces it: Orekit rounds the two in different ways. */
         public Maneuver inOwnAttitude() { return new Maneuver(kind, date, duration, vector, thrust, isp, law, cost, maxCheck, threshold, crossing, true); }
 

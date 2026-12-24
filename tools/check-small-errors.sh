@@ -58,6 +58,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == FreeManeuver ]] && cases=600
+  [[ $test == FreeForce ]] && cases=120
+  [[ $test == FreeEvent ]] && cases=400
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -881,7 +883,45 @@ try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
 try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
 try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
 try FreeManeuver src/propagation/free.rs "if motion.lost() { Err(Failure::Singular) } else { outcome }" "outcome"
-try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event }"
+try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event.max(2) - 2 }"
+m=src/forces/light.rs
+try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
+        let from_sun" "let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
+        let from_sun"
+try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
+        let towards" "let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
+        let towards"
+try FreeForce $m "sun.norm() < 2.0 * SUN_RADIUS" "sun == Vector3::ZERO"
+try FreeForce $m "if s.seen.is_some() && sun == Vector3::ZERO" "if false"
+try FreeForce $m "seen_from(&self.frame_from(all[j].place, s, earth), p)" "seen_from(&to, p)"
+try FreeForce $m "seen.to(BodyFrame::new(Center::Moon, BodyAxes::Fixed), s.date)" "seen.to(BodyFrame::new(Center::Moon, BodyAxes::Icrf), s.date)"
+try FreeForce src/forces/empirical.rs "s.turned(law, earth)" "law.rotation(s.p, s.v, || earth)"
+try FreeForce src/forces/craft.rs "s.body(ephemeris, *body)" "ephemeris.position(*body, crate::bodies::Moment::new(s.date))"
+try FreeForce src/forces/mod.rs "|law| s.turned(law, earth)" "|law| law.rotation(s.p, s.v, || earth)"
+m=src/propagation/mod.rs
+try FreeForce $m "w.within(seen).map_err(|_| Failure::Singular)?;" ""
+try FreeForce $m "s.attitude = if self.seen.is_some() {" "s.attitude = if false {"
+try FreeForce $m "self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt]" "self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt]"
+m=src/events/scene.rs
+try FreeEvent $m "e.static_transform(a, b, Moment::new(self.date))" "e.static_transform(BodyFrame::GCRF, a, Moment::new(self.date)).inverse().then(&e.static_transform(BodyFrame::GCRF, b, Moment::new(self.date)))"
+try FreeEvent $m "let (a, b, t) = self.around.get_or_init(|| (from, to, compute()));
+        if (*a, *b) == (from, to)" "let (a, b, t) = self.around.get_or_init(|| (from, to, compute()));
+        if *b == to || a == b"
+try FreeEvent $m "e.full_transform(a, b, Moment::new(self.date)).into()" "e.transform(a, b, Moment::new(self.date))"
+try FreeEvent $m "Frame::Moon if matches!(self.own, Frame::Of(_)) =>" "Frame::Moon if false =>"
+try FreeEvent $m "offset: t.translation + s.offset" "offset: s.offset"
+try FreeEvent $m "e.transform(frame, BodyFrame::GCRF, Moment::new(self.date)).then(&s)" "Transform::from(e.full_transform(frame, BodyFrame::GCRF, Moment::new(self.date))).then(&s)"
+try FreeEvent $m "return e.position_in((*b).into(), frame, Moment::new(self.date));" "return e.static_transform(BodyFrame::GCRF, frame, Moment::new(self.date)).position(e.position(*b, Moment::new(self.date)));"
+try FreeEvent $m "let [p, v, _] = e.state_in((*b).into(), frame, Moment::new(self.date)); return (p, v);" "let (p, v) = e.position_velocity(*b, Moment::new(self.date)); return from_gcrf().position_velocity(p, v);"
+try FreeEvent $m "Frame::Of(_) => back.compose(self.sky.place(self.scene, Frame::Gcrf, self.own).spin.rotation, Convention::FrameTransform)," "Frame::Of(_) => back,"
+try FreeEvent $m "return if self.frozen { seen" "return if false { seen"
+try FreeEvent $m "if g.is_nan() { self.fail() } else { g }" "g"
+try FreeEvent src/events/live.rs "if s.seen.is_some() { f64::INFINITY } else { s.period() }" "s.period()"
+try FreeEvent src/events/watching.rs "self.rough = None;" ""
+m=src/propagation/mod.rs
+try FreeEvent $m "        w.go_on();
+" ""
+try FreeEvent $m "Some(Source::Impulse(m, m.prompted(k)?))" "Some(Source::Impulse(m, m.prompted(k)? * 0))"
 m=src/tides/solid.rs
 try OtherTides $m "if self.conventions == Conventions::Iers1996 { &SOLID_1996 } else { &SOLID }" "&SOLID"
 try OtherTides $m "const FACTOR: f64 = -1.348e-9 / ARC_SECOND;" ""

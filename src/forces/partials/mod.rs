@@ -17,7 +17,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// A satellite whose position and velocity are the first six of `N` variables; the parameters of the propagation follow.
 pub(crate) struct Varied<'a, const N: usize> {
-    pub at: &'a Satellite,
+    pub at: &'a Satellite<'a>,
     pub p: Triple<Gradient<N>>, pub v: Triple<Gradient<N>>,
     /// Leads from GCRF to the axes of the satellite.
     pub attitude: [Gradient<N>; 4],

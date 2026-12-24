@@ -1,9 +1,9 @@
 //! Pressure of light from the Sun, with several kinds of shadow, and of light and heat from the Earth.
 use super::{Craft, Satellite};
-use crate::bodies::{Body, Ephemeris, Moment};
+use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::moon;
-use crate::frames::{Spin, Transform};
+use crate::frames::{Chain, Spin, StaticTransform, Transform};
 use crate::math::fast::{acos, atan2, sin, sin_cos};
 use crate::math::gradient::{Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
@@ -50,12 +50,15 @@ impl Light<'_> {
     pub(super) fn turns(&self) -> bool { matches!(self.shadow, Shadow::Limbs(_)) }
 
     pub(super) fn acceleration(&self, s: &Satellite, earth: Rotation) -> Vector3 {
-        let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
+        let sun = s.body(self.ephemeris, Body::Sun);
         let from_sun = s.p - sun;
         let r2 = from_sun.norm_sq();
         let flux: Vector3 = match &self.shadow {
+            // the Sun is the origin, and Orekit fails to find the direction to it
+            Shadow::Cone { .. } | Shadow::Cylinder { .. } if s.seen.is_some() && sun == Vector3::ZERO => return Vector3::new(f64::NAN, f64::NAN, f64::NAN),
             Shadow::Limbs(all) => {
-                let lit: f64 = self.unhidden(all, s.p.into(), s.date, earth);
+                // Orekit has no shadows in a frame around the Sun or the centre of the solar system
+                let lit: f64 = if s.seen.is_some() && sun.norm() < 2.0 * SUN_RADIUS { 1.0 } else { self.unhidden(all, s, s.p.into(), earth) };
                 // panels would make nothing of it
                 if lit.is_nan() { return Vector3::new(lit, lit, lit); }
                 from_sun.scale(lit * self.reference / r2 / r2.sqrt())
@@ -79,18 +82,30 @@ impl Light<'_> {
         }
     }
 
+    /// The same from the frame of the satellite.
+    fn frame_from(&self, place: Place, s: &Satellite, earth: Rotation) -> Transform {
+        let Some(seen) = s.seen else { return self.frame(place, s.date, earth) };
+        let StaticTransform { translation, rotation } = match place {
+            Place::Earth => seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: Vector3::ZERO, rotation: earth }),
+            Place::At(body) => seen.to(BodyFrame::new(body.into(), BodyAxes::Icrf), s.date),
+            Place::Moon => seen.to(BodyFrame::new(Center::Moon, BodyAxes::Fixed), s.date),
+        };
+        Transform { translation, ..Spin { rotation, rate: Vector3::ZERO }.into() }
+    }
+
     /// What the satellite sees of the Sun and of the edge of a body.
-    fn angles<T: Real>(&self, hiding: &Hiding, p: Triple<T>, date: Epoch, earth: Rotation) -> Angles<T> {
+    fn angles<T: Real>(&self, hiding: &Hiding, s: &Satellite, p: Triple<T>, earth: Rotation) -> Angles<T> {
+        let date = s.date;
         let frame = self.frame(hiding.place, date, earth);
         // Orekit adds up the origins first
         let [origin, sun] = self.ephemeris.about_origin(Body::Sun, Moment::new(date));
         let sun = Transform { translation: origin + frame.translation, ..frame }.position(sun);
-        Sunlight::hidden(&hiding.shape, SUN_RADIUS, seen_from(&frame, p), sun.into())
+        Sunlight::hidden(&hiding.shape, SUN_RADIUS, seen_from(&self.frame_from(hiding.place, s, earth), p), sun.into())
     }
 
     /// Fraction of the Sun's disk that is visible.
-    pub(super) fn unhidden<T: Real>(&self, all: &[Hiding], p: Triple<T>, date: Epoch, earth: Rotation) -> T {
-        let angles: Vec<Angles<T>> = all.iter().map(|h| self.angles(h, p, date, earth)).collect();
+    pub(super) fn unhidden<T: Real>(&self, all: &[Hiding], s: &Satellite, p: Triple<T>, earth: Rotation) -> T {
+        let angles: Vec<Angles<T>> = all.iter().map(|h| self.angles(h, s, p, earth)).collect();
         // inside a body
         if angles.iter().any(|a| a.earth.value().is_nan()) { return T::constant(f64::NAN); }
         let sun = angles[0].sun * angles[0].sun;
@@ -104,9 +119,9 @@ impl Light<'_> {
                 if other.value() == 0.0 { return T::ZERO; }
                 if other.value() == 1.0 { continue; }
                 // what the second body hides of the first one is not lost twice
-                let (from, to) = (self.frame(all[i].place, date, earth), self.frame(all[j].place, date, earth));
+                let (from, to) = (self.frame(all[i].place, s.date, earth), self.frame(all[j].place, s.date, earth));
                 let first = from.inverse().then(&to).position(Vector3::ZERO);
-                let both = Sunlight::hidden(&all[j].shape, all[i].shape.radius, seen_from(&to, p), first.into());
+                let both = Sunlight::hidden(&all[j].shape, all[i].shape.radius, seen_from(&self.frame_from(all[j].place, s, earth), p), first.into());
                 sum = sum - (T::ONE - lit_fraction(&both)) * (both.sun * both.sun) / sun;
             }
         }
@@ -120,11 +135,11 @@ impl Light<'_> {
 
     pub(super) fn switch(&self, k: usize, s: &Satellite, earth: Rotation) -> f64 {
         let (radius, size) = match &self.shadow {
-            Shadow::Limbs(all) => return Sunlight::switch(k % 2, &self.angles(&all[k / 2], s.p.into(), s.date, earth)),
+            Shadow::Limbs(all) => return Sunlight::switch(k % 2, &self.angles(&all[k / 2], s, s.p.into(), earth)),
             Shadow::Cone { radius, sun } => (*radius, *sun),
             Shadow::Cylinder { radius } => (*radius, 0.0),
         };
-        let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
+        let sun = s.body(self.ephemeris, Body::Sun);
         let towards = sun.normalize();
         let along = s.p.dot(towards);
         if matches!(self.shadow, Shadow::Cylinder { .. }) {
@@ -143,7 +158,7 @@ impl Light<'_> {
     }
 }
 
-/// A position in GCRF, in the frame of a body.
+/// A position in the frame of a body.
 fn seen_from<T: Real>(frame: &Transform, p: Triple<T>) -> Triple<T> { T::moved(p, |p| frame.position(p), |p| frame.spin.position(p)) }
 
 pub(super) fn in_cylinder(p: Vector3, sun: Vector3, radius: f64) -> bool {

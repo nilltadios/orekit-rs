@@ -3,10 +3,13 @@ use super::bodies::{center, frame, FrameOf};
 use super::maneuvers::{collect, Maneuver};
 use super::three_body::{status, Constraint};
 use super::tides::TideModels;
-use super::{Context, Job, Settings, Shared};
-use crate::propagation::{propagate_free, propagate_free_with_epoch, propagate_free_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
+use super::events::{hand_over, EventRow, Grids, Watched, Watcher};
+use super::{forces, Context, Job, Settings, Shared};
+use crate::events::{Search, Watching};
+use crate::propagation::{propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
 use crate::time::Epoch;
 use std::slice;
+use std::sync::Mutex;
 
 /// An acceleration: 0 the restricted three-body problem, with the mass ratio as `value`; 1 attraction of a body, 2 with its acceleration, 3 less that on the
 /// origin of the frame, with its gravitational coefficient; 4 inertial forces, with the frame they refer to.
@@ -47,16 +50,51 @@ unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, other
     Some(read)
 }
 
+/// Follows the motion and writes what `orekit_rs_free_propagate` gives.
+#[allow(clippy::too_many_arguments)]
+fn follow<'a>(free: &'a Free<'a>, job: &Job, [min, max]: [f64; 2], mode: i32, parameters: &'a [Parameter], wanted: &[Epoch], out: &mut [f64], width: usize, watching: Option<&mut Watching<'a>>)
+        -> Result<(), Failure> {
+    let (sampled, last) = out.split_at_mut(width * wanted.len());
+    let steps = Steps { min, max, absolute: job.absolute, relative: job.relative };
+    let put = |out: &mut [f64], y: &State, t: Tangent| {
+        out[..7].copy_from_slice(y);
+        out[7..43].copy_from_slice(t.matrix().as_flattened());
+        for (k, out) in out[43..].chunks_exact_mut(6).enumerate() { out.copy_from_slice(&t.column(k)); }
+    };
+    let (end, slope) = match mode {
+        0 => {
+            let end = propagate_free_watching(free, job.start, &job.state, job.end, &steps, wanted, |i, y| sampled[width * i..][..7].copy_from_slice(y), watching)?;
+            last[8..15].copy_from_slice(&end.y);
+            (end.t, end.slope)
+        }
+        1 => {
+            let (tail, rest) = (&mut last[8..], &mut *sampled);
+            let end = propagate_free_watching_with_partials(free, job.start, &job.state, parameters, job.end, &steps, wanted, |i, y, t| put(&mut rest[width * i..][..width], y, t), |y, t| put(tail, y, t), watching)?;
+            (end.t, end.slope)
+        }
+        _ => {
+            let end = propagate_free_watching_with_epoch(free, job.start, &job.state, job.end, &steps, wanted, |i, y| sampled[width * i..][..width].copy_from_slice(y), watching)?;
+            last[8..].copy_from_slice(&end.y);
+            (end.t, std::array::from_fn(|i| end.slope[i]))
+        }
+    };
+    last[0] = end;
+    last[1..8].copy_from_slice(&slope);
+    Ok(())
+}
+
 /// Follows one spacecraft in a frame. The bodies of the settings attract as they do in propagations with an orbit, and `mu` is for relativity only. With `mode` 1, derivatives with
 /// respect to the start and to `count` parameters (0 central attraction, 1 drag coefficient, 2 reflection coefficient, 3 and up the pulls) follow each state, by rows and then as columns; with
 /// `mode` 2 those with respect to the start and its date. `out` gets that for each date
-/// that is reached, and then the time and the slope at the end before the state and derivatives there. Returns 0, 1 if the motion could not be followed, or -1 for settings that do not fit.
+/// that is reached, and then the time and the slope at the end before the state and derivatives there. Returns 0, 1 if the motion could not be followed, -1 for settings that do not fit, -4 for
+/// less common forces that are not understood, -5 if Orekit's derivatives are not known here or -6 for detectors that cannot be used. Detectors in `watcher`, unless it is null, look for events as
+/// for `orekit_rs_propagate_events`; `rows` and `found` get those, to be freed with `orekit_rs_events_free`.
 /// # Safety
 /// The pointers must point to as many items as the number before them says, `out` to `dates` times 7 numbers and the derivatives, and one more row that is 8 longer.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings, free: &FreeOf, job: &Job, mode: i32, count: usize, parameters: *const i32, dates: usize,
-        epochs: *const Epoch, out: *mut f64) -> i32 {
+        epochs: *const Epoch, out: *mut f64, watcher: Option<&Watcher>, rows: &mut *mut EventRow, found: &mut i64) -> i32 {
     let codes = unsafe { slice::from_raw_parts(parameters, count) };
     let parameters: Option<Vec<Parameter>> = codes.iter().map(|&p| Some(match p {
         0 => Parameter::CentralAttraction,
@@ -65,41 +103,29 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
         _ => Parameter::Pull(usize::try_from(p).ok()?.checked_sub(3)?),
     })).collect();
     let Some(parameters) = parameters else { return -1 };
-    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &[]) else { return -1 };
+    let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
     let Some(maneuvers) = collect(ctx, set, 1, unsafe { free.maneuvers() }) else { return -1 };
-    let Some(free) = (unsafe { read(ctx, set, free, shared.forces(job, maneuvers.first())) }) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, Forces { more: more.first(), ..shared.forces(job, maneuvers.first()) }) }) else { return -1 };
+    let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
+    // as for satellites with an orbit
+    let quick = watcher.filter(|_| Search::quick(&ctx.earth, 100, job.end.since(job.start))).and_then(|_| super::events::grids(true, job.start.min(job.end), job.start.max(job.end)));
+    let watched = match (watcher, &orbits) {
+        (Some(watcher), Some(orbits)) => {
+            let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &exact, orbits) }) else { return -6 };
+            let rough = quick.as_ref().map(|g| crate::events::Scene { grids: Some(g), ..scene });
+            if !Watching::new(&scene, None, &detectors).is_ok_and(|mut w| free.allows(&mut w).is_ok()) { return -6; }
+            Some(Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) })
+        }
+        _ => None,
+    };
     let wanted = unsafe { slice::from_raw_parts(epochs, dates) };
     let width = 7 + match mode { 0 => 0, 1 => 36 + 6 * count, _ => 42 };
-    let (sampled, last) = unsafe { slice::from_raw_parts_mut(out, width * dates + width + 8) }.split_at_mut(width * dates);
-    let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-    let put = |out: &mut [f64], y: &State, t: Tangent| {
-        out[..7].copy_from_slice(y);
-        out[7..43].copy_from_slice(t.matrix().as_flattened());
-        for (k, out) in out[43..].chunks_exact_mut(6).enumerate() { out.copy_from_slice(&t.column(k)); }
-    };
-    let mut run = || -> Result<(), Failure> {
-        let (end, slope) = match mode {
-            0 => {
-                let end = propagate_free(&free, job.start, &job.state, job.end, &steps, wanted, |i, y| sampled[width * i..][..7].copy_from_slice(y))?;
-                last[8..15].copy_from_slice(&end.y);
-                (end.t, end.slope)
-            }
-            1 => {
-                let (tail, rest) = (&mut last[8..], &mut *sampled);
-                let end = propagate_free_with_partials(&free, job.start, &job.state, &parameters, job.end, &steps, wanted, |i, y, t| put(&mut rest[width * i..][..width], y, t), |y, t| put(tail, y, t))?;
-                (end.t, end.slope)
-            }
-            _ => {
-                let end = propagate_free_with_epoch(&free, job.start, &job.state, job.end, &steps, wanted, |i, y| sampled[width * i..][..width].copy_from_slice(y))?;
-                last[8..].copy_from_slice(&end.y);
-                (end.t, std::array::from_fn(|i| end.slope[i]))
-            }
-        };
-        last[0] = end;
-        last[1..8].copy_from_slice(&slope);
-        Ok(())
-    };
-    run().map_or(1, |()| 0)
+    let out = unsafe { slice::from_raw_parts_mut(out, width * dates + width + 8) };
+    let mut run = |watching: Option<&mut _>| follow(&free, job, [set.min_step, set.max_step], mode, &parameters, wanted, out, width, watching);
+    let outcome = match &watched { None => run(None), Some(watched) => watched.follow(0, job.start, run) };
+    if let Some(watched) = watched { *rows = hand_over(watched.rows.into_inner().unwrap(), found); }
+    match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(_) => 1 }
 }
 
 /// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, of which only the ephemeris and the steps count, motion and tolerances. `fixed` constraints keep a component as it
