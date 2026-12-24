@@ -3897,12 +3897,30 @@ public final class UpstreamFindings {
         System.out.printf("F258 Brouwer-Lyddane from mean elements, inclination below 0.5 degrees: %d orbits propagated without matrices, %d of them fail with matrices%n", plain, failed);
     }
 
+    /** NEW-1. Stop after observing the same date four times. */
+    static void zeroApsideInterval() {
+        var date = AbsoluteDate.J2000_EPOCH;
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0.3, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, 3.986004415e14);
+        var p = new KeplerianPropagator(orbit);
+        var interval = org.orekit.propagation.events.intervals.ApsideDetectionAdaptableIntervalFactory.getPeriapsisDetectionAdaptableInterval();
+        class Observed extends RuntimeException { }
+        int[] calls = {0};
+        p.addEventDetector(new ApsideDetector(orbit).withThreshold(1e-13).withMaxCheck((s, forward) -> {
+            double dt = interval.currentInterval(s, forward);
+            System.out.println("NEW-1 check " + ++calls[0] + " at " + s.getDate().durationFrom(date) + " s, interval " + dt);
+            if (calls[0] == 4) throw new Observed();
+            return dt;
+        }));
+        try { p.propagate(date.shiftedBy(-1e-10)); } catch (Observed e) { }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
+        zeroApsideInterval();
         separately("damagedArrays");
         lessCommonForces();
         sharedSolarIndices();

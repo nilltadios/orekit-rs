@@ -20,10 +20,13 @@ Propagation tests are separate and include searches in both directions and searc
 - The release build passed. All 170 Rust tests passed. Clippy completed with 32 warnings on unchanged lines.
 - NumericalEventParity compared 998 propagations with 855 manoeuvres and 2,430 events. Both sides stopped 311 times and failed 20 times. No differences.
 
+- The Java-only reproduction `tools/java.sh UpstreamFindings zeroApsideInterval` shows four identical dates and intervals, all zero. See NEW-1 in [the findings](UPSTREAM-FINDINGS.md). Rust reports failure at that date. The comparison checks the date too.
+- Repeating the boundary checks gave 486 periapsis searches with 2,649 events and 482 apoapsis searches with 2,296 events. All agreed, including two stalled periapsis searches. The slow apoapsis case advanced by 211 attoseconds per check and finished normally.
+
 ## In progress
 
-- A full EventParity run stalled in Orekit at an event boundary. Three cases in the first 250 draws per kind repeat the same date with a zero interval, twice at periapsis and once at apoapsis. The first periapsis example can be run with `JAVA_OPTS="-Xmx2g -Dcase=67" tools/java.sh EventParity 250 "adaptive periapsis"`. It can run indefinitely at ea5c556. A Java-only reproduction and comparison of failure dates are pending.
-- The full EventParity run, the related comparisons, `tools/check-small-errors.sh Event` and `tools/check-event-tests.sh` are pending. Run deliberate errors only in a clean checkout.
+- The release build, tests and full comparisons are being repeated after adding the failure check. The first full run stalled during the two periapsis searches above.
+- `tools/check-small-errors.sh Event` needs a fresh run after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. A separate `tools/check-event-tests.sh` run is in progress. Run deliberate errors only in a clean checkout.
 
 ## Scope
 

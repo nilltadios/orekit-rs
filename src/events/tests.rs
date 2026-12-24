@@ -32,6 +32,20 @@ fn perigee() -> Measure { Measure::Apside }
 fn times(found: &[Found]) -> Vec<f64> { found.iter().map(|f| f.date.since(START)).collect() }
 
 #[test]
+fn a_zero_interval_at_perigee_repeats_the_check_date() {
+    let earth = earth();
+    let orbits = [(START, orbit(0.0))];
+    let mut detector = Detector::new(perigee());
+    detector.interval = Interval::Apside(Apside::Periapsis);
+    detector.threshold = 1e-13;
+    let search = Search { fleet: Fleet::Kepler { orbits: &orbits, mu: MU }, detectors: &[detector], scene: scene(&earth),
+        from: START, to: START.shifted(-1e-10), together: true };
+    let (found, failed) = search.run(1).unwrap();
+    assert!(found.is_empty());
+    assert_eq!(failed, [Failed { satellite: 0, detector: 0, date: START }]);
+}
+
+#[test]
 fn apsides_fall_half_a_turn_apart() {
     let (found, failed) = find(&[Detector::new(perigee())], 1, 3.0, 1);
     assert!(failed.is_empty());

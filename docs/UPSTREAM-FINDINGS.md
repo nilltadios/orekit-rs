@@ -79,6 +79,13 @@ F283 to F288 are about orbit determination with mean elements, F288 also with ot
 
 ## Affects results
 
+**NEW-1. A check at periapsis can repeat forever.** Run `tools/java.sh UpstreamFindings zeroApsideInterval`.
+A Keplerian orbit starts at periapsis. Going back 1e-10 s with a threshold of 1e-13 s, the periapsis interval
+from `ApsideDetectionAdaptableIntervalFactory` is zero. In `EventState.nextCheck` the number of checks
+is then 2147483647. The shift of about -4.66e-20 s rounds to zero at the resolution of `AbsoluteDate`.
+The reproduction stops after four calls at the same date, each with interval zero.
+As for F77, the port reports the propagation as failed when the checks cannot advance.
+
 **F257. State transition matrices of the analytical models ignore the matrix they should start from.** `setupMatricesComputation` takes
 an initial matrix. With twice the identity, the derivative of x by x at the start is -2.698688 after 6,000 s from `NumericalPropagator` and
 -1.349344 from `KeplerianPropagator`, the same as with the identity. `AbstractAnalyticalMatricesHarvester.setReferenceState` sets the matrix

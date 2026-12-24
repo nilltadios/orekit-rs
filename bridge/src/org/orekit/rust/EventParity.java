@@ -577,6 +577,27 @@ public final class EventParity {
         });
     }
 
+    /** Orekit can repeat a zero interval forever at an apside (NEW-1). Keep the date to compare it too. */
+    static final class Stalled extends RuntimeException {
+        final AbsoluteDate date;
+        Stalled(AbsoluteDate date) { this.date = date; }
+    }
+
+    static AdaptableInterval watched(AdaptableInterval interval) {
+        return new AdaptableInterval() {
+            AbsoluteDate last;
+            int repeated;
+            public double currentInterval(SpacecraftState state, boolean forward) {
+                double dt = interval.currentInterval(state, forward);
+                AbsoluteDate date = state.getDate();
+                repeated = dt == 0 && date.equals(last) ? repeated + 1 : 0;
+                if (repeated == 100) throw new Stalled(date);
+                last = date;
+                return dt;
+            }
+        };
+    }
+
     static Result java(Case c) {
         List<Event> log = new ArrayList<>();
         boolean[] stopped = {false};
@@ -586,6 +607,8 @@ public final class EventParity {
             AbsoluteDate end = p.propagate(c.from, c.to).getDate();
             if (stopped[0]) log.add(new Event(0, log.getLast().detector(), end, Change.STOPPED));
             return new Result(log, null);
+        } catch (Stalled e) {
+            return new Result(List.of(new Event(0, 0, e.date, Change.FAILED)), "repeated zero interval");
         } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), e.getMessage()); }
     }
 
@@ -616,7 +639,7 @@ public final class EventParity {
         try { got = settle(rust(t, c)); } catch (IllegalArgumentException e) { got = null; }
         List<Event> events = settle(want.events);
         boolean failed = !events.isEmpty() && events.getFirst().change() == Change.FAILED;
-        boolean same = got != null && got.size() == events.size() && (failed ? got.getFirst().change() == Change.FAILED : got.equals(events));
+        boolean same = got != null && got.size() == events.size() && (failed && events.getFirst().date() == null ? got.getFirst().change() == Change.FAILED : got.equals(events));
         synchronized (n) {
             n.cases++; n.events += failed ? 0 : events.size();
             if (failed) n.failed++;
@@ -701,6 +724,7 @@ public final class EventParity {
                     rust = Interval.elevation(p, lower, upper, fine);
                 }
             }
+            if (!kind.equals("adaptive elevation")) java = watched(java);
             if (r.nextBoolean()) {
                 java = AdaptableInterval.of(maxCheck, java);
                 rust = Interval.of(maxCheck, rust);
