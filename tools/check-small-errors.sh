@@ -641,7 +641,7 @@ try GnssMatrices $m "self.chain(s, (s + s).inverse())" "self.chain(s, s.inverse(
 m=src/analytical/partials/mod.rs
 try GnssMatrices $m "if date != last {" "if date != last || date == start.date {"
 m=src/covariance/along.rs
-try Covariance $m "(Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind)," ""
+try Covariance $m "(Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind)," "(Own::Cartesian(Some(_)), Variables::Equinoctial(_)) => variables.jacobian_from_cartesian(p, v, mu)?,"
 try Covariance $m "Vector3::PLUS_K.angle(self.position.cross(self.velocity))" "2.0 * q.hx.hypot(q.hy).atan()"
 try Covariance $m "check(&k).ok()?;" ""
 try Covariance $m "orbit.convert(&orbit.convert(&propagate(&first?, transition), CARTESIAN, r.about)?, r.about, r.to)" "orbit.convert(&propagate(&first?, transition), CARTESIAN, r.to)"
