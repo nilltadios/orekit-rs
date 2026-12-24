@@ -199,10 +199,10 @@ public final class CorrectionParity {
         } else if (which == 4) {
             byte[] message = EarthModelsParity.message(r);
             model = null;
-            // a few numbers stand for missing ones, with which Orekit fails; random harmonics of high degrees give delays of years
+            // a few numbers stand for missing ones, with which Orekit fails; random harmonics of high degrees give delays of minutes to years
             while (model == null) try {
                 var read = DelayPartialsParity.ssr(message);
-                if (read.getData().stream().allMatch(d -> d.getSphericalHarmonicsDegree() <= 8)) model = new SsrVtecIonosphericModel(earth, read); else message = EarthModelsParity.message(r);
+                if (read.getData().stream().allMatch(d -> d.getSphericalHarmonicsDegree() <= 4)) model = new SsrVtecIonosphericModel(earth, read); else message = EarthModelsParity.message(r);
             } catch (NullPointerException e) { message = EarthModelsParity.message(r); }
             source = new RustDelayPartials.Message(message);
         } else {
