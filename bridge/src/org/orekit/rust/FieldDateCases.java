@@ -127,6 +127,8 @@ final class FieldDateCases {
                 kind.write(kind.field.getZero().add(kind.read(x, kind.size).getAddendum()), x, kind.size);
             }
             plain = new double[] {i % 8 == 0 ? p.special(1e5) : p.special(1e3), r.nextInt(4) == 0 ? 0.5 : 1e-9, p.special(1e7), 0};
+            // dates exactly as far apart as the tolerance
+            if (i % 15 == 1) plain[1] = Math.abs(dates[0].durationFrom(dates[1]));
         }
 
         FieldAbsoluteDate<T> at(FieldKind<T> kind, int k) { return new FieldAbsoluteDate<>(kind.field, dates[k]).shiftedBy(kind.read(x, k * kind.size)); }

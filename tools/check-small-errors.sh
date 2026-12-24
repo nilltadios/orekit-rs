@@ -4254,9 +4254,7 @@ try FieldTime $m "6.969290134e-10 + 32.184" "(6.969290134e-10) + 32.184000000000
 try FieldTime $m "date.since_epoch(ORIGIN) * 6.969290134e-10" "date.since_epoch(Epoch::J2000) * 6.969290134e-10"
 try FieldTime $m "tdb(date) + date.since_epoch(ORIGIN) * 1.550519768e-8" "date.since_epoch(ORIGIN) * 1.550519768e-8 + T::from(32.184)"
 try FieldTime $m "date.date) + 10800.0" "date.date) + 10800.000000000002"
-try FieldTime $m "_ => Epoch::J2000,
-        };" "_ => Epoch::J2000_TAI,
-        };"
+try FieldTime $m "hour: 12, minute: 0," "hour: 12, minute: 1,"
 try FieldTime $m "Scale::Gmst(utc, dut1) => Scale::Ut1(utc, dut1).to_epoch" "Scale::Gmst(utc, _) => Scale::Utc(utc).to_epoch"
 try FieldTime $m "((t * -0.0000062 + 0.093104) * t + 8640184.812866) * t + 24110.54841" "(t * t * t * -0.0000062 + t * t * 0.093104) + t * 8640184.812866 + 24110.54841"
 try FieldTime $m "gmst + self.ut1(history, dut1, date)" "gmst + self.ut1(history, dut1, date).value()"
