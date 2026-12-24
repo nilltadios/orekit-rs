@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F289
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F289 and NEW-1 to NEW-5
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -76,6 +76,7 @@ F274 and F275 are about models of the Earth's environment: the port gives NaN th
 F277 is about gravity files: the port gives the second value after the change and accepts the line.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
+NEW-1 to NEW-5 are about derivatives by the dates of burns: the port copies NEW-2 to NEW-4 and avoids NEW-1 and NEW-5.
 
 ## Affects results
 
@@ -1045,6 +1046,20 @@ but the residuals are those of the optimum. In one fit of 20 positions with limi
 
 **F289. Filters over mean elements can return an orbit whose semi-major axis is nothing.** Where the corrections would make it negative, the driver keeps it at its lower limit of 0, and the filter builds its propagator from that without an exception.
 A satellite at 7000 km from the centre of the Earth, whose semi-major axis is known to 10,000 km, has a position on the other side of the Earth 60 s later: both filters return an orbit with a semi-major axis of 9.3e-10 m. The port copies this.
+
+**NEW-1. Ephemerides from `NumericalPropagator` have wrong derivatives by the dates of burns.** For a burn from 1000 s to 1600 s, the derivative of x by its start is 2301.10 m/s after 4000 s and -304.37 m/s after 6000 s when propagated
+to these dates, as by differences, but 64.19 m/s from the generated ephemeris, at both dates and also after 1300 s, where -1.24 m/s is right.
+The port computes them for each date, as a propagation to it does.
+
+**NEW-2. With a 6x6 matrix, derivatives by the start of a burn are off by about 1 %, and with a second burn by more.** The derivative of x after 6000 s by the start of a burn of 600 s is -300.71 m/s with a 6x6 matrix and -304.37 m/s with a 7x7 one or by
+differences. With a second burn it is -792.05 m/s instead of -655.74 m/s. `MassDepletionDelay` is there for the effect of the mass, but adds up accelerations without the change of gravity along the way, and has no thrust but that of its own burn. The port copies this.
+
+**NEW-3. The derivative by the start of a burn that starts with the propagation is zero.** A burn 1e-6 s later has 865.21 m/s for x after 6000 s. A date at the start of the propagation is not an event, and only events make `TriggerDate` compute anything. The port copies this.
+
+**NEW-4. `setupMatricesComputation` ignores columns given for the dates of burns.** A column for the thrust that starts with 1 is 1 a second later; one for `burn_START` is 0. The port copies this.
+
+**NEW-5. A `Maneuver` whose date was a parameter of a propagation with matrices ends later propagations without them in an exception.** `NumericalPropagator` adds resetters for the derivatives to the triggers and never takes them away. The propagator that `BatchLSEstimator.estimate()` returns
+after finding the start of a burn cannot be used past it: `unknown additional data "org.orekit.estimation.leastsquares.BatchLSModel-derivatives"`. The port has no such state between propagations.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

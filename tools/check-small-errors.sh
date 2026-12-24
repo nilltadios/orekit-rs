@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of derivatives by the dates of burns, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -114,6 +114,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
+  # matrices with the mass, any beginning, and the dates of burns; then these in orbit determination
+  [[ $test == BurnPartials ]] && cases=120
+  [[ $test == BurnEstimation ]] && cases=30
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
@@ -4120,4 +4123,42 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
+unset CASES
+m=src/propagation/partials/whole.rs
+try BurnPartials $m "from_fn(|i| if i < 6 && j < 6 { jacobian[i][j] }" "from_fn(|i| if i < 6 && j < 6 { jacobian[j][i] }"
+try BurnPartials $m "&mut rows, f64::MIN_POSITIVE) { return None; }" "&mut crate::math::matrix::identity(d), f64::MIN_POSITIVE) { return None; }"
+try BurnPartials $m "columns: found, jacobian" "columns: vec![0.0; d * count], jacobian"
+try BurnPartials $m "if forward { f.date <= date } else { date < f.date }" "if forward { f.date < date } else { date < f.date }"
+try BurnPartials $m "if forward { f.date <= date } else { date < f.date }" "if forward { f.date <= date } else { date <= f.date }"
+try BurnPartials $m "effect[i] += y[from + i] * f.flow" "effect[i] -= y[from + i] * f.flow"
+try BurnPartials $m "&& (has(b, Limit::Median) || has(b, Limit::Duration))" "&& has(b, Limit::Median)"
+try BurnPartials $m "from_fn(|i| a[i] + b[i])" "from_fn(|i| 0.5 * (a[i] + b[i]))"
+try BurnPartials $m "from_fn(|i| 0.5 * (b[i] - a[i]))" "from_fn(|i| b[i] - a[i])"
+try BurnPartials $m "filter(|e| e.starts == forward)" "filter(|e| e.starts != forward)"
+try BurnPartials $m "slope[6] += self.partials.flow[k];" ""
+try BurnPartials $m ".chain((self.first..self.last).step_by(d).map(|c| (c, 1)))" ""
+try BurnPartials $m "fold(e.burner.acceleration(forces, date, &state, &mut motion.work), |sum, a| sum + a)" "fold(e.burner.acceleration(forces, date, &state, &mut motion.work), |sum, _| sum)"
+try BurnPartials $m "let ratio = -1.0 / state[6];" "let ratio = 1.0 / state[6];"
+try BurnPartials $m "let sign = if forward == starts { -1.0 } else { 1.0 };" "let sign = if starts { -1.0 } else { 1.0 };"
+try BurnPartials $m "&mut change[..d], 1.0e-10)" "&mut change[..d], 1.0e-2)"
+try BurnPartials $m "for (o, m) in out.iter_mut().zip(mass) { *o += f * m; }" "for (o, m) in out.iter_mut().zip(mass) { *o -= f * m; }"
+try BurnPartials $m "let dt = if starts { 2.0 } else { -2.0 } * threshold;" "let dt = if starts { 1.0 } else { -1.0 } * threshold;"
+try BurnPartials $m "let seen = if own.is_some() { then } else { then.shifted(0.0)? };" "let seen = then;"
+try BurnPartials $m "v.x, v.y, v.z, mass + dt * lost]" "v.x, v.y, v.z, mass]"
+try BurnPartials $m "work)?.shifted(dt).rotation)" "work)?.rotation)"
+try BurnPartials $m "Spin { rotation: earth.turning_to_itrf(false, date).now(), ..forces.to_earth_fixed(earth, date, work) }" "forces.to_earth_fixed(earth, date, work)"
+try BurnPartials $m "m.forces.iter().position(which)" "m.forces.iter().rposition(which)"
+try BurnPartials $m "motion.work.turning = true;" ""
+try BurnPartials $m "Some(first) => Some(first.jacobian)" "Some(_) => Some(variables.jacobian(orbit(y), mu)?)"
+try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, true," "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, false,"
+try BurnPartials src/propagation/partials/forces.rs "_ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons)," "_ => {}"
+try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(parameter, Parameter::Timing(..)) { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_mass && [" "let formulas = !self.with_mass && ["
+try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }" ""
+try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, date, forward, slope)[..6]),"
+try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
+try BurnEstimation src/estimation/batch.rs "self.way.try_first(&first);" "let _ = &first;"
+try BurnEstimation src/estimation/filter.rs "for tried in [&first, &values]" "for tried in [&values, &values]"
+try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
+try BurnEstimation src/estimation.rs "e.burn_between(driven.dates());" "let _ = e; let _ = driven;"
 exit $missed

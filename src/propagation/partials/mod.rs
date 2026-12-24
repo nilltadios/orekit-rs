@@ -40,8 +40,8 @@ pub enum Parameter {
     Thrust(usize),
     /// Parameter `k`, in Orekit's order, of the less common force with this number alone.
     Own { force: usize, k: usize },
-    /// When an engine burns. As in Orekit, the start and the stop cannot be combined with the middle and the duration for one engine. Only
-    /// [`propagate_from_partials`] knows this one.
+    /// When an engine burns. As in Orekit, the start and the stop cannot be combined with the middle and the duration for one engine. Not
+    /// for [`propagate_with_partials`].
     Timing(Burner, Limit),
     /// Date of the start, on which the attraction of other bodies depends since they move. If it is one of the parameters, all derivatives are
     /// those of Orekit's `EpochDerivativesEquations`: of the Cartesian state whatever the variables, and without the jumps at the
@@ -419,6 +419,9 @@ impl<'a, const N: usize> Course<'a, N> {
     }
 }
 
+/// Whether dates or durations of burns are among the parameters.
+fn timed(parameters: &[Parameter]) -> bool { parameters.iter().any(|p| matches!(p, Parameter::Timing(..))) }
+
 /// The parameters and the mass, if there are engines whose flow may change with a parameter or at the edge of a shadow.
 fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>> {
     forces.more.is_some_and(|m| m.burns()).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
@@ -429,6 +432,7 @@ fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
+    if timed(parameters) { return whole::follow(forces, parameters, start, state, &[from, to], steps, Some(wanted), output); }
     if let Some(all) = with_mass(forces, parameters) {
         return match parameters.len() {
             0..=2 => follow_with::<{ full_size(2) }>(forces, &all, start, state, [from, to], steps, wanted, output),
@@ -458,6 +462,10 @@ fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start:
 /// Follows an orbit from `start` to `end` and gives `output` the same as [`follow`], for as many parameters. If the dates are equal, the rates are zero.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, output: impl FnOnce(Epoch, Snapshot)) -> Result<(), Failure> {
+    if timed(parameters) {
+        let mut output = Some(output);
+        return whole::follow(forces, parameters, start, state, &[end], steps, None, |_, date, at| if let Some(output) = output.take() { output(date, at) });
+    }
     if let Some(all) = with_mass(forces, parameters) {
         return match parameters.len() {
             0..=2 => Course::<{ full_size(2) }>::new(forces, &all, start, state, steps).reach(end, output),

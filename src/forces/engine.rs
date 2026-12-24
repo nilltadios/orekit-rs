@@ -100,6 +100,9 @@ impl Engine {
         match self.detectors[0].measure { Measure::Between(from, to) if !self.between => Some([from, to]), _ => None }
     }
 
+    /// Burns between other dates; when to check for them stays as it is.
+    pub(crate) fn burn_between(&mut self, [from, to]: [Epoch; 2]) { if self.dates().is_some() { self.detectors[0].measure = Measure::Between(from, to); } }
+
     /// Accuracy of these dates (s).
     pub(crate) fn accuracy(&self) -> f64 { self.detectors[0].threshold }
 

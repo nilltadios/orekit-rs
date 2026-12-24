@@ -34,6 +34,8 @@ impl Cost {
 #[derive(Clone, Copy, Debug)]
 pub struct Burn {
     start: Epoch, stop: Epoch,
+    /// The same when it was made, by which Orekit always chooses when to check.
+    first: [Epoch; 2],
     /// Smallest distance between different dates among the two (s), or a large value.
     gap: f64,
     /// Thrust (N) and its direction in the satellite frame.
@@ -60,7 +62,7 @@ impl Burn {
         let unit = direction.normalize();
         let vector = unit.scale(thrust);
         let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
-        Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude, own: false }
+        Self { start, stop, first: [start, stop], gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude, own: false }
     }
 
     /// Thrust (N).
@@ -71,6 +73,12 @@ impl Burn {
         let vector = self.unit.scale(thrust);
         Self { thrust: vector.norm(), direction: if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() }, nominal: thrust, ..self }
     }
+
+    /// When it starts and stops.
+    pub(crate) fn dates(&self) -> [Epoch; 2] { [self.start, self.stop] }
+
+    /// The same between other dates. As in Orekit, a start or stop far from the first dates can be missed.
+    pub(crate) fn between(self, [start, stop]: [Epoch; 2]) -> Self { Self { start, stop, ..self } }
 
     /// Rate of change of the mass (kg/s).
     pub(super) fn flow(&self) -> f64 { self.flow }
@@ -84,9 +92,9 @@ impl Burn {
     /// How long to go without checking for a start or stop.
     fn max_check(&self, date: Epoch, forward: bool) -> f64 {
         let next = if forward {
-            [self.start, self.stop].into_iter().find(|&d| date < d).map(|d| d.since(date))
+            self.first.into_iter().find(|&d| date < d).map(|d| d.since(date))
         } else {
-            [self.stop, self.start].into_iter().find(|&d| date > d).map(|d| date.since(d))
+            self.first.into_iter().rev().find(|&d| date > d).map(|d| date.since(d))
         };
         next.unwrap_or(f64::INFINITY).abs() + self.gap / 2.0
     }

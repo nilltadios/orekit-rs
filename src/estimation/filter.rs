@@ -1,5 +1,6 @@
 //! Extended Kalman filter, as `KalmanEstimator`.
 use super::smoother::{unscaled, Predicted, Step};
+use super::timings::Timings;
 use super::{rounded, Guess, Model, Noise, Observation, Unfit};
 use crate::covariance::Place;
 use crate::math::matrix::{by_transposed, dot, dot_by_four, identity, product, solve, transposed};
@@ -21,6 +22,7 @@ pub struct Filter<'a> {
     pub(super) point: Vec<f64>, pub(super) covariance: Matrix, pub(super) noise: Noise<'a>,
     pub(super) count: usize,
     pub(super) steps: Option<Vec<Step>>,
+    timings: Timings,
 }
 
 /// What a filter makes of a measurement.
@@ -38,7 +40,7 @@ impl<'a> Filter<'a> {
     pub fn new(model: &'a Model<'a>, date: Epoch, state: State, covariance: &[Vec<f64>], noise: Noise<'a>) -> Self {
         let unknowns = model.unknowns(&state);
         let covariance = scaled(covariance, &unknowns);
-        Self { model, date, state, parameters: unknowns[6..].iter().map(|u| u.at(u.start)).collect(), point: unknowns.iter().map(|u| u.start).collect(), unknowns, covariance, noise, count: 0, steps: None }
+        Self { model, date, state, parameters: unknowns[6..].iter().map(|u| u.at(u.start)).collect(), point: unknowns.iter().map(|u| u.start).collect(), unknowns, covariance, noise, count: 0, steps: None, timings: Timings::new(model.forces, model.parameters) }
     }
 
     pub fn date(&self) -> Epoch { self.date }
@@ -60,7 +62,7 @@ impl<'a> Filter<'a> {
     /// Goes on to the date of a measurement and corrects the orbit and the parameters by it. After an error, the filter is as before.
     pub fn update(&mut self, o: &Observation) -> Result<Filtered, Unfit> {
         let model = self.model;
-        let changed = model.changed(&self.parameters);
+        let changed = model.changed(&self.parameters, &self.timings);
         let (coefficients, forces, others) = (model.parameters, model.forces(&changed), &self.parameters[model.parameters.len()..]);
         let width = o.quantity.width();
         // how the errors of the unknowns grow, and what the measurement tells about them
@@ -101,13 +103,15 @@ impl<'a> Filter<'a> {
             self.point[i] = 0.0;
         }
         let known = 6 + coefficients.len();
-        let mut values = Vec::with_capacity(self.point.len());
+        let (mut values, mut first) = (Vec::with_capacity(self.point.len()), Vec::with_capacity(self.point.len()));
         for (i, ((x, u), c)) in self.point.iter_mut().zip(&self.unknowns).zip(change).enumerate() {
             let moved = *x + c;
+            first.push(u.at(moved));
             *x = rounded(moved, u);
             // Orekit rounds once more when it makes a propagator
             values.push(u.at(if i < known { *x } else { moved }));
         }
+        for tried in [&first, &values] { self.timings.set(coefficients, &tried[6..]); }
         state[..6].copy_from_slice(&values[..6]);
         self.parameters = values.split_off(6);
         self.covariance = covariance;

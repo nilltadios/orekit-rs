@@ -1,4 +1,5 @@
 //! Batch least squares, as `BatchLSEstimator`.
+use super::timings::Timings;
 use super::{rounded, Estimate, Guess, Model, Observation, Unfit};
 use crate::math::levenberg_marquardt::{minimize, Rule, Sample};
 use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve, Matrix6};
@@ -37,7 +38,7 @@ const SINGULAR: f64 = 1e-11;
 
 /// Finds the orbit in GCRF that fits the observations best, starting from a first guess.
 pub fn fit(model: &Model, start: Epoch, guess: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
-    search(model, start, guess, observations, method, limits)
+    search(Numerical { model, timings: Timings::new(model.forces, model.parameters) }, start, guess, observations, method, limits)
 }
 
 /// How to propagate orbits past the observations.
@@ -46,6 +47,8 @@ pub(super) trait Way {
     fn unknowns(&self, guess: &State) -> Vec<Guess>;
     /// How many parameters of the forces are to be found.
     fn coefficients(&self) -> usize;
+    /// Notes that these parameters of the forces are tried, before they are rounded for the propagation.
+    fn try_first(&mut self, _coefficients: &[f64]) {}
     /// Goes from `start` to the first of the `ends` and then to the other, and shows the satellite at each of the `dates`.
     fn follow(&mut self, state: &State, coefficients: &[f64], start: Epoch, ends: [Epoch; 2], dates: &[Epoch], see: &mut dyn FnMut(usize, &dyn Sight)) -> Result<(), Failure>;
 }
@@ -67,13 +70,19 @@ impl Sight for Seen<'_> {
     fn change(&self, c: usize) -> [[f64; 6]; 2] { if c < 6 { self.changes.map(|m| m.map(|row| row[c])) } else { [self.at.tangent.column(c - 6), self.at.tangent_slope.column(c - 6)] } }
 }
 
-impl Way for &Model<'_> {
-    fn unknowns(&self, guess: &State) -> Vec<Guess> { Model::unknowns(self, guess) }
-    fn coefficients(&self) -> usize { self.parameters.len() }
+/// By numerical propagation.
+struct Numerical<'a> { model: &'a Model<'a>, timings: Timings }
+
+impl Way for Numerical<'_> {
+    fn unknowns(&self, guess: &State) -> Vec<Guess> { self.model.unknowns(guess) }
+    fn coefficients(&self) -> usize { self.model.parameters.len() }
+    fn try_first(&mut self, coefficients: &[f64]) { self.timings.set(self.model.parameters, coefficients); }
     fn follow(&mut self, state: &State, coefficients: &[f64], start: Epoch, ends: [Epoch; 2], dates: &[Epoch], see: &mut dyn FnMut(usize, &dyn Sight)) -> Result<(), Failure> {
-        let changed = self.changed(coefficients);
-        follow(&self.forces(&changed), self.parameters, start, state, ends, &self.steps(state), dates,
-            |k, date, at| see(k, &Seen { model: self, date, changes: [at.tangent.matrix(), at.tangent_slope.matrix()], at }))
+        self.timings.set(self.model.parameters, coefficients);
+        let model = self.model;
+        let changed = model.changed(coefficients, &self.timings);
+        follow(&model.forces(&changed), model.parameters, start, state, ends, &model.steps(state), dates,
+            |k, date, at| see(k, &Seen { model, date, changes: [at.tangent.matrix(), at.tangent_slope.matrix()], at }))
     }
 }
 
@@ -128,6 +137,9 @@ impl<W: Way> Batch<'_, W> {
     fn evaluate(&mut self, iteration: usize, scaled: &[f64]) -> Result<Evaluation, Unfit> {
         // Orekit turns scaled values into real ones, back, and once more
         let point: Vec<f64> = scaled.iter().zip(&self.unknowns).map(|(p, u)| rounded(*p, u)).collect();
+        let coefficients = 6..6 + self.way.coefficients();
+        let first: Vec<f64> = scaled[coefficients.clone()].iter().zip(&self.unknowns[coefficients]).map(|(p, u)| u.at(*p)).collect();
+        self.way.try_first(&first);
         let values = self.values(&point);
 
         // the orbit is wanted when the signals were at the satellite, as far as that is known
@@ -237,6 +249,29 @@ mod tests {
             let covariance = fit.covariance.unwrap();
             assert!((0..6).all(|i| covariance[i][i] > 0.0));
         }
+    }
+
+    #[test]
+    fn finds_when_a_burn_starts_and_stops() {
+        use crate::attitude::Attitude;
+        use crate::events::Limit;
+        use crate::math::Rotation;
+        use crate::propagation::{Burn, Burner, Cost, Maneuvers, Parameter};
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let (earth, start) = (Earth { utc, eop: Eop::EMPTY }, Epoch::J2000);
+        let plan = |from: f64, to: f64| Maneuvers { burns: vec![Burn::new(start.shifted(from), to - from, 100.0, 300.0, Vector3::new(1.0, 1.0, 0.0), Cost::Norm, Attitude::Fixed(Rotation::IDENTITY))], impulses: vec![], earth: &earth };
+        let (planned, real) = (plan(1000.0, 1200.0), plan(1003.0, 1198.0));
+        let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
+        let observations: Vec<Observation> = (1..30).map(|i| {
+            let date = start.shifted(150.0 * i as f64);
+            let state = propagate(&Forces { mu: MU, maneuvers: Some(&real), ..Forces::default() }, Variables::Cartesian, start, &TRUE, date, &steps, &[], |_, _| {}).unwrap().y;
+            Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
+        }).collect();
+        let parameters = [Limit::Start, Limit::Stop].map(|limit| Parameter::Timing(Burner::Burn(0), limit));
+        let forces = Forces { mu: MU, maneuvers: Some(&planned), ..Forces::default() };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, parameters: &parameters, others: &[] };
+        let found = fit(&model, start, &TRUE, &observations, Method::GaussNewton, Limits { threshold: 1e-6, iterations: 20, evaluations: 30 }).unwrap();
+        for (x, real) in found.parameters.iter().zip([3.0, -2.0]) { assert!((x - real).abs() < 1e-3, "{:?}", found.parameters); }
     }
 
     #[test]

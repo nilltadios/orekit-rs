@@ -65,13 +65,13 @@ public final class BurnPartialsParity {
     private static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases, long series) {
         long[] seeds = new SplittableRandom(700 + set.ordinal() + 10 * series).longs(cases).toArray();
         // values and differences of: states, matrices with and without the mass, parameters, dates of burns
-        long[] bad = new long[5], all = new long[5], how = new long[8];
+        long[] bad = new long[5], all = new long[5], how = new long[9];
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             CartesianOrbit o = PropagationParity.orbit(r, start, field.getMu());
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
-            double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 2e4), startMass = uniform(r, 100, 2000);
+            double length = r.nextInt(30) == 0 ? 0 : (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 2e4), startMass = uniform(r, 100, 2000);
             AbsoluteDate end = start.shiftedBy(length);
             Around around = new Around(o, start, length);
             boolean mass = i % 2 == 0, many = i % 8 < 2, usual = r.nextInt(3) == 0, files = !usual || r.nextBoolean();
@@ -83,7 +83,9 @@ public final class BurnPartialsParity {
             p.setOrbitParamsType(set);
             p.setPositionAngleType(angle);
             p.setAttitudeProvider(law);
-            p.setInitialState(new SpacecraftState(o, law.getAttitude(o, start, GCRF)).withMass(startMass));
+            // Orekit converts derivatives by the type of the orbit that it returns: without a step, that is the one given
+            Orbit first = length == 0 ? set.convertType(o) : o;
+            p.setInitialState(new SpacecraftState(first, law.getAttitude(first, start, GCRF)).withMass(startMass));
             if (usual) {
                 p.addForceModel(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(job.area(), job.reflection())));
                 p.addForceModel(new DragForce(files ? new NRLMSISE00(weather, sun, earth) : new HarrisPriester(sun, earth), new IsotropicDragBuilder(job.dragArea()).addDragCoeff(job.dragCoefficient()).build()));
@@ -117,11 +119,11 @@ public final class BurnPartialsParity {
             }
             List<Engine> burns = new ArrayList<>();
             List<AbsoluteDate> edges = new ArrayList<>();
-            AbsoluteDate last = null;
+            AbsoluteDate latest = null;
             for (int k = 0, n = i % 4 == 3 ? 0 : 1 + r.nextInt(3); k < n; k++) {
                 String place = r.nextInt(3) == 0 ? "inside" : ManeuverParity.PLACES[r.nextInt(ManeuverParity.PLACES.length)], name = "burn " + k;
-                AbsoluteDate[] s = ManeuverParity.span(place, r, start, length, last);
-                last = s[1];
+                AbsoluteDate[] s = ManeuverParity.span(place, r, start, length, latest);
+                latest = s[1];
                 AbsoluteDate from = s[0].isBeforeOrEqualTo(s[1]) ? s[0] : s[1], to = from == s[0] ? s[1] : s[0];
                 double duration = to.durationFrom(from), thrust = r.nextInt(20) == 0 ? 0 : Math.pow(10, 4 * r.nextDouble() - 1.5), isp = 200 + 3000 * r.nextDouble();
                 if (place.equals("negative duration")) { from = to; duration = -duration; }
@@ -167,11 +169,11 @@ public final class BurnPartialsParity {
             String reason = "";
             try {
                 select(p.getAllForceModels(), chosen);
-                RealMatrix first = null;
-                if (matrix != null) { first = MatrixUtils.createRealMatrix(dim, dim); for (int j = 0; j < matrix.length; j++) first.setEntry(j / dim, j % dim, matrix[j]); }
+                RealMatrix from = null;
+                if (matrix != null) { from = MatrixUtils.createRealMatrix(dim, dim); for (int j = 0; j < matrix.length; j++) from.setEntry(j / dim, j % dim, matrix[j]); }
                 DoubleArrayDictionary given = null;
                 if (columns != null) { given = new DoubleArrayDictionary(); for (int k = 0; k < chosen.size(); k++) given.put(chosen.get(k), Arrays.copyOfRange(columns, dim * k, dim * (k + 1))); }
-                MatricesHarvester h = p.setupMatricesComputation("stm", first, given);
+                MatricesHarvester h = p.setupMatricesComputation("stm", from, given);
                 java.util.function.Function<SpacecraftState, double[]> values = s -> {
                     double[] v = new double[7 + size];
                     System.arraycopy(ManeuverParity.result(s), 0, v, 0, 7);
@@ -185,10 +187,16 @@ public final class BurnPartialsParity {
                 };
                 // not from an ephemeris, which has wrong derivatives by the dates of burns (NEW-1 in docs/UPSTREAM-FINDINGS.md); where steps meet, what counts is the state after an event
                 p.getMultiplexer().add(steps -> {
-                    AbsoluteDate from = steps.getPreviousState().getDate(), to = steps.getCurrentState().getDate();
-                    for (int k = 0; k < SAMPLES; k++) if ((at[k] - from.durationFrom(start)) * length >= 0 && (to.durationFrom(start) - at[k]) * length >= 0) want[k + 1] = values.apply(steps.getInterpolatedState(dates.get(k)));
+                    AbsoluteDate before = steps.getPreviousState().getDate(), to = steps.getCurrentState().getDate();
+                    for (int k = 0; k < SAMPLES; k++) if ((at[k] - before.durationFrom(start)) * length >= 0 && (to.durationFrom(start) - at[k]) * length >= 0) want[k + 1] = values.apply(steps.getInterpolatedState(dates.get(k)));
                 });
-                want[0] = values.apply(p.propagate(end));
+                SpacecraftState last = p.propagate(end);
+                want[0] = values.apply(last);
+                if (length == 0) {
+                    // the very orbit that was given, and Rust was given the position and velocity that it was made from
+                    if (last.getOrbit() != first) throw new IllegalStateException("another orbit without a step");
+                    System.arraycopy(PropagationParity.values(o.getPVCoordinates()), 0, want[0], 0, 6);
+                }
             } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | MathRuntimeException e) {
                 if (ONE >= 0) e.printStackTrace(System.out);
                 reason = " (" + e.getMessage() + ")";
@@ -200,9 +208,10 @@ public final class BurnPartialsParity {
             try { got = RustPartials.runFrom(ctx, settings, List.of(job), List.of(burns.stream().map(Engine::rust).toList()), dates, chosen.stream().map(names.ids::get).toList(),
                 new RustPartials.Start(mass, matrix == null ? null : new double[][] {matrix}, columns == null ? null : new double[][] {columns})); } catch (IllegalArgumentException e) { throw new IllegalStateException("case " + i + " " + kinds + " " + chosen + " " + law.getClass() + forces.stream().map(Both::name).toList(), e); }
             long[] wrong = new long[5], count = new long[5];
-            int first = -1;
+            int wrongest = -1;
             long moved = 0;
-            for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7 + size; j++) {
+            // without time to pass Orekit takes no step that could have samples
+            for (int k = 0; k <= SAMPLES && (length != 0 || k == 0 || want[k] != null); k++) for (int j = 0; j < 7 + size; j++) {
                 double value = j >= 7 ? got.tangents()[0][k][j - 7] : k == 0 ? got.states().last()[0][j] : got.states().sampled()[0][k - 1][j];
                 boolean column = j >= 7 + dim * dim, date = column && timed.contains(chosen.get((j - 7) / dim - dim));
                 int part = j < 7 ? 0 : date ? 4 : column ? 3 : mass ? 1 : 2;
@@ -210,7 +219,7 @@ public final class BurnPartialsParity {
                 if (date && k == 0 && want[k][j] != 0 && !Double.isNaN(want[k][j])) moved++;
                 if (PartialsParity.differ(want[k][j], value)) {
                     wrong[part]++;
-                    if (first < 0) first = j;
+                    if (wrongest < 0) wrongest = j;
                     if (ONE >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, column ? " " + chosen.get((j - 7) / dim - dim) : "", want[k][j], value);
                 }
             }
@@ -222,14 +231,15 @@ public final class BurnPartialsParity {
                 if (moved > 0) how[4]++;
                 if (matrix != null || columns != null) how[5]++;
                 if (!timed.isEmpty()) how[7]++;
-                if (first >= 0 && how[6]++ < Integer.getInteger("show", 4)) System.out.printf("     case %d, %s %s, %s: %.3f s%s%s, parameters %s, start %s %s: %s differ, first %d, got %s want %s%s%n", i, kinds, forces.stream().map(Both::name).toList(), shape(law), length,
-                    usual ? ", usual forces" : "", mass ? ", mass" : "", chosen, matrix != null, columns != null, timed.stream().filter(t -> { int c = 7 + dim * (dim + chosen.indexOf(t)); return IntStream.range(0, SAMPLES + 1).anyMatch(k -> IntStream.range(c, c + dim).anyMatch(j -> PartialsParity.differ(want[k][j], got.tangents()[0][k][j - 7]))); }).toList() + Arrays.toString(wrong), first, got.states().last()[0][0], want[0][0], reason);
+                if (length == 0) how[8]++;
+                if (wrongest >= 0 && how[6]++ < Integer.getInteger("show", 4)) System.out.printf("     case %d, %s %s, %s: %.3f s%s%s, parameters %s, start %s %s: %s differ, first %d, got %s want %s%s%n", i, kinds, forces.stream().map(Both::name).toList(), shape(law), length,
+                    usual ? ", usual forces" : "", mass ? ", mass" : "", chosen, matrix != null, columns != null, timed.stream().filter(t -> { int c = 7 + dim * (dim + chosen.indexOf(t)); return IntStream.range(0, SAMPLES + 1).anyMatch(k -> want[k] != null && IntStream.range(c, c + dim).anyMatch(j -> PartialsParity.differ(want[k][j], got.tangents()[0][k][j - 7]))); }).toList() + Arrays.toString(wrong), wrongest, got.states().last()[0][0], want[0][0], reason);
             }
         });
         String[] what = {"states", "matrices with the mass", "matrices without", "parameters", "dates and durations of burns"};
         for (int k = 0; k < 5; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, cases), bad[k], all[k],
-            k > 0 ? "" : String.format(" (%d fail in Orekit, %d for dates that it refuses together, %d with more than 16 parameters, %d with the change of the density by formulas, %d start from other derivatives; %d of %d have derivatives by dates that are not zero)",
-                how[0], how[1], how[2], how[3], how[5], how[4], how[7]));
+            k > 0 ? "" : String.format(" (%d fail in Orekit, %d for dates that it refuses together, %d with more than 16 parameters, %d with the change of the density by formulas, %d start from other derivatives, %d end where they start; %d of %d have derivatives by dates that are not zero)",
+                how[0], how[1], how[2], how[3], how[5], how[8], how[4], how[7]));
     }
 
     public static void main(String[] args) throws Exception {
