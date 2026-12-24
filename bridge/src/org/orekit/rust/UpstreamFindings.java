@@ -1809,30 +1809,30 @@ public final class UpstreamFindings {
         Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources"), data = folder.resolve("regular-data"), days = data.resolve("Earth-orientation-parameters");
         List<String> lines = Files.readAllLines(folder.resolve("gnss/clock/part-1.clk"));
         var clocks = Stream.of(lines.subList(0, lines.size() - 30), lines).map(l -> GnssFilesParity.Clocks.java(String.join("\n", l) + "\n")).toList();
-        System.out.println("NEW-12 lines of part-1.clk without the last 30: " + clocks.get(0).getTotalNumberOfDataLines() + ", with them: " + clocks.get(1).getTotalNumberOfDataLines()
+        System.out.println("F220 lines of part-1.clk without the last 30: " + clocks.get(0).getTotalNumberOfDataLines() + ", with them: " + clocks.get(1).getTotalNumberOfDataLines()
             + ", of both files joined: " + org.orekit.files.rinex.clock.RinexClock.splice(clocks, 1e6).getTotalNumberOfDataLines());
         Map<String, byte[]> files = new LinkedHashMap<>(Map.of("UTC-TAI.history", Files.readAllBytes(data.resolve("UTC-TAI.history"))));
         byte[] xml = Files.readAllBytes(days.resolve("yearly/finals2000A.2002.xml"));
         for (String name : List.of("finals2000A.2002.xml", ":finals2000A.2002.xml")) {
             Map<String, byte[]> one = new LinkedHashMap<>(files);
             one.put(name, xml);
-            System.out.println("NEW-13 days in " + name + ": " + attempt(() -> history(one).getEntries().size()));
+            System.out.println("F221 days in " + name + ": " + attempt(() -> history(one).getEntries().size()));
         }
         for (String year : List.of("03", "04", "05")) files.put("eopc04_08_IAU2000." + year, Files.readAllBytes(days.resolve("yearly/eopc04_08_IAU2000." + year)));
         String bulletin = "bulletinb_IAU2000-216.txt";
         byte[] all = Files.readAllBytes(days.resolve("monthly/" + bulletin));
         for (int size : new int[] {all.length, all.length / 4}) {
             files.put(bulletin, Arrays.copyOf(all, size));
-            System.out.println("NEW-14 last day with C04 files of 2003 to 2005 and " + size + " bytes of " + bulletin + ": " + attempt(() -> history(files).getEndDate().toString()));
+            System.out.println("F222 last day with C04 files of 2003 to 2005 and " + size + " bytes of " + bulletin + ": " + attempt(() -> history(files).getEndDate().toString()));
         }
         Map<String, byte[]> versions = new LinkedHashMap<>(files);
         versions.put(bulletin, all);
         for (String line : List.of("bulletinb ---------- ---------- ITRF-2005\n", "bulletinb ---------- ---------- ITRF-2088\n")) {
             versions.put("itrf-versions.conf", line.getBytes(StandardCharsets.US_ASCII));
-            System.out.print("NEW-14 last day with the whole bulletin and " + line.strip() + " in itrf-versions.conf: " + attempt(() -> history(versions).getEndDate().toString()) + "\n");
+            System.out.print("F222 last day with the whole bulletin and " + line.strip() + " in itrf-versions.conf: " + attempt(() -> history(versions).getEndDate().toString()) + "\n");
         }
         files.keySet().removeIf(name -> name.startsWith("eopc04"));
-        System.out.println("NEW-14 the latter without the C04 files: " + attempt(() -> history(files).getEndDate().toString()));
+        System.out.println("F222 the latter without the C04 files: " + attempt(() -> history(files).getEndDate().toString()));
     }
 
     static String iirv(org.orekit.files.iirv.IIRVMessage message) throws Exception {
