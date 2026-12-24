@@ -60,8 +60,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreeManeuver ]] && cases=600
   [[ $test == FreeForce ]] && cases=120
   # a second body in front of the first one that already hides part of the Sun, seen from another frame
-  # or a first trial step that ends in a body
-  [[ $test == FreeForce && ($3 =~ \&to|body\.into || $2 =~ work\.inside) ]] && cases="400 4 sunlight-with-other-bodies"
+  [[ $test == FreeForce && $3 =~ \&to|body\.into ]] && cases="400 4 sunlight-with-other-bodies"
+  # or a body that is touched only between the points of a step
+  [[ $test == FreeForce && $2 =~ work\.inside ]] && cases="100 0 sunlight-with-other-bodies"
   # a start exactly on a node that switches an engine
   [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
   # a first trial step that ends inside the Earth, and a point of an arc at which the satellite moves straight away from the centre

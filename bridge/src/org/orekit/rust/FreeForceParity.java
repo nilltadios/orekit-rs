@@ -6,10 +6,12 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.*;
 import java.util.stream.*;
 import org.orekit.attitudes.AttitudeProvider;
+import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.drag.DragForce;
 import org.orekit.forces.maneuvers.Maneuver;
 import org.orekit.forces.maneuvers.trigger.IntervalEventTrigger;
+import org.orekit.forces.radiation.SolarRadiationPressure;
 import org.orekit.orbits.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.StopOnEvent;
@@ -62,6 +64,21 @@ public final class FreeForceParity {
             new Maneuver(null, new IntervalEventTrigger<>(detector), push.java()));
     }
 
+    /** When a step goes through a body only at one of the points that the integrator looks at for values inside the step, as a part of the step. */
+    private static final double WITHIN = 7.0 / 9;
+
+    /** Sunlight with a sphere around the Moon, into which the satellite dips there for a moment, too short for all other points of the step. */
+    static ForceParity.Both dip(SplittableRandom r, Trip t) {
+        PVCoordinates pv = t.job().pv();
+        double seconds = 0.04, closest = pv.shiftedBy(WITHIN * t.job().end().durationFrom(t.job().start())).getPosition().getNorm();
+        double size = closest + Math.pow(seconds * pv.getVelocity().getNorm(), 2) / (2 * closest);
+        var craft = ForceParity.craft(r);
+        var java = new SolarRadiationPressure(149597870000.0, 4.56e-6, CelestialBodyFactory.getSun(), ForceParity.earth, craft.java());
+        java.addOccultingBody(CelestialBodyFactory.getMoon(), size);
+        return new ForceParity.Both("dipping into a body", Force.light(ForceParity.REFERENCE,
+            Shadow.limbs(List.of(Hiding.earth(ForceParity.RADIUS, ForceParity.FLATTENING), Hiding.sphere(RustEphemeris.Body.MOON, size))), Search.LIMBS, craft.rust()), java);
+    }
+
     /** @param alone whether nothing else acts for a short time, which shows every bit of the force */
     static Craft craft(World w, SplittableRandom r, int i, boolean alone) { return craft(w, r, i, alone, FreeManeuverParity.trip(w, r, i)); }
 
@@ -82,10 +99,12 @@ public final class FreeForceParity {
         List<Pull> pulls = !alone ? t.motion().pulls() : turns ? List.of(Pull.inertial(new BodyFrame(t.frame().rust().center(), Axes.ICRF))) : List.of();
         // Orekit looks for borders of shadows in short intervals, which takes minutes for longer motions
         double length = alone ? r.nextBoolean() ? 1 : -1 : Math.clamp(j.end().durationFrom(j.start()), -2e5, 2e5);
+        boolean dips = alone && !turns && i % 4 == 1 && first.equals("sunlight with other bodies") && r.nextInt(3) == 0;
+        PVCoordinates begin = dips ? new PVCoordinates(j.pv().getPosition().subtract(j.pv().getVelocity().scalarMultiply(WITHIN * length)), j.pv().getVelocity()) : j.pv();
         var s = t.set();
         var set = new RustPropagation.Settings(alone ? null : s.gravity(), s.ephemeris(), alone ? Set.of() : s.bodies(), false, ForceParity.rustWeather, 4, s.mu(), s.radius(), s.flattening(), s.minStep(), s.maxStep(), false, 1);
         t = new Trip(t.frame(), new Motion(t.motion().frame(), alone ? Double.NaN : t.motion().central(), alone ? null : t.motion().stop(), pulls), others, t.system(), set,
-            new RustPropagation.Job(j.start(), j.pv(), j.mass(), j.tolerances(), j.start().shiftedBy(length), alone ? 0 : j.area(), j.reflection(), 0, 0));
+            new RustPropagation.Job(j.start(), begin, j.mass(), j.tolerances(), j.start().shiftedBy(length), alone ? 0 : j.area(), j.reflection(), 0, 0));
         Pair laws = FreeManeuverParity.laws(w, r, t);
         AttitudeProvider common = FreeManeuverParity.common(w, r, t, laws);
 
@@ -93,7 +112,7 @@ public final class FreeForceParity {
         List<String> kinds = new ArrayList<>(List.of(first));
         if (!alone) for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), possible.get(r.nextInt(possible.size())));
         Trip moved = t;
-        List<ForceParity.Both> forces = IntStream.range(0, kinds.size()).mapToObj(k -> node && kinds.get(k).equals(first) ? onNode(r, moved) : ForceParity.draw(kinds.get(k), r, place)).toList();
+        List<ForceParity.Both> forces = IntStream.range(0, kinds.size()).mapToObj(k -> dips ? dip(r, moved) : node && kinds.get(k).equals(first) ? onNode(r, moved) : ForceParity.draw(kinds.get(k), r, place)).toList();
         for (var f : forces) others.add(f.java());
         List<FreeManeuverParity.Both> maneuvers = alone || r.nextInt(3) > 0 ? List.of() : FreeManeuverParity.draw(w, r, i, t, laws, common, 500);
         for (var m : maneuvers) if (m.burn() != null) others.add(m.burn());
