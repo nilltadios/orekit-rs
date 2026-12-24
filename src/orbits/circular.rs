@@ -17,7 +17,7 @@ impl Circular {
     }
 
     /// The equinoctial elements without their longitude argument. NaN for retrograde equatorial orbits, as in Orekit.
-    fn equinoctial(&self, (s, c): (f64, f64)) -> Equinoctial {
+    pub(super) fn equinoctial(&self, (s, c): (f64, f64)) -> Equinoctial {
         let Self { a, ex, ey, i, .. } = *self;
         let t = if (i - PI).abs() < 1.0e-10 { f64::NAN } else { tan(i / 2.0) };
         Equinoctial { a, ex: ex * c - ey * s, ey: ey * c + ex * s, hx: c * t, hy: s * t, longitude: f64::NAN, kind: Anomaly::Eccentric }

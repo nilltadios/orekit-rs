@@ -4,10 +4,12 @@ pub(crate) mod cartesian;
 mod circular;
 mod equinoctial;
 mod keplerian_partials;
-pub(crate) mod smooth;
 pub mod walker;
+mod orbit;
+pub(crate) mod smooth;
 pub use circular::Circular;
 pub use equinoctial::Equinoctial;
+pub use orbit::Orbit;
 
 use crate::math::fast::{self, asinh, atan, atan2, cbrt, normalize_angle, sin, sin_cos, sinh, tanh};
 use crate::math::lanes::{sum_of_products, Lanes};

@@ -45,6 +45,7 @@ F176 to F178 are about tiles on the ground: the port copies F177, gives for F176
 an error after 4 million nodes.
 NEW-1 to NEW-6 are about state transition matrices of orbit models: the port copies NEW-2 to NEW-6, and always starts from the identity (NEW-1).
 NEW-7 is about collisions: the port needs both orbits in one inertial frame.
+NEW-8 and NEW-9 are about changes of the state in analytical propagators: the port copies them.
 
 ## Affects results
 
@@ -77,6 +78,15 @@ The derivatives by the other corrections of the orbit are formed in the same way
 makes the axes of the encounter from the coordinates of the second orbit in its own frame and uses them with those of the first. For one encounter, with the first orbit and
 all covariances the same, Patera's method gives 3.593369e-3 with the second orbit in GCRF, 3.593249e-3 in TOD at J2000.0 and 3.602485e-3 in the ecliptic frame; the
 distance in the plane is 22.2316, 22.2317 and 21.6943 m, and the encounter lasts 0.146710, 0.146716 and 0.147484 s.
+
+**NEW-8. `TLEPropagator` ignores a new state except for its mass.** With `resetInitialState` and a state that is 100 m/s faster, the velocity at that date and the
+position 3,000 s later do not change at all, and the mass does. An `ImpulseManeuver` of 100 m/s burns 33.4 kg of 1,000 kg and changes nothing else. There is no
+error. `resetInitialState` and `resetIntermediateState` build the elements by `TLEFactory.createFromDrivers` from the template, without the state.
+
+**NEW-9. After a change of the state, `GNSSPropagator` puts a satellite at the wrong place.** When a GPS satellite gets the state that it already has, 60 s after the
+reference date of its message, it is then 235 km away from there, and 13,848 km for 3,600 s. It comes to the place of the new state at the reference date.
+`buildOrbitalElements` finds elements for the date of the state, but `toField` keeps the time of ephemeris of the message. Besides, `resetIntermediateState`
+changes the orbit and the mass for all dates, also those on the other side of the change.
 
 **F163. The length of a line of constant azimuth is wrong by up to 0.3 %.** From (10 N, 0 E) to (40 N, 60 E) on the WGS84 ellipsoid
 `LoxodromeArc.getDistance()` gives 6811.0 km, while integrating dφ M(φ) / cos(azimuth) gives 6820.9 km, and the point at that distance along

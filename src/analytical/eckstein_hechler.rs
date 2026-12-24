@@ -30,7 +30,7 @@ impl Circular {
         Ok([self.a, self.ex * c - self.ey * s, self.ey * c + self.ex * s, hx, hy, self.true_latitude()? + self.node])
     }
 
-    fn mean_latitude(&self) -> f64 {
+    pub(super) fn mean_latitude(&self) -> f64 {
         let eccentric = match self.kind {
             Anomaly::Mean => return self.latitude,
             Anomaly::Eccentric => self.latitude,
@@ -172,14 +172,18 @@ impl EcksteinHechler {
 
     /// The model whose osculating elements at `start` are these.
     pub fn from_osculating(start: Epoch, orbit: Circular, field: &Zonal, search: Search) -> Result<Self, Rejected> {
+        Self::from_mean(start, Self::mean_of(start, orbit, orbit.equinoctial()?, field, search)?, field)
+    }
+
+    /// Mean elements for an osculating orbit, given as it is and as equinoctial elements with the true longitude argument.
+    pub(super) fn mean_of(start: Epoch, orbit: Circular, target: [f64; 6], field: &Zonal, search: Search) -> Result<Circular, Rejected> {
         if orbit.ex * orbit.ex + orbit.ey * orbit.ey >= 1.0 { return Err(Rejected::NotElliptic); }
         let theory = |mean| {
             let c = Self::from_mean(start, mean, field)?.osculating(0.0);
             if c.ex * c.ex + c.ey * c.ey >= 1.0 { return Err(Rejected::NotElliptic); }
             c.equinoctial()
         };
-        let mean = mean_elements(orbit, orbit.equinoctial()?, field.radius, search, theory, Circular::from_equinoctial)?;
-        Self::from_mean(start, mean, field)
+        mean_elements(orbit, target, field.radius, search, theory, Circular::from_equinoctial)
     }
 
     /// Mean elements at the start.

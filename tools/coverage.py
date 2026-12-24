@@ -25,10 +25,10 @@ propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations 
   NumericalPropagationHarvester=.6 NumericalGradientConverter
 propagation: AbstractMatricesHarvester=.5
 propagation/covariance: StateCovariance=.6 StateCovarianceMatrixProvider=.6
-propagation/analytical: KeplerianPropagator=.5 BrouwerLyddanePropagator=.7 EcksteinHechlerPropagator=.7 AbstractAnalyticalPropagator=.4
+propagation/analytical: KeplerianPropagator=.8 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.5
   AbstractAnalyticalMatricesHarvester=.6 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5
   KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
-propagation/analytical/tle: TLE=.5 TLEPropagator=.6 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
+propagation/analytical/tle: TLE=.5 TLEPropagator=.7 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
 attitudes: FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6
   AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.6 AbstractSwitchingAttitudeProvider=.4 FixedFrameBuilder=.5
@@ -138,7 +138,7 @@ files/iirv/terms/base: DoubleValuedIIRVTerm IIRVVectorTerm=.8 LongValuedIIRVTerm
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
 files/stk: STKEphemerisFile=.5 STKEphemerisFileParser=.8
 files/general: EphemerisSegmentPropagator=.5
-propagation/analytical/gnss: GNSSPropagator=.6 ClockCorrectionsProvider SBASPropagator=.6 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
+propagation/analytical/gnss: GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.6 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
   BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
   GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.5 NonKeplerianDriversFactory=.5 FieldGnssOrbitalElements=.3 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5

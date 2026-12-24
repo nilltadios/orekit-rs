@@ -54,7 +54,7 @@ pub fn by_elements(message: &Broadcast, frame: Inertial, earth: &Earth) -> Rows<
 
 impl Inertial {
     /// The way from GCRF.
-    fn below_gcrf(self) -> Option<Spin> {
+    pub(super) fn below_gcrf(self) -> Option<Spin> {
         match self { Self::Gcrf => None, Self::Eme2000 => Some(Spin { rotation: gcrf_to_eme2000(), rate: Vector3::ZERO }) }
     }
 
@@ -66,19 +66,22 @@ impl Inertial {
 }
 
 /// The Earth-fixed frame stopped at the reference date.
-struct Frozen { from_inertial: Spin, from_earth: Spin }
+pub(super) struct Frozen { pub from_inertial: Spin, pub from_earth: Spin }
 
 impl Frozen {
     /// `down` leads from GCRF to the inertial frame, of which this frame is a child.
-    fn new(to_earth: Spin, down: Option<Spin>) -> Self {
+    pub fn new(to_earth: Spin, down: Option<Spin>) -> Self { Self::apart(to_earth, to_earth, down) }
+
+    /// The same if the way from the Earth-fixed frame is wanted for another date, to which `later` leads.
+    pub fn apart(to_earth: Spin, later: Spin, down: Option<Spin>) -> Self {
         let there = down.map_or(to_earth, |down| down.inverse().then(&to_earth));
         let from_inertial = Spin { rotation: there.rotation, rate: Vector3::ZERO };
-        Self { from_inertial, from_earth: to_earth.inverse().then(&down.map_or(from_inertial, |down| down.then(&from_inertial))) }
+        Self { from_inertial, from_earth: later.inverse().then(&down.map_or(from_inertial, |down| down.then(&from_inertial))) }
     }
 }
 
 impl Broadcast {
-    fn corrections<T>(&self, new: impl Fn(usize, f64) -> T) -> Corrections<T> {
+    pub(super) fn corrections<T>(&self, new: impl Fn(usize, f64) -> T) -> Corrections<T> {
         let ([a, i, node], [dn, dn_rate], [[uc, us], [rc, rs], [ic, is]]) = (self.rates, self.motion, self.harmonics);
         let values = [self.toe.seconds, a, dn, dn_rate, i, node, uc, us, rc, rs, ic, is];
         from_fn(|k| new(k, values[k]))
@@ -86,9 +89,14 @@ impl Broadcast {
 }
 
 /// Earth-fixed position and velocity, as in [`super::orbit`], from the elements in the order of the message.
-fn fixed<T: moving::Base>(message: &Broadcast, [a, e, i, perigee, node, mean]: [T; 6], parameters: &Corrections<T>, dt: f64) -> [[T; 3]; 2] {
+fn fixed<T: moving::Base>(message: &Broadcast, elements: [T; 6], parameters: &Corrections<T>, dt: f64) -> [[T; 3]; 2] {
+    fixed_by(message.system.mu(), message, elements, parameters, dt)
+}
+
+/// The same with another central attraction.
+pub(super) fn fixed_by<T: moving::Base>(mu: f64, message: &Broadcast, [a, e, i, perigee, node, mean]: [T; 6], parameters: &Corrections<T>, dt: f64) -> [[T; 3]; 2] {
     let [time, a_rate, dn, dn_rate, i_rate, node_rate, uc, us, rc, rs, ic, is] = *parameters;
-    let (mu, earth_rate) = (message.system.mu(), message.system.earth_rate());
+    let earth_rate = message.system.earth_rate();
     let t = Moving { v: T::constant(wrapped(dt, message.system.cycle())), d: T::ONE };
     let size = if a.value().is_sign_negative() { -a } else { a };
     let n = (t * (dn_rate * 0.5)).shift(dn).shift((size.inverse() * mu).sqrt().over(size));
@@ -107,7 +115,7 @@ fn fixed<T: moving::Base>(message: &Broadcast, [a, e, i, perigee, node, mean]: [
 }
 
 /// Position and velocity in another frame.
-fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]; 2] {
+pub(super) fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]; 2] {
     let q = spin.rotation;
     let apply = |[x, y, z]: [T; 3]| {
         let s = x * q.q1 + y * q.q2 + z * q.q3;

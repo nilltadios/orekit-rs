@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, and of the matrices of orbit models notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of tiles on the ground, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements, of orbit determination, of first orbits, of less common forces, of collisions, of mean elements, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, and of orbit models with changed states and their matrices notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -21,6 +21,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == TleMatrices ]] && cases=100
   [[ $test == GnssMatrices ]] && cases=6
   [[ $test == Covariance ]] && cases=60
+  [[ $test == StateChange ]] && cases=1000
   [[ $test == RelativeMotion ]] && cases=4000
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
@@ -654,4 +655,28 @@ try Covariance $m "(Own::Circular(c), Variables::Circular(kind)) => c.jacobian(k
 m=src/orbits/circular.rs
 try Covariance $m "let i = 2.0 * atan((q.hx * q.hx + q.hy * q.hy).sqrt());" "let i = 2.0 * atan(q.hx.hypot(q.hy)) * (1.0 + f64::EPSILON);"
 try Covariance $m "Self { longitude: c.angle(Anomaly::True) + c.node, kind: Anomaly::True," "Self { longitude: c.angle(Anomaly::Mean) + c.node, kind: Anomaly::Mean,"
+m=src/analytical/flight.rs
+try StateChange $m "partition_point(|l| l.0 <= date)" "partition_point(|l| l.0 < date)"
+try StateChange $m "is_none_or(|l| l.0 != date)" "is_some_and(|l| l.0 != date)"
+try StateChange $m "else if k == 0 { self.first = value; } else { self.later[k - 1].1 = value; }" "else { self.first = value; }"
+try StateChange $m "if forward { self.later[k].1 = value; }" "if forward { self.later[k].1 = value; self.later.truncate(k + 1); }"
+try StateChange $m "values[5] = orbit.angle(Anomaly::Mean)?.0; }" "values[5] = orbit.angle(Anomaly::Eccentric)?.0; }"
+try StateChange $m "Path::Kepler(date, mean_angle(orbit, *mu)" "Path::Kepler(date, mean_angle(orbit, orbit.mu)"
+try StateChange $m "Theory::Kepler(_) => Path::Kepler(date, *orbit)," "Theory::Kepler(mu) => Path::Kepler(date, mean_angle(orbit, *mu).ok_or(Rejected::NotElliptic)?),"
+try StateChange $m "BrouwerLyddane::from_osculating(date, k, orbit.mu, field" "BrouwerLyddane::from_osculating(date, k, field.mu, field"
+try StateChange $m "keplerian(orbit)?, equinoctial, orbit.mu, field" "keplerian(orbit)?, equinoctial, field.mu, field"
+try StateChange $m "x, orbit.mu).and_then(|o| o.convert(orbit.variables));" "x, orbit.mu);"
+try StateChange $m "Theory::Navigation(..) => return self.reset_initial(state, earth)," "Theory::Navigation(..) => Path::Whole,"
+try StateChange $m "a > 0.0 || o.angle(Anomaly::Mean)" "a.abs() > 0.0 || o.angle(Anomaly::Mean)"
+m=src/gnss/refit.rs
+try StateChange $m "message.elements = first_guess(&message, p, v, orbit.mu);" ""
+try StateChange $m "Self { message, mu: orbit.mu };" "Self { message, mu: self.mu };"
+try StateChange $m "earth.gcrf_to_itrf(self.message.toe.date, None)" "earth.gcrf_to_itrf(date, None)"
+try StateChange $m "length(&rest[..3]) < 1.0e-6 && length(&rest[3..]) < 1.0e-9" "length(&rest[..3]) < 1.0e-6"
+try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Rejected::Singular); }" "return Err(Rejected::Singular);"
+try StateChange $m "|| next[1] >= 1.0" ""
+try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
+try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
+try StateChange $m "if refused(&message.elements) { return Err(Rejected::NotElliptic); }" ""
+try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
 exit $missed

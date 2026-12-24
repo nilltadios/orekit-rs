@@ -4,6 +4,7 @@
 pub(crate) mod brouwer_lyddane;
 pub(crate) mod dual;
 mod eckstein_hechler;
+pub mod flight;
 pub mod partials;
 pub use brouwer_lyddane::BrouwerLyddane;
 pub use eckstein_hechler::{Circular, EcksteinHechler};

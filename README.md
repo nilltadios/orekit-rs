@@ -25,6 +25,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Keplerian elements, anomalies, two-body motion | `src/orbits.rs` | `KeplerParity` |
 | Equinoctial and circular elements, two-body motion | `src/orbits` | `ElementsParity` |
 | Brouwer-Lyddane (with drag parameter M2) and Eckstein-Hechler models: mean elements, positions, velocities | `src/analytical` | `AnalyticalParity` |
+| The same models, two-line elements and navigation satellites (GPS, Galileo, BeiDou, QZSS, NavIC) with new states on the way, forwards and backwards, and their mass | `src/analytical/flight.rs`, `src/gnss/refit.rs` | `StateChangeParity` |
 | Gravity field (Holmes-Featherstone), Sun and Moon attraction, relativity, sunlight pressure with Earth shadow | `src/propagation` | `PropagationParity` |
 | Less common forces: Lense-Thirring and de Sitter relativity, J2 alone, inertial forces for the barycentre of the solar system or in the Earth-fixed frame, sunlight with other bodies in the way, a conical or a cylindrical shadow, light and heat from the Earth (Knocke), ECOM2; drag and light on a box with a solar array or on any panels, for the attitudes of manoeuvres; drag by any of the density models, also with a shape that changes at some dates; empirical accelerations (polynomial, harmonic, one after the other); thrust that is scaled, given by angles or follows a profile, which starts and stops by any event of one satellite; the effect of a small impulse on a later state | `src/forces` | `ForceParity` |
 | Solid and ocean tides (IERS 2010), with pole tides; FES2004 files as coefficients or water heights | `src/tides` | `TidesParity` |
@@ -73,8 +74,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Orbits, clocks and attitudes of ORBEX files | `src/orbex.rs` | `OrbexParity` |
 | Gravity files in the formats ICGEM, SHM, GRGS, EGM and SHA | `src/propagation/icgem.rs` | `GravityFileParity` |
 
-Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations and
-resets on the way in the analytical models, frames by their
+Everything else in Orekit is **not** ported: elements that carry derivatives, accelerations
+in the analytical models, frames by their
 CCSDS names, the rates of the frame along the magnetic field, poles given by the user, the libration of the Moon, multiple shooting outside the restricted three-body problem, frame accelerations and derivatives, tides of other bodies or conventions, semi-analytical Kalman filters, most file
 formats (Orekit itself cannot write STK and ORBEX files), geographic zones and footprints as events, directions of tiles defined by the user, the smallest cap around a zone, magnetic field
 events, extrema of the angular separation, refraction of ITU-R P.834, elliptical, doughnut-shaped and irregular fields of view, bodies other
@@ -144,7 +145,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh` | the same for frames of the planets, the three-body problem, tiles on the ground, Walker constellations, geometry on ellipsoids, attitudes with their rates, measurements, orbit determination, first orbits, less common forces, collisions, covariances along orbit models, mean elements, matrices of orbit models, two-line elements for states, what is made of GNSS observations and how navigation satellites turn |
+| `tools/check-small-errors.sh` | the same for frames of the planets, the three-body problem, tiles on the ground, Walker constellations, geometry on ellipsoids, attitudes with their rates, measurements, orbit determination, first orbits, less common forces, collisions, covariances along orbit models, mean elements, matrices of orbit models, changed states along them, two-line elements for states, what is made of GNSS observations and how navigation satellites turn |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
@@ -153,7 +154,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustTessellation`, `RustWalker`, `RustShapes`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustMatrices`, `RustGround`,
+`RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustFlights`, `RustMatrices`, `RustGround`,
 `RustMeasurements`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustEphemerisFile`, `RustCcsds`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages` and `RustGpsSubFrames` in `bridge/`, next to
 normal Orekit code.

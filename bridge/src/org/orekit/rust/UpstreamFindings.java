@@ -2469,6 +2469,44 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Of an analytical propagator, which only subclasses and handlers of events can call. */
+    static void reset(org.orekit.propagation.analytical.AbstractAnalyticalPropagator p, SpacecraftState s) {
+        try {
+            var m = org.orekit.propagation.analytical.AbstractAnalyticalPropagator.class.getDeclaredMethod("resetIntermediateState", SpacecraftState.class, boolean.class);
+            m.setAccessible(true);
+            m.invoke(p, s, true);
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
+
+    static void changedStates() {
+        String one = "1 27421U 02021A   02124.48976499 -.00021470  00000-0 -89879-2 0    20", two = "2 27421  98.7490 199.5121 0001333 133.9522 226.1918 14.26113993    62";
+        TLEPropagator tle = TLEPropagator.selectExtrapolator(new TLE(one, two));
+        AbsoluteDate at = tle.getInitialState().getDate().shiftedBy(3000), later = at.shiftedBy(3000);
+        SpacecraftState old = tle.propagate(at);
+        PVCoordinates pv = old.getPVCoordinates();
+        SpacecraftState changed = new SpacecraftState(new CartesianOrbit(new PVCoordinates(pv.getPosition(), pv.getVelocity().add(new Vector3D(100, pv.getVelocity().normalize()))), old.getFrame(), at, old.getOrbit().getMu())).withMass(500);
+        Vector3D before = tle.propagateOrbit(later).getPosition();
+        tle.resetInitialState(changed);
+        System.out.printf("NEW-8 two-line elements, 100 m/s faster by resetInitialState: at that date the velocity is changed by %.6f m/s, 3,000 s later the position by %.6f m, and the mass is %.1f kg%n",
+            tle.propagateOrbit(at).getVelocity().subtract(pv.getVelocity()).getNorm(), tle.propagateOrbit(later).getPosition().subtract(before).getNorm(), tle.propagate(later).getMass());
+        TLEPropagator burning = TLEPropagator.selectExtrapolator(new TLE(one, two));
+        burning.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(at), new Vector3D(100, 0, 0), 300));
+        SpacecraftState end = burning.propagate(later);
+        System.out.printf("NEW-8 an ImpulseManeuver of 100 m/s: 3,000 s later the position is changed by %.6f m, the mass is %.3f kg%n", end.getPosition(old.getFrame()).subtract(before).getNorm(), end.getMass());
+
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var toe = new GNSSDate(2200, 100000, SatelliteSystem.GPS);
+        KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
+        for (double dt : new double[] {0, 60, 3600}) {
+            var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 0, 0, 0, 0, 0, 0, 0);
+            var gps = new org.orekit.propagation.analytical.gnss.GNSSPropagator<>(message, gcrf, itrf, org.orekit.attitudes.FrameAlignedProvider.of(gcrf), 1000);
+            SpacecraftState s = gps.propagate(toe.getDate().shiftedBy(dt));
+            reset(gps, s);
+            System.out.printf("NEW-9 a GPS satellite gets its own state %.0f s after the reference date of its message: it is then %.3f m away from there, and at that place %.3f s earlier (%.6f m away)%n", dt,
+                gps.propagateOrbit(s.getDate()).getPosition().subtract(s.getPosition()).getNorm(), dt, gps.propagateOrbit(toe.getDate()).getPosition().subtract(s.getPosition()).getNorm());
+        }
+    }
+
     static void encounterFrames() {
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
         Frame gcrf = FramesFactory.getGCRF();
@@ -2600,6 +2638,7 @@ public final class UpstreamFindings {
         tleMatrices();
         gnssMatrices();
         encounterFrames();
+        changedStates();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
