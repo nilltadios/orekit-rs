@@ -41,7 +41,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanBatch ]] && cases=40
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
-  [[ $test == MeanBatch && $2 =~ has_other ]] && cases="40 planets"
+  [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
   [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
   [[ $test == LeastSquaresMean && $2 =~ MU,$ ]] && cases="300 SGP4"
   [[ $test == LeastSquaresMean && $2 =~ get_or_insert|Auxiliary|longitude: ]] && cases="300 zonal 2,J2 squared,Harris-Priester drag,all 6x6"
