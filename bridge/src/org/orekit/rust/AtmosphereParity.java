@@ -78,6 +78,8 @@ public final class AtmosphereParity {
                 List<AbsoluteDate> dates = new ArrayList<>();
                 // up to 2060 for NRLMSISE-00, to use the long-term predictions as well
                 for (int i = 0; i < m; i++) dates.add(from.shiftedBy((msis && i % 4 == 0 ? 65 * 365.25 * 86400 : to.durationFrom(from)) * r.nextDouble()));
+                // some at the start of a day or next to it
+                if (msis) for (int i = 2; i < m; i += 9) dates.set(i, new AbsoluteDate(dates.get(i).getComponents(utc).getDate(), utc).shiftedBy(r.nextInt(-1, 2) * (r.nextBoolean() ? 0.5 : 1e-9)));
                 for (int i = 0; i < m; i++) set(p, i, earth.transform(new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 2 * Math.PI * r.nextDouble() - Math.PI,
                     msis ? (i % 3 == 0 ? 1.4e5 : 1e6) * r.nextDouble() : 1.3e5 + 1e6 * r.nextDouble())));
                 // exactly on the levels of the models and next to them

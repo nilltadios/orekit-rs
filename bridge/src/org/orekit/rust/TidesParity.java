@@ -242,7 +242,7 @@ public final class TidesParity {
                     new RustTides(AE, MU, null, new RustTides.Ocean(heights, RustTides.Format.HEIGHTS_IERS_LOAD, Files.readAllBytes(folder.resolve("hf-fes2004.dat")), 6, 6, true)), ctx, null, fewer);
                 // made-up heights, also where the retrograde part does not count, up to the last degree of a table, and with another sign for minus
                 Files.write(folder.resolve("hf-fes2004.dat"), kept.stream().map(l -> l.replaceFirst(" -\\.", " \u2212.")).toList());
-                for (int[] size : new int[][] {{12, 12, 14}, {249, 2, 3}}) {
+                for (int[] size : new int[][] {{12, 12, 14}, {250, 2, 3}}) {
                     byte[] made = madeUp(heights, size[0], size[1], size[2]);
                     Files.write(folder.resolve("fes2004-7x7.dat"), made);
                     compare("ocean tides " + size[0] + "x" + size[1] + " from made-up heights, Gegout load", exact.ocean(AE, MU, size[0], size[1], true, heights(folder, OceanLoadDeformationCoefficients.GEGOUT)),

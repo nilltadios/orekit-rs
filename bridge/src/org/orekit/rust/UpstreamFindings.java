@@ -710,6 +710,19 @@ public final class UpstreamFindings {
             try { gpt.getWeatherParameters(new GeodeticPoint(0.8, meridian, 3000), date); } catch (ArrayIndexOutOfBoundsException e) { failed++; error = "longitude " + meridian + " rad: " + e; }
         }
         System.out.println("NEW-1 GPT3 at -177.5 degrees and the next 99 numbers below: " + failed + " exceptions, the last one at " + error);
+        var quick = new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc);
+        for (boolean pole : new boolean[] {true, false}) {
+            int fail = 0;
+            String first = "none";
+            for (int k = 0; k < 1000; k++) {
+                // two points on the tangent of the sphere of radius r, which touches it above the pole or at the satellite
+                double r = 6371200 + 200000 + 100 * k, a = 0.3, b = pole ? 1 : 0;
+                var receiver = new GeodeticPoint(FastMath.PI / 2 - a, 0, r / FastMath.cos(a) - 6371200);
+                var satellite = pole ? new GeodeticPoint(FastMath.PI / 2 - b, FastMath.PI, r / FastMath.cos(b) - 6371200) : new GeodeticPoint(FastMath.PI / 2 - 2 * a, 0, r - 6371200);
+                try { quick.stec(date, receiver, satellite); } catch (ArrayIndexOutOfBoundsException e) { if (fail++ == 0) first = receiver + " to " + satellite + ": " + e; }
+            }
+            System.out.println("NEW-2 NeQuick for 1000 rays with their lowest point " + (pole ? "above the pole: " : "at the satellite: ") + fail + " exceptions, the first one from " + first);
+        }
 
         for (String name : new String[] {"vmf1-tropospheric-coefficients/VMFG_20181119.H18", "vmf3-5x5-tropospheric-coefficients/VMF3_20181125.H00"}) {
             StringBuilder s = new StringBuilder();

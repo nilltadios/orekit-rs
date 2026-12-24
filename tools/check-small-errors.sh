@@ -1845,7 +1845,9 @@ try Tides $m "-0.196, -0.134" "-0.116, -0.134"
 try Tides $m "-0.105, -0.0903" "-0.115, -0.0903"
 try Tides $m "-4.20067548472E-9" "-4.30067548472E-9"
 m=src/tides/waves.rs
+try Tides $m "2 => if up { 0.0 } else { PI }," "2 => if up { 0.0 } else { -PI },"
 try Tides $m "[plus * sin_p, plus * cos_p, 0.0, 0.0] } else" "[plus * sin_p, plus * cos_p, minus * sin_m, minus * cos_m] } else"
+try Tides $m "replace('\\u{2212}', \"-\")" "replace('\\u{2212}', \"\")"
 CASES=300
 m=src/frames/tables.rs
 try EarthFrames $m "(53, -4.84813681109536E-10, 0.0)" "(53, -4.94813681109536E-10, 0.0)"
@@ -1879,4 +1881,227 @@ try EarthFrames $m "(70, 1.667759063016804E-11, 2.0507618710933374E-11)" "(70, 1
 try EarthFrames $m "(35, 1.4099999999999998E-7, 5.8E-8)" "(35, 1.5099999999999998E-7, 5.8E-8)"
 try EarthFrames $m "(105, -1.939254724438144E-9, 0.0)" "(105, -1.039254724438144E-9, 0.0)"
 try EarthFrames $m "(5, 0.0, -4.84813681109536E-10)" "(5, 0.0, -4.94813681109536E-10)"
+CASES=NRLMSISE
+m=src/atmosphere/msis.rs
+try Atmosphere $m "if e > 70.0 { 1.0 }" "if e > 30.0 { 1.0 }"
+try Atmosphere $m "if y < -10.0 { dd }" "if y < -9.0 { dd }"
+try Atmosphere $m "2.0 * g_lat / (3.085462e-6 + 2.27e-9 * c2) * 1.0e-5" "2.0e-5 * g_lat / (3.085462e-6 + 2.27e-9 * c2)"
+try Atmosphere $m "+ p[20] * df * df + p[21] * dfa + p[29] * dfa * dfa;" "+ p[20] * (df * df) + p[21] * dfa + p[29] * dfa * dfa;"
+try Atmosphere $m "p[47] * dfa + p[19] * df + p[20] * df * df" "p[49] * dfa + p[19] * df + p[20] * df * df"
+try Atmosphere $m "(p[94] * l[3][4] + p[48] * l[3][6]) * cd14" "(p[93] * l[3][4] + p[48] * l[3][6]) * cd14"
+try Atmosphere $m "p[83] * l[0][1] + p[84] * l[0][3] + p[85] * l[0][5]" "p[83] * l[0][1] + p[84] * l[0][3]"
+try Atmosphere $m "[t0, t1, t2, t3, t4, t5, t6, t7, t8, t10, t11, t12, t13]" "[t0, t1, t2, t3, t4, t5, t6, t7, t8, t10, t11, t13, t12]"
+try Atmosphere $m "p[14] * l[0][3] + p[59] * l[0][5];" "p[14] * l[0][3];"
+try Atmosphere $m "let t8 = self.magnetic * (p[32] + p[45] * l[0][2]);" "let t8 = self.magnetic * p[32];"
+try Atmosphere $m "+ p[83] * c + p[87] * d)" "+ (p[83] * c + p[87] * d))"
+try Atmosphere $m "p[77] * l[1][1] + p[78] * l[1][3] + p[79] * l[1][5]) * sl" "p[77] * l[1][1] + p[78] * l[1][3]) * sl"
+try Atmosphere $m "if alt < 300.0 {" "if alt < 290.0 {"
+try Atmosphere $m "gradient *= tn1[4] * tn1[4] / (r * r);" "gradient *= (tn1[4] / r) * (tn1[4] / r);"
+try Atmosphere $m "if alt > ZN1[0] { t_inf *= 1.0 + self.globe(0); }" "t_inf *= 1.0 + self.globe(0);"
+try Atmosphere $m "if alt <= 160.0 {" "if alt <= 150.0 {"
+try Atmosphere $m "gas(self, 0, 0, 4.0, -0.38, 200.0)" "gas(self, 0, 0, 4.0, -0.38, 210.0)"
+try Atmosphere $m "gas(self, 7, 6, 14.0, 0.0, 450.0)" "gas(self, 7, 6, 14.0, 0.0, 440.0)"
+try Atmosphere $m "PDL[0][23] * (self.activity.mean_flux" "PDL[0][23] * (self.activity.flux"
+try Atmosphere $m "if ground < ZN2[0] { return" "if ground < 72.0 { return"
+try Atmosphere $m "exp((zmho - alt) / zsht) - 1.0" "exp((zmho - alt) / zsht)"
+try Atmosphere $m "+ AMU * 16.0 * (hot * 1.0e6)" "+ AMU * 16.0 * hot * 1.0e6"
+try Atmosphere $m "slope(9, 8, tn2[3]" "slope(9, 7, tn2[3]"
+try Atmosphere $m "if alt <= ZN3[0] {" "if alt <= 32.0 {"
+try Atmosphere $m "if alt > ZMIX { 1.0" "if alt > 63.0 { 1.0"
+try Atmosphere $m "(xx - self.x[lo]) / h);
+            let (a2, b2)" "1.0 - (self.x[hi] - xx) / h);
+            let (a2, b2)"
+try Atmosphere $m "if self.day == day && !self.wide.is_empty()" "if !self.wide.is_empty() && self.day == day - day % 2"
+CASES=
+m=src/atmosphere/mod.rs
+try Atmosphere $m "Some((day, midnight)) if day == now.date => midnight" "Some((day, midnight)) if day.year == now.date.year => midnight"
+try Atmosphere $m "24.0 * (solar_time / 24.0).floor()" "24.0 * (solar_time / 24.0).trunc()"
+CASES=NRLMSISE
+m=src/atmosphere/weather.rs
+try Atmosphere $m "ap: number(79, 82)?" "ap: number(80, 82)?"
+CASES=
+try AirDensity $m "0.1 * number(43, 46)? / 8.0" "number(43, 46)? / 80.0"
+CASES=NRLMSISE
+try Atmosphere $m "if date > self.last_predicted" "if date >= self.last_observed"
+CASES=
+try AirDensity $m "(self.days.partition_point(|d| d.date <= date) - 1).min(last - 1)" "self.days.partition_point(|d| d.date < date).max(1) - 1"
+CASES=NRLMSISE
+try Atmosphere $m "if line == \"BEGIN MONTHLY_FIT\"" "if line == \"BEGIN MONTHLY_PREDICTED\""
+CASES=Harris
+m=src/atmosphere/harris_priester.rs
+try Atmosphere $m "earth.radius * ((1.0 - e2) / (1.0 - e2 * (1.0 - sl * sl))).sqrt()" "earth.radius * (1.0 - e2).sqrt() / (1.0 - e2 * (1.0 - sl * sl)).sqrt()"
+try Atmosphere $m "partition_point(|row| altitude > row[0])" "partition_point(|row| altitude >= row[0] - 1000.0)"
+try Atmosphere $m "half2 * pow(half, exponent - 2.0)" "pow(half, *&exponent)"
+try Atmosphere $m "altitude > ALT_RHO[ALT_RHO.len() - 1][0]" "altitude > 999000.0"
+CASES="JB2006 JB2008"
+m=src/atmosphere/jacchia_bowman.rs
+try AirDensity $m "if !(at.altitude >= 90000.0)" "if !(at.altitude > 90000.0)"
+try AirDensity $m "if km >= 105.0 { &*LOWEST }" "if km >= 104.0 { &*LOWEST }"
+try AirDensity $m "if km <= 105.0 { ln[5] = ln[4] - 25.0; }" "if km < 105.0 { ln[5] = ln[4] - 25.0; }"
+try AirDensity $m "if km > 500.0 { 0.075 } else { 0.025 }" "0.025"
+try AirDensity $m "if k == 4 { 1.0 + -0.38 }" "if k == 5 { 1.0 + -0.38 }"
+try AirDensity $m "if z < 2000.0 { version" "if z < 2100.0 { version"
+try AirDensity $m "java_min(1.0, pow(i.f10b / 240.0, 0.25))" "pow(i.f10b / 240.0, 0.25)"
+try AirDensity $m "-0.614176e-05, 0.343423e-05]" "-0.614176e-05, 0.343432e-05]"
+try AirDensity $m "-0.3418e-02, -0.1252e-02]" "-0.3418e-02, -0.1253e-02]"
+try AirDensity $m "-0.237509e-04, 0.260759e-04]" "-0.237509e-04, 0.260795e-04]"
+try AirDensity $m "let size = F[0] + F[1] * f + F[2] * f * h + F[3] * f * h * h" "let size = F[0] + F[1] * f + F[2] * f * h + F[3] * f * (h * h)"
+try AirDensity $m "java_max(1.0e-6, size) * g
+            }
+            Self::Jb2008" "size * g
+            }
+            Self::Jb2008"
+try AirDensity $m "self.excess = (sum - self.sum) - t;" "self.excess = 0.0 * t;"
+try AirDensity $m "Self::between(before.end, before.last, to, step, false)" "Self::between(before.end, before.end, to, step, false)"
+try AirDensity $m "if t >= 24.0 { t - 24.0 } else if t < 0.0 { t + 24.0 }" "if t > 24.0 { t - 24.0 } else if t < 0.0 { 24.0 }"
+try AirDensity $m "(day / 365).min(3)" "day / 365"
+try AirDensity $m "if km >= 1500.0 {" "if km >= 1501.0 {"
+try AirDensity $m "if km < 1000.0 { return 1.0; }" "if km < 1001.0 { return 1.0; }"
+try AirDensity $m "(120.0..=800.0).contains(&km)" "(120.0..=790.0).contains(&km)"
+try AirDensity $m "0.127093998e+02, -0.212825156e+02, 0.275555432e+01];" "0.127093998e+02, -0.212825156e+02, 0.275555423e+01];"
+try AirDensity $m "0.996703815e+03, 0.361416936e+02]" "0.996703815e+03, 0.361416963e+02]"
+try AirDensity $m "} else if km <= 300.0 {" "} else if km <= 301.0 {"
+try AirDensity $m "[1.422222222222222, 0.533333333333333, 1.422222222222222, 0.311111111111111]" "[1.422222222222222, 0.533333333333333, 1.422222222222222, 0.3111111111111111]"
+CASES=DTM2000
+m=src/atmosphere/dtm2000.rs
+try AirDensity $m "59..=99 => 2.0 * *v * ((day - 59) as f64 / 40.0) - *v" "59..=99 => 2.0 * *v * (day - 59) as f64 / 40.0 - *v"
+try AirDensity $m "244..=284 => *v - 2.0 * *v * ((day - 244) as f64 / 40.0)" "244..=284 => *v - 2.0 * *v * ((day - 243) as f64 / 40.0)"
+try AirDensity $m "for k in [74, 77, 78, 88, 89, 90, 91]" "for k in [74, 77, 78, 88, 89, 90, 91, 92]"
+try AirDensity $m "if !(at.altitude >= 120000.0)" "if !(at.altitude > 120000.0)"
+try AirDensity $m "[1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]" "[1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]"
+try AirDensity $m "2.75 * c * p52 - 1.75 * p42" "2.75 * c * p52 - 1.75 * p42 * (1.0 + 2e-16)"
+try AirDensity $m "92 p62 * c2h, 93 p62 * s2h" "92 p62 * c2h"
+try AirDensity $m "let (c3h, s3h) = (c2h * ch - s2h * sh, s2h * ch + c2h * sh);" "let (c3h, s3h) = (c2h * ch - s2h * sh, s2h * ch + sh * c2h * (1.0 + 2e-16));"
+CASES=files
+m=src/atmosphere/solar.rs
+try AirDensity $m "one(3), m10: two(4)" "one(3), m10: one(4)"
+try AirDensity $m "y10b: five(7)" "y10b: two(7)"
+try AirDensity $m "if next == 0 || date > table[table.len() - 1].0" "if next == 0"
+CASES=NRLMSISE
+m=src/atmosphere/tables.rs
+try Atmosphere $m "0.986573, 0.0162228" "0.996573, 0.0162228"
+try Atmosphere $m "-5.53887e-06, 0.0029781" "-5.63887e-06, 0.0029781"
+try Atmosphere $m "30254.3, 0.0" "31254.3, 0.0"
+try Atmosphere $m "1.16112, 0.0" "1.26112, 0.0"
+try Atmosphere $m "1.26376, -0.214304" "1.36376, -0.214304"
+try Atmosphere $m "-0.0945934, 0.0" "-0.0955934, 0.0"
+try Atmosphere $m "1.48998e-06, 0.00108629" "1.58998e-06, 0.00108629"
+try Atmosphere $m "-0.74623, 0.949154" "-0.74623, 0.959154"
+try Atmosphere $m "1.2884, 0.0310302" "1.3884, 0.0310302"
+try Atmosphere $m "-2.0, 0.0" "-2.1, 0.0"
+try Atmosphere $m "0.0, 4000.0" "0.0, 4100.0"
+try Atmosphere $m "-5.61425e-06, 1.04445" "-5.71425e-06, 1.04445"
+try Atmosphere $m "0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 654.251" "0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 654.251"
+try Atmosphere $m "-4.79163e-06, 1.22464" "-4.89163e-06, 1.22464"
+try Atmosphere $m "2.5, 0.0" "2.6, 0.0"
+CASES=DTM2000
+m=src/atmosphere/dtm_tables.rs
+try AirDensity $m "-0.038075, 0.0" "-0.039075, 0.0"
+try AirDensity $m "-1.19302e-06, 0.0" "-1.29302e-06, 0.0"
+try AirDensity $m "-7.98999e-06, 0.00357" "-7.18999e-06, 0.00357"
+try AirDensity $m "13.8, 1.0" "14.8, 1.0"
+CASES=NRLMSISE
+m=src/atmosphere/weather.rs
+try Atmosphere $m "date.shifted(-DAY), |d| d.flux" "date.shifted(-DAY * 1.00001), |d| d.flux"
+CASES=files
+try AirDensity $m "/ 3600.0 / 3.0) as usize).min(7)" "/ 3600.0 / 3.0) as usize) % 8"
+try AirDensity $m "let kp3 = if date > self.last_observed" "let kp3 = if date >= self.last_observed"
+m=src/atmosphere/solar.rs
+try AirDensity $m "let whole = day as i32;" "let whole = day.round() as i32;"
+try AirDensity $m "at(date, 12).shifted((day - whole as f64) * DAY)" "at(date, 12)"
+try AirDensity $m "fluxes.dedup_by_key(|f| f.0);" "fluxes.reverse(); fluxes.dedup_by_key(|f| f.0); fluxes.reverse();"
+CASES=Harris
+m=src/atmosphere/tables.rs
+try Atmosphere $m "420000.0, 1.558e-12" "430000.0, 1.558e-12"
+try Atmosphere $m "1.15e-15, 1.81e-14" "1.15e-15, 1.91e-14"
+try Atmosphere $m "4.974e-07, 4.974e-07" "4.174e-07, 4.974e-07"
+CASES=DTM2000
+m=src/atmosphere/dtm_tables.rs
+try AirDensity $m "0.000185811, 0.0, 0.0, 0.0" "0.000185911, 0.0, 0.0, 0.0"
+try AirDensity $m "-0.000849064, 0.0, 0.0, 0.0" "-0.000849164, 0.0, 0.0, 0.0"
+try AirDensity $m "0.00122517, 0.0, 0.0, 0.0" "0.00122527, 0.0, 0.0, 0.0"
+try AirDensity $m "0.00527699, 0.0, 0.0, 0.0, 0.0" "0.00527709, 0.0, 0.0, 0.0, 0.0"
+m=src/atmosphere/dtm2000.rs
+try AirDensity $m "..59 | 285.. => -*v" "..62 | 285.. => -*v"
+CASES=
+m=src/ionosphere/nequick.rs
+try Ionosphere $m "if x > 80.0 { 5.5406E34 }" "if x > 80.0 { 5.5406E33 }"
+try Ionosphere $m "x < -80.0 { 1.8049E-35 }" "x < -80.0 { 0.0 }"
+try Ionosphere $m "(a * e + b) / (e + 1.0)" "a * (e / (e + 1.0)) + b / (e + 1.0)"
+try Ionosphere $m "(linear_combination([s0, c0], [c, s]), linear_combination([c0, -s0], [c, s]))" "(s0 * c + c0 * s, linear_combination([c0, -s0], [c, s]))"
+try Ionosphere $m "sums[i] += (low * row[0][i] + high * row[1][i]) * turn;" "sums[i] += low * row[0][i] * turn + high * row[1][i] * turn;"
+try Ionosphere $m "let high = sunspots * 0.01;" "let high = sunspots / 100.0;"
+try Ionosphere $m "sum += m * cos * k[0];" "sum += m * (cos * k[0]);"
+try Ionosphere $m "&[12, 12, 9, 5, 2, 1, 1, 1, 1], sine" "&[12, 12, 9, 5, 2, 1, 1, 1], sine"
+try Ionosphere $m "&[7, 8, 6, 3, 2, 1, 1], sine" "&[7, 8, 6, 3, 2, 1], sine"
+try Ionosphere $m "zenith - 86.23292796211615" "zenith - 86.2329279621161"
+try Ionosphere $m "3 | 4 | 9 | 10 => 0.0" "3 | 4 | 5 | 9 | 10 => 0.0"
+try Ionosphere $m "ratio - 1.75);" "ratio - 1.7500000001);"
+try Ionosphere $m "if fo_e >= 1e-30 { 0.253" "if fo_e >= 0.71 { 0.253"
+try Ionosphere $m "for _ in 0..5 {" "for _ in 0..6 {"
+try Ionosphere $m "join(e, 0.05, 60.0, e - 0.005)" "join(e, 0.05, 60.0, e - 0.05)"
+try Ionosphere $m "if h > self.hm_f1 { self.b1_top }" "if h >= self.hm_f1 + 0.01 { self.b1_top }"
+try Ionosphere $m "if a == [0.0; 3] { 63.7 } else { (a[0]" "if a[1..] == [0.0; 2] { 63.7 } else { (a[0]"
+try Ionosphere $m ".clamp(0.0, 400.0)" ".clamp(0.0, 500.0)"
+try Ionosphere $m "if h <= profile.hm_f2 { self.bottom" "if h < profile.hm_f2 - 0.05 { self.bottom"
+try Ionosphere $m "if galileo && h < 100.0 { 100.0 }" "if h < 100.0 { 100.0 }"
+try Ionosphere $m "x = x * (5.0 + 90.0 - h) / 5.0;" "x *= (5.0 + 90.0 - h) / 5.0;"
+try Ionosphere $m "if x.abs() > 25.0 { continue; }" "if x.abs() > 24.0 { continue; }"
+try Ionosphere $m "1.0 - bc * z - clip_exp(-z)" "1.0 - (bc * z + clip_exp(-z))"
+try Ionosphere $m "(4..10).contains(&month)" "(4..11).contains(&month)"
+try Ionosphere $m "0.00257 * p.sunspots + 3.22" "0.00256 * p.sunspots + 3.22"
+try Ionosphere $m "0.041163 * x - 0.183981" "0.041163 * x - 0.183891"
+try Ionosphere $m "if x < 1.0 { return -90.0; }" "if x < 1.01 { return -90.0; }"
+try Ionosphere $m "if x >= (rows + 1) as f64 { return 90.0; }" "if x > rows as f64 + 0.99 { return 90.0; }"
+try Ionosphere $m "if ray.receiver < 1.0e6 { 0.001 }" "if ray.receiver < 1.1e6 { 0.001 }"
+try Ionosphere $m "(true, false, _) | (false, _, false) => piece(1.0e-3" "(true, false, _) | (false, _, false) => piece(1.0e-2"
+try Ionosphere $m "piece(1.0e-3, ray.s1, at(1.0e6)) + piece(1.0e-2, at(1.0e6), ray.s2)" "piece(1.0e-3, ray.s1, at(1.0e6)) + piece(1.0e-3, at(1.0e6), ray.s2)"
+try Ionosphere $m "piece(1.0e-3, at(2.0e6), ray.s2)," "piece(1.0e-2, at(2.0e6), ray.s2),"
+try Ionosphere $m "0 => 180, 182 => 2, j => j" "0 => 180, 182 => 1, j => j"
+try Ionosphere $m "0 => 180, 182 => 2" "0 => 181, 182 => 2"
+try Ionosphere $m "182 => MODIP_ITU[179][across(j)]" "182 => MODIP_ITU[179][across(j) + 1]"
+try Ionosphere $m "if x < 5e-11 { return z2; }" ""
+try Ionosphere $m "(atan2(u, v).copysign(receiver.latitude), satellite.longitude + PI)" "(atan2(u, v), satellite.longitude + PI)"
+try Ionosphere $m "if self.perigee < 1.0 { return" "if self.perigee < 0.0 { return"
+m=src/ionosphere/tables.rs
+try Ionosphere $m "5.2396593, 0.933254" "5.3396593, 0.933254"
+try Ionosphere $m "4.7669554, -0.99394906" "4.8669554, -0.99394906"
+try Ionosphere $m "0.010507871, 0.0056073926" "0.010507871, 0.0057073926"
+try Ionosphere $m "-3.0359661e-06, -0.008732155" "-3.1359661e-06, -0.008732155"
+try Ionosphere $m "3.0831585, 0.46192217" "3.1831585, 0.46192217"
+try Ionosphere $m "2.7496719, -0.5117268" "2.8496719, -0.5117268"
+try Ionosphere $m "-0.0022883762, -0.0045773275" "-0.0022883762, -0.0046773275"
+try Ionosphere $m "-1.4578773e-06, 0.012448851" "-1.5578773e-06, 0.012448851"
+try Ionosphere $m "-7637, -7634, -7630, -7625, -7655, -7647, -7675, -7665, -7690, -7679, -7704, -7727, -7719, -7744, -7737, -7733, -7730, -7730, -7731, -7734, -7740, -7713" "-7737, -7634, -7630, -7625, -7655, -7647, -7675, -7665, -7690, -7679, -7704, -7727, -7719, -7744, -7737, -7733, -7730, -7730, -7731, -7734, -7740, -7713"
+try Ionosphere $m "-9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000" "-9100, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000, -9000"
+try Ionosphere $m "-2825, -2581, -2345, -2073" "-2825, -2581, -2445, -2073"
+try Ionosphere $m "7915, 7915, 7915, 7917, 7919, 7922, 7925, 7929, 7931, 7928, 7923, 7918, 7912, 7906, 7901, 7896, 7892, 7888, 7885, 7883, 7882, 7882" "7915, 7915, 7915, 7917, 7919, 7922, 7925, 7929, 7931, 7928, 7923, 7918, 7912, 7906, 7901, 7896, 7892, 7888, 7885, 7883, 7882, 7982"
+try Ionosphere $m "-2, -899" "-3, -899"
+try Ionosphere $m "-8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999" "-8199, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999, -8999"
+try Ionosphere $m "384, 207" "394, 207"
+try Ionosphere $m "2, -170, -346" "3, -170, -346"
+m=src/ionosphere/nequick.rs
+try Ionosphere $m "if fo_f1 < 0.5 { return" "if fo_f1 < 0.51 { return"
+try Ionosphere $m "if b1_bottom > 7.0 { b1_bottom } else { 7.0 }" "if b1_bottom > 25.0 { b1_bottom } else { 25.0 }"
+try Ionosphere $m "join(b, 0.85 * b, 60.0, 0.85 * fo_f2 - b)" "join(b, 0.85 * b, 60.0, 0.86 * fo_f2 - b)"
+try Ionosphere $m "1.4 * fo_e, 0.0, 1000.0, fo_e - 2.0" "1.4 * fo_e, 0.0, 1000.0, fo_e - 2.0001"
+try Ionosphere $m "if e > 1.0e11 { 4.0 * p.nm_f2 / e }" "if e > 1.0e12 { 4.0 * p.nm_f2 / e }"
+try Ionosphere $m "if n > 8 << 19 { return f64::NAN; }" "if n > 8 << 5 { return f64::NAN; }"
+try Ionosphere $m "piece(1.0e-2, at(1.0e6), at(2.0e6))" "piece(1.0e-6, at(1.0e6), at(2.0e6))"
+try Ionosphere $m "while n <= 1024 {" "while n <= 64 {"
+try Ionosphere $m "if (a - b).abs() <= (a * eps).abs()" "if (a - b).abs() <= (b * eps).abs()"
+try Ionosphere $m "let longitude = if c < SMALL { 0.0 }" "let longitude = if c < 0.0 { 0.0 }"
+try Ionosphere $m "if polar(latitude) || vertical || s_psi.abs() < SMALL" "if polar(latitude) || vertical"
+try Ionosphere $m "if polar(latitude) || vertical || s_psi" "if vertical || s_psi"
+CASES=300
+m=src/frames/tables.rs
+try EarthFrames $m "(0, &[-3.318219217582277E-5," "(0, &[-3.318229217582277E-5,"
+m=src/frames/series.rs
+try EarthFrames $m "(0, &[-3.318219217582277E-5," "(0, &[-3.318229217582277E-5,"
+CASES=files
+m=src/atmosphere/weather.rs
+try AirDensity $m "+ (utc.offset_from_tai(date) - utc.offset_from_tai(day.date))" ""
+CASES=
+m=src/tides/tables.rs
+try Tides $m "-0.00656, -0.00654" "-0.00656, -0.00664"
 exit $missed
