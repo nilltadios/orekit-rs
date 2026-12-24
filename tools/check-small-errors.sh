@@ -369,7 +369,7 @@ try FieldOfView $m "x: self.x, y: -self.y }" "x: self.x, y: self.y }"
 m=src/events/zone.rs
 try FieldOfView $m "line.points(step).into_iter().rev()" "line.points(step).into_iter()"
 try FieldOfView $m "if met || matches!(kind, Footprint::Space(_)) { lines.push(line); }" "lines.push(line);"
-try FieldOfView $m "{ let s = body.radius / r; s * s }" "body.radius * body.radius / (r * r)"
+try FieldOfView $m "{ let s = body.radius / r; s * s }" "body.radius / r"
 try FieldOfView $m "center.cross(x).normalize()" "center.cross(x)"
 try FieldOfView $m "half > FRAC_PI_2" "half >= FRAC_PI_2"
 try FieldOfView $m "half1.max(half2)" "half1.min(half2)"
