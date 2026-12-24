@@ -60,8 +60,8 @@ public final class IonosphereParity {
         int maps = odd == 1 ? 1 : r.nextInt(2, 6);
         List<AbsoluteDate> dates = new ArrayList<>();
         AbsoluteDate d = start;
-        for (int i = 0; i < maps; i++) { dates.add(d); d = d.shiftedBy(odd == 2 && r.nextInt(3) == 0 ? 0 : r.nextBoolean() ? 3600 : r.nextInt(1, 20_000)); }
-        double[][] latitudes = {{87.5, -87.5, -2.5}, {-90, 90, 30}, {80, -80, -20}, {-60, 75, 7.5}, {90, -90, 0.25 * r.nextInt(80, 200)}};
+        for (int i = 0; i < maps; i++) { dates.add(d); d = d.shiftedBy(odd == 2 && (i == 0 || r.nextInt(3) == 0) ? r.nextBoolean() ? 0 : -1800 : r.nextBoolean() ? 3600 : r.nextInt(1, 20_000)); }
+        double[][] latitudes = {{87.5, -87.5, -2.5}, {-90, 90, 30}, {80, -80, -20}, {20, -21, -0.7}, {-60, 75, 7.5}, {90, -90, 0.25 * r.nextInt(80, 200)}};
         double[][] longitudes = {{-180, 180, 5}, {-180, 180, 45}, {180, -180, -30}, {-180, 185, 36.5}, {0, 360, 20}, {-180, 180, 0.5 * r.nextInt(40, 130)}};
         double[] x = latitudes[r.nextInt(latitudes.length)], y = longitudes[r.nextInt(longitudes.length)];
         if (odd != 3) line.accept(date.apply(dates.get(0)), "EPOCH OF FIRST MAP");
@@ -72,7 +72,7 @@ public final class IonosphereParity {
         double height = r.nextBoolean() ? 450 : c.uniform(100, 1500);
         line.accept(String.format(Locale.US, "%8.1f%6.1f%6.1f", height, height, 0.0), "HGT1 / HGT2 / DHGT");
         // the height of maps in several layers is not used
-        if (r.nextInt(3) == 0) line.accept("   200.0 800.0  50.0", "HGT1 / HGT2 / DHGT");
+        if (r.nextInt(3) == 0) line.accept("   200.0 800.0  55.5", "HGT1 / HGT2 / DHGT");
         if (odd != 6) line.accept(String.format(Locale.US, "  %6.1f%6.1f%6.1f", x[0], x[1], x[2]), "LAT1 / LAT2 / DLAT");
         if (odd != 7) line.accept(String.format(Locale.US, "  %6.1f%6.1f%6.1f", y[0], y[1], y[2]), "LON1 / LON2 / DLON");
         if (r.nextInt(3) > 0) line.accept(String.format("%6d", r.nextInt(-4, 3)), "EXPONENT");
@@ -87,6 +87,9 @@ public final class IonosphereParity {
                 int n = columns + (odd == 9 && i == 0 && j == 1 ? 1 : odd == 10 && i == 0 && j == 1 ? -1 : 0);
                 for (int k = 0; k < n; k++) s.append(String.format("%5d", r.nextInt(30) == 0 ? 9999 : r.nextInt(-20, 2000))).append(k % 16 == 15 || k == n - 1 ? (odd == 11 && i == 0 && j == 0 ? "  " : "") + "\n" : "");
             }
+            // a last number with one digit less
+            if (odd == 12 && i == 0) s.setLength(s.length() - 1);
+            if (odd == 12 && i == 0) s.setCharAt(s.length() - 1, '\n');
             line.accept(String.format("%6d", i + 1), "END OF TEC MAP");
         }
         return s.toString();
@@ -183,14 +186,14 @@ public final class IonosphereParity {
             List<double[]> expected = new ArrayList<>(), found = new ArrayList<>();
             for (int round = 0; round < rounds; round++) {
                 Path[] files = new Path[c.random.nextInt(1, 4)];
-                int odd = files.length == 1 || c.random.nextInt(6) == 0 ? round % 12 : 0;
+                int odd = files.length == 1 || c.random.nextInt(6) == 0 ? round % 13 : 0;
                 for (int i = 0; i < files.length; i++) files[i] = Files.writeString(folder.resolve("made-up-" + i), madeUpMaps(c, start.shiftedBy(3600 * c.random.nextInt(0, 6)), i == 0 ? odd : 0, utc));
                 var how = RustIonosphere.Interpolation.values()[round % 3];
                 double frequency = c.random.nextBoolean() ? 1176.45e6 : c.uniform(1e8, 1e10);
                 GlobalIonosphereMapModel java = null;
                 try { java = new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.valueOf(how.name()), Arrays.stream(files).map(f -> new DataSource(f.toFile())).toArray(DataSource[]::new)); } catch (RuntimeException e) { }
                 try (var maps = new RustIonosphere.Maps(context, files)) {
-                    outcomes.merge(java == null ? "only Orekit refuses" : "read by both", 1, Integer::sum);
+                    outcomes.merge((java == null ? "only Orekit refuses" : "read by both") + (odd == 2 ? ", change 2" : ""), 1, Integer::sum);
                     if (java == null) continue;
                     List<AbsoluteDate> times = new ArrayList<>();
                     for (int i = 0; i < rows; i++) times.add(start.shiftedBy(i % 3 == 0 ? 3600 * c.random.nextInt(0, 12) : c.uniform(0, 40_000)));
@@ -207,6 +210,7 @@ public final class IonosphereParity {
             c.compare("made-up maps", found.size(), c.rows(found.size(), found::get), expected::get);
             // Orekit reads files with more values than the grid has places, and maps that are not in the order of their dates
             c.expect("reads the same made-up maps as Orekit", outcomes.keySet().stream().noneMatch(k -> k.startsWith("only") && !k.endsWith("change 2") && !k.endsWith("change 9")));
+            c.expect("does not read maps that are not in the order of their dates", outcomes.keySet().stream().noneMatch(k -> k.equals("read by both, change 2") || k.equals("only Orekit refuses, change 2")));
             for (int i = 0; i < 3; i++) Files.deleteIfExists(folder.resolve("made-up-" + i));
             Files.delete(folder);
             try (var files = Files.list(ionex)) {

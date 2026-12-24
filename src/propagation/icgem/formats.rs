@@ -194,7 +194,7 @@ fn sha<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
         let [mu, radius, found, orders] = header.split_whitespace().collect::<Vec<_>>()[..] else { return None };
         Some((value(mu)?, value(radius)?, found.parse::<usize>().ok()?, orders.parse::<usize>().ok()?))
     };
-    let (mu, radius, found, orders) = read().filter(|r| r.2 > 0 && r.2 <= LARGEST && r.3 > 0).ok_or_else(|| cannot_read(n, header))?;
+    let (mu, radius, found, orders) = read().filter(|r| r.2 > 0 && r.2 <= LARGEST && r.3 > 0 && r.3 <= r.2 + 1).ok_or_else(|| cannot_read(n, header))?;
     let mut table = Table::new(found, orders);
     for (n, m, c) in [(0, 0, 1.0), (1, 0, 0.0), (1, 1, 0.0)] { table.add(n, m, [c, 0.0], false); }
     for (n, line) in lines {

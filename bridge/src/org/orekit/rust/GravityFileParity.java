@@ -4,8 +4,9 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.Supplier;
 import org.orekit.forces.gravity.potential.*;
-import org.orekit.time.AbsoluteDate;
+import org.orekit.time.*;
 
 /** Compares gravity coefficients read by Rust and by Orekit from files in all formats, bit for bit, at several dates; then the reading speed. */
 public final class GravityFileParity {
@@ -33,7 +34,8 @@ public final class GravityFileParity {
             }
         }
         System.out.printf("reading EIGEN-6S to 240x240: Orekit %.1f ms, Rust %.1f ms (%.1fx)%n", bestJava / 1e6, best / 1e6, (double) bestJava / best);
-        failures += others(args.length > 0 ? Integer.parseInt(args[0]) : 1000);
+        // with a second argument only the files whose name contains it
+        failures += others(args.length > 0 ? Integer.parseInt(args[0]) : 1000, args.length > 1 ? args[1] : "");
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -49,6 +51,9 @@ public final class GravityFileParity {
         };
     }
 
+    /** Why Orekit refused the last file. */
+    static String refusal;
+
     /** The coefficients read by Orekit, or null if it refuses the file. */
     static RustGravity.Coefficients orekit(RustGravity.Format format, byte[] file, int degree, int order, AbsoluteDate date) {
         try {
@@ -57,24 +62,26 @@ public final class GravityFileParity {
             reader.setMaxParseOrder(order);
             reader.loadData(new ByteArrayInputStream(file), "file");
             return RustGravity.copy((NormalizedSphericalHarmonicsProvider) wrap(reader.getProvider(true, Math.min(degree, reader.getMaxAvailableDegree()), Math.min(order, reader.getMaxAvailableOrder()))), date);
-        } catch (Exception e) { return null; }
+        } catch (Exception e) { refusal = String.valueOf(e); return null; }
     }
 
     /** The other formats: the files of Orekit's tests, copies with other digits, and damaged ones. */
-    static long others(int copies) throws Exception {
-        long failures = 0;
+    static long others(int copies, String part) throws Exception {
+        long failures = "icgem made up".contains(part) ? madeUp(2 * copies) : 0;
         SplittableRandom r = new SplittableRandom(2);
-        for (var from : new TreeMap<>(Map.of("shm", RustGravity.Format.SHM, "grgs", RustGravity.Format.GRGS, "egm", RustGravity.Format.EGM, "sha", RustGravity.Format.SHA)).entrySet()) try (var files = Files.list(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", from.getKey() + "-format"))) {
-            for (Path path : files.filter(f -> !f.endsWith("README")).sorted().toList()) {
+        for (var from : new TreeMap<>(Map.of("icgem", RustGravity.Format.ICGEM, "shm", RustGravity.Format.SHM, "grgs", RustGravity.Format.GRGS, "egm", RustGravity.Format.EGM, "sha", RustGravity.Format.SHA)).entrySet()) try (var files = Files.list(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", from.getKey() + "-format"))) {
+            for (Path path : files.filter(f -> !f.endsWith("README") && f.toString().contains(part)).sorted().toList()) {
                 byte[] text = EopFilesParity.bytes(path);
                 // the largest files are cut, as only their first degrees are read
                 if (text.length > 3_000_000) text = Arrays.copyOf(text, new String(text, 0, 3_000_000, StandardCharsets.ISO_8859_1).lastIndexOf('\n') + 1);
                 Map<String, Integer> outcomes = new TreeMap<>();
                 long values = 0, bad = 0;
-                for (int i = 0; i <= Math.max(6, copies * 50_000L / Math.max(50_000, text.length)); i++) {
+                for (int i = 0; i <= Math.max(6, copies / (from.getValue() == RustGravity.Format.ICGEM ? 2 : 1) * 50_000L / Math.max(50_000, text.length)); i++) {
                     byte[] file = i < 6 ? text : i % 2 == 0 ? EopFilesParity.changed(r, text) : EphemerisFileParity.damaged(text, r, 400);
                     // the same numbers without normalization
                     if (from.getValue() == RustGravity.Format.SHM && i % 7 >= 5) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("(?i)fully normalized", "as they are     ").getBytes(StandardCharsets.ISO_8859_1);
+                    if (from.getValue() == RustGravity.Format.ICGEM && i % 4 > 1) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("unnormalized", "fully_normalized").getBytes(StandardCharsets.ISO_8859_1);
+                    if (from.getValue() == RustGravity.Format.SHA && i % 10 == 9) file = new String(text, StandardCharsets.ISO_8859_1).replaceFirst("\\d+\\s*\\R", r.nextInt(12) + "\n").getBytes(StandardCharsets.ISO_8859_1);
                     RustGravity.Format format = from.getValue() == RustGravity.Format.EGM && i % 2 == 1 ? RustGravity.Format.EGM_WGS84 : from.getValue();
                     int degree = new int[] {60, 4, 20, 5, 2, 120}[i % 6], order = new int[] {60, 4, 0, 2, 2, 10}[i % 6];
                     AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(31557600 * (60 * r.nextDouble() - 30));
@@ -84,11 +91,14 @@ public final class GravityFileParity {
                     String why = "";
                     try { got = RustGravity.read(format, file, degree, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                     outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                    if (want == null && got == null || got == null && i >= 6 && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
-                    boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && want.order() == got.order();
+                    if (want == null && got == null || got == null && (i >= 6 || format == RustGravity.Format.ICGEM) && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
+                    // an order above the degree means nothing
+                    boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && Math.min(want.order(), want.degree()) == got.order();
                     if (want != null) values += want.cs().length;
                     if (same) for (int k = 0; k < want.cs().length; k++) same &= Double.compare(want.cs()[k], got.cs()[k]) == 0;
-                    if (!same && bad++ < 3) System.out.printf("  %s %d: Orekit %s, Rust %s %s%n", path.getFileName(), i, describe(want), describe(got), why);
+                    // these change nothing in Orekit, or give wrong values (F9)
+                    if (!same && format == RustGravity.Format.ICGEM && i >= 6 && split(new String(file, StandardCharsets.UTF_8))) continue;
+                    if (!same && bad++ < 3) System.out.printf("  %s %d: Orekit %s, Rust %s %s%n", path.getFileName(), i, want == null ? refusal : describe(want), describe(got), why);
                 }
                 failures += bad;
                 System.out.printf("%-4s %s: %s, %,d coefficients, %d files differ%n", bad == 0 ? "PASS" : "FAIL", path.getFileName(), outcomes, values, bad);
@@ -97,13 +107,79 @@ public final class GravityFileParity {
         return failures;
     }
 
-    /** Whether only Rust refuses a file for a good reason: SHM files with two tables are not ported, and Orekit skips coefficients whose order is above the degree. */
+    /** Whether only Rust refuses a file for a good reason: SHM files with two tables and ICGEM files without normalization are not ported, and Orekit skips coefficients whose order is above the degree. */
     static boolean stricter(String why, String text) {
-        if (!why.startsWith("cannot read line ")) return why.startsWith("there is no") || why.startsWith("there are no");
+        // where another coefficient has values, Orekit takes zero for one without any
+        if (!why.startsWith("cannot read line ")) return why.startsWith("there is no") || why.startsWith("there are no") || why.endsWith("does not cover this date");
         String line = why.replaceFirst("cannot read line \\d+: ", "");
-        if (line.startsWith("SHM ")) return true;
-        String[] tab = line.replaceFirst("^(GRCOF2|GRCOEF|GRDOTA)", "").replaceFirst("DOT", " ").trim().split("\\s+");
+        if (line.startsWith("SHM ") || line.matches("norm\\s+unnormalized")) return true;
+        String[] tab = line.replaceFirst("^(GRCOF2|GRCOEF|GRDOTA|gfct?|trnd|dot|asin|acos)", "").replaceFirst("DOT", " ").trim().split("\\s+");
         return tab.length > 1 && tab[0].matches("\\d+") && tab[1].matches("\\d+") && Integer.parseInt(tab[1]) > Integer.parseInt(tab[0]);
+    }
+
+    /** Whether a term of an ICGEM 2.0 file has other dates than the values that it changes, or some that are not in order. */
+    static boolean split(String text) {
+        Set<String> values = new HashSet<>();
+        List<String> terms = new ArrayList<>();
+        for (String line : text.lines().toList()) {
+            String[] tab = line.trim().split("\\s+");
+            if (!tab[0].matches("gfct|trnd|asin|acos")) continue;
+            var dates = Arrays.stream(tab).skip(5).filter(t -> t.matches("\\d{8}\\.\\d{4}")).toList();
+            if (dates.size() != 2 || dates.get(0).compareTo(dates.get(1)) >= 0) return true;
+            String what = tab[1] + " " + tab[2] + " " + dates;
+            if (tab[0].equals("gfct")) values.add(what); else terms.add(what);
+        }
+        return !values.containsAll(terms);
+    }
+
+    /** Files in ICGEM format with many terms, whose values hold for some years each if the version is 2.0. */
+    static long madeUp(int n) {
+        SplittableRandom r = new SplittableRandom(8);
+        long values = 0, bad = 0;
+        Map<String, Integer> outcomes = new TreeMap<>();
+        for (int i = 0; i < n; i++) {
+            boolean spans = r.nextInt(3) > 0;
+            int degree = 2 + r.nextInt(4), errors = r.nextInt(4), sigmas = new int[] {0, 2, 2, 4}[errors];
+            StringBuilder s = new StringBuilder("product_type gravity_field\nearth_gravity_constant 0.3986004415E+15\nradius 0.6378136460" + "eEdD".charAt(r.nextInt(4)) + "+07\nmax_degree " + degree + "\nerrors "
+                + new String[] {"no", "calibrated", "formal", "calibrated_and_formal"}[errors] + "\nformat icgem" + (spans ? "2.0" : r.nextBoolean() ? "1.0" : "0.9") + "\nnorm fully_normalized\nend_of_head\n");
+            Supplier<String> two = () -> " " + (r.nextInt(9) == 0 ? "0.0" : 1e-9 * (r.nextDouble() - 0.5)) + " " + (r.nextInt(9) == 0 ? "0.0" : (String.valueOf(1e-9 * (r.nextDouble() - 0.5)).replace('E', "eEdD".charAt(r.nextInt(4))))) + " 1.0E-13".repeat(sigmas);
+            // the same years for all, as far as they go
+            String[] dates = new String[2 + r.nextInt(4)];
+            for (int k = 0; k < dates.length; k++) dates[k] = String.format("%d%02d%02d%s", 1980 + 9 * k + r.nextInt(9), 1 + r.nextInt(12), 1 + r.nextInt(28),
+                !spans && r.nextBoolean() ? "" : r.nextInt(3) == 0 ? ".0000" : String.format(".%02d%02d", r.nextInt(24), r.nextInt(61)));
+            String[] periods = {"1.0", "0.5", "1.0000000000000002", "1.0000000000000004", "0.9999999999999999", "18.6", "0.5000000000000002"};
+            for (int l = 0; l <= degree; l++) for (int m = 0; m <= l; m++) {
+                String at = " " + l + " " + m;
+                if (l < 2 && r.nextInt(3) == 0) continue;
+                if (r.nextInt(3) == 0) { s.append("gfc" + at + two.get() + "\n"); continue; }
+                for (int k = 0; k < (spans ? dates.length - 1 : 1); k++) {
+                    String when = spans ? " " + dates[k] + " " + dates[k + 1] : " " + dates[0];
+                    s.append("gfct" + at + two.get() + when + "\n");
+                    for (int j = r.nextInt(3); j > 0; j--) s.append((spans || r.nextBoolean() ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
+                    for (int j = r.nextInt(6); j > 0; j--) s.append((r.nextBoolean() ? "asin" : "acos") + at + two.get() + (spans ? when : "") + " " + periods[r.nextInt(periods.length)] + "\n");
+                }
+                // a constant part besides
+                if (r.nextInt(4) == 0) s.append("gfc" + at + two.get() + "\n");
+            }
+            byte[] file = s.toString().getBytes(StandardCharsets.UTF_8);
+            for (int k = 0; k < 6; k++) {
+                String start = dates[r.nextInt(dates.length)];
+                AbsoluteDate date = new AbsoluteDate(new DateComponents(Integer.parseInt(start.substring(0, 4)), Integer.parseInt(start.substring(4, 6)), Integer.parseInt(start.substring(6, 8))),
+                    TimeScalesFactory.getTT()).shiftedBy(start.length() < 9 ? 43200 : 3600.0 * Integer.parseInt(start.substring(9, 11)) + 60.0 * Integer.parseInt(start.substring(11)));
+                // on the date itself, right before it, or at any time
+                if (k > 0) date = date.shiftedBy(k == 1 ? -1e-9 : 3e8 * (r.nextDouble() - 0.5));
+                int most = 2 + r.nextInt(5), order = r.nextInt(6);
+                RustGravity.Coefficients want = orekit(RustGravity.Format.ICGEM, file, most, order, date), got = null;
+                String why = "";
+                try { got = RustGravity.read(RustGravity.Format.ICGEM, file, most, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
+                outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
+                if (want == null && got == null) continue;
+                if (want != null) values += want.cs().length;
+                if (want == null || got == null || want.degree() != got.degree() || want.order() != got.order() || !Arrays.equals(want.cs(), Arrays.copyOf(got.cs(), want.cs().length))) if (bad++ < 3) System.out.printf("  made up %d at %s: Orekit %s, Rust %s %s%n%s", i, date, want == null ? refusal : describe(want), describe(got), why, s);
+            }
+        }
+        System.out.printf("%-4s made-up ICGEM files: %s, %,d coefficients, %d differ%n", bad == 0 ? "PASS" : "FAIL", outcomes, values, bad);
+        return bad;
     }
 
     static String describe(RustGravity.Coefficients c) {

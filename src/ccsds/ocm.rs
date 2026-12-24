@@ -288,7 +288,8 @@ impl Message for Ocm {
         out.enter("data", "");
         for t in &self.trajectories { write_trajectory(out, t, zero)?; }
         // the frame of the axes, or whatever it is, counts from a date only if it does not turn with the orbit
-        let with_epoch = |b: &Block, frame, epoch: &str| b.date(epoch).is_some_and(|e| e != zero) && b.frame(frame).is_some_and(|f| !matches!(f.kind, Orbit | Spacecraft));
+        // there is no frame if it was given without a name
+        let with_epoch = |b: &Block, frame, epoch: &str| b.date(epoch).is_some_and(|e| e != zero) && b.frame(frame).is_none_or(|f| !matches!(f.kind, Orbit | Spacecraft));
         if let Some(p) = &self.physical {
             out.enter("phys", "PHYS");
             out.block(p, |name| name != "OEB_PARENT_FRAME_EPOCH" || with_epoch(p, "OEB_PARENT_FRAME", name));

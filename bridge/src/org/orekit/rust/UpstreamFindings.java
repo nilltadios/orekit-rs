@@ -1654,6 +1654,14 @@ public final class UpstreamFindings {
         show("F130  AEM of type QUATERNION/ANGVEL with the scalar component first", quaternion, turning);
         show("F130  the same, written as XML and read again", s -> quaternion.read(xml(g -> writers.buildAemWriter().writeMessage(g, parsers().buildAemParser().parseMessage(text(s))))), turning);
 
+        Reading ocm = s -> {
+            StringBuilder b = new StringBuilder();
+            writers.buildOcmWriter().writeMessage(new KvnGenerator(b, 1, "x", 0, 0), parsers().buildOcmParser().parseMessage(text(s)));
+            return lines(b, "TRAJ_UNITS") + ", the first state read again: " + parsers().buildOcmParser().parseMessage(text(b.toString())).getData().getTrajectoryBlocks().get(0).getTrajectoryStates().get(0).getElements()[0] + " m";
+        };
+        for (String unit : new String[] {"km", "1000m", "1000*m", "km/2*2"})
+            show("NEW-3 OCM with x in " + unit + ", written", ocm, ccsds("odm/ocm/OCMExample1.txt").replace("[km,", "[" + unit + ","));
+
         String opm = ccsds("odm/opm/OPMExample1.txt").replaceAll("(?m)^(OBJECT_NAME *= ).*$", "$1A & B");
         show("F131  OPM of the object A & B, written as XML and read again",
             s -> parsers().buildOpmParser().parseMessage(text(xml(g -> writers.buildOpmWriter().writeMessage(g, parsers().buildOpmParser().parseMessage(text(s)))))).getMetadata().getObjectName(), opm);

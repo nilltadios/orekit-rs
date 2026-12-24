@@ -102,7 +102,15 @@ public final class MathParity {
             for (int k = 0; k < n; k++) {
                 double[] p = new double[7];
                 for (int i = 0; i < 7; i++) p[i] = (r.nextDouble() * 2 - 1) * (k % 2 == 0 ? 1 : 7e6);
-                if (k % 5 == 0) for (int i = 0; i < 3; i++) p[i + 3] = p[i] * (k % 10 == 0 ? -1 : 1) * (1 + 1e-9 * i);
+                double apart = k % 15 == 0 ? Math.pow(10, -8 + 4 * r.nextDouble()) : 1e-9;
+                if (k % 5 == 0) for (int i = 0; i < 3; i++) p[i + 3] = p[i] * (k % 10 == 0 ? -1 : 1) * (1 + apart * i);
+                // no rotation at all
+                if (k % 70 == 35) { System.arraycopy(p, 0, p, 3, 3); p[6] = 0; }
+                // axes, where sums are zeros of either sign
+                if (k % 7 == 3) for (int i = r.nextInt(3), j = r.nextInt(3), l = 0; l < 3; l++) {
+                    if (l != i) p[l] = r.nextBoolean() ? 0.0 : -0.0;
+                    if (l != j) p[l + 3] = r.nextBoolean() ? 0.0 : -0.0;
+                }
                 MemorySegment.copy(p, 0, in, JAVA_DOUBLE, 0, 7);
                 GEO.invokeExact(in, out);
                 Vector3D u = new Vector3D(p[0], p[1], p[2]), v = new Vector3D(p[3], p[4], p[5]);

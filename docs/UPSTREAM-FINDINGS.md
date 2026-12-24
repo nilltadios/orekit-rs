@@ -1033,6 +1033,10 @@ a turn to such a longitude, and the sum is rounded to a whole turn after the fir
 for 225 of 1000 rays that are tangent to a sphere right above the pole, and for 67 of 1000 whose satellite is itself the point closest to the centre of the Earth, below the receiver. In `Ray`,
 `1.0 - sinLatP * sinLatP` or `r2 * r2 - rp * rp` is then rounded to a number below zero, and the square root is no number.
 
+**NEW-3. An OCM whose units have a factor of their own is written with other units or not at all.** `OcmParser` accepts `TRAJ_UNITS = [1000*m,...]` for kilometres, but `OcmWriter` writes
+`10001*m`, which Orekit itself then refuses to read ("units km and 10001*m are not compatible"). For `km/2*2` the writer ends in an `OrekitInternalError`. In `AbstractGenerator.siToCcsdsName`,
+the factor and the base `1` of a number are put next to each other. `1000m` is written as it was.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

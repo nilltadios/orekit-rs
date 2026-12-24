@@ -18,6 +18,9 @@ public final class RustElements {
     private static final MethodHandle SHIFT = Native.bind("orekit_rs_elements_shift",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
 
+    private static final MethodHandle JACOBIAN = Native.bind("orekit_rs_elements_jacobian",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
+
     private RustElements() { }
 
     static int id(OrbitParamsType t) { return switch (t) { case CARTESIAN -> 0; case KEPLERIAN -> 1; case CIRCULAR -> 2; case EQUINOCTIAL -> 3; }; }
@@ -46,6 +49,12 @@ public final class RustElements {
     private static void convert(int way, OrbitParamsType set, double mu, PositionAngleType type, long n, MemorySegment in, MemorySegment out) {
         check(in, 6 * n, out, 6 * n);
         try { check((int) CONVERT.invokeExact(id(set), way, id(type), mu, n, in, out)); } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Partial derivatives of the elements, row by row, with respect to x, y, z, vx, vy, vz; from elements, or from states as if of a CartesianOrbit. */
+    public static void jacobian(OrbitParamsType set, boolean states, double mu, PositionAngleType type, long n, MemorySegment in, MemorySegment out) {
+        check(in, 6 * n, out, 36 * n);
+        try { check((int) JACOBIAN.invokeExact(id(set), states ? 2 : 0, id(type), mu, n, in, out)); } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /** Two-body motion: six elements and a duration (s) in; six elements, then x, y, z, vx, vy, vz out. */

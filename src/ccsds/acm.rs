@@ -183,6 +183,7 @@ impl Message for Acm {
         out.comments(m.comments());
         for k in &METADATA.keys[1..] {
             match k.name {
+                "OBJECT_NAME" => out.required(m, &[k.name])?,
                 "EPOCH_TZERO" => out.required(m, &["TIME_SYSTEM", k.name])?,
                 "NEXT_LEAP_TAIMUTC" if m.get("NEXT_LEAP_EPOCH").is_none() => {}
                 "NEXT_LEAP_TAIMUTC" => out.required(m, &[k.name])?,

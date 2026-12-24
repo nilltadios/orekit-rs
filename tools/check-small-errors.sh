@@ -2759,4 +2759,273 @@ try Ccsds $m "&v.replace(\": \", \":\")" "&v"
 try Ccsds $m "if v.is_nan() { out.push_str(\"null\") } else" "if v.is_nan() { out.push_str(\"NaN\") } else"
 try Ccsds $m "while digits > 3 && fraction" "while digits > 1 && fraction"
 try Ccsds $m "v.iter().map(|v| v / scale), &unit" "v.iter().map(|v| v * 1.0), &unit"
+CASES=600
+m=src/gnss/rinex.rs
+try RinexWriter $m "filter(|t| (0..4).contains(t))" "filter(|t| (0..=4).contains(t))"
+try RinexWriter $m "System::Beidou => d.clock_issue = f.integer(2)?, _ => d.fit_interval" "System::Beidou => d.clock_issue = f.real(2)? as i32, _ => d.fit_interval"
+try RinexWriter $m "(\"ION ALPHA\" | \"ION BETA\"), 2) => {" "(\"ION ALPHA\" | \"ION BETA\"), 2 | 3) => {"
+try RinexWriter $m "utc: integer(57, 2)?" "utc: integer(56, 3)?"
+try RinexWriter $m "\"BDSBAS\", \"SACCSA\", \"KASS\"" "\"BDSBAS\", \"KASS\""
+CASES="30 antennas"
+m=src/gnss/antenna.rs
+try GnssFiles $m "|w| as_java(w).is_some()" "|_| true"
+CASES="30 observations"
+m=src/gnss/observation.rs
+try GnssFiles $m "if n > 12 {" "if n > 11 {"
+try GnssFiles $m "if year >= 80 { year + 1900 }" "if year > 80 { year + 1900 }"
+try GnssFiles $m "(factor - rint(factor).max(0.0)).abs() > 0.01" "(factor - rint(factor)).abs() > 0.01"
+CASES="20 stations,biases"
+m=src/gnss/sinex.rs
+try GnssFiles $m "date < until.shifted(1.0)" "date <= until.shifted(1.0)"
+try GnssFiles $m "entries.iter().rposition(" "entries.iter().position("
+try GnssFiles $m "from <= date && (date < until" "from < date && (date < until"
+try GnssFiles $m "if year > 50 && year < 100" "if year >= 50 && year < 100"
+try GnssFiles $m "[\"m/y\", \"m/yr\"]" "[\"m/y\"]"
+CASES=maps
+m=src/ionosphere/ionex.rs
+try Ionosphere $m "self.files.iter().rev().find(within)" "self.files.iter().find(within)"
+try Ionosphere $m "40.3e16 / (frequency * frequency) * content" "40.3e16 / frequency / frequency * content"
+try Ionosphere $m "if file.slanted { content }" "if false { content }"
+try Ionosphere $m "exponent: -1, radius" "exponent: 0, radius"
+try Ionosphere $m "real(line, 2, 6)? * 1000.0" "real(line, 2, 5)? * 1000.0"
+try Ionosphere $m "self.maps.len() != self.count ||" ""
+try Ionosphere $m "self.last?;" ""
+try Ionosphere $m "if values.len() != rows * columns { return None; }" "if values.len() < rows * columns { return None; }"
+CASES=30
+m=src/ccsds/token.rs
+try Ccsds $m "if self.core().xml { return Err(\"empty comment\".into()); }" ""
+try Ccsds $m "self.comments.closed |= t.name != \"MESSAGE_ID\";" "self.comments.closed = true;"
+try Ccsds $m "if h.creation_date.is_none() || h.originator.is_none()" "if h.creation_date.is_none()"
+m=src/ccsds/xml.rs
+try Ccsds $m "\"quot\" => Some('\"'), \"apos\" => Some('\\'')," "\"quot\" => Some('\\''), \"apos\" => Some('\"'),"
+try Ccsds $m "map_or((number, 10), |hex| (hex, 16))" "map_or((number, 10), |hex| (hex, 10))"
+try Ccsds $m "if comment.contains(\"--\") || comment.ends_with('-')" "if comment.contains(\"--\")"
+m=src/ccsds/names.rs
+try Ccsds $m "if (88..100).contains(&year) { year + 1900 }" "if (89..100).contains(&year) { year + 1900 }"
+try Ccsds $m "(long != year || name.len() == 8)" "true"
+try Ccsds $m "|| long == 2020)" ")"
+try Ccsds $m "\"FIXED_EARTH\", \"WGS84\"" "\"EARTH_FIXED\", \"WGS84\""
+m=src/ccsds/block.rs
+try Ccsds $m "[\"YES\", \"NO\", \"N/A\"].into_iter().find(|n| n.eq_ignore_ascii_case(content))" "[\"YES\", \"NO\", \"N/A\"].into_iter().find(|n| *n == content)"
+CASES="60 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "free(\"MAN_PURPOSE\").closing()" "free(\"MAN_PURPOSE\")"
+try Ccsds $m "for number in 1..=sensors.len() as i32" "for number in 1..sensors.len() as i32"
+CASES="60 0 AEM"
+m=src/ccsds/aem.rs
+try Ccsds $m "Key::new(\"QUATERNION_TYPE\", Type::Test(|t| Some(t == \"FIRST\")))" "Key::new(\"QUATERNION_TYPE\", Type::Test(|t| Some(t != \"LAST\")))"
+try Ccsds $m "(false, false) => start <= old" "(false, false) => start < old"
+try Ccsds $m "if layout.kind == Sort::QuaternionRate { i + 1 } else { i }" "i + 1"
+try Ccsds $m "if !rate { 0 } else if with_quaternion { 4 } else { 3 }" "if !rate { 0 } else { 3 }"
+try Ccsds $m "\"NUTATION_PHASE\" => (At(6), \"°\")" "\"NUTATION_PHASE\" => (At(5), \"°\")"
+CASES=30
+m=src/ccsds/names.rs
+try Ccsds $m "\"EARTH BARYCENTER\", \"EMB\"," "\"EARTH BARYCENTER\", \"EBM\","
+try Ccsds $m "\"SENSOR\", \"STARTRACKER\", \"TAM\"" "\"SENSOR\", \"STARTRACKERS\", \"TAM\""
+try Ccsds $m "\"SEZ_INERTIAL\", \"VNC_ROTATING\"" "\"SEZ_INERTIAL\", \"VNC_ROTATIN\""
+CASES=
+m=src/orbits.rs
+try Kepler $m "(e * e - 1.0).sqrt() * s / (1.0 + e * c)" "((e - 1.0) * (e + 1.0)).sqrt() * s / (1.0 + e * c)"
+try Kepler $m "((e + 1.0) / (e - 1.0)).sqrt() * tanh" "((e + 1.0).sqrt() / (e - 1.0).sqrt()) * tanh"
+try Kepler $m "let beta = e / (1.0 + ((1.0 - e) * (1.0 + e)).sqrt());" "let beta = e / (1.0 + (1.0 - e * e).sqrt());"
+try Kepler $m "let beta = e / (1.0 + (1.0 - e * e).sqrt());" "let beta = e / (1.0 + ((1.0 - e) * (1.0 + e)).sqrt());"
+try Kepler $m "let mut x = if m.abs() < 1.0 / 6.0 {" "let mut x = if m.abs() < 1.0 / 5.0 {"
+try Kepler $m "let safe = e1 + x * x / 6.0 >= 0.1;" "let safe = e1 + x * x / 6.0 >= 0.099;"
+try Kepler $m "term *= square / (d * (d + 1.0));" "term = term * square / (d * (d + 1.0));"
+try Kepler $m "l + g * al / cbrt(s * s * s + w * l * (1.5 - (4.0 / 3.0) * g))" "l + g * al / cbrt(s * s * s + w * l * (1.5 - (4.0 / 3.0) * g) * 1.0001)"
+try Kepler $m "if s0 / 6.0 + g1 >= 0.5" "if s0 / 6.0 + g1 >= 0.49"
+try Kepler $m "let mut term = 2.0 * g * t;" "let mut term = 2.0 * (g * t) * 1.0000000000000002;"
+try Kepler $m "(fdd + dee * fddd / 3.0);
+        let fd = fd + dee * (fdd + 0.5 * dee * fddd);
+        x -= " "(fdd + dee / 3.0 * fddd);
+        let fd = fd + dee * (fdd + 0.5 * dee * fddd);
+        x -= "
+try Kepler $m "let q = A * w / (B - w);" "let q = A * (w / (B - w));"
+try Kepler $m "m + e * left.pick(q - PI - m, PI - q - m)" "m + e * left.pick(q - (PI + m), PI - q - m)"
+try Kepler $m "if !Lanes::splat(0.1).le(e1 + x * x / 6.0).all()" "if false"
+try Kepler $m "if near.any() {" "if near.all() {"
+try Elements $m "a * (1.0 - e) < 0.0 || e < 0.0 ||" "a * (1.0 - e) < 0.0 ||"
+try Elements $m "fast::log((c + s) / (c - s)) / 2.0" "0.5 * (fast::log(c + s) - fast::log(c - s))"
+try Elements $m "(1.0 - m2 / mu_a).sqrt()" "(1.0 - m2 / mu / a).sqrt()"
+try Elements $m "let r = p.norm_sq().sqrt();
+        let energy" "let r = p.norm_sq().sqrt() * 1.0000000000000002;
+        let energy"
+try Elements $m "let y = p.dot(momentum.cross(towards_node)) / m2.sqrt();" "let y = p.dot(momentum.cross(towards_node).scale(1.0 / m2.sqrt()));"
+try Elements $m "let f = a * (1.0 - e * e);" "let f = a * (1.0 - e) * (1.0 + e);"
+try Elements $m "n * k * k / (open * open.sqrt())" "n * k * k / open / open.sqrt()"
+try Elements $m "(anomalies[0], n * k / open)" "(anomalies[0], n * (k / open))"
+m=src/orbits/argument.rs
+try Elements $m "let root = (1.0 - ex * ex - ey * ey).sqrt();
+    eccentric" "let root = (1.0 - (ex * ex + ey * ey)).sqrt();
+    eccentric"
+try Elements $m "let root = (1.0 - ex * ex - ey * ey).sqrt();
+    x + 2.0" "let root = (1.0 - (ex * ex + ey * ey)).sqrt();
+    x + 2.0"
+try Elements $m "if shift.abs() <= 1.0e-11 { return x; }" "if shift.abs() <= 1.0e-9 { return x; }"
+try Elements $m "let shift = f0 * f12 / (f1 * f12 - f0 * f2);" "let shift = f0 / (f1 - f0 * f2 / f12);"
+try Elements $m "n * (1.0 / (1.0 - ex * c - ey * s))" "n / (1.0 - ex * c - ey * s)"
+try Elements $m "(e, sin_cos(e), n * k * k / (open * open.sqrt()))" "(e, sin_cos(e), n * (k * k) / (open * open.sqrt()))"
+try Elements $m "let ct = (d * d + e_sin * e_sin) / 2.0;" "let ct = (d * d + e_sin * e_sin) * 0.49999999999999994;"
+m=src/orbits/cartesian.rs
+try Walker $m "if d.abs() <= 1e-10 { return Some(x); }" "if d.abs() <= 1e-7 { return Some(x); }"
+try Walker $m "(mu / pow(a, 3.0)).sqrt() * dt" "(mu / a).sqrt() / a * dt"
+m=src/orbits/circular.rs
+try Elements $m "x + (ey_cos - ex_sin)" "x - ex_sin + ey_cos"
+try Elements $m "if (i - PI).abs() < 1.0e-10 { f64::NAN } else { tan(i / 2.0) }" "tan(i / 2.0)"
+try Elements $m "let (s, c) = if h == 0.0 { sin_cos(node) } else { (q.hy / h, q.hx / h) };" "let (s, c) = sin_cos(node);"
+try Elements $m "let cross = (m1 * m2 / epsilon - 1.0) * k;" "let cross = (m1 * m2 / epsilon) * k - k;"
+try Elements $m "if a <= 0.0 { return None; }" "if a < -1.0e9 { return None; }"
+try Walker $m "(ex * s - ey * c) * (1.0 / (root + 1.0 - ex * c - ey * s))" "(ex * s - ey * c) / (root + 1.0 - ex * c - ey * s)"
+m=src/orbits/equinoctial.rs
+try Elements $m "x - ex_sin + ey_cos" "x + (ey_cos - ex_sin)"
+try Elements $m "let e_cos = ex * c + ey * s;
+        let x" "let e_cos = ey * s + ex * c * 1.0000000000000002;
+        let x"
+try Elements $m "let beta = 1.0 / (1.0 + (1.0 - (ex2 + ey2)).sqrt());" "let beta = 1.0 / (1.0 + (1.0 - ex2 - ey2).sqrt());"
+try Elements $m "-x * dx / mu, ex * d / epsilon" "-x * dx / mu, ex * (d / epsilon)"
+try Elements $m "let f = Vector3::new(1.0 - hy2 + hx2," "let f = Vector3::new(1.0 + hx2 - hy2,"
+try Elements $m "let d = 1.0 / (1.0 + w.z);
+        let (c, s) = ((p.x - d * p.z * w.x) / r," "let d = 1.0 / (1.0 + w.z);
+        let (c, s) = ((p.x - p.z * w.x * d) / r,"
+m=src/orbits/keplerian_partials.rs
+try Elements $m "let t4 = rec * (e * si * cp * rec - v.z * sqrt_a_mu);" "let t4 = rec * (e * (si * cp) * rec - v.z * sqrt_a_mu);"
+try Elements $m "let n = 1.0 / (mu * a * open * si * si);" "let n = 1.0 / (mu * a * open * (si * si));"
+try Elements $m "-parameter / abs_a * half" "-parameter * half / abs_a"
+try Elements $m "let c5 = -1.0 / (r2 * si * si);" "let c5 = -1.0 / (r2 * (si * si));"
+m=src/lambert.rs
+try Lambert $m "const ABSOLUTE: f64 = 1.0e-5;" "const ABSOLUTE: f64 = 1.0e-6;"
+try Lambert $m "const RELATIVE: f64 = 1.0e-7;" "const RELATIVE: f64 = 1.0e-4;"
+try Lambert $m "if dt < 0.0 { return" "if dt < -1.0e4 { return"
+try Lambert $m "l.shortest_time(n)? > tau { l.max_revolutions -= 1; }" "l.shortest_time(n)? > tau * 1.01 { l.max_revolutions -= 1; }"
+try Lambert $m "tau < tau_min_energy + n as f64 * PI &&" "tau < tau_min_energy + (n as f64 - 0.5) * PI &&"
+try Lambert $m "2.5 * t1 / tau * (t1 - tau) /" "2.5 * (t1 / tau) * (t1 - tau) /"
+try Lambert $m "x > 0.7745966692414834 && x < 1.1832159566199232" "x > 0.7745966692414834 && x < 1.1"
+try Lambert $m "x > 0.7745966692414834 && x < 1.1832159566199232" "x > 0.8 && x < 1.1832159566199232"
+try Lambert $m "((psi + turns) / w.abs().sqrt() - x + sigma * y) / w - tau" "((psi + turns) / w.abs().sqrt() - (x - sigma * y)) / w - tau"
+try Lambert $m "(d3 * f * f / 6.0)" "(d3 * (f * f) / 6.0)"
+try Lambert $m "let mut x = 0.1;" "let mut x = 0.0;"
+try Lambert $m "[self.transfer(a.max(b), n, Path::Low), self.transfer(a.min(b), n, Path::High)]" "[self.transfer(a, n, Path::Low), self.transfer(b, n, Path::High)]"
+try Lambert $m "8.0 * d1 - 6.0 * self.one_minus_sigma2 * powi(ratio, 5) * x" "8.0 * d1 - 6.0 * self.one_minus_sigma2 * x * powi(ratio, 5)"
+m=src/math/vector.rs
+try Math $m "if N > 4 {" "if N > 6 {"
+try Math $m "let threshold = 0.6 * self.norm();" "let threshold = 0.5 * self.norm();"
+try Math $m "if dot.abs() > n * 0.9999" "if dot.abs() > n * 0.999"
+try Math $m "return if dot >= 0.0 { a } else { std::f64::consts::PI - a };" "return a;"
+m=src/math/rotation.rs
+try Math $m "if !(-0.1..=0.1).contains(&q0)" "if !(-0.2..=0.2).contains(&q0)"
+try Math $m "let k = s / axis.norm();" "let k = s * (1.0 / axis.norm());"
+try Math $m "r.q1 * q0 + r.q0 * q1 + (r.q2 * q3 - r.q3 * q2),
+                  r.q2 * q0" "r.q0 * q1 + r.q1 * q0 + (r.q2 * q3 - r.q3 * q2) * 1.0000000000000002,
+                  r.q2 * q0"
+try Math $m "-r.q3 * q0 + r.q0 * q3 + (r.q1 * q2 - r.q2 * q1)" "-r.q3 * q0 + r.q0 * q3 + r.q1 * q2 - r.q2 * q1"
+try LocalFrames $m "if s[0] > -0.19 {" "if s[0] > -0.1 {"
+try LocalFrames $m "} else if s[1] > -0.19 {" "} else if s[1] > 0.19 {"
+try LocalFrames $m "} else if s[2] > -0.19 {" "} else if s[2] > 0.5 {"
+try LocalFrames $m "Self::new(k * d2, k * s1, k * s0, q)" "Self::new(k * d2, k * s0, k * s1, q)"
+try LocalFrames $m "Self::new(k * d1, k * s2, q, k * s0)" "Self::new(k * d1, k * s0, q, k * s2)"
+m=src/math/second.rs
+try Attitude $m "dd: linear_combination([slope, bend], [self.dd, self.d * self.d])" "dd: slope * self.dd + bend * self.d * self.d"
+try Attitude $m "* (inverse * square)," "* inverse * square,"
+try Attitude $m "* (v * square) }" "* v * square }"
+try GnssAttitude $m "self.compose([acos(self.v), slope, slope * self.v * inverse])" "self.compose([acos(self.v), slope, slope * inverse * self.v])"
+m=src/math/hermite.rs
+try Interpolation $m "b0 = from_fn(|k| inv * (b0[k] - self.bottom[p][k]));" "b0 = from_fn(|k| (b0[k] - self.bottom[p][k]) / (x - self.x[p]));"
+try Interpolation $m "if j > 0 { c[j] += j as f64 * c[j - 1]; }" "if j > 0 { c[j] += c[j - 1]; }"
+try Interpolation $m "if j > 0 { c[j] += j as f64 * c[j - 1]; }" "if j == 1 { c[j] += j as f64 * c[j - 1]; }"
+try EarthFrames $m "c = [c[0] * dx, linear_combination([c[1], c[0]], [dx, 1.0])];" "c = [c[0] * dx, c[1] * dx + c[0]];"
+m=src/math/matrix.rs
+try Interpolation $m "let factor = 1.0 / (diagonal[k] * v[k]);" "let factor = 1.0 / diagonal[k] / v[k];"
+try Interpolation $m "for c in row.iter_mut() { *c *= factor; }" "for c in row.iter_mut() { *c /= diagonal[k]; }"
+try Interpolation $m "let a = if v[k] > 0.0 { -norm } else { norm };" "let a = if v[k] >= 0.0 { -norm } else { norm };"
+try Interpolation $m "diagonal.iter().all(|d| d.abs() > threshold)" "diagonal.iter().all(|d| d.abs() > 1.0e-9)"
+try Interpolation $m "sum + row[k] * a[j][k])));
+    multiply(a, &half)" "sum + a[j][k] * row[k] * 1.0000000000000002)));
+    multiply(a, &half)"
+CASES="200 apside,altitude,latitude,elevation"
+m=src/math/roots.rs
+try Event $m "if age_a >= 2 {" "if age_a >= 3 {"
+try Event $m "} else if age_b >= 2 {" "} else if age_b > 2 {"
+try Event $m "(wa * a.1 - wb * (1.0 / 16.0) * b.1)" "(wa * a.1 - wb * (1.0 / 8.0) * b.1)"
+try Event $m "if change - from >= to - change" "if change - from > to - change"
+try Event $m "if change >= SIZE.div_ceil(2)" "if change > SIZE.div_ceil(2)"
+try Event $m "if points > 2 && to - from != points" "if points > 3 && to - from != points"
+CASES=
+m=src/math/gradient.rs
+try ForcePartials $m "let threshold = 0.6 * self.norm().value();" "let threshold = 0.3 * self.norm().value();"
+try ForcePartials $m "n.value() * 0.9999" "n.value() * 0.99"
+try ForcePartials $m "return if dot.value() >= 0.0 { a }" "return if true { a }"
+try ForcePartials $m "self.compose(fast::asin(self.v), 1.0 / (1.0 - self.v * self.v).sqrt())" "self.compose(fast::asin(self.v), (1.0 / (1.0 - self.v * self.v)).sqrt())"
+CASES="40 0 CDM"
+m=src/ccsds/cdm.rs
+try Ccsds $m "number(\"SCREEN_VOLUME_RADIUS\", \"m\")" "number(\"SCREEN_VOLUME_RADIUS\", \"km\")"
+try Ccsds $m "&[\"SHAPE\", \"PC\", \"PC_MAX\"]" "&[\"SHAPE\", \"PC\"]"
+try Ccsds $m "&[\"RTN\", \"TVN\"]" "&[\"RTN\"]"
+try Ccsds $m "number(\"OEB_INT\", \"m\")" "number(\"OEB_INT\", \"km\")"
+try Ccsds $m "number(\"CTHR_ZDOT\", \"m²/s³\")" "number(\"CTHR_ZDOT\", \"km²/s³\")"
+try Ccsds $m "if shape == Some(\"SPHERE\")" "if shape.is_none()"
+try Ccsds $m "relative.present(&[\"SCREEN_PC_THRESHOLD\"])" "Ok(())"
+try Ccsds $m "v.iter().all(|x| !x.is_nan())" "v.iter().any(|x| !x.is_nan())"
+CASES="60 0 OCM"
+m=src/ccsds/ocm.rs
+try Ccsds $m "free(\"SW_INTERP_METHOD\").closing()" "free(\"SW_INTERP_METHOD\")"
+try Ccsds $m "== Some(\"HERMITE\") && m.integer(\"INTERPOLATION_DEGREE\") == Some(3)" "== Some(\"HERMITE\")"
+try Ccsds $m "\"ORB_REVNUM_BASIS\" if m.get(\"ORB_REVNUM\").is_none() => {}" ""
+try Ccsds $m "== Some(\"TIME_AND_ANGLE\");
+    out.enter(\"man\"" "!= Some(\"CONTINUOUS\");
+    out.enter(\"man\""
+try Ccsds $m ".filter(|_| !trajectories.is_empty())" ""
+CASES="60 0 TDM"
+m=src/ccsds/tdm.rs
+try Ccsds $m "self.comments.closed = true;
+        Ok(true)
+    }
+}
+
+/// Metres" "Ok(true)
+    }
+}
+
+/// Metres"
+try Ccsds $m "\"observation\" => self.pending = None," "\"observation\" => {}"
+CASES="60 0 OMM"
+m=src/ccsds/odm.rs
+try Ccsds $m "if theory.contains(\"SGP\") || theory.contains(\"SDP\")" "if theory.contains(\"SGP\")"
+CASES="60 0 OPM"
+try Ccsds $m "if t.name == one && t.kind == Kind::Entry { block.clear(other); }" ""
+CASES=30
+m=src/ccsds/write.rs
+try Ccsds $m "filter(|s| *s >= 1.0e-15)" "filter(|s| *s >= 1.0e-5)"
+try Ccsds $m "matches!(block.table.keys[i].kind, Type::Vector(\"1\")) => {" "false => {"
+CASES=maps
+m=src/ionosphere/ionex.rs
+try Ionosphere $m "if real(line, 17, 3)? == 0.0 { self.height" "if true { self.height"
+try Ionosphere $m "step >= 0.01 &&" "step >= 1.01 &&"
+try Ionosphere $m "|| !increasing" ""
+try Ionosphere $m "if line.len() % 5 != 0 { return None; }" ""
+CASES=
+m=src/orbits/argument.rs
+try Elements $m "let cy = ey * e_sin / root + ex - c * wide;" "let cy = ey * e_sin / root + (ex - c * wide);"
+m=src/orbits/cartesian.rs
+try Elements $m "let a = r / (2.0 - r * v.norm_sq() / mu);" "let a = 1.0 / (2.0 / r - v.norm_sq() / mu);"
+try Elements $m "const LARGEST: f64 = 1.0e3;" "const LARGEST: f64 = 1.0e2;"
+try Elements $m "(mu / pow(-a, 3.0)).sqrt() * dt" "(mu / -a).sqrt() / -a * dt"
+try Elements $m "(asinh(s) + s0 * (1.0 - c) - c0 * s + mean)" "(asinh(s) + s0 * (1.0 - c) - c0 * s - mean)"
+try Elements $m "let g = a * sigma / mu.sqrt() * (1.0 - c)" "let g = size * sigma / mu.sqrt() * (1.0 - c)"
+try Elements $m "(1.0 / c - (s0 * s) / c - c0)" "((1.0 - s0 * s) / c - c0)"
+m=src/orbits/circular.rs
+try Elements $m "2.0 * e_sin * e_sin + 1.0 - e_cos" "2.0 * e_sin * e_sin + (1.0 - e_cos)"
+try Elements $m "(1.0 + m1 - (1.0 + a_r) * m2)" "(1.0 + m1 - m2 - a_r * m2)"
+try Elements $m "p.scale(2.0 * a_r * a_r2)" "p.scale(2.0 * (a_r * a_r) / r2 * r)"
+try Elements $m "let m3 = (u * ey - v * ex) + e_sin * beta * (u * ex + v * ey);" "let m3 = (u * ey - v * ex) + e_sin * (beta * (u * ex + v * ey));"
+m=src/orbits/equinoctial.rs
+try Elements $m "let d1 = -a * ratio / r3;" "let d1 = -a / r3 * ratio;"
+try Elements $m "w.x * w.x + w.y * w.y == 0.0 && w.z < 0.0" "false"
+try Elements $m "-c1 * dx * dx - c2 * ey * y + c3 * x * x" "-c1 * dx * dx + c3 * x * x - c2 * ey * y"
+m=src/math/vector.rs
+try Math $m "if r.is_nan() || r == 0.0 {" "if r.is_nan() {"
+m=src/math/rotation.rs
+try Math $m "if dot < (2.0e-15 - 1.0) * n" "if dot < (2.0e-12 - 1.0) * n"
+try Math $m "if sq == 0.0 { return if vector_op { Vector3::PLUS_I } else { Vector3::MINUS_I }; }" ""
+m=src/lambert.rs
+try Lambert $m "if normal.z < 0.0" "if normal.z <= 0.0"
 exit $missed

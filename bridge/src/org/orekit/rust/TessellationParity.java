@@ -217,7 +217,9 @@ public final class TessellationParity {
                 zone = new SphericalPolygonsSet(tolerance, star(r, center, 0.2 * size, 5, 0.3));
                 for (int k = 0; k < 4; k++) zone = combine(Operation.UNION, zone, new SphericalPolygonsSet(tolerance, star(r, away(center, (0.3 + 0.6 * r.nextDouble()) * size, 1.5 * k + r.nextDouble()), 0.2 * size, 4, 0.3)));
             }
-            if (i % 7 == 6) zone = new SphericalPolygonsSet(tolerance, away(center, size, 0), away(center, 0.1 * size, 1.5), away(center, size, 3), away(center, 0.1 * size, 4.7));
+            // sometimes hardly wider than the tolerance; Hipparchus finds no cap around these
+            double half = i % 14 == 6 || i % 6 == 5 ? 0.1 * size : tolerance * Math.pow(10, 2.5 * r.nextDouble());
+            if (i % 7 == 6) zone = new SphericalPolygonsSet(tolerance, away(center, size, 0), away(center, half, 1.5), away(center, size, 3), away(center, half, 4.7));
             Both aiming = aimings.get(r.nextInt(aimings.size()));
             if (i % 6 == 5) { S2Point cap = zone.getEnclosingCap().getCenter(); aiming = new Both("diverted", new DivertedSingularityAiming(zone), i % 12 == 5 ? Aiming.diverted(cap) : Aiming.diverted(zone)); }
             // refused where the user has no direction
