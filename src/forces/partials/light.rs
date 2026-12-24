@@ -69,7 +69,7 @@ impl Rediffused<'_> {
                 let up = x.p - cell;
                 let (up_norm, cell_norm) = (up.norm(), cell.norm());
                 let slant = cell.dot(up) / (cell_norm * up_norm);
-                if !(slant.v > 0.0) { continue; }
+                if slant.v.is_nan() || slant.v <= 0.0 { continue; }
                 let height = (cell.0[2] / cell.norm()).asin().sin_cos().0;
                 let heat = varying(0.68, [-0.07, 0.0], -0.18, height);
                 let day = cell.dot(sun.into()) / (cell_norm * sun_distance);

@@ -60,7 +60,8 @@ impl Data {
 impl Data {
     /// Leap seconds from the first file of `tai-utc.dat`, or else of `UTC-TAI.history`, or else of `LeapSecond.dat`.
     pub fn utc(&self) -> Outcome<Utc> {
-        let formats: [(&str, fn(&str) -> Outcome<Utc>); 3] = [("tai-utc.dat", Utc::parse_tai_utc_dat), ("UTC-TAI.history", Utc::parse_history), ("LeapSecond.dat", Utc::parse_agi)];
+        type Format = (&'static str, fn(&str) -> Outcome<Utc>);
+        let formats: [Format; 3] = [("tai-utc.dat", Utc::parse_tai_utc_dat), ("UTC-TAI.history", Utc::parse_history), ("LeapSecond.dat", Utc::parse_agi)];
         for (name, parse) in formats { if let Some(file) = self.first(|n| n == name)? { return parse(&file.text()).map_err(|e| format!("{}: {e}", file.path)); } }
         Err("there is no file with leap seconds".into())
     }

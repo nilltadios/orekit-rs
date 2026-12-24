@@ -296,7 +296,7 @@ impl<'a> View<'a> {
     }
 
     /// From the Earth-fixed frame to the axes of the satellite.
-    pub fn from_ground(&self) -> Rotation {
+    pub fn turn_from_ground(&self) -> Rotation {
         let back = self.sky.itrf(self.scene).rotation.revert();
         let own = if self.own == Frame::Teme { back.compose(self.sky.teme(self.scene).revert(), Convention::FrameTransform) } else { back };
         own.compose(self.attitude(), Convention::FrameTransform)

@@ -158,8 +158,8 @@ impl Field {
             // Orekit normalizes the direction twice
             let line = Line::through(from, towards);
             let hit = body.crossing(line.origin, line.direction, from).map(|p| body.on_surface(p));
-            // not behind
-            if let Some(g) = hit.filter(|g| !((towards - from).dot(body.position(g) - from) < 0.0)) { met = true; return Some(g); }
+            let behind = |g: &Geodetic| (towards - from).dot(body.position(g) - from) < 0.0;
+            if let Some(g) = hit.filter(|g| !behind(g)) { met = true; return Some(g); }
             Some(body.geodetic(match kind {
                 Beyond::Limb => limb.limb(from, towards)?,
                 Beyond::Space(distance) => to_body.position(away.scale(1.0 / away.norm()).scale(distance)),

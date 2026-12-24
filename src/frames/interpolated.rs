@@ -136,7 +136,7 @@ impl Interpolating {
         let near = self.kept.neighbors(date, make);
         match points * translation {
             ..=8 => between::<8>(date, near, translation, rotation),
-            ..=32 => between::<32>(date, near, translation, rotation),
+            9..=32 => between::<32>(date, near, translation, rotation),
             _ => between::<MOST_CONDITIONS>(date, near, translation, rotation),
         }
     }

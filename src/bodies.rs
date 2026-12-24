@@ -235,11 +235,11 @@ impl Ephemeris {
 
     /// Position, velocity and acceleration in GCRF, or the first `N` of them. Needs the Moon and the Earth-Moon barycenter as
     /// well, except for the Moon itself.
-    pub fn motion<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] { self.from_earth(body, |b| self.raw(b, at)) }
+    pub fn motion<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] { self.seen_from_earth(body, |b| self.raw(b, at)) }
 
     /// Position and velocity of a body from the Earth, given what the file has.
     #[inline(always)]
-    fn from_earth<const N: usize>(&self, body: Body, raw: impl Fn(Body) -> [Vector3; N]) -> [Vector3; N] {
+    fn seen_from_earth<const N: usize>(&self, body: Body, raw: impl Fn(Body) -> [Vector3; N]) -> [Vector3; N] {
         let own = raw(body);
         if body == Body::Moon { return own; }
         let k = 1.0 / (1.0 + self.earth_moon_ratio);
@@ -250,7 +250,7 @@ impl Ephemeris {
     }
 
     /// Position and velocity in GCRF, the latter as the derivative that Orekit gets from a date with derivatives.
-    pub(crate) fn varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) { let [p, v] = self.from_earth(body, |b| self.raw_varied(b, at)); (p, v) }
+    pub(crate) fn varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) { let [p, v] = self.seen_from_earth(body, |b| self.raw_varied(b, at)); (p, v) }
 
     /// See [`Self::motion`].
     pub fn position_velocity(&self, body: Body, at: Moment) -> (Vector3, Vector3) { let [p, v] = self.motion(body, at); (p, v) }
@@ -277,7 +277,7 @@ impl Ephemeris {
     pub(crate) fn about_origin_varied(&self, body: Body, at: Moment) -> [[Vector3; 2]; 2] { self.origin(body, |b| self.raw_varied(b, at)) }
 
     fn origin<const N: usize>(&self, body: Body, raw: impl Fn(Body) -> [Vector3; N]) -> [[Vector3; N]; 2] {
-        if matches!(body, Body::Moon | Body::EarthMoon) { return [[Vector3::ZERO; N], self.from_earth(body, raw)]; }
+        if matches!(body, Body::Moon | Body::EarthMoon) { return [[Vector3::ZERO; N], self.seen_from_earth(body, raw)]; }
         let (moon, sun_side) = (raw(Body::Moon), raw(Body::EarthMoon));
         let k = 1.0 / (1.0 + self.earth_moon_ratio);
         [std::array::from_fn(|i| moon[i].scale(k) - sun_side[i]), raw(body)]

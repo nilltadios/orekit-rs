@@ -59,7 +59,7 @@ impl Footprint {
             let aside = (p - self.centre.scale(dot)).normalize();
             if p.dot(Vector3::combine([self.cos, self.sin], [self.centre, aside])) < -0.01 { return PI; }
         }
-        let turn = s.from_ground();
+        let turn = s.turn_from_ground();
         self.points.iter().fold(PI, |value, (point, zenith)| {
             let sight = *point - from;
             if sight.dot(*zenith) <= 0.0 { fast::min(value, self.field.offset(turn.apply(sight), 0.0)) } else { value }

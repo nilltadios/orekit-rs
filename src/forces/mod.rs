@@ -33,6 +33,7 @@ use crate::time::Epoch;
 pub struct Satellite { pub date: Epoch, pub p: Vector3, pub v: Vector3, pub mass: f64, pub attitude: Rotation }
 
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)] // a satellite has few of them
 pub enum Force<'a> {
     /// Dragging of space by the turning Earth, given the central attraction (`LenseThirringRelativity`).
     LenseThirring { gm: f64 },

@@ -42,6 +42,7 @@ struct MeanFilter<'a> { model: &'a MeanModel<'a>, scales: Elements,
     last: (Epoch, f64),
     way: Way<'a> }
 
+#[allow(clippy::large_enum_variant)] // each filter has one
 enum Way<'a> { Unscented(&'a Spread),
     /// Holds the inverse of the transition from the start to the measurement before.
     Extended(Matrix6) }

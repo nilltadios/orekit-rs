@@ -28,7 +28,7 @@ impl Panels<'_> {
             let normal = panel.facing.varied(x);
             let dot = normal.dot(flux);
             let (normal, dot) = if panel.two_sided && dot.v > 0.0 { (-normal, -dot) } else { (normal, dot) };
-            if !(dot.v < 0.0) { continue; }
+            if dot.v.is_nan() || dot.v >= 0.0 { continue; }
             let diffuse = 1.0 - (panel.absorption + panel.reflection);
             let pressure = flux.norm();
             let across = dot * (-2.0 * panel.area) * plus(dot * panel.reflection / pressure, -(diffuse / 3.0));

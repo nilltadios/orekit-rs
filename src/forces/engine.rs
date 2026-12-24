@@ -8,6 +8,7 @@ use crate::time::Epoch;
 
 /// When an engine burns.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // each engine has one
 pub enum Trigger {
     /// While a measure is positive (`IntervalEventTrigger`, `DateBasedManeuverTriggers`, `TimeIntervalsManeuverTrigger`).
     While(Detector),

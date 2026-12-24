@@ -134,7 +134,7 @@ impl<'a> Reader<'a> {
             38 => {
                 let body = Ellipsoid { radius: self.double()?, flattening: self.double()? };
                 let (step, field, (region, cap)) = (self.double()?, self.field()?, self.region()?);
-                if !(step > 0.0) { return None; }
+                if step.is_nan() || step <= 0.0 { return None; }
                 Measure::Footprint(Box::new(Footprint::new(body, &region, cap, step, field).ok()?))
             }
             _ => return None,

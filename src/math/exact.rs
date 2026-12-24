@@ -63,10 +63,10 @@ fn quotient(a: &[u64], b: &[u64]) -> Vec<u64> {
         let q = rest[i].wrapping_mul(inverse);
         out.push(q);
         let mut carry = 0;
-        for j in i..a.len() {
-            let taken = u128::from(q) * u128::from(b.get(j - i).copied().unwrap_or(0)) + carry;
-            let (d, under) = rest[j].overflowing_sub(taken as u64);
-            rest[j] = d;
+        for (j, digit) in rest[i..].iter_mut().enumerate() {
+            let taken = u128::from(q) * u128::from(b.get(j).copied().unwrap_or(0)) + carry;
+            let (d, under) = digit.overflowing_sub(taken as u64);
+            *digit = d;
             carry = (taken >> 64) + u128::from(under);
         }
     }
