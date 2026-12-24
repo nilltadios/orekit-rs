@@ -20,6 +20,8 @@ pub enum Failure {
     TooManyParameters,
     /// A force whose derivatives are not ported.
     NoDerivatives,
+    /// A manoeuvre in the attitude of the satellite, which no laws give.
+    NoAttitude,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }
@@ -36,6 +38,8 @@ pub trait Problem<const N: usize> {
     fn sign(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
+    /// Offers the slope of a state before `switch`, `sign` or `respond` is called for it.
+    fn show(&mut self, _slope: impl FnOnce() -> [f64; N]) {}
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: &Occurrence, _y: &[f64; N], action: Action) -> Action { action }
     /// Time and state to go on from after an event that asks for a restart.
@@ -65,18 +69,30 @@ pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pu
 
 type At<const N: usize> = (f64, [f64; N]);
 
+/// Where a state of the event search comes from, which decides which slope it has in Orekit.
+#[derive(Clone, Copy)]
+enum Place { Start, End, Inside }
+
 /// An accepted step, seen by the event search.
 struct Stretch<'a, const N: usize, P> { step: &'a mut Step<N>, problem: &'a mut P }
 
 impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     type Time = f64;
-    type State = [f64; N];
-    fn at(&mut self, t: f64) -> At<N> { self.step.at(t, self.problem) }
-    fn switch(&mut self, event: usize, at: &At<N>) -> f64 { self.problem.switch(event, at.0, &at.1) }
-    fn sign(&mut self, event: usize, at: &At<N>) -> Option<f64> { self.problem.sign(event, at.0, &at.1) }
-    fn max_check(&mut self, event: usize, at: &At<N>) -> Option<f64> { self.problem.max_check(event, at.0, &at.1) }
-    fn respond(&mut self, event: usize, at: &At<N>, increasing: bool, action: Action) -> Action {
-        self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1, action)
+    type State = ([f64; N], Place);
+    fn at(&mut self, t: f64) -> (f64, Self::State) { let (t, y) = self.step.at(t, self.problem); (t, (y, Place::Inside)) }
+    fn switch(&mut self, event: usize, at: &(f64, Self::State)) -> f64 { self.show(at); self.problem.switch(event, at.0, &at.1.0) }
+    fn sign(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.sign(event, at.0, &at.1.0) }
+    fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.problem.max_check(event, at.0, &at.1.0) }
+    fn respond(&mut self, event: usize, at: &(f64, Self::State), increasing: bool, action: Action) -> Action {
+        self.show(at);
+        self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)
+    }
+}
+
+impl<const N: usize, P: Problem<N>> Stretch<'_, N, P> {
+    fn show(&mut self, at: &(f64, ([f64; N], Place))) {
+        let step = &self.step;
+        self.problem.show(|| match at.1.1 { Place::Start => step.k[0], Place::End => step.k[12], Place::Inside => step.rates(at.0) });
     }
 }
 
@@ -278,12 +294,12 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
         let (mut stop, mut restarted, mut until) = (false, false, step.t1);
         if !events.is_empty() {
-            let (from, to) = ((step.t0, step.y0), (step.t1, step.y1));
+            let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
             let mut track = Stretch { step: &mut step, problem: &mut problem };
             let lost = |Lost(t): Lost<f64>| Failure::Event(t);
             if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut track).map_err(lost)?; } }
             let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(lost)?;
-            if let Some((action, (te, ye))) = action {
+            if let Some((action, (te, (ye, _)))) = action {
                 (t, y, until) = (te, ye, te);
                 stop = action == Action::Stop;
                 restarted = !stop;
@@ -320,6 +336,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.problem.switch(event, t, y) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.sign(event, t, y) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.max_check(event, t, y) }
+    fn show(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.show(slope) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }

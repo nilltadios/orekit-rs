@@ -30,6 +30,7 @@ public final class RustEvents {
             case Double d -> out.add(Double.doubleToRawLongBits(d));
             case Enum<?> e -> out.add(e.ordinal());
             case long[] all -> { for (long x : all) out.add(x); }
+            case double[] all -> { for (double x : all) out.add(Double.doubleToRawLongBits(x)); }
             case AbsoluteDate d -> { out.add(d.getSeconds()); out.add(d.getAttoSeconds()); }
             case GeodeticPoint g -> { for (double x : new double[] {g.getLatitude(), g.getLongitude(), g.getAltitude()}) out.add(Double.doubleToRawLongBits(x)); }
             case Vector3D v -> { for (double x : v.toArray()) out.add(Double.doubleToRawLongBits(x)); }

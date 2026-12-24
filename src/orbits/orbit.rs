@@ -348,7 +348,11 @@ impl Orbit {
     /// The orbit `dt` seconds later, if the acceleration by other forces stays the same.
     pub fn shifted(&self, dt: f64) -> Option<Self> {
         // Orekit rounds the time to attoseconds, but not for Cartesian orbits
-        let dt = if self.variables == Variables::Cartesian { dt } else { TimeOffset::from_f64(dt).to_f64() };
+        self.shifted_by(if self.variables == Variables::Cartesian { dt } else { TimeOffset::from_f64(dt).to_f64() })
+    }
+
+    /// The same without rounding the time, as Orekit does if it is exact.
+    pub(crate) fn shifted_by(&self, dt: f64) -> Option<Self> {
         let mu = self.mu;
         if dt == 0.0 {
             // Orekit makes a new orbit, from the elements even if this one was not
@@ -366,6 +370,11 @@ impl Orbit {
         let p = extra.scale(dt * dt / 2.0) + ahead.position;
         let r2 = p.norm_sq();
         Self::from_motion(self.variables, p, v, extra + ahead.position.scale(-mu / (r2 * r2.sqrt())), mu)
+    }
+
+    /// The position from the elements, which Orekit gives without the velocity even if the orbit was made from both.
+    pub(crate) fn position_alone(&self) -> Vector3 {
+        if self.variables == Variables::Cartesian { self.position } else { Self::accept(self.variables, self.values, self.rates, self.mu).position }
     }
 
     fn kepler_shifted(&self, dt: f64) -> Option<Self> {

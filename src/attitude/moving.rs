@@ -105,6 +105,16 @@ pub enum Target {
 }
 
 impl Target {
+    /// The rotation to Z towards the target and the velocity in the XZ plane, computed alone; `None` for a satellite at the target. `to_earth` leads to the Earth-fixed frame.
+    pub(super) fn pointing(&self, p: Vector3, v: Vector3, to_earth: Rotation) -> Option<Rotation> {
+        let target = to_earth.apply_inverse(match self {
+            Self::Point(target) => *target,
+            Self::Centre(e) => central(e, to_earth.apply(p)),
+            Self::Nadir(e) => e.position(&Geodetic { altitude: 0.0, ..e.geodetic(to_earth.apply(p)) }),
+        });
+        ((target - p).norm() != 0.0).then(|| super::pointing(target, p, v))
+    }
+
     /// Where the target of a satellite is, in the inertial frame. `earth` leads to the Earth-fixed frame.
     pub fn state(&self, satellite: State, earth: Spin) -> Option<State> {
         let turning = Motion::uniform(earth.rotation, earth.rate);
@@ -221,6 +231,20 @@ pub enum Direction { Sun, Earth, Nadir, North, East, Velocity, Momentum }
 
 impl Direction {
     pub const ALL: [Self; 7] = [Self::Sun, Self::Earth, Self::Nadir, Self::North, Self::East, Self::Velocity, Self::Momentum];
+
+    /// The direction at one date, computed alone.
+    pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Vector3 {
+        let ground = |axis: fn(&Geodetic) -> Vector3| to_earth.apply_inverse(axis(&ellipsoid.geodetic(to_earth.apply(p))));
+        match self {
+            Self::Sun => (sun - p).normalize(),
+            Self::Earth => (-p).normalize(),
+            Self::Velocity => v.normalize(),
+            Self::Momentum => p.cross(v).normalize(),
+            Self::Nadir => ground(|g| -g.zenith()),
+            Self::North => ground(Geodetic::north),
+            Self::East => ground(Geodetic::east),
+        }
+    }
 
     fn numbers(self, s: State, sun: State, ellipsoid: &Ellipsoid, earth: Spin) -> [Second; 3] {
         let velocity = || Second::vector(s.velocity, s.acceleration, keplerian_jerk(s.position, s.velocity, s.acceleration));

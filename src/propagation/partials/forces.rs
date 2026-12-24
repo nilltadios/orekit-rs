@@ -197,7 +197,8 @@ impl Along for Partials<'_> {
     fn thrust(&mut self, i: usize, burn: &Burn, [p, v]: [Vector3; 2], mass: f64, to_earth: Rotation) {
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
-        let rotation = pointing::attitude(&burn.attitude, p, v, to_earth, false);
+        let Some(law) = &burn.attitude else { return };
+        let rotation = pointing::attitude(law, p, v, to_earth, false);
         if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), Parameter::Thrust(i)); }
         let direction = vector.normalize().rotate_back(rotation);
         self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), Parameter::Thrust(i));
