@@ -36,7 +36,7 @@ import org.orekit.utils.*;
 import org.orekit.utils.drivers.*;
 
 /**
- * Compares the orbits of up to four satellites that are found together, also from what they measure of each other and from measurements that count as one, with those that Orekit's BatchLSEstimator, KalmanEstimator,
+ * Compares the orbits of up to four satellites, and now and then nine, that are found together, also from what they measure of each other and from measurements that count as one, with those that Orekit's BatchLSEstimator, KalmanEstimator,
  * UnscentedKalmanEstimator and RtsSmoother find, bit for bit.
  */
 public final class SeveralEstimationParity {
@@ -247,7 +247,9 @@ public final class SeveralEstimationParity {
     static Outlier outlier(SplittableRandom r, int i) { return r.nextInt(i % 5 == 0 ? 3 : 15) > 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()); }
 
     static Case make(SplittableRandom r, int i, AbsoluteDate start, OneAxisEllipsoid earth, List<Scene> scenes) {
-        int n = i % 12 == 11 ? 1 : 2 + r.nextInt(3);
+        // Hipparchus sums up the coordinates of a ninth one in two pieces
+        boolean nine = i % 100 == 48;
+        int n = nine ? 9 : i % 12 == 11 ? 1 : 2 + r.nextInt(3);
         double mu = scenes.getFirst().mu, span = 3600 * (1 + 2 * r.nextDouble()), side = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
         AbsoluteDate middle = start.shiftedBy(1e6 * r.nextDouble());
         // what several satellites have in common
@@ -307,6 +309,8 @@ public final class SeveralEstimationParity {
             ephemerides.add(generator.getGeneratedEphemeris());
         }
         if (crafts.stream().allMatch(c -> c.own() == 0)) return null;
+        // all coordinates, but not more unknowns than the port is made for
+        if (nine && (crafts.stream().anyMatch(c -> c.fixed.length > 0) || crafts.stream().mapToInt(Craft::own).sum() > 64)) return null;
 
         List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
         List<List<Moving>> moves = new ArrayList<>();

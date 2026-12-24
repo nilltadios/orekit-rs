@@ -60,6 +60,12 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
   [[ $test == SeveralEstimation ]] && cases=12
+  # nothing looked for of the last satellite, one that starts later than the others, a parameter that two satellites of a measurement share, many unknowns, and nine satellites
+  [[ $test == SeveralEstimation && $2 == *"own > 0"* ]] && cases="400 38"
+  [[ $test == SeveralEstimation && $2 == *"sought[0].start"* ]] && cases="400 398"
+  [[ $test == SeveralEstimation && $2 =~ row\[p.column\]|pictures\[k\] ]] && cases="400 31"
+  [[ $test == SeveralEstimation && $2 == *"transposed(covariance)"* ]] && cases="400 43"
+  [[ $test == SeveralEstimation && $2 == *"if self.in_blocks"* ]] && cases="400 48"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
