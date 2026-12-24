@@ -20,7 +20,7 @@ use crate::frames::Earth;
 use crate::math::gradient::{Gradient, Real};
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
-use crate::measurements::{changed, estimate_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, Clock, Correction, Kind, Observer, OneWay, Satellite, PARAMETERS};
+use crate::measurements::{changed, estimate_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, ByNumber, Clock, Corrections, Kind, Observer, OneWay, Satellite, PARAMETERS};
 use crate::propagation::{Failure, Forces, Maneuvers, Parameter, Snapshot, State, Steps, Sunlight};
 use crate::time::Epoch;
 
@@ -37,15 +37,16 @@ pub enum Quantity {
 
 impl Observation<'_> {
     /// With the current values of what is to be found, except the biases.
-    fn with(&self, others: &[f64]) -> Self {
-        if self.found.iter().all(Option::is_none) { return *self; }
+    fn with<'a>(&'a self, others: &'a [f64]) -> Observation<'a> {
+        let corrections = Corrections { others, ..self.corrections };
+        if self.found.iter().all(Option::is_none) { return Observation { corrections, ..*self }; }
         let now = |i: usize, known: f64| self.found[i].map_or(known, |k| others[k]);
         let quantity = match self.quantity {
             Quantity::FromStation(kind, observer) => { let (kind, observer) = changed(kind, observer, &now); Quantity::FromStation(kind, observer) }
             Quantity::FromSatellite(kind, sender, earth) => Quantity::FromSatellite(kind.changed(&now), Satellite { clock: sender.clock.changed(3, &now), ..sender }, earth),
             direct => direct,
         };
-        Self { quantity, clock: self.clock.changed(0, &now), ..*self }
+        Observation { quantity, clock: self.clock.changed(0, &now), corrections, ..*self }
     }
 
     /// What should be observed of a satellite, which gets the clock that it has now.
@@ -86,7 +87,7 @@ impl Quantity {
     }
 
     /// What should be measured, with derivatives for the parameters that are `chosen`.
-    fn estimate(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: &[Correction], chosen: u32) -> Option<Estimate> {
+    fn estimate(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimate> {
         Some(match self {
             Self::FromStation(kind, observer) if chosen == 0 => Estimate::of(estimate_corrected::<6>(*kind, earth, observer, satellite, date, corrections, 0)?),
             Self::FromStation(kind, observer) => Estimate::of(estimate_corrected::<{ 6 + PARAMETERS }>(*kind, earth, observer, satellite, date, corrections, chosen)?),
@@ -94,19 +95,19 @@ impl Quantity {
                 // there, the ambiguity comes right after the clocks
                 let chosen = chosen & 0x3f | (chosen >> 15 & 1) << 6;
                 let path = |d: Epoch| sender.after(d.since(sender.date));
-                let [value, d @ ..] = measure_from_corrected_with_derivatives(earth, ellipsoid, *kind, &sender.clock, path, satellite, date, corrections, chosen)?;
+                let ([value, d @ ..], numbers) = measure_from_corrected_with_derivatives(earth, ellipsoid, *kind, &sender.clock, path, satellite, date, corrections, chosen)?;
                 let d = std::array::from_fn::<_, { 6 + PARAMETERS }, _>(|i| match i { 0..12 => d[i], 21 => d[12], _ => 0.0 });
-                Estimate::of(([Gradient { v: value, d }, Gradient::constant(0.0)], [0.0; 2]))
+                Estimate::of(([Gradient { v: value, d }, Gradient::constant(0.0)], [0.0; 2], numbers))
             }
             _ => {
                 let (p, v) = (satellite.position, satellite.velocity);
-                Estimate { value: [p.x, p.y, p.z, v.x, v.y, v.z], slopes: std::array::from_fn(|i| std::array::from_fn(|k| if i == k { 1.0 } else { 0.0 })), parameters: [[0.0; PARAMETERS]; 2], steps: [0.0; 2] }
+                Estimate { value: [p.x, p.y, p.z, v.x, v.y, v.z], slopes: std::array::from_fn(|i| std::array::from_fn(|k| if i == k { 1.0 } else { 0.0 })), parameters: [[0.0; PARAMETERS]; 2], steps: [0.0; 2], numbers: ByNumber::new() }
             }
         })
     }
 
     /// Only the value.
-    pub(crate) fn value(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: &[Correction]) -> Option<[f64; 6]> {
+    pub(crate) fn value(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Option<[f64; 6]> {
         let mut value = [0.0; 6];
         match self {
             Self::FromStation(kind, observer) => value[..2].copy_from_slice(&measure_corrected(*kind, earth, observer, satellite, date, corrections)?),
@@ -130,8 +131,8 @@ pub struct Observation<'a> {
     pub bias: [Option<usize>; 6],
     /// Which of [`Model::others`] each of the [`PARAMETERS`] is, if it is to be found.
     pub found: [Option<usize>; PARAMETERS],
-    /// Made in this order, before the bias.
-    pub corrections: &'a [Correction<'a>],
+    /// Made before the bias. Their numbers are among [`Model::others`], whose current values they get here.
+    pub corrections: Corrections<'a>,
     pub outlier: Option<Outlier>,
 }
 
@@ -143,18 +144,18 @@ pub struct Outlier {
     pub expected: bool,
 }
 
-/// A first guess of a parameter, the size of a small change of it, and the least value that it can have.
+/// A first guess of a parameter, the size of a small change of it, and the least and the largest value that it can have.
 #[derive(Clone, Copy, Debug)]
-pub struct Guess { pub value: f64, pub scale: f64, pub least: f64 }
+pub struct Guess { pub value: f64, pub scale: f64, pub least: f64, pub most: f64 }
 
 impl Guess {
     /// Of a parameter that can have any value.
-    pub fn new(value: f64, scale: f64) -> Self { Self { value, scale, least: f64::NEG_INFINITY } }
+    pub fn new(value: f64, scale: f64) -> Self { Self { value, scale, least: f64::NEG_INFINITY, most: f64::INFINITY } }
 
-    /// The real value for a scaled one, or the least; what is not a number stays so.
+    /// The real value for a scaled one, or the least or largest; what is not a number stays so.
     fn at(&self, scaled: f64) -> f64 {
         let value = self.value + self.scale * scaled;
-        if value < self.least { self.least } else { value }
+        if value < self.least { self.least } else if value > self.most { self.most } else { value }
     }
 }
 
@@ -170,7 +171,7 @@ pub struct Model<'a> {
     pub drag_coefficient: bool, pub reflection_coefficient: bool,
     /// Find the thrust of the burns with these numbers too, at most two, for the same change of the mass.
     pub thrusts: &'a [usize],
-    /// Find these numbers of the observations too: what they show too much, terms of clocks, offsets of stations and ambiguities.
+    /// Find these numbers of the observations too: what they show too much, terms of clocks, offsets of stations, ambiguities, delays at zenith and contents of layers of the ionosphere.
     pub others: &'a [Guess],
 }
 
@@ -217,7 +218,7 @@ impl Model<'_> {
         let orbit = state.iter().zip(scales(state, self.forces.mu, self.scale)).map(|(&value, scale)| Guess::new(value, scale));
         let forces = self.coefficients().into_iter().map(|c| match c {
             Parameter::DragCoefficient => Guess::new(self.forces.drag.map_or(0.0, |d| d.coefficient), COEFFICIENT),
-            Parameter::Thrust(i) => Guess { value: self.forces.maneuvers.map_or(0.0, |m| m.burns[i].thrust()), scale: THRUST, least: 0.0 },
+            Parameter::Thrust(i) => Guess { value: self.forces.maneuvers.map_or(0.0, |m| m.burns[i].thrust()), scale: THRUST, least: 0.0, most: f64::INFINITY },
             _ => Guess::new(self.forces.sunlight.map_or(0.0, |s| s.0.reflection), COEFFICIENT),
         });
         orbit.chain(forces).chain(self.others.iter().copied()).collect()
@@ -272,13 +273,13 @@ impl Model<'_> {
     }
 }
 
-/// What an observation should be (not a number beyond its width), the derivatives with respect to the state of the satellite and to the [`PARAMETERS`], and how many seconds
-/// after the date of that state the signal was there, in two steps as in Orekit.
-struct Estimate { value: [f64; 6], slopes: [[f64; 6]; 6], parameters: [[f64; PARAMETERS]; 2], steps: [f64; 2] }
+/// What an observation should be (not a number beyond its width), the derivatives with respect to the state of the satellite, to the [`PARAMETERS`] and to numbers of its corrections, and how
+/// many seconds after the date of that state the signal was there, in two steps as in Orekit.
+struct Estimate { value: [f64; 6], slopes: [[f64; 6]; 6], parameters: [[f64; PARAMETERS]; 2], steps: [f64; 2], numbers: ByNumber }
 
 impl Estimate {
-    fn of<const N: usize>((rows, steps): ([Gradient<N>; 2], [f64; 2])) -> Self {
-        let mut e = Self { value: [0.0; 6], slopes: [[0.0; 6]; 6], parameters: [[0.0; PARAMETERS]; 2], steps };
+    fn of<const N: usize>((rows, steps, numbers): ([Gradient<N>; 2], [f64; 2], ByNumber)) -> Self {
+        let mut e = Self { value: [0.0; 6], slopes: [[0.0; 6]; 6], parameters: [[0.0; PARAMETERS]; 2], steps, numbers };
         for (j, row) in rows.iter().enumerate() {
             let (slopes, parameters) = row.d.split_at(6);
             e.value[j] = row.v;
@@ -303,7 +304,9 @@ impl Estimate {
         let other = k - coefficients;
         // if only the second angle has a bias, Orekit takes it for the first (F88 in docs/UPSTREAM-FINDINGS.md)
         if o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&other) { return 1.0; }
-        o.found.iter().position(|f| *f == Some(other)).map_or(0.0, |p| self.parameters[j][p])
+        if let Some(p) = o.found.iter().position(|f| *f == Some(other)) { return self.parameters[j][p]; }
+        // only what has one value depends on numbers of its corrections, as angles do not in Orekit
+        self.numbers.iter().find(|n| n.0 == other).map_or(0.0, |n| n.1)
     }
 }
 

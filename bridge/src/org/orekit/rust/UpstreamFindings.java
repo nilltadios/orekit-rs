@@ -2908,6 +2908,22 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Where a satellite is ten seconds later, by its state and by the one that modifiers of measurements make from it, with and without a number to be found. */
+    static void stateOfModifiers() {
+        var p = new Vector3D(7e6, 0, 0);
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new CartesianOrbit(new TimeStampedPVCoordinates(AbsoluteDate.J2000_EPOCH, p, new Vector3D(0, 5000, 5600), new Vector3D(-mu / 49e12 - 0.01, 0, 0)), FramesFactory.getGCRF(), mu);
+        var state = new SpacecraftState(orbit);
+        var law = new FrameAlignedProvider(FramesFactory.getGCRF());
+        for (boolean wanted : new boolean[] {false, true}) {
+            var model = new EstimatedModel(new NiellMappingFunctionModel(), 2.3);
+            model.getParametersDrivers().getFirst().setSelected(wanted);
+            var made = new org.orekit.estimation.measurements.modifiers.ModifierGradientConverter(state, 6, law).getState(model);
+            System.out.println("NEW-1 ten seconds after a state with 0.01 m/s^2 besides the central attraction, the state for derivatives " + (wanted ? "with" : "without") + " the zenith delay is off by "
+                + Vector3D.distance(state.shiftedBy(10).getPosition(), made.shiftedBy(10).getPosition().toVector3D()) + " m");
+        }
+    }
+
     static void ambiguityCache() {
         int same = 0;
         for (int i = 0; i < 1000; i++) {
@@ -2973,6 +2989,7 @@ public final class UpstreamFindings {
         ambiguities();
         ambiguityCache();
         delayAtZenith();
+        stateOfModifiers();
         processing();
         turns();
         messages();

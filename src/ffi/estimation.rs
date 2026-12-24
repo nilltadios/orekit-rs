@@ -10,7 +10,7 @@ use crate::estimation::{fit, Filter, Guess, Limits, MeanModel, Method, Model, No
 use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
-use crate::measurements::{Correction, Kind, PARAMETERS};
+use crate::measurements::{Correction, Corrections, Kind, PARAMETERS};
 use crate::propagation::Steps;
 use crate::time::Epoch;
 use std::slice;
@@ -23,9 +23,9 @@ use std::slice;
 pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, after: i32, deviations: f64, found: [i32; PARAMETERS] }
 
 /// Scale of positions, the error allowed in a step, whether to find the drag and reflection coefficients, and how many biases and [`PARAMETERS`] of the
-/// observations to find, with a first guess and the scale of each. Then the manoeuvres, and the numbers of at most two burns whose thrust is to be found, or -1.
+/// observations to find, with a first guess, the scale, and the least and the largest value of each. Then the manoeuvres, and the numbers of at most two burns whose thrust is to be found, or -1.
 #[repr(C)]
-pub struct Wanted { scale: f64, tolerance: f64, drag: i32, reflection: i32, count: usize, others: *const [f64; 2], maneuvers: usize, plan: *const Maneuver, thrusts: [i32; 2] }
+pub struct Wanted { scale: f64, tolerance: f64, drag: i32, reflection: i32, count: usize, others: *const [f64; 4], maneuvers: usize, plan: *const Maneuver, thrusts: [i32; 2] }
 
 /// Measurements; those that are direct have their dates only, and `near` is not used, nor the state of others from a station.
 #[repr(C)]
@@ -59,9 +59,10 @@ impl Observations {
                 _ => return None,
             };
             let (bias, found) = (o.bias.map(|b| usize::try_from(b).ok()), o.found.map(|f| usize::try_from(f).ok()));
-            if bias.iter().chain(&found).flatten().any(|&i| i >= others) { return None; }
+            let corrections = some(corrections, m.effects);
+            if bias.iter().chain(&found).flatten().any(|&i| i >= others) || !corrections.iter().all(|c| c.fits(others)) { return None; }
             let outlier = (o.deviations > 0.0).then(|| Outlier { deviations: o.deviations, after: if o.after < 0 { !o.after } else { o.after } as usize, expected: o.after < 0 });
-            Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, clock: m.clocks[0], bias, found, corrections: some(corrections, m.effects), outlier })
+            Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, clock: m.clocks[0], bias, found, corrections: Corrections { all: corrections, others: &[] }, outlier })
         }).collect()
     }
 }
@@ -70,7 +71,7 @@ impl Observations {
 /// # Safety
 /// The pointers must point to as many items as are counted.
 unsafe fn with_model(ctx: &Context, set: &Settings, job: &Job, wanted: &Wanted, given: &Observations, run: impl FnOnce(&Model, &[Observation]) -> i32) -> i32 {
-    let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale]| Guess::new(value, scale)).collect();
+    let others: Vec<Guess> = unsafe { slice::from_raw_parts(wanted.others, wanted.count) }.iter().map(|&[value, scale, least, most]| Guess { value, scale, least, most }).collect();
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let Some(parts) = (unsafe { given.effects.parts() }) else { return -5 };
     let Some(corrections) = (unsafe { given.effects.all(&parts) }) else { return -5 };

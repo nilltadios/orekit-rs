@@ -1,7 +1,7 @@
 //! Simulated measurements: what satellites on numerical orbits would be measured at, as by `Generator` with its schedulers and builders.
 use super::links::trace;
 use super::passage::passage;
-use super::{measure_link_corrected, Clock, Correction, Kind, Link, Satellite};
+use super::{measure_link_corrected, Clock, Correction, Corrections, Kind, Link, Satellite};
 use crate::estimation::Quantity;
 use crate::events::{Change, Detector, Scene, Watching};
 use crate::frames::Earth;
@@ -280,7 +280,7 @@ fn left(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite, date: Epo
 
 fn value(earth: &Earth, (sight, corrections): &(Sight, &[Correction]), at: impl Fn(usize) -> Option<Satellite>, date: Epoch) -> Option<Vec<f64>> {
     Some(match sight {
-        Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, corrections)?[..quantity.width()].to_vec(),
+        Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
         Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections)?],
     })
 }

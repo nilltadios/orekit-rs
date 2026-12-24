@@ -81,7 +81,8 @@ public final class RustEstimation {
      * @param reflection the same for the reflection coefficient
      * @param maneuvers with first guesses of their thrusts
      * @param thrusts numbers of the burns among them whose thrust to find too, at most two
-     * @param others first guess and scale of each number of the observations that is to be found: biases, terms of clocks, offsets of stations, ambiguities. Orekit sorts them by their names
+     * @param others first guess and scale of each number of the observations that is to be found, and maybe its least and largest value: biases, terms of clocks, offsets of stations, ambiguities, delays at zenith
+     *     (at least 0 in Orekit) and contents of layers of the ionosphere (0 to 1000). Orekit sorts them by their names
      * @param scale position scale of the orbit factory (m)
      * @param tolerance error of the position allowed in a step, as given to {@code DormandPrince853IntegratorBuilder} (m)
      */
@@ -196,8 +197,11 @@ public final class RustEstimation {
     }
 
     private static MemorySegment write(Arena arena, Model model) {
-        MemorySegment wanted = arena.allocate(64, 8), others = arena.allocate(16L * model.others.length + 8, 8);
-        for (int i = 0; i < model.others.length; i++) MemorySegment.copy(model.others[i], 0, others, JAVA_DOUBLE, 16L * i, 2);
+        MemorySegment wanted = arena.allocate(64, 8), others = arena.allocate(32L * model.others.length + 8, 8);
+        for (int i = 0; i < model.others.length; i++) {
+            double[] x = model.others[i], row = {x[0], x[1], x.length > 2 ? x[2] : Double.NEGATIVE_INFINITY, x.length > 2 ? x[3] : Double.POSITIVE_INFINITY};
+            MemorySegment.copy(row, 0, others, JAVA_DOUBLE, 32L * i, 4);
+        }
         wanted.set(JAVA_DOUBLE, 0, model.scale);
         wanted.set(JAVA_DOUBLE, 8, model.tolerance);
         wanted.set(JAVA_INT, 16, model.drag ? 1 : 0);

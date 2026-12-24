@@ -8,15 +8,15 @@ use crate::gnss::rtcm::Ionosphere;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
 use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
-use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, Clock, Correction, Kind, Link, Observer, OneWay, Satellite};
+use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan};
 use crate::time::Epoch;
-use crate::troposphere::{Weather, ZenithDelay, ZenithSpan};
+use crate::troposphere::{Weather, ZenithDelay};
 use std::slice;
 
 /// A correction of measurements, by number:
 /// 0 the troposphere with a `model` as for `orekit_rs_troposphere`, and the wavelength in `given`;
 /// 1 refraction with `model` and `given` as for `orekit_rs_refraction`;
-/// 2 the ionosphere by its `source` and the frequency (Hz);
+/// 2 the ionosphere by its `source` and the frequency (Hz), with `model` as the number of the content of a layer among those to be found, or -1;
 /// 3 parallactic refraction by the height of the troposphere and the index;
 /// 4 aberration by the velocity of the barycenter of the solar system;
 /// 5 the clock on board by `mu`; 6 what flattening adds, by `mu`, the coefficient and the radius of the Earth;
@@ -27,8 +27,9 @@ use std::slice;
 pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], weather: Weather, source: Given, spans: *const Span, span_count: usize }
 
 /// A delay at zenith (m) that counts from a date, brought to the line of sight by a `mapping` as for `orekit_rs_mapping` with the coefficients `a` of the Vienna functions.
+/// `found` is its number among those to be found, or -1.
 #[repr(C)]
-pub struct Span { since: Epoch, delay: f64, mapping: i64, a: [f64; 2], weather: Weather }
+pub struct Span { since: Epoch, delay: f64, mapping: i32, found: i32, a: [f64; 2], weather: Weather }
 
 /// What an [`Effect`] is made of that takes room.
 #[derive(Default)]
@@ -40,7 +41,7 @@ impl Effect {
         Some(match self.kind {
             2 => Parts { message: unsafe { self.source.message() }.ok()?, ..Parts::default() },
             9 => Parts { spans: unsafe { slice::from_raw_parts(self.spans, self.span_count) }.iter()
-                .map(|s| Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, mapping: mapping(s.mapping as i32)?, a: s.a, weather: s.weather } })).collect::<Option<_>>()?, ..Parts::default() },
+                .map(|s| Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, mapping: mapping(s.mapping)?, a: s.a, weather: s.weather }, found: usize::try_from(s.found).ok() })).collect::<Option<_>>()?, ..Parts::default() },
             _ => Parts::default(),
         })
     }
@@ -54,7 +55,7 @@ impl Effect {
         Some(match self.kind {
             0 => Correction::Troposphere(troposphere(self.model, g[0])?, self.weather),
             1 => Correction::Refraction(refraction(self.model, g[0], g[1])?),
-            2 => Correction::Ionosphere(unsafe { self.source.source(parts.message.as_ref()) }?, g[0]),
+            2 => Correction::Ionosphere(unsafe { self.source.source(parts.message.as_ref()) }?, g[0], usize::try_from(self.model).ok()),
             3 => Correction::ParallacticRefraction { height: g[0], index: g[1] },
             4 => Correction::Aberration { barycenter: Vector3::new(g[0], g[1], g[2]) },
             5 => Correction::ClockRelativity { mu: g[0] },
@@ -137,29 +138,39 @@ impl Measurement {
 }
 
 /// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
-/// value followed by its derivatives with respect to the position and velocity and to the parameters of [`crate::measurements::PARAMETERS`]. Returns 1 for an unknown kind or effect.
+/// value followed by its derivatives with respect to the position and velocity and to the parameters of [`crate::measurements::PARAMETERS`]. With `partials`,
+/// `numbers` gets for each measurement the derivatives of the first value with respect to the first `count` numbers to be found of its effects. Returns 1 for an unknown kind or effect.
 /// # Safety
-/// `items` must point to `n` items, `effects` to as many as it says, and so must `partials`, or `out` if that is null.
+/// `items` must point to `n` items, `effects` to as many as it says, and so must `partials`, or `out` if that is null, and `numbers` to `count` for each.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, effects: &Effects,
-    out: *mut [f64; 2], partials: *mut [[f64; 23]; 2]) -> i32 {
+    out: *mut [f64; 2], partials: *mut [[f64; 23]; 2], count: usize, numbers: *mut f64) -> i32 {
     let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
     let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
         let earth = Ellipsoid { radius, flattening };
         let Some(kind) = m.kind(earth) else { return 1 };
-        let (observer, satellite, corrections) = (m.observer(earth), satellite(m.state_date, &m.state, mu, m.clocks[0]), some(&all, m.effects));
+        let (observer, satellite, corrections) = (m.observer(earth), satellite(m.state_date, &m.state, mu, m.clocks[0]), Corrections { all: some(&all, m.effects), others: &[] });
         if partials.is_null() {
             unsafe { *out.add(i) = measure_corrected(kind, &ctx.earth, &observer, &satellite, m.date, corrections).unwrap_or([f64::NAN; 2]) };
         } else {
-            let rows = if m.chosen == 0 && corrections.is_empty() { measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).map(|rows| rows.map(extended)) }
+            let rows = if m.chosen == 0 && corrections.all.is_empty() { measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).map(|rows| (rows.map(extended), ByNumber::new())) }
                 else { measure_corrected_with_parameters(kind, &ctx.earth, &observer, &satellite, m.date, corrections, m.chosen as u32) };
-            unsafe { *partials.add(i) = rows.unwrap_or([[f64::NAN; 23]; 2]) };
+            unsafe { by_number(rows.as_ref().map(|r| &r.1), numbers.add(i * count), count) };
+            unsafe { *partials.add(i) = rows.map_or([[f64::NAN; 23]; 2], |r| r.0) };
         }
     }
     0
+}
+
+/// Writes the derivatives with respect to the first `count` numbers, which are not numbers without a measurement.
+unsafe fn by_number(all: Option<&ByNumber>, out: *mut f64, count: usize) {
+    if count == 0 { return; }
+    let out = unsafe { slice::from_raw_parts_mut(out, count) };
+    out.fill(if all.is_some() { 0.0 } else { f64::NAN });
+    for &(i, d) in all.into_iter().flatten() { if let Some(x) = out.get_mut(i) { *x = d; } }
 }
 
 /// Which of `n` measurements to keep: those whose satellite is not below the elevation `threshold` (rad) if `limits` is null, or else those whose `observed`
@@ -192,15 +203,17 @@ fn extended<const N: usize, const M: usize>(row: [f64; N]) -> [f64; M] { std::ar
 pub struct Between { kind: i32, way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2], signal: [f64; 2], clocks: [Clock; 2], chosen: u64, effects: [u32; 2] }
 
 /// The values of `n` measurements between satellites, which are not numbers where Orekit finds no orbit. Or in `partials`, each value followed by its derivatives with
-/// respect to the position and velocity of both satellites, zero for one on a known orbit, and the seven parameters. Returns 1 for an unknown kind or effect.
+/// respect to the position and velocity of both satellites, zero for one on a known orbit, and the seven parameters. With `partials`,
+/// `numbers` gets for each measurement the derivatives of the first value with respect to the first `count` numbers to be found of its effects. Returns 1 for an unknown kind or effect.
 /// # Safety
-/// `items` must point to `n` items, `effects` to as many as it says, and so must `partials`, or `out` if that is null.
+/// `items` must point to `n` items, `effects` to as many as it says, and so must `partials`, or `out` if that is null, and `numbers` to `count` for each.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Between, effects: &Effects, out: *mut f64, partials: *mut [f64; 20]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Between, effects: &Effects, out: *mut f64, partials: *mut [f64; 20],
+    count: usize, numbers: *mut f64) -> i32 {
     let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
     let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
-    let ellipsoid = Ellipsoid { radius, flattening };
+    let (ellipsoid, none) = (Ellipsoid { radius, flattening }, ByNumber::new());
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
         let Some(kind) = one_way(m.kind, m.signal) else { return 1 };
@@ -209,10 +222,12 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
         if m.way == 2 {
             let sender = |d: Epoch| remote.after(d.since(remote.date));
             if partials.is_null() {
-                unsafe { *out.add(i) = measure_from_corrected(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, corrections).unwrap_or(f64::NAN) };
+                unsafe { *out.add(i) = measure_from_corrected(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, Corrections { all: corrections, others: &[] }).unwrap_or(f64::NAN) };
             } else {
                 let mut row = [0.0; 20];
-                let all = measure_from_corrected_with_derivatives(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, corrections, m.chosen as u32).unwrap_or([f64::NAN; 14]);
+                let all = measure_from_corrected_with_derivatives(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, Corrections { all: corrections, others: &[] }, m.chosen as u32);
+                unsafe { by_number(all.as_ref().map(|a| &a.1), numbers.add(i * count), count) };
+                let all = all.map_or([f64::NAN; 14], |a| a.0);
                 row[..7].copy_from_slice(&all[..7]);
                 row[13..].copy_from_slice(&all[7..]);
                 unsafe { *partials.add(i) = row };
@@ -224,6 +239,7 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
             unsafe { *out.add(i) = measure_link_corrected(kind, [&local, &remote], m.date, corrections).unwrap_or(f64::NAN) };
         } else {
             let row = if m.chosen == 0 && corrections.is_empty() { measure_link_with_derivatives(kind, [&local, &remote], m.date).map(extended) } else { measure_link_corrected_with_parameters(kind, [&local, &remote], m.date, corrections, m.chosen as u32) };
+            unsafe { by_number(row.map(|_| &none), numbers.add(i * count), count) };
             unsafe { *partials.add(i) = row.unwrap_or([f64::NAN; 20]) };
         }
     }

@@ -4,7 +4,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
-import java.util.stream.DoubleStream;
+import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
@@ -67,12 +67,32 @@ public final class CorrectionParity {
 
     static FrequencyPattern pattern(Antenna a) { return new FrequencyPattern(a.center(), null); }
 
-    static Both troposphere(SplittableRandom r, ObservedMeasurement<?> m) {
+    /** Gives a driver of a model a name, and tells its number for Rust, or -1 if its value is known. */
+    interface Numbers { int number(String what, ParameterDriver driver); }
+
+    /** Names for what is known, as Orekit takes drivers of the same name for one. */
+    static Numbers known(SplittableRandom r) { return (what, d) -> { d.setName(KNOWN + r.nextLong()); return -1; }; }
+    static final String KNOWN = "known ";
+
+    /** About half of the numbers are wanted. */
+    static Numbers some(SplittableRandom r) {
+        int[] next = {0};
+        return (what, d) -> {
+            int k = next[0]++;
+            d.setName(KNOWN + k);
+            d.setSelected(r.nextBoolean());
+            return d.isSelected() ? k : -1;
+        };
+    }
+    /** How many of them one measurement can have: three delays and a content. */
+    static final int NUMBERS = 4;
+
+    static Both troposphere(SplittableRandom r, ObservedMeasurement<?> m, Numbers numbers) {
         double pressure = 1e5 - 3e4 * r.nextDouble(), temperature = 260 + 40 * r.nextDouble(), micrometres = 0.4 + 0.8 * r.nextDouble();
         double[] w = {3000 * r.nextDouble(), pressure, temperature, 2000 * r.nextDouble()};
         var kinds = RustTroposphere.Model.values();
         int which = r.nextInt(2 * kinds.length);
-        var delays = which < kinds.length ? null : zenith(r, m.getDate(), w);
+        var delays = which < kinds.length ? null : zenith(r, m.getDate(), w, numbers);
         TroposphericModel model = delays == null ? DelayPartialsParity.model(kinds[which], micrometres, w) : delays.java;
         return new Both(switch (m) {
             case Range x -> new RangeTroposphericDelayModifier(model);
@@ -89,7 +109,7 @@ public final class CorrectionParity {
     record Zenith(TroposphericModel java, List<ZenithDelay> rust) { }
 
     /** One known delay at zenith, or up to three that change around the date. */
-    static Zenith zenith(SplittableRandom r, AbsoluteDate date, double[] weather) {
+    static Zenith zenith(SplittableRandom r, AbsoluteDate date, double[] weather, Numbers numbers) {
         List<ZenithDelay> all = new ArrayList<>();
         List<EstimatedModel> models = new ArrayList<>();
         TimeScale utc = TimeScalesFactory.getUTC();
@@ -98,7 +118,7 @@ public final class CorrectionParity {
             var mapping = RustTroposphere.Mapping.values()[r.nextInt(6)];
             double[] a = {1.1e-3 + 2e-4 * r.nextDouble(), 4e-4 + 3e-4 * r.nextDouble()};
             double delay = 1.5 + 1.5 * r.nextDouble();
-            all.add(new ZenithDelay(all.isEmpty() ? null : since[k], delay, mapping, a, weather));
+            all.add(new ZenithDelay(all.isEmpty() && r.nextBoolean() ? null : since[k], delay, mapping, a, weather));
             models.add(new EstimatedModel(new ModifiedSaastamoinenModel(DelayPartialsParity.weather(weather)), DelayPartialsParity.function(mapping, a, utc), delay));
         }
         TroposphericModel java = models.getLast();
@@ -108,13 +128,12 @@ public final class CorrectionParity {
             if (all.size() > 2) spans.addTroposphericModelValidBefore(models.getFirst(), all.get(1).since());
             java = spans;
         }
-        known(r, java.getParametersDrivers());
+        for (int k = 0; k < all.size(); k++) {
+            ZenithDelay z = all.get(k);
+            all.set(k, new ZenithDelay(z.since(), z.delay(), z.mapping(), z.a(), z.weather(), numbers.number("zenith", models.get(k).getParametersDrivers().getFirst())));
+        }
         return new Zenith(java, all);
     }
-
-    /** Gives names to what is known, as Orekit takes drivers of the same name for one. */
-    static void known(SplittableRandom r, List<ParameterDriver> drivers) { for (var d : drivers) d.setName(KNOWN + r.nextLong()); }
-    static final String KNOWN = "known ";
 
     static RustIonosphere.Maps maps;
     static List<IonosphericModel> javaMaps;
@@ -141,11 +160,11 @@ public final class CorrectionParity {
         } finally { Files.delete(file); }
     }
 
-    static Both ionosphere(SplittableRandom r, ObservedMeasurement<?> m, OneAxisEllipsoid earth) {
+    static Both ionosphere(SplittableRandom r, ObservedMeasurement<?> m, OneAxisEllipsoid earth, Numbers numbers) {
         double[] alpha = {4e-8 * (r.nextDouble() - 0.2), 4e-8 * (r.nextDouble() - 0.5), 1e-7 * (r.nextDouble() - 0.5), 1e-7 * (r.nextDouble() - 0.5)};
         double[] beta = {2e5 * r.nextDouble(), 2e5 * (r.nextDouble() - 0.5), 3e5 * (r.nextDouble() - 0.5), 3e5 * (r.nextDouble() - 0.5)};
         double f = 1e8 * Math.pow(100, r.nextDouble());
-        int which = r.nextInt(8);
+        int which = r.nextInt(8), found = -1;
         if (maps == null && which > 4) which = 0;
         IonosphericModel model;
         RustDelayPartials.Source source;
@@ -155,7 +174,7 @@ public final class CorrectionParity {
         } else if (which == 3) {
             double content = 100 * r.nextDouble(), height = 3e5 + 3e5 * r.nextDouble();
             model = new EstimatedIonosphericModel(earth, new SingleLayerModelMappingFunction(height), content);
-            known(r, model.getParametersDrivers());
+            found = numbers.number("content", model.getParametersDrivers().getFirst());
             source = new RustDelayPartials.Layer(content, height);
         } else if (which == 4) {
             byte[] message = EarthModelsParity.message(r);
@@ -178,7 +197,7 @@ public final class CorrectionParity {
             case Phase x -> new PhaseIonosphericDelayModifier(model, f);
             case OneWayGNSSRange x -> new OneWayGNSSRangeIonosphericDelayModifier(model, f);
             default -> null;
-        }, Effect.ionosphere(source, f));
+        }, Effect.ionosphere(source, f, found));
     }
 
     static Both clock(ObservedMeasurement<?> m) {
@@ -235,10 +254,10 @@ public final class CorrectionParity {
     }
 
     /** Any correction of a measurement; those of angles need the kind. */
-    static Both correction(SplittableRandom r, ObservedMeasurement<?> m, Sort sort, OneAxisEllipsoid earth, Antenna own, Antenna other) {
+    static Both correction(SplittableRandom r, ObservedMeasurement<?> m, Sort sort, OneAxisEllipsoid earth, Antenna own, Antenna other, Numbers numbers) {
         return switch (sort) {
-            case TROPOSPHERE -> troposphere(r, m);
-            case IONOSPHERE -> ionosphere(r, m, earth);
+            case TROPOSPHERE -> troposphere(r, m, numbers);
+            case IONOSPHERE -> ionosphere(r, m, earth, numbers);
             case REFRACTION -> {
                 double pressure = 1e5 - 3e4 * r.nextDouble(), temperature = 260 + 40 * r.nextDouble();
                 yield new Both(m instanceof AngularAzEl ? new AngularRadioRefractionModifier(new EarthStandardAtmosphereRefraction(pressure, temperature)) : null, Effect.refraction(pressure, temperature));
@@ -257,11 +276,11 @@ public final class CorrectionParity {
     }
 
     /** Adds the corrections to a measurement and gives them for Rust, or null if Orekit has none of them for this kind. */
-    static List<Effect> correct(SplittableRandom r, ObservedMeasurement<?> m, List<Sort> sorts, OneAxisEllipsoid earth, Antenna own, Antenna other) {
+    static List<Effect> correct(SplittableRandom r, ObservedMeasurement<?> m, List<Sort> sorts, OneAxisEllipsoid earth, Antenna own, Antenna other, Numbers numbers) {
         List<Effect> effects = new ArrayList<>();
         boolean any = false;
         for (Sort sort : sorts) {
-            Both both = correction(r, m, sort, earth, own, other);
+            Both both = correction(r, m, sort, earth, own, other, numbers);
             effects.add(both.rust);
             if (both.java != null) { add(m, both.java); any = true; }
         }
@@ -269,11 +288,22 @@ public final class CorrectionParity {
         return any ? effects : null;
     }
 
+    /** The derivatives with respect to the numbers of the delays. */
+    static long compareNumbers(PrintStream out, String name, int n, double[][] got, IntFunction<ObservedMeasurement<?>> measurement, IntFunction<SpacecraftState[]> states) {
+        if (IntStream.range(0, n).noneMatch(i -> measurement.apply(i).getParametersDrivers().stream().anyMatch(d -> d.getName().startsWith(KNOWN)))) return 0;
+        return compare(out, name + ", by the numbers of delays", NUMBERS, 1, got, i -> {
+            var e = measurement.apply(i).estimate(0, 0, states.apply(i));
+            double[] row = new double[NUMBERS];
+            for (var d : measurement.apply(i).getParametersDrivers()) if (d.isSelected() && d.getName().startsWith(KNOWN)) row[Integer.parseInt(d.getName().substring(KNOWN.length()))] = e.getParameterDerivatives(d)[0];
+            return row;
+        });
+    }
+
     static Details with(Details d, List<Effect> effects) { return new Details(d.clocks(), d.offsets(), effects, d.chosen()); }
 
     static Case corrected(SplittableRandom r, int i, Case c, List<Sort> sorts, OneAxisEllipsoid earth) {
         Antenna own = antenna(r, i), other = antenna(r, i / 3);
-        List<Effect> effects = correct(r, c.java(), sorts, earth, own, other);
+        List<Effect> effects = correct(r, c.java(), sorts, earth, own, other, some(r));
         Measurement m = c.rust();
         return effects == null ? null : new Case(c.java(), new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), m.near(), m.axes(), m.second(), m.signal(), with(m.details(), effects)),
             turned(c.state(), own), c.numbers());
@@ -281,7 +311,7 @@ public final class CorrectionParity {
 
     static Pair corrected(SplittableRandom r, int i, Pair c, List<Sort> sorts, OneAxisEllipsoid earth) {
         Antenna own = antenna(r, i), other = antenna(r, i / 3);
-        List<Effect> effects = correct(r, c.java(), sorts, earth, own, other);
+        List<Effect> effects = correct(r, c.java(), sorts, earth, own, other, some(r));
         Between m = c.rust();
         SpacecraftState[] states = c.states().clone();
         for (int k = 0; k < states.length; k++) states[k] = turned(states[k], k == 0 ? own : other);
@@ -317,14 +347,20 @@ public final class CorrectionParity {
                     SplittableRandom r = new SplittableRandom(100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
                     jobs.add(out -> {
                         List<Case> all = cases(n, r, sort, (i, some) -> corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true), some, earth));
-                        return all.isEmpty() ? 0 : compareGround(out, effect + ", " + name(kind, twoWay), ctx, earth, all);
+                        if (all.isEmpty()) return 0;
+                        String name = effect + ", " + name(kind, twoWay);
+                        return compareGround(out, name, ctx, earth, all) + compareNumbers(out, name, all.size(), RustMeasurements.derivativesByNumber(ctx, earth, MU, all.stream().map(Case::rust).toList(), NUMBERS),
+                            i -> all.get(i).java(), i -> new SpacecraftState[] {all.get(i).state()});
                     });
                 }
                 for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                     SplittableRandom r = new SplittableRandom(5000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
                     jobs.add(out -> {
                         List<Pair> all = cases(n, r, sort, (i, some) -> corrected(r, i, link(r, i, start, kind, way, true), some, earth));
-                        return all.isEmpty() ? 0 : compareLinks(out, effect + ", " + name(kind, way), ctx, earth, all);
+                        if (all.isEmpty()) return 0;
+                        String name = effect + ", " + name(kind, way);
+                        return compareLinks(out, name, ctx, earth, all) + compareNumbers(out, name, all.size(), RustMeasurements.linkDerivativesByNumber(ctx, earth, MU, all.stream().map(Pair::rust).toList(), NUMBERS),
+                            i -> all.get(i).java(), i -> all.get(i).states());
                     });
                 }
             }

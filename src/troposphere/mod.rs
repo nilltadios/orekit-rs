@@ -7,7 +7,7 @@ mod tables;
 mod tabulated;
 mod vienna;
 mod weather;
-pub use delays::{slant, MendesPavlis, Model, ZenithDelay, ZenithSpan};
+pub use delays::{slant, MendesPavlis, Model, ZenithDelay};
 pub use gpt::{pressure_temperature, Climate, Gpt, Seasonal};
 pub use itu::{Itu, GRIDS};
 pub use mapping::{Mapping, Site};

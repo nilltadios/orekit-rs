@@ -8,7 +8,7 @@ mod links;
 mod oneway;
 mod partials;
 mod passage;
-pub use correction::{measure_corrected, measure_corrected_with_parameters, Antenna, Correction};
+pub use correction::{measure_corrected, measure_corrected_with_parameters, Antenna, ByNumber, Correction, Corrections, ZenithSpan};
 pub use correction::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 pub use filtering::{is_close, is_above};
 pub use links::{measure_link, measure_link_with_derivatives, measure_link_with_parameters, Link};

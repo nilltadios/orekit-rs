@@ -92,6 +92,8 @@ impl<const N: usize> Orbit<N> {
     }
     /// The same, but moved by its position and velocity whatever the state is given by.
     pub fn by_position(self) -> Self { Self { elements: None, ..self } }
+    /// The same, but moved by the central attraction only.
+    pub fn by_attraction(self) -> Self { Self { a: Triple([Gradient::ZERO; 3]), ..self } }
     fn on(self, e: Ellipse<N>, date: Moment<N>) -> Option<Self> {
         let (p, v) = e.place()?;
         Some(Self { date, p, v, elements: Some(e), ..self })

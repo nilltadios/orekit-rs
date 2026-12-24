@@ -948,6 +948,10 @@ the argument of perigee becomes pi/2, or -pi/2 if it points away from it. With a
 within four years, not of the interval, is 27. The same elements dated 26, 27 and 28 January 2024 give the same Earth-fixed position 700 days later; 800 days later, that
 of 27 January is 20,000 km from the two others.
 
+**NEW-1. Modifiers forget all forces but the central attraction when they look for a parameter.** `AbstractGradientConverter.getState` makes the state again if the model has a selected parameter, by `mapArrayToOrbit` without
+the derivatives of the elements, so an acceleration by other forces is lost. Without a selected parameter the state keeps it. With 0.01 m/s² besides the central attraction, the two are 0.5 m apart after `shiftedBy(10)`. The modifiers of
+range rates and bistatic range rates take the delay at such a later state: their derivatives with respect to position and velocity change a little when the zenith delay or the content of the ionosphere is selected. The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

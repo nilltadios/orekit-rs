@@ -75,13 +75,21 @@ public final class EstimationParity {
             scale = k < 4 ? 4 : k < 8 ? 0.01 : 1e-5;
             truth = (k < 4 ? 10 : k < 8 ? 0.01 : 1e-4) * x;
             often = 1;
+        } else if (name.startsWith("zenith") || name.startsWith("content")) {
+            // the last ones are close to what Orekit allows at least or at most
+            boolean delay = name.startsWith("zenith");
+            int k = name.charAt(name.length() - 1) - '0';
+            scale = delay ? 0.1 : 8;
+            truth = delay ? k == 3 ? 0.01 : 2.4 + 0.4 * x : k == 3 ? 999 : k == 2 ? 1 : 50 + 90 * x;
         } else if (name.startsWith("ambiguity")) { scale = 10; truth = Math.rint(1e6 * x); often *= 2; }
         else if (name.contains("offset")) { scale = 1; truth = 50 * x; }
         else if (name.endsWith("bias")) { scale = 1e-7; truth = 1e-3 * x; }
         else if (name.endsWith("drift")) { scale = 1e-11; truth = 1e-8 * x; often /= 2; }
         else { scale = 1e-15; truth = 1e-13 * x; often /= 8; }
         boolean wanted = r.nextDouble() < often;
-        return new Given(truth, wanted ? truth + 3 * scale * (r.nextDouble() - 0.5) : truth, wanted ? scale : 0);
+        double guess = wanted ? truth + 3 * scale * (r.nextDouble() - 0.5) : truth;
+        if (name.startsWith("zenith") || name.startsWith("content")) guess = Math.clamp(guess, 0, 1000);
+        return new Given(truth, guess, wanted ? scale : 0);
     }
 
     /** All that take part in measurements, with drivers of their own. */
@@ -126,7 +134,17 @@ public final class EstimationParity {
             var r = new SplittableRandom(seed);
             // a propagator points the axes of the satellite along those of GCRF
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
-            List<Effect> effects = CorrectionParity.correct(r, m, sorts, earth, own, CorrectionParity.antenna(r, (int) (seed & 3)));
+            // a delay at zenith or a content is known here only, or one of four that measurements share
+            int first = r.nextInt(8);
+            int[] next = {first};
+            var known = CorrectionParity.known(r);
+            CorrectionParity.Numbers numbers = (what, d) -> {
+                if (first > 3) return known.number(what, d);
+                int k = next[0]++ % 4;
+                d.setName(what + " " + k);
+                return k;
+            };
+            List<Effect> effects = CorrectionParity.correct(r, m, sorts, earth, own, CorrectionParity.antenna(r, (int) (seed & 3)), numbers);
             return effects == null ? List.of() : effects;
         }
 
@@ -148,6 +166,23 @@ public final class EstimationParity {
             return m;
         }
 
+        /** An effect with the values of the drivers of {@code m}, and their numbers in {@code names}. What Orekit has no modifier for has no drivers. */
+        static Effect now(Effect e, ObservedMeasurement<?> m, List<String> names) {
+            Function<String, ParameterDriver> driver = name -> m.getParametersDrivers().stream().filter(d -> d.getName().equals(name)).findFirst().orElse(null);
+            if (e.ionosphere() instanceof RustDelayPartials.Layer l && e.model() >= 0) {
+                String name = "content " + e.model();
+                ParameterDriver d = driver.apply(name);
+                return d == null ? Effect.ionosphere(l, e.given()[0]) : Effect.ionosphere(new RustDelayPartials.Layer(d.getValue(), l.height()), e.given()[0], names.indexOf(name));
+            }
+            if (e.zenith().isEmpty()) return e;
+            return Effect.troposphere(e.zenith().stream().map(z -> {
+                if (z.found() < 0) return z;
+                String name = "zenith " + z.found();
+                ParameterDriver d = driver.apply(name);
+                return d == null ? new ZenithDelay(z.since(), z.delay(), z.mapping(), z.a(), z.weather()) : new ZenithDelay(z.since(), d.getValue(), z.mapping(), z.a(), z.weather(), names.indexOf(name));
+            }).toList());
+        }
+
         /** The same for Rust, given one that {@link #whole} made of the first guesses, and the names of all numbers to be found. */
         Observation rust(ObservedMeasurement<?> m, World w, OneAxisEllipsoid earth, AbsoluteDate reference, List<String> names) {
             int[] found = new int[16], bias = new int[value.length];
@@ -167,7 +202,7 @@ public final class EstimationParity {
                 ambiguity = d.getValue();
                 if (d.isSelected()) found[15] = names.indexOf(d.getName());
             }
-            var details = new Details(clocks, offsets, correct(made(w), earth));
+            var details = new Details(clocks, offsets, correct(made(w), earth).stream().map(e -> now(e, m, names)).toList());
             Measurement station = null;
             Between other = null;
             if (kind != null) station = new Measurement(kind, twoWay, date, date, PVCoordinates.ZERO, w.stations.get(from).getBaseFrame().getPoint(), 0, GCRF.getStaticTransformTo(reference(), date).getRotation(),
@@ -267,7 +302,8 @@ public final class EstimationParity {
         };
         List<ObservedMeasurement<?>> first = plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(guessed, earth, numbers::get, reference, false)).toList();
         List<String> names = first.stream().flatMap(m -> m.getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
-        double[][] shown = names.stream().map(numbers::get).map(x -> new double[] {x.guess, x.scale}).toArray(double[][]::new);
+        double[][] shown = names.stream().map(name -> new double[] {numbers.get(name).guess, numbers.get(name).scale, name.startsWith("zenith") || name.startsWith("content") ? 0 : Double.NEGATIVE_INFINITY,
+            name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY}).toArray(double[][]::new);
         List<Observation> seen = IntStream.range(0, n).mapToObj(k -> plans.get(k).rust(first.get(k), guessed, earth, reference, names)).toList();
         double error = Math.pow(10, 4 * r.nextDouble());
         Vector3D dp = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5), dv = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);

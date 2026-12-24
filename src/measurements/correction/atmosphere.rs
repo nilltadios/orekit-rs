@@ -3,6 +3,8 @@ use super::super::partials::{number, quaternion, Orbit, G, V};
 use super::super::passage::Case;
 use super::super::{Kind, Observer, OneWay, Satellite, C};
 use super::add;
+#[allow(unused_imports)] // for the documentation
+use super::Corrections;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::Earth;
 use crate::geodetic;
@@ -11,10 +13,39 @@ use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::apply;
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
-use crate::troposphere::{day_of_year, Model, Weather, ZenithSpan};
+use crate::troposphere::{day_of_year, Model, Weather, ZenithDelay};
 
+/// A delay at zenith that counts from a date until that of the next one; the first one also before. The counterpart of the models in a `TimeSpanEstimatedModel`.
+#[derive(Clone, Copy, Debug)]
+pub struct ZenithSpan {
+    pub since: Epoch, pub model: ZenithDelay,
+    /// Which of [`Corrections::others`] the delay is, if it is to be found.
+    pub found: Option<usize>,
+}
+
+/// With the current values, and which number the content of a layer is.
 #[derive(Clone, Copy)]
-pub(super) enum Medium<'a> { Troposphere(&'a Model, &'a Weather), Zenith(&'a [ZenithSpan]), Ionosphere(&'a Source<'a>, f64) }
+pub(super) enum Medium<'a> { Troposphere(&'a Model, &'a Weather), Zenith(&'a [ZenithSpan], &'a [f64]), Ionosphere(Source<'a>, f64, Option<usize>) }
+
+/// The value of what may be to be found.
+pub(super) fn current(known: f64, found: Option<usize>, others: &[f64]) -> f64 { found.and_then(|i| others.get(i)).copied().unwrap_or(known) }
+
+/// The delay at zenith at a date, and its number.
+fn zenith(spans: &[ZenithSpan], others: &[f64], date: Epoch) -> Option<(ZenithDelay, Option<usize>)> {
+    let s = spans.iter().rfind(|s| s.since <= date).or(spans.first())?;
+    Some((ZenithDelay { delay: current(s.model.delay, s.found, others), ..s.model }, s.found))
+}
+
+/// Derivatives with respect to numbers that are to be found.
+pub type ByNumber = Vec<(usize, f64)>;
+
+pub(super) fn collect(all: &mut ByNumber, number: Option<usize>, change: f64) {
+    let Some(number) = number else { return };
+    if let Some(one) = all.iter_mut().find(|one| one.0 == number) { one.1 += change; } else { all.push((number, 0.0 + change)); }
+}
+
+/// How a measurement changes with the state, and with at most two numbers.
+struct Slope { by_state: G, by_number: [(Option<usize>, f64); 2] }
 
 /// Seconds over which the rate of the delay is taken.
 const LATER: f64 = 10.0;
@@ -45,9 +76,14 @@ fn times(kind: &Kind) -> Option<f64> {
 }
 
 impl Medium<'_> {
+    /// Whether any of its numbers is to be found, also one that does not matter now.
+    fn has_unknowns(&self) -> bool {
+        match self { Self::Troposphere(..) => false, Self::Zenith(spans, _) => spans.iter().any(|s| s.found.is_some()), Self::Ionosphere(.., found) => found.is_some() }
+    }
+
     /// Metres that change the measurement by one.
     fn unit(&self, kind: &Kind) -> f64 {
-        match (kind, self) { (Kind::ArrivalTime { .. }, _) => C, (Kind::Phase { .. }, Self::Ionosphere(_, f)) => C / f, (Kind::Phase { wavelength, .. }, _) => *wavelength, _ => 1.0 }
+        match (kind, self) { (Kind::ArrivalTime { .. }, _) => C, (Kind::Phase { .. }, Self::Ionosphere(_, f, _)) => C / f, (Kind::Phase { wavelength, .. }, _) => *wavelength, _ => 1.0 }
     }
 }
 
@@ -59,35 +95,44 @@ impl Path<'_> {
     }
 
     /// The same with its derivatives for position and velocity.
-    fn slope(&self, kind: &Kind, orbit: Orbit<6>) -> Option<G> {
-        let Some(now) = self.delay_with_derivatives(orbit, 0.0)? else { return Some(number(0.0)) };
-        Some(match times(kind) { Some(times) => (self.delay_with_derivatives(orbit, LATER)?? - now) / LATER * times, None => now / self.medium.unit(kind) })
+    fn slope(&self, kind: &Kind, orbit: Orbit<6>) -> Option<Slope> {
+        let Some((now, (first, a))) = self.delay_with_derivatives(orbit, 0.0)? else { return Some(Slope { by_state: number(0.0), by_number: [(None, 0.0); 2] }) };
+        let one = |v: f64, d: f64| Gradient { v, d: [d] };
+        let Some(times) = times(kind) else {
+            let unit = self.medium.unit(kind);
+            return Some(Slope { by_state: now / unit, by_number: [(first, (one(now.v, a) / unit).d[0]), (None, 0.0)] });
+        };
+        let (later, (second, b)) = self.delay_with_derivatives(orbit, LATER)??;
+        let rate = |from: f64, to: f64| ((one(later.v, to) - one(now.v, from)) / LATER * times).d[0];
+        Some(Slope { by_state: (later - now) / LATER * times, by_number: if first == second { [(first, rate(a, b)), (None, 0.0)] } else { [(first, rate(a, 0.0)), (second, rate(0.0, b))] } })
     }
 
     /// Delay (m) `dt` seconds after the date of the satellite, or none if it is below the horizon at first.
     fn delay(&self, satellite: &Satellite, dt: f64) -> Option<Option<f64>> {
         let there = satellite.after(dt)?;
         let (station, itrf) = (self.observer.station, self.earth.gcrf_to_itrf(there.date, None).rotation);
-        if let Medium::Ionosphere(source, frequency) = self.medium {
-            return ionosphere(source, frequency, &self.observer.ellipsoid, itrf, &there, station.inverse().local(Vector3::ZERO)).map(Some);
+        if let Medium::Ionosphere(source, frequency, _) = self.medium {
+            return ionosphere(&source, frequency, &self.observer.ellipsoid, itrf, &there, station.inverse().local(Vector3::ZERO)).map(Some);
         }
         let elevation = station.after(itrf).elevation(there.position);
         if elevation <= 0.0 && dt == 0.0 { return Some(None); }
         let point = self.observer.ellipsoid.geodetic(self.observer.origin);
         let [dry, wet] = match self.medium {
             Medium::Troposphere(model, weather) => model.delay(elevation, &point, weather),
-            Medium::Zenith(spans) => ZenithSpan::at(spans, there.date)?.model.delay(elevation, &point, self.day(there.date)),
+            Medium::Zenith(spans, others) => zenith(spans, others, there.date)?.0.delay(elevation, &point, self.day(there.date)),
             Medium::Ionosphere(..) => return None,
         }.slant;
         Some(Some(dry + wet))
     }
 
-    fn delay_with_derivatives(&self, orbit: Orbit<6>, dt: f64) -> Option<Option<G>> {
+    /// The same with its derivatives, and that for a number with it.
+    fn delay_with_derivatives(&self, orbit: Orbit<6>, dt: f64) -> Option<Option<(G, (Option<usize>, f64))>> {
         let there = orbit.shifted(number(dt))?;
         let (date, Observer { station, ellipsoid, origin, .. }) = (there.date.date, self.observer);
         let itrf = self.earth.gcrf_to_itrf(date, None).rotation;
-        if let Medium::Ionosphere(source, frequency) = self.medium {
-            return ionosphere_with_derivatives(source, frequency, ellipsoid, itrf, &there, station.inverse().local(Vector3::ZERO)).map(Some);
+        if let Medium::Ionosphere(source, frequency, found) = self.medium {
+            let (delay, by_content) = ionosphere_with_derivatives(&source, frequency, ellipsoid, itrf, &there, station.inverse().local(Vector3::ZERO))?;
+            return Some(Some((delay, (found, by_content))));
         }
         let station = station.after(itrf);
         let local = Triple(apply(quaternion(station.rotation), (V::from(station.offset) + there.p).0));
@@ -96,8 +141,12 @@ impl Path<'_> {
         let [latitude, longitude, altitude] = geodetic::coordinates(ellipsoid, V::from(*origin).0).map(|x: G| x.v);
         let point = Geodetic { latitude, longitude, altitude };
         Some(match self.medium {
-            Medium::Troposphere(model, weather) => Some(model.slant_with_derivatives(elevation, &point, weather)?),
-            Medium::Zenith(spans) => Some(ZenithSpan::at(spans, date)?.model.slant_with_derivatives(elevation, &point, self.day(date)).0),
+            Medium::Troposphere(model, weather) => Some((model.slant_with_derivatives(elevation, &point, weather)?, (None, 0.0))),
+            Medium::Zenith(spans, others) => {
+                let (model, found) = zenith(spans, others, date)?;
+                let (delay, by_zenith) = model.slant_with_derivatives(elevation, &point, self.day(date));
+                Some((delay, (found, by_zenith)))
+            }
             Medium::Ionosphere(..) => None,
         })
     }
@@ -110,22 +159,25 @@ pub(super) fn ionosphere(source: &Source, frequency: f64, earth: &Ellipsoid, itr
     source.delay(earth, satellite.date, [itrf.apply(satellite.position), other], frequency)
 }
 
-pub(super) fn ionosphere_with_derivatives(source: &Source, frequency: f64, earth: &Ellipsoid, itrf: Rotation, orbit: &Orbit<6>, other: Vector3) -> Option<G> {
-    Some(source.delay_with_derivatives(earth, orbit.date.date, Triple(apply(quaternion(itrf), orbit.p.0)), other, frequency)?.0)
+pub(super) fn ionosphere_with_derivatives(source: &Source, frequency: f64, earth: &Ellipsoid, itrf: Rotation, orbit: &Orbit<6>, other: Vector3) -> Option<(G, f64)> {
+    source.delay_with_derivatives(earth, orbit.date.date, Triple(apply(quaternion(itrf), orbit.p.0)), other, frequency)
 }
 
 /// Adds the derivatives of the change of a measurement, which Orekit takes for a state when the signal was at the satellite as if it were that at the date of the measurement, and gives the
 /// value as rounded with them. The derivatives for the offsets of stations are differences.
-pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u32, rows: &mut [Gradient<N>; 2]) -> Option<Option<f64>> {
+pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u32, rows: &mut [Gradient<N>; 2], numbers: &mut ByNumber) -> Option<Option<f64>> {
     let Case { kind, earth, observer, .. } = *case;
     let stations = stations(kind, observer, &medium);
     if stations[0].is_none() { return Some(None); }
     let satellite = case.passage.satellite(case.satellite)?;
     let orbit = Orbit::of(&satellite, 0).by_position();
+    // Orekit loses the other forces when it adds derivatives for a number that is to be found (NEW-1 in docs/UPSTREAM-FINDINGS.md)
+    let orbit = if medium.has_unknowns() { orbit.by_attraction() } else { orbit };
     let mut value = rows[0].v;
     let mut whole = number(0.0);
     for (station, sign, first) in stations.into_iter().flatten() {
-        let slope = Path { medium, earth, observer: station }.slope(kind, orbit)?;
+        let Slope { by_state: slope, by_number } = Path { medium, earth, observer: station }.slope(kind, orbit)?;
+        for (number, change) in by_number { collect(numbers, number, sign * change); }
         value += sign * slope.v;
         // both at once for this kind
         if let Kind::TurnAroundRange { .. } = kind { whole = if first == 6 { slope } else { whole + slope }; } else { add(&mut rows[0], sign, slope); }

@@ -101,7 +101,7 @@ models/earth: Geoid=.6 GeoMagneticElements GeoMagneticField GeoMagneticFieldFact
 models/earth/troposphere/iturp834: AbstractGrid ConstantGrid GridCell Gravity=.5 ITURP834MappingFunction=.5 ITURP834PathDelay=.5 ITURP834WeatherParametersProvider=.5 SeasonalGrid=.6
 models/earth/troposphere: AskneNordiusModel=.5 FixedTroposphericDelay=.5 AbstractChaoMappingFunction AbstractVienna=.5 AzimuthalGradientCoefficients CanonicalSaastamoinenModel ChaoMappingFunction GlobalMappingFunctionModel
   MariniMurray MendesPavlisModel ModifiedHopfieldModel ModifiedSaastamoinenModel NiellMappingFunctionModel RevisedChaoMappingFunction TroposphericDelay=.7
-  TroposphericModelUtils=.9 ViennaACoefficients ViennaModelCoefficientsLoader ViennaModelType ViennaOne=.9 ViennaThree=.9 EstimatedModel=.8 ConstantViennaAProvider
+  TroposphericModelUtils=.9 ViennaACoefficients ViennaModelCoefficientsLoader ViennaModelType ViennaOne=.9 ViennaThree=.9 EstimatedModel TimeSpanEstimatedModel=.9 ConstantViennaAProvider
 models/earth/ionosphere: SsrVtecIonosphericModel KlobucharIonoCoefficientsLoader=.8 GlobalIonosphereMapModel=.9 AbstractIonosphericModel EstimatedIonosphericModel IonosphericModel KlobucharIonoModel SingleLayerModelMappingFunction
 models/earth/ionosphere/nequick: CCIRLoader FourierTimeSeries=.5 ModipGrid=.6 NeQuickGalileo=.5 NeQuickItu=.5 NeQuickModel=.5 NeQuickParameters=.5 Ray=.5 Segment=.5
 models/earth/weather: AbstractGlobalPressureTemperature=.5 CellInterpolator EvaluatedGridEntry GlobalPressureTemperature2=.5 GlobalPressureTemperature2w=.5 GlobalPressureTemperature3=.5

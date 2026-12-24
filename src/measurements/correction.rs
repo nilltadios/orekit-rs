@@ -3,6 +3,7 @@ mod angles;
 mod atmosphere;
 mod ends;
 mod links;
+pub use atmosphere::{ByNumber, ZenithSpan};
 pub use ends::Antenna;
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
@@ -15,8 +16,8 @@ use crate::math::gradient::Gradient;
 use crate::math::Vector3;
 use crate::refraction::Refraction;
 use crate::time::Epoch;
-use crate::troposphere::{Model, Weather, ZenithSpan};
-use atmosphere::{Medium, Path};
+use crate::troposphere::{Model, Weather};
+use atmosphere::{current, Medium, Path};
 use ends::Sort;
 
 /// An effect on measurements. Others than those named are not changed.
@@ -27,7 +28,8 @@ pub enum Correction<'a> {
     /// The same from delays at zenith, one after the other.
     Zenith(&'a [ZenithSpan]),
     /// The same for the ionosphere, at some frequency (Hz), and also of ranges that the satellite measures. An azimuth and elevation change by the motion of the satellite during the delay.
-    Ionosphere(Source<'a>, f64),
+    /// The last number tells which of [`Corrections::others`] the content of a layer is, if it is to be found.
+    Ionosphere(Source<'a>, f64, Option<usize>),
     /// Of the elevation. Its derivatives stay the same.
     Refraction(Refraction),
     /// Of the right ascension and declination of a satellite, which is not as far away as the stars that it is measured against. `height` is that of the troposphere (m), `index` its index of refraction.
@@ -44,15 +46,24 @@ pub enum Correction<'a> {
     Antennas(Antenna, Antenna),
 }
 
+/// Corrections, made in this order, and the current values of the numbers that are to be found; what is not among them is known.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Corrections<'a> { pub all: &'a [Correction<'a>], pub others: &'a [f64] }
+
 impl Correction<'_> {
+    /// Whether all numbers to be found in it are among the first `count`.
+    pub(crate) fn fits(&self, count: usize) -> bool {
+        match self { Self::Zenith(spans) => spans.iter().all(|s| s.found.is_none_or(|i| i < count)), Self::Ionosphere(_, _, found) => found.is_none_or(|i| i < count), _ => true }
+    }
+
     /// Changes the values of a measurement.
     pub(crate) fn apply(&self, case: &Case, values: &mut [f64; 2]) -> Option<()> {
         match self {
             Self::Refraction(refraction) => if let Kind::AzimuthElevation { .. } = case.kind { values[1] += refraction.at(values[1]) },
             Self::ParallacticRefraction { height, index } => angles::parallactic_refraction(case, *height, *index, values)?,
             Self::Aberration { barycenter } => angles::aberration(case, *barycenter, values),
-            Self::Ionosphere(source, frequency) if matches!(case.kind, Kind::AzimuthElevation { .. }) => angles::ionosphere(case, source, *frequency, values)?,
-            Self::Troposphere(..) | Self::Zenith(_) | Self::Ionosphere(..) => if let Some(medium) = self.medium() {
+            Self::Troposphere(..) | Self::Zenith(_) | Self::Ionosphere(..) => if let Some(medium) = self.medium(case.others) {
+                if let (Medium::Ionosphere(source, frequency, _), Kind::AzimuthElevation { .. }) = (medium, case.kind) { return angles::ionosphere(case, source, frequency, values); }
                 let satellite = case.passage.satellite(case.satellite)?;
                 for (station, sign, _) in atmosphere::stations(case.kind, case.observer, &medium).into_iter().flatten() {
                     values[0] += sign * Path { medium, earth: case.earth, observer: station }.change(case.kind, &satellite)?;
@@ -70,15 +81,15 @@ impl Correction<'_> {
         Some(())
     }
 
-    /// The same, and their derivatives for the state of the satellite and those of the [`PARAMETERS`] that are `chosen`, as far as Orekit has them.
-    pub(crate) fn apply_with_derivatives<const N: usize>(&self, case: &Case, chosen: u32, rows: &mut [Gradient<N>; 2]) -> Option<()> {
+    /// The same, and their derivatives for the state of the satellite, those of the [`PARAMETERS`] that are `chosen` and the `numbers` of this correction, as far as Orekit has them.
+    pub(crate) fn apply_with_derivatives<const N: usize>(&self, case: &Case, chosen: u32, rows: &mut [Gradient<N>; 2], numbers: &mut ByNumber) -> Option<()> {
         let mut values = rows.map(|r| r.v);
         if let (Self::Aberration { barycenter }, Kind::RaDec { near, axes }) = (self, case.kind) {
             angles::aberration_with_derivatives(case, *barycenter, *near, *axes, chosen, rows);
             return Some(());
         }
-        if let Some(medium) = self.medium() {
-            let whole = atmosphere::derivatives(case, medium, chosen, rows)?;
+        if let Some(medium) = self.medium(case.others) {
+            let whole = atmosphere::derivatives(case, medium, chosen, rows, numbers)?;
             // for two stations that receive, or a signal that comes back over both, Orekit takes the values that come with the derivatives
             if let (Kind::ArrivalTime { .. } | Kind::TurnAroundRange { .. }, Some(value)) = (case.kind, whole) { rows[0].v = value; return Some(()); }
         }
@@ -87,37 +98,40 @@ impl Correction<'_> {
         Some(())
     }
 
-    fn medium(&self) -> Option<Medium<'_>> {
+    fn medium<'a>(&'a self, others: &'a [f64]) -> Option<Medium<'a>> {
         Some(match self {
             Self::Troposphere(model, weather) => Medium::Troposphere(model, weather),
-            Self::Zenith(spans) => Medium::Zenith(spans),
-            Self::Ionosphere(source, frequency) => Medium::Ionosphere(source, *frequency),
+            Self::Zenith(spans) => Medium::Zenith(spans, others),
+            Self::Ionosphere(source, frequency, found) => Medium::Ionosphere(match *source { Source::Layer { height, content } => Source::Layer { height, content: current(content, *found, others) }, other => other }, *frequency, *found),
             _ => return None,
         })
     }
 }
 
 /// The same as [`super::measure`], with corrections, one after the other.
-pub fn measure_corrected(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: &[Correction]) -> Option<[f64; 2]> {
+pub fn measure_corrected(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Option<[f64; 2]> {
     let mut values = super::measure(kind, earth, observer, satellite, date)?;
-    if corrections.is_empty() { return Some(values); }
+    if corrections.all.is_empty() { return Some(values); }
     let passage = passage(kind, earth, observer, satellite, date)?;
-    let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage };
-    for c in corrections { c.apply(&case, &mut values)?; }
+    let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage, others: corrections.others };
+    for c in corrections.all { c.apply(&case, &mut values)?; }
     Some(values)
 }
 
-/// The same as [`super::measure_with_parameters`], with corrections.
-pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: &[Correction], chosen: u32) -> Option<[[f64; 7 + PARAMETERS]; 2]> {
-    Some(estimate_corrected::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, corrections, chosen)?.0.map(Gradient::row))
+/// The same as [`super::measure_with_parameters`], with corrections, and the derivatives of the first value for the numbers in these that are to be found.
+pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<([[f64; 7 + PARAMETERS]; 2], ByNumber)> {
+    let (rows, _, numbers) = estimate_corrected::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, corrections, chosen)?;
+    Some((rows.map(Gradient::row), numbers))
 }
 
 /// The same, with the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps.
-pub(crate) fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: &[Correction], chosen: u32) -> Option<([Gradient<N>; 2], [f64; 2])> {
+pub(crate) fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32)
+    -> Option<([Gradient<N>; 2], [f64; 2], ByNumber)> {
     let (mut rows, passage) = estimate(kind, earth, observer, satellite, date, chosen)?;
-    let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage };
-    for c in corrections { c.apply_with_derivatives(&case, chosen, &mut rows)?; }
-    Some((rows, passage.steps))
+    let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage, others: corrections.others };
+    let mut numbers = ByNumber::new();
+    for c in corrections.all { c.apply_with_derivatives(&case, chosen, &mut rows, &mut numbers)?; }
+    Some((rows, passage.steps, numbers))
 }
 
 /// Adds derivatives for a state to those for more numbers.
@@ -143,7 +157,7 @@ mod tests {
             let correction = [Correction::Troposphere(model, Weather::standard())];
             for kind in [Kind::Range { two_way: true }, Kind::RangeRate { two_way: false }] {
                 let change = |s| {
-                    let [with, without] = [&correction[..], &[]].map(|c| estimate_corrected::<6>(kind, &earth, &observer, &at(s), Epoch::J2000, c, 0).unwrap().0[0]);
+                    let [with, without] = [&correction[..], &[]].map(|c| estimate_corrected::<6>(kind, &earth, &observer, &at(s), Epoch::J2000, Corrections { all: c, others: &[] }, 0).unwrap().0[0]);
                     (with.v - without.v, std::array::from_fn::<_, 6, _>(|i| with.d[i] - without.d[i]))
                 };
                 let (value, slopes) = change(state);

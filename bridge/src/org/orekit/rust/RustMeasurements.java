@@ -19,10 +19,11 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class RustMeasurements {
     private static final MethodHandle MEASURE = Native.bind("orekit_rs_measure",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter_measurements",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS));
-    private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
     static final int SIZE = 400;
     private static final int LINK_SIZE = 312, TURN_SIZE = 192, EFFECT_SIZE = 240, SPAN_SIZE = 96;
@@ -47,7 +48,10 @@ public final class RustMeasurements {
     /** An antenna with its mean phase center (m) in the axes that {@code offset} leads to from the local ones, as for {@code LofOffset}, or from GCRF if these are null. A station has none, but east, north and up. */
     public record Antenna(Vector3D center, LOFType axes, Rotation offset) { }
 
-    /** A modifier; the numbers are explained in src/ffi/measurements.rs. What Orekit has no modifier for does not change. */
+    /**
+     * A modifier; the numbers are explained in src/ffi/measurements.rs. What Orekit has no modifier for does not change.
+     * @param model for an ionosphere, which of the numbers to be found is the content of the layer, or -1
+     */
     public record Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) {
         private Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather) { this(kind, model, axes, given, weather, null, List.of()); }
         private static Effect of(int kind, double... given) { return new Effect(kind, 0, new LOFType[2], given, new double[0]); }
@@ -59,7 +63,9 @@ public final class RustMeasurements {
         /** AngularRadioRefractionModifier with EarthStandardAtmosphereRefraction. */
         public static Effect refraction(double pressure, double temperature) { return of(1, pressure, temperature); }
         /** The delay of signals of some frequency (Hz). Maps must stay open while the effect is used. */
-        public static Effect ionosphere(RustDelayPartials.Source source, double frequency) { return new Effect(2, 0, new LOFType[2], new double[] {frequency}, new double[0], source, List.of()); }
+        public static Effect ionosphere(RustDelayPartials.Source source, double frequency) { return ionosphere(source, frequency, -1); }
+        /** The same with a layer whose content is number {@code found} of those to be found (see {@link RustEstimation.Model}), as in {@code EstimatedIonosphericModel}. */
+        public static Effect ionosphere(RustDelayPartials.Source source, double frequency, int found) { return new Effect(2, found, new LOFType[2], new double[] {frequency}, new double[0], source, List.of()); }
         /** ParallacticRefractionModifier. */
         public static Effect parallacticRefraction(double height, double index) { return of(3, height, index); }
         /** AberrationModifier, given the velocity of the barycenter of the solar system at the date of the measurement in its frame. */
@@ -83,12 +89,17 @@ public final class RustMeasurements {
      * @param since from when on it counts; the first one of several also counts before, and may have null here
      * @param a coefficients for the Vienna functions
      * @param weather for the hydrostatic part by the modified Saastamoinen model: altitude, pressure, temperature and pressure of water vapour (SI units)
+     * @param found which of the numbers to be found the delay is (see {@link RustEstimation.Model}), or -1
      */
-    public record ZenithDelay(AbsoluteDate since, double delay, RustTroposphere.Mapping mapping, double[] a, double[] weather) {
+    public record ZenithDelay(AbsoluteDate since, double delay, RustTroposphere.Mapping mapping, double[] a, double[] weather, int found) {
+        /** A known one. */
+        public ZenithDelay(AbsoluteDate since, double delay, RustTroposphere.Mapping mapping, double[] a, double[] weather) { this(since, delay, mapping, a, weather, -1); }
+
         private void write(Arena arena, MemorySegment o) {
             MemorySegment.copy(RustTles.epochs(arena, List.of(since == null ? AbsoluteDate.J2000_EPOCH : since)), 0, o, 0, 16);
             o.set(JAVA_DOUBLE, 16, delay);
-            o.set(JAVA_LONG, 24, mapping.ordinal());
+            o.set(JAVA_INT, 24, mapping.ordinal());
+            o.set(JAVA_INT, 28, found);
             MemorySegment.copy(a, 0, o, JAVA_DOUBLE, 32, 2);
             MemorySegment.copy(weather, 0, o, JAVA_DOUBLE, 48, weather.length);
         }
@@ -162,13 +173,19 @@ public final class RustMeasurements {
     public record Turn(Vector3D[] ends, Vector3D[] emitter, Vector3D[] receiver, GeodeticPoint station, AbsoluteDate date) { }
 
     /** Two values for each measurement, the second one zero for ranges and their rates. */
-    public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false); }
+    public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false, 0); }
 
     /**
      * The same two values, each followed by its derivatives with respect to the position and velocity of the satellite and to the 16 parameters of {@link Details}, which are zero for those not chosen.
      * They are rounded differently, as in Orekit.
      */
-    public static double[][] valuesWithDerivatives(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, true); }
+    public static double[][] valuesWithDerivatives(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, true, 0); }
+
+    /** For each measurement, its derivatives with respect to the first {@code count} numbers to be found of the delays that correct it. Angles have none, as in Orekit. */
+    public static double[][] derivativesByNumber(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, int count) { return run(c, earth, mu, all, true, count); }
+
+    /** The same between satellites. */
+    public static double[][] linkDerivativesByNumber(RustContext c, OneAxisEllipsoid earth, double mu, List<Between> all, int count) { return links(c, earth, mu, all, true, count); }
 
     /** Whether {@code ElevationFilter} keeps each measurement: 1 or 0. It looks at the satellite at the date of its state. */
     public static int[] above(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, double elevation) { return filter(c, earth, mu, all, elevation, null, null); }
@@ -224,13 +241,13 @@ public final class RustMeasurements {
         return in;
     }
 
-    private static double[][] run(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, boolean derivatives) {
+    private static double[][] run(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all, boolean derivatives, int count) {
         int n = all.size(), size = derivatives ? 16 * (7 + PARAMETERS) : 16;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = write(arena, all), out = arena.allocate((long) size * n, 8);
+            MemorySegment in = write(arena, all), out = arena.allocate((long) size * n, 8), numbers = arena.allocate(8L * count * n + 8, 8);
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL, effects = effects(arena, all.stream().map(Measurement::details).toList());
-            if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, effects, plain, partials) != 0) throw new IllegalArgumentException("unknown measurement or effect");
-            return rows(out, n, size);
+            if ((int) MEASURE.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, effects, plain, partials, (long) count, numbers) != 0) throw new IllegalArgumentException("unknown measurement or effect");
+            return count > 0 ? rows(numbers, n, 8 * count) : rows(out, n, size);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
@@ -241,10 +258,12 @@ public final class RustMeasurements {
     }
 
     /** One value for each measurement between satellites, or with {@code derivatives} each value followed by its derivatives with respect to position and velocity of the first satellite, then of the second, then to the 7 parameters of {@link Details}. */
-    public static double[][] links(RustContext c, OneAxisEllipsoid earth, double mu, List<Between> all, boolean derivatives) {
+    public static double[][] links(RustContext c, OneAxisEllipsoid earth, double mu, List<Between> all, boolean derivatives) { return links(c, earth, mu, all, derivatives, 0); }
+
+    private static double[][] links(RustContext c, OneAxisEllipsoid earth, double mu, List<Between> all, boolean derivatives, int count) {
         int n = all.size(), size = derivatives ? 8 * (13 + LINK_PARAMETERS) : 8;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = arena.allocate((long) LINK_SIZE * n, 8), out = arena.allocate((long) size * n, 8);
+            MemorySegment in = arena.allocate((long) LINK_SIZE * n, 8), out = arena.allocate((long) size * n, 8), numbers = arena.allocate(8L * count * n + 8, 8);
             MemorySegment dates = RustTles.epochs(arena, all.stream().flatMap(m -> Stream.of(m.date, m.states.get(0).getDate(), m.states.get(1).getDate())).toList());
             int effects = 0;
             for (int i = 0; i < n; i++) {
@@ -265,8 +284,9 @@ public final class RustMeasurements {
                 effects += m.details.effects.size();
             }
             MemorySegment plain = derivatives ? MemorySegment.NULL : out, partials = derivatives ? out : MemorySegment.NULL;
-            if ((int) LINKS.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, effects(arena, all.stream().map(Between::details).toList()), plain, partials) != 0) throw new IllegalArgumentException("unknown measurement or effect");
-            return rows(out, n, size);
+            if ((int) LINKS.invokeExact(c.handle, earth.getEquatorialRadius(), earth.getFlattening(), mu, (long) n, in, effects(arena, all.stream().map(Between::details).toList()), plain, partials, (long) count, numbers) != 0)
+                throw new IllegalArgumentException("unknown measurement or effect");
+            return count > 0 ? rows(numbers, n, 8 * count) : rows(out, n, size);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

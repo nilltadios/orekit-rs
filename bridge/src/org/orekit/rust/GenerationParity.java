@@ -89,7 +89,7 @@ public final class GenerationParity {
             // a propagator points the axes of the satellite along those of GCRF
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
             var other = m.getSatellites().size() > 1 ? new Antenna(own.center().negate(), null, Rotation.IDENTITY) : CorrectionParity.antenna(r, r.nextInt(6));
-            List<Effect> effects = sorts.isEmpty() ? null : CorrectionParity.correct(r, m, sorts, EventParity.earth, own, other);
+            List<Effect> effects = sorts.isEmpty() ? null : CorrectionParity.correct(r, m, sorts, EventParity.earth, own, other, CorrectionParity.known(r));
             return new Details(Arrays.asList(clocks.get(satellite), second, third), offsets, effects == null ? List.of() : effects);
         }
 
