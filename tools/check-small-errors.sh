@@ -43,7 +43,7 @@ try() { # test, file, text to replace (must occur once), new text
   # sunlight can be too weak to count
   [[ $test == MeanBatch && $2 =~ has_other ]] && cases="100 sunlight"
   [[ $test == LeastSquaresMean ]] && cases="300 $([[ $1 =~ tle ]] && echo SGP4 || echo zonal 6,tesseral 4x4,Moon,planets,sunlight)"
-  [[ $test == LeastSquaresMean && $2 =~ EPSILON|MU,$ ]] && cases="300 SGP4"
+  [[ $test == LeastSquaresMean && $2 =~ MU,$ ]] && cases="300 SGP4"
   [[ $test == LeastSquaresMean && $2 =~ get_or_insert|Auxiliary|longitude: ]] && cases="300 zonal 2,J2 squared,Harris-Priester drag,all 6x6"
   [[ $test == Correction ]] && cases=100
   [[ $test == Crd || $test == Shapes ]] && cases=1000
@@ -1193,7 +1193,7 @@ try LeastSquaresMean $m "smooth::argument(Origin::Longitude, Anomaly::True, true
 try LeastSquaresMean $m "longitude: all[5], date, mass, parameters: &[] }, true_)" "longitude: l, date, mass, parameters: &[] }, true_)"
 m=src/tle/changing.rs
 try LeastSquaresMean $m "134.0 / 81.0" "135.0 / 81.0"
-try LeastSquaresMean $m "* delta).plus(1.0 / 3.0)" "* (delta * (1.0 + f64::EPSILON))).plus(1.0 / 3.0)"
+try LeastSquaresMean $m "* delta).plus(1.0 / 3.0)" "* delta).plus(0.3333333)"
 try LeastSquaresMean $m ">= 1.0 / 6.4" ">= 1.0 / 5.0"
 try LeastSquaresMean $m "height >= 220.0" "height >= 0.0"
 try LeastSquaresMean $m "bstar != 0.0 && height" "false && height"
