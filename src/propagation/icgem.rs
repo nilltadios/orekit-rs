@@ -202,5 +202,9 @@ mod tests {
         assert!(GravityFile::parse(HEAD.as_bytes(), 9, 9).is_err());
         assert!(GravityFile::parse(format!("{HEAD}gfc 2 0 x 0\n").as_bytes(), 9, 9).is_err());
         assert!(GravityFile::parse(b"hello", 9, 9).is_err());
+        // dates in the wrong order, which Orekit reads, but they change nothing or give wrong values
+        let dated = |from: &str, to: &str| GravityFile::parse(format!("{HEAD}gfct 2 0 -4.8e-4 0 {from} {to}\n").as_bytes(), 9, 9);
+        assert!(dated("20000101.0000", "20050101.0000").is_ok());
+        assert!(dated("20050101.0000", "20000101.0000").is_err() && dated("20000101.0000", "20000101.0000").is_err());
     }
 }
