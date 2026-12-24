@@ -375,7 +375,13 @@ public final class GnssFilesParity {
                             case GRAPHIC -> MeasurementCombinationFactory.getGRAPHICCombination(system);
                         };
                         List<CombinedObservationData> want = null;
-                        try { want = combination.combine(set).getObservationData(); } catch (NullPointerException e) { unknown++; }
+                        try { want = combination.combine(set).getObservationData(); } catch (NullPointerException e) {
+                            unknown++;
+                            // where one signal is combined with itself, the port gives what Orekit gives without the types that have none
+                            if (kind == RustGnssFiles.Combination.PHASE_MINUS_CODE || kind == RustGnssFiles.Combination.GRAPHIC)
+                                want = combination.combine(new ObservationDataSet(set.getSatellite(), set.getDate(), set.getEventFlag(), set.getRcvrClkOffset(),
+                                    set.getObservationData().stream().filter(o -> o.getObservationType().getSignal(system) != null).toList())).getObservationData();
+                        }
                         long end = at;
                         while (end < all.byteSize() && all.get(JAVA_INT, end + 16) == row) end += 24;
                         if (want != null) {
