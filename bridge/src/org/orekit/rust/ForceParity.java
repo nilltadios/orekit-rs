@@ -180,6 +180,9 @@ public final class ForceParity {
         "sunlight with a cone", "sunlight with a cylinder", "light from the Earth", "ECOM2", "drag on a sphere", "drag on panels",
         "drag that changes", "empirical acceleration", "empirical accelerations one after the other", "engine by events", "engine between events", "engine by dates", "engine with a profile");
 
+    /** Whether spheres at the Moon always leave room for satellites around it. */
+    static boolean smallMoon;
+
     static Both draw(String kind, SplittableRandom r, Around w) {
         Crafts craft = craft(r);
         var settings = r.nextBoolean() ? null : new EventDetectionSettings(uniform(r, 20, 90), FastMath.pow(10, uniform(r, -9, -4)), 100);
@@ -204,7 +207,7 @@ public final class ForceParity {
                 } else for (int n = r.nextInt(3); n > 0; n--) {
                     boolean near = r.nextInt(4) > 0;
                     // a satellite of the Moon would mostly fall into a larger one
-                    double size = near ? w.in != null && r.nextInt(3) > 0 ? uniform(r, 3e5, 1.7374e6) : uniform(r, 1.7e6, 1e8) : uniform(r, 6e6, 1e10);
+                    double size = near ? w.in != null && (r.nextInt(3) > 0 || smallMoon) ? uniform(r, 3e5, 1.7374e6) : uniform(r, 1.7e6, 1e8) : uniform(r, 6e6, 1e10);
                     java.addOccultingBody(near ? moon : CelestialBodyFactory.getVenus(), size);
                     all.add(Hiding.sphere(near ? RustEphemeris.Body.MOON : RustEphemeris.Body.VENUS, size));
                 }

@@ -78,7 +78,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
   # attitudes along the equator of a body
   [[ $test == FreePartials && $2 =~ if\ moving ]] && cases="480 1"
-  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
+  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 behind-the-Moon"
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
   [[ $test == OtherTides ]] && cases=100
