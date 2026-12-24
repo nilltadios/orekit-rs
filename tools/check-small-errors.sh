@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how plates and earthquakes move stations, and of trees of frames notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -4120,4 +4120,39 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
+m=src/frames/accelerated.rs
+try FrameTree $m "psi + psi_planets" "psi_planets + epsilon_planets"
+try FrameTree $m "epsilon + epsilon_planets" "epsilon"
+try FrameTree $m "(mean + (epsilon + dd_epsilon))" "((mean + epsilon) + dd_epsilon)"
+try FrameTree $m "(r1 * q1 + r2 * q2 + r3 * q3)" "r1 * q1 - r2 * q2 - r3 * q3"
+try FrameTree $m "about(3, chi)" "about(3, -chi)"
+try FrameTree src/frames/poisson.rs "phase.compose([s, c, -s])" "phase.compose([s, c, s])"
+try FrameTree src/frames/poisson.rs "&phase(m, &bend, planets).0" "&phase(m, &rate, planets).0"
+try FrameTree src/frames/poisson.rs "Second::polynomial(s, tc) * sin + Second::polynomial(c, tc) * cos," "sin * s[0] + cos * c[0],"
+try FrameTree src/frames/poisson.rs "total + Second::polynomial(sum.polynomial, tc)" "total"
+try FrameTree src/math/hermite.rs "Second { v: 0.0 - x, d: 1.0, dd: 0.0 }" "Second { v: 0.0 - x, d: 1.0, dd: 1e-18 }"
+try FrameTree src/frames/eop.rs "|h| h.second_at_zero())" "|h| h.dual_at_zero()).map(|_| Second::ZERO)"
+m=src/frames/realizations.rs
+try FrameTree $m "[1.0, dt, 0.5 * dt * dt]" "[1.0, dt, dt * dt * f64::NAN]"
+try FrameTree $m ".then(&FullTransform { turn: Motion::uniform(rotation, self.rate), ..FullTransform::IDENTITY })" ".then(&FullTransform { turn: Motion::still(rotation), ..FullTransform::IDENTITY })"
+m=src/frames/tree/steps.rs
+try FrameTree $m "const MOVING: bool = false;" "const MOVING: bool = true;"
+try FrameTree $m "PZ90_11.still(at.date)" "PZ90_11.full(at.date).into()"
+try FrameTree $m "|h| h.still(at.date)" "|h| h.full(at.date).into()"
+try FrameTree $m "|h| h.full(at.date)" "|h| h.still(at.date).into()"
+try FrameTree $m "EarthFrame::Tod => turn(accelerated::nutation(&at.earth.eop, at.date))," ""
+try FrameTree $m "if std::ptr::eq(instant.earth, earth) { return then(instant); }" "return then(instant);"
+try FrameTree $m "if of_data == version { raw }" "if true { raw }"
+try FrameTree $m "PLUS_K, angle, Convention::FrameTransform" "PLUS_K, angle, Convention::VectorOperator"
+try FrameTree $m "provider.kinematic(tree, date)" "provider.full(tree, date).into()"
+try FrameTree $m "Self { provider.fixed(tree, date) }" "Self { provider.full(tree, date).into() }"
+m=src/frames/tree/known.rs
+try FrameTree $m "let bare = Data::Bare(Conventions::Iers1996);" ""
+try FrameTree $m "Tod | Ecliptic | Cirf | Veis1950)" "Tod | Ecliptic | Cirf)"
+try FrameTree $m "Mod if corrected && conventions" "Mod if conventions"
+try FrameTree $m "n.parent == Some(parent) && n.way.is(&way)" "n.way.is(&way)"
+m=src/frames/tree.rs
+try FrameTree $m "| Way::Teme)" ")"
+try FrameTree $m "self.node(from).sidereal || self.node(to).sidereal" "self.node(to).sidereal"
+try FrameTree $m "depth > above &&" ""
 exit $missed

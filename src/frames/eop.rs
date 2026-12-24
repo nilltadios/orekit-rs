@@ -4,7 +4,9 @@ use super::dual::Dual;
 use super::poisson::Arguments;
 use super::realizations::{ItrfVersion, ItrfVersions};
 use crate::math::fast::TWO_PI;
+use crate::lof::Number;
 use crate::math::hermite::Hermite;
+use crate::math::second::Second;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 
 const ARC_SECOND: f64 = TWO_PI / 1296000.0;
@@ -132,11 +134,19 @@ impl Eop {
 
     /// Corrections of the nutation in longitude and in obliquity.
     pub(super) fn nutation_offsets(&self, date: Epoch) -> [Dual; 2] {
-        if !self.covers(date) { return [Dual::constant(0.0); 2]; }
-        let mut h = Hermite::<4, 2>::new();
-        for e in self.neighbors::<4>(date) { h.add(e.date.since(date), &[[e.dd_psi, e.dd_epsilon]]); }
-        let [v, d] = h.dual_at_zero();
+        let [v, d] = self.around_nutation(date).map_or([[0.0; 2]; 2], |h| h.dual_at_zero());
         std::array::from_fn(|k| Dual { v: v[k], d: d[k] })
+    }
+
+    /// The same with their second derivatives.
+    pub(super) fn nutation_offsets_twice(&self, date: Epoch) -> [Second; 2] { self.around_nutation(date).map_or([Second::ZERO; 2], |h| h.second_at_zero()) }
+
+    fn around_nutation(&self, date: Epoch) -> Option<Hermite<4, 2>> {
+        self.covers(date).then(|| {
+            let mut h = Hermite::new();
+            for e in self.neighbors::<4>(date) { h.add(e.date.since(date), &[[e.dd_psi, e.dd_epsilon]]); }
+            h
+        })
     }
 
     /// Celestial pole offsets and pole coordinates with their rates. Here Orekit interpolates the coordinates of the pole

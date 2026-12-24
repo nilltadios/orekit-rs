@@ -33,7 +33,7 @@ public final class EarthFramesParity {
             gast = c.getGASTFunction(ut1, history, org.orekit.data.DataContext.getDefault().getTimeScales());
         }
 
-        private TransformProvider provider(Frame f) {
+        TransformProvider provider(Frame f) {
             return providers.computeIfAbsent(f, k -> {
                 TransformProvider p;
                 try {

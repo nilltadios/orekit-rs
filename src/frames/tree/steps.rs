@@ -1,0 +1,130 @@
+//! The change from one frame of the tree to the next, with three levels of detail.
+use super::super::accelerated;
+use super::super::earth::Instant;
+use super::super::tables::PZ90_11;
+use super::{Data, Earth, EarthFrame, Frame, FullTransform, StaticTransform, Transform, Tree, Way};
+use crate::bodies::{Detail, Moment};
+use crate::ccsds::Motion;
+use crate::frames::{Chain, Helmert, ItrfVersion, Spin};
+use crate::math::{Convention, Rotation, Vector3};
+use crate::time::Epoch;
+use std::cell::OnceCell;
+
+/// A change of frame that depends on the date. Transforms with less detail are those with all of it, cut, unless they are given too.
+pub trait Provider {
+    /// The change from the frame above. `tree` serves those that depend on other frames, which must not be below this one.
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform;
+    /// The same without accelerations.
+    fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { self.full(tree, date).into() }
+    /// The same for positions only.
+    fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { self.full(tree, date).into() }
+}
+
+impl<F: Fn(Epoch) -> FullTransform> Provider for F {
+    fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform { self(date) }
+}
+
+/// What the steps at one date share, computed at most once.
+pub(super) struct At<'t> {
+    pub date: Epoch,
+    moving: bool,
+    sidereal: bool,
+    moment: OnceCell<Moment>,
+    /// For the first two sets of Earth orientation data on the way, more than which are rare.
+    earths: [OnceCell<Instant<'t>>; 2],
+}
+
+impl<'t> At<'t> {
+    pub fn new<T: Level>(date: Epoch, sidereal: bool) -> Self {
+        Self { date, moving: T::MOVING, sidereal, moment: OnceCell::new(), earths: [const { OnceCell::new() }; 2] }
+    }
+
+    fn earth<R>(&self, earth: &'t Earth, then: impl Fn(&Instant<'t>) -> R) -> R {
+        let make = || earth.instant(self.date, self.moving, self.sidereal);
+        for slot in &self.earths {
+            let instant = slot.get_or_init(make);
+            if std::ptr::eq(instant.earth, earth) { return then(instant); }
+        }
+        then(&make())
+    }
+}
+
+/// How much a change of frame contains: [`StaticTransform`], [`Transform`] or [`FullTransform`].
+pub trait Level: Detail + sealed::Sealed {
+    #[doc(hidden)]
+    const MOVING: bool;
+    #[doc(hidden)]
+    fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self;
+    #[doc(hidden)]
+    fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self;
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::StaticTransform {}
+    impl Sealed for super::Transform {}
+    impl Sealed for super::FullTransform {}
+}
+
+impl Level for StaticTransform {
+    const MOVING: bool = false;
+    fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.fixed(tree, date) }
+    fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
+        let step = |f| { let Transform { translation, spin, .. } = at.step(f); Self { translation, rotation: spin.rotation } };
+        match frame {
+            EarthFrame::Realization(version) => at.realized(version, step(EarthFrame::Itrf), |h| h.still(at.date)),
+            EarthFrame::Pz9011 => PZ90_11.still(at.date),
+            _ => step(frame),
+        }
+    }
+}
+
+impl Level for Transform {
+    const MOVING: bool = true;
+    fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.kinematic(tree, date) }
+    fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self { at.step(frame) }
+}
+
+impl Level for FullTransform {
+    const MOVING: bool = true;
+    fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.full(tree, date) }
+    fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
+        let turn = |turn| Self { turn, ..Self::IDENTITY };
+        let step = |f| { let Spin { rotation, rate } = at.step(f).spin; turn(Motion::uniform(rotation, rate)) };
+        match frame {
+            EarthFrame::Mod => turn(accelerated::precession(at.earth.eop.conventions, at.date)),
+            EarthFrame::Tod => turn(accelerated::nutation(&at.earth.eop, at.date)),
+            EarthFrame::Ecliptic => turn(accelerated::ecliptic(at.earth.eop.conventions, at.date)),
+            EarthFrame::Realization(version) => at.realized(version, step(EarthFrame::Itrf), |h| h.full(at.date)),
+            EarthFrame::Pz9011 => PZ90_11.full(at.date),
+            _ => step(frame),
+        }
+    }
+}
+
+impl Instant<'_> {
+    /// The step to ITRF brought from the realization that the data refer to on this day to another one.
+    fn realized<T: Chain>(&self, version: ItrfVersion, raw: T, change: impl Fn(&Helmert) -> T) -> T {
+        let of_data = self.earth.eop.itrf_version(self.date);
+        if of_data == version { raw } else { raw.then(&of_data.through(version, change)) }
+    }
+}
+
+impl<'a> Tree<'a> {
+    pub(super) fn data<'t>(&'t self, data: Data<'a>) -> &'t Earth where 'a: 't {
+        match data { Data::Bare(c) => &self.bare[c as usize], Data::Given(earth) => earth }
+    }
+
+    pub(super) fn step_at<'t, T: Level>(&'t self, frame: Frame, at: &At<'t>) -> T where 'a: 't {
+        match &self.node(frame).way {
+            Way::Fixed(change) => T::from(*change),
+            Way::Earth(data, frame) => at.earth(self.data(*data), |i| T::earth(i, *frame)),
+            Way::Teme => at.earth(&self.bare[0], |i| {
+                let angle = i.earth.eop.conventions.equation_of_equinoxes(i.date, &i.nutation().0, 0.0);
+                T::from(StaticTransform { translation: Vector3::ZERO, rotation: Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::FrameTransform) }.into())
+            }),
+            Way::Body(ephemeris, frame) => T::step(ephemeris, *frame, *at.moment.get_or_init(|| Moment::new(at.date))),
+            Way::Given(provider) => T::given(&**provider, self, at.date),
+        }
+    }
+}

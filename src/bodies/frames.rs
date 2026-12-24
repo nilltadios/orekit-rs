@@ -25,6 +25,10 @@ impl Center {
     fn track(self) -> Option<Body> {
         Some(match self { Self::Earth => return None, Self::SolarSystem => Body::EarthMoon, Self::EarthMoon => Body::Moon, _ => Body::ALL[self as usize] })
     }
+    /// As in Orekit.
+    pub(crate) fn name(self) -> &'static str {
+        ["Mercury", "Venus", "Earth-Moon barycenter", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Moon", "Sun", "Earth", "solar system barycenter"][self as usize]
+    }
     fn parent(self) -> Self {
         match self { Self::Earth | Self::Moon | Self::EarthMoon => Self::Earth, Self::SolarSystem => Self::EarthMoon, _ => Self::SolarSystem }
     }
@@ -72,6 +76,22 @@ impl BodyFrame {
 
     /// Whether Orekit takes the frame for an inertial one. It does so for all but those that turn with a body.
     pub fn is_inertial(self) -> bool { !matches!(self.axes, BodyAxes::Fixed | BodyAxes::Local(_)) }
+
+    /// The name that Orekit gives it. It has none for a station, which is called after its body.
+    pub(crate) fn name(self) -> String {
+        let name = self.center.name();
+        match self.axes {
+            BodyAxes::Icrf if self.center == Center::Earth => "GCRF".into(),
+            BodyAxes::Icrf if self.center == Center::SolarSystem => "ICRF".into(),
+            BodyAxes::Icrf => format!("{name}/ICRF"),
+            BodyAxes::Equator => format!("{name}/inertial"),
+            BodyAxes::Fixed => format!("{name}/rotating"),
+            BodyAxes::L1(other) => format!("{name}-{}-L1", other.name()),
+            BodyAxes::L2(other) => format!("{name}-{}-L2", other.name()),
+            BodyAxes::Rotating { other, .. } => format!("{name}-{}-CR3BPBarycenter", other.name()),
+            BodyAxes::Local(_) => format!("{name}/station"),
+        }
+    }
 
     pub(crate) fn parent(self) -> Option<Self> {
         let Self { center, axes } = self;

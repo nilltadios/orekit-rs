@@ -40,7 +40,7 @@ impl EarthFrame {
     /// Whether it is reached through the sidereal time.
     fn turning(self) -> bool { matches!(self, Self::Gtod | Self::ItrfEquinox | Self::Veis1950) }
 
-    fn parent(self, earth: &Earth) -> Option<Self> {
+    pub(super) fn parent(self, earth: &Earth) -> Option<Self> {
         Some(match self {
             Self::Gcrf => return None,
             // the corrections of 1996 include the frame bias
@@ -60,9 +60,9 @@ impl EarthFrame {
 }
 
 /// What several frames need at one date, computed at most once.
-struct Instant<'a> {
-    earth: &'a Earth,
-    date: Epoch,
+pub struct Instant<'a> {
+    pub(super) earth: &'a Earth,
+    pub(super) date: Epoch,
     /// Julian centuries since J2000.0, rounded as for differentiated numbers.
     tc: Dual,
     /// Whether sidereal time is needed.
@@ -73,12 +73,12 @@ struct Instant<'a> {
 
 impl Instant<'_> {
     fn eop(&self) -> &EopValues { self.eop.get_or_init(|| self.earth.eop.at(self.date)) }
-    fn nutation(&self) -> &(Nutation, [Dual; 2]) {
+    pub(super) fn nutation(&self) -> &(Nutation, [Dual; 2]) {
         self.nutation.get_or_init(|| (self.earth.eop.conventions.nutation(self.date, self.tc, self.sidereal), self.earth.eop.nutation_offsets(self.date)))
     }
 
     /// From the parent of `frame` to `frame`.
-    fn step(&self, frame: EarthFrame) -> Transform {
+    pub(super) fn step(&self, frame: EarthFrame) -> Transform {
         let (earth, date) = (self.earth, self.date);
         let conventions = earth.eop.conventions;
         let still = |rotation| Spin { rotation, rate: Vector3::ZERO };
@@ -157,7 +157,7 @@ impl Earth {
         Transform::from(to_top).then(&at.down(top, to))
     }
 
-    fn instant(&self, date: Epoch, moving: bool, sidereal: bool) -> Instant<'_> {
+    pub(super) fn instant(&self, date: Epoch, moving: bool, sidereal: bool) -> Instant<'_> {
         Instant { earth: self, date, sidereal, tc: centuries(date, moving), eop: OnceCell::new(), nutation: OnceCell::new() }
     }
 }
