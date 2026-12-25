@@ -56,6 +56,10 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push ]] && cases=400
+  # these are fixed cases
+  [[ $test == Generation && $3 == *dedup* ]] && cases="400 628"
+  [[ $test == Generation && $2 == *first\[0\]* ]] && cases="400 9912"
+  [[ $test == Generation && $2 == *origin.x.is_nan* ]] && cases=1
   [[ $test == Generation && $2 == *increased* ]] && cases="400 622"
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
@@ -510,6 +514,8 @@ try Generation src/measurements/generation.rs "else { (previous, end) }" "else {
 try Generation src/ffi/generation.rs "p.item.observer(earth, moves)" "p.item.observer(earth, &[])"
 try Estimation src/ffi/estimation.rs "m.observer(ellipsoid, &all.moves)" "m.observer(ellipsoid, &[])"
 try Generation $m "satellite(wanted[i].since(*start), y, &slope())" "Satellite { date: wanted[i], ..satellite(wanted[i].since(*start), y, &slope()) }"
+# an event at the exact end of a step is followed by a step without length
+try Generation src/propagation/mod.rs "        ends.push(o.t);" "        ends.push(o.t); ends.dedup();"
 try Generation $m "*near = first[0]" "*near = 0.0"
 try Generation src/measurements.rs "!(tides && there.origin.x.is_nan())" "true"
 try Generation src/measurements.rs "measured.shifted(received.since(measured))" "received"
