@@ -319,6 +319,9 @@ events and where a sign is in doubt, which gives the same bits. Use `fast` unles
 Orbits with derivatives (on a shared Xeon, 1 thread, printed by `FieldOrbitParity`): everything the comparison asks of one orbit, with its conversions, shifts and Jacobians, takes 166 us in Orekit and 20 us in Rust without parameters, 345 and
 98 us with six, 640 and 296 us with twenty; interpolation between four orbits 39 and 10 us with six.
 
+Frames with derivatives (same machine, 1 thread, printed by `FieldFrameParity` and `FieldGroundParity`): the transform from GCRF to ITRF at a date with six parameters takes 1210 us in Orekit and 98 us in Rust, with twenty 1912 and 164 us, with time derivatives of
+second order 720 and 142 us; what a station sees of a satellite 847 and 57 us with six parameters.
+
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 
 The observations of that day take 82 MB as Java objects and 18 MB in Rust, the clocks 29 and 8 MB (heap after garbage collection against
