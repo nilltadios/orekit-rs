@@ -4670,67 +4670,60 @@ public final class UpstreamFindings {
         try { p.propagate(date.shiftedBy(-1e-10)); } catch (Observed e) { }
     }
 
+    private static String shown(java.util.function.Supplier<Object> f) { try { return String.valueOf(f.get()); } catch (RuntimeException e) { return e.getClass().getSimpleName() + ": " + e.getMessage(); } }
+
+    /** Patera's integral on the edge of the disk with the exact factor (last 0), or with the series that Orekit takes and the last term over `last`. */
+    private static double paterasEdge(double miss, double sigma, double radius, double last) {
+        org.hipparchus.analysis.UnivariateFunction f = t -> {
+            double x = miss + radius * Math.cos(t), y = radius * Math.sin(t), q = (x * x + y * y) / (2 * sigma * sigma);
+            double factor = last == 0 ? q == 0 ? 1 : -Math.expm1(-q) / q : 1 - q * (0.5 - q * (1.0 / 6 - q * (1.0 / 24 - q / last)));
+            return radius * (miss * Math.cos(t) + radius) / (2 * sigma * sigma) * factor;
+        };
+        return new org.hipparchus.analysis.integration.IterativeLegendreGaussIntegrator(40, 1e-13, 1e-16).integrate(10_000_000, f, 0, 2 * Math.PI) / (2 * Math.PI);
+    }
+
     static void fieldCollisionMethods() {
-        // NEW-1: Laas2015 swaps lowerLimit and upperLimit when u0 - l0 <= absoluteAccuracy.
-        var laasLoose = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015(1e-3, 37_000);
-        var plainLaas = laasLoose.compute(50.0, 0.0, 100.0, 200.0, 10.0);
-        var fieldLaas = laasLoose.compute(new Binary64(50.0), new Binary64(0.0), new Binary64(100.0), new Binary64(200.0), new Binary64(10.0));
-        System.out.printf("NEW-1 Laas2015 early return: plain lower=%.6e upper=%.6e; field lower=%.6e upper=%.6e%n",
-            plainLaas.getLowerLimit(), plainLaas.getUpperLimit(), fieldLaas.getLowerLimit().getReal(), fieldLaas.getUpperLimit().getReal());
-
-        // NEW-2: AbstractShortTermEncounter1DNumerical2DPOCMethod.compute(T,...) ignores the integrator from Patera2005().
-        var pateraDefault = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
-        var pateraPlain = pateraDefault.compute(40.0, 15.0, 1.0, 1.0, 39.0);
-        var pateraField = pateraDefault.compute(new Binary64(40.0), new Binary64(15.0), new Binary64(1.0), new Binary64(1.0), new Binary64(39.0));
-        var pateraCustom = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005(
-            new org.hipparchus.analysis.integration.TrapezoidIntegrator(1e-1, 1e-15, 2, 64), 50_000);
-        var pateraCustomPlain = pateraCustom.compute(10.0, 5.0, 20.0, 40.0, 5.0);
-        var pateraCustomField = pateraCustom.compute(new Binary64(10.0), new Binary64(5.0), new Binary64(20.0), new Binary64(40.0), new Binary64(5.0));
-        System.out.printf("NEW-2 Patera2005() (40,15,1,1,39): plain=%.6e field=%.6e; custom(rel=0.1,min=2): plain=%.12e field=%.12e%n",
-            pateraPlain.getValue(), pateraField.getValue().getReal(), pateraCustomPlain.getValue(), pateraCustomField.getValue().getReal());
-
-        // NEW-3: Patera2005 special-case branch (|miss - radius| <= 0.1) uses 1/720 instead of 1/120 for the 5th Taylor term.
-        var pateraOut = pateraDefault.compute(10.101, 0.0, 6.0, 6.0, 10.0);
-        var pateraIn = pateraDefault.compute(9.899, 0.0, 6.0, 6.0, 10.0);
-        String pateraSpec;
-        try {
-            pateraSpec = String.format("%.12e", pateraDefault.compute(10.0, 0.0, 6.0, 6.0, 10.0).getValue());
-        } catch (RuntimeException e) {
-            pateraSpec = e.getClass().getSimpleName() + ": " + e.getMessage();
-        }
-        var pateraMidOut = pateraDefault.compute(10.101, 0.0, 15.0, 15.0, 10.0).getValue();
-        var pateraMidSpec = pateraDefault.compute(10.0, 0.0, 15.0, 15.0, 10.0).getValue();
-        var pateraMidIn = pateraDefault.compute(9.899, 0.0, 15.0, 15.0, 10.0).getValue();
-        System.out.printf("NEW-3 Patera2005 sigma=6: xm=10.101 -> %.12e, xm=10.0 -> %s, xm=9.899 -> %.12e; sigma=15: 10.101=%.12e, 10.0=%.12e, 9.899=%.12e%n",
-            pateraOut.getValue(), pateraSpec, pateraIn.getValue(), pateraMidOut, pateraMidSpec, pateraMidIn);
-
-        // NEW-4: Alfano2005 caps M at 10,000 for Field vs 100,000 for plain double.
+        var patera = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
         var alfano = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Alfano2005();
-        var alfPlain = alfano.compute(0.0, 0.0, 0.005, 50.0, 50.0);
-        var alfField = alfano.compute(new Binary64(0.0), new Binary64(0.0), new Binary64(0.005), new Binary64(50.0), new Binary64(50.0));
-        System.out.printf("NEW-4 Alfano2005 high M: plain=%.15e, field=%.15e, diff=%.3e%n",
-            alfPlain.getValue(), alfField.getValue().getReal(), alfPlain.getValue() - alfField.getValue().getReal());
+        var laas = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015();
+        var chan = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Chan1997();
 
-        // NEW-5: Hipparchus Erf.erf(T) gives zero derivative at 0, causing a jump in Alfano2005's derivative at ym == radius.
-        Gradient xmG = Gradient.constant(1, 10.0), sxG = Gradient.constant(1, 25.0), syG = Gradient.constant(1, 35.0), rG = Gradient.constant(1, 8.0);
-        double dMinus = alfano.compute(xmG, Gradient.variable(1, 0, 8.0 - 1e-6), sxG, syG, rG).getValue().getPartialDerivative(0);
-        double dExact = alfano.compute(xmG, Gradient.variable(1, 0, 8.0), sxG, syG, rG).getValue().getPartialDerivative(0);
-        double dPlus  = alfano.compute(xmG, Gradient.variable(1, 0, 8.0 + 1e-6), sxG, syG, rG).getValue().getPartialDerivative(0);
-        double dErf0  = org.hipparchus.special.Erf.erf(Gradient.variable(1, 0, 0.0)).getPartialDerivative(0);
-        System.out.printf("NEW-5 Erf'(0)=%.6e; Alfano2005 dP/dym at ym=r-1e-6: %.6e, ym=r: %.6e, ym=r+1e-6: %.6e%n", dErf0, dMinus, dExact, dPlus);
-
-        // NEW-6: FieldSimpsonIntegrator with minimalIterationCount=1 throws NPE; with >=2 repeats stage 0.
-        String simpson1;
-        try {
-            new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), 1, 64)
-                .integrate(100, x -> x, Binary64.ZERO, Binary64.ONE);
-            simpson1 = "succeeded";
-        } catch (RuntimeException e) {
-            simpson1 = e.getClass().getSimpleName() + ": " + e.getMessage();
+        for (double accuracy : new double[] {1e-3, 1e-30}) {
+            var loose = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015(accuracy, 37_000);
+            var plain = loose.compute(50.0, 0.0, 100.0, 200.0, 10.0);
+            var field = loose.compute(new Binary64(50.0), new Binary64(0.0), new Binary64(100.0), new Binary64(200.0), new Binary64(10.0));
+            System.out.printf("NEW-1 Laas2015 with an accuracy of %.0e: from %.6e to %.6e; with derivatives from %.6e to %.6e%n", accuracy, plain.getLowerLimit(), plain.getUpperLimit(), field.getLowerLimit().getReal(), field.getUpperLimit().getReal());
         }
-        var simpson2 = new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), 2, 64);
-        simpson2.integrate(100, x -> x, Binary64.ZERO, Binary64.ONE);
-        System.out.printf("NEW-6 FieldSimpsonIntegrator(minIter=1): %s; (minIter=2) evaluations=%d (expected 3)%n", simpson1, simpson2.getEvaluations());
+
+        Binary64[] x = {new Binary64(40.0), new Binary64(15.0), new Binary64(1.0), new Binary64(1.0), new Binary64(39.0)};
+        System.out.printf("NEW-2 Patera2005: %.6e, with derivatives %.6e, with the integrator that it should take %.6e; finely %.6e%n", patera.compute(40.0, 15.0, 1.0, 1.0, 39.0).getValue(), patera.compute(x[0], x[1], x[2], x[3], x[4]).getValue().getReal(),
+            patera.compute(x[0], x[1], x[2], x[3], x[4], new org.hipparchus.analysis.integration.FieldTrapezoidIntegrator<>(Binary64Field.getInstance(), 5, 64), 50_000).getValue().getReal(),
+            patera.compute(40.0, 15.0, 1.0, 1.0, 39.0, new org.hipparchus.analysis.integration.TrapezoidIntegrator(1e-12, 1e-30, 10, 40), 10_000_000).getValue());
+
+        for (double sigma : new double[] {15, 10, 8, 6})
+            System.out.printf("NEW-3 Patera2005 at a miss distance of 10 m, radius 10 m, errors %.0f m: %s; right is %.6f, the series gives %.6f with 720 and %.6f with 120%n", sigma, shown(() -> String.format("%.6f", patera.compute(10.0, 0.0, sigma, sigma, 10.0).getValue())),
+                paterasEdge(10, sigma, 10, 0), paterasEdge(10, sigma, 10, 720), paterasEdge(10, sigma, 10, 120));
+
+        // the density hardly changes where the disk is thinner, so that a normal distribution along y remains
+        System.out.printf("NEW-4 Alfano2005: %.10f, with derivatives %.10f; right is %.10f%n", alfano.compute(0.0, 0.0, 0.005, 50.0, 50.0).getValue(),
+            alfano.compute(new Binary64(0.0), new Binary64(0.0), new Binary64(0.005), new Binary64(50.0), new Binary64(50.0)).getValue().getReal(),
+            org.hipparchus.special.Erf.erf(Math.sqrt(0.5)) - 2 * Math.exp(-0.5) / Math.sqrt(2 * Math.PI) * 0.005 * 0.005 / (2 * 50.0 * 50.0));
+
+        for (double at : new double[] {0, 1e-200, 1e-9}) System.out.printf("NEW-5 slope of erf at %.0e: %.6f, of erfc %.6f%n", at, org.hipparchus.special.Erf.erf(Gradient.variable(1, 0, at)).getPartialDerivative(0), org.hipparchus.special.Erf.erfc(Gradient.variable(1, 0, at)).getPartialDerivative(0));
+        for (double ym : new double[] {8 - 1e-6, 8, 8 + 1e-6}) System.out.printf("NEW-5 derivative of Alfano2005 by ym at %.6f: %.6e, from differences %.6e%n", ym,
+            alfano.compute(Gradient.constant(1, 10.0), Gradient.variable(1, 0, ym), Gradient.constant(1, 25.0), Gradient.constant(1, 35.0), Gradient.constant(1, 8.0)).getValue().getPartialDerivative(0),
+            (alfano.compute(10.0, ym + 1e-3, 25.0, 35.0, 8.0).getValue() - alfano.compute(10.0, ym - 1e-3, 25.0, 35.0, 8.0).getValue()) / 2e-3);
+
+        for (int minimum : new int[] {1, 2}) {
+            var plain = new org.hipparchus.analysis.integration.SimpsonIntegrator(minimum, 64);
+            var field = new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), minimum, 64);
+            System.out.println("NEW-6 Simpson with a minimum of " + minimum + ": x " + shown(() -> plain.integrate(100, t -> t, 0, 1)) + " after " + plain.getEvaluations() + ", x^3 + 1 " + shown(() -> plain.integrate(100, t -> t * t * t + 1, 0, 1))
+                + "; with derivatives, x " + shown(() -> field.integrate(100, t -> t, Binary64.ZERO, Binary64.ONE)));
+        }
+
+        System.out.println("NEW-7 36 m apart, radius 50 m: Laas2015 " + shown(() -> { var p = laas.compute(30.0, 20.0, 0.1, 0.2, 50.0); return p.getValue() + " from " + p.getLowerLimit() + " to " + p.getUpperLimit(); }) + ", Chan1997 " + shown(() -> chan.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue())
+            + ", Alfano2005 " + shown(() -> alfano.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue()) + ", Patera2005 " + shown(() -> patera.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue()));
+        System.out.println("NEW-8 1 m apart, radius 90 m: Laas2015 " + shown(() -> laas.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()) + ", Alfano2005 " + shown(() -> alfano.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()) + ", Patera2005 " + shown(() -> patera.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()));
     }
 
     public static void main(String[] args) throws Exception {
