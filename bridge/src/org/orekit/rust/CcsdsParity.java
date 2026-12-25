@@ -45,7 +45,7 @@ import static java.lang.foreign.ValueLayout.*;
  * Compares CCSDS messages with Orekit, bit for bit: every value read, what is computed from them, the
  * messages written, and which files are refused. It uses the files of Orekit's own tests, copies of them that are damaged or
  * have other numbers, and made-up attitudes and orbits. Arguments: copies of each file, differing copies to print, one kind
- * of message, and a part of the outcomes whose copies are printed.
+ * of message, and a part of the outcomes whose copies are printed. Without arguments there are fewer copies that are mixed or have a change at one entry, which take longest.
  */
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
@@ -1153,7 +1153,7 @@ public final class CcsdsParity {
      * Examples with a change at one entry, for each key that there is: without it, without its value, with a comment behind it, that where it is the first of its block, without the others or before them, without its value
      * in metadata that do not end, and with each other word that it can have. Then those with entries that belong together.
      */
-    static int singly(List<Input> files) {
+    static int singly(List<Input> files, int part) {
         List<Input> changed = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (Input f : files) {
@@ -1203,8 +1203,9 @@ public final class CcsdsParity {
                 }
             }
         }
-        var next = changed.iterator();
-        return madeUp("copies with a change at one entry", changed.size(), true, next::next);
+        List<Input> some = IntStream.range(0, changed.size()).filter(i -> i % part == 0).mapToObj(changed::get).toList();
+        var next = some.iterator();
+        return madeUp("copies with a change at one entry", some.size(), true, next::next);
     }
 
     static void start() throws Exception {
@@ -1215,7 +1216,7 @@ public final class CcsdsParity {
 
     public static void main(String[] args) throws Exception {
         start();
-        int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60;
+        int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60, mixed = args.length > 0 ? 2 * copies : 24;
         List<Input> files = files();
         if (args.length > 2) files.removeIf(f -> !f.kind.name().equals(args[2]));
         int failed = 0, read = 0;
@@ -1231,7 +1232,7 @@ public final class CcsdsParity {
         }
         collect(files);
         failed += notNumbers(files);
-        failed += singly(readable);
+        failed += singly(readable, args.length > 0 ? 1 : 3);
         String only = args.length > 2 ? args[2] : "";
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes in XML of type " + type, copies, () -> inXml(attitudes(type)));
@@ -1247,7 +1248,7 @@ public final class CcsdsParity {
             compared = differ = 0;
             int shown = 0;
             Map<String, Integer> outcomes = new TreeMap<>();
-            for (Input f : change.equals("rewritten") || change.equals("mixed") ? readable : files) for (int i = 0; f.kind == kind && i < (change.equals("rewritten") ? copies + 2 >> 1 : change.equals("mixed") ? 2 * copies : copies); i++) {
+            for (Input f : change.equals("rewritten") || change.equals("mixed") ? readable : files) for (int i = 0; f.kind == kind && i < (change.equals("rewritten") ? copies + 2 >> 1 : change.equals("mixed") ? mixed : copies); i++) {
                 Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); default -> rewritten(f.text); });
                 long before = differ;
                 if (args.length > 1) differ = 0;
