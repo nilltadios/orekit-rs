@@ -7,15 +7,12 @@ cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'rm -f "$output"; git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 checked= whole= only=${1:-} part=${2:-}
+missed=0 checked= whole= times= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then; where Rust panics, it ends with 134, and
 # with something else after an exception
 output=$(mktemp)
 run() {
-  # the 1500 cases that some errors of impulses need take longer than others on a busy machine
-  local limit=600
-  [[ $1 == ImpulseParity ]] && limit=2400
-  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-$limit} tools/java.sh "$@" >"$output" 2>&1 &
+  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-${limit:-7200}} tools/java.sh "$@" >"$output" 2>&1 &
   local java=$!
   # the first part that differs is enough
   while sleep 0.2 && kill -0 $java 2>/dev/null; do
@@ -38,7 +35,7 @@ compare() { # test, cases and perhaps the only one of them to run; true if somet
 # a sixth of the cases shows most errors; not where it fails without an error too, or where one case is chosen
 few_first() { [[ $1 != Generation && $whole != *" $1:$2 "* && $2 =~ ^([0-9]+)(\ .*)?$ ]] && ((BASH_REMATCH[1] >= 30)) && sixth=$((BASH_REMATCH[1] / 6))${BASH_REMATCH[2]}; }
 try() { # test, file, text to replace (must occur once), new text
-  local test=$1 cases=200; shift
+  local test=$1 cases=200 limit=; shift
   [[ $test == Estimation ]] && cases=5
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
@@ -179,11 +176,16 @@ try() { # test, file, text to replace (must occur once), new text
   if [[ $checked != *" $test:$cases "* ]]; then
     checked+=" $test:$cases "
     SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1
+    local since=$SECONDS
     run ${test}Parity $cases
+    times+="$((SECONDS - since)) $test:$cases"$'\n'
     [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
     if [[ $test == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }; fi
     if few_first $test "$cases"; then run ${test}Parity $sixth; [[ $result == *IDENTICAL* ]] || whole+=" $test:$cases "; fi
   fi
+  # with an error it has five times as long as without one, since some comparisons take very long on a busy machine
+  local seconds key
+  while read -r seconds key; do [[ $key == "$test:$cases" ]] && limit=$((5 * seconds > 300 ? 5 * seconds : 300)); done <<<"$times"
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
 path, old = sys.argv[1], os.environ["OLD"]
