@@ -5,7 +5,6 @@ import java.lang.foreign.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
-import java.util.stream.IntStream;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
@@ -31,8 +30,8 @@ public final class IonosphereParity {
 
     static Vector3D sight(EnvironmentCheck c, double elevation, double distance) { return new Vector3D(distance, new Vector3D(c.uniform(0, 2 * FastMath.PI), elevation)); }
 
-    /** Receivers and satellites, with special rays among the first `m`. */
-    static GeodeticPoint[][] pairs(EnvironmentCheck c, GeodeticPoint[] points, int m) {
+    /** Receivers and satellites, with three special rays from number `first` on and after every `step` among the first `m`; the ends of the nearly vertical ones are higher and higher by `rise` for each number. */
+    static GeodeticPoint[][] pairs(EnvironmentCheck c, GeodeticPoint[] points, int m, int first, int step, double rise) {
         int n = points.length;
         GeodeticPoint[][] pairs = new GeodeticPoint[n][];
         for (int i = 0; i < n; i++) {
@@ -44,8 +43,8 @@ public final class IonosphereParity {
                 : new GeodeticPoint(FastMath.max(-1.57, FastMath.min(1.57, a.getLatitude() + c.uniform(-0.3, 0.3))), a.getLongitude() + c.uniform(-0.4, 0.4), high)};
         }
         // rays closest to the centre of the Earth right above a pole, or at the satellite, and rays that are nearly vertical
-        for (int i = 1; i < m; i += 15) {
-            double pole = c.random.nextBoolean() ? 1 : -1, longitude = c.uniform(-3, 3), lowest = NeQuickModel.RE + c.uniform(1e5, 1e6), a = c.uniform(0.1, 0.5), b = c.uniform(0.6, 1.4);
+        for (int i = first; i < m - 2; i += step) {
+            double pole = c.random.nextBoolean() ? 1 : -1, longitude = c.uniform(-3, 3), lowest = NeQuickModel.RE + c.uniform(1e5, 1e6), end = rise * (i - first + 1), a = c.uniform(0.1, 0.5), b = c.uniform(0.6, 1.4);
             pairs[i] = new GeodeticPoint[] {new GeodeticPoint(pole * (FastMath.PI / 2 - a), longitude, lowest / FastMath.cos(a) - NeQuickModel.RE),
                 new GeodeticPoint(pole * (FastMath.PI / 2 - b), longitude + FastMath.PI, lowest / FastMath.cos(b) - NeQuickModel.RE)};
             // the cosine of the angle between both directions can come out above 1
@@ -58,7 +57,7 @@ public final class IonosphereParity {
                 cosine = a1.sin() * a2.sin() + a1.cos() * a2.cos() * FastMath.cos(top.getLongitude() - up.getLongitude());
             } while (cosine <= 1 && i % 2 == 0);
             pairs[i + 1] = new GeodeticPoint[] {up, top};
-            pairs[i + 2] = new GeodeticPoint[] {new GeodeticPoint(0.5, longitude, (NeQuickModel.RE + 1e5 * i) / FastMath.cos(a) - NeQuickModel.RE), new GeodeticPoint(0.5 - a, longitude, 1e5 * i)};
+            pairs[i + 2] = new GeodeticPoint[] {new GeodeticPoint(0.5, longitude, (NeQuickModel.RE + end) / FastMath.cos(a) - NeQuickModel.RE), new GeodeticPoint(0.5 - a, longitude, end)};
         }
         return pairs;
     }
@@ -279,7 +278,8 @@ public final class IonosphereParity {
             if (args.length > 0 && args[0].equals("maps")) { c.finish(); return; }
             int m = 300;
             double[][] settings = {{63.7}, {121.5}, {193}, {250.5}, {2.580271, 0.127628236, 0.0252748384}, {236.831641, -0.39362878, 0.00402826613}, {0, 0, 0}, {500, 0, 0}};
-            GeodeticPoint[][] pairs = pairs(c, points, m);
+            // the special rays are not among those whose speed is measured
+            GeodeticPoint[][] pairs = pairs(c, points, m, 106, 9, 1.5e5);
             MemorySegment rays = c.rows(n, i -> new double[] {pairs[i][0].getLatitude(), pairs[i][0].getLongitude(), pairs[i][0].getAltitude(), pairs[i][1].getLatitude(), pairs[i][1].getLongitude(), pairs[i][1].getAltitude()});
             Places awkward = places(c, dates, utc);
             double[] levels = awkward.levels, longitudes = awkward.longitudes;
@@ -290,9 +290,6 @@ public final class IonosphereParity {
                 RustIonosphere.nequickDensity(context, version, n, epochs, level, place, out, 3);
                 c.compare("NeQuick density " + version, n, out, i -> new double[] {java.electronDensity(dates.get(i).getComponents(utc), levels[i], places[i].getLatitude(), longitudes[i], places[i].getAltitude())});
             }
-            // none of the rays from above, on which Orekit can fail
-            int[] timed = IntStream.range(0, m).filter(i -> i % 15 < 1 || i % 15 > 3).limit(100).toArray();
-            MemorySegment timedEpochs = RustTles.epochs(c.arena, Arrays.stream(timed).mapToObj(dates::get).toList()), timedRays = c.rows(timed.length, i -> { var ray = pairs[timed[i]]; return new double[] {ray[0].getLatitude(), ray[0].getLongitude(), ray[0].getAltitude(), ray[1].getLatitude(), ray[1].getLongitude(), ray[1].getAltitude()}; });
             for (double[] k : settings) {
                 var version = k.length == 1 ? RustIonosphere.Version.ITU : RustIonosphere.Version.GALILEO;
                 NeQuickModel java = k.length == 1 ? new NeQuickItu(earth, k[0], utc) : new NeQuickGalileo(earth, k, utc);
@@ -304,11 +301,11 @@ public final class IonosphereParity {
                 double frequency = k.length == 1 ? L1 : 1e6 * c.uniform(100, 3000);
                 RustIonosphere.nequickPath(context, version, k, AE, F, frequency, m, epochs, paths, out, 4);
                 c.compare("NeQuick along paths " + version + " " + Arrays.toString(k), m, out, i -> new double[] {signals[i].delay(java, dates.get(i), frequency)});
-                if (k[0] == 193 || k[0] == 236.831641) EnvironmentCheck.speed("NeQuick content " + version, timed.length, () -> {
+                if (k[0] == 193 || k[0] == 236.831641) EnvironmentCheck.speed("NeQuick content " + version, 100, () -> {
                     double sum = 0;
-                    for (int i : timed) sum += java.stec(dates.get(i), pairs[i][0], pairs[i][1]);
+                    for (int i = 0; i < 100; i++) sum += java.stec(dates.get(i), pairs[i][0], pairs[i][1]);
                     if (sum == 0) throw new IllegalStateException();
-                }, () -> RustIonosphere.nequick(context, version, k, timed.length, timedEpochs, timedRays, out, 1));
+                }, () -> RustIonosphere.nequick(context, version, k, 100, epochs, rays, out, 1));
             }
         }
         c.finish();

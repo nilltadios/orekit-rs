@@ -138,7 +138,7 @@ public final class MeanBatchParity {
     record Result(long values, long bad, double[] java, double[] rust, String text) { }
 
     static Result compared(RustContext ctx, Settings set, Case c, String name, int i, List<DSSTForceModel> models) {
-        double[] java = EstimationParity.orekit(builder(c, set, models), c.java.get(), c.method, c.threshold, s -> MeanElementsParity.elements(s.getOrbit()));
+        double[] java = EstimationParity.orNothing(EstimationParity.orekit(builder(c, set, models), c.java.get(), c.method, c.threshold, s -> MeanElementsParity.elements(s.getOrbit())));
         double[] rust = EstimationParity.numbers(RustEstimation.fitMean(ctx, set.elements(c.given, c.kind), c.guess, c.scale, c.parameters, c.others, c.rust, c.method, c.threshold, 30, 50));
         var text = new StringBuilder();
         long bad = 0;

@@ -331,16 +331,17 @@ pub unsafe extern "C" fn orekit_rs_shift_earth(ctx: &Context, n: usize, dates: *
     }
 }
 
-/// Moves `n` satellites on elements that other forces change twice, see `after_steps`. Each has position, velocity, acceleration and two times with their derivatives. Not numbers where Orekit throws.
+/// Moves `n` satellites on elements that other forces change twice, see `after_steps`. Each has position, velocity, acceleration and two times with their derivatives. Nine numbers come back with
+/// their derivatives: position and velocity after both, and the position after the first alone. Not numbers where Orekit throws.
 /// # Safety
-/// `input` must point to `23n` doubles and `out` to `42n`.
+/// `input` must point to `23n` doubles and `out` to `63n`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_after_steps(mu: f64, n: usize, input: *const [f64; 23], out: *mut [[f64; 7]; 6]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_after_steps(mu: f64, n: usize, input: *const [f64; 23], out: *mut [[f64; 7]; 9]) -> i32 {
     let (input, out) = unsafe { (slice::from_raw_parts(input, n), slice::from_raw_parts_mut(out, n)) };
     for (x, o) in input.iter().zip(out) {
         let at = |i: usize| Vector3::new(x[i], x[i + 1], x[i + 2]);
         let step = |i: usize| std::array::from_fn(|j| x[i + j]);
-        *o = after_steps(at(0), at(3), at(6), mu, &[step(9), step(16)]).unwrap_or([[f64::NAN; 7]; 6]);
+        *o = after_steps(at(0), at(3), at(6), mu, &[step(9), step(16)]);
     }
     0
 }
