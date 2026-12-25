@@ -14,21 +14,22 @@ use crate::orbits::Orbit;
 use crate::propagation::Variables;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
+use std::fmt::Display;
 use std::slice;
 
 /// The data of the frames are borrowed, so they must outlive the tree.
-pub struct Growing { tree: Tree<'static>, frames: Vec<Frame>, orphans: Vec<Orphan>, error: String }
+pub struct Growing { pub(super) tree: Tree<'static>, pub(super) frames: Vec<Frame>, orphans: Vec<Orphan>, error: String }
 
 impl Growing {
     fn give(&mut self, frame: Frame) -> i32 {
         let known = self.frames.iter().position(|&f| f == frame);
         known.unwrap_or_else(|| { self.frames.push(frame); self.frames.len() - 1 }) as i32
     }
-    fn answer(&mut self, result: Result<Frame, FrameError>) -> i32 {
+    pub(super) fn answer(&mut self, result: Result<Frame, impl Display>) -> i32 {
         match result { Ok(frame) => self.give(frame), Err(e) => self.fail(e) }
     }
-    fn fail(&mut self, e: FrameError) -> i32 { self.error = e.to_string(); -1 }
-    fn done(&mut self, result: Result<(), FrameError>) -> i32 { result.map_or_else(|e| self.fail(e), |()| 0) }
+    pub(super) fn fail(&mut self, e: impl Display) -> i32 { self.error = e.to_string(); -1 }
+    pub(super) fn done(&mut self, result: Result<(), impl Display>) -> i32 { result.map_or_else(|e| self.fail(e), |()| 0) }
 }
 
 /// Changes of frame that go on with constant accelerations from a date, one for each detail.
@@ -40,7 +41,7 @@ impl Provider for Coasting {
     fn fixed(&self, _: &Tree<'_>, date: Epoch) -> StaticTransform { self.changes[2].shifted(date.since(self.from)).into() }
 }
 
-unsafe fn text<'a>(p: *const u8, n: usize) -> &'a str { std::str::from_utf8(unsafe { slice::from_raw_parts(p, n) }).unwrap_or("?") }
+pub(super) unsafe fn text<'a>(p: *const u8, n: usize) -> &'a str { std::str::from_utf8(unsafe { slice::from_raw_parts(p, n) }).unwrap_or("?") }
 
 /// A tree with GCRF only, with the leap seconds of a context.
 #[unsafe(no_mangle)]

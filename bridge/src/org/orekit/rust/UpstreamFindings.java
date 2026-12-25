@@ -3946,6 +3946,49 @@ public final class UpstreamFindings {
         }
     }
 
+    /** NEW-4 to NEW-7: ephemerides whose segments have several frames, covariances of elements in another frame than the orbit, and centers of frames. */
+    static void framesOfMessages() {
+        StringBuilder s = new StringBuilder("CCSDS_OEM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n");
+        String[][] segments = {{"EARTH", "EME2000"}, {"EARTH", "TOD"}, {"MARS", "TOD"}};
+        for (int i = 0; i < 3; i++) {
+            s.append("META_START\nOBJECT_NAME = A\nOBJECT_ID = 2100-017A\nCENTER_NAME = " + segments[i][0] + "\nREF_FRAME = " + segments[i][1] + "\nTIME_SYSTEM = UTC\nSTART_TIME = 2021-01-0" + (i + 1) + "T00:00:00\nSTOP_TIME = 2021-01-0" + (i + 1)
+                + "T01:00:00\nMETA_STOP\n");
+            for (int k = 0; k < 2; k++) s.append("2021-01-0" + (i + 1) + "T0" + k + ":00:00 7000 " + k + "00 0 0 5 5\n");
+        }
+        Oem oem = oem(s.toString());
+        var satellite = oem.getSatellites().values().iterator().next().getPropagator();
+        Frame gcrf = FramesFactory.getGCRF();
+        for (int i = 0; i < 2; i++) {
+            AbsoluteDate t = oem.getSegments().get(i).getStart().shiftedBy(600);
+            System.out.println("NEW-4 velocity in GCRF from segment " + (i + 1) + " in " + segments[i][1] + ": getVelocity differs from getPVCoordinates by "
+                + Vector3D.distance(satellite.getVelocity(t, gcrf), satellite.getPVCoordinates(t, gcrf).getVelocity()) + " m/s");
+        }
+
+        Frame eme = FramesFactory.getEME2000();
+        AbsoluteDate date = new AbsoluteDate(2021, 1, 1, TimeScalesFactory.getUTC());
+        Frame turned = new Frame(eme, new Transform(date, new Rotation(Vector3D.PLUS_I, 0.5, RotationConvention.FRAME_TRANSFORM)), "turned", true);
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0.5, 2, 1, PositionAngleType.TRUE, eme, date, Constants.EIGEN5C_EARTH_MU);
+        // an uncertain node and nothing else, in the turned frame
+        double[][] node = new double[6][6];
+        node[4][4] = 1e-6;
+        var elements = new StateCovariance(new org.hipparchus.linear.Array2DRowRealMatrix(node), date, turned, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE);
+        // the same with the orbit in the frame of the covariance
+        var given = elements.changeCovarianceFrame(orbit, eme).changeCovarianceType(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        var right = elements.changeCovarianceFrame(orbit.inFrame(turned), eme).changeCovarianceType(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        System.out.println("NEW-5 deviations of the position from a covariance of elements in a turned frame, with the orbit in EME2000: " + deviations(given.getMatrix()) + ", with it in the turned frame: " + deviations(right.getMatrix()));
+
+        for (Frame f : List.of(FramesFactory.getITRF(IERSConventions.IERS_2010, true), FramesFactory.getITRF(ITRFVersion.ITRF_2014, IERSConventions.IERS_2010, true)))
+            System.out.println("NEW-6 center of " + f + ": " + org.orekit.files.ccsds.definitions.CenterName.guessCenter(f));
+
+        var mars = oem.getSegments().get(2);
+        AbsoluteDate t = mars.getStart();
+        Vector3D p = mars.getCoordinates().getFirst().getPosition();
+        System.out.println("NEW-7 frame around Mars is the same when asked for again: " + (mars.getFrame() == mars.getFrame()) + "; a point in the one, seen from the other, is moved by "
+            + Vector3D.distance(p, mars.getFrame().getStaticTransformTo(mars.getFrame(), t).transformPosition(p)) + " m");
+    }
+
+    private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4039,6 +4082,7 @@ public final class UpstreamFindings {
         matricesOfChangedStates();
         effectsAndParts();
         treeOfFrames();
+        framesOfMessages();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

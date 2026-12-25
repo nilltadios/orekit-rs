@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how plates and earthquakes move stations, and of trees of frames notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how plates and earthquakes move stations, of trees of frames, and of frames that messages name notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -117,6 +117,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
+  [[ $test == CcsdsFrames ]] && cases=30
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == FreeManeuver ]] && cases=600
   [[ $test == FreeForce ]] && cases=120
@@ -4211,4 +4212,59 @@ try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
 try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
 try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
 try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
+# frames that messages name, and what messages give in them
+m=src/ccsds/frames.rs
+try CcsdsFrames $m '"LVLH_ROTATING" => "LVLH_CCSDS"' '"LVLH_ROTATING" => "LVLH"'
+try CcsdsFrames $m '"RSW_ROTATING" => "QSW"' '"RSW_ROTATING" => "QSW_INERTIAL"'
+try CcsdsFrames $m '"TNW_INERTIAL" | "TNW" => "TNW_INERTIAL"' '"TNW_INERTIAL" | "TNW" => "TNW"'
+try CcsdsFrames $m '"VNC_ROTATING" => "VNC"' '"VNC_ROTATING" => "VNC_INERTIAL"'
+try CcsdsFrames $m '"EARTH BARYCENTER" | "EMB"' '"EARTH BARYCENTER"'
+try CcsdsFrames $m "BodyFrame::new(center, axes)" "BodyFrame::new(center, BodyAxes::Icrf)"
+try CcsdsFrames $m "if name.kind != Celestial =>" "if false =>"
+try CcsdsFrames $m '"ICRF" => return self.body(tree, bodies::Center::SolarSystem' '"ICRF" => return self.body(tree, bodies::Center::Earth'
+try CcsdsFrames $m '"MCI" => return self.body(tree, bodies::Center::Mars, BodyAxes::Equator)' '"MCI" => return self.body(tree, bodies::Center::Mars, BodyAxes::Icrf)'
+try CcsdsFrames $m '"GRC" => EarthFrame::ItrfEquinox' '"GRC" => EarthFrame::Realization(ItrfVersion::I2020)'
+try CcsdsFrames $m '"WGS84" => EarthFrame::Realization(ItrfVersion::I2020)' '"WGS84" => EarthFrame::Realization(ItrfVersion::I2014)'
+try CcsdsFrames $m '"GTOD" | "TDR" => EarthFrame::Gtod' '"GTOD" | "TDR" => EarthFrame::Tod'
+try CcsdsFrames $m 'n.name != "ICRF" || n.kind != Celestial' 'true'
+try CcsdsFrames $m 'if name.name == "MCI" { Mars } else { Earth }' 'Earth'
+try CcsdsFrames $m "let origin = self.body(tree, body, BodyAxes::Icrf)?" "let origin = self.body(tree, body, BodyAxes::Equator)?"
+try CcsdsFrames $m "let inertial = tree.is_inertial(axes);" "let inertial = true;"
+try CcsdsFrames $m "m.center == center.name && m.axes == name.name" "m.axes == name.name"
+try CcsdsFrames $m "map_or(above, |m| m.twin)" "map_or(above, |m| m.frame)"
+try CcsdsFrames $m 'body.name(), tree.name(axes)' 'center.name, tree.name(axes)'
+try CcsdsFrames $m 'if celestial_frame(name).as_deref() == Some(name) { return Some(name.into()); }' ''
+try CcsdsFrames $m '"Mars/inertial" => "MCI",' ''
+try CcsdsFrames $m '_ if itrf && name.contains("Equinox") => "GRC",' ''
+try CcsdsFrames $m 'None if itrf && name.contains("CIO") => "ITRF2014",' ''
+try CcsdsFrames $m 'None if name.ends_with("/ICRF") => "ICRF",' ''
+try CcsdsFrames $m '"ICRF" => "SOLAR SYSTEM BARYCENTER".into(),' ''
+try CcsdsFrames $m '_ if tree.is_predefined(frame) => "EARTH".into(),' ''
+try CcsdsFrames $m '.filter(|n| !n.is_empty())' ''
+try CcsdsFrames $m "if frame == pivot { change } else { change.inverse() }" "change.inverse()"
+try CcsdsFrames $m "[change.inverse(), change.inverse().inverse()]" "[change.inverse(), change]"
+try CcsdsFrames $m "attitude.after(axes.motion(p, v, a))" "axes.motion(p, v, a).after(attitude)"
+try CcsdsFrames $m "Ok(tree.attitude(attitude, outer, to, date))" "Ok(attitude)"
+try CcsdsFrames $m "if !tree.is_inertial(frame) { return Err" "if false { return Err"
+try CcsdsFrames $m "self.own_mu().unwrap_or(mu)" "mu"
+try CcsdsFrames $m "(Some(k), _) if !cartesian" "(Some(k), _) if true"
+try CcsdsFrames $m '.or(self.metadata.frame("REF_FRAME")) }' '}'
+m=src/covariance/frames.rs
+try CcsdsFrames $m "if !inertial(a) && variables != Cartesian => return None," "if false => return None,"
+try CcsdsFrames $m "if a == b => (*covariance, from)" "if false => (*covariance, from)"
+try CcsdsFrames $m "let variables = if inertial(b) { variables } else { Cartesian };" ""
+try CcsdsFrames $m "(between(covariance, a, home), home) }" "(*covariance, home) }"
+try CcsdsFrames $m "let at = if inertial(b) { b } else { home };" "let at = home;"
+try CcsdsFrames $m "if at == b { c } else { between(&c, home, b) }" "c"
+try CcsdsFrames $m "&into(axes, at)?.inverse().jacobian()" "&into(axes, at)?.jacobian()"
+m=src/ephemeris/frames.rs
+try CcsdsFrames $m "Ok([frame, names.inertial(tree, frame)])" "Ok([frame, crate::frames::Tree::GCRF])"
+try CcsdsFrames $m "if self.track.alone { (frame, state[0]) } else" ""
+try CcsdsFrames $m "if self.track.alone { (frame, state) } else" ""
+try CcsdsFrames $m "(self.frames[0][1], tree.state" "(inertial, tree.state"
+try CcsdsFrames $m "own.as_ref().unwrap_or(&self.frame)" "&self.frame"
+try CcsdsFrames $m "if own.is_some() {" "if own.is_none() {"
+try CcsdsFrames src/ephemeris/mod.rs "self.spans.partition_point(|s| s.0 <= date).saturating_sub(1)" "0"
+try CcsdsFrames src/lof.rs "if self.inertial { still } else { FullTransform" "if false { still } else { FullTransform"
+try CcsdsFrames src/lof.rs "FullTransform { velocity: -v, acceleration: -a, ..still }" "FullTransform { velocity: -v, ..still }"
 exit $missed

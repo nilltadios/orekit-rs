@@ -4,6 +4,7 @@
 //! from which Orekit silently drops or invents data are refused here; `bridge/` lists those cases.
 mod cpf;
 mod decimal;
+mod frames;
 mod iirv;
 mod oem;
 pub(crate) mod oem_writer;
@@ -11,6 +12,7 @@ mod stk;
 pub(crate) use decimal::{decimal, push_fixed, push_number};
 pub use cpf::{Cpf, CpfHeader, CpfWriter};
 pub use crate::ccsds::Header;
+pub use frames::Placed;
 pub use iirv::{Body, Iirv, Settings, Vector};
 pub use oem::{Covariance, Metadata, Oem};
 pub use stk::Stk;
@@ -70,7 +72,15 @@ pub struct Satellite { pub id: String, pub segments: Vec<usize> }
 pub struct EphemerisFile { pub segments: Vec<Segment>, pub satellites: Vec<Satellite> }
 
 /// One satellite over all its segments, each valid from its start to that of the next one.
-pub struct Track<'a> { spans: Vec<(Epoch, &'a Segment)> }
+pub struct Track<'a> {
+    segments: &'a [Segment],
+    /// The start of each segment in use, and its number.
+    spans: Vec<(Epoch, usize)>,
+    /// Segments that start together with a later one, so that nothing comes from them.
+    hidden: Vec<usize>,
+    /// Whether it is one segment on its own.
+    alone: bool,
+}
 
 impl Frame {
     /// Change to another frame; None if this port cannot do it.
@@ -166,33 +176,34 @@ impl EphemerisFile {
     /// Fails where Orekit cannot build the satellite's propagator, apart from unknown frames.
     pub fn track(&self, satellite: usize) -> Result<Track<'_>, String> {
         let satellite = self.satellites.get(satellite).ok_or("no such satellite")?;
-        let mut spans: Vec<(Epoch, &Segment)> = Vec::with_capacity(satellite.segments.len());
-        for segment in satellite.segments.iter().map(|&i| &self.segments[i]) {
+        let (mut spans, mut hidden): (Vec<(Epoch, usize)>, _) = (Vec::with_capacity(satellite.segments.len()), Vec::new());
+        for &number in &satellite.segments {
+            let segment = &self.segments[number];
             segment.check()?;
             // of two segments with the same start, the later one counts
             match spans.binary_search_by_key(&segment.start, |s| s.0) {
-                Ok(i) => spans[i].1 = segment,
-                Err(i) => spans.insert(i, (segment.start, segment)),
+                Ok(i) => hidden.push(std::mem::replace(&mut spans[i].1, number)),
+                Err(i) => spans.insert(i, (segment.start, number)),
             }
         }
-        let (start, first) = spans.first().ok_or("satellite without data")?;
-        first.state(*start).ok_or_else(|| format!("no data at the start of satellite {}", satellite.id))?;
-        Ok(Track { spans })
+        let &(start, first) = spans.first().ok_or("satellite without data")?;
+        self.segments[first].state(start).ok_or_else(|| format!("no data at the start of satellite {}", satellite.id))?;
+        Ok(Track { segments: &self.segments, spans, hidden, alone: false })
     }
 
     /// A single segment on its own.
     pub fn only(&self, segment: usize) -> Result<Track<'_>, String> {
-        let segment = self.segments.get(segment).ok_or("no such segment")?;
-        segment.check()?;
-        Ok(Track { spans: vec![(segment.start, segment)] })
+        let found = self.segments.get(segment).ok_or("no such segment")?;
+        found.check()?;
+        Ok(Track { segments: &self.segments, spans: vec![(found.start, segment)], hidden: Vec::new(), alone: true })
     }
 }
 
 impl<'a> Track<'a> {
     /// The segment used at a date.
-    pub fn segment(&self, date: Epoch) -> &'a Segment {
-        self.spans[self.spans.partition_point(|s| s.0 <= date).saturating_sub(1)].1
-    }
+    pub fn segment(&self, date: Epoch) -> &'a Segment { &self.segments[self.spans[self.span(date)].1] }
+
+    fn span(&self, date: Epoch) -> usize { self.spans.partition_point(|s| s.0 <= date).saturating_sub(1) }
 
     /// Interpolated state in the frame of the file, None in gaps and outside the data.
     pub fn state(&self, date: Epoch) -> Option<State> { self.segment(date).state(date) }

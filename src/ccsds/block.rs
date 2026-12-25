@@ -180,6 +180,7 @@ impl Block {
     pub fn text(&self, name: &str) -> Option<&str> {
         match self.get(name)? { Value::Text(t) => Some(t), Value::Choice(t) => Some(t), Value::Frame(f) => Some(&f.name), Value::Center(c) => Some(&c.name), _ => None }
     }
+    pub fn center(&self, name: &str) -> Option<&Center> { if let Some(Value::Center(c)) = self.get(name) { Some(c) } else { None } }
     pub fn frame(&self, name: &str) -> Option<&FrameName> { if let Some(Value::Frame(f)) = self.get(name) { Some(f) } else { None } }
 
     pub fn flag(&self, name: &str) -> Option<bool> { if let Some(Value::Flag(v)) = self.get(name) { Some(*v) } else { None } }

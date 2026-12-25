@@ -53,7 +53,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Optimal low thrust by adjoint equations: costs of time, energy and fuel, shooting for a wanted state; Lambert transfers corrected for any forces | `src/control` | `ControlParity` |
 | SP3 precise orbits and clocks, read, joined and written | `src/sp3.rs` | `Sp3Parity` |
 | Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity` |
-| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
+| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates; frames and centers by name as frames of a tree, and states, orbits, attitudes and covariances of messages in any other one | `src/ccsds`, `src/covariance/frames.rs`, `src/ephemeris/frames.rs` | `CcsdsFramesParity`, `CcsdsParity` |
 | GLONASS almanacs (`GLONASSAnalyticalPropagator`), Intelsat's eleven elements, and mean elements by Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST (package `conversion.averaging`) | `src/analytical` | `AlmanacParity` |
 | Orbit models fitted to states of another one: two-body motion, Brouwer-Lyddane (also its M2), Eckstein-Hechler, DSST, numerical propagation and two-line elements (also their drag term), by finite differences (`FiniteDifferencePropagatorConverter`) or with integrated derivatives (`JacobianPropagatorConverter`); mean elements by least squares with Brouwer-Lyddane, Eckstein-Hechler, SGP4 and SDP4, and DSST (`LeastSquaresConverter`) | `src/conversion.rs`, `src/conversion`, `src/tle/changing.rs` | `ConversionParity`, `LeastSquaresMeanParity` |
 | OEM, OCM and AEM written piece by piece while orbits and attitudes are computed, or whole from the data of other files, with the same bytes | `src/ccsds/stream.rs` | `MessageStreamParity` |
@@ -102,8 +102,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Files by name in data folders, ZIP archives and `.gz`, `.Z` and Hatanaka files; leap seconds and Earth orientation from all files of a data folder | `src/data.rs`, `src/inflate.rs` | `DataParity` |
 
 Everything else in Orekit is **not** ported: accelerations
-in the analytical models, frames by their
-CCSDS names, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
+in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
 shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames for dates with derivatives, frames of the user in propagation, events and files (`frames::Tree` converts what goes in and comes out), most file
 formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of view that are not regular as events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
@@ -167,13 +166,13 @@ Limits of the delays with derivatives: NeQuick, the models of ITU-R P.834 and ta
 
 Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
 km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
-Earth-fixed frame of CPF and STK files; from any other frame, including the ITRF versions named in an OEM, conversion is refused and
-states are given in the frame of the file only. Files where Orekit skips or invents data without a message are
+Earth-fixed frame of CPF and STK files; from any frame that an OEM names, a frame tree converts them to any other one (`Track::placed`). Files where Orekit skips or invents data without a message are
 refused too: OEM segments without states, incomplete covariances and state vectors, CPF lines that are unknown or in the
 wrong place, STK files whose number of points is not the announced one, IIRV with a wrong checksum, an unfinished vector or settings that change.
 
 Limits of the other CCSDS messages: the time systems GMST, MET, MRT, SCLK and UT1 are refused. Frames and centres are given
-by name, and attitudes from the outer frame that a message names; nothing is converted. States of an OCM become coordinates only if they are Cartesian, Keplerian or
+by name, and attitudes from the outer frame that a message names; `Names` makes frames of a tree from the names, always the same one for the same names, and converts. ICRF alone, MCI and other
+centres than the Earth need an ephemeris. States of an OCM become coordinates only if they are Cartesian, Keplerian or
 equinoctial, and there is no interpolation between them. Attitudes of an ACM are those of the line before, turned on with its rate, and
 NaN without rates (F126 in `docs/UPSTREAM-FINDINGS.md`). Refused, although Orekit reads them with data missing, repeated or made up: messages without
 data; TDM, AEM, OCM and ACM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
@@ -205,7 +204,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustFrameTree`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustFreeMotion`, `RustTessellation`, `RustGeometry`, `RustWalker`, `RustShapes`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustFlights`, `RustMatrices`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGround`,
-`RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
+`RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustNames`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.

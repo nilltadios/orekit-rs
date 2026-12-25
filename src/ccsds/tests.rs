@@ -52,6 +52,20 @@ fn orbit_with_a_manoeuvre() -> Outcome {
     Ok(())
 }
 
+#[test]
+fn frames_by_name() {
+    let (mut tree, mut names) = (crate::frames::Tree::new(&utc()), Names::default());
+    let all = [FrameKind::Celestial, FrameKind::Orbit, FrameKind::Spacecraft];
+    let mut ask = |center: &str, name: &str| names.centered(&mut tree, Some(&Center::new(center)), Some(&FrameName::read(name.into(), &all))).map_err(|e| e.to_string());
+    assert_eq!(ask("EARTH", "GCRF"), Ok(crate::frames::Tree::GCRF));
+    assert_eq!(ask("EARTH", "ICRF"), Ok(crate::frames::Tree::GCRF));
+    assert_eq!(ask("EARTH", "J2000"), ask("EARTH", "EME2000"));
+    for (center, name, error) in [("EARTH", "RTN", "frame RTN is not valid in this CCSDS file context"), ("EARTH", "SC_BODY_1", "frame SC_BODY_1 is not valid in this CCSDS file context"),
+        ("CERES", "GCRF", "no data loaded for celestial body CERES"), ("EARTH", "TOD", "no IERS conventions have been set before parsing"), ("MOON", "GCRF", "no ephemeris of the celestial bodies")] {
+        assert_eq!(ask(center, name), Err(error.into()));
+    }
+}
+
 /// The TLE parameters that Orekit starts with are not values of the message.
 #[test]
 fn mean_elements_without_tle() -> Outcome {

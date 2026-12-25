@@ -1236,6 +1236,20 @@ kinematic transforms to a peer are made from the full steps, not from the static
 **NEW-3. `Orbit.getVelocity` for another date and frame uses the change of frame at the date of the orbit.** The motion is moved to the date asked for, but `getKinematicTransformTo` is called with `getDate()`. For a low orbit and ITRF, the
 velocity differs from that of `getPVCoordinates` for the same date and frame by 21 m/s after a minute and by 1097 m/s after 3000 s. The port has no such function: `Tree::orbit` and `Tree::state` always use one date.
 
+**NEW-4. `getVelocity` of an ephemeris takes the frame of the first segment for that of all.** `AggregateBoundedPropagator` has no `getVelocity` of its own, and the one of `Propagator` converts the state, which is in the inertial frame of
+the segment used, from `getFrame()`, which is that of the first segment. For an OEM with one segment in EME2000 and one in TOD, the velocity in GCRF from the second one is wrong by 5.6 m/s; `getPVCoordinates` and `getPosition` are right. The
+port copies this.
+
+**NEW-5. `changeCovarianceFrame` takes the derivatives of elements from an orbit in another frame.** A covariance of orbital elements in one inertial frame is made Cartesian with the derivatives of the orbit in its own frame, and only then turned. If
+the two frames differ, so do the elements. An uncertain node of 1e-3 rad in a frame turned by 0.5 rad gives 1114, 3174 and 1734 m along the axes of EME2000 with an orbit in EME2000, and 1241, 2425 and 1236 m with the same orbit in the
+turned frame. The port copies this.
+
+**NEW-6. `CenterName.guessCenter` gives "ITRF-2014" as the center of ITRF 2014.** It knows the frames of `FramesFactory` by `FactoryManagedFrame`, but those of a given realization are a `VersionedITRF`, whose name up to the first "/" is then taken for
+the center. The port copies this.
+
+**NEW-7. A frame around another center is a new one each time it is asked for.** `getFrame` of the metadata of a message makes a new `ModifiedFrame`, so that it is never equal to the one before, and changes between the two round: a point 7000 km from
+Mars moves by 7e-9 m. Orbits and positions of an ephemeris go through two such frames. `Names` gives the same frame for the same names, and a second one where Orekit goes through two, so that the results have the same bits.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

@@ -79,7 +79,10 @@ impl Aem {
     /// outer frame of the segment to the axes of the spacecraft, but for messages that give rotations in the other direction
     /// Orekit inverts them once too often. Fails for an unknown satellite or if there are too few attitudes; None outside
     /// of their dates.
-    pub fn attitude(&self, satellite: &str, date: Epoch) -> Result<Option<Motion>, String> {
+    pub fn attitude(&self, satellite: &str, date: Epoch) -> Result<Option<Motion>, String> { self.used(satellite, date)?.at(date) }
+
+    /// The segment from which the attitude of a satellite is taken at a date.
+    pub fn used(&self, satellite: &str, date: Epoch) -> Result<&Attitudes, String> {
         let mut found: Option<(Epoch, &Attitudes)> = None;
         for s in self.segments.iter().filter(|s| s.satellite() == satellite) {
             let start = s.check()?;
@@ -87,7 +90,7 @@ impl Aem {
             let better = |old: Epoch| match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new };
             if found.is_none_or(|(old, _)| better(old)) { found = Some((start, s)); }
         }
-        found.ok_or("no such satellite")?.1.at(date)
+        Ok(found.ok_or("no such satellite")?.1)
     }
 }
 
@@ -133,9 +136,7 @@ impl Attitudes {
     }
 
     /// The frame that is not that of the satellite.
-    pub(super) fn outer(&self) -> Option<&FrameName> {
-        self.metadata.frame(if self.metadata.frame("REF_FRAME_A").is_some_and(|f| f.kind == Spacecraft) { "REF_FRAME_B" } else { "REF_FRAME_A" })
-    }
+    pub fn outer(&self) -> Option<&FrameName> { outer(&self.metadata) }
 
     /// First and last date for which the attitudes are meant.
     pub(super) fn span(&self) -> [Option<Epoch>; 2] { [self.start(), self.metadata.date("USEABLE_STOP_TIME").or(self.metadata.date("STOP_TIME"))] }
@@ -256,10 +257,16 @@ impl Attitudes {
         self.start().ok_or_else(|| "START_TIME is missing".into())
     }
 
-    fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
+    /// The attitude at a date from this segment alone, see [`Aem::attitude`].
+    pub fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
         let found = self.series.at(date, self.samples() as usize, self.layout.kind.has_rates())?;
         Ok(found.map(|m| if self.layout.to_body { m } else { m.revert() }))
     }
+}
+
+/// Of both frames of an attitude, the one that is not that of the satellite.
+pub(super) fn outer(block: &Block) -> Option<&FrameName> {
+    block.frame(if block.frame("REF_FRAME_A").is_some_and(|f| f.kind == Spacecraft) { "REF_FRAME_B" } else { "REF_FRAME_A" })
 }
 
 /// Reads the key REF_FRAME_B, of which the kinds of frames depend on the other frame.

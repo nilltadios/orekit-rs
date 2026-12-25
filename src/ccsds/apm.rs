@@ -1,8 +1,9 @@
 //! Attitude parameter messages: the attitude of a satellite at one date, in one or more forms, with its manoeuvres.
-use super::aem::{check_frames, rotation_element, second_frame, to_body, METADATA_KEYS};
+use super::aem::{check_frames, outer, rotation_element, second_frame, to_body, METADATA_KEYS};
 use super::block::{date, number, same, Block, Context, Key, Table, Type, Value};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::names::FrameName;
 use super::token::*;
 use super::turn::{Kind as Sort, Layout, Motion, Order};
 use super::write::Writer;
@@ -223,6 +224,9 @@ impl Pose {
     /// the other direction it is inverted once too often. Orekit takes angular velocities as if they were given along the
     /// axes of the spacecraft, whatever ANGVEL_FRAME is. None if there are only moments of inertia.
     pub fn motion(&self) -> Option<Motion> { if self.motion.is_empty() { None } else { Some(Motion::from_slice(&self.motion)) } }
+
+    /// The frame from which the attitude goes to the satellite.
+    pub fn outer(&self) -> Option<&FrameName> { outer(self.quaternion.as_ref().or(self.euler.as_ref()).or(self.spin.as_ref())?) }
 
     fn compute(&self) -> Outcome<Option<Motion>> {
         let values = |b: &Block, names: &[&str]| names.iter().map(|n| b.number(n).unwrap_or(f64::NAN)).collect::<Vec<_>>();

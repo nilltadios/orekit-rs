@@ -1,7 +1,9 @@
 //! Attitude comprehensive messages: attitudes and covariances of one object as tables, its manoeuvres, and how its attitude was found.
+use super::aem::outer;
 use super::block::{choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::names::FrameName;
 use super::ocm::{names, Field, History};
 use super::odm::User;
 use super::token::*;
@@ -143,7 +145,10 @@ impl Acm {
 
     /// Attitude of the object as Orekit computes it: that of the last line before the date, turned on with its rate. Without
     /// rates the result is NaN. Fails if Orekit cannot convert some attitude; None outside of the dates.
-    pub fn attitude(&self, date: Epoch) -> Result<Option<Motion>, String> {
+    pub fn attitude(&self, date: Epoch) -> Result<Option<Motion>, String> { self.used(date).and_then(|i| self.attitude_of(i, date)) }
+
+    /// The number of the block from which the attitude is taken at a date.
+    pub fn used(&self, date: Epoch) -> Result<usize, String> {
         let mut found: Option<(Epoch, usize)> = None;
         for (i, series) in self.motions.iter().enumerate() {
             let start = *series.as_ref().ok_or("some attitudes cannot be converted")?.epochs.first().ok_or("no attitudes")?;
@@ -151,12 +156,19 @@ impl Acm {
             let better = |old: Epoch| match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new };
             if found.is_none_or(|(old, _)| better(old)) { found = Some((start, i)); }
         }
-        let i = found.ok_or("no attitudes")?.1;
-        let (Some(series), m) = (&self.motions[i], &self.attitudes[i].metadata) else { return Err("no attitudes".into()) };
-        let motion = series.at(date, 1, rate_type(m) != "NONE")?;
-        let known = m.frame("REF_FRAME_B").is_some_and(|f| f.kind == Spacecraft);
+        found.map(|f| f.1).ok_or_else(|| "no attitudes".into())
+    }
+
+    /// The attitude at a date from one block alone.
+    pub fn attitude_of(&self, i: usize, date: Epoch) -> Result<Option<Motion>, String> {
+        let (Some(Some(series)), Some(block)) = (self.motions.get(i), self.attitudes.get(i)) else { return Err("no attitudes".into()) };
+        let motion = series.at(date, 1, rate_type(&block.metadata) != "NONE")?;
+        let known = block.metadata.frame("REF_FRAME_B").is_some_and(|f| f.kind == Spacecraft);
         Ok(motion.map(|m| if known { m } else { m.revert() }))
     }
+
+    /// The frame from which the rotations of block `i` go to the satellite.
+    pub fn outer(&self, i: usize) -> Option<&FrameName> { outer(&self.attitudes.get(i)?.metadata) }
 
     /// The attitudes of block `i` in the order of the message; None if Orekit cannot convert some of them.
     pub fn motions(&self, i: usize) -> Option<&Series> { self.motions.get(i)?.as_ref() }

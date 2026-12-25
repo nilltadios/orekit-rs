@@ -1,7 +1,7 @@
 //! Local orbital frames, whose axes follow the position and velocity of a satellite.
 use crate::ccsds::Motion;
 use crate::frames::dual::{Dual, DualRotation};
-use crate::frames::{Spin, Transform};
+use crate::frames::{FullTransform, Spin, Transform};
 use crate::math::second::Second;
 use crate::math::vector::linear_combination;
 use crate::math::{Convention, Rotation, Vector3};
@@ -85,6 +85,12 @@ impl Lof {
         }
         let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
         Motion::of(quaternion(self.axes, Axis(Second::vector(p, v, a)), Axis(Second::vector(v, a, keplerian_jerk(p, v, a))), at_pole))
+    }
+
+    /// The change of frame of [`Lof::transform`] with accelerations.
+    pub fn full(self, [p, v, a]: [Vector3; 3]) -> FullTransform {
+        let still = FullTransform { translation: -p, turn: self.motion(p, v, a), ..FullTransform::IDENTITY };
+        if self.inertial { still } else { FullTransform { velocity: -v, acceleration: -a, ..still } }
     }
 
     /// Change of frame between two local orbital frames of one satellite.
