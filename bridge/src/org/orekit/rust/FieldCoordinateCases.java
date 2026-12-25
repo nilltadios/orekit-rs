@@ -155,7 +155,7 @@ final class FieldCoordinateCases {
     }
 
     /** Numbers of a size, of which some are special. */
-    private double[] numbers(FieldKind<?> kind, int count, double size, boolean ordinary) {
+    double[] numbers(FieldKind<?> kind, int count, double size, boolean ordinary) {
         if (!ordinary) return p.numbers(kind.size, count, size);
         double[] x = new double[kind.size * count];
         double slope = Math.pow(10, c.uniform(-3, 3));
@@ -164,7 +164,7 @@ final class FieldCoordinateCases {
     }
 
     /** Vectors along the axes, opposite, parallel, equal, or zero with a sign. */
-    private void special(FieldKind<?> kind, double[] x, int a, int b) {
+    void special(FieldKind<?> kind, double[] x, int a, int b) {
         int size = kind.size;
         switch (c.random.nextInt(6)) {
             case 0 -> { int k = c.random.nextInt(3); for (int i = 0; i < 3; i++) if (i != k) x[(a + i) * size] = c.random.nextBoolean() ? 0.0 : -0.0; }
@@ -178,7 +178,7 @@ final class FieldCoordinateCases {
     }
 
     /** Makes a quaternion of length one from numbers, with the scalar part of any size and sign. */
-    private <T extends CalculusFieldElement<T>> void unit(FieldKind<T> kind, double[] x, int at) {
+    <T extends CalculusFieldElement<T>> void unit(FieldKind<T> kind, double[] x, int at) {
         if (c.random.nextInt(12) == 0) {
             // no turn, or half a turn about an axis
             int k = c.random.nextInt(4);

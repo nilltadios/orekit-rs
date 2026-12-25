@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of changes of frame with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -5537,5 +5537,60 @@ try Generation $m "{ *v += error; }" "{ *v -= error; }"
 try Generation $m "turns.sort_by_key(|t| t.0);" ""
 try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
 try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
+unset CASES
+# changes of frame with derivatives
+CASES="100 changes"
+m=src/math/field_line.rs
+try FieldTransform $m "if square.value() == 0.0 { return None; }" ""
+try FieldTransform $m "way.by(square.sqrt().inverse())" "way.by(square.inverse().sqrt())"
+try FieldTransform $m "-a.dot(way) / square" "-(a.dot(way) / square.sqrt() / square.sqrt())"
+try FieldTransform $m "(point - self.origin).dot(self.direction)" "point.dot(self.direction) - self.origin.dot(self.direction)"
+try FieldTransform $m "Triple::sum([T::ONE, abscissa], [self.origin, self.direction])" "self.origin + self.direction.by(abscissa)"
+try FieldTransform $m "Triple::sum_of([1.0, abscissa], [self.origin, self.direction])" "self.origin + self.direction.times(abscissa)"
+m=src/math/field_rotation.rs
+try FieldTransform $m "let s = x * q1 + y * q2 + z * q3;" "let s = x * q1 + (y * q2 + z * q3);"
+try FieldTransform $m "((a * q0 - b) * q0 + s * q) * 2.0 - a;" "(a * (q0 * q0) - b * q0 + s * q) * 2.0 - a;"
+try FieldTransform $m "turned(y, x * q3 - z * q1, q2)" "turned(y, z * q1 - x * q3, q2)"
+m=src/frames/field.rs
+try FieldTransform $m "const FAR_ALONG: f64 = 1.0e6;" "const FAR_ALONG: f64 = 1.0e5;"
+try FieldTransform $m "T::weighted::<false>(&[(p, u), (-q, v)])" "u * p - v * q"
+try FieldTransform $m "Triple([x + b.x, y + b.y, z + b.z])" "a + Triple::fixed(b)"
+try FieldTransform $m "Self { translation: Triple::fixed(t.translation), rotation: FieldRotation::fixed(t.rotation) }" "Self { translation: Triple([t.translation.x, t.translation.y, t.translation.z].map(T::from)), rotation: FieldRotation::fixed(t.rotation) }"
+try FieldTransform $m "self.rotation.apply(self.translation + p)" "self.rotation.apply(self.translation) + self.rotation.apply(p)"
+try FieldTransform $m "self.rotation.apply(plus(self.translation, p))" "self.position(Triple::fixed(p))"
+try FieldTransform $m "self.rotation.apply_fixed(v)" "self.rotation.apply(Triple::fixed(v))"
+try FieldTransform $m "self.rotation.apply(-self.translation)" "-self.rotation.apply(self.translation)"
+try FieldTransform $m "translation: -self.rotation.apply(self.translation), rotation" "translation: self.rotation.apply(-self.translation), rotation"
+try FieldTransform $m "self.rotation.compose(next.rotation, Convention::FrameTransform)" "next.rotation.compose(self.rotation, Convention::FrameTransform)"
+try FieldTransform $m "self.rotation.apply(v + self.velocity) - across" "self.rotation.apply(v) + self.rotation.apply(self.velocity) - across"
+try FieldTransform $m "from_fn(|i| oz * m[1][i] - oy * m[2][i])" "from_fn(|i| -(oy * m[2][i] - oz * m[1][i]))"
+try FieldTransform $m "from_fn(|i| oy * m[0][i] - ox * m[1][i])" "from_fn(|i| oy * m[0][i] + ox * m[1][i])"
+try FieldTransform $m "velocity + rotation.apply_inverse(v + rate.cross(p))" "velocity + rotation.apply_inverse(v) + rotation.apply_inverse(rate.cross(p))"
+try FieldTransform $m "rate: next.rate + next.rotation.apply(self.rate)" "rate: next.rate + next.rotation.apply_inverse(self.rate)"
+try FieldTransform $m "rotation: back, rate: -back.apply(self.rate)" "rotation: back, rate: back.apply(-self.rate)"
+try FieldTransform $m "self.rate.cross(p) - self.rotation.apply(self.velocity)" "-(self.rotation.apply(self.velocity) - self.rate.cross(p))"
+try FieldTransform $m "Self { place: self.place.shifted(dt)," "Self { place: self.place.shifted_by(T::from(dt)),"
+try FieldTransform $m "Self { place: self.place.shifted_by(dt), turn" "Self { place: FieldPlace { position: self.place.position_shifted_by(dt), ..self.place }, turn"
+try FieldTransform $m "rotation: self.turn.rotation_shifted_by(dt) }" "rotation: self.turn.shifted_by(dt).rotation }"
+try FieldTransform $m "place: FieldPlace::new(self.place.position, Triple::ZERO)" "place: FieldPlace::new(self.place.position, self.place.velocity)"
+try FieldTransform $m "[1.0, 2.0, 1.0, 1.0], [a, rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)]" "[1.0, 2.0, 1.0, 1.0], [a, rate.cross(v), acceleration.cross(p), rate.cross(rate.cross(p))]"
+try FieldTransform $m "self.place.acceleration + rotation.apply_inverse(bent)" "self.place.acceleration + rotation.apply(bent)"
+try FieldTransform $m "[a, rate.cross(v), acceleration.cross(p), rate.cross(across)]" "[a, rate.cross(v), rate.cross(across), acceleration.cross(p)]"
+try FieldTransform $m "position: -p, velocity: across - v" "position: -p, velocity: -(v - across)"
+try FieldTransform $m "faster[j][i] + moved[j][i]" "faster[j][i] - moved[j][i]"
+try FieldTransform $m "still[j][i] * 2.0" "still[j][i]"
+try FieldTransform $m "plus(t.acceleration, a)" "Triple::fixed(a) + t.acceleration"
+try FieldTransform $m "self.rotation.apply_to(plus(p, self.translation))" "self.rotation.apply_to(p) + self.rotation.apply_to(Triple::fixed(self.translation))"
+try FieldTransform $m "rotation.apply_to(plus(p.velocity, self.velocity)) - across" "-(across - rotation.apply_to(plus(p.velocity, self.velocity)))"
+try FieldTransform $m "cross(rate, across), cross(acceleration, position)]" "cross(acceleration, position), cross(rate, across)]"
+CASES="200 interpolation"
+try FieldTransform $m "&places, at, &rules, conditions.translation - 1" "&places, &at.date.into(), &rules, conditions.translation - 1"
+try FieldTransform $m "&turns, at, &rules, conditions.rotation - 1" "&turns, at, &rules, conditions.translation - 1"
+CASES="200 generators"
+try FieldTransform $m "one(date.shifted(i as f64 * self.step))" "one((0..i).fold(date, |t, _| t.shifted(self.step)))"
+try FieldTransform $m "if t > date { return all; }" "if t >= date { return all; }"
+try FieldTransform $m "if t < date { all.reverse(); return all; }" "if t <= date { all.reverse(); return all; }"
+try FieldTransform $m "all.reverse(); return all;" "return all;"
 unset CASES
 exit $missed

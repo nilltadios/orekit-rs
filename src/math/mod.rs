@@ -4,6 +4,7 @@
 pub mod elliptic;
 pub(crate) mod exact;
 pub mod fast;
+pub mod field_line;
 pub mod field_lu;
 pub mod field_rotation;
 pub mod field_vector;

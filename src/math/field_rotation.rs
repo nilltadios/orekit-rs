@@ -126,3 +126,13 @@ impl<T: Scalar> FieldRotation<T> {
     /// The angle of the turn from one rotation to another.
     pub fn distance(self, r: Self) -> T { self.compose_inverse(r, Convention::VectorOperator).angle() }
 }
+
+/// The same for vectors with derivatives, turned by a rotation without.
+impl Rotation {
+    pub fn apply_to<T: Scalar>(self, Triple([x, y, z]): Triple<T>) -> Triple<T> {
+        let Self { q0, q1, q2, q3 } = self;
+        let s = x * q1 + y * q2 + z * q3;
+        let turned = |a: T, b: T, q: f64| ((a * q0 - b) * q0 + s * q) * 2.0 - a;
+        Triple([turned(x, z * q2 - y * q3, q1), turned(y, x * q3 - z * q1, q2), turned(z, y * q1 - x * q2, q3)])
+    }
+}
