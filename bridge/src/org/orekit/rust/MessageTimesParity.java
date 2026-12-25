@@ -25,6 +25,8 @@ import org.orekit.utils.IERSConventions;
 public final class MessageTimesParity {
     static final SplittableRandom r = new SplittableRandom(71);
     static TimeScale utc;
+    /** Whether some times are NaN, which only the Rust code refuses. */
+    static boolean noTimes = true;
     static final Pattern DATE = Pattern.compile("\\d{4}-(?:\\d\\d-\\d\\d|\\d{3})T\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?Z?");
     static final Pattern SYSTEM = Pattern.compile("(TIME_SYSTEM *(?:=|>) *)\\w+");
 
@@ -79,7 +81,7 @@ public final class MessageTimesParity {
             String l = SYSTEM.matcher(lines.get(i)).replaceAll(m -> m.group(1) + (r.nextInt(40) == 0 ? system() : system));
             if (dated(l)) l = DATE.matcher(l).replaceAll(m -> {
                 AbsoluteDate date = new AbsoluteDate(m.group(), utc).shiftedBy(shift);
-                if (r.nextInt(20) < limit) { double x = date.durationFrom(origin); return whole ? Long.toString(Math.round(x)) : Double.toString(r.nextInt(5) == 0 ? x + r.nextDouble() : x); }
+                if (r.nextInt(20) < limit) { double x = noTimes && r.nextInt(300) == 0 ? Double.NaN : date.durationFrom(origin); return whole && !Double.isNaN(x) ? Long.toString(Math.round(x)) : Double.toString(r.nextInt(5) == 0 ? x + r.nextDouble() : x); }
                 return spelled(shift == 0 ? m.group() : date.getComponents(utc).toStringWithoutUtcOffset());
             });
             lines.set(i, l);
@@ -165,9 +167,10 @@ public final class MessageTimesParity {
         failed += check("OCM", 6 * n, () -> CcsdsParity.orbits(OrbitElementsType.values()[r.nextInt(OrbitElementsType.values().length)]));
         failed += check("ACM", 6 * n, () -> CcsdsParity.attitudes(AttitudeElementsType.values()[r.nextInt(AttitudeElementsType.values().length)], RateElementsType.values()[r.nextInt(RateElementsType.values().length)]));
         failed += files(3 * n);
+        noTimes = false;
         MessageStreamParity.change = t -> timed(t.contains("CCSDS_OCM") ? Kind.OCM : t.contains("CCSDS_AEM") ? Kind.AEM : Kind.OEM, t);
         MessageStreamParity.check("orbits as they come, as OEM", n, () -> MessageStreamParity.repeat(3 * n, () -> MessageStreamParity.stream(Kind.OEM, null, null)));
-        MessageStreamParity.check("orbits as they come, as OCM", n / 4, () -> MessageStreamParity.repeat(n, () -> MessageStreamParity.stream(Kind.OCM, OrbitElementsType.CARTPV, null)));
+        MessageStreamParity.check("orbits as they come, as OCM", n, () -> MessageStreamParity.repeat(5 * n, () -> MessageStreamParity.stream(Kind.OCM, OrbitElementsType.CARTPV, null)));
         MessageStreamParity.check("attitudes as they come, as AEM", n, () -> MessageStreamParity.repeat(3 * n, () -> MessageStreamParity.stream(Kind.AEM, null, "QUATERNION")));
         failed += MessageStreamParity.failed;
         System.out.println(failed == 0 ? "ALL BIT-IDENTICAL" : failed + " TESTS FAILED");

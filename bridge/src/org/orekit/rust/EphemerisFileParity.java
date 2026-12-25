@@ -591,12 +591,17 @@ public final class EphemerisFileParity {
                     if (l.contains("GIIRV") && l.length() > 20) l = pick("03", "15", "XX", l.substring(0, 2)) + l.substring(2, 9) + pick("1", "0", "2") + l.substring(10) + pick("", "", "X");
                     else if (l.startsWith("ITERM")) l = "ITERM " + pick("GCQU", "GAQD", "GAQD", "NONE");
                     else if (chance(6) && l.length() > 3) l = l.substring(0, l.length() - 3) + pick("000", "-01", "+25", "ABC");
-                    lines.set(i, l);
+                    lines.set(i, chance(30) ? pick("12", "0", "A") : l);
                 }
             }
             default -> {
                 if (lines.getFirst().startsWith("<?xml")) lines.removeIf(l -> l.matches(" *<C[XYZ]_.*") && chance(20));
-                else if (chance(3)) lines.removeIf(l -> l.startsWith("COVARIANCE_") && chance(2));
+                else if (chance(3)) {
+                    // any of them, or an end and the next start
+                    boolean pair = chance(2);
+                    int[] marker = {0};
+                    lines.removeIf(l -> l.startsWith("COVARIANCE_") && (pair ? marker[0]++ % 4 % 3 != 0 : chance(2)));
+                }
                 else lines.add(at, pick("META_START", "META_STOP", "COVARIANCE_START", "COVARIANCE_STOP", "COMMENT here", ""));
             }
         }
