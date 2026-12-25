@@ -13,21 +13,26 @@ const MINUS_K: Vector3 = Vector3::new(0.0, 0.0, -1.0);
 fn whole<T: Scalar>(Triple(v): Triple<T::Part>) -> Triple<T> { Triple(v.map(T::whole)) }
 fn parts<T: Scalar>(Triple(v): Triple<T>) -> Triple<T::Part> { Triple(v.map(T::part)) }
 
-/// Whether Orekit takes an acceleration for unknown: if it is zero with all its derivatives. For `Binary64` a zero with a sign is another number.
-fn is_unknown<T: Scalar>(a: Triple<T>) -> bool {
+/// Whether Orekit's `equals` takes numbers for zero: with all their derivatives. For `Binary64` a zero with a sign is another number.
+fn are_zero<T: Scalar>(numbers: &[T]) -> bool {
     let signed = TypeId::of::<T>() == TypeId::of::<f64>();
-    a.0.iter().all(|x| x.is_zero() && !(signed && x.value().is_sign_negative()))
+    numbers.iter().all(|x| x.is_zero() && !(signed && x.value().is_sign_negative()))
 }
 
 /// Towards the east as seen from the center; along y above a pole, if the satellite stays there.
-fn east<T: Scalar>(p: Triple<T>) -> Triple<T> {
+fn east<T: Scalar>(p: Triple<T>, above_pole: bool) -> Triple<T> {
     let [x, y, _] = p.0;
-    if x.is_zero() && y.is_zero() { Triple([T::ZERO, T::ONE, T::ZERO]) } else { Triple([-y, x, T::ZERO]) }
+    if above_pole { Triple([T::ZERO, T::ONE, T::ZERO]) } else { Triple([-y, x, T::ZERO]) }
 }
 
 impl Lof {
     /// Rotation from the inertial frame in which a satellite is at `place`. None where its motion does not define the axes, see [`Lof::is_defined`].
     pub fn field_rotation<T: Scalar>(self, place: &FieldPlace<T>) -> Option<FieldRotation<T>> {
+        let [x, y, _] = place.position.0;
+        self.rotation_at(place, x.is_zero() && y.is_zero())
+    }
+
+    fn rotation_at<T: Scalar>(self, place: &FieldPlace<T>, above_pole: bool) -> Option<FieldRotation<T>> {
         let (p, v, m) = (place.position, place.velocity, place.momentum());
         let (first, second, to) = match self.axes {
             Axes::Tnw => (v, m, [Vector3::PLUS_I, Vector3::PLUS_K]),
@@ -36,8 +41,8 @@ impl Lof {
             Axes::Vnc => (v, m, [Vector3::PLUS_I, Vector3::PLUS_J]),
             Axes::Eqw => (Triple([-m.0[1], m.0[0], T::ZERO]), m, [Vector3::PLUS_I, Vector3::PLUS_K]),
             Axes::Ntw => (v, m, [Vector3::PLUS_J, Vector3::PLUS_K]),
-            Axes::Enu => (p, east(p), [Vector3::PLUS_K, Vector3::PLUS_I]),
-            Axes::Ned => (p, east(p), [MINUS_K, Vector3::PLUS_J]),
+            Axes::Enu => (p, east(p, above_pole), [Vector3::PLUS_K, Vector3::PLUS_I]),
+            Axes::Ned => (p, east(p, above_pole), [MINUS_K, Vector3::PLUS_J]),
         };
         FieldRotation::aligning([first, second], to.map(Triple::fixed))
     }
@@ -46,13 +51,13 @@ impl Lof {
     /// of zero, with all its derivatives, counts as unknown, see [`Lof::transform`]. The change back is the [`Chain::inverse`].
     pub fn field_transform<T: Scalar>(self, place: &FieldPlace<T>) -> Option<FieldTransform<T>> {
         if self.inertial { return Some(FieldTransform { place: FieldPlace::new(-place.position, Triple::ZERO), turn: FieldTurn::still(self.field_rotation(place)?) }); }
-        let turn = if is_unknown(place.acceleration) {
+        let turn = if are_zero(&place.acceleration.0) {
             let rotation = self.field_rotation(place)?;
             FieldTurn::uniform(rotation, rotation.apply(place.momentum()).scale(place.position.norm_sq().inverse()))
         } else {
             let FieldPlace { position, velocity, acceleration } = *place;
             let moving: FieldPlace<Derivative2<T::Part>> = FieldPlace { position: parts(position), velocity: parts(velocity), acceleration: parts(acceleration) }.accelerating();
-            let turn = FieldTurn::from(self.field_rotation(&moving)?);
+            let turn = FieldTurn::from(self.rotation_at(&moving, [position, velocity, acceleration].iter().all(|v| are_zero(&v.0[..2])))?);
             FieldTurn { rotation: FieldRotation(turn.rotation.0.map(T::whole)), rate: whole(turn.rate), acceleration: whole(turn.acceleration) }
         };
         Some(FieldTransform::from(-*place).then(&turn.into()))

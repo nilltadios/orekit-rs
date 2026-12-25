@@ -183,9 +183,11 @@ public final class FieldFrameParity {
 
     /** Close to a date; now and then where one polynomial of the ephemeris follows another. */
     private AbsoluteDate close(AbsoluteDate center) {
-        if (r.nextInt(6) > 0) return center.shiftedBy(r.nextInt(8) == 0 ? 0 : 1e6 * (r.nextDouble() - 0.5));
+        if (r.nextInt(4) > 0) return center.shiftedBy(r.nextInt(8) == 0 ? 0 : 1e6 * (r.nextDouble() - 0.5));
         AbsoluteDate block = new AbsoluteDate(1999, 12, 24, TimeScalesFactory.getTDB());
-        return block.shiftedBy(4 * 86400.0 * Math.rint(center.durationFrom(block) / (4 * 86400)) + (r.nextInt(3) - 1) * 1e-3);
+        // the Moon has the shortest ones, the planets far away the longest
+        double step = 86400.0 * (r.nextBoolean() ? 4 : 32);
+        return block.shiftedBy(step * Math.rint(center.durationFrom(block) / step) + (r.nextInt(3) - 1) * 1e-3);
     }
 
     /** Frames of bodies among each other and with those of the Earth. */
