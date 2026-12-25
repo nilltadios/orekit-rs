@@ -156,7 +156,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials && $2 =~ burn\.own\ \&\& ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
   # a plane to stop at beside the edge of a shadow
   [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
-  [[ $test == FreePartials && $2 =~ p\.y\ == ]] && cases="160 0 above-a-pole"
+  [[ $test == FreePartials && $2 =~ p\.y\ == ]] && cases="160 1 above-a-pole"
   # attitudes along the equator of a body
   [[ $test == FreePartials && $2 =~ if\ moving ]] && cases="480 1"
   [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 behind-the-Moon"
