@@ -910,7 +910,7 @@ public final class UpstreamFindings {
         String line = "     -0.01     +0.57    +80.51", text = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/antex/igs14-small.atx")).replace(line, "%10.2f%10.2f%10.2f".formatted(1000., 0., 0.));
         var antex = new AntexLoader(new DataSource("north.atx", () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))), TimeScalesFactory.getGPS());
         FrequencyPattern pattern = antex.getReceiversAntennas().stream().filter(a -> a.getType().startsWith("AERAT1675_120")).findFirst().orElseThrow().getPattern(PredefinedGnssSignal.G01);
-        System.out.println("NEW-1  AERAT1675_120 with NORTH / EAST / UP of 1000, 0 and 0 mm: eccentricities " + pattern.getEccentricities());
+        System.out.println("F336  AERAT1675_120 with NORTH / EAST / UP of 1000, 0 and 0 mm: eccentricities " + pattern.getEccentricities());
         Frame gcrf = FramesFactory.getGCRF();
         // an Earth that does not turn
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
