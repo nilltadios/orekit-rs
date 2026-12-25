@@ -10,6 +10,7 @@ use crate::math::roots::{solve, surround};
 use crate::math::second::Second;
 use crate::math::Vector3;
 use crate::time::Epoch;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
@@ -275,10 +276,11 @@ impl<'a> Scene<'a> {
     /// Whether a satellite with this yaw and yaw rate has yet to reach the usual yaw. Also finds when it does.
     fn still_turning(&self, turn: &mut Turn, angle: f64, slope: f64) -> Option<bool> {
         let end = turn.end.since(self.date);
+        let lost = Cell::new(false);
         // the rate at which it gets closer, zero where both agree or are opposite
         let approach = |dt: f64| {
             let date = self.date.shifted(dt);
-            let (Some(light), Some(State { position: p, velocity: v, .. })) = ((self.sun)(date), (self.satellite)(date)) else { return f64::NAN };
+            let (Some(light), Some(State { position: p, velocity: v, .. })) = ((self.sun)(date), (self.satellite)(date)) else { lost.set(true); return f64::NAN };
             let wanted = p.cross(light.position.cross(p)).normalize();
             let (s, c) = crate::math::fast::sin_cos(angle + dt * slope);
             let (up, normal) = (p.normalize(), p.cross(v).normalize());
@@ -292,6 +294,8 @@ impl<'a> Scene<'a> {
             found = surround(approach, 0.5 * (found[0] + found[1] + around), [found[1], found[1] + around], around / 100.0, 100)?;
         }
         let dt = solve(approach, found[0], found[1], 1.0e-3, 100)?;
+        // Orekit stops at the first date for which there is no state
+        if lost.get() { return None; }
         turn.set_end(self.date.shifted(dt), self.date);
         Some(dt > 0.0)
     }

@@ -1,6 +1,7 @@
 package org.orekit.rust;
 
 import java.util.*;
+import java.util.stream.DoubleStream;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.*;
@@ -117,6 +118,27 @@ public final class GnssAttitudeParity {
         System.out.printf("%-4s satellites that stand still or move straight up, %d of them without an attitude: %d differ%n", bad == 0 ? "PASS" : "FAIL", undefined, bad);
     }
 
+    /** An orbit that Orekit cannot follow to a date at which it looks for the end of a turn, although it can to the date of the attitude. */
+    static void unfollowed(RustEphemeris planets) {
+        Law law = new Law(Kind.GPS_IIF, 0.0035385322261668943, 0.004447600785464442);
+        AbsoluteDate date = epoch.shiftedBy(6980174.176784187);
+        CartesianOrbit first = new CartesianOrbit(new TimeStampedPVCoordinates(date, new Vector3D(-2.5097073863491338E7, -66102.52351915278, -3523299.3168287305),
+            new Vector3D(77.15358103041311, -260.15319952427734, -618.578411716467), new Vector3D(0.6145725040525821, 0.001618706372875494, 0.08627790217488565)), GCRF, MU);
+        List<AbsoluteDate> dates = DoubleStream.of(-49869.04808079301, -48841.94021453716, -47911.23204124074, -46775.0, -45998.934936588856, -44790.5479866196, -43820.20371985072, -42890.25793064372,
+            -41840.6337387263, -40999.999999700005, -39928.57249865697).mapToObj(date::shiftedBy).toList();
+        List<CartesianOrbit> orbits = dates.stream().map(d -> first.shiftedBy(d.durationFrom(date))).toList();
+        AngularCoordinates[] got = RustGnssAttitudes.attitudes(planets, law, MU, dates, orbits.stream().map(CartesianOrbit::getPVCoordinates).toList());
+        var java = provider(law);
+        long bad = 0, undefined = 0;
+        for (int i = 0; i < got.length; i++) {
+            double[] a = AttitudeParity.values(got[i]), b = values(java, orbits.get(i), dates.get(i));
+            if (Double.isNaN(b[0])) undefined++;
+            if (!Arrays.equals(a, b)) bad++;
+        }
+        failures += bad;
+        System.out.printf("%-4s an orbit that cannot be followed to every date, %d of %d without an attitude: %d differ%n", bad == 0 ? "PASS" : "FAIL", undefined, got.length, bad);
+    }
+
     static double rate(SplittableRandom r) { return FastMath.toRadians(r.nextInt(5) == 0 ? FastMath.pow(10, 5 * r.nextDouble() - 4) : 0.05 + 0.3 * r.nextDouble()); }
 
     public static void main(String[] args) throws Throwable {
@@ -130,6 +152,7 @@ public final class GnssAttitudeParity {
                 return new Both(law, provider(law));
             });
             straight(planets);
+            unfollowed(planets);
             SatelliteType[] types = SatelliteType.values();
             int[] next = {0};
             compare(types.length + " types of satellites with their usual rates", planets, 4 * passes, 100, r -> {

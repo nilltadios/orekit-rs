@@ -73,7 +73,7 @@ F264 is about corrections of measurements with parameters: the port copies it.
 NEW-1 is about two events at the same time, and the port copies it: such a search does not end in it either. NEW-2 is about tiles along a track: the port gives no track there. NEW-3 is about a propagation without length:
 the port gives the state at the start. NEW-4 is about sunlight on a satellite whose state is not a number: the port gives no numbers. NEW-5 is
 about mean elements over no time: `dsst::propagate` converts them, and only the bridge gives the initial state as Orekit does.
-NEW-6 is about state transition matrices over no time: the port gives the identity.
+NEW-6 is about state transition matrices over no time: the port gives the identity. NEW-7 is about GLONASS almanacs with an eccentricity close to 1: the port gives no numbers.
 
 ## Affects results
 

@@ -67,6 +67,10 @@ public final class AlmanacParity {
                 inertial.compare(what, RustInterpolation.array(orekit.propagateOrbit(date).getPVCoordinates()), RustInterpolation.array(here[k]));
             }
         }
+        // for this eccentricity Orekit looks for the semi-major axis for ever (NEW-7), Rust gives no numbers
+        AbsoluteDate date = new AbsoluteDate(2024, 1, 1, TimeScalesFactory.getUTC());
+        for (double x : RustInterpolation.array(RustAlmanacs.glonass(ctx, List.of(new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0, 0.96, 0, 0, 0, 0, 0)), List.of(date), false)[0][0]))
+            fixed.compare("almanac without a semi-major axis", new double[] {Double.NaN}, new double[] {x});
         fixed.report("GLONASS almanacs, Earth-fixed");
         inertial.report("GLONASS almanacs in GCRF");
     }

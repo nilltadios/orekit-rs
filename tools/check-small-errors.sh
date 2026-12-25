@@ -512,6 +512,7 @@ try GnssProcessing $m "0 | 4.." "0 | 5.."
 try GnssProcessing src/gnss/dop.rs "(x + y + z + t).sqrt()" "(x + y + (z + t)).sqrt()"
 try GnssProcessing src/gnss/header.rs "7D:B2B" "7D:B02"
 m=src/gnss/attitude.rs
+try GnssAttitude $m "if lost.get() { return None; }" ""
 try GnssAttitude $m "if distance <= self.trust[0]" "if distance <= 2.0 * self.trust[0]"
 try GnssAttitude $m "end.shifted(margin).since(self.date).abs()]" "end.since(self.date).abs()]"
 try GnssAttitude $m "self.nodes[middle].red = false;" "self.nodes[parent].red = false;"
@@ -1174,6 +1175,9 @@ try Almanac $m "else if l.v == e.v { Second::constant(0.5 * ICD_PI) }" "else if 
 try Almanac $m "if self.day == 27 { 1460 } else { 1461 }" "1461"
 try Almanac $m "cycle as f32 + 0.5)" "cycle as f32 + 0.49)"
 try Almanac $m "if (a - last).abs() <= 0.01" "if (a - last).abs() <= 0.001"
+try Almanac $m "        f64::NAN
+    }" "        last
+    }"
 try Almanac $m "Second::combine([sa, ca], [cb, sb])" "sa * cb + ca * sb"
 try Almanac $m "x.compose([t, slope, 2.0 * slope * t])" "x.compose([t, slope, slope * t])"
 try Almanac $m "-1.0 / (4.5 * (c * c) * x.v)" "-1.0 / (4.5 * (c * (c * x.v)))"
