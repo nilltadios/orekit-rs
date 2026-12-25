@@ -1,11 +1,13 @@
 //! Trees of frames at dates with derivatives, for the Java side.
 use super::field_frames::{epoch, put_change};
-use super::fields::{for_kind, Results, Row};
+use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::{Growing, Moving};
 use super::bodies::{center, frame, FrameOf};
 use crate::bodies::Ephemeris;
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
 use crate::frames::{FieldKinematicTransform, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, FullTransform};
+use crate::math::field_roots::{solve, surround};
+use crate::math::roots::Accuracy;
 use crate::math::scalar::Scalar;
 use crate::time::{Epoch, FieldEpoch};
 use std::slice;
@@ -99,4 +101,38 @@ pub unsafe extern "C" fn orekit_rs_field_body_places(ephemeris: &Ephemeris, kind
     let Some(asked) = centers.iter().zip(frames).map(|(&c, &f)| Some((center(c)?, frame(ephemeris, f)?))).collect::<Option<Vec<_>>>() else { return -1 };
     unsafe { for_kind!(kind, all(ephemeris, n, &asked, dates, shifts, out)) }
     0
+}
+
+/// Four coefficients, start, two limits, step and growth of the steps; the ends of the interval, the root between the limits and the one in that interval.
+const SEARCH: [usize; 2] = [9, 4];
+
+/// How many numbers are taken (`what` 0) and given (1) for each item by [`orekit_rs_field_searches`].
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_field_search_count(what: i32) -> usize { SEARCH[what as usize] }
+
+/// Zeros of `n` functions: polynomials of third order (`shape` 0), their third powers (1), or what levels off far from the zero (2). `accuracy` has the absolute and the
+/// relative one and that of the function, `limits` the shape and the most steps.
+/// # Safety
+/// The arrays must have `n` items, with as many numbers in each as [`orekit_rs_field_search_count`] says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_field_searches(kind: i32, n: usize, x: *const f64, accuracy: *const [f64; 3], limits: *const [i32; 2], out: *mut f64) {
+    unsafe fn all<T: Row>(n: usize, x: *const f64, accuracy: *const [f64; 3], limits: *const [i32; 2], out: *mut f64) {
+        let [given, results] = SEARCH.map(|size| size * T::SIZE);
+        let (x, accuracy, limits) = unsafe { (slice::from_raw_parts(x, n * given), slice::from_raw_parts(accuracy, n), slice::from_raw_parts(limits, n)) };
+        for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * results) }.chunks_exact_mut(results).enumerate() {
+            let [c0, c1, c2, c3, start, lower, upper, step, growth]: [T; 9] = Numbers(&x[i * given..][..given]).some();
+            let ([absolute, relative, value], [shape, most]) = (accuracy[i], limits[i]);
+            let f = |x: T| {
+                let y = ((c3 * x + c2) * x + c1) * x + c0;
+                match shape { 0 => y, 1 => y * y * y, _ => y / (y * y + 1.0) }
+            };
+            let root = |ends| solve(f, ends, Accuracy { absolute, relative, value }, most as u32);
+            let around = surround(f, start, [lower, upper], [step, growth], most as u32);
+            let mut r = Results(out);
+            match around { Some(ends) => r.all(ends), None => r.nothing::<T>(2) }
+            for found in [root([lower, upper]), around.and_then(root)] { match found { Some(x) => r.put(x), None => r.nothing::<T>(1) } }
+            r.end();
+        }
+    }
+    unsafe { for_kind!(kind, all(n, x, accuracy, limits, out)) }
 }

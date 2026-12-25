@@ -52,9 +52,10 @@ pub fn solve<T: Scalar>(f: impl Fn(T) -> T, [min, max]: [T; 2], accuracy: Accura
     let (mut a, mut b) = ((x[change - 1], y[change - 1]), (x[change], y[change]));
     // how many times in a row each end has stayed in place
     let (mut age_a, mut age_b) = (0, 0);
+    let largest = |a: T, b: T| { let (a, b) = (a.value().abs(), b.value().abs()); if a - b < 0.0 { b } else { a } };
+    // as in Hipparchus relative to the first interval, however small the later ones are
+    let width = accuracy.absolute + accuracy.relative * largest(a.0, b.0);
     loop {
-        let largest = |a: T, b: T| { let (a, b) = (a.value().abs(), b.value().abs()); if a - b < 0.0 { b } else { a } };
-        let width = accuracy.absolute + accuracy.relative * largest(a.0, b.0);
         let middle = a.0 + (b.0 - a.0) * 0.5;
         if (b.0 - a.0).value() - width <= 0.0 || largest(a.1, b.1) - accuracy.value < 0.0 || a.0.same(middle) || b.0.same(middle) {
             return Some(if a.1.value().abs() - b.1.value().abs() < 0.0 { a.0 } else { b.0 });

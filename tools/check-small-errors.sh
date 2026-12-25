@@ -5698,6 +5698,7 @@ try FieldFrame $b "translation: -along(orbit.position.norm() * ratio), rotation"
 try FieldFrame $b "rate: whole(rate), acceleration: whole(acceleration) };" "rate: whole(turning_rate(turning)), acceleration: whole(acceleration) };
         fn turning_rate<T: Scalar>(q: FieldRotation<Derivative2<T>>) -> Triple<T> { FieldTurn::from(q).rate }"
 try FieldFrame $b "position, velocity: whole(velocity), acceleration: whole(faster) }" "position, velocity: whole(velocity), acceleration: Triple::ZERO }"
+CASES="1000 searches"
 r=src/math/field_roots.rs
 try FieldFrame $r "reach = growth * reach + step;" "reach = reach + step;"
 try FieldFrame $r "let start = (min + max) * 0.5;" "let start = min + (max - min) * 0.25;"
@@ -5706,6 +5707,13 @@ try FieldFrame $r "if change - from >= to - change { from += 1; } else { to -= 1
 try FieldFrame $r "x[j] = (x[j] - x[j - 1]) / (y[j] - y[j - delta]);" "x[j] = (x[j] - x[j - 1]) / (y[j] - y[j - 1]);"
 try FieldFrame $r "x[j] + v * (target - y[j])" "x[j] + (target - y[j]) * v * 1.0000000000000002"
 try FieldFrame $r "< 0.0 { a.0 } else { b.0 }" "< 0.0 { b.0 } else { a.0 }"
+try FieldFrame $r "    let width = accuracy.absolute + accuracy.relative * largest(a.0, b.0);
+    loop {" "    loop {
+    let width = accuracy.absolute + accuracy.relative * largest(a.0, b.0);"
+try FieldFrame $r "(down - lower).value() <= 0.0 { lower }" "(down - lower).value() <= 0.0 { down }"
+try FieldFrame $r "return Some([near_b.0, b.0]);" "return Some([start, b.0]);"
+try FieldFrame $r "if change >= SIZE.div_ceil(2) {" "if change > SIZE.div_ceil(2) {"
+try FieldFrame $r "if points > 2 && to - from != points {" "if points > 3 && to - from != points {"
 CASES="10 poles"
 try FieldFrame $b "self.pole_of(center).map(|p| p.field_vectors(m)).or_else(|| pole_and_node(center, m))?" "pole_and_node(center, m)?"
 try FieldFrame $b "|p| p.meridian.at(&time).0)" "|p| p.north[0].at(&time).0)"

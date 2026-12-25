@@ -1,9 +1,13 @@
 package org.orekit.rust;
 
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.IntStream;
 import org.hipparchus.CalculusFieldElement;
+import org.hipparchus.analysis.CalculusFieldUnivariateFunction;
+import org.hipparchus.analysis.solvers.*;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
@@ -11,11 +15,13 @@ import org.orekit.bodies.*;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
-import org.orekit.rust.FieldCoordinateCases.Results;
+import org.orekit.rust.FieldCoordinateCases.*;
 import org.orekit.rust.FrameTreeParity.*;
 import org.orekit.rust.RustBodyFrames.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
+
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Compares changes between the frames of a tree at dates with derivatives with Orekit bit for bit: the value and every derivative, for all types of numbers. These are the
@@ -405,6 +411,70 @@ public final class FieldFrameParity {
         report("places and orbits in other frames, " + kind.name, FieldStateCases.rust(kind, tree, items), cases.orekit(kind, items));
     }
 
+    // the searches for the points L1 and L2, with more functions, intervals and accuracies than those need
+
+    private static final MethodHandle SEARCH_COUNT = Native.bind("orekit_rs_field_search_count", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
+    private static final MethodHandle SEARCHES = Native.bind("orekit_rs_field_searches", FunctionDescriptor.ofVoid(JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+    private static int searchCount(int what) { try { return (int) (long) SEARCH_COUNT.invokeExact(what); } catch (Throwable t) { throw RustTroposphere.wrap(t); } }
+
+    /** A function by its coefficients and its shape, where its zero is looked for, and how closely in how many steps. */
+    record Search(double[] x, double[] accuracy, int shape, int most) { }
+
+    private Search search(FieldKind<?> kind, int i) {
+        double size = Math.pow(10, c.uniform(-3, 6)), root = size * c.uniform(-1, 1), other = size * c.uniform(-1, 1), away = size * c.uniform(0, 1), slope = c.uniform(-3, 3) / size;
+        double start = i % 5 == 0 ? root + 0.1 * size * c.uniform(-1, 1) : size * c.uniform(-1, 1), far = Math.pow(10, c.uniform(0, 3)) * size;
+        // (x - root) ((x - other)^2 + away^2), or a line
+        double[] f = i % 3 == 0 ? new double[] {-slope * root, slope, 0, 0}
+            : new double[] {-root * (other * other + away * away), other * other + away * away + 2 * root * other, -root - 2 * other, 1};
+        if (i % 3 > 0) for (int j = 0; j < 4; j++) f[j] *= slope / size / size;
+        double[] values = {f[0], f[1], f[2], f[3], start, start - far * c.uniform(0, 1), start + far * c.uniform(0, 1), i % 50 == 1 ? -c.random.nextInt(2) : size * Math.pow(10, c.uniform(-2, 0)), List.of(0.0, 1.0, 1.0, 1.5, 2.0).get(c.random.nextInt(5))};
+        double[] x = new double[values.length * kind.size];
+        for (int j = 0; j < values.length; j++) {
+            x[j * kind.size] = values[j];
+            if (i % 7 > 0) for (int k = 1; k < kind.size; k++) x[j * kind.size + k] = values[j] * c.uniform(-1, 1);
+        }
+        double[] accuracy = {size * List.of(0.0, 1e-14, 1e-9, 1e-3).get(c.random.nextInt(4)), List.of(0.0, 1e-14, 1e-6, 1e-3, 1e-2).get(c.random.nextInt(5)), List.of(0.0, 0.0, 1e-15, 1e-6).get(c.random.nextInt(4))};
+        return new Search(x, accuracy, c.random.nextInt(3), i % 20 == 2 ? 1 + c.random.nextInt(12) : 1000);
+    }
+
+    private static <T extends CalculusFieldElement<T>> double[] orekit(FieldKind<T> kind, Search s) {
+        T[] x = new Numbers<>(kind, s.x).some(searchCount(0));
+        T zero = kind.field.getZero();
+        CalculusFieldUnivariateFunction<T> f = at -> {
+            T y = x[3].multiply(at).add(x[2]).multiply(at).add(x[1]).multiply(at).add(x[0]);
+            return s.shape == 0 ? y : s.shape == 1 ? y.multiply(y).multiply(y) : y.divide(y.multiply(y).add(1));
+        };
+        var solver = new FieldBracketingNthOrderBrentSolver<>(zero.newInstance(s.accuracy[1]), zero.newInstance(s.accuracy[0]), zero.newInstance(s.accuracy[2]), 5);
+        Results<T> r = new Results<>(kind);
+        r.orNothing(2, () -> { T[] ends = UnivariateSolverUtils.bracket(f, x[4], x[5], x[6], x[7], x[8], s.most); r.put(ends[0]); r.put(ends[1]); });
+        r.orNothing(1, () -> r.put(solver.solve(s.most, f, x[5], x[6], AllowedSolution.ANY_SIDE)));
+        r.orNothing(1, () -> { T[] ends = UnivariateSolverUtils.bracket(f, x[4], x[5], x[6], x[7], x[8], s.most); r.put(solver.solve(s.most, f, ends[0], ends[1], AllowedSolution.ANY_SIDE)); });
+        return r.row(searchCount(1));
+    }
+
+    private void searches(FieldKind<?> kind, int n) {
+        List<Search> all = new ArrayList<>();
+        for (int i = 0; i < n; i++) all.add(search(kind, i));
+        double[][] rust;
+        try (Arena arena = Arena.ofConfined()) {
+            int given = searchCount(0) * kind.size, results = searchCount(1) * kind.size;
+            MemorySegment x = arena.allocate(JAVA_DOUBLE, (long) n * given), accuracy = arena.allocate(JAVA_DOUBLE, 3L * n), limits = arena.allocate(JAVA_INT, 2L * n), out = arena.allocate(JAVA_DOUBLE, (long) n * results);
+            for (int i = 0; i < n; i++) {
+                Search s = all.get(i);
+                MemorySegment.copy(s.x, 0, x, JAVA_DOUBLE, 8L * i * given, given);
+                MemorySegment.copy(s.accuracy, 0, accuracy, JAVA_DOUBLE, 24L * i, 3);
+                limits.setAtIndex(JAVA_INT, 2L * i, s.shape);
+                limits.setAtIndex(JAVA_INT, 2L * i + 1, s.most);
+            }
+            try { SEARCHES.invokeExact(kind.code, (long) n, x, accuracy, limits, out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+            rust = RustFrameTree.rows(out, n, results);
+        }
+        double[][] orekit = all.stream().map(s -> orekit(kind, s)).toArray(double[][]::new);
+        report("searches for zeros, " + kind.name, rust, orekit);
+        for (int j = 0; j < orekit[0].length; j += kind.size) { int at = j; long found = Arrays.stream(orekit).filter(row -> Double.isFinite(row[at])).count(); c.expect("searches for zeros, " + kind.name + ": result " + at / kind.size + " found " + found + " times of " + n, found > n / 4); }
+    }
+
     private void speed(FieldKind<?> kind, RustFrameTree tree, String name, Pair from, Pair to, AbsoluteDate start) {
         for (int what = 0; what < 3; what += 2) {
             List<Asked> asked = new ArrayList<>();
@@ -415,7 +485,7 @@ public final class FieldFrameParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "moving", "peers", "states");
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "moving", "peers", "states", "searches");
         FieldFrameParity p = new FieldFrameParity();
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());
@@ -448,6 +518,7 @@ public final class FieldFrameParity {
                 if (parts.contains("moving")) p.moving(kind, world, all, centers, n);
                 if (parts.contains("peers")) p.peers(kind, world, known, wide, n);
                 if (parts.contains("states")) p.states(kind, tree, earth, bodies, centers, n);
+                if (parts.contains("searches")) p.searches(kind, 20 * n);
             }
             if (args.length == 0) for (FieldKind<?> kind : FieldOrbitParity.kinds()) if (kind.size > 1) {
                 Pair gcrf = earth.get(0);
