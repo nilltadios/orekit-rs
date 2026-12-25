@@ -55,8 +55,8 @@ impl<'a> Iterator for Frames<'a> {
     fn next(&mut self) -> Option<&'a [u8]> {
         loop {
             let rest = &self.bytes[self.used..];
-            let &[first, high, low, ..] = rest else { return None };
-            if first == PREAMBLE {
+            if *rest.first()? == PREAMBLE {
+                let &[_, high, low, ..] = rest else { return None };
                 let end = HEAD + ((high as usize & 0x03) << 8 | low as usize);
                 let frame = rest.get(..end + TAIL)?;
                 // with its checksum behind it, that of all is 0
@@ -97,7 +97,7 @@ mod tests {
                 rest.drain(..used);
             }
             assert_eq!(found, messages);
-            assert_eq!(rest.len(), 2);
+            assert!(rest.is_empty());
         }
         let mut damaged = frame(&messages[2]);
         damaged[100] ^= 4;

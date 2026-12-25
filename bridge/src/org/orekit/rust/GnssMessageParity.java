@@ -390,29 +390,48 @@ public final class GnssMessageParity {
             }
             compared++;
             if (next != found.size() || ended != (why != null)) { if (differ++ < 3) System.out.println("  stream " + k + ": " + next + " messages of " + found.size() + ", " + why); }
+            int half = r.nextInt(stream.length + 1);
+            same(stream, List.of(Arrays.copyOf(stream, half), Arrays.copyOfRange(stream, half, stream.length)), "stream " + k);
             given += found.size();
             if (why != null) stopped++;
         }
         report(String.format("%,d streams in pieces, %.1f MB, with %,d frames, %,d messages for observers, %,d where Orekit stops", passes, size / 1e6, frames, given, stopped));
     }
 
+    /** The messages in the frames of a stream, found in a plain way; at last the start of a frame that is not complete. */
+    static List<byte[]> plain(byte[] all) {
+        List<byte[]> messages = new ArrayList<>();
+        int at = 0;
+        while (at < all.length) {
+            if (all[at] != (byte) 0xD3) { at++; continue; }
+            int n = at + 3 > all.length ? 1 << 20 : (all[at + 1] & 3) << 8 | all[at + 2] & 0xFF;
+            if (at + 6 + n > all.length) break;
+            byte[] f = Arrays.copyOfRange(all, at, at + 6 + n);
+            if (!Arrays.equals(f, checked(f.clone()))) { at++; continue; }
+            messages.add(Arrays.copyOfRange(f, 3, 3 + n));
+            at += 6 + n;
+        }
+        messages.add(Arrays.copyOfRange(all, at, all.length));
+        return messages;
+    }
+
+    /** Compares the frames of Rust with these, also where Orekit has stopped. */
+    static void same(byte[] all, List<byte[]> pieces, String what) {
+        List<byte[]> want = plain(all), got = new ArrayList<>();
+        RustGnssMessages.Frames reader = new RustGnssMessages.Frames();
+        pieces.forEach(p -> got.addAll(reader.add(p)));
+        compared++;
+        if (got.size() != want.size() - 1 || reader.waiting() != want.getLast().length || !IntStream.range(0, got.size()).allMatch(i -> Arrays.equals(got.get(i), want.get(i)))) {
+            if (differ++ < 3) System.out.println("  " + what + ": " + got.size() + " and " + (want.size() - 1) + " frames, " + reader.waiting() + " and " + want.getLast().length + " bytes left");
+        }
+    }
+
     /** Frames in a recorded stream, by their checksums. */
     static void stream(Path file) throws Exception {
         byte[] all = Files.readAllBytes(file);
-        List<byte[]> frames = new ArrayList<>();
-        for (int at = 0; at + 6 < all.length; at++) {
-            if (all[at] != (byte) 0xD3) continue;
-            int n = (all[at + 1] & 3) << 8 | all[at + 2] & 0xFF, crc = 0;
-            if (at + 6 + n > all.length) continue;
-            for (int i = 0; i < n + 6; i++) {
-                crc ^= (all[at + i] & 0xFF) << 16;
-                for (int j = 0; j < 8; j++) { crc <<= 1; if ((crc & 0x1000000) != 0) crc ^= 0x1864CFB; }
-            }
-            if (crc == 0) { compare(false, Arrays.copyOfRange(all, at + 3, at + 3 + n)); frames.add(Arrays.copyOfRange(all, at + 3, at + 3 + n)); at += n + 5; }
-        }
-        List<byte[]> found = new RustGnssMessages.Frames().add(all);
-        compared++;
-        if (found.size() != frames.size() || !IntStream.range(0, found.size()).allMatch(i -> Arrays.equals(found.get(i), frames.get(i)))) { differ++; System.out.println("  " + found.size() + " and " + frames.size() + " frames"); }
+        List<byte[]> messages = plain(all);
+        for (byte[] message : messages.subList(0, messages.size() - 1)) compare(false, message);
+        same(all, List.of(all), "recorded stream");
         report("stream of broadcast ephemerides");
     }
 
