@@ -64,8 +64,8 @@ public final class RustGnssMessages {
         public List<byte[]> add(byte[] piece) {
             byte[] all = Arrays.copyOf(rest, rest.length + piece.length);
             System.arraycopy(piece, 0, all, rest.length, piece.length);
-            // the shortest frame has six bytes
-            int most = all.length / 6;
+            // the shortest frame has six bytes; with room for one more, the bytes after the last frame are looked at too
+            int most = all.length / 6 + 1;
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment places = arena.allocate(JAVA_LONG, 2L * most + 1), used = arena.allocate(JAVA_LONG);
                 int n = (int) (long) FIND.invokeExact(arena.allocateFrom(JAVA_BYTE, all), (long) all.length, places, (long) most, used);

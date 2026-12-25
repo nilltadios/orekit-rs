@@ -577,6 +577,13 @@ G01 2021 03 05 23 59 44 7.477793842554E-04-8.412825991400E-12 0.000000000000E+00
             }
         }
         assert!(read("").is_err());
+        // three lines are whole for GLONASS, and so is a fourth one from version 3.05 on
+        let mut text = FILE[..FILE.find("G01").unwrap()].replace("3.04 ", "3.05 ").replace("G: GPS    ", "R: GLONASS") + "R01 2021 02 17 22 15 00 7.514376193285D-05 0.000000000000D+00 3.384000000000D+05\n";
+        for lines in 0..=4 {
+            let found = read(&text).unwrap();
+            assert_eq!((found.glonass.len(), found.unfinished), (1, lines < 3), "{text}");
+            text += "    -1.755029345703D+04-2.402894973755D+00 9.313225746155D-10 0.000000000000D+00\n";
+        }
     }
 
     /// Damaged text must never panic.

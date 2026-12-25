@@ -2911,7 +2911,7 @@ try Gnss $m "(t - end).abs() < ulp" "(t - end).abs() <= ulp"
 try Gnss $m "if past(t + h) { h = end - t; }" "if past(t + 0.999 * h) { h = end - t; }"
 try Gnss $m "1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j]" "1.0 / 6.0 * (k0[j] + 2.0 * k1[j] + 2.0 * k2[j] + k3[j])"
 m=src/gnss/rinex.rs
-try Gnss $m "State::Record(Record::Glonass(m, d), 3) => { reader.file.add_glonass(m, d); Ok(reader.file) }" "State::Record(Record::Glonass(..), 3) => Ok(reader.file),"
+try Gnss $m "Record::Glonass(m, d) => file.add_glonass(m, d)," "Record::Glonass(..) => {}"
 try Gnss $m "State::Record(Record::Glonass(m, d), 3) => { self.file.add_glonass(m, d); self.start(&row)? }" "State::Record(Record::Glonass(..), 3) => self.start(&row)?,"
 try Gnss $m "let shift = (family == Family::Glonass) as usize;" "let shift = 0;"
 try Gnss $m "let scale = if shift == 1 { Scale::Utc(self.utc) } else { Scale::Gps };" "let scale = Scale::Gps;"
