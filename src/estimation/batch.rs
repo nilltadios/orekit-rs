@@ -284,12 +284,12 @@ mod tests {
         let observations: Vec<Observation> = (1..30).map(|i| {
             let date = start.shifted(150.0 * i as f64);
             let state = propagate(&Forces { mu: MU, maneuvers: Some(&real), ..Forces::default() }, Variables::Cartesian, start, &TRUE, date, &steps, &[], |_, _| {}).unwrap().y;
-            Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
+            Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
         }).collect();
         let parameters = [Limit::Start, Limit::Stop].map(|limit| Parameter::Timing(Burner::Burn(0), limit));
         let forces = Forces { mu: MU, maneuvers: Some(&planned), ..Forces::default() };
         let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, parameters: &parameters, others: &[] };
-        let found = fit(&model, start, &TRUE, &observations, Method::GaussNewton, Limits { threshold: 1e-6, iterations: 20, evaluations: 30 }).unwrap();
+        let found = fit(&[Sought::alone(&model, start, TRUE)], &observations.iter().map(Measurement::One).collect::<Vec<_>>(), Method::GaussNewton, Limits { threshold: 1e-6, iterations: 20, evaluations: 30 }).unwrap();
         for (x, real) in found.parameters.iter().zip([3.0, -2.0]) { assert!((x - real).abs() < 1e-3, "{:?}", found.parameters); }
     }
 
