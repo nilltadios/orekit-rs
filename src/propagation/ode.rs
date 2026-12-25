@@ -53,6 +53,9 @@ pub trait Problem<const N: usize> {
     fn every_point(&self) -> bool { false }
     /// Whether output exactly at a restart belongs to the step that ends there, and not to the next one.
     fn shows_end(&self) -> bool { false }
+    /// Whether slopes with a weight of zero count too, as in the reference, where they give no number once they are infinite.
+    /// It needs the slope at every point of every step.
+    fn whole(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
     /// Called with each step that is accepted, before events are looked for in it.
@@ -75,7 +78,7 @@ pub struct Outcome<const N: usize> {
 
 /// An accepted step.
 #[derive(Clone)]
-pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool }
+pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool, whole: bool }
 
 type At<const N: usize> = (f64, [f64; N]);
 
@@ -111,9 +114,16 @@ impl<const N: usize> Step<N> {
     /// Computes what `at` needs.
     pub(crate) fn prepare(&mut self, problem: &mut impl Problem<N>) {
         for (s, row) in DENSE_A.iter().enumerate() {
-            self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k));
+            self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &self.state(row, 13 + s));
         }
         self.dense = true;
+    }
+    /// The state that the slopes of the first `stages` lead to.
+    #[inline(always)]
+    fn state(&self, row: &[(usize, f64)], stages: usize) -> [f64; N] {
+        let mut y = weighted(&self.y0, self.h, row, &self.k);
+        if self.whole { for s in (0..stages).filter(|s| row.iter().all(|r| r.0 != *s)) { add_nothing(&mut y, &self.k[s..=s]); } }
+        y
     }
     fn end_slope(&mut self, problem: &mut impl Problem<N>) {
         self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
@@ -153,8 +163,8 @@ impl<const N: usize> Step<N> {
             let p = (1..7).fold(f[0] * d[0], |p, j| p + f[j] * d[j]);
             for (y, k) in y.iter_mut().zip(&self.k[*s]) { *y += p * k; }
         }
-        // Hipparchus also adds the stages without weight, which shows only at the ends, in the sign of a zero
-        if since == 0.0 || left == 0.0 { for k in &self.k[1..5] { for (y, k) in y.iter_mut().zip(k) { *y += 0.0 * k; } } }
+        // Hipparchus also adds the stages without weight, which shows only at the ends, in the sign of a zero, and where slopes are not finite
+        if self.whole || since == 0.0 || left == 0.0 { add_nothing(&mut y, &self.k[1..5]); }
         (t, y)
     }
     /// Slope of the interpolated state, once `at` was called for this step.
@@ -275,12 +285,12 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole() };
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let mut started = false;
-    let (every_point, shows_end) = (problem.every_point(), problem.shows_end());
+    let (every_point, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
     loop {
         // try steps until the error is acceptable
         let error = loop {
@@ -288,13 +298,14 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             if past_end(step.t0 + h) { h = end - step.t0; }
             step.h = h;
             for (s, row) in A.iter().enumerate() {
-                step.y1 = weighted(&step.y0, h, row, &step.k);
+                step.y1 = step.state(row, s + 1);
                 // the last stage is the slope at the end of the step, only needed if it is accepted
                 if s < 11 { step.k[s + 1] = problem.slope(step.t0 + h * C[s], &step.y1); }
             }
             if every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
+                if step.whole { add_nothing(&mut step.y1, &step.k[12..]); }
             }
             // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
             if every_point { for i in 0..N { if step.k[12..].iter().any(|k| !k[i].is_finite()) { step.y1[i] = f64::NAN; } } }
@@ -365,6 +376,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn shows_end(&self) -> bool { self.problem.shows_end() }
+    fn whole(&self) -> bool { self.problem.whole() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
@@ -376,6 +388,11 @@ fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f6
     let mut sum = k[row[0].0].map(|v| v * row[0].1);
     for &(s, w) in &row[1..] { for i in 0..N { sum[i] += k[s][i] * w; } }
     std::array::from_fn(|i| y[i] + h * sum[i])
+}
+
+/// Adds slopes with a weight of zero.
+fn add_nothing<const N: usize>(y: &mut [f64; N], slopes: &[[f64; N]]) {
+    for k in slopes { for i in 0..N { y[i] += 0.0 * k[i]; } }
 }
 
 #[inline(always)]
