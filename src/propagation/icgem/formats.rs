@@ -146,7 +146,7 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, order:
                     let ["MAXIMAL", "DEGREE", ":", found, _, ..] = words()[..] else { return None };
                     table = Some(Table { reference, ..Table::new(degree.min(found.parse().ok()?), order) });
                 }
-                6 => (words().join(" ").trim_end_matches(" LIB") == "L M DOT CBAR SBAR SIGMA C SIGMA S").then_some(())?,
+                6 => (words().join(" ").trim_end_matches(" LIB") == "L M DOT CBAR SBAR SIGMA C SIGMA S" && ["SIGMA C", "SIGMA S"].iter().all(|s| line.contains(s))).then_some(())?,
                 _ => {
                     let (at, dot) = (|a, b| line.get(a..b)?.trim().parse::<usize>().ok(), line.get(6..9)?);
                     if dot != "DOT" && dot != "   " { return None; }
@@ -194,7 +194,8 @@ fn sha<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
         let [mu, radius, found, orders] = header.split_whitespace().collect::<Vec<_>>()[..] else { return None };
         Some((value(mu)?, value(radius)?, found.parse::<usize>().ok()?, orders.parse::<usize>().ok()?))
     };
-    let (mu, radius, found, orders) = read().filter(|r| r.2 > 0 && r.2 <= LARGEST && r.3 > 0).ok_or_else(|| cannot_read(n, header))?;
+    // with an order above the degree, Orekit mixes the coefficients up or fails
+    let (mu, radius, found, orders) = read().filter(|r| r.2 > 0 && r.2 <= LARGEST && r.3 > 0 && r.3 <= r.2).ok_or_else(|| cannot_read(n, header))?;
     let mut table = Table::new(found, orders);
     for (n, m, c) in [(0, 0, 1.0), (1, 0, 0.0), (1, 1, 0.0)] { table.add(n, m, [c, 0.0], false); }
     for (n, line) in lines {
@@ -207,7 +208,7 @@ fn sha<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
         read().ok_or_else(|| cannot_read(n, line))?;
     }
     let file = table.finish(mu, radius)?;
-    Ok(GravityFile { degree: found.min(degree), order: orders.min(found).min(order).min(degree), ..file })
+    Ok(GravityFile { degree: found.min(degree), order: orders.min(order).min(degree), ..file })
 }
 
 #[cfg(test)]

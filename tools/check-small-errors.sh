@@ -753,6 +753,7 @@ try FieldOfView $m "Point { vector, ..Point::along(vector) }" "Point::along(vect
 m=src/ephemeris/cpf.rs
 try EphemerisFile $m ".rounded_up(60, 6)" ""
 try EphemerisFile $m "if h.version != 1" "if h.version == 1"
+try EphemerisFile $m "LAST: i32 = 1_000_000" "LAST: i32 = 9999"
 m=src/ephemeris/iirv.rs
 try EphemerisFile $m "if *x > 0 { ' ' }" "if *x >= 0 { ' ' }"
 try EphemerisFile $m "if x >= 0.0 || n == 0 { \" \" }" "if x >= 0.0 { \" \" }"
@@ -775,6 +776,8 @@ try GravityFile $m "d * (1.0 / JULIAN_YEAR / factors[i])" "d / JULIAN_YEAR / fac
 try GravityFile $m "hour: 12, minute: 0" "hour: 0, minute: 0"
 try GravityFile $m "*place != [0.0; 2]" "true"
 try GravityFile $m "before.len() < 2 &&" ""
+try GravityFile $m "&& r.3 <= r.2" ""
+try GravityFile $m "&& [\"SIGMA C\", \"SIGMA S\"].iter().all(|s| line.contains(s))" ""
 m=src/gnss/writer.rs
 try RinexWriter $m "if value.is_sign_negative() && before == 0.0" "if value < 0.0 && before == 0.0"
 try RinexWriter $m "if after >= scaling" "if after > scaling"
@@ -1321,6 +1324,7 @@ try Data $m "|| packed == u32::MAX)" ")"
 try Data $m "let n = if fits(4) { 4 } else { 8 };" "let n = 4;"
 m=src/frames/eop_files.rs
 try Data $m "Date { month: 12, day: 31, ..Date::from_mjd(mjd) }.mjd()" "mjd"
+try Data src/frames/eop_c04.rs "return Some(Err(()))" "return None"
 
 m=src/troposphere/delays.rs
 try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"

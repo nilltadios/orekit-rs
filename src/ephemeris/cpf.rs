@@ -119,7 +119,7 @@ impl CpfHeader {
         self.version = f[2].parse().ok()?;
         self.source = f[3].to_string();
         for (p, f) in self.production.iter_mut().zip(&f[4..8]) { *p = f.parse().ok()?; }
-        Date::new(self.production[0].clamp(-9999, 9999), self.production[1], self.production[2])?;
+        Date::new(self.production[0].clamp(-LAST, LAST), self.production[1], self.production[2])?;
         self.sequence = f[8].parse().ok()?;
         if self.version == 2 { self.sub_daily_sequence = f[9].parse().ok()?; }
         self.name = f[if self.version == 2 { 10 } else { 9 }].to_string();
@@ -130,7 +130,7 @@ impl CpfHeader {
         let mut n = [0; 19];
         for (n, f) in n.iter_mut().zip(&f[4..]).take(if self.version == 2 { 19 } else { 18 }) { *n = f.parse().ok()?; }
         let date = |d: &[i32]| {
-            if d[0].abs() > 9999 { return None; }
+            if d[0].abs() > LAST { return None; }
             Some(Scale::Utc(utc).to_epoch(&DateTime::new(d[0], d[1], d[2], d[3], d[4], d[5] as f64)?))
         };
         [self.ilrs_id, self.sic, self.norad_id] = [1, 2, 3].map(|i| f[i].to_string());
@@ -152,6 +152,9 @@ impl CpfHeader {
         Some(())
     }
 }
+
+/// The last year that a header may have.
+const LAST: i32 = 1_000_000;
 
 /// Date from a modified Julian day and seconds of the day in UTC; from 86400 on they are in a leap second.
 fn date(mjd: i32, seconds: f64, utc: &Utc) -> Option<Epoch> {

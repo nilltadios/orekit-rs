@@ -71,13 +71,22 @@ public final class GravityFileParity {
                 if (text.length > 3_000_000) text = Arrays.copyOf(text, new String(text, 0, 3_000_000, StandardCharsets.ISO_8859_1).lastIndexOf('\n') + 1);
                 Map<String, Integer> outcomes = new TreeMap<>();
                 long values = 0, bad = 0;
-                for (int i = 0; i <= Math.max(6, copies * 50_000L / Math.max(50_000, text.length)); i++) {
-                    byte[] file = i < 6 ? text : i % 2 == 0 ? EopFilesParity.changed(r, text) : EphemerisFileParity.damaged(text, r, 400);
+                // two blanks in a header, and orders above the degree
+                List<byte[]> special = new ArrayList<>();
+                String all = new String(text, 0, Math.min(text.length, 200_000), StandardCharsets.ISO_8859_1);
+                if (from.getValue() == RustGravity.Format.GRGS) special.add(all.replaceFirst("SIGMA C", "SIGMA  C").getBytes(StandardCharsets.ISO_8859_1));
+                if (from.getValue() == RustGravity.Format.SHA) for (int more : new int[] {1, 4}) {
+                    String[] header = all.lines().findFirst().orElse("").trim().split("\\s+");
+                    if (header.length == 4) special.add(all.replaceFirst("(\\d+) *(\\R)", Integer.parseInt(header[2]) + more + "$2").getBytes(StandardCharsets.ISO_8859_1));
+                }
+                int random = (int) Math.max(6, copies * 50_000L / Math.max(50_000, text.length));
+                for (int i = 0; i <= random + special.size(); i++) {
+                    byte[] file = i > random ? special.get(i - random - 1) : i < 6 ? text : i % 2 == 0 ? EopFilesParity.changed(r, text) : EphemerisFileParity.damaged(text, r, 400);
                     // the same numbers without normalization
                     if (from.getValue() == RustGravity.Format.SHM && i % 7 >= 5) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("(?i)fully normalized", "as they are     ").getBytes(StandardCharsets.ISO_8859_1);
                     RustGravity.Format format = from.getValue() == RustGravity.Format.EGM && i % 2 == 1 ? RustGravity.Format.EGM_WGS84 : from.getValue();
                     int degree = new int[] {60, 4, 20, 5, 2, 120}[i % 6], order = new int[] {60, 4, 0, 2, 2, 10}[i % 6];
-                    AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(31557600 * (60 * r.nextDouble() - 30));
+                    AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(i > random ? 0 : 31557600 * (60 * r.nextDouble() - 30));
                     RustGravity.Coefficients want, got = null;
                     // Orekit makes room for any degree that a damaged file has
                     try { want = orekit(format, file, degree, order, date); } catch (OutOfMemoryError | NegativeArraySizeException e) { continue; }
@@ -97,12 +106,14 @@ public final class GravityFileParity {
         return failures;
     }
 
-    /** Whether only Rust refuses a file for a good reason: SHM files with two tables are not ported, and Orekit skips coefficients whose order is above the degree. */
+    /** Whether only Rust refuses a file for a good reason: SHM files with two tables are not ported, and Orekit skips coefficients whose order is above the degree, or mixes them up if the header has such an order. */
     static boolean stricter(String why, String text) {
         if (!why.startsWith("cannot read line ")) return why.startsWith("there is no") || why.startsWith("there are no");
         String line = why.replaceFirst("cannot read line \\d+: ", "");
         if (line.startsWith("SHM ")) return true;
         String[] tab = line.replaceFirst("^(GRCOF2|GRCOEF|GRDOTA)", "").replaceFirst("DOT", " ").trim().split("\\s+");
+        // the header of SHA files
+        if (tab.length == 4 && tab[2].matches("\\d+") && tab[3].matches("\\d+") && Integer.parseInt(tab[3]) > Integer.parseInt(tab[2])) return true;
         return tab.length > 1 && tab[0].matches("\\d+") && tab[1].matches("\\d+") && Integer.parseInt(tab[1]) > Integer.parseInt(tab[0]);
     }
 

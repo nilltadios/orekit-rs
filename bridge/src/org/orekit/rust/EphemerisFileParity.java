@@ -373,6 +373,8 @@ public final class EphemerisFileParity {
                 .replaceAll("(<" + change.getKey() + ">)[^<]*", "$1" + change.getValue());
         text = text.replaceAll("(CoordinateSystem\\s+)\\w+", "$1" + List.of("ICRF", "J2000", "Inertial", "Fixed", "TEMEOfDate").get(i % 5));
         // the last state of a CPF just before midnight, which is written as the next day, and the others with more decimals than are written
+        // a year with five digits
+        if (f.format == Format.CPF && i == 0) text = text.replaceFirst("(?m)^([Hh]2(?: +\\S+){9} +)(\\d{4}) ", "$1$28 ");
         if (f.format == Format.CPF) text = text.replaceFirst("(?s)(.*\n10 +\\S+ +\\d+ +)[\\d.]+", "$1" + "86399.999999" + (i + 2)).replaceAll("(?m)^(10 +\\S+ +\\d+ +\\d+)\\.0+ ", "$1.123456" + (i + 2) + " ");
         return new Input(f.format, f.name + " with " + frame + " and " + time, text.getBytes(StandardCharsets.UTF_8));
     }

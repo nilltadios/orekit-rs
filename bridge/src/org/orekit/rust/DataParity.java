@@ -212,6 +212,17 @@ public final class DataParity {
     static final Pattern LEAPS = Pattern.compile("(tai-utc.*\\.dat|UTC-TAI.*\\.history|LeapSecond.*\\.dat)(\\.gz)?"), ORIENTATION = Pattern.compile("(finals|eopc04|bulletin[ab]).*");
 
     /** Files for leap seconds and Earth orientation in two folders: some days of a file with all of them, and some of the files of Orekit's tests, a few with other digits. */
+    /** A file whose first line of values has a day that does not fit its date. */
+    static TimeFilesParity.Outcome wrongDay(Path data, Path tests) {
+        Path root = TREES.resolve("wrong-day");
+        try {
+            Files.createDirectories(root);
+            for (String name : List.of("tai-utc.dat", "itrf-versions.conf", "Earth-Orientation-Parameters/IAU-2000/finals2000A.all")) Files.copy(data.resolve(name), root.resolve(Path.of(name).getFileName()));
+            Files.writeString(root.resolve("eopc04_08_IAU2000.00"), Files.readString(tests.resolve("linear-EOP/eopc04_08_IAU2000.00")).replaceFirst("51584", "21584"));
+            return orientation("a first line with the wrong day", List.of(root), IERSConventions.IERS_2010);
+        } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
+    }
+
     static TimeFilesParity.Outcome orientation(int i, Path data, List<Path> tests) {
         SplittableRandom r = Seeds.random(i);
         Path root = TREES.resolve("orientation" + i);
@@ -261,7 +272,7 @@ public final class DataParity {
         TimeFilesParity.report("random trees", IntStream.range(0, n).parallel().boxed().flatMap(DataParity::tree));
         TimeFilesParity.report("archives of other programs", IntStream.range(0, OTHERS.size()).mapToObj(DataParity::other));
         TimeFilesParity.report("damaged files", IntStream.range(0, 10 * n).parallel().mapToObj(DataParity::damaged));
-        TimeFilesParity.report("Earth orientation", IntStream.range(0, n).parallel().mapToObj(i -> orientation(i, data, tests)));
+        TimeFilesParity.report("Earth orientation", Stream.concat(IntStream.range(0, n).parallel().mapToObj(i -> orientation(i, data, tests)), Stream.of(wrongDay(data, resources))));
         TimeFilesParity.report("Earth orientation, orekit-data", Stream.of(IERSConventions.values()).map(c -> orientation("orekit-data", List.of(data), c)));
         clear(TREES);
         System.out.println(TimeFilesParity.failures == 0 ? "ALL BIT-IDENTICAL" : TimeFilesParity.failures + " PARTS DIFFER");
