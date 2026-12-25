@@ -1,11 +1,12 @@
 //! Orbits with derivatives, for the Java side.
 use super::fields::{for_kind, Numbers, Results, Row};
-use crate::ephemeris::Frame;
+use crate::frames::{FieldTree, Tree};
 use crate::orbits::field::{Element, FieldElements, FieldOrbit};
 use crate::orbits::{Anomaly, Orbit};
 use crate::propagation::Variables;
-use crate::time::{Epoch, FieldEpoch, TimeOffset};
+use crate::time::{Epoch, FieldEpoch, TimeOffset, Utc};
 use std::slice;
+use std::sync::OnceLock;
 
 /// Numbers that are given for each item: elements and their rates, a place, other elements, two attractions of the central body, a time and what both dates are
 /// shifted by.
@@ -15,6 +16,12 @@ pub(super) const ORBIT: usize = 27;
 const RESULTS: usize = 13 * ORBIT + 6 + 2 * 20 + 2 * 3 + 5 + 6 * 36 + 9 + 3 + 3 * 6 + 14 + 6 * 6;
 /// What is chosen for each item: how the orbit is made, its set of elements, the kind of angle, another set and another kind.
 const CHOICES: usize = 5;
+
+/// A tree with GCRF alone, for orbits that stay in their frame.
+fn tree() -> &'static Tree<'static> {
+    static TREE: OnceLock<Tree<'static>> = OnceLock::new();
+    TREE.get_or_init(|| Tree::new(&Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").expect("a leap second")))
+}
 
 /// How many numbers [`orekit_rs_field_orbits`] takes (0) and gives (1) for each item, and how many choices it takes (2).
 #[unsafe(no_mangle)]
@@ -94,7 +101,7 @@ fn orbits<T: Row>(x: &mut Numbers, [date, other_date]: [Epoch; 2], exact: TimeOf
         Some((date, plain)) => { r.all(plain.values.map(T::from)); r.all(plain.rates.map(T::from)); r.all([T::from(plain.mu), orbit.at.since_epoch(date)]); }
         None => r.nothing::<T>(14),
     }
-    describe(orbit.in_frame(&Frame::Gcrf, &Frame::Gcrf).ok(), date, r);
+    describe(FieldTree::new(tree()).orbit(&orbit, Tree::GCRF, Tree::GCRF).ok(), date, r);
     for kind in KINDS {
         for wide in [variables, other_variables] {
             match (FieldElements { variables: wide, values: others }).with_angle(kind) { Some(e) => r.all(e.values), None => r.nothing::<T>(6) }

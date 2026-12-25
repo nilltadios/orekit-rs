@@ -2,6 +2,7 @@
 use super::field::{Kind, Route};
 use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
 use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Detail, Ephemeris, LagrangeFrame, Moment};
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Interpolating, Motion, Shifting};
 use crate::ground::{Station, Tracking};
 use crate::lof::Lof;
@@ -19,7 +20,7 @@ pub trait Path {
     /// The position alone, for changes of frame without rates. It may be rounded otherwise, or be known where the motion is not.
     fn position(&self, date: Epoch) -> Vector3 { self.motion(date)[0] }
     #[doc(hidden)]
-    fn route(&self) -> Route { Route::Plain }
+    fn route(&self) -> Route<'_> { Route::Plain }
 }
 
 impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
@@ -34,7 +35,7 @@ pub struct Origin;
 
 impl Path for Origin {
     fn motion(&self, _: Epoch) -> [Vector3; 3] { [Vector3::ZERO; 3] }
-    fn route(&self) -> Route { Route::Origin }
+    fn route(&self) -> Route<'_> { Route::Origin }
 }
 
 impl Mover<Origin> {
@@ -54,6 +55,7 @@ impl Path for OrbitPath {
         self.orbit.shifted(date.since(self.date)).and_then(|o| Some([o.position, o.velocity, o.acceleration()?])).unwrap_or([UNKNOWN; 3])
     }
     fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }
+    fn route(&self) -> Route<'_> { Route::Orbit(&self.orbit, self.date) }
 }
 
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.
@@ -117,6 +119,7 @@ impl<P: Path> Provider for Local<P> {
         let still = FullTransform { translation: -p, turn: self.axes.motion(p, v, a), ..FullTransform::IDENTITY };
         if self.axes.inertial { still } else { FullTransform { velocity: -v, acceleration: -a, ..still } }
     }
+    fn kind(&self) -> Kind<'_> { Kind::Local { parent: self.parent, axes: self.axes, frame: self.mover.frame, way: self.mover.path.route() } }
 }
 
 /// Turns only.
@@ -152,7 +155,21 @@ impl Provider for Balanced<'_> {
     fn kind(&self) -> Kind<'_> { Kind::Barycenter(self.ephemeris, self.primary, self.secondary) }
 }
 
+/// At a point of a body.
+struct Standing { shape: Ellipsoid, point: Geodetic, station: Station }
+
+impl Provider for Standing {
+    fn full(&self, _: &Tree<'_>, _: Epoch) -> FullTransform { self.station.frame().into() }
+    fn fixed(&self, _: &Tree<'_>, _: Epoch) -> StaticTransform { self.station.frame() }
+    fn kind(&self) -> Kind<'_> { Kind::Standing(&self.shape, &self.point) }
+}
+
 impl<'a> Tree<'a> {
+    /// The same as [`Tree::station`] for a point of an ellipsoid, also with Orekit's last digits at dates with derivatives, where the transform is made anew.
+    pub fn standing(&mut self, parent: Frame, shape: Ellipsoid, point: Geodetic, name: impl Into<String>) -> Frame {
+        self.moving(parent, Standing { shape, point, station: Station::at(&shape, &point) }, name, false)
+    }
+
     /// East, north and zenith at a station, below the frame that turns with the body on which it stands: the counterpart of `TopocentricFrame`.
     pub fn station(&mut self, parent: Frame, station: &Station, name: impl Into<String>) -> Frame {
         self.fixed(parent, station.frame().into(), name, false)

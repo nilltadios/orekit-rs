@@ -173,7 +173,7 @@ public final class RustFrameTree implements AutoCloseable {
         });
     }
 
-    private static double[][] rows(MemorySegment out, int n, int size) {
+    static double[][] rows(MemorySegment out, int n, int size) {
         double[][] rows = new double[n][];
         for (int i = 0; i < n; i++) rows[i] = out.asSlice(8L * size * i, 8L * size).toArray(JAVA_DOUBLE);
         return rows;

@@ -5,7 +5,7 @@ mod interpolation;
 pub mod turn;
 pub use crate::math::field_rotation::FieldRotation;
 pub use crate::math::field_vector::Triple;
-pub use absolute::{FieldAbsolute, FrameError};
+pub use absolute::FieldAbsolute;
 pub use turn::{FieldTurn, StampedTurn};
 
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};

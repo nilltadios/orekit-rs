@@ -7,9 +7,10 @@ import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
-import org.orekit.bodies.CelestialBody;
+import org.orekit.bodies.*;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
+import org.orekit.orbits.*;
 import org.orekit.rust.FieldCoordinateCases.Results;
 import org.orekit.rust.FrameTreeParity.*;
 import org.orekit.rust.RustBodyFrames.*;
@@ -53,7 +54,7 @@ public final class FieldFrameParity {
                     default -> FieldTransformParity.put(r, a.what == 2 ? from.getTransformTo(to, date) : step.getTransform(date));
                 }
             });
-        } catch (OrekitInternalError | OrekitIllegalStateException e) {
+        } catch (OrekitInternalError | OrekitIllegalStateException | OrekitIllegalArgumentException e) {
             // no start is good for all samples of an interpolation, or the first date that is asked for lies beyond the ephemeris
             for (int i = 0; i < SIZE; i++) r.put(Double.NaN);
         }
@@ -167,7 +168,7 @@ public final class FieldFrameParity {
             }
             TransformProvider provider = (TransformProvider) raw;
             BodyFrame f = new BodyFrame(p[0], beyond ? Axes.L2 : Axes.L1, p[1]);
-            all.add(new Known(new Frame(made.getParent(), provider, "point"), tree -> tree.body(world.ephemeris, f)));
+            all.add(new Known(new Frame(made.getParent(), provider, "point", made.isPseudoInertial()), tree -> tree.body(world.ephemeris, f)));
         }
         return all;
     }
@@ -264,7 +265,18 @@ public final class FieldFrameParity {
         report("poles of the user, " + kind.name, got.toArray(double[][]::new), want.toArray(double[][]::new));
     }
 
-    /** Frames at the origin of others or turned as they are, on the points of two bodies, and any others below them. */
+    /** Something on an orbit, also for dates with derivatives, for which the orbit has none. */
+    private record Flying(Orbit orbit) implements ExtendedPositionProvider {
+        @Override public Vector3D getPosition(AbsoluteDate date, Frame frame) { return orbit.getPosition(date, frame); }
+        @Override public Vector3D getVelocity(AbsoluteDate date, Frame frame) { return orbit.getVelocity(date, frame); }
+        @Override public TimeStampedPVCoordinates getPVCoordinates(AbsoluteDate date, Frame frame) { return orbit.getPVCoordinates(date, frame); }
+        private <T extends CalculusFieldElement<T>> FieldOrbit<T> of(FieldAbsoluteDate<T> date) { return orbit.getType().convertToFieldOrbit(date.getField(), orbit); }
+        @Override public <T extends CalculusFieldElement<T>> FieldVector3D<T> getPosition(FieldAbsoluteDate<T> date, Frame frame) { return of(date).getPosition(date, frame); }
+        @Override public <T extends CalculusFieldElement<T>> FieldVector3D<T> getVelocity(FieldAbsoluteDate<T> date, Frame frame) { return of(date).getVelocity(date, frame); }
+        @Override public <T extends CalculusFieldElement<T>> TimeStampedFieldPVCoordinates<T> getPVCoordinates(FieldAbsoluteDate<T> date, Frame frame) { return of(date).getPVCoordinates(date, frame); }
+    }
+
+    /** Frames on orbits and at stations, at the origin of others or turned as they are, on the points of two bodies, and any others below them. */
     private void moving(FieldKind<?> kind, World world, List<Known> known, List<AbsoluteDate> centers, int n) {
         record Work(RustFrameTree tree, List<Asked> asked) { }
         List<Work> work = new ArrayList<>();
@@ -276,7 +288,22 @@ public final class FieldFrameParity {
                 Pair parent = r.nextInt(3) == 0 ? known.get(r.nextInt(known.size())).in(tree) : any(frames, 0), other = r.nextBoolean() ? known.get(r.nextInt(known.size())).in(tree) : any(frames, 0);
                 String name = "frame " + i;
                 boolean inertial = r.nextBoolean();
-                frames.add(switch (r.nextInt(6)) {
+                LOFType lof = LOFType.values()[r.nextInt(LOFType.values().length)];
+                frames.add(switch (r.nextInt(9)) {
+                    // on an orbit, which is also affected by other forces or not, and has no derivatives
+                    case 6, 7 -> {
+                        Pair source = other.orekit().isPseudoInertial() ? other : frames.getFirst();
+                        Orbit orbit = FrameTreeParity.orbit(r, source.orekit(), near.shiftedBy(c.uniform(-3000, 3000)));
+                        ExtendedPositionProvider mover = new Flying(orbit);
+                        yield r.nextBoolean() ? new Pair(new ExtendedPositionProviderAdapter(parent.orekit(), mover, name), tree.atOrbit(parent.rust(), null, source.rust(), orbit, name))
+                            : new Pair(new LocalOrbitalFrame(parent.orekit(), lof, mover, name), tree.atOrbit(parent.rust(), lof, source.rust(), orbit, name));
+                    }
+                    case 8 -> {
+                        if (r.nextBoolean() && other.orekit() != parent.orekit()) yield new Pair(new LocalOrbitalFrame(parent.orekit(), lof, new FrameAdapter(other.orekit()), name), tree.atOrigin(parent.rust(), lof, other.rust(), name));
+                        double radius = c.uniform(6e6, 7e6), flattening = r.nextInt(4) == 0 ? 0 : c.uniform(0, 0.01);
+                        GeodeticPoint point = new GeodeticPoint(r.nextInt(6) == 0 ? Math.PI / 2 : c.uniform(-1.6, 1.6), r.nextInt(6) == 0 ? Math.PI : c.uniform(-4, 4), c.uniform(-100, 5000));
+                        yield new Pair(new TopocentricFrame(new OneAxisEllipsoid(radius, flattening, parent.orekit()), point, name), tree.station(parent.rust(), radius, flattening, point, name));
+                    }
                     case 0, 1 -> new Pair(new ExtendedPositionProviderAdapter(parent.orekit(), new FrameAdapter(other.orekit()), name), tree.atOrigin(parent.rust(), null, other.rust(), name));
                     case 2 -> new Pair(new Frame(parent.orekit(), new AngularTransformProvider(parent.orekit(), other.orekit()), name, inertial), tree.turned(parent.rust(), other.rust(), name, inertial));
                     case 3 -> {
@@ -347,6 +374,15 @@ public final class FieldFrameParity {
         each("nutation of 1996", kind, tree, asked);
     }
 
+    /** Places and orbits in other frames of the Earth and of bodies. */
+    private void states(FieldKind<?> kind, RustFrameTree tree, List<Pair> earth, List<Pair> bodies, List<AbsoluteDate> centers, int n) throws Exception {
+        List<Pair> frames = new ArrayList<>(earth);
+        frames.addAll(bodies);
+        FieldStateCases cases = new FieldStateCases(this, c);
+        List<FieldStateCases.Item> items = cases.items(kind, frames, centers.stream().map(this::close).toList(), 5 * n);
+        report("places and orbits in other frames, " + kind.name, FieldStateCases.rust(kind, tree, items), cases.orekit(kind, items));
+    }
+
     private void speed(FieldKind<?> kind, RustFrameTree tree, String name, Pair from, Pair to, AbsoluteDate start) {
         for (int what = 0; what < 3; what += 2) {
             List<Asked> asked = new ArrayList<>();
@@ -357,11 +393,11 @@ public final class FieldFrameParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "moving", "peers");
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "moving", "peers", "states");
         FieldFrameParity p = new FieldFrameParity();
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());
-        boolean far = parts.stream().anyMatch(List.of("bodies", "moving", "poles")::contains);
+        boolean far = parts.stream().anyMatch(List.of("bodies", "moving", "poles", "states")::contains);
         List<AbsoluteDate> wide = EarthFramesParity.dates(3000, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true)), special = wide.subList(0, 300);
         try (World world = new World(data, far ? new AbsoluteDate(1995, 1, 1, TimeScalesFactory.getTDB()) : start, far ? new AbsoluteDate(2030, 1, 1, TimeScalesFactory.getTDB()) : start.shiftedBy(86400)); RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
             List<Known> known = world.earth();
@@ -389,6 +425,7 @@ public final class FieldFrameParity {
                 if (parts.contains("poles")) p.poles(kind, world, centers, n);
                 if (parts.contains("moving")) p.moving(kind, world, all, centers, n);
                 if (parts.contains("peers")) p.peers(kind, world, known, wide, n);
+                if (parts.contains("states")) p.states(kind, tree, earth, bodies, centers, n);
             }
             if (args.length == 0) for (FieldKind<?> kind : FieldOrbitParity.kinds()) if (kind.size > 1) {
                 Pair gcrf = earth.get(0);

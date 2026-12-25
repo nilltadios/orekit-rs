@@ -1,37 +1,17 @@
 //! Places with derivatives in a frame of their own, as Orekit's `FieldAbsolutePVCoordinates`.
 use super::{FieldPlace, StampedPlace, Triple};
-use crate::ephemeris::Frame;
+use crate::frames::Frame;
 use crate::math::scalar::Scalar;
 use crate::time::{Dated, FieldEpoch, Interpolation, TimeOffset};
-use std::fmt;
 
-/// Why something with derivatives is not given in a frame.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FrameError {
-    /// What has derivatives cannot be converted from the first frame to the second one yet.
-    NotConverted(Frame, Frame),
-    /// Orekit itself refuses the orbit.
-    Orbit,
-}
-
-impl fmt::Display for FrameError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotConverted(from, to) => write!(f, "orbits and coordinates with derivatives cannot be converted from the frame {from:?} to {to:?} yet"),
-            Self::Orbit => write!(f, "there is no such orbit"),
-        }
-    }
-}
-
-impl std::error::Error for FrameError {}
-
-/// Position, velocity and acceleration at a date in a frame. Another frame is refused wherever one is asked for.
+/// Position, velocity and acceleration at a date in a frame of a tree, or in one of any other kind `F`. In other frames of the tree they are given by
+/// [`FieldTree`](crate::frames::FieldTree): see its functions `place`, `place_at` and `position_at`.
 #[derive(Clone, Debug)]
-pub struct FieldAbsolute<T> { pub frame: Frame, pub stamped: StampedPlace<T> }
+pub struct FieldAbsolute<T, F = Frame> { pub frame: F, pub stamped: StampedPlace<T> }
 
-impl<T: Scalar> Dated<T> for FieldAbsolute<T> { fn at(&self) -> FieldEpoch<T> { self.stamped.at } }
+impl<T: Scalar, F> Dated<T> for FieldAbsolute<T, F> { fn at(&self) -> FieldEpoch<T> { self.stamped.at } }
 
-impl<T: Scalar> FieldAbsolute<T> {
+impl<T: Scalar, F: Clone + PartialEq> FieldAbsolute<T, F> {
     /// The place times a factor, at another date.
     pub fn by(&self, at: FieldEpoch<T>, a: T) -> Self { self.with(self.stamped.place.by(a).at(at)) }
 
@@ -48,22 +28,15 @@ impl<T: Scalar> FieldAbsolute<T> {
     pub fn shifted_by(&self, dt: T) -> Self { self.with(self.stamped.shifted_by(dt)) }
     pub fn shifted_exact(&self, dt: TimeOffset) -> Self { self.with(self.stamped.shifted_exact(dt)) }
 
-    fn check(&self, wanted: &Frame) -> Result<(), FrameError> { if self.frame == *wanted { Ok(()) } else { Err(FrameError::NotConverted(self.frame.clone(), wanted.clone())) } }
-
-    /// The place at its own date in a frame.
-    pub fn in_frame(&self, wanted: &Frame) -> Result<StampedPlace<T>, FrameError> { self.check(wanted).map(|()| self.stamped) }
-
-    /// The place at another date in a frame.
-    pub fn place_at(&self, at: &FieldEpoch<T>, wanted: &Frame) -> Result<StampedPlace<T>, FrameError> {
-        self.check(wanted)?;
-        Ok(self.stamped.shifted_by(at.since(&self.stamped.at).addendum()).shifted_exact(at.date.since_exact(self.stamped.at.date)))
+    /// The place at another date.
+    pub fn place_at(&self, at: &FieldEpoch<T>) -> StampedPlace<T> {
+        self.stamped.shifted_by(at.since(&self.stamped.at).addendum()).shifted_exact(at.date.since_exact(self.stamped.at.date))
     }
 
-    /// The position at another date in a frame.
-    pub fn position_at(&self, at: &FieldEpoch<T>, wanted: &Frame) -> Result<Triple<T>, FrameError> {
-        self.check(wanted)?;
+    /// The position at another date.
+    pub fn position_at(&self, at: &FieldEpoch<T>) -> Triple<T> {
         let (dt, FieldPlace { position, velocity, acceleration }) = (at.since(&self.stamped.at), self.stamped.place);
-        Ok(if dt.is_zero() { position } else { position + (velocity + acceleration.scale(dt / 2.0)).scale(dt) })
+        if dt.is_zero() { position } else { position + (velocity + acceleration.scale(dt / 2.0)).scale(dt) }
     }
 
     /// The same as [`StampedPlace::interpolate`]. None also if the samples are not all in the same frame, which Orekit does not check.
@@ -77,6 +50,7 @@ impl<T: Scalar> FieldAbsolute<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ephemeris::Frame;
     use crate::math::gradient::Gradient;
     use crate::time::Epoch;
 
@@ -92,8 +66,6 @@ mod tests {
         assert_eq!(FieldAbsolute::between(at, &a, &b).unwrap().stamped.place.position.0[0].v, 2.0);
         let found = FieldAbsolute::interpolate(&[a.clone(), b], &at, &Interpolation::default(), 0).unwrap();
         assert_eq!((found.stamped.place.position.0[0], found.stamped.place.velocity.0[1].v), (N::variable(0, 2.0), 0.0));
-        let refused = a.place_at(&at, &Frame::Itrf).unwrap_err();
-        assert!(refused.to_string().contains("Gcrf to Itrf"));
-        assert_eq!(a.place_at(&at, &Frame::Gcrf).unwrap().place.position, a.position_at(&at, &Frame::Gcrf).unwrap());
+        assert_eq!(a.place_at(&at).place.position, a.position_at(&at));
     }
 }

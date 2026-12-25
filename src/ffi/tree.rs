@@ -5,9 +5,9 @@ use super::interpolation::{Row, NO_ROW};
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
-use crate::ellipsoid::Ellipsoid;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{on_orbit, Conditions, Conventions, EarthFrame, Frame, FrameError, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Path, Provider, Shifting, StaticTransform, Transform, Tree};
-use crate::ground::{Station, Tracking};
+use crate::ground::Tracking;
 use crate::lof::Lof;
 use crate::math::Vector3;
 use crate::orbits::Orbit;
@@ -225,8 +225,7 @@ fn at_detail(tree: &Tree<'_>, detail: i32, from: Frame, to: Frame, date: Epoch) 
 /// `name` must point to `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_tree_station(tree: &mut Growing, parent: i32, shape: &Ellipsoid, place: &[f64; 3], name: *const u8, len: usize) -> i32 {
-    let station = Station::new(shape, place[0], place[1], place[2]);
-    let frame = tree.tree.station(tree.frames[parent as usize], &station, unsafe { text(name, len) });
+    let frame = tree.tree.standing(tree.frames[parent as usize], *shape, Geodetic::normalized(place[0], place[1], place[2]), unsafe { text(name, len) });
     tree.give(frame)
 }
 

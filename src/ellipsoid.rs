@@ -1,5 +1,6 @@
 //! The Earth's ellipsoid: latitude, longitude and altitude, lines of sight, plane sections and lines of constant azimuth.
 mod ellipse;
+pub mod field;
 mod lines;
 mod loxodrome;
 mod triaxial;

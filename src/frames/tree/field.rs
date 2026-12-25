@@ -4,10 +4,15 @@ use super::super::earth::FieldInstant;
 use super::super::interpolated::{FieldInterpolating, FieldShifting};
 use crate::bodies::{BodyFrame, Center, Ephemeris, FieldMoment, FieldStep};
 use super::{Earth, Frame, FrameError, Interpolating, Level, Provider, Shifting, StaticTransform, Transform, FullTransform, Tree, Way};
-use crate::coordinates::{FieldTurn, Triple};
+use crate::coordinates::{FieldPlace, FieldTurn, Triple};
 use crate::frames::{between, Chain, FieldKinematicTransform, FieldStaticTransform, FieldTransform};
+use crate::ellipsoid::field::FieldGeodetic;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::lof::Lof;
 use crate::math::scalar::Scalar;
 use crate::math::Vector3;
+use crate::orbits::field::FieldOrbit;
+use crate::orbits::Orbit;
 use crate::time::{Epoch, FieldEpoch};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -25,9 +30,13 @@ pub enum Kind<'p> {
     Interpolated(&'p dyn Provider, &'p Mutex<Interpolating>),
     Shifted(&'p dyn Provider, &'p Mutex<Shifting>),
     /// The axes of the parent at something that moves in another frame.
-    Centered { parent: Frame, frame: Frame, way: Route },
+    Centered { parent: Frame, frame: Frame, way: Route<'p> },
+    /// With something that moves in another frame, and turning with it.
+    Local { parent: Frame, axes: Lof, frame: Frame, way: Route<'p> },
     /// The place of the parent with the axes of another frame.
     Turned { parent: Frame, axes: Frame },
+    /// East, north and zenith at a point.
+    Standing(&'p Ellipsoid, &'p Geodetic),
     Body(&'p Ephemeris, BodyFrame),
     Barycenter(&'p Ephemeris, Center, Center),
 }
@@ -82,23 +91,64 @@ impl<T: Scalar> FieldLevel<T> for FieldTransform<T> {
 /// How something moves, so that a frame can follow it at dates with derivatives.
 #[doc(hidden)]
 #[derive(Clone, Copy)]
-pub enum Route {
+pub enum Route<'p> {
     /// Known at plain dates only.
     Plain,
     /// Always at the origin of its frame.
     Origin,
+    /// On an orbit from a date on.
+    Orbit(&'p Orbit, Epoch),
 }
 
-/// At the origin of another frame, with the axes of the parent.
-struct AtOrigin { parent: Frame, frame: Frame }
+/// Something that moves in one frame, as seen from another.
+struct Seen<'p> { from: Frame, way: Route<'p>, to: Frame }
 
-impl<T: Scalar> FieldProvider<T> for AtOrigin {
-    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> {
-        Ok((-tree.transform::<FieldTransform<T>>(self.frame, self.parent, date)?.apply_fixed([Vector3::ZERO; 3])).into())
+impl Seen<'_> {
+    fn place<T: Scalar>(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldPlace<T>, FrameError> {
+        match self.way {
+            Route::Origin => Ok(tree.transform::<FieldTransform<T>>(self.from, self.to, date)?.apply_fixed([Vector3::ZERO; 3])),
+            Route::Orbit(orbit, start) => Ok(tree.orbit_place_at(&*tree.field_orbit(orbit, start)?, self.from, date, self.to)?.place),
+            Route::Plain => Err(tree.unknown(self.from)),
+        }
     }
+    fn position<T: Scalar>(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Triple<T>, FrameError> {
+        match self.way {
+            Route::Origin => Ok(tree.transform::<FieldStaticTransform<T>>(self.from, self.to, date)?.position_fixed(Vector3::ZERO)),
+            Route::Orbit(orbit, start) => tree.orbit_position_at(&*tree.field_orbit(orbit, start)?, self.from, date, self.to),
+            Route::Plain => Err(tree.unknown(self.from)),
+        }
+    }
+}
+
+/// At something that moves, with the axes of the parent.
+struct AtMover<'p>(Seen<'p>);
+
+impl<T: Scalar> FieldProvider<T> for AtMover<'_> {
+    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> { Ok((-self.0.place(tree, date)?).into()) }
     fn fixed(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, FrameError> {
-        let translation = -tree.transform::<FieldStaticTransform<T>>(self.frame, self.parent, date)?.position_fixed(Vector3::ZERO);
-        Ok(FieldStaticTransform { translation, ..FieldStaticTransform::IDENTITY })
+        Ok(FieldStaticTransform { translation: -self.0.position(tree, date)?, ..FieldStaticTransform::IDENTITY })
+    }
+}
+
+/// At something that moves, with the axes of a local orbital frame.
+struct WithMover<'p> { seen: Seen<'p>, axes: Lof, frame: Frame }
+
+impl<T: Scalar> FieldProvider<T> for WithMover<'_> {
+    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> {
+        self.axes.field_transform(&self.seen.place(tree, date)?).ok_or_else(|| tree.undefined(self.frame))
+    }
+}
+
+/// At a point of a body.
+struct AtPoint<'p> { shape: &'p Ellipsoid, point: &'p Geodetic, frame: Frame }
+
+impl<T: Scalar> FieldProvider<T> for AtPoint<'_> {
+    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> {
+        let FieldStaticTransform { translation, rotation } = self.fixed(tree, date)?;
+        Ok(FieldTransform { place: FieldPlace::new(translation, Triple::ZERO), turn: FieldTurn::still(rotation) })
+    }
+    fn fixed(&self, tree: &FieldTree<'_, T>, _: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, FrameError> {
+        self.shape.field_station(&FieldGeodetic::fixed(self.point)).ok_or_else(|| tree.undefined(self.frame))
     }
 }
 
@@ -140,6 +190,8 @@ pub struct FieldTree<'t, T> {
     given: HashMap<Frame, Box<dyn FieldProvider<T> + 't>>,
     /// By the address of the provider, which stays where it is as long as the tree is borrowed.
     tables: RefCell<HashMap<*const (), Rc<RefCell<Table<T>>>>>,
+    /// The orbits that frames follow, by where the plain one is.
+    orbits: RefCell<HashMap<*const Orbit, Option<Rc<FieldOrbit<T>>>>>,
     peers: RefCell<HashMap<Frame, FieldKept<T>>>,
 }
 
@@ -166,7 +218,7 @@ impl<'t, T: Scalar> At<'t, T> {
 }
 
 impl<'t, T: Scalar> FieldTree<'t, T> {
-    pub fn new(tree: &'t Tree<'_>) -> Self { Self { tree, given: HashMap::new(), tables: RefCell::default(), peers: RefCell::default() } }
+    pub fn new(tree: &'t Tree<'_>) -> Self { Self { tree, given: HashMap::new(), tables: RefCell::default(), orbits: RefCell::default(), peers: RefCell::default() } }
 
     /// The frames themselves.
     pub fn plain(&self) -> &'t Tree<'t> { self.tree }
@@ -206,7 +258,11 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     /// Puts changes together; the first error on the way counts.
     fn compose<L: FieldLevel<T>>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> Result<L, FrameError>) -> Result<L, FrameError> {
         let error = OnceCell::new();
-        let change = between(from, to, |f| self.tree.parent(f), |f| step(f).unwrap_or_else(|e| { let _ = error.set(e); L::IDENTITY }));
+        let change = between(from, to, |f| self.tree.parent(f), |f| {
+            // Orekit stops at the first error, so that the tables of the frames after it stay as they are
+            if error.get().is_some() { return L::IDENTITY; }
+            step(f).unwrap_or_else(|e| { let _ = error.set(e); L::IDENTITY })
+        });
         error.into_inner().map_or(Ok(change), Err)
     }
 
@@ -223,6 +279,11 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     fn body<L: FieldLevel<T>>(&self, ephemeris: &Ephemeris, body: BodyFrame, frame: Frame, m: &FieldMoment<T>) -> Result<L, FrameError> { L::body(ephemeris, body, m).ok_or_else(|| self.undefined(frame)) }
 
+    /// An orbit that frames follow, made for these numbers once.
+    fn field_orbit(&self, orbit: &'t Orbit, start: Epoch) -> Result<Rc<FieldOrbit<T>>, FrameError> {
+        self.orbits.borrow_mut().entry(std::ptr::from_ref(orbit)).or_insert_with(|| FieldOrbit::fixed(orbit, start).map(Rc::new)).clone().ok_or(FrameError::NoOrbit)
+    }
+
     fn undefined(&self, frame: Frame) -> FrameError { FrameError::Undefined(self.tree.name(frame).into()) }
 
     fn unknown(&self, frame: Frame) -> FrameError { FrameError::NoDerivatives(self.tree.name(frame).into()) }
@@ -232,9 +293,11 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
         match provider.kind() {
             Kind::Plain => Err(self.unknown(frame)),
             Kind::Like(other) => self.step(other, date),
-            Kind::Centered { parent, frame: from, way: Route::Origin } => L::given(&AtOrigin { parent, frame: from }, self, date),
-            Kind::Centered { .. } => Err(self.unknown(frame)),
+            Kind::Centered { way: Route::Plain, .. } | Kind::Local { way: Route::Plain, .. } => Err(self.unknown(frame)),
+            Kind::Local { parent, axes, frame: from, way } => L::given(&WithMover { seen: Seen { from, way, to: parent }, axes, frame }, self, date),
+            Kind::Centered { parent, frame: from, way } => L::given(&AtMover(Seen { from, way, to: parent }), self, date),
             Kind::Turned { parent, axes } => L::given(&TurnedLike { parent, axes }, self, date),
+            Kind::Standing(shape, point) => L::given(&AtPoint { shape, point, frame }, self, date),
             Kind::Body(ephemeris, body) => self.body(ephemeris, body, frame, &FieldMoment::new(*date)),
             Kind::Barycenter(ephemeris, primary, secondary) => ephemeris.field_barycenter(primary, secondary, date).map(L::cut).ok_or_else(|| self.undefined(frame)),
             Kind::Interpolated(raw, like) => self.tabulated(provider, raw, frame, date, || Table::Interpolated(FieldInterpolating::like(&like.lock().unwrap_or_else(PoisonError::into_inner)))),

@@ -98,6 +98,8 @@ public final class FieldTransformParity {
         double[] x = coordinates.numbers(kind, NUMBERS, i % 3 == 0 ? 1 : i % 3 == 1 ? 1e-2 : 1e7, i % 4 != 0);
         turn(kind, x, 0, i); turn(kind, x, CHANGE, i / 7);
         if (i % 5 == 0) coordinates.special(kind, x, 2 * CHANGE, 2 * CHANGE + 3);
+        // accelerations of zero with both signs, in the translation and in the coordinates
+        if (i % 13 == 0) for (int k = 6; k < 9; k++) { x[k * kind.size] = c.random.nextBoolean() ? 0.0 : -0.0; x[(2 * CHANGE + k) * kind.size] = c.random.nextBoolean() ? 0.0 : -0.0; }
         return x;
     }
 
