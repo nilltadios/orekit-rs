@@ -72,12 +72,12 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
   [[ $test == SeveralEstimation ]] && cases=12
-  # nothing looked for of the last satellite, one that starts later than the others, a parameter that two satellites of a measurement share, many unknowns, and nine satellites
-  [[ $test == SeveralEstimation && $2 == *"own > 0"* ]] && cases="400 38"
-  [[ $test == SeveralEstimation && $2 == *"sought[0].start"* ]] && cases="400 398"
-  [[ $test == SeveralEstimation && $2 =~ row\[p.column\]|pictures\[k\] ]] && cases="400 31"
-  [[ $test == SeveralEstimation && $2 == *"transposed(covariance)"* ]] && cases="400 43"
-  [[ $test == SeveralEstimation && $2 == *"if self.in_blocks"* ]] && cases="400 48"
+  # kinds of cases that are rare, which the comparison looks for
+  [[ $test == SeveralEstimation && $2 == *"own > 0"* ]] && cases="400 idle"
+  [[ $test == SeveralEstimation && $2 == *"sought[0].start"* ]] && cases="400 later"
+  [[ $test == SeveralEstimation && $2 =~ row\[p.column\]|pictures\[k\] ]] && cases="400 shared"
+  [[ $test == SeveralEstimation && $2 == *"transposed(covariance)"* ]] && cases="400 many"
+  [[ $test == SeveralEstimation && $2 == *"if self.in_blocks"* ]] && cases="400 nine"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
@@ -4126,7 +4126,7 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
-CASES=
+unset CASES
 m=src/estimation/several.rs
 try SeveralEstimation $m "names.iter().filter(|n| *n < name)" "names.iter().take_while(|n| *n != name)"
 try SeveralEstimation $m "Place { value: orbits + names.iter().take_while(|n| *n != name)" "Place { value: orbits + names.iter().filter(|n| *n < name)"

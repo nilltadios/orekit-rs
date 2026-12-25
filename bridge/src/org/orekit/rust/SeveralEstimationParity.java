@@ -242,6 +242,36 @@ public final class SeveralEstimationParity {
         int filtered(boolean unscented) { return Math.min(unscented ? 6 : 15, groups.size()); }
     }
 
+    /** Kinds of cases that are rare, by which {@code tools/check-small-errors.sh} chooses some, whatever their numbers are. */
+    enum Kind {
+        /** Of the last satellite nothing is looked for, but its errors are also about the numbers of the observations. */
+        IDLE { @Override boolean has(Case c) { return c.others.length > 0 && c.separate == null && c.crafts.getLast().own() == 0; } },
+        /** The first satellite starts nearer to one end of the measurements, the last one nearer to the other. */
+        LATER { @Override boolean has(Case c) {
+            List<AbsoluteDate> dates = c.groups.stream().map(g -> g.parts.getFirst().date()).sorted().toList();
+            var forward = c.crafts.stream().map(x -> Math.abs(x.guess.getDate().durationFrom(dates.getFirst())) <= Math.abs(x.guess.getDate().durationFrom(dates.getLast()))).toList();
+            return forward.getFirst() != forward.getLast();
+        } },
+        /** Two satellites of a measurement look for the same parameter, one part is about both and another one about the first only. */
+        SHARED { @Override boolean has(Case c) {
+            boolean both = false, first = false;
+            for (Group g : c.groups.subList(0, c.filtered(false))) {
+                var all = g.satellites();
+                for (int a = 0; a < all.size(); a++) for (int b = a + 1; b < all.size(); b++) {
+                    int one = all.get(a), other = all.get(b);
+                    if (Collections.disjoint(c.crafts.get(one).parameters().keySet(), c.crafts.get(other).parameters().keySet())) continue;
+                    for (Part p : g.parts) if (Arrays.stream(p.satellites()).anyMatch(k -> k == one)) if (Arrays.stream(p.satellites()).anyMatch(k -> k == other)) both = true; else first = true;
+                }
+            }
+            return both && first;
+        } },
+        /** So many unknowns that Hipparchus sums them up in two pieces. */
+        MANY { @Override boolean has(Case c) { return RustEstimation.names(c.satellites()).size() + c.others.length > 52 && c.crafts.size() < 9; } },
+        NINE { @Override boolean has(Case c) { return c.crafts.size() == 9; } };
+
+        abstract boolean has(Case c);
+    }
+
     static Vector3D box(SplittableRandom r) { return new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5); }
 
     static Outlier outlier(SplittableRandom r, int i) { return r.nextInt(i % 5 == 0 ? 3 : 15) > 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()); }
@@ -599,7 +629,9 @@ public final class SeveralEstimationParity {
     }
 
     public static void main(String[] args) throws Throwable {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 24, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
+        // how many cases, and perhaps which one of them, or that only the first three of some kind are wanted
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 24, only = args.length > 1 && args[1].matches("\\d+") ? Integer.parseInt(args[1]) : -1;
+        Kind kind = args.length > 1 && only < 0 ? Kind.valueOf(args[1].toUpperCase(Locale.ROOT)) : null;
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
@@ -617,15 +649,22 @@ public final class SeveralEstimationParity {
                 scenes.add(new Scene(name, earth, field, mu, new RustPropagation.Settings(degree == 0 ? null : new RustGravity(field, start), planets, light ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), light, null, 4, mu,
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1)));
             }
-            var results = (only < 0 ? IntStream.range(0, n) : IntStream.of(only)).parallel().mapToObj(i -> {
+            IntFunction<Case> made = i -> {
                 // some orbits come too close to the Earth to be followed
                 for (int seed = 0; ; seed++) {
-                    Case c;
-                    try { c = make(new SplittableRandom(1000L * i + seed), i, start, earth, scenes); } catch (OrekitException e) { continue; }
-                    if (c == null) continue;
-                    if (only >= 0) c.show();
-                    return compared(ctx, c, i);
+                    try {
+                        Case c = make(new SplittableRandom(1000L * i + seed), i, start, earth, scenes);
+                        if (c != null) return c;
+                    } catch (OrekitException e) { }
                 }
+            };
+            int[] numbers = only < 0 ? IntStream.range(0, n).toArray() : new int[] {only};
+            if (kind != null) numbers = IntStream.range(0, n).parallel().filter(i -> kind.has(made.apply(i))).limit(3).toArray();
+            if (numbers.length == 0) throw new IllegalArgumentException("no such case");
+            var results = Arrays.stream(numbers).parallel().mapToObj(i -> {
+                Case c = made.apply(i);
+                if (only >= 0) c.show();
+                return compared(ctx, c, i);
             }).toList();
             long[][] sum = new long[4][4];
             int iterations = 0;
