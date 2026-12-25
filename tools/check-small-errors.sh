@@ -124,7 +124,7 @@ try() { # test, file, text to replace (must occur once), new text
   # a second body in front of the first one that already hides part of the Sun, seen from another frame
   [[ $test == FreeForce && $3 =~ \&to|body\.into ]] && cases="400 4 sunlight-with-other-bodies"
   # or a body that is touched only between the points of a step
-  [[ $test == FreeForce && $2 =~ work\.inside ]] && cases="100 0 sunlight-with-other-bodies"
+  [[ $test == FreeForce && $2 =~ work\.inside|motion\.lost ]] && cases="100 0 sunlight-with-other-bodies"
   # a start exactly on a node that switches an engine
   [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
   # a first trial step that ends inside the Earth, and a point of an arc at which the satellite moves straight away from the centre
@@ -135,12 +135,13 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreeEvent && $2 =~ frozen ]] && cases="1600 0 field-of-view,footprint"
   [[ $test == FreePartials ]] && cases=480
   # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
-  [[ $test == FreePartials && ($2 =~ burn\.own\ \&\& || $2 =~ p\.y\ ==) ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && $2 =~ burn\.own\ \&\& ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
   # a plane to stop at beside the edge of a shadow
   [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
+  [[ $test == FreePartials && $2 =~ p\.y\ == ]] && cases="160 0 above-a-pole"
   # attitudes along the equator of a body
   [[ $test == FreePartials && $2 =~ if\ moving ]] && cases="480 1"
-  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
+  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 behind-the-Moon"
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
   [[ $test == OtherTides ]] && cases=100
@@ -786,7 +787,7 @@ m=src/propagation/partials/forces.rs
 try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
 try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
 m=src/propagation/partials/forces.rs
-try ForcePartials $m "whole: parameters.contains(&Parameter::Epoch)," "whole: true,"
+try ForcePartials $m "whole: parameters.contains(&Parameter::Epoch)" "whole: true"
 try ForcePartials $m "(1.0 / mass) * light.area * light.reflection" "(1.0 / mass) * (light.area * light.reflection)"
 m=src/propagation/partials/pointing.rs
 try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
@@ -1187,8 +1188,8 @@ m=src/propagation/maneuvers.rs
 try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
 try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
 try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
-try FreeManeuver src/propagation/free.rs "steps, &wanted, |i, y, _| output(i, y));
-    if motion.lost() { return Err(Failure::Singular); }" "steps, &wanted, |i, y, _| output(i, y));"
+try FreeForce src/propagation/free.rs "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
+    if motion.lost() { return Err(Failure::Singular); }" "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));"
 try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event.max(2) - 2 }"
 m=src/forces/light.rs
 try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
@@ -1254,7 +1255,7 @@ m=src/ffi/free.rs
 try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: None, more: more.first(), ..Forces::default() }"
 try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
 m=src/forces/partials/light.rs
-try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" ""
+try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" "if seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }"
 try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""
 try FreePartials $m "if around_sun(x.at, sun) {" "if false {"
 try FreePartials src/forces/light.rs "if T::VARIES { return Transform::IDENTITY; }" ""
