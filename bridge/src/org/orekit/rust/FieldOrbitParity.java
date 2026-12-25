@@ -18,11 +18,14 @@ public final class FieldOrbitParity {
 
     public static void main(String[] args) {
         int n = args.length > 0 ? 10 * Integer.parseInt(args[0]) : 2_000;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("coordinates");
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("coordinates", "orbits");
         FieldOrbitParity p = new FieldOrbitParity();
         FieldCoordinateCases coordinates = new FieldCoordinateCases(p);
         if (parts.contains("coordinates")) for (FieldKind<?> kind : kinds()) coordinates.compare(kind, n);
-        if (args.length == 0) for (FieldKind<?> kind : kinds()) coordinates.speed(kind);
+        FieldOrbitCases orbits = new FieldOrbitCases(p);
+        // an orbit gives twice as many numbers and costs much more
+        if (parts.contains("orbits")) for (FieldKind<?> kind : kinds()) orbits.compare(kind, n / 4);
+        if (args.length == 0) for (FieldKind<?> kind : kinds()) { coordinates.speed(kind); orbits.speed(kind); }
         p.c.finish();
     }
 }

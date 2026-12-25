@@ -4,6 +4,7 @@
 pub mod elliptic;
 pub(crate) mod exact;
 pub mod fast;
+pub mod field_lu;
 pub mod field_rotation;
 pub mod field_vector;
 pub mod eigen;
@@ -18,6 +19,7 @@ pub(crate) mod quaternion;
 pub mod polynomial;
 pub mod roots;
 pub mod rotation;
+pub mod plain;
 pub mod scalar;
 pub mod special;
 pub(crate) mod second;

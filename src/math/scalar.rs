@@ -13,6 +13,7 @@
 //! Each rounds as its own class does, so the same formula has other last bits in the derivatives of each.
 use super::fast;
 use super::gradient::{Gradient, Real, Triple};
+use super::plain::Plain;
 use super::vector::{sum_of_products, Vector3};
 use crate::frames::dual::{exponent, Timed};
 use crate::lof::Number;
@@ -82,6 +83,12 @@ pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Sel
     fn sum<const ARRAYS: bool>(pairs: &[(Self, Self)]) -> Self;
     /// The same with constant weights.
     fn weighted<const ARRAYS: bool>(pairs: &[(f64, Self)]) -> Self;
+
+    /// The parts of a [`Derivative1`] or [`Derivative2`] that stands for a `FieldUnivariateDerivative1` or `2` of these numbers. Only plain ones are others there:
+    /// `Derivative1<f64>` is `UnivariateDerivative1`, which rounds some functions in another way than `FieldUnivariateDerivative1<Binary64>`.
+    type Part: Scalar;
+    fn part(self) -> Self::Part;
+    fn whole(part: Self::Part) -> Self;
 }
 
 /// `FastMath.IEEEremainder`, which is not that of the standard where the quotient is large.
@@ -142,11 +149,22 @@ impl Scalar for f64 {
     fn to_radians(self) -> Self { fast::to_radians(self) }
     #[inline(always)] fn sum<const ARRAYS: bool>(pairs: &[(Self, Self)]) -> Self { sum_of_products::<ARRAYS>(pairs.len(), |i| pairs[i]) }
     #[inline(always)] fn weighted<const ARRAYS: bool>(pairs: &[(f64, Self)]) -> Self { Self::sum::<ARRAYS>(pairs) }
+    type Part = Plain;
+    #[inline(always)] fn part(self) -> Plain { Plain(self) }
+    #[inline(always)] fn whole(part: Plain) -> Self { part.0 }
 }
 
 impl<const N: usize> From<f64> for Gradient<N> { #[inline(always)] fn from(v: f64) -> Self { Self::constant(v) } }
 
+/// Numbers whose parts are of the same type.
+macro_rules! own_part { () => {
+    type Part = Self;
+    #[inline(always)] fn part(self) -> Self { self }
+    #[inline(always)] fn whole(part: Self) -> Self { part }
+}; }
+
 impl<const N: usize> Scalar for Gradient<N> {
+    own_part!();
     #[inline(always)] fn addendum(self) -> Self { Self { v: 0.0, ..self } }
     fn same(self, b: Self) -> bool { self.v == b.v && self.d.iter().zip(&b.d).all(|(&a, &b)| near(a, b)) }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.is_small(base, threshold) }
@@ -319,6 +337,7 @@ impl<T: Scalar> Real for Derivative1<T> {
 }
 
 impl<T: Scalar> Scalar for Derivative1<T> {
+    own_part!();
     fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
     scalar_by_parts!(v d);
     fn exp(self) -> Self { let e = self.v.exp(); self.compose(e, e) }
@@ -475,6 +494,7 @@ impl<T: Scalar> Real for Derivative2<T> {
 }
 
 impl<T: Scalar> Scalar for Derivative2<T> {
+    own_part!();
     fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
     scalar_by_parts!(v d dd);
     fn exp(self) -> Self { self.compose([self.v.exp(); 3]) }

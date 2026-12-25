@@ -1,0 +1,121 @@
+//! Orbits with derivatives, for the Java side.
+use super::fields::{for_kind, Numbers, Results, Row};
+use crate::ephemeris::Frame;
+use crate::orbits::field::{Element, FieldElements, FieldOrbit};
+use crate::orbits::{Anomaly, Orbit};
+use crate::propagation::Variables;
+use crate::time::{Epoch, FieldEpoch, TimeOffset};
+use std::slice;
+
+/// Numbers that are given for each item: elements and their rates, a place, other elements, two attractions of the central body, a time and what both dates are
+/// shifted by.
+const GIVEN: usize = 12 + 9 + 6 + 5;
+/// Numbers that say all about an orbit.
+const ORBIT: usize = 27;
+const RESULTS: usize = 13 * ORBIT + 6 + 2 * 20 + 2 * 3 + 5 + 6 * 36 + 9 + 3 + 3 * 6 + 14 + 6 * 6;
+/// What is chosen for each item: how the orbit is made, its set of elements, the kind of angle, another set and another kind.
+const CHOICES: usize = 5;
+
+/// How many numbers [`orekit_rs_field_orbits`] takes (0) and gives (1) for each item, and how many choices it takes (2).
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_field_orbit_count(what: i32) -> usize { [GIVEN, RESULTS, CHOICES][what as usize] }
+
+const KINDS: [Anomaly; 3] = [Anomaly::Mean, Anomaly::Eccentric, Anomaly::True];
+
+fn describe<T: Row>(orbit: Option<FieldOrbit<T>>, date: Epoch, r: &mut Results) {
+    let Some(orbit) = orbit else { return r.nothing::<T>(ORBIT) };
+    let kind = orbit.variables.angle().map_or(0, |kind| kind as i32);
+    let set = match orbit.variables { Variables::Cartesian => 0, Variables::Keplerian(_) => 1, Variables::Circular(_) => 2, Variables::Equinoctial(_) => 3 };
+    r.put(T::from(f64::from(set * 10 + kind)));
+    r.all(orbit.values);
+    r.all(orbit.rates);
+    r.put(T::from(f64::from(u8::from(orbit.forced))));
+    r.put(orbit.at.since_epoch(date));
+    match orbit.position() { Some(p) => r.vector(p), None => r.nothing::<T>(3) }
+    match orbit.place() { Some(p) => r.place(p), None => r.nothing::<T>(9) }
+}
+
+fn one<T: Row>(x: Option<T>, r: &mut Results) { match x { Some(x) => r.put(x), None => r.nothing::<T>(1) } }
+
+fn get_all<T: Row>(orbit: Option<&FieldOrbit<T>>, r: &mut Results) {
+    use Element::*;
+    for element in [SemiMajorAxis, Eccentricity, Inclination, Ex, Ey, Hx, Hy, Longitude(Anomaly::Mean), Longitude(Anomaly::Eccentric), Longitude(Anomaly::True)] {
+        one(orbit.and_then(|orbit| orbit.get(element)), r);
+        one(orbit.and_then(|orbit| orbit.rate(element)), r);
+    }
+}
+
+fn orbits<T: Row>(x: &mut Numbers, [date, other_date]: [Epoch; 2], exact: TimeOffset, choices: &[i32; CHOICES], seconds: f64, r: &mut Results) {
+    let (values, rates): ([T; 6], [T; 6]) = (x.some(), x.some());
+    let place = x.place();
+    let others: [T; 6] = x.some();
+    let [mu, gm, dt, shift, other_shift] = x.some();
+    let [way, set, angle, other_set, other_angle] = *choices;
+    let variables = Variables::from_ids(set, angle).expect("kind of elements");
+    let other_variables = Variables::from_ids(other_set, other_angle).expect("kind of elements");
+    let other_kind = KINDS[other_angle as usize];
+    let at = FieldEpoch::from(date).shifted_by(shift);
+    let elements = FieldElements { variables, values };
+    let made = match way {
+        0 => FieldOrbit::new(elements, at, mu),
+        1 => FieldOrbit::with_rates(elements, rates, at, mu),
+        2 => FieldOrbit::from_place(variables, place, at, mu),
+        3 => Orbit::with_rates(variables, elements.plain(), rates.map(T::value), mu.value()).and_then(|orbit| FieldOrbit::fixed(&orbit.convert(other_variables)?, date)),
+        _ => FieldOrbit::with_rates_as(elements, rates, other_kind, at, mu),
+    };
+    describe(made.clone(), date, r);
+    match FieldElements::from_place(variables, &place, mu) { Some(e) => r.all(e.values), None => r.nothing::<T>(6) }
+    let Some(orbit) = made else { return r.nothing::<T>(RESULTS - ORBIT - 6) };
+    get_all(Some(&orbit), r);
+    for kind in KINDS { one(orbit.angle(kind), r); one(orbit.angle_rate(kind), r); }
+    r.all([orbit.mean_motion(), orbit.mean_motion_slope(), orbit.period()]);
+    one(orbit.periapsis_radius(), r);
+    one(orbit.apoapsis_radius(), r);
+    for kind in KINDS {
+        for rows in [orbit.jacobian(kind), orbit.jacobian_by_elements(kind)] { match rows { Some(rows) => for row in rows { r.all(row); }, None => r.nothing::<T>(36) } }
+    }
+    for set in 0..4 { describe(orbit.convert(Variables::from_ids(set, 0).expect("kind of elements")), date, r); }
+    let cartesian = orbit.convert(Variables::Cartesian);
+    get_all(cartesian.as_ref(), r);
+    describe(cartesian.and_then(|orbit| orbit.convert(other_variables)), date, r);
+    for later in [orbit.shifted(seconds), orbit.shifted_by(dt), orbit.shifted_exact(exact)] { describe(later, date, r); }
+    let then = FieldEpoch::from(other_date).shifted_by(other_shift);
+    match orbit.place_at(&then) { Some(p) => r.place(p.place), None => r.nothing::<T>(9) }
+    match orbit.position_at(&then) { Some(p) => r.vector(p), None => r.nothing::<T>(3) }
+    describe(orbit.with_angle(other_kind), date, r);
+    describe(orbit.without_forces(), date, r);
+    let other = FieldOrbit::new(FieldElements { variables: other_variables, values: others }, at, mu);
+    describe(other.and_then(|other| orbit.near(&other, other_variables)), date, r);
+    for kind in KINDS {
+        let mut rates = others;
+        match orbit.add_kepler_rates(kind, gm, &mut rates) { Some(()) => r.all(rates), None => r.nothing::<T>(6) }
+    }
+    match orbit.plain() {
+        Some((date, plain)) => { r.all(plain.values.map(T::from)); r.all(plain.rates.map(T::from)); r.all([T::from(plain.mu), orbit.at.since_epoch(date)]); }
+        None => r.nothing::<T>(14),
+    }
+    describe(orbit.in_frame(&Frame::Gcrf, &Frame::Gcrf).ok(), date, r);
+    for kind in KINDS {
+        for wide in [variables, other_variables] {
+            match (FieldElements { variables: wide, values: others }).with_angle(kind) { Some(e) => r.all(e.values), None => r.nothing::<T>(6) }
+        }
+    }
+}
+
+/// What can be done with orbits, for `n` items that each have numbers, two dates and an exact time, choices and a time.
+/// # Safety
+/// The arrays must have as many items as said, with as many numbers in each as [`orekit_rs_field_orbit_count`] says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_field_orbits(kind: i32, n: usize, x: *const f64, dates: *const [[i64; 2]; 3], choices: *const [i32; CHOICES], seconds: *const f64, out: *mut f64) {
+    unsafe fn all<T: Row>(n: usize, x: *const f64, dates: *const [[i64; 2]; 3], choices: *const [i32; CHOICES], seconds: *const f64, out: *mut f64) {
+        let (given, results) = (GIVEN * T::SIZE, RESULTS * T::SIZE);
+        let (x, dates, choices, seconds) = unsafe { (slice::from_raw_parts(x, n * given), slice::from_raw_parts(dates, n), slice::from_raw_parts(choices, n), slice::from_raw_parts(seconds, n)) };
+        for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * results) }.chunks_exact_mut(results).enumerate() {
+            let [date, other, exact] = dates[i].map(|[seconds, attos]| TimeOffset { seconds, attos });
+            let mut r = Results(out);
+            orbits::<T>(&mut Numbers(&x[i * given..][..given]), [Epoch(date), Epoch(other)], exact, &choices[i], seconds[i], &mut r);
+            r.end();
+        }
+    }
+    unsafe { for_kind!(kind, all(n, x, dates, choices, seconds, out)) }
+}

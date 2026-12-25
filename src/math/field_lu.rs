@@ -1,0 +1,43 @@
+//! Systems of linear equations of numbers with derivatives, as Hipparchus' `FieldLUDecomposition`.
+use super::scalar::Scalar;
+use std::array::from_fn;
+
+/// A square matrix as the product of a lower and an upper triangular one, with its rows in another order.
+pub struct FieldLu<T, const N: usize> { factors: [[T; N]; N], rows: [usize; N] }
+
+impl<T: Scalar, const N: usize> FieldLu<T, N> {
+    /// `None` for a singular matrix.
+    pub fn new(mut m: [[T; N]; N]) -> Option<Self> {
+        let mut rows = from_fn(|i| i);
+        let reduce = |m: &mut [[T; N]; N], row: usize, column: usize, n: usize| for i in 0..n { m[row][column] = m[row][column] - m[row][i] * m[i][column]; };
+        for column in 0..N {
+            for row in 0..column { reduce(&mut m, row, column, row); }
+            let (mut largest, mut best) = (f64::NEG_INFINITY, column);
+            for row in column..N {
+                reduce(&mut m, row, column, column);
+                let size = m[row][column].value().abs();
+                if size > largest { (largest, best) = (size, row); }
+            }
+            if m[best][column].is_zero() { return None; }
+            m.swap(best, column);
+            rows.swap(best, column);
+            for row in column + 1..N { m[row][column] = m[row][column] / m[column][column]; }
+        }
+        Some(Self { factors: m, rows })
+    }
+
+    pub fn solve(&self, b: [T; N]) -> [T; N] {
+        let mut x = self.rows.map(|row| b[row]);
+        for column in 0..N { for i in column + 1..N { x[i] = x[i] - x[column] * self.factors[i][column]; } }
+        for column in (0..N).rev() {
+            x[column] = x[column] / self.factors[column][column];
+            for i in 0..column { x[i] = x[i] - x[column] * self.factors[i][column]; }
+        }
+        x
+    }
+
+    pub fn inverse(&self) -> [[T; N]; N] {
+        let columns: [[T; N]; N] = from_fn(|j| self.solve(from_fn(|i| if i == j { T::ONE } else { T::ZERO })));
+        from_fn(|i| from_fn(|j| columns[j][i]))
+    }
+}

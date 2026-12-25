@@ -110,8 +110,12 @@ impl<const N: usize> Timed for Timely<N> {
 }
 
 impl<const N: usize> Smooth for Timely<N> {
-    fn compose(self, v: f64, slope: f64) -> Self { Self(Smooth::compose(self.0, v, slope)) }
     fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
+    fn cbrt(self) -> Self { Self(Smooth::cbrt(self.0)) }
+    fn tanh(self) -> Self { Self(Smooth::tanh(self.0)) }
+    fn sinh_cosh(self) -> (Self, Self) { let (s, c) = Smooth::sinh_cosh(self.0); (Self(s), Self(c)) }
+    fn sinh(self) -> Self { Self(Smooth::sinh(self.0)) }
+    fn asinh(self) -> Self { Self(Smooth::asinh(self.0)) }
 }
 
 impl<const N: usize> Settling for Timely<N> {
