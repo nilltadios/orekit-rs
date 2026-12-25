@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F320
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F334
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -83,8 +83,8 @@ F299 to F303 are about messages of navigation satellites as parameters: the port
 F306 to F309 are about NeQuick: the port copies F306, F308 and F309, and gives NaN for F307.
 F310 to F319 are about orbit determination of several satellites, and with several measurements as one: the port copies F310, F313, F316 and F317, of F311 the zeros and of F312 the exchange, takes for F319 one of the two, finds the clock of F314, and has nothing like F315 and F318.
 F320 is about attitude laws in propagations with forces: the port copies it.
-NEW-1 to NEW-5 are about coordinates with derivatives and values that change at such dates: the port copies NEW-1 to NEW-3, and always gives the real last value (NEW-4) and number of values (NEW-5).
-NEW-6 to NEW-14 are about messages, ephemeris files and their frames: the port copies NEW-6 to NEW-8 and NEW-10, has the bits but not the new frames of NEW-9, refuses the files of NEW-11 and NEW-13, converts the trajectories of NEW-12, and has one sign for NEW-14.
+F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
+F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
 
 ## Affects results
 
@@ -1350,49 +1350,49 @@ only, end with "column index (6)". `BatchLSEstimator` instead looks for it with 
 **F319. The derivatives of a `MultiplexedMeasurement` can change from run to run.** `EstimatedMeasurement` keeps the derivatives by parameters in an `IdentityHashMap`, whose order depends on where objects are in memory. `MultiplexedMeasurement` goes through it, and drivers of the
 same name write to the same place. The two stations of a corrected turn-around range have different derivatives by the prime meridian (F279), and chance decides which one stays. With an ionospheric delay at 1 MHz, 1000 measurements made alike have two derivatives, 3.78e6 and 1.24e8 m/rad. The port takes that of the last station.
 
-**NEW-1. `TimeStampedFieldAngularCoordinates.shiftedBy` and `revert` lose the derivatives of the date.** For a date whose derivative by a parameter is 1, that of the turn shifted by 10 s or inverted is 0; `addOffset` keeps it.
+**F321. `TimeStampedFieldAngularCoordinates.shiftedBy` and `revert` lose the derivatives of the date.** For a date whose derivative by a parameter is 1, that of the turn shifted by 10 s or inverted is 0; `addOffset` keeps it.
 The constructor from a date and angular coordinates passes on `date.toAbsoluteDate()`. `TimeStampedFieldPVCoordinates` keeps the derivatives. The port copies this.
 
-**NEW-2. `FieldAngularCoordinates` from two pairs of directions ignores the tolerance where they are nearly parallel.** For two directions 1e-11 rad apart, an error of 1e-13 m/s in a velocity of 1e-3 m/s and a tolerance of 1e-9, `AngularCoordinates` gives the rate
+**F322. `FieldAngularCoordinates` from two pairs of directions ignores the tolerance where they are nearly parallel.** For two directions 1e-11 rad apart, an error of 1e-13 m/s in a velocity of 1e-3 m/s and a tolerance of 1e-9, `AngularCoordinates` gives the rate
 (0, 0, 0.001) rad/s, and `FieldAngularCoordinates` (-0.01, 0, 0.001). The first takes the second direction as redundant, since its matrix is singular within the tolerance; the second one decomposes the matrix without a tolerance. Its test for
 redundant directions also multiplies the first direction with itself (`v1.crossProduct(v1)`) and is always true. The port copies this.
 
-**NEW-3. A value given to `FieldTimeSpanMap.addValidBefore` can never be found if another change has the same date with other derivatives.** With a change at a date, a value before the same date holds a second earlier if both dates have the same derivatives. If they
+**F323. A value given to `FieldTimeSpanMap.addValidBefore` can never be found if another change has the same date with other derivatives.** With a change at a date, a value before the same date holds a second earlier if both dates have the same derivatives. If they
 differ, `get` still gives the old value: the new one holds from the date to the same date. `addValidAfter` works for both. The port copies this.
 
-**NEW-4. After `FieldTimeSpanMap.addValidBetween`, `getLastSpan` may not be the last one.** With a change at 100 s, and another value from 0 to 10 s, it gives the value from 0 to 10 s; `getLastTransition` and `getLastNonNullSpan` too. The limits for old
+**F324. After `FieldTimeSpanMap.addValidBetween`, `getLastSpan` may not be the last one.** With a change at 100 s, and another value from 0 to 10 s, it gives the value from 0 to 10 s; `getLastTransition` and `getLastNonNullSpan` too. The limits for old
 values start from it: with at most four spans and `EXPUNGE_LATEST`, one is left of five; the same changes made by `addValidAfter` leave four. `TimeSpanMap` has the right last span. The port always gives the last value and has no such limits.
 
-**NEW-5. `FieldTimeSpanMap.getSpansNumber` is wrong after a value for ever.** After `addValidBetween` from the infinite past to the infinite future in a map of three spans, there is one, but it still says 3. `TimeSpanMap` says 1. The port says 1.
+**F325. `FieldTimeSpanMap.getSpansNumber` is wrong after a value for ever.** After `addValidBetween` from the infinite past to the infinite future in a map of three spans, there is one, but it still says 3. `TimeSpanMap` says 1. The port says 1.
 
-**NEW-6. `getVelocity` of an ephemeris takes the frame of the first segment for that of all.** `AggregateBoundedPropagator` has no `getVelocity` of its own, and the one of `Propagator` converts the state, which is in the inertial frame of
+**F326. `getVelocity` of an ephemeris takes the frame of the first segment for that of all.** `AggregateBoundedPropagator` has no `getVelocity` of its own, and the one of `Propagator` converts the state, which is in the inertial frame of
 the segment used, from `getFrame()`, which is that of the first segment. For an OEM with one segment in EME2000 and one in TOD, the velocity in GCRF from the second one is wrong by 5.6 m/s; `getPVCoordinates` and `getPosition` are right. The
 port copies this.
 
-**NEW-7. `changeCovarianceFrame` takes the derivatives of elements from an orbit in another frame.** A covariance of orbital elements in one inertial frame is made Cartesian with the derivatives of the orbit in its own frame, and only then turned. If
+**F327. `changeCovarianceFrame` takes the derivatives of elements from an orbit in another frame.** A covariance of orbital elements in one inertial frame is made Cartesian with the derivatives of the orbit in its own frame, and only then turned. If
 the two frames differ, so do the elements. An uncertain node of 1e-3 rad in a frame turned by 0.5 rad gives 1114, 3174 and 1734 m along the axes of EME2000 with an orbit in EME2000, and 1241, 2425 and 1236 m with the same orbit in the
 turned frame. The port copies this.
 
-**NEW-8. `CenterName.guessCenter` gives "ITRF-2014" as the center of ITRF 2014.** It knows the frames of `FramesFactory` by `FactoryManagedFrame`, but those of a given realization are a `VersionedITRF`, whose name up to the first "/" is then taken for
+**F328. `CenterName.guessCenter` gives "ITRF-2014" as the center of ITRF 2014.** It knows the frames of `FramesFactory` by `FactoryManagedFrame`, but those of a given realization are a `VersionedITRF`, whose name up to the first "/" is then taken for
 the center. The port copies this.
 
-**NEW-9. A frame around another center is a new one each time it is asked for.** `getFrame` of the metadata of a message makes a new `ModifiedFrame`, so that it is never equal to the one before, and changes between the two round: a point 7000 km from
+**F329. A frame around another center is a new one each time it is asked for.** `getFrame` of the metadata of a message makes a new `ModifiedFrame`, so that it is never equal to the one before, and changes between the two round: a point 7000 km from
 Mars moves by 7e-9 m. Orbits and positions of an ephemeris go through two such frames. `Names` gives the same frame for the same names, and a second one where Orekit goes through two, so that the results have the same bits.
 
-**NEW-10. An OCM with the clock of a satellite is written with other times than it is read.** In the time system SCLK, a date given as a number is what the clock shows (`SatelliteClockScale.dateAtCount`), but `AbstractGenerator` writes the seconds from
+**F330. An OCM with the clock of a satellite is written with other times than it is read.** In the time system SCLK, a date given as a number is what the clock shows (`SatelliteClockScale.dateAtCount`), but `AbstractGenerator` writes the seconds from
 `EPOCH_TZERO`. A state at which a clock that was 1000 s ahead shows 1060 is written with 60, which is 1000 s earlier when read again. With `TIME_RELATIVE` of a manoeuvre it is the other way round: 60 is read as 60 s after `EPOCH_TZERO`,
 and written as what the clock shows, 1060. The port copies both.
 
-**NEW-11. Orekit cannot read OCM and ACM in MET, MRT or SCLK that it has written itself.** The clock is made when `TIME_SYSTEM` is read and needs `EPOCH_TZERO`, which the writers put behind it. The reader ends in a `NullPointerException`; a file with
+**F331. Orekit cannot read OCM and ACM in MET, MRT or SCLK that it has written itself.** The clock is made when `TIME_SYSTEM` is read and needs `EPOCH_TZERO`, which the writers put behind it. The reader ends in a `NullPointerException`; a file with
 `EPOCH_TZERO` first can be read. The port refuses such files too.
 
-**NEW-12. Geodetic trajectories of an OCM lose their ellipsoid if another kind comes last.** At the end of the file, `OcmParser.finalizeData` makes all trajectories again, all with the ellipsoid that the last one needs. If that has elements
+**F332. Geodetic trajectories of an OCM lose their ellipsoid if another kind comes last.** At the end of the file, `OcmParser.finalizeData` makes all trajectories again, all with the ellipsoid that the last one needs. If that has elements
 other than GEODETIC, there is none, and the states of geodetic trajectories before it end in a `NullPointerException`. The same trajectories in another order can be converted. The port converts both.
 
-**NEW-13. An AEM segment with an end of data but no start gets the attitudes of the one before.** `AemParser` makes the block for the attitudes at `DATA_START`, and does not forget it at `DATA_STOP`. If the next segment has metadata and `DATA_STOP`
+**F333. An AEM segment with an end of data but no start gets the attitudes of the one before.** `AemParser` makes the block for the attitudes at `DATA_START`, and does not forget it at `DATA_STOP`. If the next segment has metadata and `DATA_STOP`
 alone, both share the first block, and the second one has attitudes at dates outside of its own span. No error tells of it. The port refuses such a file.
 
-**NEW-14. The sign of an angle changes while a program runs.** For a rotation that is NaN, `Rotation.getAngles` with three different axes gives 0, ±90° and NaN, and takes the sign from that of a NaN. This depends on whether Java has compiled the code yet: one and the
+**F334. The sign of an angle changes while a program runs.** For a rotation that is NaN, `Rotation.getAngles` with three different axes gives 0, ±90° and NaN, and takes the sign from that of a NaN. This depends on whether Java has compiled the code yet: one and the
 same rotation has +90° in the first 1,365 calls and -90° after them (the number differs between runs). So the same AEM with Euler angles, one of them NaN, is written in two ways. The port always writes +90°, as Java does without its compiler.
 
 ## Wasted work (seen in the source, not timed separately)

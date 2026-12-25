@@ -562,7 +562,7 @@ public final class CcsdsParity {
         return String.join("", outcomes);
     }
 
-    /** The second angle of an attitude that is NaN, between 0 and NaN: Java's compiler decides its sign (NEW-14), its interpreter always gives a positive one. */
+    /** The second angle of an attitude that is NaN, between 0 and NaN: Java's compiler decides its sign (F334), its interpreter always gives a positive one. */
     private static final Pattern EITHER_SIGN = Pattern.compile("([ >]0\\.0(?: |</\\w+>\\s*<[^>]*>))-(90\\.0(?: |</\\w+>\\s*<[^>]*>)NaN)");
     private static final boolean INTERPRETED = System.getProperty("java.vm.info").contains("interpreted");
     static long eitherSign;

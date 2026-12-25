@@ -4441,26 +4441,26 @@ public final class UpstreamFindings {
         var spin = new org.orekit.utils.FieldAngularCoordinates<>(field, new org.orekit.utils.AngularCoordinates(Rotation.IDENTITY, Vector3D.PLUS_K));
         var turn = new org.orekit.utils.TimeStampedFieldAngularCoordinates<>(date, spin.getRotation(), spin.getRotationRate(), spin.getRotationAcceleration());
         java.util.function.Function<FieldAbsoluteDate<org.hipparchus.analysis.differentiation.Gradient>, Double> slope = d -> d.durationFrom(AbsoluteDate.J2000_EPOCH).getPartialDerivative(0);
-        System.out.println("NEW-1 derivative of the date of angular coordinates by a parameter: " + slope.apply(turn.getDate()) + "; after addOffset " + slope.apply(turn.addOffset(spin).getDate())
+        System.out.println("F321 derivative of the date of angular coordinates by a parameter: " + slope.apply(turn.getDate()) + "; after addOffset " + slope.apply(turn.addOffset(spin).getDate())
             + ", shiftedBy(10) " + slope.apply(turn.shiftedBy(10.0).getDate()) + ", revert " + slope.apply(turn.revert().getDate()));
         // two directions that are parallel but for 1e-11 rad, seen in a frame that turns by 1e-3 rad/s; velocities with an error of 1e-13 m/s
         PVCoordinates u1 = new PVCoordinates(Vector3D.PLUS_I, Vector3D.ZERO), u2 = new PVCoordinates(new Vector3D(1, 1e-11, 0), Vector3D.ZERO);
         PVCoordinates v1 = new PVCoordinates(Vector3D.PLUS_I, new Vector3D(0, -1e-3, 0), new Vector3D(-1e-6, 0, 0)), v2 = new PVCoordinates(new Vector3D(1, 1e-11, 0), new Vector3D(1e-14, -1e-3, 1e-13), new Vector3D(-1e-6, -1e-17, 0));
-        System.out.println("NEW-2 rate from two nearly parallel directions, tolerance 1e-9: AngularCoordinates " + new org.orekit.utils.AngularCoordinates(u1, u2, v1, v2, 1e-9).getRotationRate());
+        System.out.println("F322 rate from two nearly parallel directions, tolerance 1e-9: AngularCoordinates " + new org.orekit.utils.AngularCoordinates(u1, u2, v1, v2, 1e-9).getRotationRate());
         java.util.function.Function<PVCoordinates, org.orekit.utils.FieldPVCoordinates<org.hipparchus.analysis.differentiation.Gradient>> with = pv -> new org.orekit.utils.FieldPVCoordinates<>(field, pv);
-        try { System.out.println("NEW-2 the same with FieldAngularCoordinates " + new org.orekit.utils.FieldAngularCoordinates<>(with.apply(u1), with.apply(u2), with.apply(v1), with.apply(v2), 1e-9).getRotationRate().toVector3D()); }
-        catch (org.hipparchus.exception.MathRuntimeException e) { System.out.println("NEW-2 the same with FieldAngularCoordinates: " + e.getMessage()); }
+        try { System.out.println("F322 the same with FieldAngularCoordinates " + new org.orekit.utils.FieldAngularCoordinates<>(with.apply(u1), with.apply(u2), with.apply(v1), with.apply(v2), 1e-9).getRotationRate().toVector3D()); }
+        catch (org.hipparchus.exception.MathRuntimeException e) { System.out.println("F322 the same with FieldAngularCoordinates: " + e.getMessage()); }
         for (boolean same : new boolean[] {true, false}) {
             var map = new org.orekit.utils.FieldTimeSpanMap<>("first", field);
             map.addValidAfter("later", new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH), false);
             map.addValidBefore("before", same ? new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH) : date, false);
-            System.out.println("NEW-3 addValidBefore at the date of a change, " + (same ? "the same" : "other") + " derivatives: a second before it holds \"" + map.get(date.shiftedBy(-1.0)) + "\"");
+            System.out.println("F323 addValidBefore at the date of a change, " + (same ? "the same" : "other") + " derivatives: a second before it holds \"" + map.get(date.shiftedBy(-1.0)) + "\"");
         }
         var start = new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH);
         var last = new org.orekit.utils.FieldTimeSpanMap<>("a", field);
         last.addValidAfter("b", start.shiftedBy(100.0), false);
         last.addValidBetween("c", start, start.shiftedBy(10.0));
-        System.out.println("NEW-4 a change 10 s long before the last one of a FieldTimeSpanMap: getLastSpan gives \"" + last.getLastSpan().getData() + "\", which ends " + last.getLastSpan().getEnd().durationFrom(start).getReal()
+        System.out.println("F324 a change 10 s long before the last one of a FieldTimeSpanMap: getLastSpan gives \"" + last.getLastSpan().getData() + "\", which ends " + last.getLastSpan().getEnd().durationFrom(start).getReal()
             + " s after its start; the last one is \"" + last.get(FieldAbsoluteDate.getFutureInfinity(field)) + "\"");
         // the limits for old values count from it
         for (boolean between : new boolean[] {true, false}) {
@@ -4472,16 +4472,16 @@ public final class UpstreamFindings {
             else { limited.addValidAfter("d", start, false); limited.addValidAfter("a", start.shiftedBy(10.0), false); }
             StringBuilder left = new StringBuilder();
             for (var span = limited.getFirstSpan(); span != null; span = span.next()) left.append(span.getData());
-            System.out.println("NEW-4 with at most four spans, without the latest ones, after " + (between ? "addValidBetween: " : "the same change by addValidAfter: ") + left);
+            System.out.println("F324 with at most four spans, without the latest ones, after " + (between ? "addValidBetween: " : "the same change by addValidAfter: ") + left);
         }
         var map = new org.orekit.utils.FieldTimeSpanMap<>("a", field);
         map.addValidAfter("b", start, false);
         map.addValidAfter("c", start.shiftedBy(1.0), false);
         map.addValidBetween("d", FieldAbsoluteDate.getPastInfinity(field), FieldAbsoluteDate.getFutureInfinity(field));
-        System.out.println("NEW-5 one value for ever in a FieldTimeSpanMap that had three: getSpansNumber " + map.getSpansNumber() + ", another one after the first " + map.getFirstSpan().next());
+        System.out.println("F325 one value for ever in a FieldTimeSpanMap that had three: getSpansNumber " + map.getSpansNumber() + ", another one after the first " + map.getFirstSpan().next());
     }
 
-    /** NEW-6 to NEW-9: ephemerides whose segments have several frames, covariances of elements in another frame than the orbit, and centers of frames. */
+    /** F326 to F329: ephemerides whose segments have several frames, covariances of elements in another frame than the orbit, and centers of frames. */
     static void framesOfMessages() {
         StringBuilder s = new StringBuilder("CCSDS_OEM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n");
         String[][] segments = {{"EARTH", "EME2000"}, {"EARTH", "TOD"}, {"MARS", "TOD"}};
@@ -4495,7 +4495,7 @@ public final class UpstreamFindings {
         Frame gcrf = FramesFactory.getGCRF();
         for (int i = 0; i < 2; i++) {
             AbsoluteDate t = oem.getSegments().get(i).getStart().shiftedBy(600);
-            System.out.println("NEW-6 velocity in GCRF from segment " + (i + 1) + " in " + segments[i][1] + ": getVelocity differs from getPVCoordinates by "
+            System.out.println("F326 velocity in GCRF from segment " + (i + 1) + " in " + segments[i][1] + ": getVelocity differs from getPVCoordinates by "
                 + Vector3D.distance(satellite.getVelocity(t, gcrf), satellite.getPVCoordinates(t, gcrf).getVelocity()) + " m/s");
         }
 
@@ -4510,19 +4510,19 @@ public final class UpstreamFindings {
         // the same with the orbit in the frame of the covariance
         var given = elements.changeCovarianceFrame(orbit, eme).changeCovarianceType(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
         var right = elements.changeCovarianceFrame(orbit.inFrame(turned), eme).changeCovarianceType(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
-        System.out.println("NEW-7 deviations of the position from a covariance of elements in a turned frame, with the orbit in EME2000: " + deviations(given.getMatrix()) + ", with it in the turned frame: " + deviations(right.getMatrix()));
+        System.out.println("F327 deviations of the position from a covariance of elements in a turned frame, with the orbit in EME2000: " + deviations(given.getMatrix()) + ", with it in the turned frame: " + deviations(right.getMatrix()));
 
         for (Frame f : List.of(FramesFactory.getITRF(IERSConventions.IERS_2010, true), FramesFactory.getITRF(ITRFVersion.ITRF_2014, IERSConventions.IERS_2010, true)))
-            System.out.println("NEW-8 center of " + f + ": " + org.orekit.files.ccsds.definitions.CenterName.guessCenter(f));
+            System.out.println("F328 center of " + f + ": " + org.orekit.files.ccsds.definitions.CenterName.guessCenter(f));
 
         var mars = oem.getSegments().get(2);
         AbsoluteDate t = mars.getStart();
         Vector3D p = mars.getCoordinates().getFirst().getPosition();
-        System.out.println("NEW-9 frame around Mars is the same when asked for again: " + (mars.getFrame() == mars.getFrame()) + "; a point in the one, seen from the other, is moved by "
+        System.out.println("F329 frame around Mars is the same when asked for again: " + (mars.getFrame() == mars.getFrame()) + "; a point in the one, seen from the other, is moved by "
             + Vector3D.distance(p, mars.getFrame().getStaticTransformTo(mars.getFrame(), t).transformPosition(p)) + " m");
     }
 
-    /** NEW-10 and NEW-11: messages whose dates are those of the clock of a satellite, or count from an event. */
+    /** F330 and F331: messages whose dates are those of the clock of a satellite, or count from an event. */
     static void clockOfASatellite() {
         String ocm = "CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nEPOCH_TZERO = 2021-01-01T00:00:00\nTIME_SYSTEM = SCLK\nSCLK_OFFSET_AT_EPOCH = 1000\nSCLK_SEC_PER_SI_SEC = 1\nMETA_STOP\n"
             + "TRAJ_START\nTRAJ_TYPE = CARTPV\n1060 7000 0 0 0 7 0\n1120 7000 420 0 0 7 0\nTRAJ_STOP\nMAN_START\nMAN_ID = M\nMAN_DEVICE_ID = T\nMAN_COMPOSITION = TIME_RELATIVE,DV_X,DV_Y,DV_Z\nMAN_UNITS = [km/s,km/s,km/s]\n60 0 0 1\nMAN_STOP\n";
@@ -4532,15 +4532,15 @@ public final class UpstreamFindings {
         StringBuilder b = new StringBuilder();
         try { new WriterBuilder().buildOcmWriter().writeMessage(new KvnGenerator(b, 1, "x", 1e6, 0), m); } catch (IOException e) { throw new UncheckedIOException(e); }
         String again = b.toString();
-        System.out.println("NEW-10 the clock shows 1060 a minute after EPOCH_TZERO; read as " + m.getData().getTrajectoryBlocks().getFirst().getStart().durationFrom(zero) + " s after it, written as " + lines(b, "7000.0"));
-        System.out.println("NEW-10 a manoeuvre with TIME_RELATIVE = 60 s is read as " + m.getData().getManeuverBlocks().getFirst().getManeuvers().getFirst().getDate().durationFrom(zero) + " s after EPOCH_TZERO, and written as " + lines(b, " 1.0\n", "0.0 0.0 1.0"));
-        show("NEW-11 the same message as Orekit writes it, read again", s -> parsers().buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks().size() + " trajectories", again);
+        System.out.println("F330 the clock shows 1060 a minute after EPOCH_TZERO; read as " + m.getData().getTrajectoryBlocks().getFirst().getStart().durationFrom(zero) + " s after it, written as " + lines(b, "7000.0"));
+        System.out.println("F330 a manoeuvre with TIME_RELATIVE = 60 s is read as " + m.getData().getManeuverBlocks().getFirst().getManeuvers().getFirst().getDate().durationFrom(zero) + " s after EPOCH_TZERO, and written as " + lines(b, " 1.0\n", "0.0 0.0 1.0"));
+        show("F331 the same message as Orekit writes it, read again", s -> parsers().buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks().size() + " trajectories", again);
     }
 
     static void geodeticTrajectories() {
         String head = "CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nEPOCH_TZERO = 2021-01-01T00:00:00\nMETA_STOP\n";
         String geodetic = "TRAJ_START\nTRAJ_REF_FRAME = ITRF2014\nTRAJ_TYPE = GEODETIC\n0 10 20 0 90 500 7\nTRAJ_STOP\n", cartesian = "TRAJ_START\nTRAJ_TYPE = CARTPV\n0 7000 0 0 0 7 0\nTRAJ_STOP\n";
-        for (boolean last : new boolean[] {true, false}) show("NEW-12 an OCM whose geodetic trajectory comes " + (last ? "last" : "first") + ", its position", s -> {
+        for (boolean last : new boolean[] {true, false}) show("F332 an OCM whose geodetic trajectory comes " + (last ? "last" : "first") + ", its position", s -> {
             var blocks = parsers().withMu(Constants.EIGEN5C_EARTH_MU).withEquatorialRadius(Constants.WGS84_EARTH_EQUATORIAL_RADIUS).withFlattening(Constants.WGS84_EARTH_FLATTENING).buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks();
             return (last ? blocks.getLast() : blocks.getFirst()).getCoordinates().getFirst().getPosition().toString();
         }, head + (last ? cartesian + geodetic : geodetic + cartesian));
@@ -4549,7 +4549,7 @@ public final class UpstreamFindings {
     static void segmentWithoutData() {
         String part = "META_START\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nTIME_SYSTEM = UTC\nSTART_TIME = 2021-01-01T00:0%1$d:00\nSTOP_TIME = 2021-01-01T00:0%1$d:10\nATTITUDE_TYPE = QUATERNION\nMETA_STOP\n";
         String text = "CCSDS_AEM_VERS = 2.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n" + part.formatted(0) + "DATA_START\n2021-01-01T00:00:00 0 0 0 1\n2021-01-01T00:00:10 0 0 1 0\nDATA_STOP\n" + part.formatted(5) + "DATA_STOP\n";
-        show("NEW-13 attitudes of two AEM segments, the second from 00:05:00 on with an end of data but no start and no lines", s -> parsers().buildAemParser().parseMessage(text(s)).getSegments().stream()
+        show("F333 attitudes of two AEM segments, the second from 00:05:00 on with an end of data but no start and no lines", s -> parsers().buildAemParser().parseMessage(text(s)).getSegments().stream()
             .map(p -> p.getAngularCoordinates().stream().map(a -> a.getDate().toString().substring(11, 19)).toList().toString()).toList(), text);
     }
 
@@ -4562,7 +4562,7 @@ public final class UpstreamFindings {
             if (angle != last) changes.add(FastMath.toDegrees(angle) + " from call " + (i + 1) + " on");
             last = angle;
         }
-        System.out.println("NEW-14 second angle of one and the same rotation made from 0.1, NaN and 0.3: " + String.join(", ", changes));
+        System.out.println("F334 second angle of one and the same rotation made from 0.1, NaN and 0.3: " + String.join(", ", changes));
     }
 
     private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
