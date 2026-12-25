@@ -276,8 +276,8 @@ impl<'a> View<'a> {
         f64::NAN
     }
 
-    /// Ends the search if a value is not a number: Orekit finds no direction to a body in the origin.
-    pub fn known(&self, g: f64) -> f64 { if g.is_nan() { self.fail() } else { g } }
+    /// Ends the search if a value is not a number: Orekit finds no direction to a body in the origin. It goes on with a satellite whose position is not a number.
+    pub fn known(&self, g: f64) -> f64 { if g.is_nan() && !self.at.p.x.is_nan() { self.fail() } else { g } }
 
     /// Position of the satellite.
     pub fn position(&self, frame: Frame) -> Vector3 {

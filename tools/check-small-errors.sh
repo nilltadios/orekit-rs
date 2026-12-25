@@ -103,10 +103,13 @@ try() { # test, file, text to replace (must occur once), new text
   # only an attitude of the impulse itself on an orbit made from a position and velocity shows it
   [[ $test == Impulse && $2 =~ shifted\(0.0\)|facing|"if to =="|angle\(kind\) ]] && cases=1500
   # the last digit of the position moves only a few events of these detectors
-  [[ $test == Impulse && $2 =~ "self.itrf()"|"let a" ]] && cases=1500
+  [[ $test == Impulse && $2 =~ "self.itrf()"|"let a"|station_motion ]] && cases=1500
   [[ $test == Effects ]] && cases=300
   # the last digit of a product shows only after a large change
   [[ $test == Effects && $2 =~ "sin * cos" ]] && cases=1200
+  # a satellite whose state an effect makes not a number, and one without a local frame for its attitude
+  [[ $test == Effects && $2 == *"x.is_nan()"* ]] && cases=400
+  [[ $test == Effects && $2 == *is_defined* ]] && cases=1400
   [[ $test == FlightMatrices ]] && cases=150
   [[ $test == RelativeMotion ]] && cases=4000
   [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
@@ -1872,6 +1875,8 @@ try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
 try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
 try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
 try Effects src/events/flying.rs "facing: None, at: Place" "at: Place"
+try Effects src/events/scene.rs "g.is_nan() && !self.at.p.x.is_nan()" "g.is_nan()"
+try Effects src/events/flying.rs "!scene.attitude.is_defined(p, v)" "false"
 try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
 try Effects src/orbits/orbit.rs "&& Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan()" "&& false"
 s=src/frames/shift.rs
