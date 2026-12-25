@@ -100,10 +100,13 @@ final class RandomDelays implements AutoCloseable {
             new RustDelayModels.Function(kind, a, grid < 3 ? grids.get(grid) : null));
     }
 
-    /** ITU-R P.834 with its own weather, a table of delays from a file, and a random one. */
+    /** ITU-R P.834 with its own weather, a table of delays from a file, and a random one that reaches the zenith, if there is one. */
     List<Both> special() {
         List<Both> all = new ArrayList<>(List.of(new Both(new ITURP834PathDelay(new ITURP834WeatherParametersProvider(utc), utc), new Troposphere(new ItuZenith(itu, new FromItu(itu)), new ItuFactors(itu)))));
-        for (int k = 0; k < 2; k++) all.add(new Both(javaTables.get(k), new Troposphere(new FromTable(tables.get(k)))));
+        for (int k = 0; k < tables.size() && all.size() < 3; k++) try {
+            javaTables.get(k).pathDelay(new TrackingCoordinates(0, 1, 1e7), new GeodeticPoint(0.5, 0, 1000), new double[0], AbsoluteDate.J2000_EPOCH);
+            all.add(new Both(javaTables.get(k), new Troposphere(new FromTable(tables.get(k)))));
+        } catch (MathRuntimeException e) { }
         return all;
     }
 
