@@ -50,12 +50,12 @@ impl Table {
         if !drifts.is_empty() {
             let reference = reference.ok_or("drifts need a date of reference")?;
             varying = Varying { spans: Some(Spans::new(Some(0))), containers: vec![vec![None; values.len()]], parts: Vec::new() };
-            for (i, drift) in drifts.into_iter().enumerate().filter(|(_, d)| !d[0].is_nan()) {
+            for (i, drift) in drifts.iter().copied().enumerate().filter(|(_, d)| !d[0].is_nan()) {
                 varying.containers[0][i] = Some(varying.parts.len());
                 varying.parts.push(Part { trend: drift.map(|d| d * (1.0 / JULIAN_YEAR / factors[i])), ..Part::new(std::mem::replace(&mut values[i], [0.0; 2]), reference) });
             }
         }
-        Ok(GravityFile { mu, radius, degree, order, constant: values, varying })
+        Ok(GravityFile { mu, radius, degree, order, constant: values, varying, drifts, normalized: !plain })
     }
 }
 

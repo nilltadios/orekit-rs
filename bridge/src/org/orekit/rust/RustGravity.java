@@ -16,6 +16,9 @@ public final class RustGravity implements AutoCloseable {
         FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle READ = Native.bind("orekit_rs_gravity_read",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle VARYING = Native.bind("orekit_rs_varying_gravity_new",
+        FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle FREE_VARYING = Native.bind("orekit_rs_varying_gravity_free", FunctionDescriptor.ofVoid(ADDRESS));
     final MemorySegment handle;
 
     /** Fully normalized coefficients: C and S alternate, by order and then degree from max(2, order). */
@@ -37,6 +40,22 @@ public final class RustGravity implements AutoCloseable {
             if (status != 0) throw new IllegalArgumentException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8));
             return new Coefficients((int) size.getAtIndex(JAVA_LONG, 0), (int) size.getAtIndex(JAVA_LONG, 1), constants.getAtIndex(JAVA_DOUBLE, 0), constants.getAtIndex(JAVA_DOUBLE, 1), cs.toArray(JAVA_DOUBLE));
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** A field that changes with time as its file says, without normalization: the counterpart of {@code GravityFields.getUnnormalizedProvider}. For {@link RustMeanElements}. */
+    public static final class Varying implements AutoCloseable {
+        final MemorySegment handle;
+
+        /** Reads a file up to a degree and order. Its coefficients must be normalized. */
+        public Varying(Format format, byte[] file, int degree, int order) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
+                handle = (MemorySegment) VARYING.invokeExact(format.ordinal(), arena.allocateFrom(JAVA_BYTE, file), (long) file.length, (long) degree, (long) order, message, message.byteSize(), length);
+                if (handle.address() == 0) throw new IllegalArgumentException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+        }
+
+        @Override public void close() { try { FREE_VARYING.invokeExact(handle); } catch (Throwable t) { throw new IllegalStateException(t); } }
     }
 
     public RustGravity(Coefficients k) {

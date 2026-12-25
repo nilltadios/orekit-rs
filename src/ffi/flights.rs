@@ -202,7 +202,8 @@ pub unsafe extern "C" fn orekit_rs_flights_matrices(ctx: &Context, flights: &Vec
 }
 
 impl Reader<'_> {
-    fn effect(&mut self, ellipsoid: Ellipsoid) -> Option<Option<Effect>> {
+    /// 0 for none, or one of [`Effect`] with its numbers.
+    pub(super) fn effect(&mut self, ellipsoid: Ellipsoid) -> Option<Option<Effect>> {
         Some(match self.int()? {
             0 => None,
             1 => Some(Effect::Restart),

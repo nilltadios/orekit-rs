@@ -203,6 +203,12 @@ impl<'a> Forces<'a> {
     }
 }
 
+/// An atmosphere by itself. An address in it must be that of solar indices or predictions.
+pub(super) fn atmosphere<'a>(code: &'a [i64], ephemeris: Option<&'a Ephemeris>, weather: Option<&'a SpaceWeather>, ellipsoid: Ellipsoid) -> Option<Atmosphere<'a>> {
+    let mut reader = Forces { code: Reader::new(code, ellipsoid).with(ephemeris), ephemeris, weather, ellipsoid };
+    reader.atmosphere().filter(|_| reader.code.at_end())
+}
+
 /// The less common forces on each of `n` satellites, or nothing if there are none at all; `None` if they are not understood.
 /// # Safety
 /// `set.forces` must point to as many integers as it says, and an address among them to solar indices.

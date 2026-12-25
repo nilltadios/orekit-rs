@@ -1,8 +1,10 @@
 //! Detectors in numerical propagation.
 use super::live::Live;
 use super::scene::{Frame, Place, Scene, Sky, View};
-use super::{Change, Detector};
+use super::{Change, Detector, Effect};
+use crate::analytical::flight;
 use crate::math::{Rotation, Vector3};
+use crate::orbits::Orbit;
 use crate::propagation::{Action, Event, Seen, State};
 use crate::time::Epoch;
 use std::cell::Cell;
@@ -146,6 +148,13 @@ impl<'a> Watching<'a> {
         let action = self.detectors[k].response.to(increasing);
         self.stopping = action == Action::Stop;
         action
+    }
+
+    /// The state after an event, for a position and velocity with the orbit that they belong to.
+    pub(crate) fn changed(&mut self, effect: &Effect, t: f64, y: &State, orbit: Orbit, mass: f64) -> Option<flight::State> {
+        let (a, forward) = (orbit.values[0], self.forward);
+        let (view, _) = self.view(self.start.shifted(t), y, Some(a), None);
+        effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward)
     }
 
     /// After an answer to the latest event that lets the propagation continue anyway.

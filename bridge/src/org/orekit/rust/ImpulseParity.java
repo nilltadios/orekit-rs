@@ -47,6 +47,11 @@ public final class ImpulseParity {
             if (++states[0] > limit) throw new Endless();
             return law.getAttitude(p, date, frame);
         }
+        // without the rate, as the law itself does it
+        @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate date, org.orekit.frames.Frame frame) {
+            if (++states[0] > limit) throw new Endless();
+            return law.getAttitudeRotation(p, date, frame);
+        }
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> date, org.orekit.frames.Frame frame) {
             return law.getAttitude(p, date, frame);
         }
@@ -85,7 +90,7 @@ public final class ImpulseParity {
                     if (how != 2) return old;
                     PVCoordinates pv = old.getPVCoordinates();
                     Orbit o = new CartesianOrbit(new PVCoordinates(pv.getPosition().add(add[0]), pv.getVelocity().add(add[1])), old.getFrame(), old.getDate(), old.getOrbit().getMu());
-                    return new SpacecraftState(o, old.getAttitude()).withMass(old.getMass() + mass);
+                    return new SpacecraftState(o, old.getAttitude(), old.getMass() + mass, old.getAdditionalDataValues(), old.getAdditionalStatesDerivatives());
                 }
             };
             EventDetector d = asked.both().java().apply(told);
@@ -94,13 +99,18 @@ public final class ImpulseParity {
     }
 
     static Tied tied(SplittableRandom r, Pair s, Satellite seen, List<Satellite> others, AbsoluteDate from, AbsoluteDate to, String kind, boolean calm) {
+        // changes that leave most orbits where the models work; the strongest ones turn even hyperbolas around, whose anomaly then changes by more than half a turn
+        return tied(r, s.java().getFrame(), calm ? 4.5 : s.model() == Model.KEPLER ? 7 : 6, seen, others, from, to, kind);
+    }
+
+    /** With changes of the velocity (m/s) between 0.001 and that times so many powers of ten. */
+    static Tied tied(SplittableRandom r, org.orekit.frames.Frame frame, double powers, Satellite seen, List<Satellite> others, AbsoluteDate from, AbsoluteDate to, String kind) {
         Asked a = EventParity.asked(r, seen, others, from, to, kind);
         int how = switch (r.nextInt(10)) { case 0, 1, 2 -> 0; case 3 -> 1; case 4 -> 2; default -> 3; };
         if (how > 0 && r.nextBoolean()) a = new Asked(a.kind(), a.world(), a.both(), Response.STOP);
-        // changes that leave most orbits where the models work; the strongest ones turn even hyperbolas around, whose anomaly then changes by more than half a turn
-        double size = Math.pow(10, -3 + (calm ? 4.5 : s.model() == Model.KEPLER ? 7 : 6) * r.nextDouble()), isp = 50 + 400 * r.nextDouble(), mass = r.nextInt(3) == 0 ? 0 : -10 * r.nextDouble();
+        double size = Math.pow(10, -3 + powers * r.nextDouble()), isp = 50 + 400 * r.nextDouble(), mass = r.nextInt(3) == 0 ? 0 : -10 * r.nextDouble();
         Vector3D[] add = {r.nextBoolean() ? Vector3D.ZERO : StateChangeParity.kick(r, 100 * size), StateChangeParity.kick(r, size)};
-        Laws law = r.nextInt(3) == 0 ? null : law(r, s.java().getFrame());
+        Laws law = r.nextInt(3) == 0 ? null : law(r, frame);
         var cost = Control3DVectorCostType.values()[r.nextInt(3)];
         Effect effect = switch (how) {
             case 0 -> Effect.NONE;

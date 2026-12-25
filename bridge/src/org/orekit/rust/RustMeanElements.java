@@ -17,7 +17,7 @@ public final class RustMeanElements {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE_PARTIALS = Native.bind("orekit_rs_propagate_mean_partials", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle CONVERT = Native.bind("orekit_rs_convert_mean", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS));
-    private static final int JOB = 32 + 25 * 8;
+    static final int JOB = 32 + 25 * 8;
 
     private RustMeanElements() { }
 
@@ -33,38 +33,55 @@ public final class RustMeanElements {
      * @param flattening Earth flattening, likewise
      */
     public record Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
-        AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted) {
-        /** The same with other kinds of elements. */
-        public Settings elements(PropagationType given, PropagationType wanted) {
-            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
+        AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted,
+        RustForces.Air air, RustGravity.Varying varying) {
+        public Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
+            AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted) {
+            this(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, null, null);
         }
+
+        private Settings with(double minStep, double maxStep, PropagationType given, PropagationType wanted, RustForces.Air air, RustGravity.Varying varying) {
+            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying);
+        }
+
+        /** The same with other kinds of elements. */
+        public Settings elements(PropagationType given, PropagationType wanted) { return with(minStep, maxStep, given, wanted, air, varying); }
 
         /** The same with another smallest step. */
-        public Settings from(double minStep) {
-            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
-        }
-        Settings equalSteps(double step) { return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, step, step, given, wanted); }
+        public Settings from(double minStep) { return with(minStep, maxStep, given, wanted, air, varying); }
+
+        /** The same with any atmosphere for drag, whatever the space weather and the exponent say. */
+        public Settings with(RustForces.Air air) { return with(minStep, maxStep, given, wanted, air, varying); }
+
+        /** The same with gravity that changes with time: coefficients of this file up to the degrees and orders of the fields, of which nothing else counts. It must stay open as long as this is used. */
+        public Settings with(RustGravity.Varying varying) { return with(minStep, maxStep, given, wanted, air, varying); }
+
+        Settings equalSteps(double step) { return with(step, step, given, wanted, air, varying); }
 
         MemorySegment write(Arena arena) {
-            MemorySegment s = arena.allocate(112, 8);
+            MemorySegment s = arena.allocate(128, 8);
             s.set(JAVA_DOUBLE, 0, mu);
             UnnormalizedSphericalHarmonicsProvider[] fields = {zonal, tesseral, j2Squared};
-            for (int i = 0; i < 3; i++) s.set(ADDRESS, 8 + 8 * i, fields[i] == null ? MemorySegment.NULL : RustMeanElements.write(arena, fields[i], fieldDate));
+            for (int i = 0; i < 3; i++) s.set(ADDRESS, 8 + 8 * i, fields[i] == null ? MemorySegment.NULL : RustMeanElements.write(arena, fields[i], fieldDate, varying));
             s.set(ADDRESS, 32, ephemeris == null ? MemorySegment.NULL : ephemeris.handle);
             s.set(ADDRESS, 40, weather == null ? MemorySegment.NULL : weather.handle);
             MemorySegment.copy(new double[] {rate, radius, flattening, bulge, minStep, maxStep}, 0, s, JAVA_DOUBLE, 48, 6);
             s.set(JAVA_INT, 96, RustEphemeris.bits(bodies));
             s.set(JAVA_INT, 100, given == PropagationType.OSCULATING ? 1 : 0);
             s.set(JAVA_INT, 104, wanted == PropagationType.OSCULATING ? 1 : 0);
+            s.set(ADDRESS, 112, air == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_LONG, air.code()));
+            s.set(JAVA_LONG, 120, air == null ? 0 : air.code().length);
             return s;
         }
     }
 
     /** A gravity field as it is at a date. */
-    static MemorySegment write(Arena arena, UnnormalizedSphericalHarmonicsProvider f, AbsoluteDate date) {
+    static MemorySegment write(Arena arena, UnnormalizedSphericalHarmonicsProvider f, AbsoluteDate date) { return write(arena, f, date, null); }
+
+    private static MemorySegment write(Arena arena, UnnormalizedSphericalHarmonicsProvider f, AbsoluteDate date, RustGravity.Varying file) {
         int degree = f.getMaxDegree(), width = degree + 1;
         var harmonics = f.onDate(date);
-        MemorySegment s = arena.allocate(40, 8), c = arena.allocate(JAVA_DOUBLE, (long) width * width), sn = arena.allocate(JAVA_DOUBLE, (long) width * width);
+        MemorySegment s = arena.allocate(48, 8), c = arena.allocate(JAVA_DOUBLE, (long) width * width), sn = arena.allocate(JAVA_DOUBLE, (long) width * width);
         for (int n = 0; n <= degree; n++) for (int m = 0; m <= Math.min(n, f.getMaxOrder()); m++) {
             c.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedCnm(n, m));
             sn.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedSnm(n, m));
@@ -75,6 +92,7 @@ public final class RustMeanElements {
         s.set(JAVA_INT, 20, f.getMaxOrder());
         s.set(ADDRESS, 24, c);
         s.set(ADDRESS, 32, sn);
+        s.set(ADDRESS, 40, file == null ? MemorySegment.NULL : file.handle);
         return s;
     }
 
@@ -137,18 +155,31 @@ public final class RustMeanElements {
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    /** Mean elements, and their derivatives with respect to those at the start and to the parameters, at the end and, by satellite and date, between. */
-    public record Changes(Result result, double[][][] last, double[][][][] sampled) { }
+    /**
+     * Mean or osculating elements, and derivatives of the mean ones with respect to those at the start and to the parameters, at the end and, by satellite and date, between.
+     * @param terms the same for the derivatives of the short-period terms with respect to the mean elements at the same date and to the parameters, or null for mean elements
+     */
+    public record Changes(Result result, double[][][] last, double[][][][] sampled, Changes terms) { }
 
-    /** As {@link #propagate} to mean elements, with derivatives. */
+    /** The derivatives of osculating elements as {@code DSSTHarvester} gives them: the sum of those of the mean elements and of the terms. */
+    public static double[][] added(double[][] mean, double[][] terms) {
+        return IntStream.range(0, 6).mapToObj(i -> IntStream.range(0, mean[i].length).mapToDouble(k -> mean[i][k] + terms[i][k]).toArray()).toArray(double[][]::new);
+    }
+
+    /** As {@link #propagate}, with derivatives. */
     public static Changes propagate(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates, List<String> parameters) {
-        int n = jobs.size(), m = dates.size(), count = parameters.size();
+        int n = jobs.size(), m = dates.size(), count = parameters.size(), kinds = set.wanted == PropagationType.OSCULATING ? 2 : 1;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment all = writeJobs(arena, jobs), out = arena.allocate(56L * n * m, 8), last = arena.allocate(JAVA_DOUBLE, (long) n * (36 + 6 * count)), partials = arena.allocate(JAVA_DOUBLE, (long) n * m * (36 + 6 * count));
+            MemorySegment all = writeJobs(arena, jobs), out = arena.allocate(56L * n * m, 8), last = arena.allocate(JAVA_DOUBLE, (long) kinds * n * (36 + 6 * count)), partials = arena.allocate(JAVA_DOUBLE, (long) kinds * n * m * (36 + 6 * count));
             long failed = (long) PROPAGATE_PARTIALS.invokeExact(c.handle, set.write(arena), (long) n, all, (long) m, RustTles.epochs(arena, dates), out, (long) count, parameters(arena, parameters), last, partials);
             if (failed < 0) throw new IllegalArgumentException("parameters " + parameters);
-            return new Changes(result(all, out, n, m), IntStream.range(0, n).mapToObj(i -> matrix(last, i, count)).toArray(double[][][]::new),
-                IntStream.range(0, n).mapToObj(i -> IntStream.range(0, m).mapToObj(k -> matrix(partials, (long) i * m + k, count)).toArray(double[][][]::new)).toArray(double[][][][]::new));
+            Changes changes = null;
+            for (int kind = kinds - 1; kind >= 0; kind--) {
+                int own = kind;
+                changes = new Changes(result(all, out, n, m), IntStream.range(0, n).mapToObj(i -> matrix(last, (long) kinds * i + own, count)).toArray(double[][][]::new),
+                    IntStream.range(0, n).mapToObj(i -> IntStream.range(0, m).mapToObj(k -> matrix(partials, kinds * ((long) i * m + k) + own, count)).toArray(double[][][]::new)).toArray(double[][][][]::new), changes);
+            }
+            return changes;
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
@@ -174,7 +205,7 @@ public final class RustMeanElements {
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    private static Result result(MemorySegment jobs, MemorySegment out, int n, int m) {
+    static Result result(MemorySegment jobs, MemorySegment out, int n, int m) {
         double[][][] sampled = new double[n][m][];
         for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) sampled[i][k] = out.asSlice(56L * (i * m + k), 56).toArray(JAVA_DOUBLE);
         return new Result(IntStream.range(0, n).mapToObj(i -> jobs.asSlice((long) JOB * i + 32, 56).toArray(JAVA_DOUBLE)).toArray(double[][]::new), sampled);
