@@ -365,7 +365,8 @@ public final class CorrectionParity {
                 }
             }
             openMaps(ctx, earth, start);
-            Moving.open(data, earth, start.shiftedBy(-86400), start.shiftedBy(120 * 86400));
+            // a random message of the ionosphere can move a satellite by years
+            Moving.open(data, earth, new AbsoluteDate(1955, 1, 1, TimeScalesFactory.getUTC()), new AbsoluteDate(2045, 1, 1, TimeScalesFactory.getUTC()));
             failures = inOrder(jobs);
             maps.close();
             Moving.close();

@@ -241,6 +241,10 @@ public final class RinexWriterParity {
             keyed(sbas, 1, table(rust, RustGnssFiles.Navigation.SBAS_DETAILS, 2), 1), 1);
     }
 
+    static boolean absurd(String text) {
+        try { return GnssParity.absurd(GnssParity.messages(GnssParity.file(text))); } catch (IOException | RuntimeException e) { return false; }
+    }
+
     static void navigation(String name, String text, List<Double> versions) {
         RinexNavigation java;
         String why = "";
@@ -263,7 +267,8 @@ public final class RinexWriterParity {
             }
         } catch (IOException e) {
             unread++;
-            if (java != null && !e.getMessage().endsWith("within a message") && !GnssParity.absurd(GnssParity.messages(java))) fail(name, "only Rust cannot read it: " + e.getMessage());
+            // Orekit loses a last message without its last line, which may hold a week beyond all reason, too
+            if (java != null && !e.getMessage().endsWith("within a message") && !GnssParity.absurd(GnssParity.messages(java)) && !absurd(text + " \n")) fail(name, "only Rust cannot read it: " + e.getMessage());
         }
     }
 

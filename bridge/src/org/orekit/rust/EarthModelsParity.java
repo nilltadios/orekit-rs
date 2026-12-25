@@ -163,13 +163,16 @@ public final class EarthModelsParity {
     static void ionosphere(OneAxisEllipsoid earth, int n) throws Exception {
         TimeScales scales = DataContext.getDefault().getTimeScales();
         Frame gcrf = FramesFactory.getGCRF();
-        int m = 100;
+        // messages with a number that stands for a missing one, which Orekit cannot read (F113)
+        int m = 100, lost = 0;
         List<double[]> want = new ArrayList<>(), got = new ArrayList<>();
         for (int k = 0; k < n / m; k++) {
             byte[] bytes = message(c.random);
             EncodedMessage encoded = new ByteArrayEncodedMessage(bytes);
             encoded.start();
-            SsrVtecIonosphericModel java = new SsrVtecIonosphericModel(earth, (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false));
+            SsrVtecIonosphericModel java;
+            try { java = new SsrVtecIonosphericModel(earth, (SsrIm201) new IgsSsrMessagesParser(List.of(201), scales, gcrf, gcrf).parse(encoded, false)); }
+            catch (NullPointerException e) { lost++; continue; }
             var signals = IonosphereParity.signals(c, earth, c.points(m, -300, 9000));
             double frequency = k % 2 == 0 ? L1 : 1176.45e6;
             MemorySegment out = c.allocate(m);
@@ -187,7 +190,7 @@ public final class EarthModelsParity {
                 }, () -> RustEarthModels.vtec(bytes, frequency, m, paths, out, 1));
             }
         }
-        c.compare("ionosphere of SSR messages, " + want.stream().filter(w -> w[0] > 0).count() + " with a delay", want.size(), c.rows(got.size(), got::get), want::get);
+        c.compare("ionosphere of SSR messages, " + want.stream().filter(w -> w[0] > 0).count() + " with a delay" + (lost > 0 ? ", " + lost + " messages lost in Orekit" : ""), want.size(), c.rows(got.size(), got::get), want::get);
     }
 
     static double orNan(DoubleSupplier f) { try { return f.getAsDouble(); } catch (OrekitException e) { return Double.NaN; } }
