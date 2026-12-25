@@ -178,7 +178,9 @@ public final class DataParity {
             List<String> left = new ArrayList<>();
             while (true) try {
                 if (left.stream().anyMatch(why -> EopFilesParity.MISREAD.stream().anyMatch(why::contains))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit misreads units)", 0, null);
-                return Arrays.equals(want, rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
+                if (Arrays.equals(want, rust(places, c))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file)", 0, null);
+                // it also leaves out the files of the same folder that it would have read after that one
+                return Arrays.equals(orekit(places, c), rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file and those after it)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
             } catch (IOException e) {
                 // Orekit gives a history without any days then
                 if (want.length == 0 && e.getMessage().equals("there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
