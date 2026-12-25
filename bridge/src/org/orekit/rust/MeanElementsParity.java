@@ -177,7 +177,7 @@ public final class MeanElementsParity {
                     });
                     var generator = p.getEphemerisGenerator();
                     want[i][20] = elements(p.propagate(j.end()).getOrbit());
-                    // after a tiny step back at the end, the ephemeris has wrong short-period terms (NEW-8)
+                    // after a tiny step back at the end, the ephemeris has wrong short-period terms (F358)
                     if (back[0]) { System.arraycopy(seen, 0, want[i], 0, 20); return; }
                     var ephemeris = generator.getGeneratedEphemeris();
                     for (int k = 0; k < 20; k++) want[i][k] = elements(ephemeris.propagate(dates.get(i).get(k)).getOrbit());

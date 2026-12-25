@@ -287,7 +287,7 @@ public final class TessellationParity {
                 aimings.add(new Both("azimuth " + azimuth, new ConstantAzimuthAiming(earth, azimuth), Aiming.azimuth(azimuth)));
                 AlongTrackAiming track = null;
                 Aiming same = null;
-                // Orekit breaks if it finds no complete half of the track within three periods (NEW-2)
+                // Orekit breaks if it finds no complete half of the track within three periods (F352)
                 try { track = new AlongTrackAiming(earth, orbit, ascending); } catch (NullPointerException e) { without++; }
                 try { same = Aiming.alongTrack(context, earth, orbit, ascending); } catch (IllegalArgumentException e) { }
                 if (track != null && same != null) aimings.add(new Both("track of " + orbit, track, same));

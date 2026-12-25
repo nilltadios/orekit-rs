@@ -107,7 +107,7 @@ impl Almanac {
     }
 
     /// The semi-major axis for which the time between two nodes is `period`. NaN if there is none, for eccentricities close to 1, where Orekit never
-    /// returns (NEW-7 in docs/UPSTREAM-FINDINGS.md).
+    /// returns (F357 in docs/UPSTREAM-FINDINGS.md).
     fn semi_major_axis(&self, period: f64, i: f64) -> f64 {
         let e = self.eccentricity;
         let si = sin_cos(i).0;

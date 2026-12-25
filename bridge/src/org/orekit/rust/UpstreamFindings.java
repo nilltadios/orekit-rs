@@ -174,9 +174,9 @@ public final class UpstreamFindings {
                 for (int n = 2, i = 1; n < 4; n++) for (int m = 0; m <= n; m++) file.append(n + " " + m + " " + i++ + ".0E+00 0.0E+00 0.0E+00 0.0E+00\n");
                 reader.loadData(new java.io.ByteArrayInputStream(file.toString().getBytes()), "x");
                 var c = reader.getProvider(true, 3, 3).onDate(quarter);
-                System.out.println("NEW-9 SHA file of degree and order " + limits + ": C20 to C22 = " + c.getRawCnm(2, 0) + " " + c.getRawCnm(2, 1) + " " + c.getRawCnm(2, 2)
+                System.out.println("F359 SHA file of degree and order " + limits + ": C20 to C22 = " + c.getRawCnm(2, 0) + " " + c.getRawCnm(2, 1) + " " + c.getRawCnm(2, 2)
                     + ", C30 to C33 = " + c.getRawCnm(3, 0) + " " + c.getRawCnm(3, 1) + " " + c.getRawCnm(3, 2) + " " + c.getRawCnm(3, 3));
-            } catch (RuntimeException e) { System.out.println("NEW-9 SHA file of degree and order " + limits + ": " + e); }
+            } catch (RuntimeException e) { System.out.println("F359 SHA file of degree and order " + limits + ": " + e); }
         }
         // C20 with one value until 2005 and another one afterwards, and a trend of 0 from 2003 to 2005
         String first = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\n", second = "gfct 2 0 -4.9e-4 0 20050101.0000 20100101.0000\n", trend = "trnd 2 0 0.0 0 20030101.0000 20050101.0000\n";
@@ -3924,7 +3924,7 @@ public final class UpstreamFindings {
                 return events[0] == 100_000 ? Action.STOP : Action.RESET_DERIVATIVES;
             }));
             double end = p.propagate(start.shiftedBy(orbit.getKeplerianPeriod())).getDate().durationFrom(start);
-            System.out.println("NEW-1 one period of " + orbit.getKeplerianPeriod() + " s with " + detectors + " apside detector(s) that reset the derivatives: " + events[0] + " events within " + at[1].durationFrom(at[0]) + " s, "
+            System.out.println("F351 one period of " + orbit.getKeplerianPeriod() + " s with " + detectors + " apside detector(s) that reset the derivatives: " + events[0] + " events within " + at[1].durationFrom(at[0]) + " s, "
                 + (events[0] == 100_000 ? "stopped then, " : "") + "ends after " + end + " s");
         }
     }
@@ -3939,7 +3939,7 @@ public final class UpstreamFindings {
                 new AlongTrackAiming(earth, new KeplerianOrbit(2e7, e, FastMath.toRadians(60), FastMath.toRadians(160), 0, FastMath.toRadians(anomaly), PositionAngleType.TRUE, FramesFactory.getGCRF(),
                     AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU), true);
             } catch (NullPointerException x) { failed++; error = ", " + x.getClass().getSimpleName() + " in " + x.getStackTrace()[0].getMethodName(); }
-            System.out.println("NEW-2 AlongTrackAiming for an eccentricity of " + e + ": fails for " + failed + " of 360 places of the satellite" + error);
+            System.out.println("F352 AlongTrackAiming for an eccentricity of " + e + ": fails for " + failed + " of 360 places of the satellite" + error);
         }
     }
 
@@ -3952,7 +3952,7 @@ public final class UpstreamFindings {
             p.setInitialState(new SpacecraftState(orbit));
             var generator = p.getEphemerisGenerator();
             var end = p.propagate(start.shiftedBy(length));
-            System.out.println("NEW-3 ephemeris of a propagation over " + length + " s, which ends after " + end.getDate().durationFrom(start) + " s: "
+            System.out.println("F353 ephemeris of a propagation over " + length + " s, which ends after " + end.getDate().durationFrom(start) + " s: "
                 + outcome(() -> "from " + generator.getGeneratedEphemeris().getMinDate()));
         }
     }
@@ -3963,7 +3963,7 @@ public final class UpstreamFindings {
         var light = new SolarRadiationPressure(CelestialBodyFactory.getSun(), earth, new IsotropicRadiationSingleCoefficient(1, 1));
         for (double x : new double[] {7e6, 1e100, Double.NaN}) {
             var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(x, 1000, 1000), new Vector3D(0, 7000, 100)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU));
-            System.out.println("NEW-4 sunlight at x = " + x + ": " + outcome(() -> light.acceleration(state, light.getParameters())));
+            System.out.println("F354 sunlight at x = " + x + ": " + outcome(() -> light.acceleration(state, light.getParameters())));
         }
     }
 
@@ -3975,7 +3975,7 @@ public final class UpstreamFindings {
             var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(1e-6, 86400, 1, 1e-9), wanted);
             p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(GravityFieldFactory.getUnnormalizedProvider(2, 0)));
             p.setInitialState(new SpacecraftState(orbit), given);
-            System.out.println("NEW-5 DSST from " + given + " to " + wanted + " over " + length + " s changes the semi-major axis by " + (p.propagate(start.shiftedBy(length)).getOrbit().getA() - orbit.getA()) + " m");
+            System.out.println("F355 DSST from " + given + " to " + wanted + " over " + length + " s changes the semi-major axis by " + (p.propagate(start.shiftedBy(length)).getOrbit().getA() - orbit.getA()) + " m");
         }
     }
 
@@ -3989,7 +3989,7 @@ public final class UpstreamFindings {
             p.setInitialState(new SpacecraftState(orbit));
             MatricesHarvester harvester = p.setupMatricesComputation("stm", null, null);
             var matrix = harvester.getStateTransitionMatrix(p.propagate(start.shiftedBy(length)));
-            System.out.println("NEW-6 " + orbit.getType() + " orbit propagated in Keplerian elements over " + length + " s: derivative of a by a " + matrix.getEntry(0, 0) + ", of e by e " + matrix.getEntry(1, 1));
+            System.out.println("F356 " + orbit.getType() + " orbit propagated in Keplerian elements over " + length + " s: derivative of a by a " + matrix.getEntry(0, 0) + ", of e by e " + matrix.getEntry(1, 1));
         }
     }
 
@@ -4006,7 +4006,7 @@ public final class UpstreamFindings {
             run.setDaemon(true);
             run.start();
             run.join(3000);
-            System.out.println("NEW-7 GLONASS almanac with an eccentricity of " + e + ": " + result[0]);
+            System.out.println("F357 GLONASS almanac with an eccentricity of " + e + ": " + result[0]);
         }
     }
 
@@ -4034,7 +4034,7 @@ public final class UpstreamFindings {
             if (back) shown++;
             // the middle of the last step that is not tiny
             SpacecraftState there = middle.get(middle.size() - (back ? 2 : 1));
-            System.out.println("NEW-8 propagation " + k + ", last step of " + length[0] + " s: in the middle of the " + (back ? "one before" : "last one") + ", the ephemeris is " +
+            System.out.println("F358 propagation " + k + ", last step of " + length[0] + " s: in the middle of the " + (back ? "one before" : "last one") + ", the ephemeris is " +
                 Vector3D.distance(there.getPosition(), generator.getGeneratedEphemeris().propagate(there.getDate()).getPosition()) + " m from the step interpolator");
         }
     }
