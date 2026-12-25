@@ -1,23 +1,25 @@
 //! Semi-analytical propagation of mean elements.
 use super::partials::read;
-use super::{atmosphere, Context};
+use super::{atmosphere, forces, Context};
 use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::dsst::{propagate, propagate_with_partials, mean_elements, osculating_elements, Averaged, Elements, Forces, Harmonics, Kind, Partials, State};
 use crate::ellipsoid::Ellipsoid;
-use crate::propagation::{Steps, Sunlight};
+use crate::propagation::{GravityFile, Steps, Sunlight};
 use crate::time::Epoch;
 use std::slice;
+use std::sync::Arc;
 
-/// Coefficients without normalization, by degree and order: `degree + 1` rows of `degree + 1`.
+/// Coefficients without normalization, by degree and order: `degree + 1` rows of `degree + 1`. With a file from `orekit_rs_varying_gravity_new`, only degree and order count.
 #[repr(C)]
-pub struct Field { mu: f64, radius: f64, degree: i32, order: i32, c: *const f64, s: *const f64 }
+pub struct Field { mu: f64, radius: f64, degree: i32, order: i32, c: *const f64, s: *const f64, file: *const Arc<GravityFile> }
 
 impl Field {
     pub(super) unsafe fn harmonics(&self) -> Harmonics {
         let width = self.degree as usize + 1;
+        if let Some(file) = unsafe { self.file.as_ref() } { return Harmonics::of(file.clone(), self.degree as usize, self.order as usize); }
         let rows = |all: *const f64| unsafe { slice::from_raw_parts(all, width * width) }.chunks(width).map(<[f64]>::to_vec).collect();
-        Harmonics { mu: self.mu, radius: self.radius, degree: self.degree as usize, order: self.order as usize, c: rows(self.c), s: rows(self.s) }
+        Harmonics { mu: self.mu, radius: self.radius, degree: self.degree as usize, order: self.order as usize, c: rows(self.c), s: rows(self.s), varying: None }
     }
 }
 
@@ -25,7 +27,7 @@ impl Field {
 #[repr(C)]
 pub struct Settings<'a> {
     pub(super) mu: f64, zonal: Option<&'a Field>, tesseral: Option<&'a Field>, j2_squared: Option<&'a Field>, ephemeris: Option<&'a Ephemeris>,
-    /// Selects NRLMSISE-00 for drag; null for Harris-Priester.
+    /// Selects NRLMSISE-00 for drag, null Harris-Priester, unless `air` says something else.
     weather: Option<&'a SpaceWeather>,
     /// Turning rate of the Earth (rad/s).
     rate: f64,
@@ -38,6 +40,17 @@ pub struct Settings<'a> {
     bodies: i32,
     /// Whether the elements given and wanted are osculating.
     pub(super) from_osculating: i32, pub(super) to_osculating: i32,
+    /// An atmosphere as in `forces.rs`, or nothing. If it is not understood, or something for it is missing, results with drag are not numbers.
+    air: *const i64, air_length: usize,
+}
+
+impl<'a> Settings<'a> {
+    unsafe fn air(&'a self) -> Option<Atmosphere<'a>> {
+        if self.air_length == 0 { return atmosphere(self.weather, self.ephemeris, self.bulge); }
+        let ellipsoid = Ellipsoid { radius: self.radius, flattening: self.flattening };
+        let read = forces::atmosphere(unsafe { slice::from_raw_parts(self.air, self.air_length) }, self.ephemeris, self.weather, ellipsoid);
+        Some(read.unwrap_or(Atmosphere::Exponential { density: f64::NAN, altitude: 0.0, scale: 1.0 }))
+    }
 }
 
 /// One satellite; `state` (elements and mass) is replaced by the result.
@@ -53,7 +66,7 @@ impl<'a> Shared<'a> {
     pub(super) unsafe fn new(ctx: &'a Context, set: &'a Settings<'a>) -> Self {
         let [zonal, tesseral, j2_squared] = [set.zonal, set.tesseral, set.j2_squared].map(|f| f.map(|f| unsafe { f.harmonics() }));
         let bodies = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
-        Self { ctx, set, zonal, tesseral, j2_squared, bodies, air: atmosphere(set.weather, set.ephemeris, set.bulge) }
+        Self { ctx, set, zonal, tesseral, j2_squared, bodies, air: unsafe { set.air() } }
     }
 
     pub(super) fn forces(&self, job: &Job) -> Forces<'_> {
@@ -86,7 +99,7 @@ fn put(out: &mut [f64], partials: &Partials) {
 }
 
 /// Derivatives of these rates with the central attraction, and then of the short-period terms made at the start of the jobs, at `n` dates and states `at`: for each a matrix by
-/// rows with respect to the elements, and 6 numbers for each of `count` parameters, which are given as in `partials.rs`. Not numbers for forces without derivatives.
+/// rows with respect to the elements, and 6 numbers for each of `count` parameters, which are given as in `partials.rs`. Not numbers if no force has one of them.
 /// Returns -3 for an unknown parameter or too many.
 /// # Safety
 /// As for the rates. `parameters` must point to `count` numbers, and `out` to `2 * n * (36 + 6 * count)`.

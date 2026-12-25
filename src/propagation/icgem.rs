@@ -6,6 +6,7 @@ use crate::math::fast::{sin_cos, TWO_PI};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
 
 /// Contents of a file, up to a chosen degree and order.
+#[derive(Clone)]
 pub struct GravityFile {
     pub mu: f64,
     /// Reference radius (m).
@@ -15,13 +16,18 @@ pub struct GravityFile {
     /// (C, S) by `index`, NaN where the file has none.
     constant: Vec<[f64; 2]>,
     varying: Vec<(usize, Varying)>,
+    /// Drifts per year by `index`, if they come from a table.
+    drifts: Vec<[f64; 2]>,
+    /// Whether the coefficients are normalized, as they were in the file.
+    normalized: bool,
 }
 
 /// The time-varying part of one coefficient: base + drift + annual and other periodic terms.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Varying { base: Vec<Term>, trend: Vec<Term>, cos: Vec<Term>, sin: Vec<Term> }
 
 /// Contribution (C, S), valid from `from` up to but not including `to`; `rate` is the angular rate of periodic terms.
+#[derive(Clone)]
 struct Term { cs: [f64; 2], reference: Option<Epoch>, span: Option<(Epoch, Epoch)>, rate: f64 }
 
 impl Term {
@@ -29,6 +35,9 @@ impl Term {
 }
 
 fn index(n: usize, m: usize) -> usize { n * (n + 1) / 2 + m }
+
+/// Degree and order.
+fn place(i: usize) -> (usize, usize) { let n = (0..).find(|n| index(n + 1, 0) > i).unwrap(); (n, i - index(n, 0)) }
 
 fn number(s: &str) -> Option<f64> { s.replace(['D', 'd'], "E").parse().ok() }
 
@@ -45,7 +54,7 @@ fn date(s: &str) -> Option<Epoch> {
 impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.
     pub fn parse(text: &[u8], degree: usize, order: usize) -> Result<Self, String> {
-        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Vec::new() };
+        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Vec::new(), drifts: Vec::new(), normalized: true };
         let (mut version, mut sigmas, mut in_header, mut empty) = (1.0, None, true, true);
         // which entry of `varying` holds a coefficient
         let mut slots = Vec::new();
@@ -152,9 +161,47 @@ impl GravityFile {
     /// (C, S) by degree and order as they are at `date`, or an error if the file does not cover it.
     pub fn at(&self, date: Epoch) -> Result<impl Fn(usize, usize) -> [f64; 2] + use<>, String> {
         let mut now = self.constant.clone();
-        for (i, v) in &self.varying {
+        self.changed(date, |_| true, |i, cs| now[i] = cs)?;
+        Ok(move |n, m| now[index(n, m)])
+    }
+
+    /// The part of a coefficient (C, S) that does not change, which is nothing if the other part is not.
+    pub(crate) fn constant(&self, n: usize, m: usize) -> [f64; 2] { self.constant[index(n, m)] }
+
+    /// Whether there are coefficients that change with time.
+    pub fn is_varying(&self) -> bool { !self.varying.is_empty() }
+
+    /// The field without normalization, as `GravityFields.getUnnormalizedProvider` gives it for this file. An error if the file has none, or if the degree is too high.
+    pub fn plain(mut self) -> Result<Self, String> {
+        if !self.normalized { return Err("the coefficients of this file are not normalized".into()); }
+        let factors = super::normalization::factors(self.degree, self.order).ok_or("coefficients of such a degree need normalization")?;
+        let of = |i: usize| { let (n, m) = place(i); factors[n].get(m).copied().unwrap_or(1.0) };
+        for (i, cs) in self.constant.iter_mut().enumerate() { let f = of(i); *cs = cs.map(|x| x * f); }
+        for (i, v) in &mut self.varying {
+            let f = of(*i);
+            for t in v.base.iter_mut().chain(&mut v.trend).chain(&mut v.cos).chain(&mut v.sin) { t.cs = t.cs.map(|x| f * x); }
+            // Orekit puts the year and the factor together first
+            if let Some(drift) = self.drifts.get(*i) { for t in &mut v.trend { t.cs = drift.map(|d| d * (1.0 / JULIAN_YEAR * f)); } }
+        }
+        self.normalized = false;
+        Ok(self)
+    }
+
+    /// Gives degree, order and value (C, S) of all coefficients that change with time and are wanted, as they are at `date`.
+    pub(crate) fn varying_at(&self, date: Epoch, wanted: impl Fn(usize, usize) -> bool, mut put: impl FnMut(usize, usize, [f64; 2])) -> Result<(), String> {
+        self.changed(date, |i| { let (n, m) = place(i); wanted(n, m) }, |i, cs| { let (n, m) = place(i); put(n, m, cs) })
+    }
+
+    fn changed(&self, date: Epoch, wanted: impl Fn(usize) -> bool, mut put: impl FnMut(usize, [f64; 2])) -> Result<(), String> {
+        // the terms share a few dates and rates
+        let mut times: Vec<(Epoch, f64)> = Vec::new();
+        let mut waves: Vec<([f64; 2], [f64; 2])> = Vec::new();
+        for (i, v) in self.varying.iter().filter(|v| wanted(v.0)) {
             let base = v.base.iter().find(|t| t.holds(date)).ok_or("the gravity field file does not cover this date")?;
-            let since = |t: &Term| date.since(t.reference.or(base.reference).unwrap());
+            let mut since = |t: &Term| {
+                let reference = t.reference.or(base.reference).unwrap();
+                times.iter().find(|x| x.0 == reference).map(|x| x.1).unwrap_or_else(|| { let s = date.since(reference); times.push((reference, s)); s })
+            };
             let mut cs = base.cs;
             // a later trend replaces an earlier one
             if let Some(t) = v.trend.iter().rev().find(|t| t.holds(date)) {
@@ -162,13 +209,14 @@ impl GravityFile {
             }
             for (terms, pick) in [(&v.cos, 1), (&v.sin, 0)] {
                 for t in terms.iter().filter(|t| t.holds(date)) {
-                    let wave = <[f64; 2]>::from(sin_cos(since(t) * t.rate))[pick];
+                    let of = [since(t), t.rate];
+                    let wave = waves.iter().find(|w| w.0 == of).map(|w| w.1).unwrap_or_else(|| { let w = sin_cos(of[0] * of[1]).into(); waves.push((of, w)); w })[pick];
                     for k in 0..2 { cs[k] += t.cs[k] * wave; }
                 }
             }
-            for k in 0..2 { now[*i][k] += cs[k]; }
+            put(*i, std::array::from_fn(|k| self.constant[*i][k] + cs[k]));
         }
-        Ok(move |n, m| now[index(n, m)])
+        Ok(())
     }
 
     /// The field as it is at `date`.

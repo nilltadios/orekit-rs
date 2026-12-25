@@ -33,38 +33,55 @@ public final class RustMeanElements {
      * @param flattening Earth flattening, likewise
      */
     public record Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
-        AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted) {
-        /** The same with other kinds of elements. */
-        public Settings elements(PropagationType given, PropagationType wanted) {
-            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
+        AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted,
+        RustForces.Air air, RustGravity.Varying varying) {
+        public Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
+            AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted) {
+            this(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, null, null);
         }
+
+        private Settings with(double minStep, double maxStep, PropagationType given, PropagationType wanted, RustForces.Air air, RustGravity.Varying varying) {
+            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying);
+        }
+
+        /** The same with other kinds of elements. */
+        public Settings elements(PropagationType given, PropagationType wanted) { return with(minStep, maxStep, given, wanted, air, varying); }
 
         /** The same with another smallest step. */
-        public Settings from(double minStep) {
-            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted);
-        }
-        Settings equalSteps(double step) { return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, step, step, given, wanted); }
+        public Settings from(double minStep) { return with(minStep, maxStep, given, wanted, air, varying); }
+
+        /** The same with any atmosphere for drag, whatever the space weather and the exponent say. */
+        public Settings with(RustForces.Air air) { return with(minStep, maxStep, given, wanted, air, varying); }
+
+        /** The same with gravity that changes with time: coefficients of this file up to the degrees and orders of the fields, of which nothing else counts. It must stay open as long as this is used. */
+        public Settings with(RustGravity.Varying varying) { return with(minStep, maxStep, given, wanted, air, varying); }
+
+        Settings equalSteps(double step) { return with(step, step, given, wanted, air, varying); }
 
         MemorySegment write(Arena arena) {
-            MemorySegment s = arena.allocate(112, 8);
+            MemorySegment s = arena.allocate(128, 8);
             s.set(JAVA_DOUBLE, 0, mu);
             UnnormalizedSphericalHarmonicsProvider[] fields = {zonal, tesseral, j2Squared};
-            for (int i = 0; i < 3; i++) s.set(ADDRESS, 8 + 8 * i, fields[i] == null ? MemorySegment.NULL : RustMeanElements.write(arena, fields[i], fieldDate));
+            for (int i = 0; i < 3; i++) s.set(ADDRESS, 8 + 8 * i, fields[i] == null ? MemorySegment.NULL : RustMeanElements.write(arena, fields[i], fieldDate, varying));
             s.set(ADDRESS, 32, ephemeris == null ? MemorySegment.NULL : ephemeris.handle);
             s.set(ADDRESS, 40, weather == null ? MemorySegment.NULL : weather.handle);
             MemorySegment.copy(new double[] {rate, radius, flattening, bulge, minStep, maxStep}, 0, s, JAVA_DOUBLE, 48, 6);
             s.set(JAVA_INT, 96, RustEphemeris.bits(bodies));
             s.set(JAVA_INT, 100, given == PropagationType.OSCULATING ? 1 : 0);
             s.set(JAVA_INT, 104, wanted == PropagationType.OSCULATING ? 1 : 0);
+            s.set(ADDRESS, 112, air == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_LONG, air.code()));
+            s.set(JAVA_LONG, 120, air == null ? 0 : air.code().length);
             return s;
         }
     }
 
     /** A gravity field as it is at a date. */
-    static MemorySegment write(Arena arena, UnnormalizedSphericalHarmonicsProvider f, AbsoluteDate date) {
+    static MemorySegment write(Arena arena, UnnormalizedSphericalHarmonicsProvider f, AbsoluteDate date) { return write(arena, f, date, null); }
+
+    private static MemorySegment write(Arena arena, UnnormalizedSphericalHarmonicsProvider f, AbsoluteDate date, RustGravity.Varying file) {
         int degree = f.getMaxDegree(), width = degree + 1;
         var harmonics = f.onDate(date);
-        MemorySegment s = arena.allocate(40, 8), c = arena.allocate(JAVA_DOUBLE, (long) width * width), sn = arena.allocate(JAVA_DOUBLE, (long) width * width);
+        MemorySegment s = arena.allocate(48, 8), c = arena.allocate(JAVA_DOUBLE, (long) width * width), sn = arena.allocate(JAVA_DOUBLE, (long) width * width);
         for (int n = 0; n <= degree; n++) for (int m = 0; m <= Math.min(n, f.getMaxOrder()); m++) {
             c.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedCnm(n, m));
             sn.setAtIndex(JAVA_DOUBLE, (long) n * width + m, harmonics.getUnnormalizedSnm(n, m));
@@ -75,6 +92,7 @@ public final class RustMeanElements {
         s.set(JAVA_INT, 20, f.getMaxOrder());
         s.set(ADDRESS, 24, c);
         s.set(ADDRESS, 32, sn);
+        s.set(ADDRESS, 40, file == null ? MemorySegment.NULL : file.handle);
         return s;
     }
 

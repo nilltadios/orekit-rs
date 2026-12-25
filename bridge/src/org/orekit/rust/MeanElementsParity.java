@@ -65,6 +65,11 @@ public final class MeanElementsParity {
 
     /** What the forces depend on. */
     record World(AbsoluteDate date, Frame body, OneAxisEllipsoid earth, RustEphemeris planets, RustWeather weather, Atmosphere harris, Atmosphere msis) {
+        static World of(AbsoluteDate date, OneAxisEllipsoid earth, RustEphemeris planets, RustWeather weather) {
+            var sun = CelestialBodyFactory.getSun();
+            return new World(date, earth.getBodyFrame(), earth, planets, weather, new HarrisPriester(sun, earth), new NRLMSISE00(new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES), sun, earth));
+        }
+
         static boolean has(String name, String part) { return name.startsWith("all") || name.startsWith(part); }
 
         static UnnormalizedSphericalHarmonicsProvider field(String name, AbsoluteDate date) {
@@ -180,6 +185,38 @@ public final class MeanElementsParity {
         return bad;
     }
 
+    /** Rates of {@code n} orbits, and fewer conversions and propagations. */
+    static long all(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, AbsoluteDate date) {
+        SplittableRandom r = new SplittableRandom(name.hashCode());
+        List<Job> jobs = new ArrayList<>();
+        List<Mean> at = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Mean f = random(r, date.shiftedBy(1e6 * r.nextDouble()));
+            // a circle, for which roots of the equations for the Earth's shadow are equal
+            if (i % 10 == 7) f.elements()[1] = f.elements()[2] = 0;
+            double[] e = f.elements().clone();
+            // so far away that a resonance becomes another one, now and then
+            double far = i % 20 == 0 ? 0.4 : 1e-3;
+            for (int k = 0; k < 6; k++) e[k] = k == 5 ? 6 * r.nextDouble() : e[k] * (1 + far * (r.nextDouble() - 0.5));
+            jobs.add(job(r, f, 1, new double[2][7], name));
+            at.add(new Mean(f.date().shiftedBy(1e6 * r.nextDouble()), e, f.mass()));
+        }
+        double[][] got = RustMeanElements.rates(ctx, set, jobs, at), want = new double[n][];
+        IntStream.range(0, n).parallel().forEach(i -> want[i] = orekit(models.apply(jobs.get(i)), jobs.get(i).start(), at.get(i)));
+        long bad = 0, none = 0, zero = 0;
+        int shown = 0;
+        for (int i = 0; i < n; i++) {
+            boolean same = true;
+            for (int k = 0; k < 6; k++) if (!MathParity.same(want[i][k], got[i][k])) { bad++; same = false; }
+            if (Double.isNaN(want[i][0])) none++;
+            if (want[i][1] == 0) zero++;
+            if (!same && shown++ < 2) System.out.println("  " + Arrays.toString(at.get(i).elements()) + "\n  java " + Arrays.toString(want[i]) + "\n  rust " + Arrays.toString(got[i]));
+        }
+        System.out.printf("%-4s rates by %s: %,d orbits (%,d refused, %,d without effect), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, none, zero, bad);
+        bad += conversions(ctx, set, name, models, jobs.subList(0, n / 4));
+        return bad + propagations(ctx, set, name, models, Math.max(3, n / 50), r, date);
+    }
+
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 300;
         var data = Setup.orekitData();
@@ -198,36 +235,7 @@ public final class MeanElementsParity {
                 var world = new World(date, body, earth, planets, weather, harris, msis);
                 Function<Job, List<DSSTForceModel>> models = job -> world.models(name, job);
                 Settings set = world.settings(name);
-
-                SplittableRandom r = new SplittableRandom(name.hashCode());
-                List<Job> jobs = new ArrayList<>();
-                List<Mean> at = new ArrayList<>();
-                for (int i = 0; i < n; i++) {
-                    Mean f = random(r, date.shiftedBy(1e6 * r.nextDouble()));
-                    // a circle, for which roots of the equations for the Earth's shadow are equal
-                    if (i % 10 == 7) f.elements()[1] = f.elements()[2] = 0;
-                    double[] e = f.elements().clone();
-                    // so far away that a resonance becomes another one, now and then
-                    double far = i % 20 == 0 ? 0.4 : 1e-3;
-                    for (int k = 0; k < 6; k++) e[k] = k == 5 ? 6 * r.nextDouble() : e[k] * (1 + far * (r.nextDouble() - 0.5));
-                    jobs.add(job(r, f, 1, new double[2][7], name));
-                    at.add(new Mean(f.date().shiftedBy(1e6 * r.nextDouble()), e, f.mass()));
-                }
-                double[][] got = RustMeanElements.rates(ctx, set, jobs, at), want = new double[n][];
-                IntStream.range(0, n).parallel().forEach(i -> want[i] = orekit(models.apply(jobs.get(i)), jobs.get(i).start(), at.get(i)));
-                long bad = 0, none = 0, zero = 0;
-                int shown = 0;
-                for (int i = 0; i < n; i++) {
-                    boolean same = true;
-                    for (int k = 0; k < 6; k++) if (!MathParity.same(want[i][k], got[i][k])) { bad++; same = false; }
-                    if (Double.isNaN(want[i][0])) none++;
-                    if (want[i][1] == 0) zero++;
-                    if (!same && shown++ < 2) System.out.println("  " + Arrays.toString(at.get(i).elements()) + "\n  java " + Arrays.toString(want[i]) + "\n  rust " + Arrays.toString(got[i]));
-                }
-                failures += bad;
-                System.out.printf("%-4s rates by %s: %,d orbits (%,d refused, %,d without effect), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, none, zero, bad);
-                failures += conversions(ctx, set, name, models, jobs.subList(0, n / 4));
-                failures += propagations(ctx, set, name, models, Math.max(3, n / 50), r, date);
+                failures += all(ctx, set, name, models, n, date);
             }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

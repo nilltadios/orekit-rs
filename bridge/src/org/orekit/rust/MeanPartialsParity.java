@@ -1,6 +1,7 @@
 package org.orekit.rust;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.*;
 import org.hipparchus.analysis.differentiation.Gradient;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
@@ -66,15 +67,15 @@ public final class MeanPartialsParity {
     }
 
     /** Matrices from one start to 6 dates and the end, by propagation from mean or osculating elements. */
-    static long propagations(RustContext ctx, Settings set, String name, MeanElementsParity.World world, int n, SplittableRandom r) {
+    static long propagations(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, AbsoluteDate date, int n, SplittableRandom r) {
         record Case(Job job, List<AbsoluteDate> dates, List<String> parameters, Settings set) { }
         List<Case> cases = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            Mean m = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
+            Mean m = MeanElementsParity.random(r, date.shiftedBy(1e6 * r.nextDouble()));
             double span = (r.nextInt(3) == 0 ? -1 : 1) * 20 * 86400 * r.nextDouble();
             double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
             Job job = MeanElementsParity.job(r, m, span, tolerances, name);
-            cases.add(new Case(job, DoubleStream.concat(DoubleStream.of(0), r.doubles(5).sorted()).mapToObj(x -> m.date().shiftedBy(x * span)).toList(), parameters(models(world, name, job), i % 3, r),
+            cases.add(new Case(job, DoubleStream.concat(DoubleStream.of(0), r.doubles(5).sorted()).mapToObj(x -> m.date().shiftedBy(x * span)).toList(), parameters(models.apply(job), i % 3, r),
                 set.elements(i % 4 == 3 ? PropagationType.OSCULATING : PropagationType.MEAN, PropagationType.MEAN)));
         }
         double[][][][] want = new double[n][7][6][];
@@ -83,7 +84,7 @@ public final class MeanPartialsParity {
             Job j = c.job;
             try {
                 var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]), PropagationType.MEAN);
-                for (var m : world.models(name, j)) p.addForceModel(m);
+                for (var m : models.apply(j)) if (!(m instanceof DSSTNewtonianAttraction)) p.addForceModel(m);
                 p.setInitialState(new SpacecraftState(MeanElementsParity.orbit(j.start())).withMass(j.start().mass()), c.set.given());
                 // among them the central attraction, which the propagator adds only now
                 for (var m : p.getAllForceModels()) for (var d : m.getParametersDrivers()) d.setSelected(c.parameters.contains(d.getName()));
@@ -116,6 +117,42 @@ public final class MeanPartialsParity {
         return bad;
     }
 
+    /** Derivatives for {@code n} orbits, and fewer that are propagated. */
+    static long all(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, AbsoluteDate date) {
+        long failures = 0;
+        SplittableRandom r = new SplittableRandom(name.hashCode());
+        List<Job> jobs = new ArrayList<>();
+        List<Mean> at = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Mean f = MeanElementsParity.random(r, date.shiftedBy(1e6 * r.nextDouble()));
+            double[] e = f.elements().clone();
+            for (int k = 0; k < 6; k++) e[k] = k == 5 ? 20 * (r.nextDouble() - 0.5) : e[k] * (1 + (i % 20 == 0 ? 0.4 : 1e-3) * (r.nextDouble() - 0.5));
+            jobs.add(MeanElementsParity.job(r, f, 1, new double[2][7], name));
+            at.add(new Mean(f.date().shiftedBy(1e6 * r.nextDouble()), e, f.mass()));
+        }
+        double[][][] got = new double[2 * n][][], want = new double[2 * n][][];
+        List<List<String>> parameters = jobs.stream().map(j -> parameters(models.apply(j), jobs.indexOf(j) % 3, r)).toList();
+        for (var some : Set.copyOf(parameters)) {
+            int[] which = IntStream.range(0, n).filter(i -> parameters.get(i).equals(some)).toArray();
+            double[][][] all = RustMeanElements.partials(ctx, set, IntStream.of(which).mapToObj(jobs::get).toList(), IntStream.of(which).mapToObj(at::get).toList(), some);
+            for (int i = 0; i < all.length; i++) got[2 * which[i / 2] + i % 2] = all[i];
+        }
+        IntStream.range(0, 2 * n).parallel().forEach(i -> want[i] = orekit(models.apply(jobs.get(i / 2)), jobs.get(i / 2).start(), at.get(i / 2), i % 2 != 0, parameters.get(i / 2)));
+        for (int part = 0; part < 2; part++) {
+            long bad = 0, none = 0;
+            int shown = 0;
+            for (int i = part; i < 2 * n; i += 2) {
+                String where = null;
+                for (int j = 0; j < 6; j++) for (int k = 0; k < want[i][j].length; k++) if (!MathParity.same(want[i][j][k], got[i][j][k])) { bad++; where = parameters.get(i / 2) + " row " + j + ", column " + k + ": java " + want[i][j][k] + ", rust " + got[i][j][k]; }
+                if (Double.isNaN(want[i][0][0])) none++;
+                if (where != null && shown++ < 3) System.out.println("  " + Arrays.toString(at.get(i / 2).elements()) + " " + where);
+            }
+            failures += bad;
+            System.out.printf("%-4s derivatives of %s with %s: %,d orbits (%,d refused), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", part == 0 ? "rates" : "short-period terms", name, n, none, bad);
+        }
+        return failures + propagations(ctx, set, name, models, date, Math.max(3, n / 10), r);
+    }
+
     static List<DSSTForceModel> models(MeanElementsParity.World world, String name, Job job) {
         List<DSSTForceModel> models = world.models(name, job);
         models.add(new DSSTNewtonianAttraction(MeanElementsParity.MU));
@@ -141,37 +178,7 @@ public final class MeanPartialsParity {
                 compared = true;
                 var world = new MeanElementsParity.World(date, body, earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
                 Settings set = world.settings(name);
-                SplittableRandom r = new SplittableRandom(name.hashCode());
-                List<Job> jobs = new ArrayList<>();
-                List<Mean> at = new ArrayList<>();
-                for (int i = 0; i < n; i++) {
-                    Mean f = MeanElementsParity.random(r, date.shiftedBy(1e6 * r.nextDouble()));
-                    double[] e = f.elements().clone();
-                    for (int k = 0; k < 6; k++) e[k] = k == 5 ? 20 * (r.nextDouble() - 0.5) : e[k] * (1 + (i % 20 == 0 ? 0.4 : 1e-3) * (r.nextDouble() - 0.5));
-                    jobs.add(MeanElementsParity.job(r, f, 1, new double[2][7], name));
-                    at.add(new Mean(f.date().shiftedBy(1e6 * r.nextDouble()), e, f.mass()));
-                }
-                double[][][] got = new double[2 * n][][], want = new double[2 * n][][];
-                List<List<String>> parameters = jobs.stream().map(j -> parameters(models(world, name, j), jobs.indexOf(j) % 3, r)).toList();
-                for (var some : Set.copyOf(parameters)) {
-                    int[] which = IntStream.range(0, n).filter(i -> parameters.get(i).equals(some)).toArray();
-                    double[][][] all = RustMeanElements.partials(ctx, set, IntStream.of(which).mapToObj(jobs::get).toList(), IntStream.of(which).mapToObj(at::get).toList(), some);
-                    for (int i = 0; i < all.length; i++) got[2 * which[i / 2] + i % 2] = all[i];
-                }
-                IntStream.range(0, 2 * n).parallel().forEach(i -> want[i] = orekit(models(world, name, jobs.get(i / 2)), jobs.get(i / 2).start(), at.get(i / 2), i % 2 != 0, parameters.get(i / 2)));
-                for (int part = 0; part < 2; part++) {
-                    long bad = 0, none = 0;
-                    int shown = 0;
-                    for (int i = part; i < 2 * n; i += 2) {
-                        String where = null;
-                        for (int j = 0; j < 6; j++) for (int k = 0; k < want[i][j].length; k++) if (!MathParity.same(want[i][j][k], got[i][j][k])) { bad++; where = parameters.get(i / 2) + " row " + j + ", column " + k + ": java " + want[i][j][k] + ", rust " + got[i][j][k]; }
-                        if (Double.isNaN(want[i][0][0])) none++;
-                        if (where != null && shown++ < 3) System.out.println("  " + Arrays.toString(at.get(i / 2).elements()) + " " + where);
-                    }
-                    failures += bad;
-                    System.out.printf("%-4s derivatives of %s with %s: %,d orbits (%,d refused), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", part == 0 ? "rates" : "short-period terms", name, n, none, bad);
-                }
-                failures += propagations(ctx, set, name, world, Math.max(3, n / 10), r);
+                failures += all(ctx, set, name, job -> models(world, name, job), n, date);
             }
         }
         if (!compared) throw new IllegalArgumentException("no title is one of " + titles);

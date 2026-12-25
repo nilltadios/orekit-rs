@@ -110,8 +110,8 @@ impl<'a> Averaged<'a> {
         let central = |own| parameter(Parameter::CentralAttraction, known.unwrap_or(own), parameters);
         let pole = to_inertial(earth, date).apply(Vector3::PLUS_K);
         let mut terms = Vec::new();
-        if let (Some(z), Some(f)) = (&self.zonal, zonal) { terms.push((Angle::True(2), z.short_period(x, central(f.mu), pole))); }
-        if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { terms.push((Angle::Earth(t.angles()), t.short_period(x, central(f.mu), pole))); }
+        if let (Some(z), Some(f)) = (&mut self.zonal, zonal) { terms.push((Angle::True(2), z.short_period(date, x, central(f.mu), pole))); }
+        if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { terms.push((Angle::Earth(t.angles()), t.short_period(date, x, central(f.mu), pole))); }
         if let Some((e, _)) = bodies {
             let moment = Moment::new(date);
             for (b, gm, t) in &mut self.bodies {

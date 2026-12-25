@@ -1,32 +1,38 @@
 //! Zonal harmonics, as `DSSTZonal`.
 use super::coefficients::{factorial, g_h, hansen_bound, inclination_bound, q, v, Powers};
 use super::term::Term;
+use super::field::Field;
 use super::{hansen, Auxiliary, Context, Harmonics};
 use crate::math::fast::hypot;
 use crate::math::Vector3;
+use crate::time::Epoch;
 
 /// For orbits whose eccentricity is about that of the first one, which decides how many terms count.
-pub struct Zonal<'a> { field: &'a Harmonics, v: Vec<Vec<f64>>, powers: usize, hansen: Vec<hansen::Zonal> }
+pub struct Zonal<'a> { field: Field<'a>, v: Vec<Vec<f64>>, powers: usize, hansen: Vec<hansen::Zonal> }
 
 /// The averaged potential and its derivatives.
 struct Potential<T> { value: T, a: T, k: T, h: T, alpha: T, beta: T, gamma: T }
 
 impl<'a> Zonal<'a> {
     /// `pole` is the axis of the Earth in the frame of the orbit; `short` if short-period terms are wanted too.
-    pub fn new(field: &'a Harmonics, first: &Auxiliary, mu: f64, pole: Vector3, short: bool) -> Self {
-        let powers = powers(field, first, &Context::new(first, mu, field.radius, pole), mu);
-        let last = if short { powers.max(short_powers(field)) } else { powers };
-        Self { field, v: v(field.degree + 1), powers, hansen: (0..=last).map(|s| hansen::Zonal::new(field.degree as i32, s as i32)).collect() }
+    pub fn new(field: &'a Harmonics, date: Epoch, first: &Auxiliary, mu: f64, pole: Vector3, short: bool) -> Self {
+        let mut field = Field::new(field);
+        field.at(date, |_| true);
+        let powers = powers(&field, first, &Context::new(first, mu, field.radius, pole), mu);
+        let last = if short { powers.max(short_powers(&field)) } else { powers };
+        Self { v: v(field.degree + 1), powers, hansen: (0..=last).map(|s| hansen::Zonal::new(field.degree as i32, s as i32)).collect(), field }
     }
 
-    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, mu: T, pole: Vector3) -> [T; 6] {
+    pub(crate) fn rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, pole: Vector3) -> [T; 6] {
+        self.field.at(date, |m| m == 0);
         let c = Context::new(x, mu, self.field.radius, pole);
         rates(x, &c, &self.potential(x, &c))
     }
 
     /// Terms of the difference between osculating and mean elements: a constant one, the factor of the true less the mean longitude, and then the factors of the cosine and
     /// the sine of j times the true longitude for j = 1, 2, ...
-    pub(crate) fn short_period<T: Term>(&self, x: &Auxiliary<T>, mu: T, pole: Vector3) -> Vec<[T; 6]> {
+    pub(crate) fn short_period<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, pole: Vector3) -> Vec<[T; 6]> {
+        self.field.at(date, |m| m == 0);
         let c = Context::new(x, mu, self.field.radius, pole);
         let u = self.potential(x, &c);
         let n = x.mean_motion(mu);
@@ -137,7 +143,7 @@ impl<'a> Zonal<'a> {
     /// Fourier coefficients by the true longitude: for each j those of the cosine and the sine, and of each the value and the derivatives with respect to a, h, k, alpha, beta and gamma.
     fn fourier<T: Term>(&self, x: &Auxiliary<T>, c: &Context<T>) -> Vec<[[T; 7]; 2]> {
         let degree = self.field.degree;
-        let most = short_powers(self.field);
+        let most = short_powers(&self.field);
         let chi3 = c.chi * c.chi2;
         let (hx, kx) = (x.h * chi3, x.k * chi3);
         let q = q(c.gamma, degree, degree);

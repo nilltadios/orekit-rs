@@ -59,7 +59,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *increased* ]] && cases="400 622"
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
-  [[ $test == MeanPartials && $1 =~ surface|air|push|roots ]] && cases="100 sunlight,drag"
+  [[ $test == MeanPartials && $1 =~ surface|push|roots ]] && cases="100 sunlight,drag"
   [[ $test == MeanPartials && $2 =~ of\(some\)|s\.rule ]] && cases="30 planets"
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases="2000 tesseral"
@@ -72,6 +72,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 == *by_position* ]] && cases=100
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
+  [[ $test == MeanForces ]] && cases="12 trends,pieces,drifts of GRGS"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
@@ -674,10 +675,21 @@ try MeanPartials $f "* (1.0 / push.mass) * area" "* (area / push.mass)"
 try MeanPartials $f "one / (hx2 + one + hy2)" "one / (hx2 + hy2 + one)"
 try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
-f=src/dsst/air.rs
-try MeanPartials $f "let v = exp(x.v);" "let v = crate::math::fast::pow(a, x.v / log(a));"
-try MeanPartials $f "half2 * half.pow(exponent - 2.0)" "half.pow(exponent)"
-try MeanPartials $f "(cl2 * -e2 + one).inverse() * (1.0 - e2)" "Gradient::constant(1.0 - e2) / (cl2 * -e2 + one)"
+m=src/dsst/field.rs
+try MeanForces $m "wanted(m), |n, m" "wanted(m) && n < degree, |n, m"
+try MeanForces $m "if inside.is_err()" "if false"
+try MeanForces $m "self.date = Some(date);" "self.date.get_or_insert(date);"
+m=src/dsst/zonal.rs
+try MeanForces $m "field.at(date, |_| true);" ""
+m=src/propagation/icgem.rs
+try MeanForces $m "d * (1.0 / JULIAN_YEAR * f)" "d / JULIAN_YEAR * f"
+try MeanForces $m "t.cs.map(|x| f * x)" "t.cs"
+try MeanForces $m "find(|w| w.0 == of)" "find(|w| w.0[1] == of[1])"
+try MeanForces $m "find(|x| x.0 == reference)" "find(|_| true)"
+try MeanForces src/dsst.rs "f.at(date, |m| m == 0)" "f.at(Epoch::J2000, |m| m == 0)"
+try MeanForces src/dsst/tesseral.rs "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
+        let place = Place::new(self.field.at(date, |m| m > 0)" "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
+        let place = Place::new(self.field.at(date, |m| m > 1)"
 m=src/crd.rs
 try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
 try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"

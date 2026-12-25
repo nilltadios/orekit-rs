@@ -2,18 +2,20 @@
 use super::coefficients::{self, factorial, v, value_and_slope, Newcomb, Powers};
 use super::zonal::ratios;
 use super::term::Term;
+use super::field::Field;
 use super::{hansen, Auxiliary, Context, Harmonics};
 use crate::math::fast::scalb;
 use crate::math::gradient::Triple;
 use crate::math::polynomial::Polynomial;
 use crate::math::{Rotation, Vector3};
+use crate::time::Epoch;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 /// For orbits of about the size and shape of the first one, which decide what is in resonance and how many terms count. Results are not
 /// numbers if the degree is too high for exact fractions.
 pub struct Tesseral<'a> {
-    field: &'a Harmonics,
+    field: Field<'a>,
     /// Turning rate of the Earth (rad/s).
     rate: f64,
     e_powers: i32,
@@ -28,12 +30,12 @@ pub struct Tesseral<'a> {
 struct Tables { v: Vec<Vec<f64>>, jacobi: HashMap<[i32; 3], Polynomial>, ratios: HashMap<[i32; 3], f64> }
 
 /// What the sums need to know about an orbit: radii holds the powers of the Earth's radius over a, and powers those of k + i h and alpha + i beta.
-struct Place<'a, T> { x: &'a Auxiliary<T>, c: Context<T>, radii: Vec<T>, powers: [Powers<T>; 2], field: &'a Harmonics }
+struct Place<'a, T> { x: &'a Auxiliary<T>, c: Context<T>, radii: Vec<T>, powers: [Powers<T>; 2] }
 
 impl<'a, T: Term> Place<'a, T> {
-    fn new(field: &'a Harmonics, x: &'a Auxiliary<T>, mu: T, pole: Vector3) -> Self {
+    fn new(field: &Harmonics, x: &'a Auxiliary<T>, mu: T, pole: Vector3) -> Self {
         let c = Context::new(x, mu, field.radius, pole);
-        Self { x, c, radii: ratios(c.r_a, field.degree), field, powers: [Powers::new(x.k, x.h, 2 * field.degree + 13), Powers::new(c.alpha, c.beta, 2 * field.degree + 1)] }
+        Self { x, c, radii: ratios(c.r_a, field.degree), powers: [Powers::new(x.k, x.h, 2 * field.degree + 13), Powers::new(c.alpha, c.beta, 2 * field.degree + 1)] }
     }
 
     /// Rates by the derivatives of the potential that `Tables::sum` gives. `mean` if they are not for short-period terms, which Orekit rounds in another order.
@@ -72,7 +74,7 @@ impl<'a> Tesseral<'a> {
             (j > 0 && j <= frequencies(field) && (resonance - j as f64).abs() <= tolerance).then_some((m, j))
         }).collect();
         let tables = Tables { v: v(field.degree + 1), jacobi: HashMap::new(), ratios: HashMap::new() };
-        let mut t = Self { field, rate, e_powers, resonances, hansen: HashMap::new(), newcomb: Newcomb::default(), short, tables };
+        let mut t = Self { field: Field::new(field), rate, e_powers, resonances, hansen: HashMap::new(), newcomb: Newcomb::default(), short, tables };
         if !short {
             for (m, j) in t.resonances.clone() { for s in t.range(j) { t.add_hansen(s, j, m); } }
         }
@@ -96,17 +98,17 @@ impl<'a> Tesseral<'a> {
         let mut sums = [[T::ZERO; 2]; 7];
         for &s in range {
             let key = [if j < 0 { -s } else { s }, j.abs()];
-            if self.short && key[1] <= frequencies(self.field) && !self.hansen.contains_key(&key) { self.add_hansen(key[0], key[1], 0); }
+            if self.short && key[1] <= frequencies(&self.field) && !self.hansen.contains_key(&key) { self.add_hansen(key[0], key[1], 0); }
             let hansen = self.hansen.get(&key)?.at(place.x.e * place.x.e, place.c.chi);
-            let part = self.tables.sum(m, j, s, &hansen, place);
+            let part = self.tables.sum(&self.field, m, j, s, &hansen, place);
             for (sum, p) in sums.as_flattened_mut().iter_mut().zip(part.as_flattened()) { *sum = *sum + *p; }
         }
         Some(sums)
     }
 
     /// `to_inertial` leads from the Earth-fixed frame to that of the orbit.
-    pub(crate) fn rates<T: Term>(&mut self, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
-        let place = Place::new(self.field, x, mu, to_inertial.apply(Vector3::PLUS_K));
+    pub(crate) fn rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
+        let place = Place::new(self.field.at(date, |m| m > 0), x, mu, to_inertial.apply(Vector3::PLUS_K));
         let theta = turn(x, to_inertial);
         let ratio = period(x, mu) / (TAU / self.rate);
         let mut u = [T::ZERO; 7];
@@ -123,14 +125,14 @@ impl<'a> Tesseral<'a> {
 
     /// Pairs (m, j) of the angles j L - m theta of the short-period terms, those that depend on the Earth's turning only first.
     pub fn angles(&self) -> Vec<(i32, i32)> {
-        let (orders, last) = (1..=self.field.order as i32, frequencies(self.field));
+        let (orders, last) = (1..=self.field.order as i32, frequencies(&self.field));
         let others = orders.clone().flat_map(|m| (-last..=last).filter(move |&j| j != 0).map(move |j| (m, j))).filter(|a| !self.resonances.contains(a));
         orders.map(|m| (m, 0)).chain(others).collect()
     }
 
     /// Factors of the cosine and the sine of these angles, one after the other.
-    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, mu: T, pole: Vector3) -> Vec<[T; 6]> {
-        let place = Place::new(self.field, x, mu, pole);
+    pub(crate) fn short_period<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, pole: Vector3) -> Vec<[T; 6]> {
+        let place = Place::new(self.field.at(date, |m| m > 0), x, mu, pole);
         let n = x.mean_motion(mu);
         let slower = n * 1.5 / x.a;
         let (degree, order) = (self.field.degree as i32, self.field.order as i32);
@@ -153,8 +155,8 @@ fn frequencies(field: &Harmonics) -> i32 { 12.min(field.degree as i32 + 4) }
 
 impl Tables {
     /// Derivatives of the potential with respect to a, h, k, the mean longitude, alpha, beta and gamma, as factors of the cosine and the sine.
-    fn sum<T: Term>(&mut self, m: i32, j: i32, s: i32, hansen: &hansen::TesseralAt<T>, place: &Place<T>) -> [[T; 2]; 7] {
-        let Place { x, c, radii, powers: [kh, ab], field } = place;
+    fn sum<T: Term>(&mut self, field: &Harmonics, m: i32, j: i32, s: i32, hansen: &hansen::TesseralAt<T>, place: &Place<T>) -> [[T; 2]; 7] {
+        let Place { x, c, radii, powers: [kh, ab] } = place;
         let mut u = [[T::ZERO; 2]; 7];
         // G and H from the powers of k + i h and of alpha + i beta
         let sign = |i: i32| if i < 0 { -1.0 } else { 1.0 };

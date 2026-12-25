@@ -1,7 +1,7 @@
 //! Semi-analytical propagation as by Orekit's `DSSTPropagator`: mean equinoctial elements change slowly, so their rates, averaged over an
 //! orbit, can be integrated in steps of many hours.
-mod air;
 mod coefficients;
+mod field;
 mod follow;
 mod hansen;
 mod osculating;
@@ -13,6 +13,7 @@ mod term;
 mod tesseral;
 mod third_body;
 mod zonal;
+pub use field::Harmonics;
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
@@ -32,6 +33,7 @@ use crate::propagation::{self, integrate, Failure, Parameter, Problem, Step, Ste
 use crate::time::Epoch;
 use std::cell::RefCell;
 use std::f64::consts::PI;
+use field::Field;
 use osculating::ChangingTerms;
 use push::{parameter, Pushed};
 use surface::{Place, Surface};
@@ -40,10 +42,6 @@ use term::Term;
 /// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
 /// hy) and mean longitude argument (rad), in this order.
 pub type Elements = [f64; 6];
-
-/// Spherical harmonics of the gravity field without normalization, by degree and order.
-#[derive(Clone, Debug)]
-pub struct Harmonics { pub mu: f64, pub radius: f64, pub degree: usize, pub order: usize, pub c: Vec<Vec<f64>>, pub s: Vec<Vec<f64>> }
 
 /// Forces on a satellite in GCRF. Of the Earth's gravity, besides the attraction of its centre, those parts that a field is given for.
 #[derive(Clone, Copy)]
@@ -64,14 +62,14 @@ pub struct Forces<'a> {
 }
 
 /// The averaged equations for orbits near one of them, which decides how many terms count.
-pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, bodies: Vec<(Body, f64, ThirdBody)>, surface: Vec<Surface<'a>>,
+pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, j2_squared: Option<Field<'a>>, bodies: Vec<(Body, f64, ThirdBody)>, surface: Vec<Surface<'a>>,
     /// Attraction of the Earth in the gravity fields too, if it is not that of each.
     central: Option<f64> }
 
 impl Forces<'_> {
-    /// Whether rates have derivatives with respect to these parameters. With drag that depends on the atmosphere.
+    /// Whether rates have derivatives with respect to these parameters.
     pub fn have_derivatives(&self, parameters: &[Parameter]) -> bool {
-        self.drag.is_none_or(|d| air::has_derivatives(&d.atmosphere)) && parameters.len() <= MOST_PARAMETERS && parameters.iter().all(|&p| self.value(p).is_some())
+        parameters.len() <= MOST_PARAMETERS && parameters.iter().all(|&p| self.value(p).is_some())
     }
 
     /// The value of a parameter, if a force depends on it.
@@ -95,7 +93,7 @@ impl<'a> Averaged<'a> {
     /// Without the gravity fields, for which [`Self::again`] is needed.
     pub(crate) fn with(forces: Forces<'a>, central: Option<f64>, date: Epoch, first: &State) -> Self {
         let x = Auxiliary::of(first);
-        Self { forces, zonal: None, tesseral: None, central,
+        Self { forces, zonal: None, tesseral: None, central, j2_squared: forces.j2_squared.map(Field::new),
             bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, gm, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
             surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, earth)), ..Default::default() }),
                 forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
@@ -108,7 +106,7 @@ impl<'a> Averaged<'a> {
         let x = Auxiliary::of(first);
         let (Forces { zonal, tesseral, earth, .. }, central) = (self.forces, self.central);
         if !x.is_elliptic() { return false; }
-        self.zonal = zonal.map(|f| Zonal::new(f, &x, central.unwrap_or(f.mu), to_inertial(earth, date).apply(Vector3::PLUS_K), short));
+        self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central.unwrap_or(f.mu), to_inertial(earth, date).apply(Vector3::PLUS_K), short));
         self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, central.unwrap_or(f.mu), short));
         true
     }
@@ -168,10 +166,10 @@ impl<'a> Averaged<'a> {
         let central = |own| parameter(Parameter::CentralAttraction, self.central.unwrap_or(own), parameters);
         if self.zonal.is_some() || self.tesseral.is_some() {
             let axes = to_inertial(self.forces.earth, date);
-            if let (Some(z), Some(f)) = (&self.zonal, zonal) { add(z.rates(x, central(f.mu), axes.apply(Vector3::PLUS_K))); }
-            if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { add(t.rates(x, central(f.mu), axes)); }
+            if let (Some(z), Some(f)) = (&mut self.zonal, zonal) { add(z.rates(date, x, central(f.mu), axes.apply(Vector3::PLUS_K))); }
+            if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { add(t.rates(date, x, central(f.mu), axes)); }
         }
-        if let Some(f) = self.forces.j2_squared { add(j2_squared(x, mu, f)); }
+        if let Some(f) = &mut self.j2_squared { add(j2_squared(x, mu, f.at(date, |m| m == 0))); }
         if let Some((e, _)) = self.forces.bodies {
             let moment = Moment::new(date);
             for (b, gm, t) in &self.bodies { add(t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), e.position(*b, moment))); }
@@ -485,11 +483,11 @@ mod tests {
         let (mu, radius, j2) = (3.986e14, 6378e3, 1.0826e-3);
         let mut c = vec![vec![0.0; 3]; 3];
         c[2][0] = -j2;
-        let field = Harmonics { mu, radius, degree: 2, order: 0, s: vec![vec![0.0; 3]; 3], c };
+        let field = Harmonics { mu, radius, degree: 2, order: 0, s: vec![vec![0.0; 3]; 3], c, varying: None };
         let (a, e, i, perigee, node): (f64, f64, f64, f64, f64) = (7.8e6, 0.1, 1.1, 0.7, 2.0);
         let t = (i / 2.0).tan();
         let x = Auxiliary::new([a, e * (perigee + node).cos(), e * (perigee + node).sin(), t * node.cos(), t * node.sin(), 0.3]);
-        let [da, dk, dh, dq, dp, _] = Zonal::new(&field, &x, mu, Vector3::PLUS_K, false).rates(&x, mu, Vector3::PLUS_K);
+        let [da, dk, dh, dq, dp, _] = Zonal::new(&field, Epoch::J2000, &x, mu, Vector3::PLUS_K, false).rates(Epoch::J2000, &x, mu, Vector3::PLUS_K);
         let size = 1.5 * (mu / a).sqrt() / a * j2 * (radius / (a * (1.0 - e * e))).powi(2);
         let (node_rate, perigee_rate) = ((x.q * dp - x.p * dq) / (t * t), (x.k * dh - x.h * dk) / (e * e));
         assert_eq!(da, 0.0);
@@ -502,7 +500,7 @@ mod tests {
         let mut c: Vec<Vec<f64>> = (0..5).map(|n| vec![0.0; n + 1]).collect();
         let mut s = c.clone();
         (c[2][0], c[2][2], s[3][1], c[4][0]) = (-1.08e-3, 1.6e-6, 2.7e-7, 1.6e-6);
-        Harmonics { mu: 3.986e14, radius: 6378e3, degree: 4, order: 4, c, s }
+        Harmonics { mu: 3.986e14, radius: 6378e3, degree: 4, order: 4, c, s, varying: None }
     }
 
     #[test]
