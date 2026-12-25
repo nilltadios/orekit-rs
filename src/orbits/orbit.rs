@@ -171,7 +171,10 @@ impl Orbit {
                     x + d.y * extra.y + d.z * extra.z
                 });
                 let dual = |i: usize| Dual { v: values[i], d: rates[i] };
-                rates[5] = turn(variables.with_angle(Mean), values[0] < 0.0, [dual(1), dual(1), dual(2)], Dual { v: mean, d: rates[5] }, variables.angle()?)?.d;
+                let x = turn(variables.with_angle(Mean), values[0] < 0.0, [dual(1), dual(1), dual(2)], Dual { v: mean, d: rates[5] }, variables.angle()?)?;
+                // on a hyperbola, what is not a number never ends Orekit's iteration
+                if variables.same_set(Variables::Keplerian(Mean)) && values[0] < 0.0 && x.v.is_nan() { return None; }
+                rates[5] = x.d;
             }
         }
         Some(Self { mu, variables, values, rates, position, velocity, acceleration: Some(a), memory: None, forced })

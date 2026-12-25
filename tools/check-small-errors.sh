@@ -1470,7 +1470,7 @@ try Interpolation $m "if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] 
 try Interpolation $m "return Self::with_rates(self.variables, self.values, self.rates, mu);" "return Some(*self);"
 try Interpolation $m "return Self::with_rates(self.variables, self.values, self.rates, mu);" "return Some(Self::accept(self.variables, self.values, self.rates, mu));"
 try Interpolation $m "t == TimeOffset::ZERO" "t.to_f64() == 0.0"
-try Interpolation $m "turn(variables.with_angle(Mean), values[0] < 0.0," "turn(variables.with_angle(Mean), true,"
+try Interpolation $m "&& values[0] < 0.0 && x.v.is_nan()" "&& false"
 try Interpolation src/orbits/smooth.rs "if l.size() == 0.0" "if l.value() == 0.0"
 try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
 try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
