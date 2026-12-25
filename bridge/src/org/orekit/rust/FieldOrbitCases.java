@@ -216,12 +216,15 @@ final class FieldOrbitCases {
             case 0 -> pick(0.0, -0.0);
             case 1 -> pick(FastMath.PI, FastMath.PI - 1e-11, FastMath.PI - 1e-9, FastMath.PI + 1e-11);
             case 2 -> pick(FastMath.PI / 2, FastMath.toRadians(98.7));
-            case 3 -> Math.pow(10, c.uniform(-16, -2));
+            // squares of the smaller ones are among the smallest numbers there are
+            case 3 -> Math.pow(10, c.random.nextInt(3) == 0 ? c.uniform(-163, -153) : c.uniform(-16, -2));
             default -> c.uniform(0, FastMath.PI);
         };
         double w = turn(), node = turn(), x = turn();
         if (open && angle == PositionAngleType.TRUE) x = c.uniform(-1, 1) * FastMath.acos(-1 / e) * (c.random.nextInt(9) == 0 ? 1.2 : 0.99);
         else if (open) x = c.random.nextInt(4) == 0 ? pick(0.0, -0.0, 1e-9, -1e-5) : c.uniform(-5, 5);
+        // where Kepler's equation may not be solved
+        else if (e > 0.99 && c.random.nextBoolean()) x = pick(1, -1) * Math.pow(10, c.uniform(-9, 0));
         if (c.random.nextInt(60) == 0) e = -e;
         if (c.random.nextInt(60) == 0) a = -a;
         double h = FastMath.tan(i / 2);

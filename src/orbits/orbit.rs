@@ -28,9 +28,9 @@ pub struct Orbit {
     pub velocity: Vector3,
     /// The acceleration, if the orbit was made from it.
     acceleration: Option<Vector3>,
-    /// For Cartesian orbits made from equinoctial elements: ex, ey and the true longitude argument, and their rates. Orekit
-    /// goes back to elements from these.
-    memory: Option<[[f64; 3]; 2]>,
+    /// For Cartesian orbits made from equinoctial elements: ex, ey and the true longitude argument, and their rates unless
+    /// that of the longitude cannot be found. Orekit goes back to elements from these.
+    memory: Option<([f64; 3], Option<[f64; 3]>)>,
     /// Whether other forces than the attraction of the central body act.
     pub forced: bool,
 }
@@ -178,7 +178,7 @@ impl Orbit {
     }
 
     /// A Cartesian orbit that was made from equinoctial elements remembers these ex, ey and true longitude argument, and their rates.
-    pub(crate) fn remembering(self, memory: [[f64; 3]; 2]) -> Self { Self { memory: Some(memory), ..self } }
+    pub(crate) fn remembering(self, [values, rates]: [[f64; 3]; 2]) -> Self { Self { memory: Some((values, Some(rates))), ..self } }
 
     /// Whether position, velocity and elements do not say everything about it: it has rates that are not those of two-body motion, or remembers the
     /// elements it was made from.
@@ -281,9 +281,8 @@ impl Orbit {
             let orbit = Self::through(variables, self.position, self.velocity, self.acceleration()?, self.forced, self.mu)?;
             let (Variables::Cartesian, Variables::Equinoctial(_)) = (variables, self.variables) else { return Some(orbit) };
             // Orekit asks for the rate only later, and that may fail alone
-            let (x, rate) = self.angle(Anomaly::True).or_else(|| Some((self.angle_alone(Anomaly::True)?, f64::NAN)))?;
-            let (y, d) = (self.values, self.rates);
-            return Some(Self { memory: Some([[y[1], y[2], x], [d[1], d[2], rate]]), ..orbit });
+            let (x, y, d) = (self.angle_alone(Anomaly::True)?, self.values, self.rates);
+            return Some(Self { memory: Some(([y[1], y[2], x], self.angle(Anomaly::True).map(|(_, rate)| [d[1], d[2], rate]))), ..orbit });
         }
         let Common { values: q, rates: d, i } = self.common()?;
         let variables = variables.with_angle(Anomaly::True);
@@ -351,11 +350,11 @@ impl Orbit {
                 let (p, v) = (self.position, self.velocity);
                 if is_fall(p, v) { return None; }
                 let mut values = Equinoctial::from_cartesian_orbit(p, v, self.mu, Anomaly::True)?.elements();
-                if let Some([[ex, ey, longitude], _]) = self.memory { (values[1], values[2], values[5]) = (ex, ey, longitude); }
+                if let Some(([ex, ey, longitude], _)) = self.memory { (values[1], values[2], values[5]) = (ex, ey, longitude); }
                 let i = Vector3::PLUS_K.angle(p.cross(v));
                 if !self.forced { return Some(Common { values, rates: zero, i }); }
                 let a = self.acceleration?;
-                let [ex, ey, longitude] = if let Some([_, rates]) = self.memory { rates } else {
+                let [ex, ey, longitude] = if let Some((_, rates)) = self.memory { rates? } else {
                     let d = Self::from_motion(Variables::Equinoctial(Anomaly::True), p, v, a, self.mu)?.rates;
                     [d[1], d[2], d[5]]
                 };
