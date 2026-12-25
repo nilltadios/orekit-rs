@@ -61,10 +61,10 @@ fn section<T: Row>(e: &FieldEllipse<T>, place: &FieldPlace<T>, angle: T, r: &mut
     for v in [e.center, e.u, e.v] { r.vector(v); }
     r.put(e.a); r.put(e.b);
     let plane = e.to_plane(place.position);
-    for v in [plane, e.project(plane)] { v.map(|c| r.put(c)); }
+    for v in [plane, e.project(plane)] { r.all(v); }
     r.vector(e.to_space(plane)); r.vector(e.at(angle));
     r.place(e.project_moving(place));
-    e.center_of_curvature(plane).map(|c| r.put(c));
+    r.all(e.center_of_curvature(plane));
 }
 
 fn shapes<T: Row>(shape: &Ellipsoid, x: &mut Numbers, own: bool, to_body: Option<&FieldStaticTransform<T>>, r: &mut Results) {
