@@ -3,8 +3,10 @@ mod angles;
 mod atmosphere;
 mod ends;
 mod links;
+mod wind_up;
 pub use atmosphere::{ByNumber, ZenithSpan};
 pub use ends::Antenna;
+pub use wind_up::{Dipoles, WindUp};
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
 use super::partials::{estimate, G, PARAMETERS, WITHOUT_SHIFT};
@@ -44,6 +46,8 @@ pub enum Correction<'a> {
     Shapiro { mu: f64 },
     /// The antennas are not where the satellites or stations are: of the satellite that is looked for, and of the other end. For ranges, turn-around ranges (with the first only) and phases, but not for signals from a station to a satellite.
     Antennas(Antenna, Antenna),
+    /// The antennas turn the phase. It has no derivatives, as in Orekit, and does not matter for signals from a station to a satellite.
+    WindUp(&'a WindUp),
 }
 
 /// Corrections, made in this order, and the current values of the numbers that are to be found; what is not among them is known.
@@ -71,10 +75,14 @@ impl Correction<'_> {
             },
             _ => {
                 let sort = Sort::of(case.kind);
-                if !self.matters(sort) || matches!((self, case.kind), (Self::Antennas(..), Kind::OneWay(_))) { return Some(()); }
-                values[0] += if let Self::Antennas(own, other) = self { ends::antennas(case, sort, own, other)? } else {
-                    let (ends, count) = case.ends()?;
-                    self.by_ends(sort, &ends[..count], &[case.passage.satellite(case.satellite)?])?
+                if !self.matters(sort) || matches!((self, case.kind), (Self::Antennas(..) | Self::WindUp(_), Kind::OneWay(_))) { return Some(()); }
+                values[0] += match self {
+                    Self::Antennas(own, other) => ends::antennas(case, sort, own, other)?,
+                    Self::WindUp(turning) => turning.at_station(case)?,
+                    _ => {
+                        let (ends, count) = case.ends()?;
+                        self.by_ends(sort, &ends[..count], &[case.passage.satellite(case.satellite)?])?
+                    }
                 };
             }
         }

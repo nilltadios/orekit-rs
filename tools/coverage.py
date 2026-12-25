@@ -195,7 +195,7 @@ files/sinex: SinexParser Sinex AbstractSinexParser SinexParseInfo SinexBiasParse
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType AbstractSingleFrequencyCombination PhaseMinusCodeCombination GRAPHICCombination
   Phase=.8 AbstractOneWayGNSS=.8 OneWayGNSSRange=.8 OneWayGNSSRangeRate=.8 OneWayGNSSPhase=.8 AbstractInterSatellitesMeasurement=.8 InterSatellitesPhase=.8 InterSatellitesOneWayRangeRate=.8
-  CommonParametersWithDerivatives=.6 CommonParametersWithoutDerivatives=.6 AbstractWindUp=.8 WindUp=.8 OneWayGNSSWindUp=.8 InterSatellitesWindUp=.8 Dipole=.8
+  CommonParametersWithDerivatives=.6 CommonParametersWithoutDerivatives=.6 AbstractWindUp WindUp=.9 OneWayGNSSWindUp=.9 InterSatellitesWindUp=.9 Dipole WindUpFactory=.9 OneWayGNSSWindUpFactory=.9 InterSatellitesWindUpFactory=.9
   AbstractLambdaMethod=.9 LambdaMethod ModifiedLambdaMethod IntegerBootstrapping AlternatingSampler IntegerLeastSquareSolution AmbiguitySolver=.9 SimpleRatioAmbiguityAcceptance AmbiguityDriver AmbiguityCache
   AbstractCycleSlipDetector CycleSlipDetectorResults GeometryFreeCycleSlipDetector PhaseMinusCodeCycleSlipDetector
 estimation/measurements/filtering: HatchFilter=.8 SingleFrequencyHatchFilter=.9 DualFrequencyHatchFilter=.8 SingleFrequencySmoother=.9 DualFrequencySmoother=.9 SmoothedObservationDataSet ElevationFilter ResidualFilter

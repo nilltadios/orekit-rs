@@ -4852,4 +4852,17 @@ try GnssMessage $m "if *rest.first()? == PREAMBLE {" "if *rest.first()? | 1 == P
 try GnssMessage $m "let frame = rest.get(..end + TAIL)?;" "let Some(frame) = rest.get(..end + TAIL) else { self.used += 1; continue };"
 try GnssMessage $m "Some(&frame[HEAD..end])" "Some(&frame[HEAD..end + (end == HEAD) as usize])"
 try GnssMessage src/ffi/gnss_messages.rs "frames.used() - 3 - message.len()" "frames.used() - 2 - message.len()"
+CASES="400 4"
+m=src/measurements/correction/wind_up.rs
+try WindUp $m "passage.steps[..1]" "passage.steps[..0]"
+try WindUp $m "case.observer.clock.correct(passage.dates[1])" "passage.dates[1]"
+try WindUp $m "[self.other.at(other, &[])?, self.own.at(own, &[])?]" "[self.own.at(own, &[])?, self.other.at(other, &[])?]"
+try WindUp $m "dipoles, self.angle()" "dipoles, 0.0"
+try WindUp $m "self.angle() / TWO_PI" "self.angle() * (1.0 / TWO_PI)"
+try WindUp src/measurements/correction.rs "Self::Antennas(..) | Self::WindUp(_), Kind" "Self::Antennas(..), Kind"
+try WindUp src/measurements/correction/ends.rs "Self::WindUp(_) => matches!(sort, Sort::Cycles(_))" "Self::WindUp(_) => true"
+m=src/measurements/correction/links.rs
+try WindUp $m "&sender(satellite.date)?)? }" "&sender(ends[0].date)?)? }"
+try WindUp $m "turning.between(ends, given[0], given[1])" "turning.between(ends, given[1], given[0])"
+unset CASES
 exit $missed

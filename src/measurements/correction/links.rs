@@ -61,10 +61,10 @@ fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Co
     let start = if let Link::Range { .. } = kind { given.map(|s| Some(traced.turn.since(s.date))) } else { [None; 2] };
     for c in corrections {
         if !c.matters(sort) { continue; }
-        value += if let Correction::Antennas(own, other) = c {
+        value += if let Correction::WindUp(turning) = c { turning.between(ends, given[0], given[1])? } else if let Correction::Antennas(own, other) = c {
             let axes = |k: usize, antenna: &Antenna, end: &End| {
                 let from = start[k].map_or(given[k].date, |dt| given[k].date.shifted(dt));
-                mount(given[k], antenna, start[k].into_iter().chain([end.date.since(from)]))
+                mount(given[k], antenna.local, antenna.turn, start[k].into_iter().chain([end.date.since(from)]))
             };
             let down = longer([axes(1, other, &ends[ends.len() - 2])?, axes(0, own, &ends[ends.len() - 1])?], [other.center, own.center]);
             match (sort, ends) {
@@ -85,9 +85,9 @@ fn correct_from((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, sender: 
             value += ionosphere(&source, frequency, ellipsoid, itrf, satellite, itrf.apply(sender(satellite.date)?.position))?;
         }
         if !c.matters(sort) { continue; }
-        value += if let Correction::Antennas(own, other) = c {
+        value += if let Correction::WindUp(turning) = c { turning.between(&ends, satellite, &sender(satellite.date)?)? } else if let Correction::Antennas(own, other) = c {
             let there = Satellite { mu: satellite.mu, ..sender(ends[0].date)? };
-            let more = longer([mount(&there, other, [0.0])?, mount(satellite, own, [ends[1].date.since(satellite.date)])?], [other.center, own.center]);
+            let more = longer([mount(&there, other.local, other.turn, [0.0])?, mount(satellite, own.local, own.turn, [ends[1].date.since(satellite.date)])?], [other.center, own.center]);
             if let Sort::Cycles(wavelength) = sort { more / wavelength } else { more }
         } else { c.by_ends(sort, &ends, &[*satellite])? };
     }

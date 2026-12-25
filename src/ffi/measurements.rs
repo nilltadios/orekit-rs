@@ -10,12 +10,14 @@ use crate::frames::EarthShift;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::gnss::rtcm::Ionosphere;
 use crate::gnss::sinex::PostSeismic;
+use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
 use crate::measurements::{after_steps, is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
-use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan, PARAMETERS};
+use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Dipoles, Kind, Link, Observer, OneWay, Satellite, WindUp, ZenithSpan, PARAMETERS};
 use crate::time::{Epoch, TimeOffset};
 use crate::troposphere::ZenithDelay;
+use std::collections::hash_map::{Entry, HashMap};
 use std::slice;
 
 /// A correction of measurements, by number:
@@ -27,9 +29,10 @@ use std::slice;
 /// 5 the clock on board by `mu`; 6 what flattening adds, by `mu`, the coefficient and the radius of the Earth;
 /// 7 gravitational delay by `mu`;
 /// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1;
-/// 9 the troposphere by delays at zenith, `spans`.
+/// 9 the troposphere by delays at zenith, `spans`;
+/// 10 how the phase turns with the antennas, for each the two dipoles and the rotation from the local axes as for 8. Those with the same `model` remember the last angle together, and are like the first one of them.
 #[repr(C)]
-pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize }
+pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 20], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize }
 
 /// A delay at zenith (m) that counts from a date, with a model that tells its hydrostatic part and the factors that bring it to the line of sight.
 /// `found` is its number among those to be found, or -1.
@@ -75,11 +78,25 @@ impl Effect {
         })
     }
 
-    unsafe fn correction<'a>(&self, part: &'a Part) -> Option<Correction<'a>> {
+    /// The axes of the antenna `i`, given from number `at` on.
+    fn axes(&self, i: usize, at: usize) -> Option<(Option<Lof>, Rotation)> {
+        let (q, [axes, inertial]) = (&self.given[at..], self.lof[i]);
+        Some((if axes < 0 { None } else { Some(lof(axes, inertial)?) }, Rotation::new(q[0], q[1], q[2], q[3])))
+    }
+
+    fn wind_up(&self) -> Option<WindUp> {
+        let antenna = |i: usize| {
+            let (d, (local, turn)) = (&self.given[10 * i..], self.axes(i, 10 * i + 6)?);
+            Some(Dipoles { pair: [Vector3::new(d[0], d[1], d[2]), Vector3::new(d[3], d[4], d[5])], local, turn })
+        };
+        Some(WindUp::new(antenna(0)?, antenna(1)?))
+    }
+
+    unsafe fn correction<'a>(&self, part: &'a Part, turning: &'a HashMap<i32, WindUp>) -> Option<Correction<'a>> {
         let g = &self.given;
         let antenna = |i: usize| {
-            let (c, [axes, inertial]) = (&g[7 * i..], self.lof[i]);
-            Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn: Rotation::new(c[3], c[4], c[5], c[6]), local: if axes < 0 { None } else { Some(lof(axes, inertial)?) } })
+            let (c, (local, turn)) = (&g[7 * i..], self.axes(i, 7 * i + 3)?);
+            Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn, local })
         };
         Some(match self.kind {
             0 => Correction::Troposphere(unsafe { self.troposphere.as_ref()?.source(None) }?),
@@ -92,6 +109,7 @@ impl Effect {
             7 => Correction::Shapiro { mu: g[0] },
             8 => Correction::Antennas(antenna(0)?, antenna(1)?),
             9 => Correction::Zenith(&part.spans),
+            10 => Correction::WindUp(turning.get(&self.model)?),
             _ => return None,
         })
     }
@@ -102,7 +120,7 @@ impl Effect {
 pub struct Effects { count: usize, items: *const Effect, move_count: usize, moves: *const Move }
 
 /// What these are made of that takes room.
-pub(super) struct Parts { effects: Vec<Part>, motions: Vec<Vec<PostSeismic>> }
+pub(super) struct Parts { effects: Vec<Part>, motions: Vec<Vec<PostSeismic>>, turning: HashMap<i32, WindUp> }
 
 /// The same as Rust has it.
 pub(super) struct Around<'a> { pub corrections: Vec<Correction<'a>>, pub moves: Vec<Displacement<'a>> }
@@ -115,7 +133,9 @@ impl Effects {
     /// # Safety
     /// The pointers must point to as many items as are counted, and these to what they need.
     pub(super) unsafe fn parts(&self) -> Option<Parts> {
-        Some(Parts { effects: self.items().iter().map(|e| unsafe { e.part() }).collect::<Option<_>>()?, motions: self.moves().iter().map(|m| unsafe { m.motions() }).collect::<Option<_>>()? })
+        let mut turning = HashMap::new();
+        for e in self.items().iter().filter(|e| e.kind == 10) { if let Entry::Vacant(place) = turning.entry(e.model) { place.insert(e.wind_up()?); } }
+        Some(Parts { turning, effects: self.items().iter().map(|e| unsafe { e.part() }).collect::<Option<_>>()?, motions: self.moves().iter().map(|m| unsafe { m.motions() }).collect::<Option<_>>()? })
     }
 
     /// `None` if one of them is unknown.
@@ -123,7 +143,7 @@ impl Effects {
     /// As for [`Self::parts`], as long as the result is used.
     pub(super) unsafe fn all<'a>(&self, parts: &'a Parts) -> Option<Around<'a>> {
         Some(Around {
-            corrections: self.items().iter().zip(&parts.effects).map(|(e, p)| unsafe { e.correction(p) }).collect::<Option<_>>()?,
+            corrections: self.items().iter().zip(&parts.effects).map(|(e, p)| unsafe { e.correction(p, &parts.turning) }).collect::<Option<_>>()?,
             moves: self.moves().iter().zip(&parts.motions).map(|(m, p)| unsafe { m.displacement(p) }).collect::<Option<_>>()?,
         })
     }

@@ -39,6 +39,7 @@ impl Correction<'_> {
             Self::ClockFlattening { .. } => way,
             Self::Shapiro { .. } => way || sort == Sort::Bistatic,
             Self::Antennas(..) => way || sort == Sort::TurnAround,
+            Self::WindUp(_) => matches!(sort, Sort::Cycles(_)),
             _ => false,
         }
     }
@@ -92,11 +93,11 @@ fn clock_rate(mu: f64, s: &Satellite) -> f64 {
 
 fn clock_rate_at(mu: f64, a: f64, r: f64) -> f64 { -mu * (-2.0 / (C * C)) * (1.0 / a - 1.0 / r) }
 
-/// The axes of a satellite, `steps` after a given state, one after the other. They turn on with the rate and acceleration that they had there.
-pub(crate) fn mount(given: &Satellite, antenna: &Antenna, steps: impl IntoIterator<Item = f64>) -> Option<Station> {
+/// The axes that `turn` leads to from the `local` ones of a satellite, or from GCRF, `steps` after a given state, one after the other. They turn on with the rate and acceleration that they had there.
+pub(crate) fn mount(given: &Satellite, local: Option<Lof>, turn: Rotation, steps: impl IntoIterator<Item = f64>) -> Option<Station> {
     let mut satellite = Satellite { acceleration: given.whole_acceleration(), ..*given };
-    let mut motion = Motion::still(antenna.turn);
-    if let Some(local) = antenna.local { motion = motion.after(local.motion(satellite.position, satellite.velocity, satellite.acceleration)); }
+    let mut motion = Motion::still(turn);
+    if let Some(local) = local { motion = motion.after(local.motion(satellite.position, satellite.velocity, satellite.acceleration)); }
     for dt in steps { (satellite, motion) = (satellite.after(dt)?, motion.shifted(dt)); }
     Some(Station { offset: -satellite.by_elements().0, rotation: motion.rotation }.inverse())
 }
@@ -114,7 +115,7 @@ pub(super) fn antennas(case: &Case, sort: Sort, own: &Antenna, other: &Antenna) 
     let [first, second] = passage.steps;
     let after = |date: Epoch| {
         let steps = [first, second, date.since(state.date)];
-        mount(satellite, own, steps.into_iter().enumerate().filter(|&(i, _)| i != 1 || second != 0.0).map(|s| s.1))
+        mount(satellite, own.local, own.turn, steps.into_iter().enumerate().filter(|&(i, _)| i != 1 || second != 0.0).map(|s| s.1))
     };
     if sort == Sort::TurnAround { return turn_around(case, own, after); }
     let station = |o: &Observer, date: Epoch| o.at_rest_in_sky(case.earth, date);
