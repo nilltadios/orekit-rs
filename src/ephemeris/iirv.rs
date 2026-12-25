@@ -95,7 +95,7 @@ impl Iirv {
             points.push(Point { date, state: [v.position.map(|x| x as f64), v.velocity, [0.0; 3]] });
         }
         let [Some(first), Some(last)] = [points.first(), points.last()].map(|p| p.map(|p| p.date)) else { return Err("a message without vectors".into()) };
-        let frame = match settings.coordinates { 6 => Frame::Eme2000, n => Frame::Other(COORDINATES[n as usize - 1].into()) };
+        let frame = match settings.coordinates { 1 => Frame::Gtod, 6 => Frame::Eme2000, 7 => Frame::Sun, n => Frame::Other(COORDINATES[n as usize - 2].into()) };
         let satellites = vec![Satellite { id: format!("{:02}", settings.vehicle_id), segments: vec![0] }];
         let segments = vec![Segment::new(frame, [first, last], samples, 1, points)];
         Ok(Self { settings, vectors, file: EphemerisFile { segments, satellites } })
@@ -137,7 +137,8 @@ impl std::fmt::Display for Iirv {
     }
 }
 
-const COORDINATES: [&str; 7] = ["GTOD", "B1950", "heliocentric B1950", "JPL 1", "JPL 2", "EME2000", "heliocentric J2000"];
+/// The coordinate systems from 2 on that Orekit has no frame for.
+const COORDINATES: [&str; 4] = ["Geocentric mean of 1950.0 (B1950.0)", "B1950.0", "Reserved for JPL", "Reserved for JPL"];
 
 /// Whether a first line starts with GIIRV.
 fn is_short(line: &str) -> bool { line.len() == 10 }

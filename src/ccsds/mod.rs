@@ -26,6 +26,7 @@ pub use block::{Block, Value};
 pub use cdm::{Cdm, Object};
 pub use dump::{Columns, Dump, Message};
 pub use frames::{NameError, Names};
+pub(crate) use frames::inertial_above;
 pub use names::{Center, FrameKind, FrameName};
 pub use ndm::{File, Ndm, ROOTS};
 pub use ocm::{History, Ocm};

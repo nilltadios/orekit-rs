@@ -118,6 +118,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == CcsdsFrames ]] && cases=30
+  [[ $test == EphemerisFrames ]] && cases=28
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == FreeManeuver ]] && cases=600
   [[ $test == FreeForce ]] && cases=120
@@ -4259,12 +4260,39 @@ try CcsdsFrames $m "if at == b { c } else { between(&c, home, b) }" "c"
 try CcsdsFrames $m "&into(axes, at)?.inverse().jacobian()" "&into(axes, at)?.jacobian()"
 m=src/ephemeris/frames.rs
 try CcsdsFrames $m "Ok([frame, names.inertial(tree, frame)])" "Ok([frame, crate::frames::Tree::GCRF])"
-try CcsdsFrames $m "if self.track.alone { (frame, state[0]) } else" ""
-try CcsdsFrames $m "if self.track.alone { (frame, state) } else" ""
+try CcsdsFrames $m "if self.alone { (frame, state[0]) } else" ""
+try CcsdsFrames $m "if self.alone { (frame, state) } else" ""
 try CcsdsFrames $m "(self.frames[0][1], tree.state" "(inertial, tree.state"
 try CcsdsFrames $m "own.as_ref().unwrap_or(&self.frame)" "&self.frame"
 try CcsdsFrames $m "if own.is_some() {" "if own.is_none() {"
 try CcsdsFrames src/ephemeris/mod.rs "self.spans.partition_point(|s| s.0 <= date).saturating_sub(1)" "0"
 try CcsdsFrames src/lof.rs "if self.inertial { still } else { FullTransform" "if false { still } else { FullTransform"
 try CcsdsFrames src/lof.rs "FullTransform { velocity: -v, acceleration: -a, ..still }" "FullTransform { velocity: -v, ..still }"
+m=src/ephemeris/frames.rs
+try EphemerisFrames $m "find(|e| e.eop.conventions == conventions)" "find(|_| true)"
+try EphemerisFrames $m "tree.uncorrected(Conventions::Iers2010, EarthFrame::Mod)" "tree.uncorrected(Conventions::Iers1996, EarthFrame::Mod)"
+try EphemerisFrames $m "from.earth(tree, EarthFrame::Tod, Conventions::Iers1996)" "from.earth(tree, EarthFrame::Tod, Conventions::Iers2010)"
+try EphemerisFrames $m "from.earth(tree, EarthFrame::Gtod, Conventions::Iers2010)" "from.earth(tree, EarthFrame::Tod, Conventions::Iers2010)"
+try EphemerisFrames $m "BodyFrame::new(bodies::Center::Sun, BodyAxes::Equator)" "BodyFrame::new(bodies::Center::Sun, BodyAxes::Icrf)"
+try EphemerisFrames $m "Self::Teme => tree.teme()" "Self::Teme => Tree::GCRF"
+try EphemerisFrames $m "Self::Eme2000 => tree.uncorrected(Conventions::Iers2010, EarthFrame::Eme2000)" "Self::Eme2000 => Tree::GCRF"
+try EphemerisFrames $m "let frame = self.segments[segment].frame.place(tree, from)?;
+        Ok([frame, inertial_above(tree, frame)])" "let frame = self.segments[segment].frame.place(tree, from)?;
+        Ok([frame, Tree::GCRF])"
+try EphemerisFrames $m '"IGC", "SLR"]' '"SLR"]'
+try EphemerisFrames $m '"IER", "ITR"' '"ITR"'
+try EphemerisFrames $m "let upper = self.frame.to_uppercase();" "let upper = self.frame.as_str();"
+try EphemerisFrames $m "..2003 => Conventions::Iers1996" "..2000 => Conventions::Iers1996"
+try EphemerisFrames $m "..2010 => Conventions::Iers2003" "..2005 => Conventions::Iers2003"
+try EphemerisFrames $m '"EME00" | "EME2K"' '"EME00"'
+try EphemerisFrames $m 'match self.frame.as_str() { "GCRF"' 'match upper.as_str() { "GCRF"'
+try EphemerisFrames $m "frames: vec![[frame, inertial_above(tree, frame)]]" "frames: vec![[frame, frame]]"
+try EphemerisFrames $m "points.at(start).ok_or_else(|| format!(\"no data at the start of satellite {}\", found.id))?;" ""
+try EphemerisFrames src/ephemeris/cpf.rs "1 => Frame::Tod, 2 => Frame::Mod" "1 => Frame::Mod, 2 => Frame::Tod"
+try EphemerisFrames src/ephemeris/iirv.rs "1 => Frame::Gtod" "1 => Frame::Itrf"
+try EphemerisFrames src/ephemeris/iirv.rs "7 => Frame::Sun" "7 => Frame::Gcrf"
+try EphemerisFrames src/ephemeris/iirv.rs "COORDINATES[n as usize - 2]" "COORDINATES[(n as usize - 2) ^ 1]"
+try EphemerisFrames src/ephemeris/stk.rs '"trueofdate" => Frame::Tod' '"trueofdate" => Frame::Mod'
+try EphemerisFrames src/ephemeris/stk.rs '"meanofdate" => Frame::Mod' '"meanofdate" => Frame::Tod'
+try EphemerisFile src/ccsds/token.rs "let unit = t.unit.unwrap_or(standard);" "let unit = standard;"
 exit $missed

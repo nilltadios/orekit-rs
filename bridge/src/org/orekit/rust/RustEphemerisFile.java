@@ -41,6 +41,9 @@ public final class RustEphemerisFile implements AutoCloseable {
     private static final MethodHandle COVARIANCES = Native.bind("orekit_rs_ephemeris_file_covariances", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_ephemeris_file_states",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle FRAME = Native.bind("orekit_rs_ephemeris_file_frame", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle PLACED = Native.bind("orekit_rs_ephemeris_file_placed",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
 
     private final RustContext context;
     private final MemorySegment handle;
@@ -180,6 +183,31 @@ public final class RustEphemerisFile implements AutoCloseable {
         try { error = (int) STATES.invokeExact(context.handle, handle, satellite, segment, target.ordinal(), n, epochs, out); } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error == 1) throw new IllegalArgumentException("too few points for the interpolation");
         if (error == 2) throw new IllegalArgumentException("the frame of the file cannot be converted");
+    }
+
+    /** What frames that files name are made of: Earth orientations, of which the first with the right conventions is used, and an ephemeris, which may be null where the Sun is not needed. */
+    public record Sources(List<RustContext> contexts, RustEphemeris ephemeris) {
+        MemorySegment earths(Arena arena) {
+            MemorySegment all = arena.allocate(ADDRESS, contexts.size());
+            for (int i = 0; i < contexts.size(); i++) all.setAtIndex(ADDRESS, i, contexts.get(i).handle);
+            return all;
+        }
+        MemorySegment bodies() { return ephemeris == null ? MemorySegment.NULL : ephemeris.handle; }
+    }
+
+    /** The frame of a segment of a CPF, STK file or IIRV in a tree. As in Orekit, the Earth orientation is to have tides for a CPF, and none for an IIRV. */
+    public int frame(RustFrameTree tree, Sources from, int segment) {
+        return tree.checked(RustFrameTree.call(arena -> (int) FRAME.invokeExact(handle, tree.handle, (long) from.contexts.size(), from.earths(arena), from.bodies(), (long) segment)));
+    }
+
+    /** States of a satellite, or with {@code alone} of one segment, of such a file in a frame of the tree, as {@link RustNames#states}. */
+    public double[][] states(RustFrameTree tree, Sources from, boolean alone, int i, double mu, int to, RustNames.Wanted what, List<org.orekit.time.AbsoluteDate> dates) {
+        return RustFrameTree.call(arena -> {
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 9L * dates.size());
+            tree.checked((int) PLACED.invokeExact(handle, tree.handle, (long) from.contexts.size(), from.earths(arena), from.bodies(), alone ? 1 : 0, (long) i, mu, to, what.ordinal(), (long) dates.size(),
+                RustTles.epochs(arena, dates), out));
+            return RustNames.rows(out, dates.size(), 9);
+        });
     }
 
     @Override public void close() {

@@ -1,7 +1,7 @@
 //! Ephemeris files (OEM, CPF, STK and IIRV).
 use super::ccsds::style;
 use super::Context;
-use crate::ephemeris::{Cpf, EphemerisFile, Frame, Iirv, Oem, Point, Stk, Target};
+use crate::ephemeris::{Cpf, EphemerisFile, Iirv, Oem, Point, Stk, Target};
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
 
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_text(file: &Kind, what: i32, i
     let text = match (what, file) {
         (0, _) => satellite.map(|s| s.id.clone()),
         (1, _) => satellite.map(|s| s.segments.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")),
-        (2, _) => segment.map(|s| match &s.frame { Frame::Other(name) => name.clone(), known => format!("{known:?}").to_uppercase() }),
+        (2, _) => segment.map(|s| s.frame.to_string()),
         (3, Kind::Cpf(f)) => Some(f.header.to_string()),
         (4, Kind::Cpf(f)) => Some(f.leaps.iter().map(i32::to_string).collect::<Vec<_>>().join(" ") + "\n" + &f.comments.join("\n")),
         (3, Kind::Stk(f)) => Some(f.version.clone()),

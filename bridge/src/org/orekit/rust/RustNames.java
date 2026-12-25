@@ -166,7 +166,7 @@ public final class RustNames implements AutoCloseable {
         });
     }
 
-    private static double[][] rows(MemorySegment s, int n, int width) {
+    static double[][] rows(MemorySegment s, int n, int width) {
         double[][] rows = new double[n][];
         for (int i = 0; i < n; i++) rows[i] = s.asSlice(8L * width * i, 8L * width).toArray(JAVA_DOUBLE);
         return rows;

@@ -5,7 +5,7 @@ use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::fmt::Write;
 
 /// A prediction file, with a single satellite in a single segment. As in Orekit, velocities are kept with the points
-/// but not used for interpolation, and records of other corrections are skipped.
+/// but not used for interpolation, and records of other corrections are skipped. Its satellite is the segment on its own, see [`EphemerisFile::only`].
 #[derive(Clone, Debug)]
 pub struct Cpf {
     pub header: CpfHeader,
@@ -94,7 +94,7 @@ impl Cpf {
     fn finish(header: CpfHeader, points: Vec<Point>, leaps: Vec<i32>, comments: Vec<String>, samples: i64) -> Result<Self, String> {
         let [Some(first), Some(last)] = [points.first(), points.last()].map(|p| p.map(|p| p.date)) else { return Err("the CPF file has no positions".into()) };
         if header.ilrs_id.is_empty() { return Err("the CPF file has no H2 record".into()); }
-        let frame = match header.frame { 1 => Frame::Other("true of date".into()), 2 => Frame::Other("mean of date".into()), _ => Frame::Itrf };
+        let frame = match header.frame { 1 => Frame::Tod, 2 => Frame::Mod, _ => Frame::Itrf };
         let segments = vec![Segment::new(frame, [first, last], samples, 0, points)];
         let satellites = vec![Satellite { id: header.ilrs_id.clone(), segments: vec![0] }];
         Ok(Self { header, leaps, comments, file: EphemerisFile { segments, satellites } })

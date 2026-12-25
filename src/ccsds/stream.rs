@@ -248,8 +248,8 @@ impl<'u> Stream<'u> {
 }
 
 fn name_of(frame: &Frame) -> Outcome<String> {
-    let name = match frame { Frame::Gcrf => "GCRF", Frame::Eme2000 => "EME2000", Frame::Teme => "TEME", Frame::Itrf => "ITRF", Frame::Other(name) => name };
-    mapped_frame(name).ok_or_else(|| format!("messages have no name for the frame {name}"))
+    let name = if *frame == Frame::Sun { "Sun/inertial".into() } else { frame.to_string() };
+    mapped_frame(&name).ok_or_else(|| format!("messages have no name for the frame {name}"))
 }
 
 impl Trajectories {

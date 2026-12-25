@@ -2,16 +2,18 @@
 //! return one of them, or 0 if all went well, return -1 after an error, whose text the tree keeps.
 use super::bodies::{write, SIZE};
 use super::covariance::{representation, Kind};
-use super::ephemeris::copy_text;
+use super::ephemeris::{copy_text, Kind as EphemerisKind};
 use super::interpolation::Row;
 use super::tree::{text, Growing};
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ccsds::{frame_text, uppercase, Center, File, FrameKind, FrameName, NameError, Names};
 use crate::covariance::{change_frame, Reference, Representation};
-use crate::frames::Frame;
+use crate::ephemeris::{Placed, Points, Sources};
+use crate::frames::{Earth, Frame};
 use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
+use crate::sp3::Sp3;
 use crate::time::Epoch;
 use std::slice;
 
@@ -204,19 +206,75 @@ pub unsafe extern "C" fn orekit_rs_names_attitudes(names: &Names<'static>, tree:
     0
 }
 
-/// States of an OEM in a frame of the tree at `n` dates, 9 numbers each and NaN outside of the data: those of a satellite, or, with `alone`, of one segment. `what` is 0 for position,
-/// velocity and acceleration, 1 for the position alone, 2 for the velocity alone, 3 for the orbit in the inertial frame above that of the segment, whatever `to` is.
+/// States of an OEM in a frame of the tree at `n` dates, see [`give`]: those of a satellite, or, with `alone`, of one segment.
 /// # Safety
 /// `dates` and `out` must point to `n` items.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_names_states(names: &mut Names<'static>, tree: &mut Growing, file: &File, alone: i32, i: usize, mu: f64, to: i32, what: i32, n: usize, dates: *const Epoch,
     out: *mut [Vector3; 3]) -> i32 {
-    const NOTHING: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-    let (dates, out) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(out, n)) };
     let File::Oem(oem) = file else { return tree.fail("not an OEM") };
     let track = match if alone != 0 { oem.file.only(i) } else { oem.file.track(i) } { Ok(t) => t, Err(e) => return tree.fail(e) };
-    let placed = match track.placed(&mut tree.tree, |tree, i| oem.frames(names, tree, i), mu) { Ok(p) => p, Err(e) => return tree.fail(e) };
+    let placed = track.placed(&mut tree.tree, |tree, i| oem.frames(names, tree, i), mu);
+    unsafe { give(tree, placed, to, what, n, dates, out) }
+}
+
+/// What the frames of an ephemeris file are made of.
+unsafe fn sources<R>(n: usize, contexts: *const &'static Context, ephemeris: *const Ephemeris, ask: impl FnOnce(Sources<'_, 'static>) -> R) -> R {
+    let earths: Vec<&Earth> = unsafe { slice::from_raw_parts(contexts, n) }.iter().map(|c| &c.earth).collect();
+    ask(Sources { earths: &earths, ephemeris: unsafe { ephemeris.as_ref() } })
+}
+
+/// The frame of a segment of an ephemeris file in a tree, with those of `n` contexts whose conventions it needs; the ephemeris may be null where the Sun is not needed. All must outlive
+/// the tree.
+/// # Safety
+/// `ephemeris` must be null or point to one, and `contexts` to `n` of them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ephemeris_file_frame(file: &EphemerisKind, tree: &mut Growing, n: usize, contexts: *const &'static Context, ephemeris: *const Ephemeris, segment: usize) -> i32 {
+    let frame = unsafe { sources(n, contexts, ephemeris, |from| file.file().frames(&mut tree.tree, from, segment)) };
+    tree.answer(frame.map(|f| f[0]))
+}
+
+/// States of an ephemeris file in a frame of the tree, as `orekit_rs_names_states`.
+/// # Safety
+/// As `orekit_rs_ephemeris_file_frame`; `dates` and `out` must point to `count` items.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_ephemeris_file_placed(file: &EphemerisKind, tree: &mut Growing, n: usize, contexts: *const &'static Context, ephemeris: *const Ephemeris, alone: i32, i: usize,
+    mu: f64, to: i32, what: i32, count: usize, dates: *const Epoch, out: *mut [Vector3; 3]) -> i32 {
+    // the satellite of a CPF is its segment
+    let (alone, file) = (alone != 0 || matches!(file, EphemerisKind::Cpf(_)), file.file());
+    let track = match if alone { file.only(i) } else { file.track(i) } { Ok(t) => t, Err(e) => return tree.fail(e) };
+    let placed = unsafe { sources(n, contexts, ephemeris, |from| track.placed(&mut tree.tree, |tree, i| file.frames(tree, from, i), mu)) };
+    unsafe { give(tree, placed, to, what, count, dates, out) }
+}
+
+/// The frame that an SP3 file names, see `orekit_rs_ephemeris_file_frame`.
+/// # Safety
+/// `contexts` must point to `n` of them, which must outlive the tree.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_frame(file: &Sp3, tree: &mut Growing, n: usize, contexts: *const &'static Context) -> i32 {
+    let frame = unsafe { sources(n, contexts, std::ptr::null(), |from| file.place(&mut tree.tree, from)) };
+    tree.answer(frame)
+}
+
+/// States of a satellite of an SP3 file, given in the frame `from`, as `orekit_rs_names_states`.
+/// # Safety
+/// `dates` and `out` must point to `n` items.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_sp3_placed(file: &Sp3, tree: &mut Growing, from: i32, satellite: usize, samples: usize, mu: f64, to: i32, what: i32, n: usize, dates: *const Epoch,
+    out: *mut [Vector3; 3]) -> i32 {
+    let placed = file.placed(&tree.tree, tree.frames[from as usize], satellite, samples, mu);
+    unsafe { give(tree, placed, to, what, n, dates, out) }
+}
+
+/// Nine numbers for each date, NaN outside of the data: `what` is 0 for position, velocity and acceleration, 1 for the position alone, 2 for the velocity alone, 3 for the orbit in the
+/// inertial frame above that of the segment, whatever `to` is.
+unsafe fn give<P: Points>(tree: &mut Growing, placed: Result<Placed<P>, impl std::fmt::Display>, to: i32, what: i32, n: usize, dates: *const Epoch, out: *mut [Vector3; 3]) -> i32 {
+    const NOTHING: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+    let (dates, out) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(out, n)) };
+    let placed = match placed { Ok(p) => p, Err(e) => return tree.fail(e) };
     let (to, t) = (tree.frames[to as usize], &tree.tree);
     for (o, &date) in out.iter_mut().zip(dates) {
         *o = match what {

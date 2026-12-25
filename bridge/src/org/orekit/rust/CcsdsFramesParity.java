@@ -68,12 +68,17 @@ public final class CcsdsFramesParity {
     /** Orekit's own data, but with frames that are not interpolated. */
     static DataContext exact() throws Exception {
         DataContext own = DataContext.getDefault();
-        var parts = new EarthFramesParity.Exact(IERSConventions.IERS_2010, false, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true));
-        var bare = new EarthFramesParity.Exact(IERSConventions.IERS_1996, false, FramesFactory.getEOPHistory(IERSConventions.IERS_1996, true));
+        Map<String, EarthFramesParity.Exact> parts = new HashMap<>();
+        for (IERSConventions c : IERSConventions.values()) for (boolean simple : new boolean[] {false, true}) parts.put(c + " " + simple, new EarthFramesParity.Exact(c, !simple, FramesFactory.getEOPHistory(c, simple)));
         Frames frames = (Frames) Proxy.newProxyInstance(Frames.class.getClassLoader(), new Class<?>[] {Frames.class}, (proxy, method, args) -> {
             Object result;
             try { result = method.invoke(own.getFrames(), args); } catch (InvocationTargetException e) { throw e.getCause(); }
-            return result instanceof Frame f ? world.exact(f, method.getName().equals("getTEME") ? bare : parts) : result;
+            if (!(result instanceof Frame f)) return result;
+            // those that are asked for without conventions, but with corrections, are of 1996 and have tides
+            boolean old = args == null ? method.getName().equals("getTEME") : args.length == 1 && args[0] instanceof Boolean;
+            Object conventions = old ? IERSConventions.IERS_1996 : IERSConventions.IERS_2010, simple = args == null;
+            if (args != null) for (Object a : args) { if (a instanceof IERSConventions) conventions = a; if (a instanceof Boolean && !old) simple = a; }
+            return world.exact(f, parts.get(conventions + " " + simple));
         });
         return new DataContext() {
             @Override public TimeScales getTimeScales() { return own.getTimeScales(); }
@@ -264,12 +269,15 @@ public final class CcsdsFramesParity {
         return List.of(start, stop, start.shiftedBy(span * r.nextDouble()), start.shiftedBy(span * (1.4 * r.nextDouble() - 0.2)));
     }
 
-    /** What a propagator of an OEM gives, for a satellite or a segment. */
-    static void ephemeris(Trees t, Callable<BoundedPropagator> orekit, RustCcsds rust, boolean alone, int i, double mu, List<AbsoluteDate> dates, String where) {
+    /** The Rust side of an ephemeris. */
+    interface Asked { double[][] ask(int to, Wanted what); }
+
+    /** What a propagator made from a file gives, for a satellite or a segment. */
+    static void ephemeris(Trees t, Callable<BoundedPropagator> orekit, boolean alone, List<AbsoluteDate> dates, String where, Asked rust) {
         Object made = made(orekit);
         Pair target = t.target();
         for (Wanted w : Wanted.values()) {
-            Object got = made(() -> t.names.states(rust, alone, i, mu, target.rust(), w, dates));
+            Object got = made(() -> rust.ask(target.rust(), w));
             answers.add(made instanceof String, got instanceof String, where + ": " + made + ", " + got);
             if (!(made instanceof BoundedPropagator p) || !(got instanceof double[][] rows)) return;
             for (int k = 0; k < rows.length; k++) {
@@ -311,14 +319,16 @@ public final class CcsdsFramesParity {
                     int part = i;
                     frame(t, s::getFrame, () -> t.names.frame(rust, Part.STATES, part, 0), first(s.getStart()), file);
                     for (int j = 0; j < s.getCovarianceMatrices().size(); j++) covariance(t, s.getCovarianceMatrices().get(j), rust, i, j, file);
-                    ephemeris(t, s::getPropagator, rust, true, i, s.getMu(), within(s.getStart(), s.getStop()), file);
+                    List<AbsoluteDate> dates = within(s.getStart(), s.getStop());
+                    ephemeris(t, s::getPropagator, true, dates, file, (target, what) -> t.names.states(rust, true, part, s.getMu(), target, what, dates));
                 }
                 try (RustEphemerisFile have = rust.ephemeris()) {
                     for (int i = 0; i < have.satellites.size(); i++) {
                         var satellite = m.getSatellites().get(have.satellites.get(i).id());
                         List<AbsoluteDate> dates = new ArrayList<>();
                         satellite.getSegments().forEach(s -> dates.addAll(within(s.getStart(), s.getStop())));
-                        ephemeris(t, satellite::getPropagator, rust, false, i, satellite.getMu(), dates, file);
+                        int number = i;
+                        ephemeris(t, satellite::getPropagator, false, dates, file, (target, what) -> t.names.states(rust, false, number, satellite.getMu(), target, what, dates));
                     }
                 }
             }

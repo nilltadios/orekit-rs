@@ -591,11 +591,12 @@ public final class EphemerisFileParity {
         String system = pick("UTC", "TAI", "GPS", "TT", "UTC"), id = pick("UNKNOWN", "2020-001A"), name = pick("SAT", "OTHER");
         TimeScale scale = switch (system) { case "TAI" -> TimeScalesFactory.getTAI(); case "GPS" -> TimeScalesFactory.getGPS(); case "TT" -> TimeScalesFactory.getTT(); default -> TimeScalesFactory.getUTC(); };
         // XML with units for some files, which now and then do not fit
-        boolean units = chance(2);
+        boolean units = chance(2), strange = chance(3);
         String wrong = chance(8) ? pick("km", "km/s", "km**2/s", "km/s**2", "km**2") : null;
         BiConsumer<String, String> number = (key, value) -> {
             int rates = key.length() - key.replace("_D", "").length() >> 1;
             String own = key.startsWith("C") ? rates == 0 ? "km**2" : rates == 1 ? "km**2/s" : "km**2/s**2" : key.contains("DDOT") ? "km/s**2" : rates > 0 ? "km/s" : "km";
+            if (strange) own = pick(own, own.replace("km", "m"), own.replace("km", "cm"), own.replace("km", "Mm"), own.replace("/s", "/min"), own.replace("km", "m").replace("/s", "/h"), own.replace("**", "^"));
             if (units) b.append("<%s units=\"%s\">%s</%s>\n".formatted(key, wrong != null && chance(40) ? wrong : own, value, key)); else put.accept(key, value);
         };
         Function<AbsoluteDate, String> at = d -> d.getComponents(scale).toStringWithoutUtcOffset();

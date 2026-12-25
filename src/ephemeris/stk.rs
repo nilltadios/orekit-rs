@@ -34,7 +34,7 @@ enum Part { Version, Begin, Keywords, Boundaries, States(usize) }
 
 impl Stk {
     /// Reads a file. Orekit leaves the choice of frames to the caller; here the coordinate systems ICRF and Inertial are
-    /// taken as GCRF, J2000 as EME2000, Fixed as ITRF and TEMEOfDate as TEME, and the others cannot be converted.
+    /// taken as GCRF, J2000 as EME2000, and Fixed as ITRF. To have others, give them to [`super::Track::placed`].
     ///
     /// Unlike in Orekit, the number of points must be the announced one, and lines cannot have more columns than
     /// expected.
@@ -93,7 +93,8 @@ impl Reader<'_> {
                 "j2000" => Frame::Eme2000,
                 "fixed" => Frame::Itrf,
                 "temeofdate" => Frame::Teme,
-                "trueofdate" | "meanofdate" => Frame::Other(value.to_string()),
+                "trueofdate" => Frame::Tod,
+                "meanofdate" => Frame::Mod,
                 _ => return None,
             },
             ("distanceunit", "meters") => self.unit = 1.0,

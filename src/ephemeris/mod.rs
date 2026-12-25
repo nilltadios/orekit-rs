@@ -12,7 +12,7 @@ mod stk;
 pub(crate) use decimal::{decimal, push_fixed, push_number};
 pub use cpf::{Cpf, CpfHeader, CpfWriter};
 pub use crate::ccsds::Header;
-pub use frames::Placed;
+pub use frames::{Placed, Points, Sources, Sp3Track};
 pub use iirv::{Body, Iirv, Settings, Vector};
 pub use oem::{Covariance, Metadata, Oem};
 pub use stk::Stk;
@@ -40,7 +40,11 @@ pub enum Frame {
     Teme,
     /// The ITRF of the Earth orientation data in use, whichever its version.
     Itrf,
-    /// A frame, by its name, that cannot be converted: another version of ITRF, or one centred on another body.
+    /// Mean of date, true of date, and Greenwich true of date.
+    Mod, Tod, Gtod,
+    /// The equator of the Sun, around it.
+    Sun,
+    /// A frame, by its name, that needs more to be converted, see [`crate::ccsds::Names`], or that Orekit has not.
     Other(String),
 }
 
@@ -94,9 +98,13 @@ impl Frame {
             (Self::Gcrf, Target::Itrf) => earth.gcrf_to_itrf(date, None),
             (Self::Eme2000, Target::Itrf) => earth.gcrf_to_itrf(date, None).after(gcrf_to_eme2000().revert()),
             (Self::Teme, Target::Itrf) => teme_to_gcrf(date).then(&earth.gcrf_to_itrf(date, None)),
-            (Self::Other(_), _) => return None,
+            _ => return None,
         })
     }
+}
+
+impl std::fmt::Display for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { if let Self::Other(name) = self { f.write_str(name) } else { f.write_str(&format!("{self:?}").to_uppercase()) } }
 }
 
 impl Segment {
@@ -213,7 +221,7 @@ impl<'a> Track<'a> {
     pub fn state_in(&self, target: Target, earth: &Earth, date: Epoch) -> Result<Option<State>, String> {
         let segment = self.segment(date);
         if target == Target::File { return Ok(segment.state(date)); }
-        if let Frame::Other(name) = &segment.frame { return Err(format!("cannot convert from frame {name}")); }
+        if !matches!(segment.frame, Frame::Gcrf | Frame::Eme2000 | Frame::Teme | Frame::Itrf) { return Err(format!("cannot convert from frame {}", segment.frame)); }
         Ok(segment.state(date).and_then(|[p, v, _]| {
             let [p, v] = [p, v].map(|[x, y, z]| Vector3::new(x, y, z));
             let (p, v) = match (&segment.frame, target) {
