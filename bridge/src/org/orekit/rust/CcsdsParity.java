@@ -968,6 +968,18 @@ public final class CcsdsParity {
         }
     }
 
+    /** A message in which some lines that start or end a block come twice, the second time perhaps a few lines away. */
+    static byte[] repeated(byte[] file) {
+        List<String> lines = new ArrayList<>(new String(file, StandardCharsets.UTF_8).lines().toList());
+        for (int n = random.nextInt(1, 4); n > 0; n--) {
+            int[] marks = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().matches("[A-Z]+_(START|STOP)")).toArray();
+            if (marks.length == 0) break;
+            int at = marks[random.nextInt(marks.length)], to = random.nextBoolean() ? at + 1 : Math.clamp(at + random.nextInt(-8, 9), 1, lines.size());
+            lines.add(to, lines.get(at));
+        }
+        return (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
     /** An example with entries and blocks of others of its kind, without some of its own, and with other choices. */
     static byte[] mixed(Kind kind, byte[] file) {
         List<String> lines = new ArrayList<>(new String(file, StandardCharsets.UTF_8).lines().toList());
@@ -1278,12 +1290,12 @@ public final class CcsdsParity {
             List<Input> xml = xml();
             failed += madeUp("messages with several others", 5 * copies, () -> several(xml));
         }
-        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed")) {
+        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed", "repeated")) {
             compared = differ = 0;
             int shown = 0;
             Map<String, Integer> outcomes = new TreeMap<>();
             for (Input f : change.equals("rewritten") || change.equals("mixed") ? readable : files) for (int i = 0; f.kind == kind && i < (change.equals("rewritten") ? copies + 2 >> 1 : change.equals("mixed") ? 2 * copies : copies); i++) {
-                Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); default -> rewritten(f.text); });
+                Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); case "repeated" -> repeated(f.text); default -> rewritten(f.text); });
                 long before = differ;
                 if (args.length > 1) differ = 0;
                 String outcome = compare(d);
