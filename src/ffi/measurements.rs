@@ -26,14 +26,14 @@ use std::slice;
 /// 1 refraction with `model` and `given` as for `orekit_rs_refraction`;
 /// 2 the ionosphere by its `source` and the frequency (Hz), with `model` as the number of the content of a layer among those to be found, or -1;
 /// 3 parallactic refraction by the height of the troposphere and the index;
-/// 4 aberration by the velocity of the barycenter of the solar system;
+/// 4 aberration by the velocity of the barycenter of the solar system, or by the ephemeris `planets` if that is not null;
 /// 5 the clock on board by `mu`; 6 what flattening adds, by `mu`, the coefficient and the radius of the Earth;
 /// 7 gravitational delay by `mu`;
 /// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1, and `variations` of both or null;
 /// 9 the troposphere by delays at zenith, `spans`;
 /// 10 how the phase turns with the antennas, for each the two dipoles and the rotation from the local axes as for 8. Those with the same `model` remember the last angle together, and are like the first one of them.
 #[repr(C)]
-pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 20], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize, variations: *const Varying }
+pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 20], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize, variations: *const Varying, planets: *const Ephemeris }
 
 /// A delay at zenith (m) that counts from a date, with a model that tells its hydrostatic part and the factors that bring it to the line of sight.
 /// `found` is its number among those to be found, or -1.
@@ -120,7 +120,7 @@ impl Effect {
             1 => Correction::Refraction(refraction(self.model, g[0], g[1])?),
             2 => Correction::Ionosphere(unsafe { self.source.source(part.message.as_ref()) }?, g[0], usize::try_from(self.model).ok()),
             3 => Correction::ParallacticRefraction { height: g[0], index: g[1] },
-            4 => Correction::Aberration { barycenter: Vector3::new(g[0], g[1], g[2]) },
+            4 => unsafe { self.planets.as_ref() }.map_or(Correction::Aberration { barycenter: Vector3::new(g[0], g[1], g[2]) }, Correction::AberrationBy),
             5 => Correction::ClockRelativity { mu: g[0] },
             6 => Correction::ClockFlattening { mu: g[0], c20: g[1], radius: g[2] },
             7 => Correction::Shapiro { mu: g[0] },

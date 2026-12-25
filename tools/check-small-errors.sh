@@ -4871,4 +4871,29 @@ m=src/measurements/correction/links.rs
 try WindUp $m "&sender(satellite.date)?)? }" "&sender(ends[0].date)?)? }"
 try WindUp $m "turning.between(ends, given[0], given[1])" "turning.between(ends, given[1], given[0])"
 unset CASES
+m=src/random.rs
+CASES=20
+try Random $m "words[i - n] as i32 as i64" "words[i - n] as i64"
+try Random $m "(l >> 30)" "(l as u64 >> 30) as i64"
+try Random $m "seed.len().min(WORDS)" "seed.len().min(WORDS - 1)"
+try Random $m "z0 ^ z1 ^ z1 << 9" "z0 ^ z1 ^ z1 << 8"
+try Random $m "v[second] &= 0x8000_0000;" "v[second] &= 0x7fff_ffff;"
+try Random $m "(high as u64) << 26" "(high as u64) << 25"
+try Random $m "self.spare = Some(size * sin);" ""
+try Random $m "Some(size * sin)" "Some(size * cos)"
+try Random $m "if left <= small {" "if left < small {"
+try Random $m "if r == 0 || order" "if order"
+try Random $m "< -small)" "< 0.0)"
+try Random $m "c[row * n + own] * c[row * n + own] * inverse_square" "e * e"
+try Random $m "> c[order[most] * (n + 1)]" ">= c[order[most] * (n + 1)]"
+try Random $m "for k in 0..n { b.swap(r * n + k, most * n + k); }" ""
+try Random $m ".take(self.rank)" ".take(self.size())"
+try Random $m "fold(mean, |sum, (r, x)| sum + r * x)" "fold(0.0, |sum, (r, x)| sum + r * x) + mean"
+CASES=400
+m=src/measurements/generation.rs
+try Generation $m "{ *v += error; }" "{ *v -= error; }"
+try Generation $m "turns.sort_by_key(|t| t.0);" ""
+try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
+try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
 exit $missed

@@ -7,6 +7,7 @@ use crate::events::{Change, Detector, Scene, Watching};
 use crate::frames::Earth;
 use crate::math::Vector3;
 use crate::propagation::{propagate_in_steps, Failure, Forces, State, Steps, Variables};
+use crate::random::Correlated;
 use crate::time::{Epoch, Scale, TimeOffset};
 
 /// When to measure.
@@ -124,16 +125,27 @@ pub enum Sight<'a> {
 
 impl Sight<'_> {
     fn satellites(&self) -> &[usize] { match self { Self::One(i, _) => std::slice::from_ref(i), Self::Two(both, _) => both } }
+
+    /// How many values it has.
+    pub fn width(&self) -> usize { match self { Self::One(_, quantity) => quantity.width(), Self::Two(..) => 1 } }
 }
+
+/// Errors of a measurement, which has as many values, made of normalized random numbers from the `source` with this number.
+#[derive(Clone, Copy, Debug)]
+pub struct Noise<'a> { pub errors: &'a Correlated, pub source: usize }
+
+/// A measurement with its corrections, and then noise if there is any.
+#[derive(Clone, Copy, Debug)]
+pub struct Part<'a> { pub sight: Sight<'a>, pub corrections: &'a [Correction<'a>], pub noise: Option<Noise<'a>> }
 
 /// Measurements only while the function of a detector, which looks at one of the satellites, is not negative, or not positive.
 #[derive(Clone, Debug)]
 pub struct Condition { pub satellite: usize, pub detector: Detector, pub positive: bool }
 
 /// A series of measurements, each of which consists of one or more that are made at the same date.
-pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<(Sight<'a>, &'a [Correction<'a>])>, pub condition: Option<Condition> }
+pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<Part<'a>>, pub condition: Option<Condition> }
 
-/// The perfect values of a measurement, those of its parts one after the other.
+/// The values of a measurement, perfect but for noise, those of its parts one after the other.
 #[derive(Clone, Debug)]
 pub struct Generated { pub series: usize, pub date: Epoch, pub values: Vec<f64> }
 
@@ -167,7 +179,10 @@ impl Feasible {
 
 /// All measurements of some satellites from `start` to `end`, which may be earlier, in the order of time. Those at the same date are ordered by the number of their values and then by these.
 /// All satellites have to start at `start`.
-pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Series>, start: Epoch, end: Epoch) -> Result<Vec<Generated>, Unmade> {
+///
+/// `random` gives the next number from a normal distribution with mean 0 and standard deviation 1 of a source of noise, such as [`crate::random::Well::next_normal`]. As in Orekit, those of measurements with several parts are drawn twice, and the
+/// series that see the same single satellite, or all that see several, take turns in each step of the propagation. In Orekit it depends on threads who comes first of two satellites, so these should not share a source, nor a [`super::WindUp`].
+pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Series>, start: Epoch, end: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Result<Vec<Generated>, Unmade> {
     let forward = end >= start;
     let courses = (0..movers.len()).map(|i| course(scene, &movers[i], i, &all, end)).collect::<Result<Vec<_>, _>>()?;
     // Hipparchus gives the end of a step for each date in it if it is no longer than a rounding error, as the last one can be
@@ -197,28 +212,33 @@ pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Ser
     }
     let states = (0..movers.len()).map(|i| states(&movers[i], i, &dates, end)).collect::<Result<Vec<_>, _>>()?;
 
-    let mut made = Vec::new();
-    for (series, (s, Chosen { involved, dates, over })) in all.iter().zip(&dates).enumerate() {
-        for &(date, step) in dates {
-            let at = |i: usize| {
-                let (all, last) = &states[i];
-                if step >= over[i] { *last } else { all[all.partition_point(|s| if forward { s.0 < date } else { s.0 > date })].1 }
-            };
-            let (first, values) = values(earth, &s.parts, involved, at, date).ok_or(Unmade::Measurement(series))?;
-            made.push((first, Generated { series, date, values }));
-        }
+    // the turns in which Orekit makes them
+    let mut turns: Vec<_> = dates.iter().enumerate().flat_map(|(series, c)| {
+        let single = if let [one] = c.involved[..] { one } else { movers.len() };
+        c.dates.iter().map(move |&(date, step)| ((single, step, series), date))
+    }).collect();
+    turns.sort_by_key(|t| t.0);
+    let mut made = Vec::with_capacity(turns.len());
+    for ((_, step, series), date) in turns {
+        let Chosen { involved, over, .. } = &dates[series];
+        let at = |i: usize| {
+            let (all, last) = &states[i];
+            if step >= over[i] { *last } else { all[all.partition_point(|s| if forward { s.0 < date } else { s.0 > date })].1 }
+        };
+        let (first, values) = values(earth, &all[series].parts, involved, at, date, random).ok_or(Unmade::Measurement(series))?;
+        made.push((first, Generated { series, date, values }));
     }
     made.sort_by(|(first, a), (second, b)| {
         let order = a.date.cmp(&b.date).then(first.len().cmp(&second.len())).then_with(|| first.iter().zip(second).fold(std::cmp::Ordering::Equal, |o, (a, b)| o.then(a.total_cmp(b))));
-        if forward { order } else { order.reverse() }
+        if forward { order } else { order.reverse() }.then(a.series.cmp(&b.series))
     });
     Ok(made.into_iter().map(|m| m.1).collect())
 }
 
 /// The satellites that take part, each once, in the order in which they are met.
-fn involved(parts: &[(Sight, &[Correction])]) -> Vec<usize> {
+fn involved(parts: &[Part]) -> Vec<usize> {
     let mut all = Vec::new();
-    for &i in parts.iter().flat_map(|p| p.0.satellites()) { if !all.contains(&i) { all.push(i); } }
+    for &i in parts.iter().flat_map(|p| p.sight.satellites()) { if !all.contains(&i) { all.push(i); } }
     all
 }
 
@@ -302,30 +322,32 @@ fn left(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite, date: Epo
     })
 }
 
-fn value(earth: &Earth, (sight, corrections): &(Sight, &[Correction]), at: impl Fn(usize) -> Option<Satellite>, date: Epoch) -> Option<Vec<f64>> {
-    Some(match sight {
+fn value(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl Fn(usize) -> Option<Satellite>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<Vec<f64>> {
+    let mut values = match sight {
         Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
         // satellites that Orekit confuses can be at one place, and there is no direction to itself
         Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).filter(|v| !v.is_nan())?],
-    })
+    };
+    if let Some(Noise { errors, source }) = noise { for (v, error) in values.iter_mut().zip(errors.draw(|| random(*source))) { *v += error; } }
+    Some(values)
 }
 
 /// The values by which Orekit orders measurements of the same date, and those that it gives.
-fn values(earth: &Earth, parts: &[(Sight, &[Correction])], involved: &[usize], at: impl Fn(usize) -> Satellite, date: Epoch) -> Option<(Vec<f64>, Vec<f64>)> {
-    if let [part] = parts { return value(earth, part, |i| Some(at(i)), date).map(|v| (v.clone(), v)); }
+fn values(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usize) -> Satellite, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<(Vec<f64>, Vec<f64>)> {
+    if let [part] = parts { return value(earth, part, |i| Some(at(i)), date, random).map(|v| (v.clone(), v)); }
     // Orekit measures each part, and then all of them again with the states that this leaves; but it assigns these wrongly: that of satellite j of a part goes
     // to the place in the part of satellite j of the whole
     let (mut assigned, mut again, mut before) = (vec![None; involved.len()], parts.to_vec(), Vec::new());
     for (p, second) in parts.iter().zip(&mut again) {
-        let first = value(earth, p, |i| Some(at(i)), date)?;
-        if let Sight::One(_, Quantity::FromStation(Kind::AzimuthElevation { near } | Kind::RaDec { near, .. }, _)) = &mut second.0 { *near = first[0]; }
-        let own = p.0.satellites();
-        for (s, all) in left(earth, &p.0, &at, date)?.into_iter().zip(involved) { assigned[own.iter().position(|i| i == all).unwrap_or(0)] = Some(s); }
+        let first = value(earth, p, |i| Some(at(i)), date, random)?;
+        if let Sight::One(_, Quantity::FromStation(Kind::AzimuthElevation { near } | Kind::RaDec { near, .. }, _)) = &mut second.sight { *near = first[0]; }
+        let own = p.sight.satellites();
+        for (s, all) in left(earth, &p.sight, &at, date)?.into_iter().zip(involved) { assigned[own.iter().position(|i| i == all).unwrap_or(0)] = Some(s); }
         before.extend(first);
     }
     // the clocks stay with their satellites
     let given = |i| Some(Satellite { clock: at(i).clock, ..assigned[involved.iter().position(|&k| k == i)?]? });
-    Some((before, again.iter().map(|p| value(earth, p, given, date)).collect::<Option<Vec<_>>>()?.concat()))
+    Some((before, again.iter().map(|p| value(earth, p, given, date, random)).collect::<Option<Vec<_>>>()?.concat()))
 }
 
 #[cfg(test)]

@@ -29,7 +29,7 @@ public final class RustMeasurements {
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle SHIFT = Native.bind("orekit_rs_shift_earth", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     static final int SIZE = 608;
-    private static final int LINK_SIZE = 312, TURN_SIZE = 296, EFFECT_SIZE = 264, SPAN_SIZE = 32 + RustDelayModels.SIZE;
+    private static final int LINK_SIZE = 312, TURN_SIZE = 296, EFFECT_SIZE = 272, SPAN_SIZE = 32 + RustDelayModels.SIZE;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
     static final int PARAMETERS = 28, LINK_PARAMETERS = 7;
 
@@ -126,8 +126,8 @@ public final class RustMeasurements {
      * A modifier; the numbers are explained in src/ffi/measurements.rs. What Orekit has no modifier for does not change.
      * @param model for an ionosphere, which of the numbers to be found is the content of the layer, or -1; for wind-up, which angle it remembers
      */
-    public record Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith, List<Variation> variations) {
-        private Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) { this(kind, model, axes, given, troposphere, ionosphere, zenith, List.of()); }
+    public record Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith, List<Variation> variations, RustEphemeris planets) {
+        private Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) { this(kind, model, axes, given, troposphere, ionosphere, zenith, List.of(), null); }
         private static Effect of(int kind, double... given) { return new Effect(kind, 0, new LOFType[2], given, null, null, List.of()); }
 
         public static Effect troposphere(RustDelayModels.Troposphere model) { return new Effect(0, 0, new LOFType[2], new double[0], model, null, List.of()); }
@@ -147,6 +147,8 @@ public final class RustMeasurements {
         public static Effect parallacticRefraction(double height, double index) { return of(3, height, index); }
         /** AberrationModifier, given the velocity of the barycenter of the solar system at the date of the measurement in its frame. */
         public static Effect aberration(Vector3D barycenter) { return of(4, barycenter.toArray()); }
+        /** The same with that velocity from the ephemeris at the date of each measurement. */
+        public static Effect aberration(RustEphemeris planets) { return new Effect(4, 0, new LOFType[2], new double[0], null, null, List.of(), List.of(), planets); }
         /** RelativisticClock...Modifier; the attraction matters for rates only. */
         public static Effect clockRelativity(double mu) { return of(5, mu); }
         /** RelativisticJ2Clock...Modifier. */
@@ -157,7 +159,7 @@ public final class RustMeasurements {
         public static Effect antennas(Antenna own, Antenna other) {
             double[] given = Stream.of(own, other).flatMapToDouble(a -> DoubleStream.concat(DoubleStream.of(a.center.toArray()),
                 DoubleStream.of(a.offset.getQ0(), a.offset.getQ1(), a.offset.getQ2(), a.offset.getQ3()))).toArray();
-            return new Effect(8, 0, new LOFType[] {own.axes, other.axes}, given, null, null, List.of(), Arrays.asList(own.variation, other.variation));
+            return new Effect(8, 0, new LOFType[] {own.axes, other.axes}, given, null, null, List.of(), Arrays.asList(own.variation, other.variation), null);
         }
         /**
          * WindUp, OneWayGNSSWindUp and InterSatellitesWindUp: the dipoles of the (first) satellite, and those of the station or of the other satellite. All effects of a call with the same {@code pair}, which is any number, are for these
@@ -208,6 +210,7 @@ public final class RustMeasurements {
             o.set(ADDRESS, 240, spans);
             o.set(JAVA_LONG, 248, e.zenith.size());
             if (!e.variations.isEmpty()) o.set(ADDRESS, 256, Variation.write(arena, e.variations));
+            if (e.planets != null) o.set(ADDRESS, 264, e.planets.handle);
         }
         list.set(JAVA_LONG, 0, all.size());
         list.set(ADDRESS, 8, data);

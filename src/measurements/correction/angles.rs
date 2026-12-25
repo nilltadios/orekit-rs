@@ -60,8 +60,7 @@ fn at_rest<T: Real>([alpha, delta]: [T; 2], v: Triple<T>, sin_cos: impl Fn(T) ->
     direction.scale(slower) + v.scale(along)
 }
 
-pub(super) fn aberration(case: &Case, barycenter: Vector3, values: &mut [f64; 2]) {
-    let Kind::RaDec { near, axes } = *case.kind else { return };
+pub(super) fn aberration(case: &Case, barycenter: Vector3, near: f64, axes: Rotation, values: &mut [f64; 2]) {
     let velocity = case.observer.to_sky(case.earth, case.date, Some(axes)).position_velocity(Vector3::ZERO, Vector3::ZERO).1;
     let seen = at_rest(*values, (barycenter - velocity).scale(1.0 / C).into(), crate::math::fast::sin_cos, |a, b| a / b).0;
     let seen = Vector3::new(seen[0], seen[1], seen[2]);

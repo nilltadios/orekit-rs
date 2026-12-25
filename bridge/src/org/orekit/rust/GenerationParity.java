@@ -63,6 +63,8 @@ public final class GenerationParity {
         return b;
     }
 
+    record Turning(int number, WindUpParity.Two two, org.orekit.estimation.measurements.gnss.AbstractWindUp<?> java) { }
+
     /** A constellation with its stations. */
     static final class World {
         final SplittableRandom r;
@@ -76,6 +78,13 @@ public final class GenerationParity {
         final boolean real;
         /** Whether each station has an Earth of its own. Then there are no measurements of several parts, for which Orekit gives that of one station to all (F282 in docs/UPSTREAM-FINDINGS.md). */
         boolean apart;
+        /** Random numbers for noise, aberration and antennas that turn the phase, which every fifth case has, or null; other cases stay as they are. */
+        SplittableRandom extra;
+        RustEphemeris planets;
+        final List<Long> seeds = new ArrayList<>();
+        final List<org.hipparchus.random.RandomGenerator> sources = new ArrayList<>();
+        /** What turns the phase, by its ends if there is one satellite only, and with a number for Rust. */
+        final Map<String, Turning> turning = new HashMap<>();
         /** One for all, as measurements with the same ends and wavelength share it. */
         final double ambiguity;
         final AbsoluteDate from;
@@ -95,7 +104,52 @@ public final class GenerationParity {
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
             var other = m.getSatellites().size() > 1 ? new Antenna(own.center().negate(), null, Rotation.IDENTITY) : CorrectionParity.antenna(r, r.nextInt(6));
             List<Effect> effects = sorts.isEmpty() ? null : CorrectionParity.correct(r, m, sorts, EventParity.earth, own, other, CorrectionParity.known(r));
-            return new Details(Arrays.asList(clocks.get(satellite), second, third), offsets, effects == null ? List.of() : effects, moves.stream().map(Moving::rust).toList(), shifts);
+            effects = new ArrayList<>(effects == null ? List.of() : effects);
+            if (extra != null) more(m, effects);
+            return new Details(Arrays.asList(clocks.get(satellite), second, third), offsets, effects, moves.stream().map(Moving::rust).toList(), shifts);
+        }
+
+        /** Aberration and wind-up, where Orekit has them. */
+        void more(ObservedMeasurement<?> m, List<Effect> effects) {
+            if (m instanceof AngularRaDec) {
+                CorrectionParity.add(m, new org.orekit.estimation.measurements.modifiers.AberrationModifier());
+                effects.add(Effect.aberration(planets));
+            }
+            String ends = switch (m) {
+                case org.orekit.estimation.measurements.gnss.Phase x -> x.getObserver().getName();
+                case org.orekit.estimation.measurements.gnss.OneWayGNSSPhase x when !(x.getObserver() instanceof GroundStation) -> x.getObserver().getName();
+                case org.orekit.estimation.measurements.gnss.InterSatellitesPhase x -> "between";
+                default -> null;
+            };
+            if (ends == null) return;
+            // who comes first of several satellites depends on threads
+            if (satellites.size() > 1) ends += " " + turning.size();
+            Turning t = turning.computeIfAbsent(ends, k -> {
+                var aligned = new Antenna(Vector3D.ZERO, null, Rotation.IDENTITY);
+                var two = new WindUpParity.Two(MeasurementParity.dipole(extra), MeasurementParity.dipole(extra), aligned, m.getSatellites().size() > 1 ? aligned : CorrectionParity.antenna(extra, extra.nextInt(6)));
+                return new Turning(turning.size(), two, two.java(m));
+            });
+            CorrectionParity.add(m, t.java);
+            CorrectionParity.add(m, new CorrectionParity.Asking<>());
+            effects.add(t.two.rust(t.number, m instanceof org.orekit.estimation.measurements.gnss.Phase));
+        }
+
+        /** With noise of its own or, with a single satellite, from one of two generators for all. */
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Made noisy(Made m) {
+            if (extra == null || extra.nextInt(4) == 0) return m;
+            var station = m.rust.station();
+            int n = station != null ? station.kind() == Kind.AZIMUTH_ELEVATION || station.kind() == Kind.RA_DEC ? 2 : 1 : m.rust.link() != null ? 1 : m.rust.velocity() ? 6 : 3;
+            double[][] covariance = RandomParity.covariance(extra, 3 * extra.nextInt(2) + 1, n);
+            double[] mean = extra.doubles(n, -0.01, 0.01).toArray();
+            int source = satellites.size() > 1 || sources.size() < 2 ? sources.size() : extra.nextInt(2);
+            if (source == sources.size()) {
+                seeds.add(extra.nextLong());
+                sources.add(new org.hipparchus.random.Well19937a(seeds.getLast()));
+            }
+            var errors = new org.hipparchus.random.CorrelatedRandomVectorGenerator(mean, org.hipparchus.linear.MatrixUtils.createRealMatrix(covariance), 1e-15, new org.hipparchus.random.GaussianRandomGenerator(sources.get(source)));
+            ((MeasurementBuilder) m.java).addModifier(new org.orekit.estimation.measurements.modifiers.MeasurementNoise(errors));
+            return new Made(m.java, m.rust.with(new Noise(source, mean, covariance, 1e-15)));
         }
 
         Made position(int s) {
@@ -183,6 +237,7 @@ public final class GenerationParity {
                     default -> station(own);
                 });
             }
+            all.replaceAll(this::noisy);
             return all;
         }
     }
@@ -227,6 +282,8 @@ public final class GenerationParity {
         boolean forces = i % 8 == 7;
         ForceModel[] more = forces ? PropagationParity.extra(mu) : new ForceModel[0];
         var w = new World(r, r.nextBoolean(), from, length);
+        if (i % 5 == 0) w.extra = new SplittableRandom(~seed);
+        w.planets = t.planets;
         boolean turned = i % 4 == 3;
         w.apart = turned && i % 3 == 0;
         var generator = new Generator();
@@ -294,7 +351,7 @@ public final class GenerationParity {
             add(generator, k, parts.size() == 1 ? parts.getFirst().java : new MultiplexedMeasurementBuilder(parts.stream().<MeasurementBuilder<?>>map(Made::java).toList()), java(rhythm, t.scales), event, numbers);
         }
 
-        return compare(t, "case " + i + ", " + n + " satellites" + (length > 0 ? ", forward: " : ", backward: ") + names, generator, jobs, w.clocks, plans, numbers, from, to, forces, others);
+        return compare(t, "case " + i + ", " + n + " satellites" + (length > 0 ? ", forward: " : ", backward: ") + names, generator, jobs, w.clocks, plans, w.seeds.stream().mapToLong(x -> x).toArray(), numbers, from, to, forces, others);
     }
 
     /**
@@ -328,14 +385,14 @@ public final class GenerationParity {
         add(generator, 0, new MultiplexedMeasurementBuilder(List.of(range, new OneWayGNSSRangeRateBuilder(satellite, receiver, 1, 1), new BistaticRangeRateBuilder(emitter, receiver, 1, 1, satellite))), java(rhythm, t.scales), null, numbers);
         // no detector looks at this one
         var other = EventParity.satellite(new SplittableRandom(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
-        return compare(t, "a rounded date", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(clock), List.of(new Plan(rhythm, parts, null, 0, true)), numbers, from, to, false, List.of(other));
+        return compare(t, "a rounded date", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(clock), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
     }
 
     private static Part part(Kind kind, AbsoluteDate date, GeodeticPoint station, GeodeticPoint second, Details d) {
         return Part.station(0, new Measurement(kind, false, date, date, PVCoordinates.ZERO, station, 0, Rotation.IDENTITY, second, second != null ? new double[] {FREQUENCY} : new double[] {WAVELENGTH, 0}, d));
     }
 
-    private static Result compare(Tools t, String where, Generator generator, List<RustPropagation.Job> jobs, List<RustMeasurements.Clock> clocks, List<Plan> plans, Map<Object, Integer> numbers, AbsoluteDate from, AbsoluteDate to, boolean forces,
+    private static Result compare(Tools t, String where, Generator generator, List<RustPropagation.Job> jobs, List<RustMeasurements.Clock> clocks, List<Plan> plans, long[] seeds, Map<Object, Integer> numbers, AbsoluteDate from, AbsoluteDate to, boolean forces,
         List<EventParity.Satellite> others) throws Exception {
         List<Row> want = null;
         String error = null;
@@ -352,7 +409,7 @@ public final class GenerationParity {
         List<Generated> got = null;
         String failed = null;
         try (var arena = java.lang.foreign.Arena.ofConfined(); var models = EventParity.Models.of(t.ctx, arena, others)) {
-            got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()), settings, jobs, clocks, plans);
+            got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()), settings, jobs, clocks, plans, seeds);
         } catch (Failed e) { failed = e.getMessage(); }
         if (want == null && got != null) throw new Unexpected(thrown);
         // where Orekit fails for another reason before it gets to the endless dates, the port refuses these
