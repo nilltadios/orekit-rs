@@ -1,0 +1,127 @@
+//! Attitude laws by what they look at: the satellite, the Earth and other bodies.
+use super::table::Table;
+use super::{aligned, celestial, compensated, facing, spinning, steered, Attitude, Direction, Motion, State, Target, TorqueFree};
+use crate::bodies::Body;
+use crate::ellipsoid::Ellipsoid;
+use crate::frames::Spin;
+use crate::lof::Lof;
+use crate::math::{Convention, Rotation, Vector3};
+use crate::time::Epoch;
+
+/// What a satellite that looks at the ground does about its last axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Yaw {
+    /// Its velocity stays in the XZ plane.
+    Free,
+    /// See [`compensated`].
+    Compensated,
+    /// See [`steered`]: towards the Sun, with this phasing axis.
+    Steered(Vector3),
+}
+
+#[derive(Clone)]
+#[allow(clippy::large_enum_variant)] // a satellite has few of them
+pub enum Law {
+    /// `FrameAlignedProvider`, for a frame that does not turn.
+    Fixed(Rotation),
+    /// Turning on from a motion at a date (`FixedRate`).
+    Turning(Epoch, Motion),
+    /// Local axes, followed by a constant rotation (`LofOffset`).
+    Local(Lof, Rotation),
+    /// Another law, turning about an axis of the satellite at a rate (rad/s) since a date (`SpinStabilized`).
+    Spinning { base: Box<Law>, start: Epoch, axis: Vector3, rate: f64 },
+    /// `TargetPointing`, `BodyCenterPointing` and `NadirPointing`, also with `YawCompensation` or `YawSteering`.
+    Towards(Target, Yaw),
+    /// See [`celestial`] (`CelestialBodyPointed`).
+    Celestial { body: Body, sky: Vector3, pointing: Vector3, phasing: Vector3 },
+    /// See [`aligned`] (`AlignedAndConstrained`).
+    Aligned { ellipsoid: Ellipsoid, axes: [Vector3; 2], directions: [Direction; 2] },
+    /// Attitudes at some dates, relative to local axes if there are any (`TabulatedProvider`, `TabulatedLofOffset`). There is none outside of the table.
+    Table(Table, Option<Lof>),
+    /// Laws that each hold from a date on, the first one also before; in the order of the dates (`AggregateBoundedAttitudeProvider`).
+    Joined(Vec<(Epoch, Law)>),
+    Free(TorqueFree),
+}
+
+/// What a law can look at, at one date; everything is computed only for laws that need it.
+pub(crate) trait Around {
+    fn satellite(&mut self) -> Option<State>;
+    /// From GCRF to the Earth-fixed frame.
+    fn earth(&mut self) -> Spin;
+    fn body(&mut self, body: Body) -> Option<State>;
+}
+
+impl Law {
+    /// The date that the attitude for a date has, which a constant rate rounds.
+    pub(crate) fn date(&self, date: Epoch) -> Epoch {
+        match self {
+            Self::Turning(start, _) => start.shifted(date.since(*start)),
+            Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date)),
+            _ => date,
+        }
+    }
+
+    /// The attitude as Orekit computes it with its rate; `None` where Orekit has none.
+    pub(crate) fn motion(&self, date: Epoch, around: &mut dyn Around) -> Option<Motion> {
+        Some(match self {
+            Self::Fixed(q) => Motion::still(*q),
+            Self::Turning(start, motion) => motion.shifted(date.since(*start)),
+            Self::Local(axes, offset) => {
+                let s = around.satellite()?;
+                let axes = axes.motion(s.position, s.velocity, s.acceleration);
+                Motion { rotation: offset.compose(axes.rotation, Convention::VectorOperator), rate: offset.apply(axes.rate), acceleration: offset.apply(axes.acceleration) }
+            }
+            Self::Spinning { base, start, axis, rate } => spinning(base.motion(date, around)?, *axis, *rate, date.since(*start)),
+            Self::Towards(target, yaw) => {
+                let (s, earth) = (around.satellite()?, around.earth());
+                let target = target.state(s, earth)?;
+                match yaw {
+                    Yaw::Free => facing(s, target)?,
+                    Yaw::Compensated => compensated(s, target, earth)?,
+                    Yaw::Steered(phasing) => steered(facing(s, target)?, s, around.body(Body::Sun)?, *phasing)?,
+                }
+            }
+            Self::Celestial { body, sky, pointing, phasing } => celestial(around.satellite()?, around.body(*body)?, *sky, *pointing, *phasing),
+            Self::Aligned { ellipsoid, axes, directions } => {
+                let sun = sun_for(directions, around)?;
+                aligned(around.satellite()?, sun, ellipsoid, around.earth(), *axes, *directions)
+            }
+            Self::Table(table, axes) => {
+                let offset = table.at(date)?;
+                let Some(axes) = axes else { return Some(offset) };
+                let s = around.satellite()?;
+                offset.after(axes.motion(s.position, s.velocity, s.acceleration))
+            }
+            Self::Joined(laws) => return joined(laws, date)?.motion(date, around),
+            Self::Free(body) => body.at(date),
+        })
+    }
+
+    /// The rotation as Orekit computes it alone, which it does for forces and most events. Yaw compensation and steering are then left out (NEW-1 in
+    /// docs/UPSTREAM-FINDINGS.md), and most other laws round it in another way.
+    pub(crate) fn rotation(&self, date: Epoch, around: &mut dyn Around) -> Option<Rotation> {
+        Some(match self {
+            Self::Local(axes, offset) => { let s = around.satellite()?; Attitude::Local(*axes, *offset).rotation(s.position, s.velocity, || Rotation::IDENTITY) }
+            Self::Spinning { base, start, axis, rate } => {
+                let turn = Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform);
+                base.rotation(date, around)?.compose(turn, Convention::FrameTransform)
+            }
+            Self::Towards(target, _) => {
+                let (s, q) = (around.satellite()?, around.earth().rotation);
+                target.pointing(s.position, s.velocity, q)?
+            }
+            Self::Aligned { ellipsoid, axes, directions } => {
+                let (sun, s, q) = (sun_for(directions, around)?.position, around.satellite()?, around.earth().rotation);
+                Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)
+            }
+            Self::Joined(laws) => return joined(laws, date)?.rotation(date, around),
+            _ => self.motion(date, around)?.rotation,
+        })
+    }
+}
+
+fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }
+
+fn sun_for(directions: &[Direction; 2], around: &mut dyn Around) -> Option<State> {
+    if directions.contains(&Direction::Sun) { around.body(Body::Sun) } else { Some(State::fixed(Vector3::ZERO)) }
+}

@@ -485,12 +485,12 @@ public final class EventParity {
         return TessellationParity.combine(hole ? RustTessellation.Operation.DIFFERENCE : RustTessellation.Operation.UNION, zone, other);
     }
 
-    /** The points of a footprint, or nothing if Orekit cannot make them. */
+    /** The points of a footprint, or nothing if Orekit cannot make them, or Hipparchus cannot intersect its meshes. */
     private static String sampled(SphericalPolygonsSet zone, double step) {
         try {
             var points = new org.orekit.models.earth.tessellation.EllipsoidTessellator(earth, new org.orekit.models.earth.tessellation.DivertedSingularityAiming(zone), 1).sample(zone, step, step);
             return points.stream().flatMap(List::stream).map(p -> p.getLatitude() + " " + p.getLongitude()).sorted().toList().toString();
-        } catch (OrekitException e) { return ""; }
+        } catch (OrekitException | NullPointerException e) { return ""; }
     }
 
     /** A detector with its answer to events. */

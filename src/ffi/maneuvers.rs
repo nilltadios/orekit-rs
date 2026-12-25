@@ -1,6 +1,6 @@
 //! Manoeuvres and attitudes. An attitude is given by a number: 0 constant, 1 towards the point of the ellipsoid right
 //! below, 2 towards the Earth's centre, 3 and up for the local axes of `AXES`. A rotation is the constant
-//! attitude, or what follows the local axes.
+//! attitude, or what follows the local axes. A manoeuvre with -1 follows the laws of `ffi::guidance`.
 use super::events::Watched;
 use super::partials::Derivatives;
 use super::{propagate_batch, Context, Job, Settings};
@@ -13,6 +13,9 @@ use crate::math::{Rotation, Vector3};
 use crate::propagation::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 use crate::time::Epoch;
 use std::slice;
+
+/// The attitude that laws give to the satellite, which only manoeuvres can have.
+const SATELLITE: i32 = -1;
 
 pub(super) fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<Attitude> {
     let q = Rotation::new(q[0], q[1], q[2], q[3]);
@@ -78,7 +81,7 @@ pub(super) fn collect<'a>(ctx: &'a Context, set: &Settings, n: usize, maneuvers:
 }
 
 fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> {
-    let attitude = attitude(m.attitude, &m.rotation, ellipsoid)?;
+    let attitude = if m.attitude == SATELLITE { None } else { Some(attitude(m.attitude, &m.rotation, ellipsoid)?) };
     let cost = *Cost::ALL.get(usize::try_from(m.cost).ok()?)?;
     let satellite = all.get_mut(m.satellite)?;
     let watch = Watch { max_check: m.max_check, threshold: m.threshold, max_calls: m.max_calls,

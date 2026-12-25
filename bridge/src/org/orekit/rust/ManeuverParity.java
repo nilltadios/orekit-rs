@@ -113,6 +113,9 @@ public final class ManeuverParity {
     }
 
     /** Up to four burns and three impulses, in the direction of the propagation. */
+    /** The law of a manoeuvre, which is that of the satellite without one of its own; {@code common} is null if that is not simple. */
+    static Law law(AttitudeProvider own, AttitudeProvider common) { return own == null && common == null ? Law.SATELLITE : Law.of(own == null ? common : own); }
+
     static List<Both> draw(SplittableRandom r, int i, AbsoluteDate start, double length, AttitudeProvider common, OneAxisEllipsoid earth, double period, int most) {
         List<Both> all = new ArrayList<>();
         AbsoluteDate last = null;
@@ -131,7 +134,7 @@ public final class ManeuverParity {
             Vector3D direction = vector(r);
             AttitudeProvider override = override(r, common, earth);
             var cost = r.nextInt(3) > 0 ? Control3DVectorCostType.TWO_NORM : Control3DVectorCostType.values()[r.nextInt(4)];
-            all.add(new Both(Maneuver.burn(from, duration, thrust, isp, direction, Law.of(override == null ? common : override), cost),
+            all.add(new Both(Maneuver.burn(from, duration, thrust, isp, direction, law(override, common), cost),
                 new ConstantThrustManeuver(from, duration, override, new BasicConstantThrustPropulsionModel(thrust, isp, direction, cost, "burn " + k)), null));
         }
         for (int k = 0; k < impulses; k++) {
@@ -140,7 +143,7 @@ public final class ManeuverParity {
             Vector3D change = vector(r).scalarMultiply(Math.pow(10, 3 * r.nextDouble() - 1));
             double isp = 200 + 200 * r.nextDouble(), threshold = 1e-13 * period;
             AttitudeProvider override = override(r, common, earth);
-            Law law = Law.of(override == null ? common : override);
+            Law law = law(override, common);
             var cost = r.nextInt(3) > 0 ? Control3DVectorCostType.TWO_NORM : Control3DVectorCostType.values()[r.nextInt(4)];
             Crossing crossing = Crossing.values()[r.nextInt(3)];
             EventHandler handler = switch (crossing) { case ALL -> new StopOnEvent(); case INCREASING -> new StopOnIncreasing(); case DECREASING -> new StopOnDecreasing(); };

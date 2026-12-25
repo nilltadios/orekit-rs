@@ -1256,6 +1256,33 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Thrust along the first axis of a satellite whose law turns it around the line to the ground. */
+    static void yawUnderThrust() {
+        Frame gcrf = FramesFactory.getGCRF();
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        AbsoluteDate t0 = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var orbit = new CartesianOrbit(new KeplerianOrbit(7.0e6, 0.001, 1.7, 0.3, 0.5, 0.2, PositionAngleType.TRUE, gcrf, t0, Constants.EIGEN5C_EARTH_MU));
+        var nadir = new NadirPointing(gcrf, earth);
+        for (AttitudeProvider law : List.of(nadir, new YawCompensation(gcrf, nadir), new YawSteering(gcrf, nadir, CelestialBodyFactory.getSun(), Vector3D.PLUS_I))) {
+            Rotation full = law.getAttitude(orbit, t0, gcrf).getRotation(), alone = law.getAttitudeRotation(orbit, t0, gcrf);
+            // the same law, but its rotation is always the one of the attitude
+            AttitudeProvider same = new AttitudeProvider() {
+                public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { return law.getAttitude(p, d, f); }
+                public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, f); }
+            };
+            List<Vector3D> ends = new ArrayList<>();
+            for (AttitudeProvider used : List.of(law, same)) {
+                var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 100, 1e-6, 1e-9), used);
+                p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+                p.setInitialState(new SpacecraftState(orbit).withMass(500));
+                p.addForceModel(new ConstantThrustManeuver(t0.shiftedBy(100), 1000, 10, 300, Vector3D.PLUS_I));
+                ends.add(p.propagate(t0.shiftedBy(3600)).getPosition());
+            }
+            System.out.printf("NEW-1 %s: getAttitudeRotation and the rotation of getAttitude are %.3f degrees apart; an hour with 10 N for 1000 s ends %.3f m from where the rotation of getAttitude leads%n",
+                law.getClass().getSimpleName(), FastMath.toDegrees(Rotation.distance(full, alone)), Vector3D.distance(ends.get(0), ends.get(1)));
+        }
+    }
+
     /** Finds an orbit from 20 pairs of angles, all without error except that the elevation is 1 mrad too high. */
     static void estimation() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -4184,6 +4211,7 @@ public final class UpstreamFindings {
         elements();
         tolerances();
         maneuvers();
+        yawUnderThrust();
         gravityFile();
         tides();
         gnss();

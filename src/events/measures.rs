@@ -123,9 +123,9 @@ impl Measure {
     /// The value for measures that need no memory of earlier ones; NaN for the others.
     pub(super) fn plain(&self, s: &View) -> f64 {
         let geodetic = || s.scene.ellipsoid.geodetic(s.position(Frame::Itrf));
-        let elevation = |station: &Station| s.station(station).elevation(s.at.p);
+        let elevation = |station: &Station| s.station(station).elevation(s.here());
         match self {
-            Self::Apside => s.at.p.dot(s.at.v),
+            Self::Apside => s.here().dot(s.at.v),
             Self::Node(frame) => s.position(*frame).z,
             Self::Plane(frame, normal) => s.position(*frame).dot(normal.normalize()),
             Self::Altitude(limit) => geodetic().altitude - limit,
@@ -145,7 +145,7 @@ impl Measure {
             Self::LongitudeRate => { let [x, y, _] = s.earth_fixed(); y.atan2(x).d }
             Self::Elevation { station, minimum, air } => seen(elevation(station), air) - minimum,
             Self::Masked { station, mask, air } => {
-                let p = s.station(station).local(s.at.p);
+                let p = s.station(station).local(s.here());
                 let azimuth = atan2(p.x, p.y);
                 seen(p.delta(), air) - mask.elevation(if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth })
             }
@@ -163,7 +163,7 @@ impl Measure {
                 if p.x.is_nan() { s.fail() } else { s.known(g) }
             }
             Self::Cylinder { sun, radius } => {
-                let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.at.p);
+                let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.here());
                 let along = p.dot(sun);
                 s.known(if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 })
             }
@@ -185,24 +185,24 @@ impl Measure {
             }
             Self::Separation { beacon, observer, angle } => {
                 let (b, o) = (s.object(beacon, Frame::Own), s.object(observer, Frame::Own));
-                s.known((s.at.p - o).angle(b - o) - angle)
+                s.known((s.here() - o).angle(b - o) - angle)
             }
             Self::SeparationSeen { objects: [a, b], angle } =>
-                (s.object(a, Frame::Own) - s.at.p).angle(s.object(b, Frame::Own) - s.at.p) - angle,
-            Self::Distance(object, limit) => (s.at.p - s.object(object, Frame::Own)).norm() - limit,
+                (s.object(a, Frame::Own) - s.here()).angle(s.object(b, Frame::Own) - s.here()) - angle,
+            Self::Distance(object, limit) => (s.here() - s.object(object, Frame::Own)).norm() - limit,
             Self::Approach(object) => {
                 let (p, v) = s.object_motion(object, Frame::Own);
-                (p - s.at.p).dot(v - s.at.v)
+                (p - s.here()).dot(v - s.at.v)
             }
             Self::DirectView(object, limit) =>
                 s.scene.ellipsoid.lowest_between(s.position(Frame::Itrf), s.object(object, Frame::Itrf)).map_or_else(|| s.fail(), |g| g.altitude) - limit,
             Self::InView { object, radius, wholly, field } => {
-                let sight = s.attitude().apply(s.object(object, Frame::Own) - s.at.p);
+                let sight = s.attitude().apply(s.object(object, Frame::Own) - s.here());
                 let radius = asin(radius / sight.norm());
                 field.offset(sight, radius.copysign(if *wholly { 1.0 } else { -1.0 }))
             }
             Self::Seen { from, field } => {
-                let sight = match from { Some(station) => s.station(station).local(s.at.p), None => s.position(Frame::Itrf) };
+                let sight = match from { Some(station) => s.station(station).local(s.here()), None => s.position(Frame::Itrf) };
                 field.offset(sight, 0.0)
             }
             Self::Zone(zone) => zone.offset(s),

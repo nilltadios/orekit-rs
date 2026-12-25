@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of how plates and earthquakes move stations, of trees of frames, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of how plates and earthquakes move stations, of trees of frames, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -169,6 +169,18 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldTime && $1 =~ frames ]] && cases="300 orientation"
   [[ $test == FieldTime && $1 =~ hermite|interpolation ]] && cases="300 interpolation"
   [[ $test == FieldTime && $1 =~ clocks ]] && cases="300 clocks"
+  [[ $test == Guidance ]] && cases=400
+  # each in one of some hundred or thousand propagations; the third number is the kind of laws, 4 for tables with gaps and rates that are not numbers
+  [[ $test == Guidance && $2 == *"[i - 1].1"* ]] && cases="1200 0 1"
+  [[ $test == Guidance && $3 == *"unwrap_or(Motion"* ]] && cases="500 0 2"
+  [[ $test == Guidance && $2 == *"map_or(date"* ]] && cases="2300 0 0"
+  [[ $test == Guidance && $2 == *"step.k[12]"* ]] && cases=900
+  [[ $test == Guidance && $2 == *"if frozen"* ]] && cases=1600
+  [[ $test == Guidance && $2 == *"watchers[i]"* ]] && cases=2000
+  [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 8 4"
+  [[ $test == Guidance && $2 == *"|| lost"* ]] && cases="1400 9 4"
+  [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 10 4"
+  [[ $test == Guidance && $2 == *"self.left_range"* ]] && cases="1400 6 4"
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -786,7 +798,7 @@ try Force $m "x: y.cross(axis).normalize()" "x: normal.normalize()"
 try Force $m "if panel.two_sided && along > 0.0" "if along > 0.0"
 try Force src/atmosphere/mod.rs "Known::Table(t) => t.at(date)" "Known::Table(t) => t.at(date.shifted(1e-3))"
 try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
-try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect()"
+try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect::<Vec<_>>()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect::<Vec<_>>()"
 try Force src/forces/spans.rs ".rev().find(|s| s.0 <= date)" ".find(|s| s.0 <= date)"
 m=src/forces/empirical.rs
 try Force $m "sum + (sum * dt + c)" "sum * dt + c"
@@ -3981,9 +3993,9 @@ CASES="200 alignment"
 try Event $m "[sin, -cos], [a, b]" "[-sin, cos], [a, b]"
 try Event $m "let (low, high) = (-PI - beta, PI - beta);" "let (low, high) = (-PI - beta, FRAC_PI_2 - beta);"
 CASES="200 separation,angular"
-try Event $m "(s.at.p - o).angle(b - o) - angle" "(s.at.p - o).angle(b) - angle"
+try Event $m "(s.here() - o).angle(b - o) - angle" "(s.here() - o).angle(b) - angle"
 CASES="200 closest"
-try Event $m "(p - s.at.p).dot(v - s.at.v)" "(p - s.at.p).dot(v)"
+try Event $m "(p - s.here()).dot(v - s.at.v)" "(p - s.here()).dot(v)"
 CASES="200 field"
 try Event $m "radius.copysign(if *wholly { 1.0 } else { -1.0 })" "radius"
 try Event $m "let radius = asin(radius / sight.norm());" "let radius = radius / sight.norm();"
@@ -4465,7 +4477,7 @@ try Event $m "Positive if up && g >= 0.0 => Opposite" "Positive if up && g >= 0.
 try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Negative } else { Negative } }"
 CASES=
 try NumericalEvent $m "(history.latest, *before) = (None, f64::NAN);" "history.latest = None;"
-CASES="200 field"
+unset CASES
 m=src/frames/accelerated.rs
 try FrameTree $m "psi + psi_planets" "psi_planets + epsilon_planets"
 try FrameTree $m "epsilon + epsilon_planets" "epsilon"
@@ -4845,4 +4857,61 @@ try GnssMessage $m "if *rest.first()? == PREAMBLE {" "if *rest.first()? | 1 == P
 try GnssMessage $m "let frame = rest.get(..end + TAIL)?;" "let Some(frame) = rest.get(..end + TAIL) else { self.used += 1; continue };"
 try GnssMessage $m "Some(&frame[HEAD..end])" "Some(&frame[HEAD..end + (end == HEAD) as usize])"
 try GnssMessage src/ffi/gnss_messages.rs "frames.used() - 3 - message.len()" "frames.used() - 2 - message.len()"
+unset CASES
+g=src/attitude/guidance.rs
+try Guidance $g "filter(|_| !forward && self.past != self.future)" "filter(|_| !forward)"
+try Guidance $g "filter(|_| !forward && self.past != self.future)" "filter(|_| false)"
+try Guidance $g "if c.turning.is_none() { d.response = Response::Restart; }" ""
+try Guidance $g "(&laws[..], changes.is_empty())" "(&laws[..], false)"
+try Guidance $g "p.0.is_none_or(|d| d <= date)" "p.0.is_none_or(|d| d < date)"
+try Guidance $g "self.0[i - 1].1 = phase; return;" "self.0[i].1 = phase; return;"
+try Guidance $g "date < t.range[0]" "date <= t.range[0]"
+try Guidance $g "Ok((orbit, turn.date.since(date)))" "Ok((orbit, 0.0))"
+try Guidance $g "let earth = (world.earth)(other);" "let earth = (world.earth)(date);"
+try Guidance $g "(other.date(turn.date), there)" "(turn.date, there)"
+try Guidance $g "(self.plan.laws[now].date(date), attitude)" "(date, attitude)"
+try Guidance $g "if self.forward { [turn.anchor, there] } else { [there, turn.anchor] }" "[turn.anchor, there]"
+try Guidance $g "Ok(law) => law.rotation(date, &mut Here { world, date, orbit: Ok((orbit, 0.0)), earth: None })," "Ok(_) => Some(self.motion(date, orbit, world)?.rotation),"
+try Guidance $g "self.plan.changes.get(k).is_none_or(|c| c.turning.is_none()) && self.watching.frozen(k)" "self.watching.frozen(k)"
+try Guidance $g "attitude.shifted(-d).rotation" "attitude.rotation"
+try Guidance $g "self.watching.alone = Some(before.position_alone());" ""
+try Guidance $g "orbit.shifted(-d)" "orbit.shifted(0.0)"
+try Guidance $g " || !self.line.is_law(date, now)" ""
+try Guidance $g "filter(|_| now != next)" "filter(|_| true)"
+try Guidance $g "earth: Some(earth) })?;" "earth: Some(earth) }).unwrap_or(Motion::still(Rotation::IDENTITY));"
+try Guidance $g "if range[1].since(range[0]) < change.detector.threshold { return None; }" ""
+try Guidance $g "turning.path.is_some().then_some(there)" "Some(there)"
+try Guidance $g "turning.path.is_some().then_some(there)" "None"
+try Guidance $g "self.add(Phase::Law(next), other);" ""
+try Guidance $g "matches!(c.ahead(forward), Some(Duration::Asked(_)))" "false"
+l=src/attitude/law.rs
+try Guidance $l "rate: offset.apply(axes.rate)," "rate: offset.apply(axes.rate) + Vector3::ZERO,"
+try Guidance $l "Self::Turning(start, _) => start.shifted(date.since(*start))," ""
+try Guidance $l "Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date))," ""
+try Guidance $l "Self::Towards(target, _) =>" "Self::Towards(target, Yaw::Free) =>"
+try Guidance $l "base.rotation(date, around)?" "base.motion(date, around)?.rotation"
+try Guidance $l "Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)" "{ let _ = (sun, s, q, ellipsoid, axes); self.motion(date, around)?.rotation }"
+try Guidance $l "l.0 <= date" "l.0 < date"
+try Guidance $l "return joined(laws, date)?.rotation(date, around)" "return joined(laws, date)?.motion(date, around).map(|m| m.rotation)"
+try Guidance $l "let Some(axes) = axes else { return Some(offset) };" "let Some(axes) = axes.filter(|_| false) else { return Some(offset) };"
+m=src/propagation/ode.rs
+try Guidance $m "Place::Start => step.k[0]" "Place::Start => [f64::NAN; N]"
+try Guidance $m "Place::End => step.k[12]" "Place::End => step.k[0]"
+try Guidance $m "Place::Inside => step.rates(at.0)" "Place::Inside => step.k[0]"
+m=src/propagation/mod.rs
+try Guidance $m "if frozen { guide.rotation(date, orbit, world) }" "if true { guide.rotation(date, orbit, world) }"
+try Guidance $m "attitude.map(|a| a.shifted(dt).rotation)" "None"
+try Guidance $m "self.watchers[i].as_ref().is_none_or(|w| w.frozen(k))" "true"
+try Guidance src/propagation/ode.rs "error.is_nan() || lost" "error.is_nan()"
+try Guidance src/propagation/maneuvers.rs "if burn.thrust == 0.0 { Vector3::ZERO }" "if false { Vector3::ZERO }"
+# without this a propagation does not end
+JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
+try Guidance $m "if self.guide.is_some() { return None; }" ""
+try Guidance $m " || self.guide.is_some() }" " }"
+try Guidance $m "self.met = met;" ""
+try Guidance $m "Some(slope).filter(|s| known(s))" "None"
+try Guidance $m "self.work.turned = self.guided(y, None," "let slope = self.slope;
+            self.work.turned = self.guided(y, Some(&slope),"
+try Guidance src/propagation/maneuvers.rs "(None, _) => work.turned.unwrap_or(Rotation::IDENTITY)" "(None, _) => Rotation::IDENTITY"
+try Guidance src/propagation/events.rs "for i in 0..states.len() { if states[i].search(i," "for i in (0..states.len()).rev() { if states[i].search(i,"
 exit $missed

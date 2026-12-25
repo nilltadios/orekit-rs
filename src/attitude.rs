@@ -1,11 +1,17 @@
 //! Attitude laws: how a satellite is oriented, as rotations from the frame of its state to its own axes. [`Attitude`] gives
 //! the rotation alone, and the functions the rotation with its rate and acceleration, a [`Motion`].
 mod free;
+mod guidance;
+mod law;
 mod moving;
 mod sequence;
 mod table;
 pub use crate::ccsds::Motion;
 pub use free::{Inertia, TorqueFree};
+pub use guidance::{Blend, Change, Dated, Duration, Guidance, Listener, Path, Turning};
+pub(crate) use guidance::{Guide, World};
+pub use law::{Law, Yaw};
+pub(crate) use law::Around;
 pub use moving::{aligned, celestial, compensated, facing, seen, sight_shifts, spinning, steered, Direction, State, Target};
 pub use sequence::{Failed, Sequence, Switch, Timeline};
 pub use table::Table;

@@ -80,8 +80,14 @@ F290 to F292 are about frames of the user: the port copies F290, interpolates th
 F293 to F297 are about dates with derivatives: the port copies F293, F294 and F296, has no date where F295 ends in an exception, and minus infinity for F297.
 F298 to F302 are about messages of navigation satellites as parameters: the port copies F298 (but gives the derivatives for all), F299 and F302, and has no impulses (F300) and no orbit determination (F301) there.
 F305 to F308 are about NeQuick: the port copies F305, F307 and F308, and gives NaN for F306.
+NEW-1 is about attitude laws in propagations with forces: the port copies it.
 
 ## Affects results
+
+**NEW-1. Forces do not see the turn of `YawCompensation` and `YawSteering`.** `getAttitude` turns the satellite around the line to the ground, but `getAttitudeRotation` is inherited from
+`GroundPointing` and gives the law without that turn. For an orbit at 620 km the two are 3.336 degrees apart for the first and 116.323 degrees for the second. `NumericalPropagator` takes
+the rotation alone for accelerations unless a force depends on the rate of the attitude. An hour with a thrust of 10 N along X for 1000 s, on 500 kg, ends 176 m and 325 km from where the rotation of
+`getAttitude` leads. The states that the propagator gives have the attitude with the turn. The port copies this.
 
 **F257. State transition matrices of the analytical models ignore the matrix they should start from.** `setupMatricesComputation` takes
 an initial matrix. With twice the identity, the derivative of x by x at the start is -2.698688 after 6,000 s from `NumericalPropagator` and

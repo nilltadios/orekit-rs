@@ -279,6 +279,7 @@ pub(crate) fn walk<T: Clock, S: Copy>(states: &mut [EventState<T>], mut from: At
     for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }
     loop {
         'events: while !queue.is_empty() {
+            if track.is_lost() { return Err(Lost(from.0)); }
             let current = take(&mut queue, 0, states);
             let pending = states[current].pending.unwrap();
             let at = track.at(pending.t);

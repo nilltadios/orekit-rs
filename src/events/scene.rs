@@ -260,6 +260,10 @@ pub(crate) struct View<'a> {
     pub whole: Option<&'a Orbit>,
     /// Take the attitude without its rate, which Orekit rounds differently.
     pub frozen: bool,
+    /// The attitude, if it is known better than from the scene.
+    pub turned: Option<Rotation>,
+    /// The position alone, if Orekit rounds it in another way than with the velocity.
+    pub alone: Option<Vector3>,
     /// Only signs are wanted, from frames that are interpolated: see [`Measure::sign`](super::Measure).
     pub rough: bool,
     /// Set when something could not be computed where Orekit throws an exception.
@@ -279,10 +283,12 @@ impl<'a> View<'a> {
     /// Ends the search if a value is not a number: Orekit finds no direction to a body in the origin. It goes on with a satellite whose position is not a number.
     pub fn known(&self, g: f64) -> f64 { if g.is_nan() && !self.at.p.x.is_nan() { self.fail() } else { g } }
 
-    /// Position of the satellite.
+    /// Position of the satellite in its own frame, as Orekit gives it without the velocity.
+    pub fn here(&self) -> Vector3 { self.alone.unwrap_or(self.at.p) }
+    /// The same in any frame.
     pub fn position(&self, frame: Frame) -> Vector3 {
         let to = self.frame(frame);
-        if to == self.own { self.at.p } else { self.sky.place(self.scene, self.own, to).position(self.at.p) }
+        if to == self.own { self.here() } else { self.sky.place(self.scene, self.own, to).position(self.here()) }
     }
     pub fn position_velocity(&self, frame: Frame) -> (Vector3, Vector3) {
         let to = self.frame(frame);
@@ -383,6 +389,7 @@ impl<'a> View<'a> {
     /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation unless they
     /// are `frozen`.
     pub fn attitude(&self) -> Rotation {
+        if let Some(q) = self.turned { return q; }
         let (p, v) = self.facing.unwrap_or_else(|| self.at.motion());
         if let Some(seen) = self.seen {
             let to_earth = || self.sky.itrf(self.scene).rotation;
