@@ -131,7 +131,10 @@ impl<const N: usize> Ellipse<N> {
         Some(Some(Triple([x, y, z])))
     }
 
-    /// Two-body motion, and what a constant `extra` acceleration adds.
+    /// Position after two-body motion, and what a constant `extra` acceleration adds.
+    pub fn pushed_position(self, extra: V<N>, dt: Gradient<N>) -> Option<V<N>> { Some(extra.scale(dt.square() / 2.0) + self.shifted(dt)?.place()?.0) }
+
+    /// The orbit after that.
     pub fn pushed(self, extra: V<N>, dt: Gradient<N>) -> Option<Self> {
         let (p, v) = self.shifted(dt)?.place()?;
         let position = extra.scale(dt.square() / 2.0) + p;

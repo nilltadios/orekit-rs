@@ -106,15 +106,21 @@ impl<const N: usize> Orbit<N> {
     pub fn by_position(self) -> Self { Self { elements: None, ..self } }
     /// The same, but moved by the central attraction only.
     pub fn by_attraction(self) -> Self { Self { a: Triple([Gradient::ZERO; 3]), ..self } }
-    fn moved(self, e: Ellipse<N>, dt: Gradient<N>) -> Option<Ellipse<N>> {
-        let extra = if self.extra.is_some() { self.extra } else { e.extra()? };
-        extra.map_or_else(|| e.shifted(dt), |a| e.pushed(a, dt))
-    }
+    fn moved(self, e: Ellipse<N>, dt: Gradient<N>) -> Option<Ellipse<N>> { self.pushed(e)?.map_or_else(|| e.shifted(dt), |a| e.pushed(a, dt)) }
+    /// The acceleration by other forces.
+    fn pushed(self, e: Ellipse<N>) -> Option<Option<V<N>>> { if self.extra.is_some() { Some(self.extra) } else { e.extra() } }
     fn on(self, e: Ellipse<N>, date: Moment<N>) -> Option<Self> {
         let (p, v) = e.given()?;
         Some(Self { date, p, v, elements: Some(e), extra: None, ..self })
     }
-    pub fn position(self, at: Moment<N>) -> Option<V<N>> { Some(self.shifted(at.since(self.date))?.p) }
+    pub fn position(self, at: Moment<N>) -> Option<V<N>> {
+        let dt = at.since(self.date);
+        match self.elements {
+            // as Orekit without the rates there, for which an iteration may never settle
+            Some(e) if dt != Gradient::ZERO => match self.pushed(e)? { Some(a) => e.pushed_position(a, dt), None => Some(e.shifted(dt)?.place()?.0) },
+            _ => Some(self.shifted(dt)?.p),
+        }
+    }
     /// Later with the same acceleration all the way, instead of on an orbit.
     pub fn straight(self, dt: Gradient<N>) -> Self {
         let position = Triple(from_fn(|i| Real::combine3([Gradient::ONE, dt, dt.square() * 0.5], [self.p.0[i], self.v.0[i], self.a.0[i]])));
@@ -131,13 +137,17 @@ impl<const N: usize> Orbit<N> {
     }
 }
 
-/// Position and velocity of a satellite on elements that other forces change, moved by some `steps` (s) one after the other, with derivatives for the position and velocity at first. Each number has its value and then its derivatives.
-pub(crate) fn after_steps(p: Vector3, v: Vector3, a: Vector3, mu: f64, steps: &[[f64; 7]]) -> Option<[[f64; 7]; 6]> {
-    let around = Satellite::on(<crate::orbits::Equinoctial as crate::orbits::Elements>::from_cartesian_orbit(p, v, mu, crate::orbits::Anomaly::True)?, Epoch::J2000, mu, super::Clock::PERFECT);
-    let start = Orbit::<6>::of(&Satellite { position: p, velocity: v, acceleration: a, ..around }, 0);
-    let there = steps.iter().try_fold(start, |o, &[v, ref d @ ..]| o.shifted(Gradient { v, d: *d }))?;
-    let ([x, y, z], [vx, vy, vz]) = (there.p.0, there.v.0);
-    Some([x, y, z, vx, vy, vz].map(|g| from_fn(|i| if i == 0 { g.v } else { g.d[i - 1] })))
+/// Position and velocity of a satellite on elements that other forces change, moved by some `steps` (s) one after the other, with derivatives for the position and velocity at first, and then its position after the first
+/// of them alone. Each number has its value and its derivatives, and so has each step. Not numbers if Kepler's equation cannot be solved.
+pub(crate) fn after_steps(p: Vector3, v: Vector3, a: Vector3, mu: f64, steps: &[[f64; 7]]) -> [[f64; 7]; 9] {
+    let start = <crate::orbits::Equinoctial as crate::orbits::Elements>::from_cartesian_orbit(p, v, mu, crate::orbits::Anomaly::True).map(|around|
+        Orbit::<6>::of(&Satellite { position: p, velocity: v, acceleration: a, ..Satellite::on(around, Epoch::J2000, mu, super::Clock::PERFECT) }, 0));
+    let step = |&[v, ref d @ ..]: &[f64; 7]| Gradient { v, d: *d };
+    let there = start.and_then(|start| steps.iter().try_fold(start, |o, s| o.shifted(step(s))));
+    let place = start.and_then(|start| start.position(start.date.later(step(steps.first()?))));
+    let none = Triple([number(f64::NAN); 3]);
+    let rows = [there.map_or(none, |o| o.p), there.map_or(none, |o| o.v), place.unwrap_or(none)];
+    from_fn(|i| { let g: Gradient<6> = rows[i / 3].0[i % 3]; from_fn(|j| if j == 0 { g.v } else if g.v.is_nan() { f64::NAN } else { g.d[j - 1] }) })
 }
 
 /// See [`crate::orbits::cartesian::shifted`].
