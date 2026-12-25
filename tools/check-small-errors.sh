@@ -5756,7 +5756,6 @@ try FieldFrame $q "if from == to { return Ok(stamped); }" ""
 try FieldFrame $q "self.state(from, to, &stamped.at, stamped.place)?" "self.state(from, to, &stamped.at.date.into(), stamped.place)?"
 try FieldFrame $q "self.moved(place.place_at(date), place.frame, to)" "self.moved(place.stamped, place.frame, to)"
 try FieldFrame $q "else { self.position(place.frame, to, date, position) }" "else { self.position(place.frame, to, &place.stamped.at, position) }"
-try FieldFrame $q "self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1" "self.state(from, to, &orbit.at, place)?.velocity"
 try FieldFrame $q "orbit.place_at(date).ok_or(FrameError::NoOrbit)?" "orbit.stamped().ok_or(FrameError::NoOrbit)?"
 try FieldFrame $q "orbit.ahead_at(date).ok_or(" "orbit.place_at(date).map(|s| s.place.position).ok_or("
 try FieldFrame $q "[from, to].into_iter().find(" "[from].into_iter().find("
@@ -5768,6 +5767,7 @@ try FieldOrbit $o "self.ahead_at(at).map(|p| if at.has_zero_field() { unturned(p
 # rates that are rounded differently in both
 CASES="300 states"
 try FieldFrame $q "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.position_velocity(p, v)" "self.transform::<FieldTransform<T>>(from, to, date)?.kinematic().position_velocity(p, v)"
+try FieldFrame $q "self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1" "self.state(from, to, &orbit.at, place)?.velocity"
 unset CASES
 # local orbital frames, ellipsoids and stations with derivatives
 l=src/lof/field.rs
@@ -5785,7 +5785,7 @@ try FieldGround $l "Some(FieldTransform::from(-*place).then(&turn.into()))" "Som
 try FieldGround $l "acceleration: whole(turn.acceleration)" "acceleration: Triple::fixed(whole::<T>(turn.acceleration).plain())"
 try FieldGround $l "if self == other { return Some(FieldRotation::IDENTITY); }" ""
 try FieldGround $l "if self == other { return Some(FieldTransform::IDENTITY); }" ""
-try FieldGround $l "self.field_rotation(place)?.revert().compose(other.field_rotation(place)?, Convention::FrameTransform)" "other.field_rotation(place)?.compose(self.field_rotation(place)?.revert(), Convention::VectorOperator)"
+try FieldGround $l "self.field_rotation(place)?.revert().compose(other.field_rotation(place)?, Convention::FrameTransform)" "self.field_rotation(place)?.compose(other.field_rotation(place)?.revert(), Convention::FrameTransform).revert()"
 # few satellites are above a pole
 CASES="2000 axes"
 try FieldGround $l "self.rotation_at(&moving, [position, velocity, acceleration].iter().all(|v| are_zero(&v.0[..2])))" "self.field_rotation(&moving)"
