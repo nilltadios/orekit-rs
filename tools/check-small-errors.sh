@@ -189,9 +189,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Guidance && $2 == *"step.k[12]"* ]] && cases=900
   [[ $test == Guidance && $2 == *"if frozen"* ]] && cases=1600
   [[ $test == Guidance && $2 == *"watchers[i]"* ]] && cases=2000
-  [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 8 4"
+  [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 2 4"
   [[ $test == Guidance && $2 == *"|| lost"* ]] && cases="1400 9 4"
-  [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 10 4"
+  [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 16 4"
   [[ $test == Guidance && $2 == *"self.left_range"* ]] && cases="1400 6 4"
   [[ $test == FieldOrbit ]] && cases="200 coordinates"
   [[ $test == FieldOrbit && $1 =~ orbits|field_lu|plain ]] && cases="300 orbits"
