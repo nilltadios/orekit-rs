@@ -310,6 +310,15 @@ final class FieldOrbitCases {
             boolean none = still || j >= 27 && i % 3 == 0 || !whole && c.random.nextInt(6) == 0;
             x[j * kind.size + s] = s == 0 ? v[j] : none ? switch (signs) { case 0 -> -0.0; case 1 -> pick(0.0, -0.0); default -> 0.0; } : c.uniform(-size, size);
         }
+        // a node that turns back as the satellite goes on, in nearly no inclination: what is left of the derivatives of the place are the smallest numbers there are
+        if (k[1] == 2 && c.random.nextInt(8) == 0) {
+            for (int j : new int[] {1, 2}) x[j * kind.size] = 0;
+            x[3 * kind.size] = Math.pow(10, c.uniform(-163, -158));
+            for (int s = 1; s < kind.size; s++) {
+                for (int j = 0; j < 4; j++) x[j * kind.size + s] = 0;
+                x[5 * kind.size + s] = -(x[4 * kind.size + s] = c.uniform(-1, 1));
+            }
+        }
         return x;
     }
 
