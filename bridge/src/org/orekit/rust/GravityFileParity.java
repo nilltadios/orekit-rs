@@ -100,8 +100,6 @@ public final class GravityFileParity {
                     boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && Math.min(want.order(), want.degree()) == got.order();
                     if (want != null) values += want.cs().length;
                     if (same) for (int k = 0; k < want.cs().length; k++) same &= Double.compare(want.cs()[k], got.cs()[k]) == 0;
-                    // these change nothing in Orekit, or give wrong values (F9)
-                    if (!same && format == RustGravity.Format.ICGEM && i >= 6 && split(new String(file, StandardCharsets.UTF_8))) continue;
                     if (!same && bad++ < 3) System.out.printf("  %s %d: Orekit %s, Rust %s %s%n", path.getFileName(), i, want == null ? refusal : describe(want), describe(got), why);
                 }
                 failures += bad;
@@ -146,21 +144,6 @@ public final class GravityFileParity {
         return line.startsWith("SHM ") && text.lines().filter(l -> l.startsWith("SHM ")).count() > 1 || line.matches("norm\\s+unnormalized");
     }
 
-    /** Whether a term of an ICGEM 2.0 file has other dates than the values that it changes, or some that are not in order. */
-    static boolean split(String text) {
-        Set<String> values = new HashSet<>();
-        List<String> terms = new ArrayList<>();
-        for (String line : text.lines().toList()) {
-            String[] tab = line.trim().split("\\s+");
-            if (!tab[0].matches("gfct|trnd|asin|acos")) continue;
-            var dates = Arrays.stream(tab).skip(5).filter(t -> t.matches("\\d{8}\\.\\d{4}")).toList();
-            if (dates.size() != 2 || dates.get(0).compareTo(dates.get(1)) >= 0) return true;
-            String what = tab[1] + " " + tab[2] + " " + dates;
-            if (tab[0].equals("gfct")) values.add(what); else terms.add(what);
-        }
-        return !values.containsAll(terms);
-    }
-
     /** Files in ICGEM format with many terms, whose values hold for some years each if the version is 2.0. */
     static long madeUp(int n) {
         SplittableRandom r = new SplittableRandom(8);
@@ -181,15 +164,24 @@ public final class GravityFileParity {
                 String at = " " + l + " " + m;
                 if (l < 2 && r.nextInt(3) == 0) continue;
                 if (r.nextInt(3) == 0) { s.append("gfc" + at + two.get() + "\n"); continue; }
-                for (int k = 0; k < (spans ? dates.length - 1 : 1); k++) {
+                // in some files a part of the coefficients has no value in one of the periods (1), one for two of them (2), one that ends (3) or begins (4) in its last year, or one with
+                // exchanged dates (5)
+                int gap = i / 7 % (dates.length - 1), form = !spans ? 0 : i % 7 == 3 ? (l + m) % 2 == 1 ? 1 : (i / 7 + l) % 4 : i % 7 == 5 && (i / 7 + l + m) % 3 == 0 ? 4 : i % 7 == 6 && (i / 7 + l + m) % 4 == 0 ? 5 : 0;
+                // others change less often, so that values with different dates of reference hold at once
+                int every = spans && form == 0 && r.nextInt(4) == 0 ? 2 : 1;
+                for (int k = 0; k < (spans ? dates.length - 1 : 1); k += every) {
                     int before = s.length();
                     // a second date of reference is refused
-                    String when = spans ? " " + dates[k] + " " + dates[k + 1] : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
+                    String within = dates[k + 1].substring(0, 4) + "0101.0000", start = dates[k], end = dates[Math.min(k + every, dates.length - 1)];
+                    if (form == 2 && k == gap - 1) end = dates[k + 2];
+                    if (form == 3 && k == gap && within.compareTo(start) > 0) end = within;
+                    if (form == 4 && k == gap && within.compareTo(start) > 0) start = within;
+                    if (form == 5 && k == gap) { end = start; start = dates[k + 1]; }
+                    String when = spans ? " " + start + " " + end : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
                     s.append("gfct" + at + two.get() + when + "\n");
                     for (int j = r.nextInt(3); j > 0; j--) s.append(((spans ? r.nextInt(900) > 0 : r.nextBoolean()) ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
                     for (int j = r.nextInt(6); j > 0; j--) s.append((r.nextBoolean() ? "asin" : "acos") + at + two.get() + (spans ? when : "") + " " + periods[r.nextInt(periods.length)] + "\n");
-                    // in some files a part of the coefficients has no values in one of the periods
-                    if (spans && i % 7 == 3 && (l + m) % 2 == 1 && k == i / 7 % (dates.length - 1)) s.setLength(before);
+                    if ((form == 1 || form == 2 && k > 0) && k == gap) s.setLength(before);
                 }
                 // a constant part besides
                 if (r.nextInt(4) == 0) s.append("gfc" + at + two.get() + "\n");
