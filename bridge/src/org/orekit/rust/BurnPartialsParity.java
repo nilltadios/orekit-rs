@@ -196,7 +196,7 @@ public final class BurnPartialsParity {
                     }
                     return v;
                 };
-                // not from an ephemeris, which has wrong derivatives by the dates of burns (NEW-1 in docs/UPSTREAM-FINDINGS.md); where steps meet, what counts is the state after an event
+                // not from an ephemeris, which has wrong derivatives by the dates of burns (F344 in docs/UPSTREAM-FINDINGS.md); where steps meet, what counts is the state after an event
                 p.getMultiplexer().add(steps -> {
                     // dates are rounded to attoseconds, which is too much for a burn that ends when the propagation starts
                     double[] times = times(steps);

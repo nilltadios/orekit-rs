@@ -14,7 +14,7 @@ struct Burn { satellite: usize, burner: Burner, driven: Driven,
     bound: usize }
 
 impl Timings {
-    /// If burns of several satellites have parameters of the same name, Orekit's fit binds also those that are not looked for, so that each of the satellites moves the burns of all (NEW-7 in
+    /// If burns of several satellites have parameters of the same name, Orekit's fit binds also those that are not looked for, so that each of the satellites moves the burns of all (F350 in
     /// docs/UPSTREAM-FINDINGS.md); its filters do not.
     pub fn new(sought: &[Sought], fit: bool) -> Self {
         let mut all: Vec<Burn> = Vec::new();

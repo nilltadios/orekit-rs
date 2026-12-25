@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F343 and NEW-1 to NEW-7
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F350 and F344 to F350
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -87,7 +87,7 @@ F321 to F325 are about coordinates with derivatives and values that change at su
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
 F337 to F340 are about gravity files: the port copies F337, F338 and F340, and refuses the EGM files of F337 and the files of F339.
-NEW-1 to NEW-7 are about derivatives by the dates and thrusts of burns, and what estimators make of them: the port copies NEW-2 to NEW-4, NEW-6 and NEW-7 and avoids NEW-1 and NEW-5.
+F344 to F350 are about derivatives by the dates and thrusts of burns, and what estimators make of them: the port copies F345 to F347, F349 and F350 and avoids F344 and F348.
 
 ## Affects results
 
@@ -1119,25 +1119,25 @@ but the residuals are those of the optimum. In one fit of 20 positions with limi
 **F289. Filters over mean elements can return an orbit whose semi-major axis is nothing.** Where the corrections would make it negative, the driver keeps it at its lower limit of 0, and the filter builds its propagator from that without an exception.
 A satellite at 7000 km from the centre of the Earth, whose semi-major axis is known to 10,000 km, has a position on the other side of the Earth 60 s later: both filters return an orbit with a semi-major axis of 9.3e-10 m. The port copies this.
 
-**NEW-1. Ephemerides from `NumericalPropagator` have wrong derivatives by the dates of burns.** For a burn from 1000 s to 1600 s, the derivative of x by its start is 2301.10 m/s after 4000 s and -304.37 m/s after 6000 s when propagated
+**F344. Ephemerides from `NumericalPropagator` have wrong derivatives by the dates of burns.** For a burn from 1000 s to 1600 s, the derivative of x by its start is 2301.10 m/s after 4000 s and -304.37 m/s after 6000 s when propagated
 to these dates, as by differences, but 64.19 m/s from the generated ephemeris, at both dates and also after 1300 s, where -1.24 m/s is right.
 The port computes them for each date, as a propagation to it does.
 
-**NEW-2. With a 6x6 matrix, derivatives by the start of a burn are off by about 1 %, and with a second burn by more.** The derivative of x after 6000 s by the start of a burn of 600 s is -300.71 m/s with a 6x6 matrix and -304.37 m/s with a 7x7 one or by
+**F345. With a 6x6 matrix, derivatives by the start of a burn are off by about 1 %, and with a second burn by more.** The derivative of x after 6000 s by the start of a burn of 600 s is -300.71 m/s with a 6x6 matrix and -304.37 m/s with a 7x7 one or by
 differences. With a second burn it is -792.05 m/s instead of -655.74 m/s. `MassDepletionDelay` is there for the effect of the mass, but adds up accelerations without the change of gravity along the way, and has no thrust but that of its own burn. The port copies this.
 
-**NEW-3. The derivative by the start of a burn that starts with the propagation is zero.** A burn 1e-6 s later has 865.21 m/s for x after 6000 s. A date at the start of the propagation is not an event, and only events make `TriggerDate` compute anything. The port copies this.
+**F346. The derivative by the start of a burn that starts with the propagation is zero.** A burn 1e-6 s later has 865.21 m/s for x after 6000 s. A date at the start of the propagation is not an event, and only events make `TriggerDate` compute anything. The port copies this.
 
-**NEW-4. `setupMatricesComputation` ignores columns given for the dates of burns.** A column for the thrust that starts with 1 is 1 a second later; one for `burn_START` is 0. The port copies this.
+**F347. `setupMatricesComputation` ignores columns given for the dates of burns.** A column for the thrust that starts with 1 is 1 a second later; one for `burn_START` is 0. The port copies this.
 
-**NEW-5. A `Maneuver` whose date was a parameter of a propagation with matrices ends later propagations without them in an exception.** `NumericalPropagator` adds resetters for the derivatives to the triggers and never takes them away. The propagator that `BatchLSEstimator.estimate()` returns
+**F348. A `Maneuver` whose date was a parameter of a propagation with matrices ends later propagations without them in an exception.** `NumericalPropagator` adds resetters for the derivatives to the triggers and never takes them away. The propagator that `BatchLSEstimator.estimate()` returns
 after finding the start of a burn cannot be used past it: `unknown additional data "org.orekit.estimation.leastsquares.BatchLSModel-derivatives"`. The port has no such state between propagations.
 
-**NEW-6. With a 7x7 matrix, an engine of `SphericalConstantThrustPropulsionModel` without thrust has no derivatives by its own parameters.** The derivative of y after 6000 s by the magnitude of the thrust is -1496.506 m/N with a 6x6 matrix, and with a 7x7 one for a thrust of 1e-9 N,
+**F349. With a 7x7 matrix, an engine of `SphericalConstantThrustPropulsionModel` without thrust has no derivatives by its own parameters.** The derivative of y after 6000 s by the magnitude of the thrust is -1496.506 m/N with a 6x6 matrix, and with a 7x7 one for a thrust of 1e-9 N,
 but NaN with a 7x7 one for a thrust of 0, which is the lowest value of this parameter. So it is with the two angles. All other derivatives are numbers, also those by the dates of this burn, and so are those by the thrust of `BasicConstantThrustPropulsionModel` and `ScaledConstantThrustPropulsionModel`.
 `BatchLSEstimator` and `KalmanEstimator` use 7x7 matrices. The port copies this.
 
-**NEW-7. `BatchLSEstimator` moves burns of several satellites twice if they have the same name.** It joins all parameters of the same name, also start and stop, which are not looked for, so that a change of the duration of one burn moves the start and stop of both, and then that of the other burn does so again.
+**F350. `BatchLSEstimator` moves burns of several satellites twice if they have the same name.** It joins all parameters of the same name, also start and stop, which are not looked for, so that a change of the duration of one burn moves the start and stop of both, and then that of the other burn does so again.
 For burns that last 610 s and a first guess of 600 s, Levenberg-Marquardt finds a duration of 605.000 s, with which the engines burn for 610.000 s. Gauss-Newton goes twice as far as it should each time and ends with `maximal count (50) exceeded`. With different names both find 610.000 s.
 So it is with the date in the middle. `KalmanEstimator` joins only the parameters that are looked for, so that durations and burns agree. The port copies this.
 

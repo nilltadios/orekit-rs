@@ -4263,7 +4263,7 @@ public final class UpstreamFindings {
             var other = direct.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), null);
             double straight = other.getParametersJacobian(direct.propagate(start.shiftedBy(t))).getEntry(0, 0);
             double difference = (burning(1000 + h, 600 - h, 0, false).propagate(start.shiftedBy(t)).getPosition().getX() - burning(1000 - h, 600 + h, 0, false).propagate(start.shiftedBy(t)).getPosition().getX()) / (2 * h);
-            System.out.printf("NEW-1 x after %.0f s by the start of a burn after 1000 s: %.6f m/s from the generated ephemeris, %.6f m/s by propagating to that date, %.6f m/s by differences%n", t, from, straight, difference);
+            System.out.printf("F344 x after %.0f s by the start of a burn after 1000 s: %.6f m/s from the generated ephemeris, %.6f m/s by propagating to that date, %.6f m/s by differences%n", t, from, straight, difference);
         }
         // after one burn alone, with air, and with a second one
         for (int kind = 0; kind < 3; kind++) for (int size = 6; size < 8; size++) {
@@ -4273,7 +4273,7 @@ public final class UpstreamFindings {
             var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(size), null);
             double found = harvester.getParametersJacobian(p.propagate(end)).getEntry(0, 0);
             double difference = (burning(1000 + h, 600 - h, drag, later).propagate(end).getPosition().getX() - burning(1000 - h, 600 + h, drag, later).propagate(end).getPosition().getX()) / (2 * h);
-            System.out.printf("NEW-2 x after 6000 s by the start of a burn%s: %.6f m/s with a matrix of %d rows, %.6f m/s by differences%n", kind == 1 ? ", with drag" : later ? ", with a second burn after 3000 s" : "", found, size, difference);
+            System.out.printf("F345 x after 6000 s by the start of a burn%s: %.6f m/s with a matrix of %d rows, %.6f m/s by differences%n", kind == 1 ? ", with drag" : later ? ", with a second burn after 3000 s" : "", found, size, difference);
         }
         // a stop: the propellant counts from the start of the propagation
         for (int size = 6; size < 8; size++) {
@@ -4281,12 +4281,12 @@ public final class UpstreamFindings {
             var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(size), null);
             double found = harvester.getParametersJacobian(p.propagate(end)).getEntry(0, 0);
             double difference = (burning(1000, 600 + h, 0, false).propagate(end).getPosition().getX() - burning(1000, 600 - h, 0, false).propagate(end).getPosition().getX()) / (2 * h);
-            System.out.printf("NEW-2 x after 6000 s by the stop of a burn: %.6f m/s with a matrix of %d rows, %.6f m/s by differences%n", found, size, difference);
+            System.out.printf("F345 x after 6000 s by the stop of a burn: %.6f m/s with a matrix of %d rows, %.6f m/s by differences%n", found, size, difference);
         }
         for (double date : new double[] {0, 1e-6}) {
             var p = selected(burning(date, 600, 0, false), "burn_START");
             var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), null);
-            System.out.printf("NEW-3 x after 6000 s by the start of a burn %.0e s after the start of the propagation: %.6f m/s, %.6f m/s by a difference forward%n", date, harvester.getParametersJacobian(p.propagate(end)).getEntry(0, 0),
+            System.out.printf("F346 x after 6000 s by the start of a burn %.0e s after the start of the propagation: %.6f m/s, %.6f m/s by a difference forward%n", date, harvester.getParametersJacobian(p.propagate(end)).getEntry(0, 0),
                 (burning(date + h, 600 - h, 0, false).propagate(end).getPosition().getX() - burning(date, 600, 0, false).propagate(end).getPosition().getX()) / h);
         }
         for (String chosen : new String[] {"burnthrust", "burn_START"}) {
@@ -4294,7 +4294,7 @@ public final class UpstreamFindings {
             var columns = new DoubleArrayDictionary();
             columns.put(chosen, new double[] {1, 0, 0, 0, 0, 0, 0});
             var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), columns);
-            System.out.printf("NEW-4 x after 1 s by %s, which is 1 at the start by the dictionary given: %.6f%n", chosen, harvester.getParametersJacobian(p.propagate(start.shiftedBy(1))).getEntry(0, 0));
+            System.out.printf("F347 x after 1 s by %s, which is 1 at the start by the dictionary given: %.6f%n", chosen, harvester.getParametersJacobian(p.propagate(start.shiftedBy(1))).getEntry(0, 0));
         }
         // the maneuver keeps what matrices need
         var p = selected(burning(1000, 600, 0, false), "burn_START");
@@ -4305,7 +4305,7 @@ public final class UpstreamFindings {
         for (var force : p.getAllForceModels()) next.addForceModel(force);
         String result = "goes on";
         try { next.propagate(end); } catch (RuntimeException e) { result = "ends in " + e; }
-        System.out.println("NEW-5 a propagator without matrices, with a Maneuver that was in one with them: " + result);
+        System.out.println("F348 a propagator without matrices, with a Maneuver that was in one with them: " + result);
         var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory((CartesianOrbit) burning(1000, 600, 0, false).getInitialState().getOrbit(), 1), new DormandPrince853IntegratorBuilder(1e-3, 60, 0.01));
         builder.setMass(1000);
         for (var force : burning(1000, 600, 0, false).getAllForceModels()) builder.addForceModel(force);
@@ -4319,7 +4319,7 @@ public final class UpstreamFindings {
         double shift = estimator.getPropagationParametersDrivers(true).getDrivers().get(0).getValue();
         result = "goes on";
         try { found.propagate(end); } catch (RuntimeException e) { result = "ends in " + e; }
-        System.out.printf("NEW-5 BatchLSEstimator finds that a burn starts %.6f s later; the propagator it returns %s%n", shift, result);
+        System.out.printf("F348 BatchLSEstimator finds that a burn starts %.6f s later; the propagator it returns %s%n", shift, result);
         // an engine by its magnitude and two angles
         for (double thrust : new double[] {0, 1e-9}) for (int size = 6; size < 8; size++) {
             var idle = burning(1000, 600, 0, false);
@@ -4329,7 +4329,7 @@ public final class UpstreamFindings {
             var magnitude = engine.getParametersDrivers().getFirst();
             magnitude.setSelected(true);
             var harvester = idle.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(size), null);
-            System.out.printf("NEW-6 y after 6000 s by the magnitude %s of a thrust, whose lowest value is %s: %f m/N with a matrix of %d rows%n", magnitude.getValue(), magnitude.getMinValue(), harvester.getParametersJacobian(idle.propagate(end)).getEntry(1, 0), size);
+            System.out.printf("F349 y after 6000 s by the magnitude %s of a thrust, whose lowest value is %s: %f m/N with a matrix of %d rows%n", magnitude.getValue(), magnitude.getMinValue(), harvester.getParametersJacobian(idle.propagate(end)).getEntry(1, 0), size);
         }
         // two satellites with the same burn, which lasts 10 s longer than thought
         for (String name : new String[] {"burn", "other"}) for (var way : new Object[] {new GaussNewtonOptimizer(), new LevenbergMarquardtOptimizer(), "KalmanEstimator"}) {
@@ -4364,7 +4364,7 @@ public final class UpstreamFindings {
                 try { both.estimate(); } catch (OrekitException e) { result7 = "ends with \"" + e.getMessage() + "\" at"; }
             }
             var interval = triggers[1].getFiringIntervalDetector();
-            System.out.printf("NEW-7 burns of two satellites that last 610 s, named %s: %s %s a duration of %.3f s and burns %.3f s%n", name.equals("burn") ? "the same" : "differently", way instanceof String ? way : way.getClass().getSimpleName(), result7, interval.getDurationDriver().getValue(), interval.getStopDriver().getDate().durationFrom(interval.getStartDriver().getDate()));
+            System.out.printf("F350 burns of two satellites that last 610 s, named %s: %s %s a duration of %.3f s and burns %.3f s%n", name.equals("burn") ? "the same" : "differently", way instanceof String ? way : way.getClass().getSimpleName(), result7, interval.getDurationDriver().getValue(), interval.getStopDriver().getDate().durationFrom(interval.getStartDriver().getDate()));
         }
     }
 
