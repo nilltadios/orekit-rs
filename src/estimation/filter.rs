@@ -103,15 +103,14 @@ impl<'a> Filter<'a> {
             self.point[i] = 0.0;
         }
         let known = 6 + coefficients.len();
-        let (mut values, mut first) = (Vec::with_capacity(self.point.len()), Vec::with_capacity(self.point.len()));
+        let mut values = Vec::with_capacity(self.point.len());
         for (i, ((x, u), c)) in self.point.iter_mut().zip(&self.unknowns).zip(change).enumerate() {
             let moved = *x + c;
-            first.push(u.at(moved));
             *x = rounded(moved, u);
             // Orekit rounds once more when it makes a propagator
             values.push(u.at(if i < known { *x } else { moved }));
         }
-        for tried in [&first, &values] { self.timings.set(coefficients, &tried[6..]); }
+        self.timings.set(coefficients, &values[6..]);
         state[..6].copy_from_slice(&values[..6]);
         self.parameters = values.split_off(6);
         self.covariance = covariance;

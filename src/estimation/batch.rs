@@ -47,8 +47,6 @@ pub(super) trait Way {
     fn unknowns(&self, guess: &State) -> Vec<Guess>;
     /// How many parameters of the forces are to be found.
     fn coefficients(&self) -> usize;
-    /// Notes that these parameters of the forces are tried, before they are rounded for the propagation.
-    fn try_first(&mut self, _coefficients: &[f64]) {}
     /// Goes from `start` to the first of the `ends` and then to the other, and shows the satellite at each of the `dates`.
     fn follow(&mut self, state: &State, coefficients: &[f64], start: Epoch, ends: [Epoch; 2], dates: &[Epoch], see: &mut dyn FnMut(usize, &dyn Sight)) -> Result<(), Failure>;
 }
@@ -76,7 +74,6 @@ struct Numerical<'a> { model: &'a Model<'a>, timings: Timings }
 impl Way for Numerical<'_> {
     fn unknowns(&self, guess: &State) -> Vec<Guess> { self.model.unknowns(guess) }
     fn coefficients(&self) -> usize { self.model.parameters.len() }
-    fn try_first(&mut self, coefficients: &[f64]) { self.timings.set(self.model.parameters, coefficients); }
     fn follow(&mut self, state: &State, coefficients: &[f64], start: Epoch, ends: [Epoch; 2], dates: &[Epoch], see: &mut dyn FnMut(usize, &dyn Sight)) -> Result<(), Failure> {
         self.timings.set(self.model.parameters, coefficients);
         let model = self.model;
@@ -137,9 +134,6 @@ impl<W: Way> Batch<'_, W> {
     fn evaluate(&mut self, iteration: usize, scaled: &[f64]) -> Result<Evaluation, Unfit> {
         // Orekit turns scaled values into real ones, back, and once more
         let point: Vec<f64> = scaled.iter().zip(&self.unknowns).map(|(p, u)| rounded(*p, u)).collect();
-        let coefficients = 6..6 + self.way.coefficients();
-        let first: Vec<f64> = scaled[coefficients.clone()].iter().zip(&self.unknowns[coefficients]).map(|(p, u)| u.at(*p)).collect();
-        self.way.try_first(&first);
         let values = self.values(&point);
 
         // the orbit is wanted when the signals were at the satellite, as far as that is known

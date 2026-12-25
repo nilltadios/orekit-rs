@@ -117,13 +117,16 @@ try() { # test, file, text to replace (must occur once), new text
   # matrices with the mass, any beginning, and the dates of burns; then these in orbit determination
   [[ $test == BurnPartials ]] && cases=120
   # a sample just before the stop of a burn that ends when the propagation starts, by less than the accuracy of a date; and a shadow looked for inside the Earth
-  [[ $test == BurnPartials && $3 == *"{ f.date <= date }"* ]] && cases="1300 300 596"
+  [[ $test == BurnPartials && $3 == *"{ f.date <= date &&"* ]] && cases="1300 300 596"
   [[ $test == BurnPartials && $2 =~ is_nan ]] && cases="1300 300 889"
   # an attitude towards the Earth for a force beside the edge of a shadow
   [[ $test == BurnPartials && $2 =~ work\.turning ]] && cases="1300 300 143"
   # parameters that Orekit refuses together, where no time passes
   [[ $test == BurnPartials && $1 =~ ffi ]] && cases="110 100 102"
   [[ $test == BurnEstimation ]] && cases=30
+  # a measurement exactly where a burn starts or stops, and one 1 s later, so that the propagation turns round exactly there
+  [[ $test == BurnEstimation && $2 =~ before\ \&\&|shows_end ]] && cases="80 0 76"
+  [[ $test == BurnEstimation && $2 =~ e\.found ]] && cases="80 0 6"
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
@@ -841,7 +844,7 @@ try ForcePartials $m "self.work.with_rate = true;" ""
 try ForcePartials src/math/gradient.rs "Self::from(spin.rate).0, time" "Self::from(-spin.rate).0, time"
 try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
 try ForceEstimation $m "matrix[6 * (3 + i) + j] += by_mass[i] * m[j];" ""
-try ForceEstimation $m "sum + jump[3] * gradient[k]" "sum + 0.0 * gradient[k]"
+try ForceEstimation $m "sum + jump.0[3] * jump.1[k]" "sum + 0.0 * jump.1[k]"
 m=src/propagation/partials/forces.rs
 try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
 try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
@@ -1216,7 +1219,7 @@ try FreeForce src/forces/craft.rs "s.body(ephemeris, *body)" "ephemeris.position
 try FreeForce src/forces/mod.rs "|law| s.turned(law, earth)" "|law| law.rotation(s.p, s.v, || earth)"
 m=src/propagation/mod.rs
 try FreeForce $m "w.within(seen).map_err(|_| Failure::Singular)?;" ""
-try FreeForce $m "s.attitude = if self.seen.is_some() {" "s.attitude = if false {"
+try FreeForce $m "s.attitude = if self.seen.is_some() || whole {" "s.attitude = if whole {"
 try FreeForce $m "self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt]" "self.free.is_some() { Some((Vector3::combine([1.0, 0.0, 0.5 * dt * dt]"
 try FreeForce $m "self.left_range |= self.work.inside;" ""
 try FreeForce src/forces/light.rs "seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: -self.ephemeris.position(body, Moment::new(s.date)), rotation: Rotation::IDENTITY })" "seen.to(BodyFrame::new(body.into(), BodyAxes::Icrf), s.date)"
@@ -3815,7 +3818,7 @@ try Maneuver $m "(-impulse.delta_v, -1.0)" "(-impulse.delta_v, 1.0)"
 try Maneuver $m "exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp))" "exp(-sign * impulse.cost.of(delta_v) / G0 / impulse.isp)"
 try Maneuver $m "(y, kind, Anomaly::Eccentric, &[3, 4]" "(y, kind, Anomaly::Eccentric, &[4]"
 try Maneuver $m "new[5] = normalize_angle(new[5], old.angle(compared));" ""
-try Maneuver $m ".scale(burn.thrust / y[6])" ".scale(burn.thrust).scale(1.0 / y[6])"
+try Maneuver $m ".scale(self.thrust / mass)" ".scale(self.thrust).scale(1.0 / mass)"
 try Maneuver $m "-cost.of(vector) / (G0 * isp)" "-cost.of(vector) / G0 / isp"
 m=src/propagation/sunlight.rs
 try Propagation $m "SUN_RADIUS: f64 = 6.957e8" "SUN_RADIUS: f64 = 6.95e8"
@@ -4135,8 +4138,8 @@ m=src/propagation/partials/whole.rs
 try BurnPartials $m "from_fn(|i| if i < 6 && j < 6 { jacobian[i][j] }" "from_fn(|i| if i < 6 && j < 6 { jacobian[j][i] }"
 try BurnPartials $m "&mut rows, f64::MIN_POSITIVE) { return None; }" "&mut crate::math::matrix::identity(d), f64::MIN_POSITIVE) { return None; }"
 try BurnPartials $m "columns: found, jacobian" "columns: vec![0.0; d * count], jacobian"
-try BurnPartials $m "if forward { f.t <= t }" "if forward { f.t < t }"
-try BurnPartials $m "if forward { f.t <= t }" "if forward { f.date <= date }"
+try BurnPartials $m "if forward { f.t <= t &&" "if forward { f.t < t &&"
+try BurnPartials $m "if forward { f.t <= t &&" "if forward { f.date <= date &&"
 try BurnPartials $m "else { date < f.date }" "else { date <= f.date }"
 try BurnPartials $m "effect[i] += y[from + i] * f.flow" "effect[i] -= y[from + i] * f.flow"
 try BurnPartials $m "&& (has(b, Limit::Median) || has(b, Limit::Duration))" "&& has(b, Limit::Median)"
@@ -4167,8 +4170,10 @@ try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_ma
 try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }" ""
 try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
 try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
-try BurnEstimation src/estimation/batch.rs "self.way.try_first(&first);" "let _ = &first;"
-try BurnEstimation src/estimation/filter.rs "for tried in [&first, &values]" "for tried in [&values, &values]"
+try BurnEstimation src/estimation/batch.rs "self.timings.set(self.model.parameters, coefficients);" ""
+try BurnEstimation src/estimation/filter.rs "self.timings.set(coefficients, &values[6..]);" ""
+try BurnEstimation $m "&& !(before && f.t == t)" ""
+try BurnEstimation $m "Plan { shows_end: true," "Plan { shows_end: false,"
 try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
 try BurnEstimation src/estimation.rs "e.burn_between(driven.dates());" "let _ = e; let _ = driven;"
 exit $missed

@@ -33,6 +33,7 @@ import static org.orekit.rust.ForceParity.*;
 
 /** Compares orbits, dates and durations of burns, found from positions, velocities and ranges, with those of Orekit's batch least squares and extended Kalman filter, bit for bit. */
 public final class BurnEstimationParity {
+    private static int one = ONE;
     private static final String[] WAYS = {"fits", "extended filters", "smoothed after them"};
     /** Which of start, stop, median and duration to find for one burn. */
     private static final int[] SETS = {1, 2, 3, 4, 8, 12, 0};
@@ -91,7 +92,7 @@ public final class BurnEstimationParity {
         long[] bad = new long[3], all = new long[3], none = new long[3], how = new long[6];
         // why Rust gives no fit: codes of RustEstimation
         Map<Integer, Integer> why = new TreeMap<>();
-        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+        IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             CartesianOrbit truth = PropagationParity.orbit(r, DATE.shiftedBy(r.nextDouble() * 1e6), field.getMu());
             AbsoluteDate start = truth.getDate();
@@ -116,6 +117,8 @@ public final class BurnEstimationParity {
                 // now and then a start after the stop or a duration below 0 is tried on the way
                 double error = r.nextInt(6) == 0 ? duration : 0.2 * Math.min(duration, 60);
                 real.add(burn.moved(set == 0 ? 0 : error * (r.nextDouble() - 0.5), set == 0 ? 0 : error * (r.nextDouble() - 0.5)));
+                // a duration that grows a lot from the first guess
+                if (i % 5 == 2 && set >= 8) real.set(k, burn.moved(-duration, duration));
             }
             Map<String, Parameter> ids = new TreeMap<>();
             List<Plan> engines = burns.stream().filter(Plan::engine).toList(), usual = burns.stream().filter(b -> !b.engine).toList();
@@ -168,7 +171,7 @@ public final class BurnEstimationParity {
                     Arrays.fill(bias, -1);
                     seen.add(new Observation(date, null, null, value, sigma, weight, bias, null, r.nextInt(6) == 0 ? new Outlier(3, 5, false) : null));
                 }
-            } catch (OrekitException | MathRuntimeException e) { synchronized (bad) { how[0]++; if (ONE >= 0 || how[0] < 4) System.out.println("     case " + i + " has no measurements: " + e); } return; }
+            } catch (OrekitException | MathRuntimeException e) { synchronized (bad) { how[0]++; if (one >= 0 || how[0] < 4) System.out.println("     case " + i + " has no measurements: " + e); } return; }
 
             PVCoordinates pv = truth.getPVCoordinates();
             double error = Math.pow(10, 2 * r.nextDouble()), scale = Math.pow(10, 2 * r.nextDouble()), tolerance = r.nextBoolean() ? 0.01 : 1;
@@ -229,7 +232,7 @@ public final class BurnEstimationParity {
                         all[way]++;
                         if (way == 0 && Double.isNaN(a) && Double.isNaN(b) && j == 0) break;
                         if (!PartialsParity.differ(a, b)) continue;
-                        if (ONE >= 0) System.out.printf("%s, row %d value %d: want %s got %s%n", WAYS[way], k, j, a, b);
+                        if (one >= 0) System.out.printf("%s, row %d value %d: want %s got %s%n", WAYS[way], k, j, a, b);
                         bad[way]++;
                         if (first.isEmpty()) first = String.format("%s, row %d value %d: want %s got %s", WAYS[way], k, j, a, b);
                     }
@@ -246,6 +249,7 @@ public final class BurnEstimationParity {
         // arguments: number of cases, number of the random series
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 40;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        if (args.length > 2) one = Integer.parseInt(args[2]);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             // as in BurnPartialsParity
             ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false, true), "exact ITRF"));
