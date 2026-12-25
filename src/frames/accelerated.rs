@@ -2,6 +2,7 @@
 use super::conventions::Conventions;
 use super::equinox::centuries;
 use super::series::NUTATION_1996;
+use super::sidereal::polynomial;
 use super::tables::{NUTATION_2003, NUTATION_2010};
 use super::Eop;
 use crate::ccsds::Motion;
@@ -34,7 +35,7 @@ fn then([r0, r1, r2, r3]: Turn, [q0, q1, q2, q3]: Turn) -> Turn {
 /// To mean of date, from EME2000 or GCRF.
 pub(super) fn precession(conventions: Conventions, date: Epoch) -> Motion {
     let (t, [psi, omega, chi, obliquity]) = (time(date), conventions.precession());
-    let [psi, omega, chi] = [psi, omega, chi].map(|c| Second::polynomial(c, t));
+    let [psi, omega, chi] = [psi, omega, chi].map(|c| polynomial(c, t));
     let bias = Rotation::from_axis_angle(Vector3::PLUS_I, obliquity[0], Convention::FrameTransform);
     let bias = [bias.q0, bias.q1, bias.q2, bias.q3].map(<Second as Timed>::constant);
     Motion::of(then(bias, then(about(3, -psi), then(about(1, -omega), about(3, chi)))))
@@ -43,15 +44,15 @@ pub(super) fn precession(conventions: Conventions, date: Epoch) -> Motion {
 /// Mean of date to true of date.
 pub(super) fn nutation(eop: &Eop, date: Epoch) -> Motion {
     let (t, conventions) = (time(date), eop.conventions);
-    let a = conventions.arguments().map(|c| Second::polynomial(c, t));
+    let a = conventions.arguments().map(|c| polynomial(c, t));
     let [psi, epsilon] = match conventions {
         Conventions::Iers1996 => NUTATION_1996.twice(t, &a),
         Conventions::Iers2003 => { let [psi, epsilon, psi_planets, epsilon_planets] = NUTATION_2003.twice(t, &a); [psi + psi_planets, epsilon + epsilon_planets] }
         Conventions::Iers2010 => NUTATION_2010.twice(t, &a),
     };
-    let ([dd_psi, dd_epsilon], mean) = (eop.nutation_offsets_twice(date), Second::polynomial(conventions.precession()[3], t));
+    let ([dd_psi, dd_epsilon], mean) = (eop.nutation_offsets_twice(date), polynomial(conventions.precession()[3], t));
     Motion::of(then(about(1, mean), then(about(3, -(psi + dd_psi)), about(1, -(mean + (epsilon + dd_epsilon))))))
 }
 
 /// Mean of date to the mean ecliptic of date.
-pub(super) fn ecliptic(conventions: Conventions, date: Epoch) -> Motion { Motion::of(about(1, Second::polynomial(conventions.precession()[3], time(date)))) }
+pub(super) fn ecliptic(conventions: Conventions, date: Epoch) -> Motion { Motion::of(about(1, polynomial(conventions.precession()[3], time(date)))) }

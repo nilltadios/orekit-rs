@@ -76,6 +76,8 @@ F274 and F275 are about models of the Earth's environment: the port gives NaN th
 F277 is about gravity files: the port gives the second value after the change and accepts the line.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
+NEW-1 to NEW-3 are about frames of the user: the port copies NEW-1, interpolates the frames of NEW-2, and has no function as in NEW-3.
+NEW-4 to NEW-8 are about dates with derivatives: the port copies NEW-4, NEW-5 and NEW-7, has no date where NEW-6 ends in an exception, and minus infinity for NEW-8.
 
 ## Affects results
 
@@ -811,6 +813,10 @@ codes of 10 to 15 bits, and without block mode it takes the first new code for 2
 `UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same. Both also read some damaged lines:
 the last day in a line of `UTC-TAI.history` may be missing or be several numbers, and `20.0 46137.1` in `LeapSecond.dat` is taken for three numbers.
 
+**NEW-4. `FieldAbsoluteDate.toFUD1Field` and `toFUD2Field` lose the derivatives of the date by parameters.** For a date that comes later by a parameter, the derivative of `durationFrom` by this parameter is 1. After either method
+it is 0, and only the derivative by the time that the method adds is left: `shiftedBy` takes `getAddendum()` of the shift, which for a `FieldUnivariateDerivative1` or `2` sets the first part, where the derivatives by parameters are, to zero.
+Attitudes towards the ground, local orbital frames, transforms with rates and detectors of extrema call these methods. The port copies this.
+
 ## Small or internal
 
 **F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
@@ -1235,6 +1241,17 @@ kinematic transforms to a peer are made from the full steps, not from the static
 
 **NEW-3. `Orbit.getVelocity` for another date and frame uses the change of frame at the date of the orbit.** The motion is moved to the date asked for, but `getKinematicTransformTo` is called with `getDate()`. For a low orbit and ITRF, the
 velocity differs from that of `getPVCoordinates` for the same date and frame by 21 m/s after a minute and by 1097 m/s after 3000 s. The port has no such function: `Tree::orbit` and `Tree::state` always use one date.
+
+**NEW-5. `new FieldAbsoluteDate<>(reference, apparentOffset, timeScale)` loses the derivatives of the reference.** For a date whose derivative by a parameter is 1, that of the date 10 s later is 1 with `shiftedBy(10)`
+and 0 with this constructor. The port copies this.
+
+**NEW-6. `new DateTimeComponents(reference, offset)` fails one attosecond before midnight.** For 23:59:59.999999999999999999 and an offset of 0 it ends in an exception, "out of range seconds number: -0 is not in [0, 86,401]". The day is found
+from the seconds as a `double`, which rounds up to 86400, but the time in the day from the exact ones. The constructor of NEW-5 uses it. An offset of -1e-9 s or 1 s works.
+
+**NEW-7. Offsets of UTC and UT1 from TAI before 1972 have no derivative by the date.** UTC then drifted against TAI: on 1967-07-01 its offset changes by -3e-8 s per second, but `UTCScale.offsetFromTAI(FieldAbsoluteDate)` gives a derivative of 0, and so
+that of UT1 is wrong by the same amount: 0 instead of -3e-8. In 1980 the two agree. The port copies this.
+
+**NEW-8. `getDayOfYear` ends in an exception for the infinite past,** "non-existent date -5877491-12-31", while it gives infinity for the infinite future.
 
 ## Wasted work (seen in the source, not timed separately)
 

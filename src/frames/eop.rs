@@ -1,4 +1,5 @@
 //! Earth orientation parameters read from IERS files.
+mod field;
 use super::conventions::Conventions;
 use super::dual::Dual;
 use super::poisson::Arguments;
@@ -139,7 +140,7 @@ impl Eop {
     }
 
     /// The same with their second derivatives.
-    pub(super) fn nutation_offsets_twice(&self, date: Epoch) -> [Second; 2] { self.around_nutation(date).map_or([Second::ZERO; 2], |h| h.second_at_zero()) }
+    pub(super) fn nutation_offsets_twice(&self, date: Epoch) -> [Second; 2] { self.around_nutation(date).map_or([Second::ZERO; 2], |h| h.value_at(Second::variable(0.0))) }
 
     fn around_nutation(&self, date: Epoch) -> Option<Hermite<4, 2>> {
         self.covers(date).then(|| {

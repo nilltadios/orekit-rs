@@ -2,6 +2,7 @@
 use super::dual::Dual;
 use super::conventions::Conventions;
 use super::series::{ARGUMENTS, GMST_MINUS_ERA};
+use super::sidereal;
 use super::era_from_ut1;
 use crate::lof::Number;
 use crate::math::lanes::Lanes;
@@ -143,12 +144,12 @@ fn second_sums<const K: usize>(sums: &[Sum; K], tc: Second, sin_cos: impl Fn(usi
         let total = sum.terms.iter().enumerate().fold(Second::ZERO, |total, (i, &(j, s, c))| {
             let (sin, cos) = sin_cos(j as usize);
             total + match high.next_if(|h| h.0 as usize == i) {
-                Some(&(_, s, c)) => Second::polynomial(s, tc) * sin + Second::polynomial(c, tc) * cos,
+                Some(&(_, s, c)) => sidereal::polynomial(s, tc) * sin + sidereal::polynomial(c, tc) * cos,
                 None => sin * s + cos * c,
             }
         });
         debug_assert!(high.next().is_none());
-        total + Second::polynomial(sum.polynomial, tc)
+        total + sidereal::polynomial(sum.polynomial, tc)
     })
 }
 

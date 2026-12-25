@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how plates and earthquakes move stations, of trees of frames, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of how plates and earthquakes move stations, of trees of frames, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -146,6 +146,11 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
+  [[ $test == FieldTime ]] && cases="300 numbers"
+  [[ $test == FieldTime && $1 =~ src/time ]] && cases="300 dates"
+  [[ $test == FieldTime && $1 =~ frames ]] && cases="300 orientation"
+  [[ $test == FieldTime && $1 =~ hermite|interpolation ]] && cases="300 interpolation"
+  [[ $test == FieldTime && $1 =~ clocks ]] && cases="300 clocks"
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -208,7 +213,7 @@ try Attitude src/events/search.rs "self.restarts.push((date, orbit));" ""
 try Attitude src/events/search.rs "if forward { r.0 <= date } else { date < r.0 }" "if forward { r.0 <= date } else { r.0 <= date }"
 try Attitude src/events/search.rs "for l in &mut flight.live { l.restart(); }" ""
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
-try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
+try Attitude src/math/scalar.rs "dd: (self.dd - if T::VARIES { d.square() * 2.0 } else { d * 2.0 * d }) / twice" "dd: self.dd / twice - d * d / v"
 m=src/measurements.rs
 try Measurement src/geodetic.rs "(altitude + n * (g * g))" "(altitude + n * g * g)"
 try Measurement $m "count > 10 ||" "count > 1 ||"
@@ -1669,25 +1674,28 @@ try DensityGradient $m "self.magnetic = ap;" "self.magnetic = apd;"
 try DensityGradient $m "if ground.v < ZN2[0] {" "if ground.v <= ZN2[0] {"
 try DensityGradient src/math/gradient.rs "(self.log() * p).exp()" "self.pow(p.v)"
 try DensityGradient src/math/gradient.rs "self.compose(less * self.v, p * less)" "self.compose(fast::pow(self.v, p), p * less)"
-m=src/clocks.rs
+m=src/math/scalar.rs
 try Clocks $m "self.v == b.v && self.d.iter()" "self.d.iter()"
 try Clocks $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
-try Clocks $m "(self.shift - other.shift).plus(" "(other.shift - self.shift).plus("
+m=src/time/field.rs
+try Clocks $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ other.shift - self.shift + self.date.since(other.date) }"
+m=src/time/interpolation.rs
+try Clocks $m "<= self.threshold;" "< self.threshold;"
+m=src/clocks.rs
 try Clocks $m "dt * (dt * self.acceleration + self.rate) + self.bias" "dt * dt * self.acceleration + dt * self.rate + self.bias"
 try Clocks $m "None if terms.len() < 2 => T::ZERO" "None if terms.is_empty() => T::ZERO"
 try Clocks $m "s.0 <= at.date" "s.0 < at.date"
 try Clocks $m "|a, b| a - b" "|a, b| b - a"
 try Clocks $m "Some([a.max(c), b.min(d)])" "Some([a.max(c), b.max(d)])"
 try Clocks $m "spans.get(last + 1).map_or" "spans.get(last).map_or"
-try Clocks $m "<= threshold;" "< threshold;"
 try Clocks $m "v * (i + order - k) as f64" "v * (i + k + 1) as f64"
 try Clocks $m "while n > 1 && term(n - 1).is_zero() { n -= 1; }" ""
-try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * v.plus(0.0)"
+try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * (v + 0.0)"
 try Clocks $m "s.acceleration.value().is_nan()" "s.acceleration.value() == 0.0"
 try Clocks $m "[s.bias, s.rate, s.acceleration * half]" "[s.bias, s.rate, s.acceleration]"
-try Clocks $m "if x.same_time(*x0) { return None; }" ""
+try Clocks $m "if x.same(*x0) { return None; }" ""
 try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(x - *x0).inverse() * top - (x - *x0).inverse() * *y0"
-try Clocks $m "T::constant(j as f64) * powers[j - 1]" "powers[j - 1]"
+try Clocks $m "T::from(j as f64) * powers[j - 1]" "powers[j - 1]"
 m=src/analytical/partials/mod.rs
 try Matrices $m "tolerance: 1.0e-13, .." "tolerance: 1.0e-11, .."
 try Matrices $m "if date != last {" "if date != last || date == start.date {"
@@ -3624,11 +3632,11 @@ try LocalFrames $m "} else if s[1] > -0.19 {" "} else if s[1] > 0.19 {"
 try LocalFrames $m "} else if s[2] > -0.19 {" "} else if s[2] > 0.5 {"
 try LocalFrames $m "Self::new(k * d2, k * s1, k * s0, q)" "Self::new(k * d2, k * s0, k * s1, q)"
 try LocalFrames $m "Self::new(k * d1, k * s2, q, k * s0)" "Self::new(k * d1, k * s0, q, k * s2)"
-m=src/math/second.rs
-try Attitude $m "dd: linear_combination([slope, bend], [self.dd, self.d * self.d])" "dd: slope * self.dd + bend * self.d * self.d"
+m=src/math/scalar.rs
+try Attitude $m "dd: T::combine([slope, bend], [self.dd, self.d.square()])" "dd: slope * self.dd + bend * self.d * self.d"
 try Attitude $m "* (inverse * square)," "* inverse * square,"
 try Attitude $m "* (v * square) }" "* v * square }"
-try GnssAttitude $m "self.compose([acos(self.v), slope, slope * self.v * inverse])" "self.compose([acos(self.v), slope, slope * inverse * self.v])"
+try GnssAttitude $m "self.compose([self.v.acos(), slope, slope * self.v * inverse])" "self.compose([self.v.acos(), slope, slope * inverse * self.v])"
 m=src/math/hermite.rs
 try Interpolation $m "b0 = from_fn(|k| inv * (b0[k] - self.bottom[p][k]));" "b0 = from_fn(|k| (b0[k] - self.bottom[p][k]) / (x - self.x[p]));"
 try Interpolation $m "if j > 0 { c[j] += j as f64 * c[j - 1]; }" "if j > 0 { c[j] += c[j - 1]; }"
@@ -3729,12 +3737,12 @@ try Math $m "if dot < (2.0e-15 - 1.0) * n" "if dot < (2.0e-12 - 1.0) * n"
 try Math $m "if sq == 0.0 { return if vector_op { Vector3::PLUS_I } else { Vector3::MINUS_I }; }" ""
 m=src/lambert.rs
 try Lambert $m "if normal.z < 0.0" "if normal.z <= 0.0"
-m=src/math/second.rs
-try Utilities $m "if x.v != 0.0 { (self / x).atan() } else { (-(x / self)).atan() }" "(self / x).atan()"
-try Utilities $m "self.compose([atan(self.v), k, -2.0 * self.v * k * k])" "self.compose([atan(self.v), k, -2.0 * self.v * (k * k)])"
+m=src/math/scalar.rs
+try Utilities $m "if x.v.is_zero() { (-(x / self)).atan() } else { (self / x).atan() }" "(self / x).atan()"
+try Utilities $m "self.compose([self.v.atan(), k, self.v * -2.0 * k * k])" "self.compose([self.v.atan(), k, self.v * -2.0 * (k * k)])"
 try Utilities $m "        let slope = inverse.sqrt();
-        self.compose([asin" "        let slope = 1.0 / (1.0 - self.v * self.v).sqrt();
-        self.compose([asin"
+        self.compose([self.v.asin()" "        let slope = (-self.v.square() + 1.0).sqrt().inverse();
+        self.compose([self.v.asin()"
 m=src/math/quaternion.rs
 try Utilities $m "let (s, c) = (size * dt * 0.5).sin_cos();" "let (s, c) = (size * (dt * 0.4999999999999999)).sin_cos();"
 try Utilities $m "if size.value() == 0.0 { return compose([T::ONE, T::ZERO, T::ZERO, T::ZERO], now); }" "if size.value() == 0.0 { return now; }"
@@ -4347,10 +4355,10 @@ try FrameTree $m "(r1 * q2 - r2 * q1)" "(r2 * q1 - r1 * q2)"
 try FrameTree $m "about(3, chi)" "about(3, -chi)"
 try FrameTree src/frames/poisson.rs "phase.compose([s, c, -s])" "phase.compose([s, c, s])"
 try FrameTree src/frames/poisson.rs "&phase(m, &bend, planets).0" "&phase(m, &rate, planets).0"
-try FrameTree src/frames/poisson.rs "Second::polynomial(s, tc) * sin + Second::polynomial(c, tc) * cos," "sin * s[0] + cos * c[0],"
+try FrameTree src/frames/poisson.rs "sidereal::polynomial(s, tc) * sin + sidereal::polynomial(c, tc) * cos," "sin * s[0] + cos * c[0],"
 try FrameTree src/frames/poisson.rs "None => sin * s + cos * c," "None => sin * s + cos * -c,"
-try FrameTree src/math/hermite.rs "Second { v: 0.0 - x, d: 1.0, dd: 0.0 }" "Second { v: 0.0 - x, d: 1.0, dd: 1e-18 }"
-try FrameTree src/frames/eop.rs "|h| h.second_at_zero())" "|h| h.second_at_zero().map(|s| Second { dd: 0.0, ..s }))"
+try FrameTree src/frames/eop.rs "|h| h.value_at(Second::variable(0.0)))" "|h| h.value_at(Second { v: 0.0, d: 1.0, dd: 1e-18 }))"
+try FrameTree src/frames/eop.rs "|h| h.value_at(Second::variable(0.0)))" "|h| h.value_at(Second::variable(0.0)).map(|s| Second { dd: 0.0, ..s }))"
 m=src/frames/realizations.rs
 try FrameTree $m "[1.0, dt, 0.5 * dt * dt]" "[1.0, dt, dt * dt * f64::NAN]"
 try FrameTree $m ".then(&FullTransform { turn: Motion::uniform(rotation, self.rate), ..FullTransform::IDENTITY })" ".then(&FullTransform { turn: Motion::still(rotation), ..FullTransform::IDENTITY })"
@@ -4430,4 +4438,238 @@ try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
 try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
 try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
 try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
+CASES=
+m=src/math/vector.rs
+try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if n > 4 { low += sum; }"
+try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if ARRAYS { low += sum; }"
+try FieldTime $m "if n == 1 { return a * b; }" "if n == 1 { return a; }"
+try FieldTime $m "for i in 1..n { let (a, b) = pair(i); s += a * b; }" ""
+m=src/math/gradient.rs
+try FieldTime $m "if is_negative(self.value()) { -self }" "if self.value().is_sign_negative() { -self }"
+try FieldTime $m "is_negative(self.v) == is_negative(sign)" "is_negative(self.v) != is_negative(sign)"
+m=src/math/scalar.rs
+try FieldTime $m "x.is_sign_negative() && !x.is_nan()" "x < 0.0"
+try FieldTime $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
+try FieldTime $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a.to_bits().abs_diff(b.to_bits()) <= 2"
+try FieldTime $m "a.abs() + b.abs() <= f64::from_bits(1)" "false"
+try FieldTime $m "if y.is_infinite() && !x.is_infinite() { x } else { f64::NAN }" "f64::NAN"
+try FieldTime $m "if n.is_infinite() { 0.0 } else { x - y * n }" "x - y * n"
+try FieldTime $m "if r == 0.0 { r.copysign(x) } else { r }" "r"
+try FieldTime $m "if ex > ey + 27 { return Real::abs(self); }" "if ex > ey + 26 { return Real::abs(self); }"
+try FieldTime $m "if ey > ex + 27 { return Real::abs(b); }" "if ey > ex + 27 { return b; }"
+try FieldTime $m "if x.is_nan() || y.is_nan() { return Self::from(f64::NAN); }" ""
+try FieldTime $m "let middle = (ex + ey) / 2;" "let middle = 0;"
+try FieldTime $m "f64::from_bits(v.to_bits() ^ 1)" "v.next_up()"
+try FieldTime $m "if n % 2 == 0 { f64::NAN } else { -fast::pow(-self, 1.0 / f64::from(n)) }" "f64::NAN"
+try FieldTime $m "1.0 / (3.0 * c * c)" "1.0 / (c * c * 3.0)"
+try FieldTime $m "1.0 / (f64::from(n) * fast::powi(r, i64::from(n) - 1))" "r / (f64::from(n) * self.v)"
+try FieldTime $m "self.compose(v, v * fast::log(base))
+    }
+    fn remainder(self, b: Self) -> Self {
+        let v = remainder(self.v, b.v);" "Self { v, d: self.d.map(|d| v * d * fast::log(base)) }
+    }
+    fn remainder(self, b: Self) -> Self {
+        let v = remainder(self.v, b.v);"
+try FieldTime $m "d: std::array::from_fn(|i| self.d[i] - k * b.d[i])" "d: self.d"
+try FieldTime $m "self * (1.0 / b)" "Self { v: self.v / b, ..self * (1.0 / b) }"
+try FieldTime $m "let inverse = b.v.inverse();
+        Self { v: self.v * inverse, d:" "let inverse = b.v.inverse();
+        Self { v: self.v / b.v, d:"
+try FieldTime $m "(a.v, x.d), (a.d, x.v), (b.v, y.d), (b.d, y.v)]) }
+    }
+    fn square(self) -> Self { self.compose(self.v.square(), self.v * 2.0) }" "(a.d, x.v), (a.v, x.d), (b.d, y.v), (b.v, y.d)]) }
+    }
+    fn square(self) -> Self { self * self }"
+try FieldTime $m "self.compose(s, (s + s).inverse())" "Self { v: s, d: self.d / (s + s) }"
+try FieldTime $m "T::combine([x.v, -x.d], [self.d, self.v])" "(x.v * self.d - x.d * self.v)"
+try FieldTime $m "self.compose(self.v.asin(), (-self.v.square() + 1.0).sqrt().inverse())" "self.compose(self.v.asin(), (-self.v.square() + 1.0).inverse().sqrt())"
+try FieldTime $m "(self.v * fast::log(10.0)).inverse()" "self.v.inverse() / fast::log(10.0)"
+try FieldTime $m "if T::VARIES { self.sinh_cosh().0 } else { self.compose(self.v.sinh(), self.v.cosh()) }" "self.sinh_cosh().0"
+try FieldTime $m "if T::VARIES { c.square() * 3.0 } else { c * 3.0 * c }" "(c.square() * 3.0)"
+try FieldTime $m "let v = if T::VARIES { T::from(base).power(self.v) } else { self.v.exponential(base) };
+        self.compose" "let v = self.v.exponential(base);
+        self.compose"
+try FieldTime $m "Self { v, d: self.d - ((self.v - v) / b.v).rint() * b.d }" "Self { v, d: self.d - ((self.v - v) / b.v) * b.d }"
+try FieldTime $m "T::combine3([self.dd, self.d + self.d, self.v], [b.v, b.d, b.dd])" "T::combine3([self.v, self.d + self.d, self.dd], [b.dd, b.d, b.v]) + T::ZERO"
+try FieldTime $m "T::combine3([self.dd, self.d + self.d, self.v], [b.v, b.d, b.dd])" "T::combine([self.dd, self.v], [b.v, b.dd]) + (self.d + self.d) * b.d"
+try FieldTime $m "if T::VARIES { return self * self; }" ""
+try FieldTime $m "if T::VARIES { return self * self; }" "return self * self;"
+try FieldTime $m "if x.v.is_zero()" "if x.value() == 0.0"
+try FieldTime $m "self.compose([self.v.log10(), slope, -(slope * inverse)])" "self.compose([self.v.log10(), slope, -(inverse * inverse / fast::log(10.0))])"
+try FieldTime $m "self.compose([t, slope, slope * -2.0 * t])" "self.compose([t, slope, slope * (-2.0 * t.value())])"
+try FieldTime $m "-self.v * slope * inverse" "-self.v * (slope * inverse)"
+try FieldTime $m "square * -4.5 * self.v" "square * (self.v * -4.5)"
+try FieldTime $m "if T::VARIES { below.inverse() * less } else { T::from(less) / below }" "below.inverse() * less"
+try FieldTime $m "least * (p * (p - 1.0))" "least * p * (p - 1.0)"
+try FieldTime $m "slope * (self.d.square() * log + self.dd)" "(slope * self.d.square() * log + slope * self.dd)"
+try FieldTime $m "Self { v, d: self.d - k * b.d, dd: self.dd - k * b.dd }" "Self { v, d: self.d - k * b.d, dd: self.dd }"
+try FieldTime $m "1 => (a.d + a.d, b.d)" "1 => (a.d, b.d)"
+try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
+    scalar_by_parts!(v d);" "fn addendum(self) -> Self { Self { v: self.v.addendum(), ..self } }
+    scalar_by_parts!(v d);"
+try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
+    scalar_by_parts!(v d dd);" "fn addendum(self) -> Self { Self { v: self.v.addendum(), ..self } }
+    scalar_by_parts!(v d dd);"
+m=src/time/field.rs
+try FieldTime $m "self.date == other.date && self.shift" "self.shift"
+try FieldTime $m "self.shift.addendum().same(other.shift.addendum())" "self.shift == other.shift"
+try FieldTime $m "365.242198781" "365.2421987"
+try FieldTime $m "2400000.5" "2400001.5"
+try FieldTime $m "date: date.shifted(elapsed.value()), shift: elapsed.addendum()" "date: date.shifted(elapsed.value()), shift: elapsed"
+try FieldTime $m "pivot.offset_from_tai(&date)) * -1.0)" "scale.offset_from_tai(&date)) * -1.0)"
+try FieldTime $m "* -1.0)
+" "* 1.0)
+"
+try FieldTime $m "(milliseconds.value() / (1000.0 * JULIAN_DAY)).floor() as i32" "(milliseconds.value() / (1000.0 * JULIAN_DAY)) as i32"
+try FieldTime $m "milliseconds / 1000.0 - " "milliseconds * 1e-3 - "
+try FieldTime $m "(year - 2000.0) * JULIAN_YEAR" "(year - 2000.0) * 365.25 * JULIAN_DAY"
+try FieldTime $m "(JULIAN_DAY * -36525.0 + JULIAN_DAY * 0.31352)" "JULIAN_DAY * -36525.0 + JULIAN_DAY * 0.31352"
+try FieldTime $m "epoch.filter(|_| preamble[0] & 0x70 == 0x20)" "epoch"
+try FieldTime $m "Epoch((b.date.0 + a.date.0).div(2))" "Epoch(b.date.0.div(2) + a.date.0.div(2))"
+try FieldTime $m "(b.shift + a.shift) * 0.5" "b.shift"
+try FieldTime $m "Derivative1 { v: self.shift, d: T::ONE }" "Derivative1 { v: self.shift, d: T::ONE + self.shift }"
+try FieldTime $m "FieldEpoch::from(self.date).shifted_by(shift)" "FieldEpoch { date: self.date, shift }"
+try FieldTime $m "Self { date: self.date.shifted_exact(offset), shift: self.shift }" "Self::from(self.date.shifted_exact(offset))"
+try FieldTime $m "shift: self.shift + seconds.addendum() }" "shift: self.shift - seconds.addendum() }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ self.shift + self.date.since(other.date) }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ (other.shift - self.shift) * -1.0 + self.date.since(other.date) }"
+try FieldTime $m "{ self.shift + self.date.since(other) }" "{ T::from(self.date.since(other)) }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since_exact(other.date).rounded(unit) as f64 }" "{ self.shift + self.date.since_exact(other.date).rounded(unit) as f64 }"
+try FieldTime $m "self.date.since_exact(other).rounded(unit) as f64" "self.date.since_exact(other).rounded(Unit::Seconds) as f64"
+try FieldTime $m "self.shift - other.shift + self.date.apparently_since(other.date, scale).to_f64()" "self.shift - other.shift + self.date.since(other.date)"
+try FieldTime $m "compare(other).is_lt()" "compare(other).is_le()"
+try FieldTime $m "compare(other).is_gt()" "compare(other).is_ge()"
+try FieldTime $m "compare(other).is_le()" "compare(other).is_lt()"
+try FieldTime $m "compare(other).is_ge()" "compare(other).is_gt()"
+try FieldTime $m ".abs() < tolerance" ".abs() <= tolerance"
+try FieldTime $m "if a.is_before(b) { (a, b) } else { (b, a) }" "(a, b)"
+try FieldTime $m "self.date == a.date || self.date == b.date || self.is_between(a, b)" "self.date == a.date || self.is_between(a, b)"
+try FieldTime $m "self.shift.addendum().is_zero()" "self.shift == T::ZERO"
+try FieldTime $m "{ self.shift / JULIAN_DAY + self.date.julian_date(scale) }" "{ self.shift + self.date.julian_date(scale) }"
+try FieldTime $m "self.shift / JULIAN_DAY + (self.date.julian_date(scale) - JULIAN_TO_MODIFIED)" "(self.shift / JULIAN_DAY + self.date.julian_date(scale)) - JULIAN_TO_MODIFIED * 1.000000000000001"
+try FieldTime $m "if !self.date.is_finite() { return self.since_epoch(Epoch::J2000) / JULIAN_DAY; }" "if !self.date.is_finite() { return self.since_epoch(Epoch::J2000); }"
+try FieldTime $m "month: 12, day: 31 }" "month: 12, day: 30 }"
+try FieldTime $m "a.0.is_nan().cmp(&b.0.is_nan()).then(a.cmp(&b))" "a.cmp(&b)"
+try FieldTime $m "self.0 + scale.offset_from_tai(self) + (-other.0) + (-scale.offset_from_tai(other))" "self.0 + scale.offset_from_tai(other) + (-other.0) + (-scale.offset_from_tai(other))"
+try FieldTime $m "if self.is_finite() { return scale.to_date_time(self); }" "if !self.0.is_nan() { return scale.to_date_time(self); }"
+try FieldTime $m "second: TimeOffset::NAN, " ""
+try FieldTime $m "Date::from_j2000_day(i32::MIN)" "Date::from_j2000_day(i32::MIN + 1)"
+try FieldTime $m "Date::from_j2000_day(i32::MAX)" "Date::from_j2000_day(i32::MAX - 1)"
+try FieldTime $m "attos: 999_000_000_000_000_000" "attos: 999_999_999_999_999_999"
+try FieldTime $m "(time.to_f64() / JULIAN_DAY).floor()" "(time.seconds as f64 / JULIAN_DAY).floor()"
+try FieldTime $m "self.date.j2000_day().wrapping_add(days)" "self.date.j2000_day().wrapping_add(days.max(-1))"
+try FieldTime $m "i64::from(self.minute) - i64::from(from_utc)" "i64::from(self.minute) + i64::from(from_utc)"
+m=src/time/field_scales.rs
+try FieldTime $m "6.969290134e-10 + 32.184" "(6.969290134e-10) + 32.18400000000001"
+try FieldTime $m "date.since_epoch(ORIGIN) * 6.969290134e-10" "date.since_epoch(Epoch::J2000) * 6.969290134e-10"
+try FieldTime $m "tdb(date) + date.since_epoch(ORIGIN) * 1.550519768e-8" "date.since_epoch(ORIGIN) * 1.550519768e-8 + T::from(32.184)"
+try FieldTime $m "date.date) + 10800.0" "date.date) + 10800.000000000002"
+try FieldTime $m "hour: 12, minute: 0," "hour: 12, minute: 1,"
+try FieldTime $m "Scale::Gmst(utc, dut1) => Scale::Ut1(utc, dut1).to_epoch" "Scale::Gmst(utc, _) => Scale::Utc(utc).to_epoch"
+try FieldTime $m "((t * -0.0000062 + 0.093104) * t + 8640184.812866) * t + 24110.54841" "(t * t * t * -0.0000062 + t * t * 0.093104) + t * 8640184.812866 + 24110.54841"
+try FieldTime $m "gmst + self.ut1(history, dut1, date)" "gmst + self.ut1(history, dut1, date).value()"
+try FieldTime $m "((offset.value() + 43200.0) / JULIAN_DAY).floor()" "(offset.value() / JULIAN_DAY).floor()"
+try FieldTime $m "reference.offset_from_tai(date) + clock.offset(date).map_or(T::from(f64::NAN), |o| o.bias)" "reference.offset_from_tai(date) + clock.offset(date).map_or(T::from(f64::NAN), |o| T::from(o.bias.value()))"
+try FieldTime $m "self.ut1_utc.map_or_else(|| T::from(plain(date.date)), |f| f(date))" "T::from(plain(date.date))"
+try FieldTime $m "self.offset_from_tai(date) - other.offset_from_tai(date)" "self.offset_from_tai(date) + -T::from(other.offset_from_tai(date).value())"
+try FieldTime $m "T::from(self.scale.leap(date.date).to_f64())" "date.shift + self.scale.leap(date.date).to_f64()"
+try FieldTime $m "-T::from(offset.to_f64())" "T::from(-offset.to_f64())"
+try FieldTime $m "days * fast::to_radians(0.9856003)" "date.since_epoch(Epoch::J2000) * (fast::to_radians(0.9856003) / JULIAN_DAY)"
+try FieldTime $m "T::from(32.184) + s * (c * (2.0 * 0.000014) + 0.001658)" "s * (c * (2.0 * 0.000014) + 0.001658) + 32.184"
+try FieldTime $m "s * (c * (2.0 * 0.000014) + 0.001658)" "s * 0.001658 + s * c * (2.0 * 0.000014)"
+m=src/time/clock_scales.rs
+try FieldTime $m "scale.offset_from_tai(epoch) + TimeOffset::from_f64(count)" "scale.offset_from_tai(epoch) - TimeOffset::from_f64(count)"
+try FieldTime $m "(count - self.count) / (1.0 + self.drift)" "(count - self.count) * (1.0 - self.drift)"
+try FieldTime $m "self.count + (1.0 + self.drift) * date.since(self.epoch)" "self.count + date.since(self.epoch) + self.drift * date.since(self.epoch)"
+try FieldTime $m "self.offset + TimeOffset::from_f64(self.drift * date.since(self.epoch))" "TimeOffset::from_f64(self.offset.to_f64() + self.drift * date.since(self.epoch))"
+try FieldTime $m "date.since_epoch(self.epoch) * self.drift + self.offset.to_f64()" "T::from(date.date.since(self.epoch)) * self.drift + self.offset.to_f64()"
+try FieldTime $m "self.reading.utc_time(0)" "self.reading.second"
+try FieldTime $m "(elapsed - self.count) / (1.0 + self.drift)" "elapsed - self.count"
+try FieldTime $m "TimeOffset::from_f64(o.bias)" "TimeOffset::from_f64(o.bias + o.rate)"
+m=src/time/unit.rs
+try FieldTime $m "Self::Hours => Ok(3600)" "Self::Hours => Ok(3601)"
+try FieldTime $m "if count < -limit" "if count <= -limit"
+try FieldTime $m "count.div_euclid(parts), attos: count.rem_euclid(parts)" "count / parts, attos: count.rem_euclid(parts)"
+try FieldTime $m "if self.is_nan() || self.seconds >= 0" "if self.seconds > 0"
+try FieldTime $m "self.attos >= ATTOS / 2" "self.attos > ATTOS / 2"
+try FieldTime $m "let sign = if self.seconds < 0 { -1_i64 } else { 1 };" "let sign = 1_i64;"
+try FieldTime $m "(self.attos + ATTOS / parts / 2) / (ATTOS / parts)" "self.attos / (ATTOS / parts)"
+m=src/time/scales.rs
+try FieldTime $m "seconds: 10800, attos: 0" "seconds: 10800, attos: 1"
+try FieldTime $m "if date.0.is_nan() { self.leaps.last() } else { self.active(date) }" "self.active(date)"
+try FieldTime $m "t.later(-GLONASS_MINUS_UTC).unwrap_or(*t), from_utc) - GLONASS_MINUS_UTC" "*t, from_utc) - GLONASS_MINUS_UTC"
+try FieldTime $m "Scale::Utc(u) | Scale::Glonass(u) => (u.inside_leap" "Scale::Utc(u) => (u.inside_leap"
+try FieldTime $m "utc.inside_leap(date).is_some()" "utc.active(date).is_some()"
+try FieldTime $m "self.leaps().map_or(60, |utc| utc.minute_duration(date))" "60"
+try FieldTime $m "self.leaps().and_then(|utc| utc.active(date))" "self.leaps().and_then(|utc| utc.inside_leap(date))"
+m=src/frames/sidereal.rs
+try FieldTime $m "c.iter().rev().fold(T::ZERO, |p, &a| p * t + a)" "c.iter().rev().fold(T::ZERO, |p, &a| t * p + T::from(a))"
+try FieldTime $m "fold(T::ZERO, |p, (i, &a)| p * t + i as f64 * a) / JULIAN_CENTURY" "fold(T::ZERO, |p, (i, &a)| p * t + i as f64 * a / JULIAN_CENTURY)"
+try FieldTime $m "dt.value() as i64 / 86400" "dt.value() as i64 / 3600"
+try FieldTime $m "dt - whole + ut1_tai" "dt + ut1_tai - whole"
+try FieldTime $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + rest * ERA_1A * 1.0000001"
+try FieldTime $m "date.since_epoch(Epoch::J2000_TAI) + ut1_tai }" "date.since_epoch(Epoch::J2000) + ut1_tai }"
+try FieldTime $m "0.093104, -6.2e-6];" "0.093104, 6.2e-6];"
+try FieldTime $m "(ut1 + JULIAN_DAY / 2.0).remainder_of(JULIAN_DAY)" "ut1.remainder_of(JULIAN_DAY) + JULIAN_DAY / 2.0"
+try FieldTime $m "(((t * d + c) * t + b) * t + a + in_day) * PER_SECOND" "(((t * d + c) * t + b) * t + (in_day + a)) * PER_SECOND"
+try FieldTime $m "polynomial_rate(self.gmst_minus_era(), centuries(date)) + ERA_RATE" "T::from(ERA_RATE)"
+try FieldTime $m "t * (3.0 * d) + 2.0 * c" "t * 3.0 * d + 2.0 * c"
+try FieldTime $m "/ JULIAN_CENTURY + 1.0) * PER_SECOND" "/ JULIAN_CENTURY) * PER_SECOND + PER_SECOND"
+try FieldTime $m "+ T::from(PI) }" "+ PI }"
+try FieldTime $m "if self == Self::Iers2003 { GMST_MINUS_ERA_2003 }" "if self == Self::Iers2010 { GMST_MINUS_ERA_2003 }"
+m=src/frames/eop/field.rs
+try FieldTime $m "dut - near[0].ut1_utc > 0.9" "dut - near[0].ut1_utc > 1.9"
+try FieldTime $m "if e.date <= date.date { before_leap" "if e.date < date.date { before_leap"
+try FieldTime $m "if before_leap { dut1 } else { dut1 + 1.0 }" "dut1"
+try FieldTime $m "-date.since_epoch(e.date), &[[T::from(dut)]]" "T::from(-date.date.since(e.date)), &[[T::from(dut)]]"
+try FieldTime $m "* -JULIAN_DAY)" "* JULIAN_DAY)"
+try FieldTime $m "!date.0.is_nan() && self.covers(date)" "self.covers(date)"
+try FieldTime $m "Some(v) if self.tides => v + tide(),
+            Some(v) => v," "Some(v) => v,"
+try FieldTime $m "None if self.tides => tide()," "None if self.tides => T::ZERO + tide(),"
+try FieldTime $m "Some(h.value_at(date.shift))" "Some(h.value_at(date.shift).map(|v| T::from(v.value())))"
+try FieldTime $m "sin * s + cos * c
+" "cos * c + sin * s * 1.000000000000001
+"
+try FieldTime $m "(T::ZERO - rate * c) * sin + (rate * s + 0.0) * cos" "(T::ZERO - rate * c) * sin + (rate * cos) * s"
+try FieldTime $m "arguments_at(date, 32.184)" "arguments_at(date, 0.0)"
+try FieldTime $m "(1..6).fold(x[0] * m[0]" "(0..5).fold(x[5] * m[5]"
+m=src/math/hermite.rs
+try FieldTime $m "v[k] = v[k] + c * top[k];" "v[k] = v[k] + T::from(top[k] * c.value());"
+try FieldTime $m "let inverse = factorial.inverse();
+                y = y.map(|y| y * inverse);" "y = y.map(|y| y / factorial);"
+try FieldTime $m "factorial = factorial * i as f64;" "factorial = factorial + i as f64;"
+try FieldTime $m "if x.same(x0) { return false; }" ""
+try FieldTime $m "let inverse = (x - x0).inverse();" "let inverse = T::ONE / (x - x0);"
+try FieldTime $m "*y = inverse * (*y - *low);" "*y = (*y - *low) * inverse;"
+try FieldTime $m "*y = inverse * (*y - *low);" "*y = inverse * *y - inverse * *low;"
+try FieldTime $m "            c = c * (x - x0);
+        }
+        v
+    }
+
+    /// The values and the first" "            c = c * (T::from(x.value()) - x0);
+        }
+        v
+    }
+
+    /// The values and the first"
+try FieldTime $m "if j > 0 { c[j] = c[j] + T::from(j as f64) * c[j - 1]; }" "if j > 0 { c[j] = c[j] + c[j - 1]; }"
+m=src/time/interpolation.rs
+try FieldTime $m "points: 2, threshold: 1e-3" "points: 2, threshold: 1e-2"
+try FieldTime $m "if n == self.points { return Some(samples); }" ""
+try FieldTime $m "(n - 2).saturating_sub((self.points - 1) / 2)" "(n - 1).saturating_sub((self.points - 1) / 2)"
+try FieldTime $m ".abs() <= self.threshold" ".abs() < self.threshold"
+try FieldTime $m "if at < first && near(first) { first }" "if at < first { first }"
+try FieldTime $m "at > last && near(last) { last }" "at > last { last }"
+try FieldTime $m "at.since(previous) / next.since(previous)" "at.since(previous) * next.since(previous).inverse()"
+try FieldTime $m "s.at.since(at), &[[s.value]]" "T::from(s.at.date.since(at.date)), &[[s.value]]"
+try FieldTime $m "tolerance.unwrap_or(1e-9)" "tolerance.unwrap_or(1e-3)"
+m=src/clocks.rs
+try FieldTime $m "terms.len() <= 3" "terms.len() <= 4"
+try FieldTime $m "bias: self.bias + b.bias, rate: self.rate + b.rate" "bias: self.bias + b.bias, rate: self.rate - b.rate"
+try FieldTime $m "acceleration: self.acceleration - b.acceleration" "acceleration: self.acceleration"
+try FieldTime $m "bias: -self.bias, rate: -self.rate, acceleration: -self.acceleration" "bias: T::ZERO - self.bias, rate: -self.rate, acceleration: -self.acceleration"
+try FieldTime $m "Gradient::variable(i, v)" "Gradient::variable(i, v) * 2.0"
+try FieldTime $m "(*start, clock.as_ref().map(|c| c.vary(indices)))" "(*start, clock.as_ref().map(|c| c.map(&Gradient::constant)))"
 exit $missed
