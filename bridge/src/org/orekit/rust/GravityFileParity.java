@@ -165,8 +165,8 @@ public final class GravityFileParity {
                 if (l < 2 && r.nextInt(3) == 0) continue;
                 if (r.nextInt(3) == 0) { s.append("gfc" + at + two.get() + "\n"); continue; }
                 // in some files a part of the coefficients has no value in one of the periods (1), one for two of them (2), one that ends (3) or begins (4) in its last year, or one with
-                // exchanged dates (5)
-                int gap = i / 7 % (dates.length - 1), form = !spans ? 0 : i % 7 == 3 ? (l + m) % 2 == 1 ? 1 : (i / 7 + l) % 4 : i % 7 == 5 && (i / 7 + l + m) % 3 == 0 ? 4 : i % 7 == 6 && (i / 7 + l + m) % 4 == 0 ? 5 : 0;
+                // exchanged dates (5); in others all have one value: with exchanged dates, after the last date, or between two others (6)
+                int gap = i / 7 % (dates.length - 1), form = !spans ? 0 : i % 7 == 3 ? (l + m) % 2 == 1 ? 1 : (i / 7 + l) % 4 : i % 7 == 5 && (i / 7 + l + m) % 3 == 0 ? 4 : i % 14 == 6 && dates.length > 3 ? 6 : i % 7 == 6 && (i / 7 + l + m) % 4 == 0 ? 5 : 0;
                 // others change less often, so that values with different dates of reference hold at once
                 int every = spans && form == 0 && r.nextInt(4) == 0 ? 2 : 1;
                 for (int k = 0; k < (spans ? dates.length - 1 : 1); k += every) {
@@ -176,12 +176,19 @@ public final class GravityFileParity {
                     if (form == 2 && k == gap - 1) end = dates[k + 2];
                     if (form == 3 && k == gap && within.compareTo(start) > 0) end = within;
                     if (form == 4 && k == gap && within.compareTo(start) > 0) start = within;
+                    // the last ones may also hold for longer than all before
+                    if (form == 0 && i % 7 == 5 && l == degree && k + every >= dates.length - 1) end = "20991231.0000";
+                    if (form == 6) {
+                        int kind = (l * (l + 1) / 2 + m) % 3, last = dates.length - 1;
+                        start = dates[kind == 2 ? 1 : last];
+                        end = kind == 0 ? dates[0] : kind == 1 ? "20991231.0000" : dates[2];
+                    }
                     if (form == 5 && k == gap) { end = start; start = dates[k + 1]; }
                     String when = spans ? " " + start + " " + end : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
                     s.append("gfct" + at + two.get() + when + "\n");
                     for (int j = r.nextInt(3); j > 0; j--) s.append(((spans ? r.nextInt(900) > 0 : r.nextBoolean()) ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
                     for (int j = r.nextInt(6); j > 0; j--) s.append((r.nextBoolean() ? "asin" : "acos") + at + two.get() + (spans ? when : "") + " " + periods[r.nextInt(periods.length)] + "\n");
-                    if ((form == 1 || form == 2 && k > 0) && k == gap) s.setLength(before);
+                    if ((form == 1 || form == 2 && k > 0) && k == gap || form == 6 && k > 0) s.setLength(before);
                 }
                 // a constant part besides
                 if (r.nextInt(4) == 0) s.append("gfc" + at + two.get() + "\n");
