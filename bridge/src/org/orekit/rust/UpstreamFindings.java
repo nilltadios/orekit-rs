@@ -4468,6 +4468,15 @@ public final class UpstreamFindings {
             try { LOFType.ENU.transformFromInertial(FieldAbsoluteDate.getJ2000Epoch(real), above); change = "defined"; } catch (MathRuntimeException e) { change = e.getMessage(); }
             System.out.println("NEW-2 ENU axes at (" + zero + ", 0, 7000 km): rotationFromInertial " + axes + "transformFromInertial " + change);
         }
+        // the point beyond a heavy second body
+        CelestialBody jupiter = CelestialBodyFactory.getJupiter();
+        for (CelestialBody second : List.of(CelestialBodyFactory.getSaturn(), CelestialBodyFactory.getMars())) {
+            TransformProvider beyond = new L2Frame(jupiter, second).getTransformProvider();
+            String heavy = String.format("NEW-4 L2 of Jupiter and %s, whose mass is %.4f of it: ", second.getName(), second.getGM() / jupiter.getGM());
+            System.out.println(heavy + "distance " + beyond.getTransform(AbsoluteDate.J2000_EPOCH).getTranslation().getNorm() + " m");
+            try { System.out.println(heavy + "with derivatives " + beyond.getTransform(FieldAbsoluteDate.getJ2000Epoch(real)).getTranslation().getNorm().getReal() + " m"); }
+            catch (MathRuntimeException e) { System.out.println(heavy + "with derivatives " + e.getMessage()); }
+        }
         // a root at 2 between 0.001 and a million
         double plain = new BracketingNthOrderBrentSolver(1e-6, 1e-15, 1e-30, 5).solve(1000, x -> Math.atan(x - 2), 1e-3, 1e6, org.hipparchus.analysis.solvers.AllowedSolution.ANY_SIDE);
         Binary64 field = new org.hipparchus.analysis.solvers.FieldBracketingNthOrderBrentSolver<>(new Binary64(1e-6), new Binary64(1e-15), new Binary64(1e-30), 5)

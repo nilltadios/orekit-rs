@@ -85,7 +85,7 @@ F310 to F319 are about orbit determination of several satellites, and with sever
 F320 is about attitude laws in propagations with forces: the port copies it.
 F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
-NEW-1 to NEW-3 are about frames and searches with derivatives: the port copies them.
+NEW-1 to NEW-4 are about frames and searches with derivatives: the port copies them, with no result where Orekit throws an exception.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
 F337 to F340 are about gravity files: the port copies F337, F338 and F340, and refuses the EGM files of F337 and the files of F339.
 
@@ -885,6 +885,10 @@ derivatives, so Orekit's own frames are not affected. The port copies this.
 **NEW-3. `FieldBracketingNthOrderBrentSolver` of Hipparchus stops too early for a relative accuracy.** For the root of atan(x - 2) between 0.001 and 1e6 and a relative accuracy of 1e-6 it gives 1.98799; `BracketingNthOrderBrentSolver` gives 1.99999999.
 The sizes of the two ends, `absXA` and `absXB`, are computed before the loop and never again, so the accuracy is relative to the first interval and not to the present one. The port copies this. The Lagrange points of `L1TransformProvider` and
 `L2TransformProvider` are looked for with 1e-14 in an interval of their own size, where it changes nothing that matters.
+
+**NEW-4. `L2Frame` fails at dates with derivatives if the second body is heavy.** For Jupiter and Saturn, whose mass is 0.30 of Jupiter's, the transform at a plain date puts the point 9.785e11 m from Jupiter; at a `FieldAbsoluteDate` it ends in an exception, "interval
+does not bracket a root". `L2TransformProvider` widens the interval of its search by a growth of 1 for plain numbers and of 0 for those with derivatives, so that all steps are the first one, a hundredth of the distance of the bodies. For lighter bodies, as the Moon or
+the planets of the Sun, the first step is enough and both agree. `L1TransformProvider` has 1 in both. The port copies this and has no result there.
 
 ## Small or internal
 

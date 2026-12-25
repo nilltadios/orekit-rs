@@ -152,7 +152,7 @@ public final class FieldFrameParity {
     }
 
     /** Pairs of which the first is the heavier one. */
-    private static final Center[][] PAIRS = {{Center.SUN, Center.EARTH}, {Center.EARTH, Center.MOON}, {Center.SUN, Center.JUPITER}, {Center.EARTH_MOON, Center.MOON}, {Center.SUN, Center.MERCURY}};
+    private static final Center[][] PAIRS = {{Center.SUN, Center.EARTH}, {Center.JUPITER, Center.SATURN}, {Center.EARTH, Center.MOON}, {Center.SUN, Center.JUPITER}, {Center.EARTH_MOON, Center.MOON}, {Center.SUN, Center.MERCURY}};
 
     /** The transforms to L1 and L2 as they are without interpolation. */
     private static List<Known> points(World world) throws ReflectiveOperationException {
