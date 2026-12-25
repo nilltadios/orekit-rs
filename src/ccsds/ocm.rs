@@ -202,7 +202,9 @@ impl Ocm {
         r.read(bytes)?;
         let metadata = r.metadata.take().ok_or("message without data")?;
         // one without end counts too
-        let any_trajectory = r.open[TRAJECTORIES].is_some() || !r.histories[TRAJECTORIES].is_empty();
+        let open = r.open[TRAJECTORIES].as_ref();
+        open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;
+        let any_trajectory = open.is_some() || !r.histories[TRAJECTORIES].is_empty();
         let [trajectories, covariances, maneuvers] = r.histories;
         for (part, all) in [&trajectories, &covariances, &maneuvers].into_iter().enumerate() { for h in all { plan(part, &h.metadata)?; } }
         let [physical, perturbations, determination] = r.blocks;
@@ -525,6 +527,13 @@ fn plan(part: usize, metadata: &Block) -> Outcome<(Vec<Field>, usize)> {
 
 fn field_unit(name: &str) -> Outcome<Option<Unit>> { read_unit(FIELD_UNITS.iter().find(|f| f.0 == name).map_or("n/a", |f| f.1)) }
 
+/// Orekit makes an ellipsoid for geodetic coordinates as soon as a trajectory ends.
+fn check_body(m: &Block) -> Outcome {
+    if m.text("TRAJ_TYPE") != Some("GEODETIC") { return Ok(()); }
+    let known = matches!(m.get("CENTER_NAME"), Some(Value::Center(c)) if c.known);
+    if known && m.frame("TRAJ_REF_FRAME").is_some_and(|f| f.kind == Celestial) { Ok(()) } else { Err("geodetic coordinates need a known body and frame".into()) }
+}
+
 fn check_maneuver(m: &Block) -> Outcome {
     m.require(&["MAN_ID", "MAN_DEVICE_ID"])?;
     let cycle = m.text("DC_TYPE");
@@ -575,11 +584,7 @@ impl<'u> Reader<'u> {
             if part < TABLES {
                 let again = || self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned();
                 let history = self.open[part].take().map(|o| o.0).or_else(again).ok_or("end of data without start")?;
-                let m = &history.metadata;
-                if m.text("TRAJ_TYPE") == Some("GEODETIC") {
-                    let known = matches!(m.get("CENTER_NAME"), Some(Value::Center(c)) if c.known);
-                    if !known || m.frame("TRAJ_REF_FRAME").is_none_or(|f| f.kind != Celestial) { return Err("geodetic coordinates need a known body and frame".into()); }
-                }
+                check_body(&history.metadata)?;
                 self.histories[part].push(history);
             }
             self.core.next = State::Structure;

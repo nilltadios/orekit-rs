@@ -4419,7 +4419,8 @@ m=src/ccsds/tdm.rs
 try Ccsds $m "(self.comments, self.pending) = (Comments::default(), None);" "self.pending = None;"
 try Ccsds $m "(self.kinds, self.epochs, self.values) = Default::default();" ""
 CASES="30 0 OCM"
-try Ccsds src/ccsds/ocm.rs "r.open[TRAJECTORIES].is_some() || !r.histories" "!r.histories"
+try Ccsds src/ccsds/ocm.rs "let any_trajectory = open.is_some() || " "let any_trajectory = "
+try Ccsds src/ccsds/ocm.rs "open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;" ""
 CASES="30 0 CDM"
 try Ccsds src/ccsds/block.rs "if !context.known && !plain {" "if false {"
 exit $missed

@@ -692,9 +692,9 @@ public final class CcsdsParity {
             frames.accept("SPIN", "SPIN");
             numbers.accept("deg", List.of("SPIN_ALPHA", "SPIN_DELTA", "SPIN_ANGLE"));
             numbers.accept("deg/s", List.of("SPIN_ANGLE_VEL"));
-            int more = random.nextInt(3);
-            if (more == 1) { s.append("NUTATION = " + random.nextDouble(80) + " [deg]\nNUTATION_PER = " + random.nextDouble(1, 80) + " [s]\n"); numbers.accept("deg", List.of("NUTATION_PHASE")); }
-            if (more == 2 && !old) { numbers.accept("deg", List.of("MOMENTUM_ALPHA", "MOMENTUM_DELTA")); numbers.accept("deg/s", List.of("NUTATION_VEL")); }
+            int more = random.nextInt(4);
+            if ((more & 1) != 0) { s.append("NUTATION = " + random.nextDouble(80) + " [deg]\nNUTATION_PER = " + random.nextDouble(1, 80) + " [s]\n"); numbers.accept("deg", List.of("NUTATION_PHASE")); }
+            if (more >= 2 && !old) { numbers.accept("deg", List.of("MOMENTUM_ALPHA", "MOMENTUM_DELTA")); numbers.accept("deg/s", List.of("NUTATION_VEL")); }
             if (!old) s.append("SPIN_STOP\n");
         }
         for (int i = random.nextInt(3); i > 0; i--) {
@@ -1224,6 +1224,18 @@ public final class CcsdsParity {
         return madeUp("copies with a change at one entry", changed.size(), true, next::next);
     }
 
+    /** The examples in text that are not long, cut after each of their lines. */
+    static int cut(List<Input> files) {
+        List<Input> parts = new ArrayList<>();
+        for (Input f : files) {
+            List<String> lines = new String(f.text, StandardCharsets.UTF_8).lines().toList();
+            if (lines.isEmpty() || lines.getFirst().startsWith("<") || lines.size() > 150) continue;
+            for (int i = 1; i < lines.size(); i++) parts.add(new Input(f.kind, f.name, (String.join("\n", lines.subList(0, i)) + "\n").getBytes(StandardCharsets.UTF_8)));
+        }
+        var next = parts.iterator();
+        return madeUp("copies cut after one of their lines", parts.size(), true, next::next);
+    }
+
     static void start() throws Exception {
         Path data = Setup.orekitData();
         GroundParity.frames();
@@ -1252,6 +1264,7 @@ public final class CcsdsParity {
         collect(files);
         failed += notNumbers(files);
         failed += singly(readable);
+        failed += cut(files);
         String only = args.length > 2 ? args[2] : "";
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes in XML of type " + type, copies, () -> inXml(attitudes(type)));
