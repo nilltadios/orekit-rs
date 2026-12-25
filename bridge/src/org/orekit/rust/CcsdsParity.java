@@ -629,7 +629,8 @@ public final class CcsdsParity {
             return "read by both" + written(java, rust);
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
-            if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
+            boolean dated = java instanceof Apm a && e.getMessage().contains("message without EPOCH") && a.getSegments().stream().allMatch(s -> s.getData().getEpoch() != null);
+            if ((dated || STRICTER.stream().noneMatch(e.getMessage()::contains)) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
             return "only Rust refuses it: " + e.getMessage();
         }
     }
@@ -978,7 +979,8 @@ public final class CcsdsParity {
 
     /**
      * A message in which some lines that start or end a block come twice, the second time perhaps a few lines away; in XML a whole segment
-     * comes twice, the second time without some entries. In a CDM, both objects may have parameters defined by the user.
+     * comes twice, the second time without some entries. In a CDM, both objects may have parameters defined by the user,
+     * and in an OCM, metadata of a trajectory or a covariance may come after its first lines.
      */
     static byte[] repeated(byte[] file) {
         List<String> lines = new ArrayList<>(new String(file, StandardCharsets.UTF_8).lines().toList());
@@ -994,6 +996,13 @@ public final class CcsdsParity {
         if (objects.length > 1) {
             if (random.nextBoolean()) lines.add("USER_DEFINED_OF_THE_SECOND = 2");
             if (random.nextBoolean()) lines.add(objects[1], "USER_DEFINED_OF_THE_FIRST = 1");
+        }
+        int[] tables = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().matches("(TRAJ|COV)_STOP")).toArray();
+        if (tables.length > 0 && random.nextBoolean()) {
+            int at = tables[random.nextInt(tables.length)];
+            lines.add(at, lines.get(at).contains("COV") ? one(List.of("COV_UNITS = [km]", "COV_CONFIDENCE = 3"))
+                : one(List.of("ORB_REVNUM = 7", "ORB_REVNUM_BASIS = 1", "TRAJ_UNITS = [km]", "TRAJ_UNITS = [km,km,km,km/s,km/s,km/s]", "ORB_AVERAGING = OTHER")));
+            if (random.nextBoolean()) return (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8);
         }
         for (int n = random.nextInt(1, 4); n > 0; n--) {
             int[] marks = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().matches("[A-Z]+_(START|STOP)")).toArray();
