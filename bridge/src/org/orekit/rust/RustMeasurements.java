@@ -29,7 +29,7 @@ public final class RustMeasurements {
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle SHIFT = Native.bind("orekit_rs_shift_earth", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     static final int SIZE = 608;
-    private static final int LINK_SIZE = 312, TURN_SIZE = 296, EFFECT_SIZE = 256, SPAN_SIZE = 32 + RustDelayModels.SIZE;
+    private static final int LINK_SIZE = 312, TURN_SIZE = 296, EFFECT_SIZE = 264, SPAN_SIZE = 32 + RustDelayModels.SIZE;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
     static final int PARAMETERS = 28, LINK_PARAMETERS = 7;
 
@@ -90,7 +90,31 @@ public final class RustMeasurements {
     }
 
     /** An antenna with its mean phase center (m) in the axes that {@code offset} leads to from the local ones, as for {@code LofOffset}, or from GCRF if these are null. A station has none, but east, north and up. */
-    public record Antenna(Vector3D center, LOFType axes, Rotation offset) { }
+    public record Antenna(Vector3D center, LOFType axes, Rotation offset, Variation variation) {
+        /** With a phase center that is the same in all directions. */
+        public Antenna(Vector3D center, LOFType axes, Rotation offset) { this(center, axes, offset, null); }
+    }
+
+    /**
+     * Variations of a phase center (m) by the angle from the z axis, as in {@code OneDVariation} if there is one row, or also by azimuth as in {@code TwoDVariation}.
+     * @param azimuthStep not used for one row
+     */
+    public record Variation(double start, double step, double azimuthStep, double[][] values) {
+        private static final int SIZE = 48;
+
+        private static MemorySegment write(Arena arena, List<Variation> all) {
+            MemorySegment data = arena.allocate((long) SIZE * all.size(), 8);
+            for (int i = 0; i < all.size(); i++) {
+                Variation v = all.get(i);
+                if (v == null) continue;
+                MemorySegment o = data.asSlice((long) SIZE * i, SIZE);
+                MemorySegment.copy(new double[] {v.start, v.step, v.azimuthStep}, 0, o, JAVA_DOUBLE, 0, 3);
+                MemorySegment.copy(new long[] {v.values[0].length, v.values.length}, 0, o, JAVA_LONG, 24, 2);
+                o.set(ADDRESS, 40, arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(v.values).flatMapToDouble(Arrays::stream).toArray()));
+            }
+            return data;
+        }
+    }
 
     /** The two dipoles of an antenna, in axes as for {@link Antenna}. */
     public record Dipoles(Vector3D first, Vector3D second, LOFType axes, Rotation offset) {
@@ -102,7 +126,8 @@ public final class RustMeasurements {
      * A modifier; the numbers are explained in src/ffi/measurements.rs. What Orekit has no modifier for does not change.
      * @param model for an ionosphere, which of the numbers to be found is the content of the layer, or -1; for wind-up, which angle it remembers
      */
-    public record Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) {
+    public record Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith, List<Variation> variations) {
+        private Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) { this(kind, model, axes, given, troposphere, ionosphere, zenith, List.of()); }
         private static Effect of(int kind, double... given) { return new Effect(kind, 0, new LOFType[2], given, null, null, List.of()); }
 
         public static Effect troposphere(RustDelayModels.Troposphere model) { return new Effect(0, 0, new LOFType[2], new double[0], model, null, List.of()); }
@@ -128,11 +153,11 @@ public final class RustMeasurements {
         public static Effect clockFlattening(double mu, double c20, double radius) { return of(6, mu, c20, radius); }
         /** Shapiro...Modifier. */
         public static Effect shapiro(double mu) { return of(7, mu); }
-        /** PhaseCenters...Modifier and OnBoardAntenna...Modifier without phase center variations: the antenna of the (first) satellite, and that of the station or of the other satellite. */
+        /** PhaseCenters...Modifier and OnBoardAntenna...Modifier: the antenna of the (first) satellite, and that of the station or of the other satellite. */
         public static Effect antennas(Antenna own, Antenna other) {
             double[] given = Stream.of(own, other).flatMapToDouble(a -> DoubleStream.concat(DoubleStream.of(a.center.toArray()),
                 DoubleStream.of(a.offset.getQ0(), a.offset.getQ1(), a.offset.getQ2(), a.offset.getQ3()))).toArray();
-            return new Effect(8, 0, new LOFType[] {own.axes, other.axes}, given, null, null, List.of());
+            return new Effect(8, 0, new LOFType[] {own.axes, other.axes}, given, null, null, List.of(), Arrays.asList(own.variation, other.variation));
         }
         /**
          * WindUp, OneWayGNSSWindUp and InterSatellitesWindUp: the dipoles of the (first) satellite, and those of the station or of the other satellite. All effects of a call with the same {@code pair}, which is any number, are for these
@@ -182,6 +207,7 @@ public final class RustMeasurements {
             for (int k = 0; k < e.zenith.size(); k++) e.zenith.get(k).write(arena, spans.asSlice((long) SPAN_SIZE * k, SPAN_SIZE));
             o.set(ADDRESS, 240, spans);
             o.set(JAVA_LONG, 248, e.zenith.size());
+            if (!e.variations.isEmpty()) o.set(ADDRESS, 256, Variation.write(arena, e.variations));
         }
         list.set(JAVA_LONG, 0, all.size());
         list.set(ADDRESS, 8, data);

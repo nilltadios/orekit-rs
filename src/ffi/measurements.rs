@@ -9,6 +9,7 @@ use crate::displacement::{Displacement, Loading, SolidTide};
 use crate::frames::EarthShift;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::gnss::rtcm::Ionosphere;
+use crate::gnss::antenna::Variations;
 use crate::gnss::sinex::PostSeismic;
 use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
@@ -28,16 +29,28 @@ use std::slice;
 /// 4 aberration by the velocity of the barycenter of the solar system;
 /// 5 the clock on board by `mu`; 6 what flattening adds, by `mu`, the coefficient and the radius of the Earth;
 /// 7 gravitational delay by `mu`;
-/// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1;
+/// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1, and `variations` of both or null;
 /// 9 the troposphere by delays at zenith, `spans`;
 /// 10 how the phase turns with the antennas, for each the two dipoles and the rotation from the local axes as for 8. Those with the same `model` remember the last angle together, and are like the first one of them.
 #[repr(C)]
-pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 20], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize }
+pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 20], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize, variations: *const Varying }
 
 /// A delay at zenith (m) that counts from a date, with a model that tells its hydrostatic part and the factors that bring it to the line of sight.
 /// `found` is its number among those to be found, or -1.
 #[repr(C)]
 pub struct Span { since: Epoch, delay: f64, found: i64, model: GivenTroposphere }
+
+/// Variations of a phase center: `rows` of `columns` numbers, one for each azimuth, or a single one that counts for all; `rows` is zero if there are none.
+#[repr(C)]
+pub struct Varying { start: f64, step: f64, azimuth_step: f64, columns: usize, rows: usize, values: *const f64 }
+
+impl Varying {
+    unsafe fn read(&self) -> Option<Variations> {
+        if self.rows == 0 { return None; }
+        let values = unsafe { slice::from_raw_parts(self.values, self.rows * self.columns) }.to_vec();
+        Some(if self.rows == 1 { Variations::by_angle(self.start, self.step, values) } else { Variations::by_direction(self.start, self.step, self.azimuth_step, self.columns, values) })
+    }
+}
 
 /// What moves a station, by number:
 /// 0 solid tides by an `ephemeris` that has the Sun and the Moon, `given` the constants as for `orekit_rs_solid_displacement`, and the permanent deformation removed if `flag` is not zero;
@@ -65,13 +78,17 @@ impl Move {
 
 /// What an [`Effect`] is made of that takes room. It must not be used longer than what the effect points to.
 #[derive(Default)]
-struct Part { message: Option<Ionosphere>, spans: Vec<ZenithSpan<'static>> }
+struct Part { message: Option<Ionosphere>, spans: Vec<ZenithSpan<'static>>, variations: [Option<Variations>; 2] }
 
 impl Effect {
     /// `None` if something is unknown.
     unsafe fn part(&self) -> Option<Part> {
         Some(match self.kind {
             2 => Part { message: unsafe { self.source.message() }.ok()?, ..Part::default() },
+            8 if !self.variations.is_null() => {
+                let of = |i: usize| unsafe { (*self.variations.add(i)).read() };
+                Part { variations: [of(0), of(1)], ..Part::default() }
+            }
             9 => Part { spans: unsafe { slice::from_raw_parts(self.spans, self.span_count) }.iter()
                 .map(|s| unsafe { Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, hydrostatic: s.model.zenith(None)?, factors: s.model.factors(None)? }, found: usize::try_from(s.found).ok() }) }).collect::<Option<_>>()?, ..Part::default() },
             _ => Part::default(),
@@ -96,7 +113,7 @@ impl Effect {
         let g = &self.given;
         let antenna = |i: usize| {
             let (c, (local, turn)) = (&g[7 * i..], self.axes(i, 7 * i + 3)?);
-            Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn, local })
+            Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn, local, variations: part.variations[i].as_ref() })
         };
         Some(match self.kind {
             0 => Correction::Troposphere(unsafe { self.troposphere.as_ref()?.source(None) }?),

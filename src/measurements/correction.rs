@@ -45,7 +45,7 @@ pub enum Correction<'a> {
     /// Delay of ranges and phases by gravity.
     Shapiro { mu: f64 },
     /// The antennas are not where the satellites or stations are: of the satellite that is looked for, and of the other end. For ranges, turn-around ranges (with the first only) and phases, but not for signals from a station to a satellite.
-    Antennas(Antenna, Antenna),
+    Antennas(Antenna<'a>, Antenna<'a>),
     /// The antennas turn the phase. It has no derivatives, as in Orekit, and does not matter for signals from a station to a satellite.
     WindUp(&'a WindUp),
 }

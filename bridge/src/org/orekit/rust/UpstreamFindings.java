@@ -44,6 +44,7 @@ import org.orekit.estimation.measurements.filtering.SingleFrequencySmoother;
 import org.orekit.estimation.measurements.generation.*;
 import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.estimation.measurements.modifiers.Bias;
+import org.orekit.estimation.measurements.modifiers.PhaseCentersRangeModifier;
 import org.orekit.estimation.sequential.*;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.cdm.Cdm;
@@ -903,6 +904,31 @@ public final class UpstreamFindings {
     }
 
     static Sinex sinex(String text) { return new SinexParser(DataContext.getDefault().getTimeScales()).parse(text(text)); }
+
+    /** The antenna of a receiver whose phase center is 1 m to the north. */
+    static void receiverAntennas() throws Exception {
+        String line = "     -0.01     +0.57    +80.51", text = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/antex/igs14-small.atx")).replace(line, "%10.2f%10.2f%10.2f".formatted(1000., 0., 0.));
+        var antex = new AntexLoader(new DataSource("north.atx", () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))), TimeScalesFactory.getGPS());
+        FrequencyPattern pattern = antex.getReceiversAntennas().stream().filter(a -> a.getType().startsWith("AERAT1675_120")).findFirst().orElseThrow().getPattern(PredefinedGnssSignal.G01);
+        System.out.println("NEW-1  AERAT1675_120 with NORTH / EAST / UP of 1000, 0 and 0 mm: eccentricities " + pattern.getEccentricities());
+        Frame gcrf = FramesFactory.getGCRF();
+        // an Earth that does not turn
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
+        var frame = new TopocentricFrame(earth, new GeodeticPoint(0, 0, 0), "station");
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        for (int azimuth = 0; azimuth < 360; azimuth += 90) {
+            Vector3D p = earth.transform(frame.pointAtDistance(FastMath.toRadians(azimuth), FastMath.toRadians(1), 2e7));
+            var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(p, Vector3D.crossProduct(p, new Vector3D(1, 2, 3)).normalize().scalarMultiply(3000)), gcrf, date, Constants.EIGEN5C_EARTH_MU));
+            double[] range = new double[2];
+            for (int k = 0; k < 2; k++) {
+                var m = new Range(new GroundStation(frame), false, date, 0, 1, 1, new ObservableSatellite(0));
+                if (k == 1) m.addModifier(new PhaseCentersRangeModifier(new FrequencyPattern(pattern.getEccentricities(), null), FrequencyPattern.ZERO_CORRECTION));
+                for (var d : m.getParametersDrivers()) d.setReferenceDate(date);
+                range[k] = m.estimateWithoutDerivatives(new SpacecraftState[] {state}).getEstimatedValue()[0];
+            }
+            System.out.printf("       satellite at azimuth %3d deg, elevation 1 deg: PhaseCentersRangeModifier changes the range by %+.3f m%n", azimuth, range[1] - range[0]);
+        }
+    }
 
     static void gnssFiles() throws Exception {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
@@ -4268,6 +4294,7 @@ public final class UpstreamFindings {
         matricesOfChangedStates();
         navigationFactories();
         effectsAndParts();
+        receiverAntennas();
         treeOfFrames();
         fieldDates();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

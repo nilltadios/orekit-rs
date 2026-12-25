@@ -342,7 +342,14 @@ try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotie
 try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
 m=src/measurements/correction/links.rs
 try Correction $m "Some(traced.turn.since(s.date))" "None"
-try Correction $m "axes(0, own, first)?, axes(1, other, second)?], [own.center, other.center]" "axes(1, other, second)?, axes(0, own, first)?], [own.center, other.center]"
+try Correction $m "[at(0, first)?, at(1, second)?]" "[at(1, second)?, at(0, first)?]"
+m=src/measurements/correction/ends.rs
+try Correction $m "v.at(at.rotation.apply_inverse(direction))" "v.at(at.rotation.apply(direction))"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, between)?"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, -way(Vector3::ZERO, Vector3::ZERO))?"
+try Correction $m " + sender.variation(from, between)? + receiver" " + receiver"
+try Correction $m " + sender.variation(from, between)? + receiver.variation(to, -between)?" " + (sender.variation(from, between)? + receiver.variation(to, -between)?)"
+try Correction src/ffi/measurements.rs "[of(0), of(1)]" "[of(1), of(0)]"
 try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
 try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
 m=src/estimation/batch.rs
