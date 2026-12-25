@@ -63,10 +63,11 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *increased* ]] && cases="400 622"
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
-  [[ $test == MeanPartials && $1 =~ surface|air|push|roots ]] && cases="100 sunlight,drag"
+  [[ $test == MeanPartials && $1 =~ surface|push|roots ]] && cases="100 sunlight,drag"
   [[ $test == MeanPartials && $2 =~ of\(some\)|s\.rule ]] && cases="30 planets"
+  [[ $test == MeanPartials && $2 =~ forces.mu\),\ start ]] && cases="30 other attraction"
   # a resonance that becomes another one is rare
-  [[ $test == MeanPartials && $2 =~ NAN ]] && cases="2000 tesseral"
+  [[ $test == MeanPartials && $2 =~ NAN ]] && cases="1000 tesseral 4x4"
   # these show only in one of some hundred filters
   [[ $test == MeanEstimation && $3 =~ \ s\.mu\)$ ]] && cases="200 zonal 6,tesseral 4x4,J2 squared,Moon"
   [[ $test == MeanEstimation && $3 =~ state\),\ true ]] && cases="300 tesseral 4x4,all 6x6"
@@ -76,6 +77,14 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 == *by_position* ]] && cases=100
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
+  [[ $test == MeanEvents ]] && cases="60 zonal,Moon,tesseral"
+  # detectors with a memory, and those whose checks depend on the period
+  [[ $test == MeanEvents && $2 == *"watching.restart"* ]] && cases="600 two bodies,kind=turn while enabled"
+  [[ $test == MeanEvents && $2 == *"elements[0]"* ]] && cases="300 two bodies,kind=adjustable interval"
+  # a mass that becomes negative, which detectors would notice
+  [[ $test == MeanEvents && $2 == *"y[6] <="* ]] && cases="600 two bodies,kind=none"
+  [[ $test == MeanForces ]] && cases="12 trends,pieces,drifts of GRGS"
+  [[ $test == MeanForces && $1 =~ push ]] && cases="12 NRLMSISE-00 drag"
   [[ $test == SeveralEstimation ]] && cases=12
   # kinds of cases that are rare, which the comparison looks for
   [[ $test == SeveralEstimation && $2 == *"own > 0"* ]] && cases="400 idle"
@@ -618,7 +627,7 @@ try MeanEstimation $m "Parameter::Attraction(_) => (4294967296.0, 0.0)" "Paramet
 try MeanEstimation src/dsst.rs "if parameter == Parameter::Attraction(*body) { *gm = value; }" "let _ = (&body, &gm);"
 try MeanEstimation src/dsst/surface.rs "(Parameter::CentralAttraction, _) => self.force.mu = value," "(Parameter::CentralAttraction, _) => (),"
 few="30 extended: all 4x4 of other attraction with parameters"
-try MeanEstimation src/dsst.rs "begin(Averaged::with(forces, Some(forces.mu), date, state), given" "begin(Averaged::with(forces, None, date, state), given"
+try MeanEstimation src/dsst.rs "starting(Averaged::with(forces, Some(forces.mu), date, state)" "starting(Averaged::with(forces, None, date, state)"
 few="10 sunlight with parameters"
 few="30 extended: all 6x6"
 try MeanEstimation $m "if elements[0] < 0.0 { elements[0] = 0.0; }" ""
@@ -702,6 +711,9 @@ try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[
 try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
 try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
 try MeanPartials $f "*gm, parameters), central(mu), e.position(*b, moment))); }" "*gm, parameters), T::constant(mu), e.position(*b, moment))); }"
+try MeanPartials $f "&mean.derivatives(kind, wanted[*i], y)" "&mean.derivatives(kind, end, y)"
+try MeanPartials $f "averaged.changing_terms(date, &state, parameters).partials(date, &state)" "averaged.changing_terms(date, &state, &[]).partials(date, &state)"
+try MeanPartials $f "Some(forces.mu), start, state);" "None, start, state);"
 f=src/dsst/surface.rs
 try MeanPartials $f "|| one - (beta2 + m2 * (h2 + one)))" "|| one - beta2 - m2 * (h2 + one))"
 try MeanPartials $f "|| (x.a * x.b / light.radius).inverse())" "|| T::constant(light.radius) / (x.a * x.b))"
@@ -721,10 +733,39 @@ try MeanPartials $f "* (1.0 / push.mass) * area" "* (area / push.mass)"
 try MeanPartials $f "one / (hx2 + one + hy2)" "one / (hx2 + hy2 + one)"
 try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
-f=src/dsst/air.rs
-try MeanPartials $f "let v = exp(x.v);" "let v = crate::math::fast::pow(a, x.v / log(a));"
-try MeanPartials $f "half2 * half.pow(exponent - 2.0)" "half.pow(exponent)"
-try MeanPartials $f "(cl2 * -e2 + one).inverse() * (1.0 - e2)" "Gradient::constant(1.0 - e2) / (cl2 * -e2 + one)"
+m=src/dsst/course.rs
+try MeanEvents $m "?.through(new.orbit.variables, averaged.forces.mu)?" "?"
+try MeanEvents $m ".keep(averaged.tesseral.as_ref())" ".keep(None)"
+try MeanEvents $m "self.latest = Some((t, [elements, there?]));" "self.latest = Some((t, [mean, there?]));"
+try MeanEvents $m "orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(" "orbit = orbit.through("
+try MeanEvents $m "for (s, r) in slope.iter_mut().zip(rates) { *s += r; }" "slope[..7].copy_from_slice(&rates);"
+try MeanEvents $m "w.watching.restart();" ""
+try MeanEvents $m "Some(elements[0]), ELEMENTS" "Some(1.1 * elements[0]), ELEMENTS"
+try MeanEvents $m "self.lost |= y[6] <= 0.0;" ""
+try MeanEvents $m "w.effects[event.event].is_none()" "false"
+m=src/dsst/osculating.rs
+try MeanEvents $m "if self.forward || date < self.from { &self.now }" "if self.forward || date <= self.from { &self.now }"
+try MeanEvents $m "if self.forward || date < self.from { &self.now }" "if true { &self.now }"
+try MeanEvents $m "if self.kept.is_none() {" "{"
+try MeanEvents $m "if !averaged.restart(date, &mean.state(mass), true) { return None; }" ""
+try MeanEvents src/dsst.rs "let date = if done.t == duration { end } else { start.shifted(done.t) };" "let date = end;"
+try MeanEvents src/events/watching.rs "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward)" "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, true)"
+m=src/dsst/field.rs
+try MeanForces $m "wanted(m), |n, m" "wanted(m) && n < degree, |n, m"
+try MeanForces $m "self.outside = inside.is_err();" "self.outside = false;"
+try MeanForces src/dsst/push.rs "Instant::from(push.date), p.0" "Instant::from(push.date), v.0"
+try MeanForces $m "self.date = Some(date);" "self.date.get_or_insert(date);"
+m=src/dsst/zonal.rs
+try MeanForces $m "field.at(date, |_| true);" ""
+m=src/propagation/icgem.rs
+try MeanForces $m "d * (1.0 / JULIAN_YEAR * f)" "d / JULIAN_YEAR * f"
+try MeanForces $m "*cs = cs.map(|x| f * x);" ""
+try GravityFile $m "find(|w| w.0 == of)" "find(|w| w.0[1] == of[1])"
+try GravityFile $m "find(|x| x.0 == reference)" "find(|_| true)"
+try MeanForces src/dsst.rs "f.at(date, |m| m == 0)" "f.at(Epoch::J2000, |m| m == 0)"
+try MeanForces src/dsst/tesseral.rs "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
+        let place = Place::new(self.field.at(date, |m| m > 0)" "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
+        let place = Place::new(self.field.at(date, |m| m > 1)"
 m=src/crd.rs
 try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
 try Crd $m "date.since(pass.session.start?) < -36000.0" "date.since(pass.session.start?) < 0.0"

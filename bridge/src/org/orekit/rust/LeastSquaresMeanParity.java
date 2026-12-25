@@ -19,7 +19,6 @@ import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.bodies.OneAxisEllipsoid;
 import org.orekit.frames.Frame;
 import org.orekit.frames.FramesFactory;
-import org.orekit.models.earth.atmosphere.HarrisPriester;
 import org.orekit.orbits.CartesianOrbit;
 import org.orekit.orbits.FieldKeplerianOrbit;
 import org.orekit.orbits.KeplerianOrbit;
@@ -165,14 +164,14 @@ public final class LeastSquaresMeanParity {
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         // these tables of Hipparchus break if several threads fill them, see F93
         for (int v = 0; v <= 100; v++) for (int w = 0; w <= 100; w++) PolynomialsUtils.createJacobiPolynomial(1, v, w);
-        try (RustContext ctx = new RustContext(data);
+        try (RustContext ctx = new RustContext(data); RustWeather weather = new RustWeather(ctx, Setup.weather(data));
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400))) {
             Frame body = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, body);
             for (int kind = 1; kind < Satellites.KINDS.length; kind++) if (titles.isEmpty() || titles.contains("SGP4")) tles(ctx, n, kind, TimeScalesFactory.getUTC());
             for (int kind = 1; kind < Satellites.KINDS.length; kind++) if (titles.isEmpty() || titles.contains("SGP4") || titles.contains(Satellites.KINDS[kind])) tleDerivatives(ctx, titles.contains("SGP4") ? n : 20 * n, kind, TimeScalesFactory.getUTC());
-            var world = new MeanElementsParity.World(date, body, earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
-            for (String name : List.of("zonal 2", "zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "all 6x6"))
+            var world = MeanElementsParity.World.of(date, earth, planets, weather);
+            for (String name : List.of("zonal 2", "zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "NRLMSISE-00 drag", "all 6x6"))
                 if (titles.isEmpty() || Arrays.asList(titles.split(",")).contains(name)) dsst(ctx, name.equals("all 6x6") || name.contains("light") || name.contains("drag") ? Math.max(1, n / 4) : n, name, world);
         }
         if (!compared) throw new IllegalArgumentException("no title is one of " + titles);

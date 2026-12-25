@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F340
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F343
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1426,6 +1426,19 @@ alone, both share the first block, and the second one has attitudes at dates out
 
 **F334. The sign of an angle changes while a program runs.** For a rotation that is NaN, `Rotation.getAngles` with three different axes gives 0, ±90° and NaN, and takes the sign from that of a NaN. This depends on whether Java has compiled the code yet: one and the
 same rotation has +90° in the first 1,365 calls and -90° after them (the number differs between runs). So the same AEM with Euler angles, one of them NaN, is written in two ways. The port always writes +90°, as Java does without its compiler.
+
+**F341. The derivatives of osculating elements from DSST leave out how the short-period terms change with the start.** `DSSTHarvester.getStateTransitionMatrix` gives B2 + B1 and `getParametersJacobian` B3 + B4, where B2 and B3 are the
+derivatives of the mean elements at a date and B1 and B4 those of the short-period terms with respect to the mean elements at that same date and to the parameters. With respect to the elements at the start the terms change by B1 B2, and with
+respect to a parameter by B1 B3 + B4. For a satellite 1,400 km high with J2 alone, the matrix differs after a day from differences of propagated osculating elements by up to 0.14 (elements in units of the semi-major axis); B2 + B1 B2
+differs by 2e-8. At the start, where B2 is the identity, both are the same. The port gives both.
+
+**F342. Once an event has changed the state, DSST no longer updates the short-period terms.** After an event that resets the state, a `DSSTPropagator` of type OSCULATING adds the terms that were made before the event to the mean
+elements for the rest of the propagation, however long it is. A geostationary satellite with the Moon and an `ImpulseManeuver` of 0 m/s after a day is where it is without one until then, 12.9 m away from there after 2 days, 477 m after 5 and
+2,130 m after 8.
+
+**F343. An impulse that ends a resonance with the Earth's rotation stops DSST with osculating elements.** With `DSSTTesseral` and a propagation of type OSCULATING, a geostationary satellite whose velocity an `ImpulseManeuver` changes by
+50 m/s ends in an `OrekitException` "sample for interpolation is empty" (degree and order 4). With 0 m/s it goes on, and so does the propagation of type MEAN with 50 m/s. The short-period terms from before the event (F342) hold the same
+list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients.
 
 ## Wasted work (seen in the source, not timed separately)
 

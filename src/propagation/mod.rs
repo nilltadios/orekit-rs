@@ -63,7 +63,7 @@ pub struct Forces<'a> {
 
 /// Work space for one propagation, remembering the last Earth rotation and tides: the last two stages of a step share a date.
 #[derive(Default)]
-pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, seasons: Seasons, tides: TideWork,
+pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, pub(crate) seasons: Seasons, tides: TideWork,
     /// Of the tides on a body in whose frame there is no orbit.
     tides_there: TideWork,
     /// When each engine was on.

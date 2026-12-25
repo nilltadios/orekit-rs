@@ -49,7 +49,9 @@ pub trait Problem<const N: usize> {
     fn every_point(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
-    /// Called with each step that is accepted, before the output inside it.
+    /// Called with each step that is accepted, before events are looked for in it.
+    fn stepped(&mut self, _step: &mut Step<N>) {}
+    /// The same after that, before the output inside it.
     fn accepted(&mut self, _step: &mut Step<N>) {}
 }
 
@@ -299,11 +301,15 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         // where the next step starts: the end of this one, unless an event says otherwise
         let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
         let (mut stop, mut restarted, mut until) = (false, false, step.t1);
+        let lost = |Lost(t): Lost<f64>| Failure::Event(t);
+        if !started {
+            let from = (step.t0, (step.y0, Place::Start));
+            for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step: &mut step, problem: &mut problem }).map_err(lost)?; }
+        }
+        problem.stepped(&mut step);
         if !events.is_empty() {
             let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
             let mut track = Stretch { step: &mut step, problem: &mut problem };
-            let lost = |Lost(t): Lost<f64>| Failure::Event(t);
-            if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut track).map_err(lost)?; } }
             let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(lost)?;
             if let Some((action, (te, (ye, _)))) = action {
                 (t, y, until) = (te, ye, te);
@@ -347,6 +353,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
+    fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }
 
