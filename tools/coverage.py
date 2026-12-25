@@ -76,7 +76,7 @@ forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConst
   ThrustPropulsionModel=.4
 forces/empirical: AbstractParametricAcceleration=.6 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.5 TimeSpanParametricAcceleration=.4
 forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
-propagation/events: EventState AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
+propagation/events: EventState EventsLogger=.8 ExtremumAngularSeparationDetector=.8 AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
   AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
   ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8
   FilterType=.8 GroundAtNightDetector=.8 GroundFieldOfViewDetector=.8 InterSatDirectViewDetector=.8 LatitudeCrossingDetector=.8 LatitudeExtremumDetector=.8 LatitudeRangeCrossingDetector=.8
@@ -87,7 +87,7 @@ propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeode
   LatitudeValueCrossingFunction=.5 LongitudeExtremumEventFunction=.5 LongitudeValueCrossingFunction=.5 MaskedElevationEventFunction=.5 NegateEventFunction=.5 NodeEventFunction=.5
   PenumbraEventFunction=.5 PlaneCrossingFunction=.5 ShiftedEventFunction=.5 SingleDateEventFunction=.5 TimeIntervalEventFunction=.5 UmbraEventFunction=.5
 propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdaptableIntervalFactory=.3
-propagation/events/handlers: ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
+propagation/events/handlers: EventMultipleHandler=.8 RecordAndContinue=.8 ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 PolygonalFieldOfView SmoothFieldOfView=.9 EllipticalFieldOfView=.9 DoubleDihedraFieldOfView
 forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
 forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 ThirdBodyAttractionEpoch=.8 AbstractBodyAttraction=.6 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
