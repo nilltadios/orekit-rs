@@ -1,8 +1,8 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F335
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
-because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
+without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
+because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
 F30 to F38 are about satellite navigation: the port copies F30 to F37 (and marks a file as in F32 as unfinished) and avoids F38.
@@ -73,7 +73,7 @@ F264 is about corrections of measurements with parameters: the port copies it.
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
-F277 is about gravity files: the port gives the second value after the change and accepts the line.
+F277 is about gravity files: the port copies it.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
 F290 is about steps of an integration that are much too long: the port goes on where Hipparchus stops.
@@ -86,7 +86,7 @@ F320 is about attitude laws in propagations with forces: the port copies it.
 F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
-NEW-1 to NEW-3 are about gravity files: the port copies NEW-1 and NEW-2, and refuses the EGM files of NEW-1 and the files of NEW-3.
+NEW-1 to NEW-4 are about gravity files: the port copies NEW-1, NEW-2 and NEW-4, and refuses the EGM files of NEW-1 and the files of NEW-3.
 
 ## Affects results
 
@@ -477,6 +477,11 @@ C30 from 2000 to 2010, C20 is -4.8e-4 in 2004 and 0 in 2006, without a message. 
 C30 from 2000 to 2015, the file is read if the line of C30 comes first. If it comes last, `loadData` ends in a `NullPointerException` without the line or
 the file: `ICGEMFormatReader.getActive` takes the span from 2005 to 2010, which has no data yet, as it is, and only makes data for the spans that it splits. This
 happens whenever the dates of a line include all of a gap between those of the lines before.
+
+**NEW-4. A line of an ICGEM 2.0 gravity file can change the values of other coefficients, or give them values at dates for which they have none.** C20 is 1e-6 from 1981 to 2003
+and 2e-6 from 2003 to 2013. After a line that gives C30 from 1990 to 2003, C20 in 2008 is 1e-6, without a message; if the line of C30 comes first, it is 2e-6. If C20 is only given from 1981 to
+2003, the line of C30 gives C20 and C30 values for all dates after 2003, where the file has none. The cause is that of F277: a period that begins within a span and ends with it puts a copy of that span
+in the place of the next one.
 
 **F11. Monthly space weather predictions are held constant instead of interpolated.**
 `CssiSpaceWeatherData` interpolates after the "last daily predicted date", since only monthly values exist there. The

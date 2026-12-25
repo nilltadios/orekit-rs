@@ -1,5 +1,5 @@
 //! Gravity field files in the SHM format of GFZ, the GRGS format, and those of the EGM and SHA models.
-use super::{blank, index, number, wanted, words, GravityFile, Term, Varying};
+use super::{blank, index, number, wanted, words, GravityFile, Part, Spans, Varying};
 use crate::propagation::normalization::factors;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
 
@@ -46,11 +46,14 @@ impl Table {
         let factors = if plain { factors(degree, order).ok_or("coefficients of such a degree need normalization")?.into_iter().enumerate().flat_map(|(n, mut row)| { row.resize(n + 1, 1.0); row }).collect() }
             else { vec![1.0; values.len()] };
         for (cs, f) in values.iter_mut().zip(&factors) { *cs = cs.map(|c| c * (1.0 / f)); }
-        let mut varying = Vec::new();
-        for (i, drift) in drifts.into_iter().enumerate().filter(|(_, d)| !d[0].is_nan()) {
-            let base = std::mem::replace(&mut values[i], [0.0; 2]);
-            let term = |cs, reference| vec![Term { cs, reference, span: None, rate: 0.0 }];
-            varying.push((i, Varying { base: term(base, reference), trend: term(drift.map(|d| d * (1.0 / JULIAN_YEAR / factors[i])), None), ..Varying::default() }));
+        let mut varying = Varying::default();
+        if !drifts.is_empty() {
+            let reference = reference.ok_or("drifts need a date of reference")?;
+            varying = Varying { spans: Some(Spans::new(Some(0))), containers: vec![vec![None; values.len()]], parts: Vec::new() };
+            for (i, drift) in drifts.into_iter().enumerate().filter(|(_, d)| !d[0].is_nan()) {
+                varying.containers[0][i] = Some(varying.parts.len());
+                varying.parts.push(Part { trend: drift.map(|d| d * (1.0 / JULIAN_YEAR / factors[i])), ..Part::new(std::mem::replace(&mut values[i], [0.0; 2]), reference) });
+            }
         }
         Ok(GravityFile { mu, radius, degree, order, constant: values, varying })
     }
