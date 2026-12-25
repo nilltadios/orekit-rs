@@ -594,7 +594,8 @@ public final class EphemerisFileParity {
                 }
             }
             default -> {
-                if (chance(3)) lines.removeIf(l -> l.startsWith("COVARIANCE_") && chance(2));
+                if (lines.getFirst().startsWith("<?xml")) lines.removeIf(l -> l.matches(" *<C[XYZ]_.*") && chance(20));
+                else if (chance(3)) lines.removeIf(l -> l.startsWith("COVARIANCE_") && chance(2));
                 else lines.add(at, pick("META_START", "META_STOP", "COVARIANCE_START", "COVARIANCE_STOP", "COMMENT here", ""));
             }
         }
