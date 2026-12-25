@@ -4323,6 +4323,7 @@ try MessageTimes $t "Some(counter.start + (1.0 + counter.drift) * date.since(ori
 try MessageTimes $t "if seconds.is_nan()" "if false && seconds.is_nan()"
 t=src/ccsds/block.rs
 try MessageTimes $t "origin: times.mission, counter" "origin: None, counter"
+try MessageTimes src/ccsds/aem.rs "(self.layout, self.clock) = (None, None);" "self.layout = None;"
 t=src/ccsds/ocm.rs
 try MessageTimes $t 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN) - 1.0' 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN)'
 try MessageTimes $t "Field::Offset => out.push_shown(epoch)" "Field::Offset => out.push_date(epoch)"
