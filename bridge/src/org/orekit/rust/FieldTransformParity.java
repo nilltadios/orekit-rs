@@ -230,7 +230,8 @@ public final class FieldTransformParity {
         List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("changes", "interpolation", "generators");
         FieldTransformParity p = new FieldTransformParity();
         for (FieldKind<?> kind : FieldOrbitParity.kinds()) {
-            if (parts.contains("changes")) p.compareChanges(kind, n);
+            // in turn, for the sake of memory
+            if (parts.contains("changes")) for (int left = n; left > 0; left -= 4000) p.compareChanges(kind, Math.min(left, 4000));
             if (parts.contains("interpolation")) p.compareInterpolations(kind, n / 10);
             if (parts.contains("generators")) p.compareGenerators(kind, n / 10);
         }

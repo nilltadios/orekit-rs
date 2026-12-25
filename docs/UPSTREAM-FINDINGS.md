@@ -85,6 +85,7 @@ F310 to F319 are about orbit determination of several satellites, and with sever
 F320 is about attitude laws in propagations with forces: the port copies it.
 F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
+NEW-1 to NEW-3 are about frames and searches with derivatives: the port copies them.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
 F337 to F340 are about gravity files: the port copies F337, F338 and F340, and refuses the EGM files of F337 and the files of F339.
 
@@ -877,7 +878,19 @@ altitude of 20000 km, has 73.7 TECU with `NeQuickItu` instead of 10.7, and 48.1 
 **F309. NeQuick takes the ionosphere above the equator for a satellite straight above a receiver exactly at a pole.** `Ray` and `FieldRay` then use the zenith angle, 0, as the latitude of the point closest to the centre of the Earth, and `Segment` has all
 points of the ray there. At latitude 90 degrees, `NeQuickItu` gives 44.6 TECU and `NeQuickGalileo` 18.5; at 89.9999999 degrees these are 8.6 and 6.6 (at the south pole 44.6 and 18.5 instead of 12.7 and 5.0). The port copies this.
 
+**NEW-1. `FieldTransform.interpolate` loses the derivatives of the dates of its samples.** For a frame that moves at 10 m/s, sampled at dates whose derivative by a parameter is 1, the derivative of the interpolated translation by this parameter is 0;
+`TimeStampedFieldPVCoordinatesHermiteInterpolator` gives -10 m for the same samples. The method passes on `getDate()`, the date without derivatives, instead of `getFieldDate()`. The samples of `InterpolatingTransformProvider` have dates without
+derivatives, so Orekit's own frames are not affected. The port copies this.
+
+**NEW-3. `FieldBracketingNthOrderBrentSolver` of Hipparchus stops too early for a relative accuracy.** For the root of atan(x - 2) between 0.001 and 1e6 and a relative accuracy of 1e-6 it gives 1.98799; `BracketingNthOrderBrentSolver` gives 1.99999999.
+The sizes of the two ends, `absXA` and `absXB`, are computed before the loop and never again, so the accuracy is relative to the first interval and not to the present one. The port copies this. The Lagrange points of `L1TransformProvider` and
+`L2TransformProvider` are looked for with 1e-14 in an interval of their own size, where it changes nothing that matters.
+
 ## Small or internal
+
+**NEW-2. The sign of a zero decides about local orbital frames for `Binary64`.** `LOF.transformFromInertial` takes an acceleration of zero for unknown, but one of (-0.0, 0, 0) for known, because `Binary64.equals` compares bits: the axes of a satellite whose radial
+velocity is 500 m/s then have a rotation acceleration of -1.5e-7 rad/s² instead of 0. For a satellite that stays at (-0.0, 0, 7000 km), `ENU` and `NED` have axes (`rotationFromInertial`), but `transformFromInertial` ends in an exception, "cannot normalize a zero
+norm vector": at (0, 0, 7000 km) both work. `PVCoordinates` and `Gradient` do not see the sign. The port copies this, with no result in place of the exception.
 
 **F306. NeQuick has no derivatives for satellites right above the receiver.** The content is right, but its derivatives with respect to the place of the satellite are all NaN, with `NeQuickItu` and `NeQuickGalileo`: `FieldRay` takes the square root of
 zero. An orbit determination with such a ranging measurement and an ionospheric correction gets NaN. The port copies this.

@@ -4445,6 +4445,36 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Frames at dates with derivatives. */
+    static void fieldFrames() {
+        // a shift by 10 m/s, sampled every 10 s at dates that come later by a parameter
+        GradientField one = GradientField.getField(1);
+        FieldAbsoluteDate<Gradient> start = new FieldAbsoluteDate<>(one, AbsoluteDate.J2000_EPOCH).shiftedBy(Gradient.variable(1, 0, 0.0)), wanted = new FieldAbsoluteDate<>(one, AbsoluteDate.J2000_EPOCH.shiftedBy(15.0));
+        List<FieldTransform<Gradient>> samples = new ArrayList<>();
+        for (int k = 0; k < 4; k++) samples.add(new FieldTransform<>(start.shiftedBy(10.0 * k), new FieldVector3D<>(one, new Vector3D(100.0 * k, 0, 0)), new FieldVector3D<>(one, new Vector3D(10, 0, 0))));
+        List<TimeStampedFieldPVCoordinates<Gradient>> places = samples.stream().map(t -> new TimeStampedFieldPVCoordinates<>(t.getFieldDate(), t.getCartesian())).toList();
+        System.out.println("NEW-1 a shift by 10 m/s from samples whose dates come later by a parameter, derivative by it: with FieldTransform.interpolate "
+            + FieldTransform.interpolate(wanted, CartesianDerivativesFilter.USE_PV, AngularDerivativesFilter.USE_R, samples).getTranslation().getX().getPartialDerivative(0) + ", with TimeStampedFieldPVCoordinatesHermiteInterpolator "
+            + new TimeStampedFieldPVCoordinatesHermiteInterpolator<Gradient>(4, CartesianDerivativesFilter.USE_PV).interpolate(wanted, places).getPosition().getX().getPartialDerivative(0));
+        // zeros with a sign in the motion of a satellite
+        Binary64Field real = Binary64Field.getInstance();
+        for (double zero : new double[] {0.0, -0.0}) {
+            FieldVector3D<Binary64> still = new FieldVector3D<>(new Binary64(zero), new Binary64(0.0), new Binary64(0.0));
+            FieldPVCoordinates<Binary64> climbing = new FieldPVCoordinates<>(new FieldVector3D<>(real, new Vector3D(7e6, 0, 0)), new FieldVector3D<>(real, new Vector3D(500, 7500, 0)), still);
+            System.out.println("NEW-2 QSW axes of a satellite with an acceleration of (" + zero + ", 0, 0): rotation acceleration " + LOFType.QSW.transformFromInertial(FieldAbsoluteDate.getJ2000Epoch(real), climbing).getRotationAcceleration().toVector3D().getZ());
+            FieldPVCoordinates<Binary64> above = new FieldPVCoordinates<>(new FieldVector3D<>(new Binary64(zero), new Binary64(0.0), new Binary64(7e6)), new FieldVector3D<>(real, Vector3D.ZERO), new FieldVector3D<>(real, Vector3D.MINUS_K));
+            String axes = "defined, ", change;
+            try { LOFType.ENU.rotationFromInertial(real, above); } catch (MathRuntimeException e) { axes = e.getMessage() + ", "; }
+            try { LOFType.ENU.transformFromInertial(FieldAbsoluteDate.getJ2000Epoch(real), above); change = "defined"; } catch (MathRuntimeException e) { change = e.getMessage(); }
+            System.out.println("NEW-2 ENU axes at (" + zero + ", 0, 7000 km): rotationFromInertial " + axes + "transformFromInertial " + change);
+        }
+        // a root at 2 between 0.001 and a million
+        double plain = new BracketingNthOrderBrentSolver(1e-6, 1e-15, 1e-30, 5).solve(1000, x -> Math.atan(x - 2), 1e-3, 1e6, org.hipparchus.analysis.solvers.AllowedSolution.ANY_SIDE);
+        Binary64 field = new org.hipparchus.analysis.solvers.FieldBracketingNthOrderBrentSolver<>(new Binary64(1e-6), new Binary64(1e-15), new Binary64(1e-30), 5)
+            .solve(1000, x -> x.subtract(2).atan(), new Binary64(1e-3), new Binary64(1e6), org.hipparchus.analysis.solvers.AllowedSolution.ANY_SIDE);
+        System.out.println("NEW-3 root of atan(x - 2) between 0.001 and 1e6 with a relative accuracy of 1e-6: " + plain + ", with derivatives " + field.getReal());
+    }
+
     /** What the factories, builders and orbit determination make of the message of a GPS satellite. */
     static void navigationFactories() {
         Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
@@ -4777,6 +4807,7 @@ public final class UpstreamFindings {
         receiverAntennas();
         treeOfFrames();
         fieldDates();
+        fieldFrames();
         fieldOrbits();
         framesOfMessages();
         clockOfASatellite();

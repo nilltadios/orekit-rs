@@ -62,6 +62,9 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
   velocities and whole places go through transforms of different detail there, as in Orekit, and so end on other digits: do not take one from the other. `Orbit.getVelocity(date, frame)` is left out, because Orekit changes the frame at the date of the orbit (F293).
 - What a frame hangs on is a `Route` (`src/frames/tree/field.rs`): the origin of a frame or an orbit without derivatives (`FieldOrbit::fixed`, kept for each `FieldTree`). Local orbital axes are in `src/lof/field.rs`; an acceleration that is zero counts as unknown only if its derivatives are
   zero too. `Tree::standing` is `TopocentricFrame` with the digits that Orekit has at dates with derivatives, `Tree::station` the same for plain dates.
+- Points above the ground are `FieldGeodetic<T>` (`src/ellipsoid/field.rs`), and the functions of `Ellipsoid` and `Triaxial` for them begin with `field_`. They work in the frame of the ellipsoid, or take the change to it. Give that change for a frame that is the
+  one of the ellipsoid only where Orekit applies it: at dates without derivatives, and never for `transform(point, frame, date)`. `Ellipsoid::field_station` takes a point with derivatives, `FieldTree::tracking` and `range_rate` a station of the tree.
+- `equals` and `isZero` of Orekit's numbers see the sign of a zero only for `Binary64`, and for what has a `Binary64` inside (NEW-2). `is_zero` does not; `are_zero` in `src/lof/field.rs` does.
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 
