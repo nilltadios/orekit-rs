@@ -51,7 +51,7 @@ fn motion(c: &mut Reader) -> Option<Motion> {
 }
 
 /// 0 one of `ffi::attitudes` with the body it points at, 1 a table, 2 several laws one after the other, 3 without torque, 4 another one of these that turns about an axis.
-fn law(c: &mut Reader, ellipsoid: Ellipsoid, depth: u32) -> Option<Law> {
+pub(super) fn law(c: &mut Reader, ellipsoid: Ellipsoid, depth: u32) -> Option<Law> {
     if depth == 0 { return None; }
     Some(match c.int()? {
         0 => attitudes::Law::read(c, ellipsoid)?.law(*Body::ALL.get(size(c)?)?)?,

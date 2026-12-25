@@ -37,6 +37,12 @@ public final class RustAlmanacs {
         } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
+    /** An almanac as src/ffi/propagator.rs reads it. */
+    static long[] code(GLONASSAlmanac a) {
+        DateComponents day = day(a);
+        return RustEvents.code(day.getYear(), day.getMonth(), day.getDay(), a.getTime(), a.getLambda(), a.getDeltaI(), a.getPa(), a.getE(), a.getDeltaT(), a.getDeltaTDot());
+    }
+
     /** The day of an almanac, which Orekit gives only as part of the date, in Moscow. */
     private static DateComponents day(GLONASSAlmanac a) {
         return a.getDate().getComponents(TimeScalesFactory.getGLONASS()).getDate();

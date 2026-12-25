@@ -13,7 +13,7 @@ const MEAN_INCLINATION: f64 = 64.8;
 const MEAN_PERIOD: f64 = 40544.0;
 const J2: f64 = 1.08262575e-3;
 const RADIUS: f64 = 6378136.0;
-const MU: f64 = 3.986004418e14;
+pub(crate) const MU: f64 = 3.986004418e14;
 /// As the interface document gives it.
 #[allow(clippy::approx_constant)]
 const ICD_PI: f64 = 3.14159265358979;

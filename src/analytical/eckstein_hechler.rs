@@ -1,9 +1,10 @@
 //! Eckstein-Hechler model: zonal terms to degree 6, for nearly circular orbits away from the equator and the critical
 //! inclination. Velocity is the derivative of position.
-use super::dual::Dual;
+use super::dual::{motion, Dual, Flow};
 use super::{inclination_vector, mean_elements, true_to_eccentric, Model, Rejected, Search, Zonal};
 use crate::math::fast::{atan, atan2, sin_cos};
 use crate::math::lanes::{Lanes, Mask};
+use crate::math::second::Second;
 use crate::orbits::Anomaly;
 use crate::time::Epoch;
 use std::f64::consts::PI;
@@ -190,22 +191,22 @@ impl EcksteinHechler {
     pub fn mean(&self) -> Circular { self.mean }
 
     /// Osculating elements `dt` seconds after the start.
-    pub fn osculating(&self, dt: f64) -> Circular { Circular::new(self.elements(Lanes([dt])).map(|x| x.v.0[0]), Anomaly::Mean) }
+    pub fn osculating(&self, dt: f64) -> Circular { Circular::new(self.elements::<Dual<1>, 1>(Lanes([dt])).map(|x| x.v.0[0]), Anomaly::Mean) }
 
     /// Osculating a, ex, ey, i, node and mean latitude argument.
     #[inline(always)]
-    fn elements<const W: usize>(&self, dt: Lanes<W>) -> [Dual<W>; 6] {
+    fn elements<T: Flow<W>, const W: usize>(&self, dt: Lanes<W>) -> [T; 6] {
         let Self { mean, n, eps1, eps2, .. } = *self;
-        let turn = Dual::new(dt * n, n);
+        let turn = T::new(dt * n, n);
         let (sx, cx) = (turn * self.perigee_rate).sin_cos();
         let exm = cx * mean.ex + sx * (eps2 - (1.0 - eps1) * mean.ey);
         let eym = sx * ((1.0 + eps1) * mean.ex) + cx * (mean.ey - eps2) + eps2;
-        let angle = |start: f64, rate: f64| Dual::new((start + rate * turn.v).normalize_angle(PI), rate * n);
+        let angle = |start: f64, rate: f64| T::new((start + rate * turn.value()).normalize_angle(PI), rate * n);
         let node = angle(mean.node, self.node_rate);
         let latitude = angle(self.mean_latitude, self.latitude_rate);
 
         let (s1, c1) = latitude.sin_cos();
-        let next = |(s, c): (Dual<W>, Dual<W>)| (c * s1 + s * c1, c * c1 - s * s1);
+        let next = |(s, c): (T, T)| (c * s1 + s * c1, c * c1 - s * s1);
         let (s2, c2) = next((s1, c1));
         let (s3, c3) = next((s2, c2));
         let (s4, c4) = next((s3, c3));
@@ -217,7 +218,7 @@ impl EcksteinHechler {
         let (xc3, xs3, yc3, ys3) = (exm * c3, exm * s3, eym * c3, eym * s3);
         let (xc4, xs4, yc4, ys4) = (exm * c4, exm * s4, eym * c4, eym * s4);
         let sum3 = xc3 + ys3;
-        let sum = |x: [Dual<W>; 5], k: [f64; 5]| x[0] * k[0] + x[1] * k[1] + x[2] * k[2] + x[3] * k[3] + x[4] * k[4];
+        let sum = |x: [T; 5], k: [f64; 5]| x[0] * k[0] + x[1] * k[1] + x[2] * k[2] + x[3] * k[3] + x[4] * k[4];
 
         let k = self.a;
         let a = xc1 * k[0] + ys1 * k[1] + s1 * k[2] + c2 * k[3] + sum3 * k[4] + s3 * k[5] + c4 * k[6] + s5 * k[7] + c6 * k[8];
@@ -230,14 +231,10 @@ impl EcksteinHechler {
             sum([xs1, yc1, s2, xs3 - yc3, ql], self.latitude) + latitude,
         ]
     }
-}
-
-impl Model for EcksteinHechler {
-    fn start(&self) -> Epoch { self.start }
 
     #[inline(always)]
-    fn states<const W: usize>(&self, dt: Lanes<W>) -> [[f64; 6]; W] {
-        let [a, ex, ey, i, node, latitude] = self.elements(dt);
+    fn position<T: Flow<W>, const W: usize>(&self, dt: Lanes<W>) -> [T; 3] {
+        let [a, ex, ey, i, node, latitude]: [T; 6] = self.elements(dt);
         let ((so, co), (si, ci)) = (node.sin_cos(), i.sin_cos());
         let (s, c) = eccentric_sin_cos(latitude, ex, ey);
         let (ex2, ey2, exy) = (ex.square(), ey.square(), ex * ey);
@@ -245,29 +242,40 @@ impl Model for EcksteinHechler {
         let (bx2, by2, bxy) = (beta * ex2, beta * ey2, beta * exy);
         let x = a * (bxy * s - (ex + (by2 - 1.0) * c));
         let y = a * (bxy * c - (ey + (bx2 - 1.0) * s));
-        let p = [x * co - y * (ci * so), x * so + y * (ci * co), y * si];
+        [x * co - y * (ci * so), x * so + y * (ci * co), y * si]
+    }
+
+    /// Position, velocity and acceleration some seconds after the start; NaN where the model leaves its range.
+    pub(crate) fn motion(&self, dt: f64) -> crate::attitude::State { motion(self.position::<Second, 1>(Lanes([dt]))) }
+}
+
+impl Model for EcksteinHechler {
+    fn start(&self) -> Epoch { self.start }
+
+    #[inline(always)]
+    fn states<const W: usize>(&self, dt: Lanes<W>) -> [[f64; 6]; W] {
+        let p: [Dual<W>; 3] = self.position(dt);
         std::array::from_fn(|i| [p[0].v.0[i], p[1].v.0[i], p[2].v.0[i], p[0].d.0[i], p[1].d.0[i], p[2].d.0[i]])
     }
 }
 
 /// Sine and cosine of the eccentric latitude argument.
 #[inline(always)]
-fn eccentric_sin_cos<const W: usize>(mean: Dual<W>, ex: Dual<W>, ey: Dual<W>) -> (Dual<W>, Dual<W>) {
-    let mut above = Dual::constant(0.0);
+fn eccentric_sin_cos<T: Flow<W>, const W: usize>(mean: T, ex: T, ey: T) -> (T, T) {
+    let mut above = T::constant(0.0);
     let (mut s, mut c) = mean.sin_cos();
     let mut running = Mask::<W>::all_set();
     for _ in 0..50 {
         let f2 = ex * s - ey * c;
-        let f1 = Dual::constant(1.0) - ex * c - ey * s;
+        let f1 = T::constant(1.0) - ex * c - ey * s;
         let f0 = above - f2;
         let f12 = f1 * 2.0;
         let shift = f0 * f12 / (f1 * f12 - f0 * f2);
         above = above - shift;
         let (s_next, c_next) = (mean + above).sin_cos();
         // finished dates keep their result while others go on
-        let pick = |new: Dual<W>, old: Dual<W>| Dual { v: running.pick(new.v, old.v), d: running.pick(new.d, old.d) };
-        (s, c) = (pick(s_next, s), pick(c_next, c));
-        running = running & shift.v.abs().gt(Lanes::splat(1.0e-12));
+        (s, c) = (T::pick(running, s_next, s), T::pick(running, c_next, c));
+        running = running & shift.value().abs().gt(Lanes::splat(1.0e-12));
         if !running.any() { break; }
     }
     (s, c)

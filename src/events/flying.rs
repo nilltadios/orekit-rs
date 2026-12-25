@@ -3,7 +3,7 @@
 use super::live::Live;
 use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector, Found};
-use crate::analytical::flight::{Flight, State};
+use crate::analytical::flight::{ToInertial, Flight, State};
 use crate::attitude::Attitude;
 use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
@@ -64,11 +64,11 @@ impl<'a> Course<'a> {
     fn instant(&mut self, date: Epoch) -> usize {
         if let Some(k) = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date)) { return k; }
         let (sky, scene) = (Sky::new(date), self.scene);
-        let place = self.flight.place(date, &mut self.cursor, &|frame| if frame == Inertial::Gcrf { sky.itrf(scene).inverse() } else { frame.from_earth(scene.earth, date) });
+        let place = self.flight.place(date, &mut self.cursor, ToInertial::Moving(&|frame| if frame == Inertial::Gcrf { sky.itrf(scene).inverse() } else { frame.from_earth(scene.earth, date) }));
         let (state, facing) = place.map_or((None, None), |p| (Some(p.state), p.facing));
         if state.is_none() && self.broken.get().is_none() { self.broken.set(Some(date)); }
         let k = self.oldest;
-        (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing, sky }), self.rough.map(|_| Sky::new(date)));
+        (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing: facing.map(|o| (o.position, o.velocity)), sky }), self.rough.map(|_| Sky::new(date)));
         self.oldest = (k + 1) % self.recent.len();
         // Orekit computes the attitude of every state, even if no event needs one
         let view = self.look(k, false);

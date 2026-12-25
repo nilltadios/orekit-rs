@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of the one interface of all propagators, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -5578,5 +5578,46 @@ try Generation $m "{ *v += error; }" "{ *v -= error; }"
 try Generation $m "turns.sort_by_key(|t| t.0);" ""
 try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
 try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
+m=src/propagator/common.rs
+CASES=1200
+try Propagator $m "self.start = Some(state.date);" ""
+try Propagator $m "self.initial.clone().map(|s| self.complete(s))" "self.initial.clone()"
+try Propagator $m "        self.kept.clear();" ""
+try Propagator $m "filter(|s| !s.position.x.is_nan())" "filter(|_| true)"
+try Propagator $m "path: &there })?, Tree::GCRF, frame, now)" "path: &there })?, Tree::GCRF, Tree::GCRF, now)"
+m=src/propagator/formula.rs
+try Propagator $m "if EVER.contains(&start) { return Err(Error::Infinite); }" ""
+try Propagator $m "        self.common.begin();" ""
+try Propagator $m "self.last[0] = start;" "if self.last[0] == EVER[0] { self.last[0] = start; }"
+try Propagator $m "        let first = self.state(start)?;" "        let first = self.state(target)?;"
+try Propagator $m "        self.last[1] = end.date;" ""
+try Propagator $m "        self.common.start = Some(end.date);" ""
+try Propagator $m "if end.position().x.is_nan() {" "if false {"
+try Propagator $m "own: self.common.anew(self.initial()), last: EVER" "own: self.common.clone(), last: EVER"
+try Propagator $m "last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))" "last: EVER, span: [a, b] }))"
+try Propagator $m "        std::mem::swap(&mut self.of.last, &mut self.last);
+        let done" "        let done"
+try Propagator $m "        self.own.set(state.clone());" ""
+try Propagator $m "        self.of.reset(state)" "        Ok(())"
+try Propagator $m "Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) | Theory::Tle(_), _) => Adopted::Given" "Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_), _) => Adopted::Given"
+try Propagator $m "(_, Err(_)) => Adopted::Former," "(_, Err(_)) => Adopted::Given,"
+try Propagator $m "(Theory::Kepler(_), _) => Adopted::Fitted," "(Theory::Kepler(_), _) => Adopted::Given,"
+try Propagator $m "            _ => Adopted::Own," "            _ => Adopted::Given,"
+try Propagator $m "?.path, mass_rate: 0.0, ..given.clone() }" "?.path, ..given.clone() }"
+try Propagator $m "Path::Orbit(o) => Path::Orbit(o.shifted(0.0)" "Path::Orbit(o) => Path::Orbit(Some(o)"
+try Propagator $m "self.formula.weigh(former.mass);" "let _ = former;"
+try Propagator $m "ToInertial::Whole(&to_inertial)" "ToInertial::Moving(&|_| to_inertial().spin)"
+try Propagator $m "let [ax, ay, az] = message.state[2];" "let [ax, ay, az] = [0.0; 3];"
+m=src/propagator/state.rs
+try Propagator $m "o.position_alone()" "o.position"
+try Propagator $m "self.0.retain(|n| n.0 != name);" ""
+try Propagator src/propagator.rs "self.run(start, target, along)" "self.run(self.initial().map_or(start, |s| s.date), target, along)"
+try Propagator src/geodetic.rs "Second { v: normalize_angle(longitude.v, 0.0), ..longitude }" "longitude"
+m=src/attitude/law.rs
+try Propagator $m "axes.acceleration = axes.rate; }" "}"
+try Propagator $m ".filter(|m| !m.rotation.q0.is_nan())?" "?"
+try Propagator src/analytical/brouwer_lyddane.rs "+ 2.0 * dt_m2.0[0]" "+ dt_m2.0[0]"
+try Propagator src/analytical/brouwer_lyddane.rs "self.rates[2] * self.n0" "self.rates[1] * self.n0"
 unset CASES
 exit $missed

@@ -6,6 +6,8 @@ use crate::math::second::Second;
 use crate::math::Vector3;
 use crate::time::Epoch;
 
+/// The central attraction (m^3/s^2) of Orekit's orbits of these satellites, that of WGS84.
+pub(crate) const MU: f64 = 3.986004418e14;
 const SYNCHRONOUS_RADIUS_KM: f64 = 42164.57;
 /// Half a degree in radians, rounded as in the definition of the elements.
 const HALF_DEGREE: f64 = 0.0087266462;

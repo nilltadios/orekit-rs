@@ -56,7 +56,25 @@ public final class GuidanceParity {
     private static Both of(String name, Law rust, AttitudeProvider java) { return new Both(name, Provider.of(rust), java); }
 
     /** A law that has an attitude at any date. */
-    static Both law(SplittableRandom r, AbsoluteDate start, double length) {
+    static Both law(SplittableRandom r, AbsoluteDate start, double length) { return law(r, start, length, GCRF); }
+
+    /** Orekit's law for this frame, which sees the satellite there, asked for another one. */
+    private static AttitudeProvider in(Frame inside, Frame frame, AttitudeProvider law) {
+        if (frame == inside) return law;
+        return new AttitudeProvider() {
+            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) {
+                PVCoordinatesProvider there = (when, to) -> {
+                    var s = p.getPVCoordinates(when, inside);
+                    return to == inside ? s : inside.getTransformTo(to, when).transformPVCoordinates(s);
+                };
+                return law.getAttitude(there, d, inside).withReferenceFrame(f);
+            }
+            @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, inside).withReferenceFrame(f); }
+        };
+    }
+
+    /** The same relative to another inertial frame. Laws that look at the Earth do that in GCRF in any case. */
+    static Both law(SplittableRandom r, AbsoluteDate start, double length, Frame frame) {
         OneAxisEllipsoid earth = ForceParity.earth;
         AbsoluteDate date = start.shiftedBy(uniform(r, -0.5, 1.5) * length);
         int target = r.nextInt(3);
@@ -64,32 +82,32 @@ public final class GuidanceParity {
         var at = List.of(RustAttitudes.Target.point(ground), RustAttitudes.Target.CENTRE, RustAttitudes.Target.NADIR).get(target);
         var pointing = target == 0 ? new TargetPointing(GCRF, earth.getBodyFrame(), ground) : target == 1 ? new BodyCenterPointing(GCRF, earth) : new NadirPointing(GCRF, earth);
         LOFType type = LOFType.values()[r.nextInt(LOFType.values().length)];
-        LofOffset local = ManeuverParity.local(type, r);
+        LofOffset local = ManeuverParity.local(type, r, frame);
         switch (r.nextInt(10)) {
-            case 0: { Rotation q = AttitudeParity.rotation(r); return of("fixed", Law.fixed(q), new FrameAlignedProvider(q, GCRF)); }
+            case 0: { Rotation q = AttitudeParity.rotation(r); return of("fixed", Law.fixed(q), new FrameAlignedProvider(q, frame)); }
             case 1: {
                 var m = new AngularCoordinates(AttitudeParity.rotation(r), AttitudeParity.vector(r).scalarMultiply(1e-2), r.nextBoolean() ? Vector3D.ZERO : AttitudeParity.vector(r).scalarMultiply(1e-7));
-                return of("constant rate", Law.fixedRate(date, m), new FixedRate(new Attitude(date, GCRF, m)));
+                return of("constant rate", Law.fixedRate(date, m), new FixedRate(new Attitude(date, frame, m)));
             }
             case 2: {
                 Vector3D axis = AttitudeParity.vector(r);
                 double rate = uniform(r, -0.1, 0.1);
-                if (r.nextBoolean()) return new Both("spinning towards " + target, Provider.spinning(Provider.of(Law.compensated(at)), date, axis, rate), new SpinStabilized(new YawCompensation(GCRF, pointing), date, axis, rate));
+                if (r.nextBoolean()) return new Both("spinning towards " + target, Provider.spinning(Provider.of(Law.compensated(at)), date, axis, rate), new SpinStabilized(in(GCRF, frame, new YawCompensation(GCRF, pointing)), date, axis, rate));
                 return of("spinning", Law.spinning(Law.local(type, local.getOffset()), date, axis, rate), new SpinStabilized(local, date, axis, rate));
             }
-            case 3: return of("towards " + target, Law.towards(at), pointing);
-            case 4: return of("yaw compensation " + target, Law.compensated(at), new YawCompensation(GCRF, pointing));
-            case 5: { Vector3D phasing = r.nextBoolean() ? Vector3D.PLUS_I : new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()); return of("yaw steering " + target, Law.steered(at, phasing), new YawSteering(GCRF, pointing, ForceParity.sun, phasing)); }
+            case 3: return of("towards " + target, Law.towards(at), in(GCRF, frame, pointing));
+            case 4: return of("yaw compensation " + target, Law.compensated(at), in(GCRF, frame, new YawCompensation(GCRF, pointing)));
+            case 5: { Vector3D phasing = r.nextBoolean() ? Vector3D.PLUS_I : new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()); return of("yaw steering " + target, Law.steered(at, phasing), in(GCRF, frame, new YawSteering(GCRF, pointing, ForceParity.sun, phasing))); }
             case 6: {
                 Vector3D sky = AttitudeParity.vector(r), axis = AttitudeParity.vector(r), phasing = axis.orthogonal();
                 boolean moon = r.nextBoolean();
-                return new Both("towards a body", Provider.of(Law.celestial(sky, axis, phasing), moon ? RustEphemeris.Body.MOON : RustEphemeris.Body.SUN), new CelestialBodyPointed(GCRF, moon ? ForceParity.moon : ForceParity.sun, sky, axis, phasing));
+                return new Both("towards a body", Provider.of(Law.celestial(sky, axis, phasing), moon ? RustEphemeris.Body.MOON : RustEphemeris.Body.SUN), new CelestialBodyPointed(frame, moon ? ForceParity.moon : ForceParity.sun, sky, axis, phasing));
             }
             case 7: {
                 PredefinedTarget[] all = PredefinedTarget.values();
                 int i = r.nextInt(all.length), j = (i + r.nextInt(1, all.length)) % all.length;
                 Vector3D first = AttitudeParity.vector(r), second = first.orthogonal();
-                return of("aligned " + all[i] + " " + all[j], Law.aligned(first, all[i], second, all[j]), new AlignedAndConstrained(first, all[i], second, all[j], GCRF, ForceParity.sun, earth));
+                return of("aligned " + all[i] + " " + all[j], Law.aligned(first, all[i], second, all[j]), in(GCRF, frame, new AlignedAndConstrained(first, all[i], second, all[j], GCRF, ForceParity.sun, earth)));
             }
             default: return of("local " + type, Law.local(type, local.getOffset()), local);
         }

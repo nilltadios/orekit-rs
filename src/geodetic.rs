@@ -111,7 +111,7 @@ fn iterate<T: Timed>(a: f64, e2: f64, g: f64, r: T, z: T, high: bool) -> (T, T) 
 /// The point of the ellipsoid below an Earth-fixed position.
 pub(crate) fn below(earth: &Ellipsoid, p: Vector3) -> Vector3 {
     let p = dual(p, Vector3::ZERO);
-    let ((sp, cp), (sl, cl)) = (sin_cos(latitude(earth, p).v), sin_cos(p[1].atan2(p[0]).v));
+    let ((sp, cp), (sl, cl)) = (sin_cos(latitude(earth, p).v), sin_cos(normalize_angle(p[1].atan2(p[0]).v, 0.0)));
     let (e2, g) = (earth.flattening * (2.0 - earth.flattening), 1.0 - earth.flattening);
     let n = 1.0 / (-(sp * sp * e2 - 1.0)).sqrt() * earth.radius;
     let r = (n + 0.0) * cp;
@@ -120,7 +120,13 @@ pub(crate) fn below(earth: &Ellipsoid, p: Vector3) -> Vector3 {
 
 /// The same with its derivatives, for a position that has them.
 pub(crate) fn moving_below(earth: &Ellipsoid, p: [Second; 3]) -> [Second; 3] {
-    position(earth, [latitude(earth, p), p[1].atan2(p[0]), Second::ZERO])
+    position(earth, [latitude(earth, p), longitude(p), Second::ZERO])
+}
+
+/// Geodetic longitude of an Earth-fixed position, below pi.
+pub(crate) fn longitude([x, y, _]: [Second; 3]) -> Second {
+    let longitude = y.atan2(x);
+    Second { v: normalize_angle(longitude.v, 0.0), ..longitude }
 }
 
 /// Earth-fixed position of geodetic coordinates.

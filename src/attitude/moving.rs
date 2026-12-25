@@ -251,7 +251,7 @@ impl Direction {
         let q = earth_quaternion(earth);
         let ground = |axis: fn(Second, Second, Second, Second) -> [Second; 3]| {
             let p = apply(q, s.numbers());
-            let ((sp, cp), (sl, cl)) = (geodetic::latitude(ellipsoid, p).sin_cos(), p[1].atan2(p[0]).sin_cos());
+            let ((sp, cp), (sl, cl)) = (geodetic::latitude(ellipsoid, p).sin_cos(), geodetic::longitude(p).sin_cos());
             apply(revert(q), axis(sp, cp, sl, cl))
         };
         match self {

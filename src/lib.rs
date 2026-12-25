@@ -42,6 +42,7 @@ pub mod orbex;
 pub mod orbits;
 pub mod passes;
 pub mod propagation;
+pub mod propagator;
 pub mod random;
 pub mod refraction;
 pub mod relative;

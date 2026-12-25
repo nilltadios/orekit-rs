@@ -6,7 +6,7 @@ mod matrices;
 use self::effects::SmallEffect;
 use super::partials::Start;
 use super::{BrouwerLyddane, Circular, EcksteinHechler, Model, Rejected, Zonal};
-use crate::frames::{Earth, Spin};
+use crate::frames::{Earth, FullTransform, Spin};
 use crate::gnss::partials::Inertial;
 use crate::gnss::refit::Orbiting;
 use crate::math::fast::normalize_angle;
@@ -82,8 +82,12 @@ pub struct Flight {
     pub start: Epoch,
 }
 
-/// A state, and the position and velocity that the attitude follows if they are others.
-pub(crate) struct Placed { pub state: State, pub facing: Option<(Vector3, Vector3)> }
+/// The way from the Earth-fixed frame, which only navigation satellites need: for position and velocity, or with the acceleration as well, which Orekit's orbits have.
+#[derive(Clone, Copy)]
+pub(crate) enum ToInertial<'x> { Moving(&'x dyn Fn(Inertial) -> Spin), Whole(&'x dyn Fn() -> FullTransform) }
+
+/// A state, and the orbit that the attitude follows if it is another.
+pub(crate) struct Placed { pub state: State, pub facing: Option<Orbit> }
 
 impl Flight {
     /// From an osculating orbit; not for two-line elements and navigation satellites.
@@ -138,7 +142,7 @@ impl Flight {
     /// Only the models that can refuse an orbit can lack the state at the start.
     fn starts_nowhere(&self) -> bool {
         let refuses = matches!(self.theory, Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_));
-        refuses && self.undisturbed(self.initial_date(), &mut ResonanceCursor::default(), &|_| unreachable!()).is_none()
+        refuses && self.undisturbed(self.initial_date(), &mut ResonanceCursor::default(), ToInertial::Moving(&|_| unreachable!())).is_none()
     }
 
     /// Whether the states are in TEME.
@@ -191,6 +195,9 @@ impl Flight {
         Ok(())
     }
 
+    /// Another mass at all dates, for a motion that is always that of the theory.
+    pub(crate) fn weigh(&mut self, mass: f64) { self.legs = Spans::new(Leg { path: Path::Whole, mass }); }
+
     /// Changes the state from its date on, or before it, up to the next change. After a failure nothing has changed.
     pub fn reset_from(&mut self, state: &State, forward: bool, earth: Option<&Earth>) -> Result<(), Rejected> {
         let State { date, ref orbit, mass } = *state;
@@ -238,27 +245,36 @@ impl Flight {
 
     /// The state at a date; `None` where Orekit's model stops working. `to_inertial` gives the way from the Earth-fixed frame, which
     /// only navigation satellites need: see [`Inertial::from_earth`].
-    pub fn at(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> { self.place(date, cursor, to_inertial).map(|p| p.state) }
+    pub fn at(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> { self.place(date, cursor, ToInertial::Moving(to_inertial)).map(|p| p.state) }
 
-    pub(crate) fn place(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<Placed> {
+    pub(crate) fn place(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Option<Placed> {
         // the cursor holds for one satellite only
-        let plain = if let Theory::Joined(parts) = &self.theory { parts.at(date).at(date, &mut ResonanceCursor::default(), to_inertial) } else { self.undisturbed(date, cursor, to_inertial) }?;
+        let plain = if let Theory::Joined(parts) = &self.theory { parts.at(date).place(date, &mut ResonanceCursor::default(), to_inertial).map(|p| p.state) } else { self.undisturbed(date, cursor, to_inertial) }?;
         let Some(effects) = &self.effects else { return Some(Placed { state: plain, facing: None }) };
         if self.stuck { return None; }
         let state = effects.iter().try_fold(plain, |s, e| e.apply(&s))?;
-        Some(Placed { state, facing: Some((plain.orbit.position, plain.orbit.velocity)) })
+        Some(Placed { state, facing: Some(plain.orbit) })
     }
 
-    fn undisturbed(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> {
+    fn undisturbed(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Option<State> {
         let leg = self.legs.at(date);
         let cartesian = |p, v, mu| Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu);
         let orbit = match (&leg.path, &self.theory) {
             (Path::Kepler(start, orbit), _) => orbit.shifted(date.since(*start)),
             (Path::BrouwerLyddane(model), Theory::BrouwerLyddane(field, _)) => {
-                let k = model.osculating(date.since(model.start()));
-                Orbit::new(Variables::Keplerian(k.kind), k.elements(), field.mu).filter(|_| !k.a.is_nan())
+                let dt = date.since(model.start());
+                if let ToInertial::Whole(_) = to_inertial {
+                    let [elements, rates] = model.drifting(dt);
+                    Orbit::with_rates(Variables::Keplerian(Anomaly::Mean), elements, rates, field.mu).filter(|_| !elements[0].is_nan())
+                } else {
+                    let k = model.osculating(dt);
+                    Orbit::new(Variables::Keplerian(k.kind), k.elements(), field.mu).filter(|_| !k.a.is_nan())
+                }
             }
-            (Path::EcksteinHechler(model), Theory::EcksteinHechler(field)) => {
+            (Path::EcksteinHechler(model), Theory::EcksteinHechler(field)) => if let ToInertial::Whole(_) = to_inertial {
+                let s = model.motion(date.since(model.start()));
+                Orbit::from_motion(Variables::Cartesian, s.position, s.velocity, s.acceleration, field.mu).filter(|_| !s.position.x.is_nan())
+            } else {
                 let [[x, y, z, vx, vy, vz]] = model.states(Lanes([date.since(model.start())]));
                 if x.is_nan() { None } else { cartesian(Vector3::new(x, y, z), Vector3::new(vx, vy, vz), field.mu) }
             }
@@ -266,7 +282,10 @@ impl Flight {
                 let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
                 cartesian(p, v, MU)
             }
-            (_, Theory::Navigation(satellite, frame)) => satellite.orbit_at(date, &to_inertial(*frame)),
+            (_, Theory::Navigation(satellite, frame)) => match to_inertial {
+                ToInertial::Moving(f) => satellite.orbit_at(date, &f(*frame)),
+                ToInertial::Whole(f) => satellite.whole_orbit_at(date, &f()),
+            },
             _ => None,
         }?;
         Some(State { date, orbit, mass: leg.mass })

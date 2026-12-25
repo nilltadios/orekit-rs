@@ -49,6 +49,8 @@ pub(crate) trait Around {
     /// From GCRF to the Earth-fixed frame.
     fn earth(&mut self) -> Spin;
     fn body(&mut self, body: Body) -> Option<State>;
+    /// The attitude by a law that looks at the Earth, for a satellite in another frame than GCRF; `None` if it is in GCRF.
+    fn elsewhere(&mut self, _law: &Law, _date: Epoch) -> Option<Option<Motion>> { None }
 }
 
 impl Law {
@@ -63,12 +65,15 @@ impl Law {
 
     /// The attitude as Orekit computes it with its rate; `None` where Orekit has none.
     pub(crate) fn motion(&self, date: Epoch, around: &mut dyn Around) -> Option<Motion> {
+        if let Self::Towards(..) | Self::Aligned { .. } = self && let Some(seen) = around.elsewhere(self, date) { return seen; }
         Some(match self {
             Self::Fixed(q) => Motion::still(*q),
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
                 let s = along(*axes, around)?;
-                let axes = axes.motion(s.position, s.velocity, s.acceleration);
+                let mut axes = axes.motion(s.position, s.velocity, s.acceleration);
+                // Orekit puts the turn together with others, so nothing stays zero without a rotation
+                if axes.rotation.q0.is_nan() { axes.rate = Vector3::new(f64::NAN, f64::NAN, f64::NAN); axes.acceleration = axes.rate; }
                 Motion { rotation: offset.compose(axes.rotation, Convention::VectorOperator), rate: offset.apply(axes.rate), acceleration: offset.apply(axes.acceleration) }
             }
             Self::Spinning { base, start, axis, rate } => spinning(base.motion(date, around)?, *axis, *rate, date.since(*start)),
@@ -84,7 +89,8 @@ impl Law {
             Self::Celestial { body, sky, pointing, phasing } => celestial(around.satellite()?, around.body(*body)?, *sky, *pointing, *phasing),
             Self::Aligned { ellipsoid, axes, directions } => {
                 let sun = sun_for(directions, around)?;
-                aligned(around.satellite()?, sun, ellipsoid, around.earth(), *axes, *directions)
+                // two directions along one line give no attitude
+                Some(aligned(around.satellite()?, sun, ellipsoid, around.earth(), *axes, *directions)).filter(|m| !m.rotation.q0.is_nan())?
             }
             Self::Table(table, axes) => {
                 let offset = table.at(date)?;

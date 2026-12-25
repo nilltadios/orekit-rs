@@ -1,0 +1,323 @@
+//! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
+use super::common::{attitude, Common};
+use super::{Along, Bounded, Error, Path, Propagator, State, Step, World};
+use crate::analytical::flight::{self, Flight, Theory, ToInertial};
+use crate::analytical::{glonass, intelsat, Model};
+use crate::attitude::{self, Law, Motion};
+use crate::frames::{Frame, FullTransform, Tree};
+use crate::gnss::partials::Inertial;
+use crate::gnss::refit::Orbiting;
+use crate::gnss::StateMessage;
+use crate::math::lanes::Lanes;
+use crate::math::Vector3;
+use crate::orbits::Orbit;
+use crate::propagation::Variables;
+use crate::time::{Epoch, TimeOffset};
+use crate::tle::{ResonanceCursor, Sgp4};
+use std::cell::Cell;
+
+/// Where a formula says that a satellite is.
+#[derive(Clone, Copy, Debug)]
+pub struct Point {
+    pub path: Path,
+    /// In kg, and its rate in kg/s.
+    pub mass: f64, pub mass_rate: f64,
+    /// If it is known. Otherwise the law gives it.
+    pub attitude: Option<Motion>,
+    /// What the law sees if that is another path.
+    pub facing: Option<Path>,
+}
+
+impl Point {
+    pub fn new(path: Path, mass: f64) -> Self { Self { path, mass, mass_rate: 0.0, attitude: None, facing: None } }
+}
+
+/// What the initial state is after a reset, whether that succeeded or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Adopted {
+    /// The former one.
+    Former,
+    /// The one that was given.
+    Given,
+    /// The one that was given, but with the path of the formula at its date and a constant mass.
+    Fitted,
+    /// The one that the formula gives where it starts.
+    Own,
+}
+
+/// How a satellite moves, for [`Analytical`].
+pub trait Formula: Send {
+    /// What can be used again at the next date, whatever that is.
+    type Memory: Default + Send;
+    /// The date of its own initial state.
+    fn start(&self) -> Epoch;
+    /// The satellite at a date, in the frame of the propagator.
+    fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut Self::Memory) -> Result<Point, Error>;
+    /// Starts anew from a state.
+    fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Error::Fixed)) }
+    /// Another mass, for a formula whose new initial state is its own.
+    fn weigh(&mut self, _mass: f64) {}
+    /// Changes the motion from a state on, or before it, up to the next change.
+    fn reset_from(&mut self, _state: &State, _forward: bool, _world: World) -> Result<(), Error> { Err(Error::Fixed) }
+}
+
+/// A propagator by formula. Its type says which one, so that nothing within is looked up at run time.
+pub struct Analytical<'a, F: Formula> {
+    common: Common<'a>,
+    formula: F,
+    memory: Cell<F::Memory>,
+    /// From where to where the last propagation went.
+    last: [Epoch; 2],
+}
+
+impl<F: Formula + Clone> Clone for Analytical<'_, F> {
+    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last } }
+}
+
+const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY)];
+
+impl<'a, F: Formula> Analytical<'a, F> {
+    /// With the initial state that the formula gives where it starts. Its states must be in this frame.
+    pub fn of(world: World<'a>, frame: Frame, formula: F, law: Law) -> Result<Self, Error> {
+        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER };
+        let own = new.own()?;
+        new.common.set(own);
+        Ok(new)
+    }
+
+    pub fn formula(&self) -> &F { &self.formula }
+
+    /// Orekit makes the initial state from the orbit, whose place at its own date can differ in the last digits from the one it was made with.
+    fn own(&self) -> Result<State, Error> {
+        let (date, Common { world, frame, .. }) = (self.formula.start(), &self.common);
+        let point = self.formula.at(date, *world, *frame, &mut F::Memory::default())?;
+        let attitude = match point.attitude { Some(known) => known, None => first_attitude(&self.common, date, point.facing.unwrap_or(point.path))? };
+        Ok(State { mass_rate: point.mass_rate, ..State::new(date, *frame, point.path, attitude, point.mass) })
+    }
+
+    fn adopt(&mut self, adopted: Adopted, given: &State) -> Result<(), Error> {
+        let new = match adopted {
+            Adopted::Former => return Ok(()),
+            Adopted::Given => given.clone(),
+            Adopted::Fitted => State { path: self.formula.at(given.date, self.common.world, self.common.frame, &mut F::Memory::default())?.path, mass_rate: 0.0, ..given.clone() },
+            Adopted::Own => match self.own() {
+                Ok(own) => own,
+                // the new elements stay without a new initial state, which has the mass
+                Err(why) => {
+                    if let Some(former) = &self.common.initial { self.formula.weigh(former.mass); }
+                    return Err(why);
+                }
+            },
+        };
+        self.common.set(new);
+        Ok(())
+    }
+
+    /// The state at a date with all its numbers.
+    fn state(&self, date: Epoch) -> Result<State, Error> {
+        let Common { world, frame, .. } = self.common;
+        let mut memory = self.memory.take();
+        let point = self.formula.at(date, world, frame, &mut memory);
+        self.memory.set(memory);
+        let point = point?;
+        let attitude = match point.attitude { Some(known) => known, None => self.common.attitude(date, &point.facing.unwrap_or(point.path))? };
+        Ok(self.common.complete(State { mass_rate: point.mass_rate, ..State::new(date, frame, point.path, attitude, point.mass) }))
+    }
+
+    /// States at several dates, one after the other, without the calls through an interface and without a start.
+    pub fn states(&self, dates: &[Epoch], mut each: impl FnMut(usize, Result<State, Error>)) { for (i, &date) in dates.iter().enumerate() { each(i, self.state(date)); } }
+}
+
+/// The attitude that a law gives to an orbit alone, as Orekit's constructors ask for it.
+fn first_attitude(common: &Common, date: Epoch, path: Path) -> Result<Motion, Error> {
+    let again = match path { Path::Orbit(o) => Path::Orbit(o.shifted(0.0).ok_or(Error::Model(date))?), free => free };
+    attitude(&common.law, common.world, common.frame, date, &again)
+}
+
+/// The way of one propagation from the last event, or from its start, to its end.
+struct Leg<'x, 'a, F: Formula> { by: &'x Analytical<'a, F>, ends: [&'x State; 2], forward: bool }
+
+impl<F: Formula> Step for Leg<'_, '_, F> {
+    fn previous(&self) -> Result<&State, Error> { Ok(self.ends[0]) }
+    fn current(&self) -> Result<&State, Error> { Ok(self.ends[1]) }
+    fn forward(&self) -> bool { self.forward }
+    fn at(&self, date: Epoch) -> Result<State, Error> { self.by.state(date) }
+}
+
+impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
+    fn world(&self) -> World<'a> { self.common.world }
+    fn frame(&self) -> Frame { self.common.frame }
+    fn law(&self) -> &Law { &self.common.law }
+    fn set_law(&mut self, law: Law) { self.common.law = law; }
+    fn initial(&self) -> Option<State> { self.common.initial() }
+    fn start(&self) -> Option<Epoch> { self.common.start }
+
+    fn reset(&mut self, state: &State) -> Result<(), Error> {
+        self.common.accepts(state)?;
+        let (adopted, done) = self.formula.reset(state, self.common.world);
+        self.adopt(adopted, state).and(done)
+    }
+
+    fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> {
+        if EVER.contains(&start) { return Err(Error::Infinite); }
+        self.common.begin();
+        self.last[0] = start;
+        let first = self.state(start)?;
+        let end = match along.steps {
+            None => self.state(target)?,
+            Some(handler) => {
+                handler.begin(&first, target)?;
+                let end = self.state(target)?;
+                handler.step(&Leg { by: self, ends: [&first, &end], forward: target >= start })?;
+                handler.finish(&end)?;
+                end
+            }
+        };
+        self.last[1] = end.date;
+        self.common.start = Some(end.date);
+        // where Kepler's equation has no solution, Orekit fails when it is asked for the position
+        if end.position().x.is_nan() { Err(Error::Model(end.date)) } else { Ok(end) }
+    }
+
+    /// Between the dates of the last propagation, or without limits before the first one. It gives states outside of its span too.
+    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
+        let [a, b] = self.last;
+        Some(Box::new(View { of: self.clone(), own: self.common.anew(self.initial()), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
+    }
+}
+
+/// What [`Analytical`] leaves behind: a copy of it, with a law, a start and numbers of its own. As in Orekit a new state is kept here even if the formula refuses it, though the initial state
+/// that it shows is that of the copy.
+#[derive(Clone)]
+struct View<'a, F: Formula + Clone> { of: Analytical<'a, F>, own: Common<'a>, last: [Epoch; 2], span: [Epoch; 2] }
+
+impl<'a, F: Formula + Clone + 'a> View<'a, F> {
+    /// Does something with the propagator that has the numbers from here, but the initial state of the copy.
+    fn with<T>(&mut self, act: impl FnOnce(&mut Analytical<'a, F>) -> T) -> T {
+        std::mem::swap(&mut self.of.common, &mut self.own);
+        std::mem::swap(&mut self.of.last, &mut self.last);
+        let done = act(&mut self.of);
+        std::mem::swap(&mut self.of.common, &mut self.own);
+        std::mem::swap(&mut self.of.last, &mut self.last);
+        done
+    }
+}
+
+impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
+    fn world(&self) -> World<'a> { self.own.world }
+    fn frame(&self) -> Frame { self.own.frame }
+    fn law(&self) -> &Law { &self.own.law }
+    fn set_law(&mut self, law: Law) { self.own.law = law; }
+    fn initial(&self) -> Option<State> { self.of.initial() }
+    fn start(&self) -> Option<Epoch> { self.own.start }
+    fn reset(&mut self, state: &State) -> Result<(), Error> {
+        self.own.accepts(state)?;
+        self.own.set(state.clone());
+        self.of.reset(state)
+    }
+    fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> { self.with(|p| p.run(start, target, along)) }
+    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
+        let [a, b] = self.last;
+        Some(Box::new(View { own: self.own.anew(self.initial()), last: EVER, span: if a <= b { [a, b] } else { [b, a] }, ..self.clone() }))
+    }
+}
+
+impl<'a, F: Formula + Clone + 'a> Bounded<'a> for View<'a, F> { fn span(&self) -> [Epoch; 2] { self.span } }
+
+/// Two-body motion, Brouwer-Lyddane, Eckstein-Hechler, two-line elements and navigation satellites, also with small effects or joined.
+impl Formula for Flight {
+    type Memory = ResonanceCursor;
+    fn start(&self) -> Epoch { self.start }
+    fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut ResonanceCursor) -> Result<Point, Error> {
+        let to_inertial = || world.tree.transform::<FullTransform>(world.ground, frame, date);
+        let placed = self.place(date, memory, ToInertial::Whole(&to_inertial)).ok_or(Error::Model(date))?;
+        Ok(Point { facing: placed.facing.map(Path::Orbit), ..Point::new(Path::Orbit(placed.state.orbit), placed.state.mass) })
+    }
+    fn reset(&mut self, state: &State, world: World) -> (Adopted, Result<(), Error>) {
+        let Some(&orbit) = state.orbit() else { return (Adopted::Former, Err(Error::Path)) };
+        let done = self.reset_initial(&flight::State { date: state.date, orbit, mass: state.mass }, Some(world.earth));
+        let adopted = match (self.theory(), &done) {
+            // these keep a state that they refuse as their initial one
+            (Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) | Theory::Tle(_), _) => Adopted::Given,
+            (_, Err(_)) => Adopted::Former,
+            (Theory::Kepler(_), _) => Adopted::Fitted,
+            _ => Adopted::Own,
+        };
+        (adopted, done.map_err(Error::from))
+    }
+    fn weigh(&mut self, mass: f64) { Flight::weigh(self, mass); }
+    fn reset_from(&mut self, state: &State, forward: bool, world: World) -> Result<(), Error> {
+        let orbit = *state.orbit().ok_or(Error::Path)?;
+        Ok(Flight::reset_from(self, &flight::State { date: state.date, orbit, mass: state.mass }, forward, Some(world.earth))?)
+    }
+}
+
+impl<'a> Analytical<'a, Flight> {
+    /// By one of the theories that begin with an osculating orbit. The initial state has the attitude that the law gives there.
+    pub fn new(world: World<'a>, frame: Frame, theory: Theory, date: Epoch, orbit: &Orbit, law: Law, mass: f64) -> Result<Self, Error> {
+        let common = Common::new(world, frame, law);
+        let adopted = if let Theory::Kepler(_) = theory { Adopted::Fitted } else { Adopted::Given };
+        let given = State::new(date, frame, Path::Orbit(*orbit), first_attitude(&common, date, Path::Orbit(*orbit))?, mass);
+        let formula = Flight::new(theory, &flight::State { date, orbit: *orbit, mass })?;
+        let mut new = Self { common, formula, memory: Cell::default(), last: EVER };
+        new.adopt(adopted, &given)?;
+        Ok(new)
+    }
+
+    /// `KeplerianPropagator`. From now on the central attraction is `mu`, whatever that of the orbit or of later ones.
+    pub fn kepler(world: World<'a>, frame: Frame, date: Epoch, orbit: &Orbit, mu: f64, law: Law, mass: f64) -> Result<Self, Error> {
+        Self::new(world, frame, Theory::Kepler(mu), date, orbit, law, mass)
+    }
+
+    /// `TLEPropagator`; `teme` is [`Tree::teme`] of the world.
+    pub fn tle(world: World<'a>, teme: Frame, model: Sgp4, law: Law, mass: f64) -> Result<Self, Error> { Self::of(world, teme, Flight::of_tle(model, mass), law) }
+
+    /// `GNSSPropagator`, in GCRF or in the frame of EME2000 in the tree.
+    pub fn navigation(world: World<'a>, frame: Frame, satellite: Orbiting, law: Law, mass: f64) -> Result<Self, Error> {
+        let inertial = if frame == Tree::GCRF { Inertial::Gcrf } else { Inertial::Eme2000 };
+        Self::of(world, frame, Flight::navigation(satellite, inertial, mass), law)
+    }
+}
+
+/// A motion that is given in the Earth-fixed frame, about a central body for which it is an orbit.
+fn from_ground(world: World, frame: Frame, date: Epoch, s: attitude::State, mu: f64, mass: f64) -> Result<Point, Error> {
+    let [p, v, a] = world.tree.transform::<FullTransform>(world.ground, frame, date).apply([s.position, s.velocity, s.acceleration]);
+    if p.x.is_nan() { return Err(Error::Model(date)); }
+    Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok_or(Error::Model(date))?), mass))
+}
+
+/// A motion that cannot be changed, with a mass.
+#[derive(Clone, Copy, Debug)]
+pub struct Fixed<M> { pub motion: M, pub mass: f64 }
+
+/// An SBAS satellite as its message says, with a central attraction (`SBASPropagator`).
+#[derive(Clone, Copy, Debug)]
+pub struct Sbas { pub message: StateMessage, pub mu: f64 }
+
+impl Formula for Fixed<Sbas> {
+    type Memory = ();
+    fn start(&self) -> Epoch { self.motion.message.date }
+    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> {
+        let Sbas { message, mu } = &self.motion;
+        let [[x, y, z, vx, vy, vz]] = message.states(Lanes([date.since(message.date)]));
+        let [ax, ay, az] = message.state[2];
+        from_ground(world, frame, date, attitude::State { position: Vector3::new(x, y, z), velocity: Vector3::new(vx, vy, vz), acceleration: Vector3::new(ax, ay, az) }, *mu, self.mass)
+    }
+}
+
+/// A GLONASS satellite by its almanac (`GLONASSAnalyticalPropagator`).
+#[derive(Clone, Copy, Debug)]
+pub struct Glonass(pub glonass::Almanac);
+
+impl Formula for Fixed<Glonass> {
+    type Memory = ();
+    fn start(&self) -> Epoch { self.motion.0.date }
+    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { from_ground(world, frame, date, self.motion.0.state(date, &world.earth.utc), glonass::MU, self.mass) }
+}
+
+/// `IntelsatElevenElementsPropagator`.
+impl Formula for Fixed<intelsat::Elements> {
+    type Memory = ();
+    fn start(&self) -> Epoch { self.motion.epoch }
+    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { from_ground(world, frame, date, self.motion.at(date).state, intelsat::MU, self.mass) }
+}

@@ -1,0 +1,106 @@
+//! The state of a satellite as every propagator gives it.
+use crate::attitude::{self, Motion};
+use crate::frames::{Frame, FrameError, Tree};
+use crate::math::Vector3;
+use crate::orbits::Orbit;
+use crate::time::Epoch;
+use std::sync::Arc;
+
+/// How a satellite moves: on an orbit about a central body, or freely.
+#[derive(Clone, Copy, Debug)]
+#[allow(clippy::large_enum_variant)] // nearly all are orbits
+pub enum Path { Orbit(Orbit), Free(attitude::State) }
+
+/// Numbers with names, in the order in which they came (`DataDictionary`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Numbers(Vec<(Arc<str>, Vec<f64>)>);
+
+impl Numbers {
+    pub fn get(&self, name: &str) -> Option<&[f64]> { self.0.iter().find(|n| &*n.0 == name).map(|n| &*n.1) }
+    /// Puts numbers at the end, in place of those with the same name.
+    pub fn put(&mut self, name: impl Into<Arc<str>>, values: impl Into<Vec<f64>>) {
+        let name = name.into();
+        self.0.retain(|n| n.0 != name);
+        self.0.push((name, values.into()));
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (&Arc<str>, &[f64])> { self.0.iter().map(|(name, values)| (name, &**values)) }
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
+}
+
+/// The state of a satellite at a date: the counterpart of `SpacecraftState`.
+#[derive(Clone, Debug)]
+pub struct State {
+    pub date: Epoch,
+    /// The frame of the path, and the one from which the attitude turns.
+    pub frame: Frame,
+    pub path: Path,
+    pub attitude: Motion,
+    /// In kg, and its rate in kg/s.
+    pub mass: f64, pub mass_rate: f64,
+    /// Further numbers, and the rates (per second) of those that have one.
+    pub data: Numbers, pub rates: Numbers,
+}
+
+impl State {
+    /// A constant mass and no other numbers.
+    pub fn new(date: Epoch, frame: Frame, path: Path, attitude: Motion, mass: f64) -> Self {
+        Self { date, frame, path, attitude, mass, mass_rate: 0.0, data: Numbers::default(), rates: Numbers::default() }
+    }
+
+    pub fn with(mut self, name: impl Into<Arc<str>>, values: impl Into<Vec<f64>>) -> Self {
+        self.data.put(name, values);
+        self
+    }
+
+    pub fn orbit(&self) -> Option<&Orbit> { match &self.path { Path::Orbit(orbit) => Some(orbit), Path::Free(_) => None } }
+    pub fn position(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.position, Path::Free(s) => s.position } }
+    pub fn velocity(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.velocity, Path::Free(s) => s.velocity } }
+    /// Position, velocity and acceleration; `None` for an orbit whose elements give no acceleration.
+    pub fn motion(&self) -> Option<attitude::State> { self.path.motion() }
+
+    /// Position in another frame. In the last digits it is not that of [`Self::position`]: Orekit computes it from the elements of the orbit alone here.
+    pub fn position_in(&self, tree: &Tree, frame: Frame) -> Vector3 {
+        let own = match &self.path { Path::Orbit(o) => o.position_alone(), Path::Free(_) => self.position() };
+        tree.position(self.frame, frame, self.date, own)
+    }
+
+    /// Position, velocity and acceleration in another frame.
+    pub fn motion_in(&self, tree: &Tree, frame: Frame) -> Option<attitude::State> {
+        let attitude::State { position, velocity, acceleration } = self.motion()?;
+        let [position, velocity, acceleration] = tree.state(self.frame, frame, self.date, [position, velocity, acceleration]);
+        Some(attitude::State { position, velocity, acceleration })
+    }
+
+    pub fn attitude_in(&self, tree: &Tree, frame: Frame) -> Motion { tree.attitude(self.attitude, self.frame, frame, self.date) }
+
+    /// The orbit in another inertial frame, see [`Tree::orbit`].
+    pub fn orbit_in(&self, tree: &Tree, frame: Frame) -> Result<Orbit, FrameError> { tree.orbit(self.orbit().ok_or(FrameError::NoOrbit)?, self.frame, frame, self.date) }
+
+    /// Position, velocity and mass, as the functions for many satellites give them.
+    pub fn row(&self) -> [f64; 7] { let (p, v) = (self.position(), self.velocity()); [p.x, p.y, p.z, v.x, v.y, v.z, self.mass] }
+
+    /// The state a little later or earlier, without any model: the counterpart of `shiftedBy`.
+    pub fn shifted(&self, dt: f64) -> Option<Self> {
+        let path = match &self.path {
+            Path::Orbit(orbit) => Path::Orbit(orbit.shifted(dt)?),
+            Path::Free(s) => Path::Free(attitude::State {
+                position: Vector3::combine([1.0, dt, 0.5 * dt * dt], [s.position, s.velocity, s.acceleration]),
+                velocity: Vector3::combine([1.0, dt], [s.velocity, s.acceleration]), ..*s
+            }),
+        };
+        let mut data = self.data.clone();
+        for (name, values) in &mut data.0 {
+            for (x, rate) in values.iter_mut().zip(self.rates.get(name).unwrap_or_default()) { *x += dt * rate; }
+        }
+        Some(Self { date: self.date.shifted(dt), path, attitude: self.attitude.shifted(dt), mass: self.mass + dt * self.mass_rate, data, ..self.clone() })
+    }
+}
+
+impl Path {
+    pub(super) fn motion(&self) -> Option<attitude::State> {
+        match self {
+            Self::Orbit(o) => Some(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration()? }),
+            Self::Free(s) => Some(*s),
+        }
+    }
+}

@@ -44,7 +44,9 @@ public final class ManeuverParity {
 
     static double[] values(Rotation q) { return new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()}; }
 
-    static LofOffset local(LOFType type, SplittableRandom r) {
+    static LofOffset local(LOFType type, SplittableRandom r) { return local(type, r, GCRF); }
+
+    static LofOffset local(LOFType type, SplittableRandom r, Frame GCRF) {
         return r.nextInt(3) == 0 ? new LofOffset(GCRF, type) : new LofOffset(GCRF, type, RotationOrder.values()[r.nextInt(12)], r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3);
     }
 

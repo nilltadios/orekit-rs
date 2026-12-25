@@ -1,0 +1,81 @@
+//! What all propagators keep, as `AbstractPropagator` does.
+use super::{Error, Path, State, World};
+use crate::analytical::flight::Spans;
+use crate::attitude::{self, Around, Law, Motion};
+use crate::bodies::{Body, Moment};
+use crate::frames::{Frame, Spin, Transform, Tree};
+use crate::time::Epoch;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub(super) struct Common<'a> {
+    pub world: World<'a>,
+    pub frame: Frame,
+    pub law: Law,
+    pub initial: Option<State>,
+    pub start: Option<Epoch>,
+    /// Numbers that came with the initial state and that nothing computes: they stay as they are until an event changes them. As in Orekit they are taken at the
+    /// start of a propagation, so that a new initial state shows its own only after the next one (finding NEW-2).
+    kept: Vec<(Arc<str>, Spans<Vec<f64>>)>,
+}
+
+impl<'a> Common<'a> {
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: Vec::new() } }
+
+    /// The same frame and law from this state on, without the numbers that are kept.
+    pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, ..Self::new(self.world, self.frame, self.law.clone()) } }
+
+    /// States must be in the frame of the propagator.
+    pub fn accepts(&self, state: &State) -> Result<(), Error> { if state.frame == self.frame { Ok(()) } else { Err(Error::OtherFrame(self.world.tree.name(self.frame).into())) } }
+
+    pub fn set(&mut self, state: State) {
+        self.start = Some(state.date);
+        self.initial = Some(state);
+    }
+
+    /// The initial state with all numbers.
+    pub fn initial(&self) -> Option<State> { self.initial.clone().map(|s| self.complete(s)) }
+
+    /// At the start of a propagation.
+    pub fn begin(&mut self) {
+        self.kept.clear();
+        if let Some(state) = &self.initial { self.kept.extend(state.data.iter().map(|(name, values)| (name.clone(), Spans::new(values.to_vec())))); }
+    }
+
+    /// Adds the numbers that nothing computes.
+    pub fn complete(&self, mut state: State) -> State {
+        for (name, values) in &self.kept { state.data.put(name.clone(), values.at(state.date).clone()); }
+        state
+    }
+
+    pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }
+}
+
+/// The attitude that a law gives in a frame to a satellite that is on this path at this date.
+pub(super) fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> Result<Motion, Error> {
+    law.motion(date, &mut Here { world, frame, date, path }).ok_or(Error::Attitude(date))
+}
+
+struct Here<'x, 'a> { world: World<'a>, frame: Frame, date: Epoch, path: &'x Path }
+
+impl Around for Here<'_, '_> {
+    fn satellite(&mut self) -> Option<attitude::State> { self.path.motion().filter(|s| !s.position.x.is_nan()) }
+    fn earth(&mut self) -> Spin { self.world.tree.transform::<Transform>(self.frame, self.world.ground, self.date).spin }
+    /// These laws do all their work in GCRF, and what comes out is turned into the frame of the satellite.
+    fn elsewhere(&mut self, law: &Law, date: Epoch) -> Option<Option<Motion>> {
+        if self.frame == Tree::GCRF { return None; }
+        let Self { world, frame, date: now, path } = *self;
+        let seen = || {
+            let s = path.motion()?;
+            let [position, velocity, acceleration] = world.tree.state(frame, Tree::GCRF, now, [s.position, s.velocity, s.acceleration]);
+            let there = Path::Free(attitude::State { position, velocity, acceleration });
+            Some(world.tree.attitude(law.motion(date, &mut Here { world, frame: Tree::GCRF, date: now, path: &there })?, Tree::GCRF, frame, now))
+        };
+        Some(seen())
+    }
+    fn body(&mut self, body: Body) -> Option<attitude::State> {
+        let ephemeris = self.world.ephemeris?;
+        let [position, velocity, acceleration] = self.world.tree.state(Tree::GCRF, self.frame, self.date, ephemeris.motion(body, Moment::new(self.date)));
+        Some(attitude::State { position, velocity, acceleration })
+    }
+}
