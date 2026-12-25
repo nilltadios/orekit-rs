@@ -1230,7 +1230,7 @@ try FreeEvent $m "return e.position_in((*b).into(), frame, Moment::new(self.date
 try FreeEvent $m "let [p, v, _] = e.state_in((*b).into(), frame, Moment::new(self.date)); return (p, v);" "let (p, v) = e.position_velocity(*b, Moment::new(self.date)); return from_gcrf().position_velocity(p, v);"
 try FreeEvent $m "Frame::Of(_) => back.compose(self.sky.place(self.scene, Frame::Gcrf, self.own).spin.rotation, Convention::FrameTransform)," "Frame::Of(_) => back,"
 try FreeEvent $m "return if self.frozen { seen" "return if false { seen"
-try FreeEvent $m "if g.is_nan() { self.fail() } else { g }" "g"
+try FreeEvent $m "if g.is_nan() && !self.at.p.x.is_nan() { self.fail() } else { g }" "g"
 try FreeEvent src/events/watching.rs "if self.seen.is_some() { f64::NAN } else { mu }" "3.986004415e14"
 m=src/propagation/mod.rs
 try FreeEvent $m "        w.go_on();
