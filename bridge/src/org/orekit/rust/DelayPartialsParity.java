@@ -345,8 +345,8 @@ public final class DelayPartialsParity {
             compareInParallel("NeQuick content " + Arrays.toString(NEQUICK[k]), size, out, i -> {
                 try { return row(content.apply(i)); } catch (OrekitException | ArrayIndexOutOfBoundsException e) { return nothing(); }
             });
-            int some = FastMath.min(size, 50);
-            if (some == 50 && (NEQUICK[k][0] == 193 || NEQUICK[k][0] == 236.831641)) EnvironmentCheck.speed("NeQuick content with derivatives " + Arrays.toString(NEQUICK[k]), some, () -> {
+            int some = FastMath.min(size, 30);
+            if (some == 30 && (NEQUICK[k][0] == 193 || NEQUICK[k][0] == 236.831641)) EnvironmentCheck.speed("NeQuick content with derivatives " + Arrays.toString(NEQUICK[k]), some, () -> {
                 for (int i = 0; i < some; i++) try { content.apply(i); } catch (ArrayIndexOutOfBoundsException e) { }
             }, () -> RustDelayPartials.nequick(rust, some, epochs.asSlice(16L * from), receivers, s, out, 1));
         }
@@ -364,8 +364,8 @@ public final class DelayPartialsParity {
             context = made;
             delays = random;
             troposphere(n);
-            // Orekit takes a tenth of a second for some of them
-            int rays = args.length > 2 ? Integer.parseInt(args[2]) : FastMath.min(n, 450);
+            // Orekit takes a tenth of a second for some of them; 30 for each model have all kinds of places, and 20000 47 450 as arguments give more
+            int rays = args.length > 2 ? Integer.parseInt(args[2]) : FastMath.min(n, 30 * NEQUICK.length);
             nequick(n, rays);
             ionosphere(n, rays, orekit.resolve("src/test/resources"));
         }
