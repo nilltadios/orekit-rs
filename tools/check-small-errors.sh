@@ -151,6 +151,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldTime && $1 =~ clocks ]] && cases="300 clocks"
   [[ $test == FieldOrbit ]] && cases="200 coordinates"
   [[ $test == FieldOrbit && $1 =~ orbits|field_lu|plain ]] && cases="300 orbits"
+  [[ $test == FieldOrbit && $1 =~ interpolation|absolute|spans ]] && cases="300 interpolation,frames,spans"
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return

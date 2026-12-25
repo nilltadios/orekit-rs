@@ -77,6 +77,7 @@ F277 is about gravity files: the port gives the second value after the change an
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
 NEW-1 to NEW-5 are about dates with derivatives: the port copies NEW-1, NEW-2 and NEW-4, has no date where NEW-3 ends in an exception, and minus infinity for NEW-5.
+NEW-6 to NEW-10 are about coordinates with derivatives and values that change at such dates: the port copies NEW-6 to NEW-8, and always gives the real last value (NEW-9) and number of values (NEW-10).
 
 ## Affects results
 
@@ -1241,6 +1242,21 @@ from the seconds as a `double`, which rounds up to 86400, but the time in the da
 that of UT1 is wrong by the same amount: 0 instead of -3e-8. In 1980 the two agree. The port copies this.
 
 **NEW-5. `getDayOfYear` ends in an exception for the infinite past,** "non-existent date -5877491-12-31", while it gives infinity for the infinite future.
+
+**NEW-6. `TimeStampedFieldAngularCoordinates.shiftedBy` and `revert` lose the derivatives of the date.** For a date whose derivative by a parameter is 1, that of the turn shifted by 10 s or inverted is 0; `addOffset` keeps it.
+The constructor from a date and angular coordinates passes on `date.toAbsoluteDate()`. `TimeStampedFieldPVCoordinates` keeps the derivatives. The port copies this.
+
+**NEW-7. `FieldAngularCoordinates` from two pairs of directions ignores the tolerance where they are nearly parallel.** For two directions 1e-11 rad apart, an error of 1e-13 m/s in a velocity of 1e-3 m/s and a tolerance of 1e-9, `AngularCoordinates` gives the rate
+(0, 0, 0.001) rad/s, and `FieldAngularCoordinates` (-0.01, 0, 0.001). The first takes the second direction as redundant, since its matrix is singular within the tolerance; the second one decomposes the matrix without a tolerance. Its test for
+redundant directions also multiplies the first direction with itself (`v1.crossProduct(v1)`) and is always true. The port copies this.
+
+**NEW-8. A value given to `FieldTimeSpanMap.addValidBefore` can never be found if another change has the same date with other derivatives.** With a change at a date, a value before the same date holds a second earlier if both dates have the same derivatives. If they
+differ, `get` still gives the old value: the new one holds from the date to the same date. `addValidAfter` works for both. The port copies this.
+
+**NEW-9. After `FieldTimeSpanMap.addValidBetween`, `getLastSpan` may not be the last one.** With a change at 100 s, and another value from 0 to 10 s, it gives the value from 0 to 10 s; `getLastTransition` and `getLastNonNullSpan` too. The limits for old
+values start from it: with at most four spans and `EXPUNGE_LATEST`, one is left of five; the same changes made by `addValidAfter` leave four. `TimeSpanMap` has the right last span. The port always gives the last value and has no such limits.
+
+**NEW-10. `FieldTimeSpanMap.getSpansNumber` is wrong after a value for ever.** After `addValidBetween` from the infinite past to the infinite future in a map of three spans, there is one, but it still says 3. `TimeSpanMap` says 1. The port says 1.
 
 ## Wasted work (seen in the source, not timed separately)
 

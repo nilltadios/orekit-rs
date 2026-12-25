@@ -11,7 +11,7 @@ use std::slice;
 /// shifted by.
 const GIVEN: usize = 12 + 9 + 6 + 5;
 /// Numbers that say all about an orbit.
-const ORBIT: usize = 27;
+pub(super) const ORBIT: usize = 27;
 const RESULTS: usize = 13 * ORBIT + 6 + 2 * 20 + 2 * 3 + 5 + 6 * 36 + 9 + 3 + 3 * 6 + 14 + 6 * 6;
 /// What is chosen for each item: how the orbit is made, its set of elements, the kind of angle, another set and another kind.
 const CHOICES: usize = 5;
@@ -22,7 +22,7 @@ pub extern "C" fn orekit_rs_field_orbit_count(what: i32) -> usize { [GIVEN, RESU
 
 const KINDS: [Anomaly; 3] = [Anomaly::Mean, Anomaly::Eccentric, Anomaly::True];
 
-fn describe<T: Row>(orbit: Option<FieldOrbit<T>>, date: Epoch, r: &mut Results) {
+pub(super) fn describe<T: Row>(orbit: Option<FieldOrbit<T>>, date: Epoch, r: &mut Results) {
     let Some(orbit) = orbit else { return r.nothing::<T>(ORBIT) };
     let kind = orbit.variables.angle().map_or(0, |kind| kind as i32);
     let set = match orbit.variables { Variables::Cartesian => 0, Variables::Keplerian(_) => 1, Variables::Circular(_) => 2, Variables::Equinoctial(_) => 3 };

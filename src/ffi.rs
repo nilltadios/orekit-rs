@@ -41,6 +41,7 @@ mod estimation;
 mod events;
 mod field_coordinates;
 mod field_orbits;
+mod field_samples;
 mod field_dates;
 mod field_interpolation;
 mod fields;
@@ -72,7 +73,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 55;
+pub const ABI_VERSION: i32 = 56;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

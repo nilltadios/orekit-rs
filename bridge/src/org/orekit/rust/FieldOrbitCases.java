@@ -21,8 +21,8 @@ final class FieldOrbitCases {
     private static final MethodHandle COUNT = Native.bind("orekit_rs_field_orbit_count", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
     private static final MethodHandle ORBITS = Native.bind("orekit_rs_field_orbits", FunctionDescriptor.ofVoid(JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final int GIVEN = count(0), RESULTS = count(1), CHOICES = count(2), ORBIT = 27;
-    private static final OrbitParamsType[] SETS = {OrbitParamsType.CARTESIAN, OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL};
-    private static final PositionAngleType[] ANGLES = {PositionAngleType.MEAN, PositionAngleType.ECCENTRIC, PositionAngleType.TRUE};
+    static final OrbitParamsType[] SETS = {OrbitParamsType.CARTESIAN, OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL};
+    static final PositionAngleType[] ANGLES = {PositionAngleType.MEAN, PositionAngleType.ECCENTRIC, PositionAngleType.TRUE};
     private static final Frame FRAME = FramesFactory.getGCRF();
     private static final double EARTH = Constants.EIGEN5C_EARTH_MU;
 
@@ -41,13 +41,13 @@ final class FieldOrbitCases {
     }
 
     /** What the supplier gives, or null where Orekit throws an exception. */
-    private static <R> R orNull(Supplier<R> s) {
+    static <R> R orNull(Supplier<R> s) {
         try { return s.get(); } catch (org.orekit.errors.OrekitException | OrekitIllegalArgumentException | org.hipparchus.exception.MathRuntimeException e) { return null; }
     }
 
     private static PositionAngleType angle(Object orbit) { return orbit instanceof PositionAngleBased<?> o ? o.getCachedPositionAngleType() : PositionAngleType.MEAN; }
 
-    private <T extends CalculusFieldElement<T>> void describe(Results<T> r, AbsoluteDate date, Supplier<FieldOrbit<T>> make) {
+    <T extends CalculusFieldElement<T>> void describe(Results<T> r, AbsoluteDate date, Supplier<FieldOrbit<T>> make) {
         FieldOrbit<T> orbit = orNull(make);
         if (orbit == null) { orNothing(r, ORBIT, () -> { throw new org.orekit.errors.OrekitException(org.hipparchus.exception.LocalizedCoreFormats.INTERNAL_ERROR); }); return; }
         r.put(10.0 * Arrays.asList(SETS).indexOf(orbit.getType()) + angle(orbit).ordinal());
@@ -203,7 +203,7 @@ final class FieldOrbitCases {
     }
 
     /** Elements of a set, for orbits of every shape and direction. */
-    private double[] elements(int set, PositionAngleType angle, double mu) {
+    double[] elements(int set, PositionAngleType angle, double mu) {
         boolean open = c.random.nextInt(set < 2 ? 4 : 25) == 0;
         double e = open ? 1 + Math.pow(10, c.uniform(-6, 1)) : switch (c.random.nextInt(8)) {
             case 0 -> 0.0;
@@ -260,15 +260,21 @@ final class FieldOrbitCases {
     }
 
     /** Rates of elements: those of two-body motion, nearly so, or with other forces. */
-    private double[] rates(int set, PositionAngleType angle, double[] y, double mu) {
+    double[] rates(int set, PositionAngleType angle, double[] y, double mu) {
         if (set == 0) return Arrays.copyOfRange(accelerated(y, mu), 3, 9);
-        double[] d = new double[6];
-        orNull(() -> { SETS[set].mapOrbitToArray(SETS[set].mapArrayToOrbit(y, null, angle, AbsoluteDate.J2000_EPOCH, mu, FRAME), angle, new double[6], d); return d; });
+        double[] d = still(set, angle, y, mu);
         int how = c.random.nextInt(6);
         if (how == 0) return d;
         if (how == 1) { d[5] += 1e-15 * c.uniform(-3, 3); return d; }
         double size = Math.pow(10, c.uniform(-9, -4));
         for (int k = 0; k < 6; k++) if (how > 2 || c.random.nextInt(3) == 0) d[k] += size * c.uniform(-1, 1) * (k == 0 ? 1e6 : 1);
+        return d;
+    }
+
+    /** Those of two-body motion. */
+    double[] still(int set, PositionAngleType angle, double[] y, double mu) {
+        double[] d = new double[6];
+        orNull(() -> { SETS[set].mapOrbitToArray(SETS[set].mapArrayToOrbit(y, null, angle, AbsoluteDate.J2000_EPOCH, mu, FRAME), angle, new double[6], d); return d; });
         return d;
     }
 

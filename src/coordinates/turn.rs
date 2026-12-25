@@ -196,7 +196,6 @@ fn crossing<T: Scalar>(v: [Triple<T>; 2], c: [Triple<T>; 2], tolerance: f64) -> 
 }
 
 /// The `x` for which the columns `q` times `x` come closest to `y`, as Hipparchus' `FieldQRDecomposition` finds it. None if a column depends on the others.
-#[expect(clippy::needless_range_loop)]
 fn least_squares<T: Scalar, const M: usize, const N: usize>(q: &mut [[T; M]; N], y: &mut [T; M]) -> Option<[T; N]> {
     let mut diagonal = [T::ZERO; N];
     for k in 0..N {

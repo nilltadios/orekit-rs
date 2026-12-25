@@ -3,7 +3,9 @@
 //!
 //! An orbit does not know its frame. What Orekit gives in a frame is here for the frame of the orbit only.
 mod elements;
+mod interpolation;
 mod jacobian;
+pub use crate::coordinates::FrameError;
 pub use elements::FieldElements;
 
 use super::orbit::{is_forced, Orbit};
@@ -19,7 +21,6 @@ use crate::time::{Epoch, FieldEpoch, TimeOffset};
 use elements::{is_backward, join, north, turn};
 use std::array::from_fn;
 use std::f64::consts::{PI, TAU};
-use std::fmt;
 use std::sync::OnceLock;
 
 /// An orbit at one date. Functions return `None` where Orekit throws an exception: if Kepler's equation cannot be solved, and for orbits that a set of elements
@@ -45,26 +46,6 @@ pub struct FieldOrbit<T> {
 /// What an orbit has whatever its variables are. The components of the eccentricity vector are those of equinoctial elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Element { SemiMajorAxis, Eccentricity, Inclination, Ex, Ey, Hx, Hy, Longitude(Anomaly) }
-
-/// Why an orbit is not given in a frame.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FrameError {
-    /// Orbits with derivatives cannot be converted from the first frame to the second one yet.
-    NotConverted(Frame, Frame),
-    /// Orekit itself refuses the orbit.
-    Orbit,
-}
-
-impl fmt::Display for FrameError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotConverted(from, to) => write!(f, "orbits with derivatives cannot be converted from the frame {from:?} to {to:?} yet"),
-            Self::Orbit => write!(f, "there is no such orbit"),
-        }
-    }
-}
-
-impl std::error::Error for FrameError {}
 
 /// The attraction of the central body.
 fn central<T: Scalar>(p: Triple<T>, mu: T) -> Triple<T> { let r2 = p.norm_sq(); p.by((r2 * r2.sqrt()).inverse() * -mu) }
@@ -639,3 +620,80 @@ impl<T: Scalar> FieldOrbit<T> {
 
 /// Whether a momentum points straight down.
 fn points_back(x: f64, y: f64, z: f64) -> bool { x * x + y * y == 0.0 && z < 0.0 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::gradient::Gradient;
+    use crate::time::Interpolation;
+
+    type N = Gradient<6>;
+    const MU: f64 = 3.986004415e14;
+
+    /// An orbit whose elements are the variables.
+    fn orbit(variables: Variables, values: [f64; 6]) -> FieldOrbit<N> {
+        FieldOrbit::new(FieldElements { variables, values: from_fn(|i| N::variable(i, values[i])) }, Epoch::J2000.into(), N::from(MU)).unwrap()
+    }
+
+    fn all() -> [FieldOrbit<N>; 4] {
+        [orbit(Variables::Keplerian(Anomaly::True), [7.2e6, 0.02, 1.0, 0.5, 2.0, 3.0]), orbit(Variables::Keplerian(Anomaly::Mean), [-2e7, 1.4, 2.0, 0.5, 2.0, 0.3]),
+            orbit(Variables::Circular(Anomaly::Eccentric), [7.2e6, 0.001, -0.002, 1.7, 2.0, 3.0]), orbit(Variables::Equinoctial(Anomaly::Mean), [4.2e7, 0.1, 0.2, 0.01, 0.02, 1.0])]
+    }
+
+    #[test]
+    fn derivatives_are_those_of_the_jacobian() {
+        for orbit in all() {
+            let kind = orbit.variables.angle().unwrap();
+            let (rows, place) = (orbit.jacobian_by_elements(kind).unwrap(), orbit.place().unwrap());
+            for (i, x) in place.position.0.into_iter().chain(place.velocity.0).enumerate() {
+                for k in 0..6 { assert!((x.d[k] - rows[i][k].v).abs() <= 1e-9 * rows[i].iter().map(|x| x.v.abs()).fold(0.0, f64::max), "{:?} {i} {k}: {} {}", orbit.variables, x.d[k], rows[i][k].v); }
+            }
+        }
+    }
+
+    #[test]
+    fn there_and_back() {
+        for orbit in all() {
+            let sets = [Variables::Cartesian, Variables::Keplerian(Anomaly::True), Variables::Circular(Anomaly::True), Variables::Equinoctial(Anomaly::True)];
+            for set in &sets[..if orbit.is_elliptical() { 4 } else { 2 }] {
+                let kind = orbit.variables.angle().unwrap();
+                let back = orbit.convert(*set).unwrap().convert(orbit.variables).unwrap().with_angle(kind).unwrap().near(&orbit, orbit.variables).unwrap();
+                for (i, (a, b)) in back.values.iter().zip(&orbit.values).enumerate() {
+                    assert!((a.v - b.v).abs() < 1e-8 * b.v.abs().max(1.0), "{i}: {a:?} {b:?}");
+                    // the variables are the elements themselves
+                    for k in 0..6 { assert!((a.d[k] - b.d[k]).abs() * orbit.values[k].v.abs() < 1e-6 * b.v.abs().max(1.0), "{:?} through {set:?}, {i} {k}: {a:?}", orbit.variables); }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_time_with_derivatives_adds_the_velocity() {
+        for mut orbit in all() {
+            orbit.values = orbit.values.map(|x| N::from(x.v));
+            let later = orbit.shifted_by(N::variable(0, 60.0)).unwrap();
+            let place = later.place().unwrap();
+            for i in 0..3 { assert!((place.position.0[i].d[0] - place.velocity.0[i].v).abs() < 1e-8); }
+            assert_eq!(later.at.shift.d[0], 1.0);
+            assert!((later.shifted(-60.0).unwrap().position().unwrap() - orbit.position().unwrap()).norm().v < 1e-6);
+            assert_eq!(orbit.in_frame(&Frame::Gcrf, &Frame::Itrf).unwrap_err(), FrameError::NotConverted(Frame::Gcrf, Frame::Itrf));
+        }
+    }
+
+    #[test]
+    fn orbits_between_others_are_on_the_way() {
+        for orbit in all() {
+            let samples: Vec<_> = (0..5).map(|k| orbit.shifted(30.0 * f64::from(k)).unwrap()).collect();
+            let at = FieldEpoch::after(Epoch::J2000, N::variable(1, 70.0));
+            for variables in [orbit.variables, Variables::Cartesian] {
+                let samples: Vec<_> = samples.iter().map(|o| o.convert(variables).unwrap()).collect();
+                let found = FieldOrbit::interpolate(&samples, &at, &Interpolation { points: 5, threshold: 0.0 }, 2).unwrap().position().unwrap();
+                let there = orbit.shifted_by(N::variable(1, 70.0)).unwrap().position().unwrap();
+                for (a, b) in found.0.iter().zip(&there.0) { assert!((a.v - b.v).abs() < 1e-2 && (a.d[1] - b.d[1]).abs() < 1.0, "{a:?} {b:?}"); }
+            }
+            let mut other = samples;
+            other[2].mu = N::from(1.0);
+            assert!(FieldOrbit::interpolate(&other, &at, &Interpolation { points: 2, threshold: 0.0 }, 2).is_none());
+        }
+    }
+}

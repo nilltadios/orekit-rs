@@ -1,8 +1,11 @@
 //! Coordinates with derivatives by whatever they depend on: places with their velocity and acceleration, as Orekit's `FieldPVCoordinates`, turns with their rate and
-//! acceleration ([`turn`]), as `FieldAngularCoordinates`, and both at a date.
+//! acceleration ([`turn`]), as `FieldAngularCoordinates`, both at a date, and places that know their frame ([`absolute`]).
+pub mod absolute;
+mod interpolation;
 pub mod turn;
 pub use crate::math::field_rotation::FieldRotation;
 pub use crate::math::field_vector::Triple;
+pub use absolute::{FieldAbsolute, FrameError};
 pub use turn::{FieldTurn, StampedTurn};
 
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
@@ -194,6 +197,7 @@ mod tests {
     use super::*;
     use crate::math::gradient::Gradient;
     use crate::math::Convention::VectorOperator;
+    use crate::time::Interpolation;
 
     type N = Gradient<2>;
 
@@ -237,5 +241,21 @@ mod tests {
         let found = FieldTurn::aligning([place(), other], [there, turn.apply(other)], 1e-9).unwrap();
         near(found.rate.0, turn.rate.0, 1e-13);
         near(found.acceleration.0, turn.acceleration.0, 1e-13);
+    }
+
+    #[test]
+    fn a_turn_between_two_others() {
+        // it turns faster and faster, almost by a whole turn from the first to the last sample
+        let turn = |t: f64| FieldTurn {
+            rotation: FieldRotation::from_axis_angle(Triple([N::from(1.0), N::from(2.0), N::from(0.0)]), N::variable(0, 0.5) * t + 0.05 * t * t, VectorOperator).unwrap(),
+            rate: Triple::ZERO, acceleration: Triple::ZERO,
+        };
+        let samples: Vec<_> = (0..9).map(|k| turn(f64::from(k)).at(Epoch::J2000.shifted(f64::from(k)).into())).collect();
+        let rules = Interpolation { points: 9, threshold: 0.0 };
+        let found = StampedTurn::interpolate(&samples, &Epoch::J2000.shifted(4.5).into(), &rules, 0).unwrap().turn;
+        let rest = found.rotation.compose(turn(4.5).rotation.revert(), VectorOperator);
+        assert!(rest.angle().v < 1e-3, "{rest:?}");
+        // the mean rate and what it changes by the first variable
+        assert!((found.rate.norm().v - 0.95).abs() < 1e-3 && (found.rate.norm().d[0] - 1.0).abs() < 1e-2, "{:?}", found.rate);
     }
 }
