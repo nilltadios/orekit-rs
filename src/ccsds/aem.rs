@@ -3,7 +3,7 @@ use super::block::{date, free, integer, upper, Block, Context, Key, Table, Type,
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
-use super::times::Times;
+use super::times::{Clock, Times};
 use super::token::*;
 use super::turn::{Kind as Sort, Layout, Motion, Order, Series, KINDS, MOST_CONDITIONS};
 use crate::units::Unit;
@@ -50,6 +50,8 @@ struct Reader<'u> {
     metadata: Option<Block>,
     /// How the lines are to be read, once the first of them was found.
     layout: Option<Layout>,
+    /// For the dates of the lines.
+    clock: Option<Clock<'u>>,
     open: bool,
     comments: Comments,
     epochs: Vec<Epoch>,
@@ -67,7 +69,7 @@ impl Aem {
     /// numbers are NaN, and of two data sections of a segment the last one counts.
     pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, layout: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, layout: None, clock: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
             entry: None, segments: Vec::new(),
         };
         r.read(bytes)?;
@@ -330,8 +332,10 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn date(&self, text: &str) -> Outcome<Epoch> {
-        Context::mission(self.core.times, self.metadata.as_ref()).date(text)
+    fn date(&mut self, text: &str) -> Outcome<Epoch> {
+        let clock = match self.clock { Some(clock) => clock, None => Context::mission(self.core.times, self.metadata.as_ref()).clock()? };
+        self.clock = Some(clock);
+        clock.read(text)
     }
 
     fn line(&mut self, t: &Token) -> Outcome<bool> {
@@ -466,7 +470,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = if self.core.xml { State::Structure } else { State::Own(LINES) };
         if t.kind == Kind::Raw { return Ok(false); }
-        self.layout = None;
+        (self.layout, self.clock) = (None, None);
         let metadata = self.metadata.as_mut().ok_or("no metadata")?;
         if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t).map(|_| true); }
         let context = Context::mission(self.core.times, Some(metadata));
