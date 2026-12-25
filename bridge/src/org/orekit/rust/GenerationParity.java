@@ -388,8 +388,14 @@ public final class GenerationParity {
         return compare(t, "a rounded date", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(clock), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
     }
 
-    /** A thin layer that delays waves of 1 Hz by thousands of years, and so takes the satellite back to a date at which the tides of the station have no Sun and no Moon. */
+    /** A usual delay by a thin layer, and one of thousands of years for waves of 1 Hz, which takes the satellite back to a date at which the tides of the station have no Sun and no Moon. */
     static Result takenBack(Tools t) throws Exception {
+        Result usual = delayed(t, 1e9), far = delayed(t, 1);
+        if (usual.wrong != null || far.wrong != null) return usual.wrong != null ? usual : far;
+        return usual.rows > 0 && far.error != null ? usual : new Result("a satellite taken back: " + usual + ", " + far, 0, null);
+    }
+
+    private static Result delayed(Tools t, double frequency) throws Exception {
         AbsoluteDate from = EventParity.epoch, to = from.shiftedBy(100);
         var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 2e6), new Vector3D(-1000, 7000, 1500)), GCRF, from, EventParity.MU);
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(10).getTolerances(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
@@ -402,7 +408,7 @@ public final class GenerationParity {
         GroundStation station = Moving.station(EventParity.earth, point, "station", List.of(tides));
         var perfect = MeasurementParity.set(satellite, from, 0, 0, 0);
         var clock = MeasurementParity.set(station, from, 0, 0, 0, 0, 0, 0);
-        double content = 100, height = 4e5, frequency = 1;
+        double content = 100, height = 4e5;
         var builder = new AngularAzElBuilder(station, new double[] {1, 1}, new double[] {1, 1}, satellite);
         builder.addModifier(new org.orekit.estimation.measurements.modifiers.AngularIonosphericDelayModifier(new org.orekit.models.earth.ionosphere.EstimatedIonosphericModel(EventParity.earth,
             new org.orekit.models.earth.ionosphere.SingleLayerModelMappingFunction(height), content), frequency));
@@ -412,8 +418,7 @@ public final class GenerationParity {
         Map<Object, Integer> numbers = new IdentityHashMap<>();
         add(generator, 0, builder, java(rhythm, t.scales), null, numbers);
         var other = EventParity.satellite(new SplittableRandom(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
-        Result r = compare(t, "a satellite taken back", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(perfect), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
-        return r.wrong == null && r.error == null ? new Result("Orekit measures a satellite that it takes back beyond its bodies", r.rows, null) : r;
+        return compare(t, "a satellite taken back by the delay at " + frequency + " Hz", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(perfect), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
     }
 
     private static Part part(Kind kind, AbsoluteDate date, GeodeticPoint station, GeodeticPoint second, Details d) {
@@ -453,6 +458,9 @@ public final class GenerationParity {
         return new Result(want.size() == got.size() ? null : where + ": java has " + want.size() + ", rust " + got.size() + "; from " + from + " to " + to + "\n    last in Orekit " + want.stream().skip(FastMath.max(0, want.size() - 3)).map(x -> x.plan + " " + x.date).toList() + "\n    last in Rust " + got.stream().skip(FastMath.max(0, got.size() - 3)).map(x -> x.plan() + " " + x.date()).toList(), want.size(), null);
     }
 
+    /** One of the cases in exact numbers, which have negative ones, or a random one. */
+    static Result numbered(Tools t, int i, AbsoluteDate epoch) throws Exception { return i == -2 ? takenBack(t) : i == -1 ? rounded(t) : one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
+
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 400, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
         Path data = Setup.orekitData();
@@ -470,8 +478,8 @@ public final class GenerationParity {
                 var t = new Tools(ctx, planets, gravity, field, scales);
                 List<Result> all = (only < 0 ? IntStream.concat(IntStream.range(-2, cases), RARE.stream().mapToInt(i -> i).filter(i -> i >= cases)) : IntStream.of(only)).parallel().mapToObj(i -> {
                     try {
-                        try { return i == -2 ? takenBack(t) : i < 0 ? rounded(t) : one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
-                        catch (Unexpected e) { e.getCause().printStackTrace(); return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
+                        try { return numbered(t, i, epoch); }
+                        catch (Unexpected e) { e.getCause().printStackTrace(); return numbered(t, i, epoch); }
                     } catch (Exception | Error e) { e.printStackTrace(); return new Result("case " + i + ": " + e, 0, null); }
                 }).toList();
                 long rows = all.stream().mapToLong(Result::rows).sum(), wrong = all.stream().filter(x -> x.wrong != null).count();
