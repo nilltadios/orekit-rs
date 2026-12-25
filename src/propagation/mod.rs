@@ -194,13 +194,14 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     recording: Option<Recording<7>>,
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
     left_range: bool,
-    /// When each step starts, if that is wanted.
-    begins: Option<Vec<f64>> }
+    /// When each step ends that no event cuts off, if that is wanted, and whether one cuts off the current step.
+    ends: Option<Vec<f64>>,
+    cut: bool }
 
 impl<'a, 'w> Motion<'a, 'w> {
     fn new(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, begins: None };
+        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, ends: None, cut: false };
         if let Some(more) = forces.more {
             motion.more = more.events();
             motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
@@ -323,6 +324,7 @@ impl Problem<7> for Motion<'_, '_> {
     }
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
+        self.cut = true;
         if let Some(r) = &mut self.recording { r.cut(); }
         if let Some(w) = &mut self.watching { w.restart(); }
         for w in self.watchers.iter_mut().flatten() { w.restart(); }
@@ -347,7 +349,8 @@ impl Problem<7> for Motion<'_, '_> {
     // elements that describe no orbit end the propagation
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian }
     fn accepted(&mut self, step: &mut Step<7>) {
-        if let Some(b) = &mut self.begins { b.push(step.t0); }
+        let cut = std::mem::take(&mut self.cut);
+        if let Some(ends) = self.ends.as_mut().filter(|_| !cut) { ends.push(step.t1); }
         let Some(mut recording) = self.recording.take() else { return };
         recording.accept(step, self);
         self.recording = Some(recording);
@@ -415,7 +418,7 @@ pub fn propagate_watching<'a>(forces: &'a Forces<'a>, variables: Variables, star
     propagate_in_steps(forces, variables, start, state, end, steps, wanted, |i, y, _| output(i, y), watching, None)
 }
 
-/// The same with the slope of the states, as interpolated. `ends` gets when each step ends, where one with an event counts as two.
+/// The same with the slope of the states, as interpolated. `ends` gets when each step ends, where one with an event counts as two, the second without length if the event is at its end.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn propagate_in_steps<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, &dyn Fn() -> State), watching: Option<&mut Watching<'a>>, ends: Option<&mut Vec<f64>>) -> Result<Outcome<7>, Failure> {
@@ -436,18 +439,19 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     let forward = end >= start;
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
     let mut motion = Motion::new(forces, variables, start, forward, watching)?;
-    (motion.recording, motion.begins) = (recording, ends.is_some().then(Vec::new));
+    (motion.recording, motion.ends) = (recording, ends.is_some().then(Vec::new));
     motion.begin(state);
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
     if motion.lost() { return Err(Failure::Singular); }
-    let Motion { watching, recording, begins, .. } = motion;
+    let Motion { watching, recording, ends: finished, .. } = motion;
     if let (Ok(o), Some(w)) = (&outcome, watching) { w.end(o.t); }
     if let (Ok(o), Some(ends)) = (&outcome, ends) {
-        *ends = begins.into_iter().flatten().skip(1).chain(o.events.iter().map(|e| e.t)).collect();
+        let mut finished = finished.unwrap_or_default();
+        finished.pop();
+        *ends = finished.into_iter().chain(o.events.iter().map(|e| e.t)).collect();
         ends.sort_by(|a, b| if forward { a.total_cmp(b) } else { b.total_cmp(a) });
         // the last step can go back by a rounding error
         ends.push(o.t);
-        ends.dedup();
     }
     outcome.map(|o| (o, recording))
 }
